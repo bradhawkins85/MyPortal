@@ -11,7 +11,11 @@ one ``##myportal-printers=`` line of gzip-compressed, base64-encoded JSON.
 :func:`capture` takes that line out of the stored run output and :func:`ingest`
 saves it. Only MyPortal's own scan runs can report printers.
 
-Each printer keeps the date it was first and last seen. A printer a scan no
+Each printer keeps the date it was first and last seen, and when it last
+printed a document and for whom, from the device's Windows print history
+(PrintService Operational event 307). Windows leaves that log off by default,
+so the scan turns it on; the latest date ever reported is kept, so a printer's
+last use survives the log rolling over. A printer a scan no
 longer reports stays listed as no longer seen until it has been missing for
 :data:`FORGET_AFTER`, then it is removed; a printer still installed is always
 reported, however long ago it first appeared.
@@ -42,8 +46,13 @@ SCAN_TIMEOUT_SECONDS = 300
 AUTO_SCAN_EXPIRY = timedelta(minutes=30)
 MANUAL_SCAN_EXPIRY = timedelta(hours=24)
 FORGET_AFTER = timedelta(days=365)
+# A printer used within this long counts as in use on the asset page.
+RECENT_USE = timedelta(days=30)
 MAX_PRINTERS = 500
 MAX_ERRORS = 20
+# Whether the device's Windows print history (which gives each printer's last
+# used date) could be read: already on, turned on by this scan, or unreadable.
+PRINT_HISTORY_STATES = ("on", "turned_on", "unavailable")
 
 ACTION_RUN_SOURCE = "printer_action"
 ACTION_MARKER = "##myportal-printer-action="
@@ -206,6 +215,8 @@ def normalise(payload: Any) -> dict[str, Any]:
                 "computer_name": _text(item.get("computer_name")),
                 "connected_users": _names(item.get("users")),
                 "default_for": _names(item.get("default_for")),
+                "last_used_at": _time(item.get("last_used")),
+                "last_used_by": _text(item.get("last_used_by"), 128),
             })
             if len(printers) >= MAX_PRINTERS:
                 break
@@ -216,7 +227,9 @@ def normalise(payload: Any) -> dict[str, Any]:
     # Nothing listed and the printer list itself failed: keep what is stored.
     if printers == [] and any(error.startswith("printers:") for error in errors):
         printers = None
-    return {"scanned_at": _time(payload.get("scanned_at")), "printers": printers, "errors": errors}
+    history = _text(payload.get("print_history"), 32)
+    return {"scanned_at": _time(payload.get("scanned_at")), "printers": printers, "errors": errors,
+            "print_history": history if history in PRINT_HISTORY_STATES else None}
 
 
 async def ingest(agent: Mapping[str, Any], run: Mapping[str, Any], payload: Any) -> dict[str, Any]:
@@ -224,8 +237,12 @@ async def ingest(agent: Mapping[str, Any], run: Mapping[str, Any], payload: Any)
     now = utcnow()
     # A device clock in the future must not make the scan look fresh forever.
     scanned_at = min(state["scanned_at"] or now, now)
+    for printer in state["printers"] or []:
+        if printer["last_used_at"] and printer["last_used_at"] > now:
+            printer["last_used_at"] = now
     await repo.save_scan(dict(agent), run_id=run.get("id"), scanned_at=scanned_at, printers=state["printers"],
-                         errors=state["errors"], forget_before=now - FORGET_AFTER)
+                         errors=state["errors"], forget_before=now - FORGET_AFTER,
+                         print_history=state["print_history"])
     count = None if state["printers"] is None else len(state["printers"])
     log_info("RMM printers received", agent_id=agent.get("id"), run_id=run.get("id"), printers=count)
     return {"printers": count, "errors": len(state["errors"])}
@@ -353,6 +370,7 @@ async def asset_context(agent: Mapping[str, Any] | None, *, can_run: bool) -> di
     rows = [_display(row) for row in await repo.list_printers(agent_id)] if received else []
     printers = [item for item in rows if item["is_installed"]]
     removed = [item for item in rows if not item["is_installed"]]
+    recent = utcnow() - RECENT_USE
     return {
         "scan": _iso(scan) if received else None,
         "requested_at": _iso(scan).get("scan_requested_at") if scan else None,
@@ -363,7 +381,9 @@ async def asset_context(agent: Mapping[str, Any] | None, *, can_run: bool) -> di
             "shared": sum(1 for item in printers if item["is_shared"]),
             "attention": sum(1 for item in printers if item["status_variant"] in ("danger", "warning")),
             "jobs": sum(item["job_count"] or 0 for item in printers),
+            "recent": sum(1 for item in printers if (_time(item.get("last_used_at")) or recent) > recent),
         },
+        "print_history": scan.get("print_history") if received else None,
         "type_options": sorted({item["type_label"] for item in rows}),
         "status_options": sorted({item["status_label"] for item in rows}),
         "scan_pending": await repo.has_active_scan(agent_id, RUN_SOURCE),

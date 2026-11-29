@@ -25,7 +25,8 @@ UPSTAIRS = r"\\print01\Upstairs"
 
 @pytest.fixture
 async def printers_db(sqlite_db, monkeypatch):
-    for name in ("574_rmm_printers.sql", "575_rmm_printer_job_count.sql", "577_rmm_printer_actions.sql"):
+    for name in ("574_rmm_printers.sql", "575_rmm_printer_job_count.sql", "577_rmm_printer_actions.sql",
+                 "589_rmm_printer_last_used.sql"):
         sql = Database()._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text())
         await sqlite_db.conn.executescript(sql)
     monkeypatch.setattr(repo, "db", sqlite_db)
@@ -247,6 +248,79 @@ def test_printers_section_renders_sortable_filterable_table():
     assert "No longer seen" in html and "Default for CONTOSO\\amy" in html and "10.0.0.20" in html
     assert 'data-column-key="jobs"' in html and 'data-value="4"' in html and 'title="PrinterStatus: PaperJam"' in html
     assert 'data-utc="2025-01-02T00:00:00"' in html and "/rmm/assets/10/printers/scan" in html
+
+
+def test_last_used_migration_and_script():
+    sql = (ROOT / "migrations" / "589_rmm_printer_last_used.sql").read_text()
+    assert "-- phase: expand" in sql
+    assert "ADD COLUMN IF NOT EXISTS last_used_at" in sql and "ADD COLUMN IF NOT EXISTS last_used_by" in sql
+    assert "ADD COLUMN IF NOT EXISTS print_history" in sql
+    script = printers.scan_script_content()
+    assert "Microsoft-Windows-PrintService/Operational" in script and "Id = 307" in script
+    assert "last_used" in script and "print_history" in script and "IsEnabled = $true" in script
+
+
+def test_normalise_reads_last_used_and_print_history():
+    payload = _scan("Office HP", "PDF", print_history="turned_on")
+    payload["printers"][0].update(last_used="2026-11-19T22:15:00+00:00", last_used_by="amy")
+    state = printers.normalise(payload)
+    hp = next(row for row in state["printers"] if row["name"] == "Office HP")
+    assert hp["last_used_at"] == datetime(2026, 11, 19, 22, 15) and hp["last_used_by"] == "amy"
+    pdf = next(row for row in state["printers"] if row["name"] == "Microsoft Print to PDF")
+    assert pdf["last_used_at"] is None and pdf["last_used_by"] is None
+    assert state["print_history"] == "turned_on"
+    assert printers.normalise(_scan("PDF", print_history="<script>"))["print_history"] is None
+
+
+@pytest.mark.anyio
+async def test_last_used_only_moves_forward(printers_db):
+    _, agent = await _enrol(printers_db)
+    agent_id = int(agent["id"])
+    recent = (datetime.utcnow() - timedelta(days=2)).replace(microsecond=0)
+    older = recent - timedelta(days=60)
+
+    def scan(used_at, used_by):
+        payload = _scan("Office HP", "PDF", print_history="on")
+        if used_at:
+            payload["printers"][0].update(last_used=used_at.isoformat() + "Z", last_used_by=used_by)
+        return payload
+
+    await _finish_scan(agent, scan(recent, "amy"))
+    hp = await _printer(agent, "Office HP")
+    assert str(hp["last_used_at"])[:19].replace("T", " ") == str(recent) and hp["last_used_by"] == "amy"
+    # The log rolled over or was cleared: the stored date and user stay.
+    await _finish_scan(agent, scan(None, None))
+    await _finish_scan(agent, scan(older, "bob"))
+    hp = await _printer(agent, "Office HP")
+    assert str(hp["last_used_at"])[:19].replace("T", " ") == str(recent) and hp["last_used_by"] == "amy"
+    # A newer print replaces it.
+    newer = recent + timedelta(days=1)
+    await _finish_scan(agent, scan(newer, "bob"))
+    hp = await _printer(agent, "Office HP")
+    assert str(hp["last_used_at"])[:19].replace("T", " ") == str(newer) and hp["last_used_by"] == "bob"
+
+    context = await printers.asset_context(agent, can_run=True)
+    assert context["print_history"] == "on" and context["counts"]["recent"] == 1
+    assert (await repo.get_scan(agent_id))["print_history"] == "on"
+
+
+def test_printers_section_renders_last_used():
+    env = _environment()
+    env.globals["static_url"] = lambda path: path
+    rows = [printers._display({"name": "Office", "status": "Normal", "is_installed": 1,
+                               "last_used_at": datetime(2026, 11, 19, 22, 15), "last_used_by": "CONTOSO\\amy",
+                               "first_seen_at": datetime(2025, 1, 2), "last_seen_at": datetime(2026, 11, 20)}),
+            printers._display({"name": "Idle", "status": "Normal", "is_installed": 1,
+                               "first_seen_at": datetime(2025, 1, 2), "last_seen_at": datetime(2026, 11, 20)})]
+    context = {"scan": {"scanned_at": "2026-11-20T01:00:00", "errors": []}, "printers": rows,
+               "counts": {"total": 2, "shared": 0, "attention": 0, "removed": 0, "jobs": 0, "recent": 1},
+               "type_options": [], "status_options": [], "print_history": "turned_on",
+               "scan_pending": False, "can_run": False}
+    html = env.from_string('{% include "rmm/_asset_printers.html" %}').render(
+        rmm={"printers": context}, asset={"id": 10}, csrf_token="t")
+    assert 'data-column-key="last-used"' in html and 'data-utc="2026-11-19T22:15:00"' in html
+    assert "by CONTOSO\\amy" in html and "No prints recorded" in html
+    assert "Used in last 30 days" in html and "so the scan turned it on" in html
 
 
 # --------------------------------------------------------------------------- #

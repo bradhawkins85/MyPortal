@@ -118,4 +118,4 @@ async def printers_api(asset_id: int, request: Request):
     context = await rmm_printers.asset_context(agent, can_run=can_run)
     if context is None:
         return {"supported": False, "scan": None, "printers": []}
-    return {"supported": True, **{key: context[key] for key in ("scan", "printers", "counts", "scan_pending", "can_run")}}
+    return {"supported": True, **{key: context[key] for key in ("scan", "printers", "counts", "print_history", "scan_pending", "can_run")}}

@@ -127,12 +127,14 @@ async def mark_scan_requested(agent: dict[str, Any], user_id: int | None) -> Non
 
 async def save_scan(agent: dict[str, Any], *, run_id: int | None, scanned_at: datetime,
                     printers: list[dict[str, Any]] | None, errors: list[str],
-                    forget_before: datetime | None = None) -> None:
+                    forget_before: datetime | None = None, print_history: str | None = None) -> None:
     """Store a scan. Printers it reports are added or updated and marked
     installed; printers it no longer reports are kept, marked not installed,
     with their last_seen_at unchanged, until last seen before ``forget_before``.
     ``printers`` of ``None`` means the list could not be read, so nothing
-    MyPortal already has changes."""
+    MyPortal already has changes. A printer's ``last_used_at`` only moves
+    forward: an older or missing date (the device's print history rolled over
+    or was cleared) keeps the one already stored, with who printed then."""
 
     row_id = await _ensure_scan(agent)
     agent_id = int(agent["id"])
@@ -143,26 +145,32 @@ async def save_scan(agent: dict[str, Any], *, run_id: int | None, scanned_at: da
         updates, inserts = [], []
         for item in printers:
             values = tuple(item.get(column) for column in PRINTER_COLUMNS)
+            used_at, used_by = item.get("last_used_at"), item.get("last_used_by")
             existing = ids.pop(item["name"].casefold(), None)
             if existing is None:
-                inserts.append((agent_id, *values, now, now))
+                inserts.append((agent_id, *values, used_at, used_by if used_at else None, now, now))
             else:
-                updates.append((*values, now, existing))
+                updates.append((*values, now, used_at, used_at, used_by, used_at, used_at, used_at, existing))
         if updates:
             await db.execute_many(
                 "UPDATE rmm_printers SET name = %s, driver_name = %s, port_name = %s, port_address = %s, "
                 "printer_type = %s, device_type = %s, status = %s, printer_status = %s, job_count = %s, "
                 "is_shared = %s, share_name = %s, is_published = %s, location = %s, comment = %s, "
                 "computer_name = %s, connected_users = %s, "
-                "default_for = %s, is_installed = 1, last_seen_at = %s WHERE id = %s",
+                "default_for = %s, is_installed = 1, last_seen_at = %s, "
+                "last_used_by = CASE WHEN %s IS NOT NULL AND (last_used_at IS NULL OR last_used_at < %s) "
+                "THEN %s ELSE last_used_by END, "
+                "last_used_at = CASE WHEN %s IS NOT NULL AND (last_used_at IS NULL OR last_used_at < %s) "
+                "THEN %s ELSE last_used_at END WHERE id = %s",
                 updates,
             )
         if inserts:
             await db.execute_many(
                 "INSERT INTO rmm_printers (agent_id, name, driver_name, port_name, port_address, "
                 "printer_type, device_type, status, printer_status, job_count, is_shared, share_name, is_published, "
-                "location, comment, computer_name, connected_users, default_for, first_seen_at, last_seen_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "location, comment, computer_name, connected_users, default_for, last_used_at, last_used_by, "
+                "first_seen_at, last_seen_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 inserts,
             )
         if ids:
@@ -179,9 +187,9 @@ async def save_scan(agent: dict[str, Any], *, run_id: int | None, scanned_at: da
     )
     await db.execute(
         "UPDATE rmm_printer_scans SET company_id = %s, asset_id = %s, run_id = %s, scanned_at = %s, "
-        "received_at = %s, printer_count = %s, errors_json = %s, updated_at = %s WHERE id = %s",
+        "received_at = %s, printer_count = %s, errors_json = %s, print_history = %s, updated_at = %s WHERE id = %s",
         (agent.get("company_id"), agent.get("asset_id"), run_id, scanned_at, now,
-         int((count or {}).get("total") or 0), json.dumps(errors), now, row_id),
+         int((count or {}).get("total") or 0), json.dumps(errors), print_history, now, row_id),
     )
 
 
