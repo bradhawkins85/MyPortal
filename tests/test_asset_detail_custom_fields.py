@@ -61,9 +61,26 @@ def test_detail_page_renders_multiline_custom_fields_as_textarea():
     assert "white-space: pre-wrap" in section
 
 
-def test_detail_page_offers_a_tray_notification_toggle():
+def test_detail_page_has_no_tray_notification_toggle():
+    """Push notifications are always sent on save, so no opt-in box is shown."""
     template = DETAIL_TEMPLATE.read_text()
-    assert 'name="send_tray_notification"' in template
+    assert 'name="send_tray_notification"' not in template
+
+
+def test_profile_is_merged_into_the_inventory_section():
+    template = DETAIL_TEMPLATE.read_text()
+    assert '("profile", "asset-profile", "Profile"' not in template
+    assert 'data-asset-edit-section="profile"' not in template
+    inventory = template[template.index('id="asset-inventory"'):]
+    inventory = inventory[: inventory.index("</section>")]
+    synced = inventory.index('class="asset-inv__synced"')
+    profile = inventory.index('id="asset-profile"')
+    assert synced < profile
+    assert 'id="asset-settings-form"' in inventory[profile:]
+    assert "estimated from the CPU launch date" not in template
+    assert "sync-owned; operational documentation is manual-owned" not in template
+    help_text = inventory.index("Sync keeps a type you choose here.")
+    assert inventory.index('for="asset-type-override"') < help_text < inventory.index('<select class="form-input" id="asset-type-override"')
 
 
 def test_asset_list_no_longer_offers_custom_field_editing():
@@ -180,12 +197,10 @@ async def test_detail_form_saves_custom_fields_for_manual_asset(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_detail_form_fires_tray_notification_when_opted_in(monkeypatch):
+async def test_detail_form_always_fires_tray_notification(monkeypatch):
     _set_value, notify = _patch_documentation(monkeypatch, provenance="syncro")
 
-    await routes.update_asset_documentation(
-        _form_request(b"owner=Sam&send_tray_notification=1"), asset_id=1
-    )
+    await routes.update_asset_documentation(_form_request(b"owner=Sam"), asset_id=1)
 
     notify.assert_awaited_once_with(
         company_id=4,
@@ -195,14 +210,18 @@ async def test_detail_form_fires_tray_notification_when_opted_in(monkeypatch):
     )
 
 
+
 @pytest.mark.anyio
-async def test_detail_form_does_not_fire_tray_notification_by_default(monkeypatch):
+async def test_detail_form_saves_even_when_tray_notification_fails(monkeypatch):
     _set_value, notify = _patch_documentation(monkeypatch, provenance="syncro")
+    notify.side_effect = RuntimeError("tray offline")
+    save = AsyncMock()
+    monkeypatch.setattr(routes.asset_repo, "update_operational_documentation", save)
 
-    await routes.update_asset_documentation(_form_request(b"owner=Sam"), asset_id=1)
+    response = await routes.update_asset_documentation(_form_request(b"owner=Sam"), asset_id=1)
 
-    notify.assert_not_awaited()
-
+    save.assert_awaited_once()
+    assert response.status_code == 303
 
 def test_detail_page_lists_custom_fields_vertically():
     """Fields stack as rows instead of squeezing into ever more grid columns."""

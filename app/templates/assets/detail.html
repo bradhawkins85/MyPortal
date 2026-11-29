@@ -133,7 +133,6 @@
       </div>
       {% set asset_groups = [
         ("Asset", [
-          ("profile", "asset-profile", "Profile", "", not customer_safe),
           ("inventory", "asset-inventory", "Inventory", "", true),
           ("custom-fields", "asset-custom-fields", "Custom fields", custom_fields | selectattr("value") | list | length or "", is_asset_staff),
           ("warranty", "asset-warranty", "Warranty", "", warranty is not none),
@@ -575,14 +574,36 @@
 
 
   {% if minidumps %}{% include "assets/_minidumps.html" %}{% endif %}
-  {% if not customer_safe %}<section class="card card--panel ce-section" id="asset-profile" data-asset-edit-section="profile" aria-labelledby="asset-profile-title">
-    <header class="ce-section__header">
-      <div class="ce-section__heading"><h2 class="card__title" id="asset-profile-title">Profile</h2>
-      <p class="card__subtitle">Ownership, support and operational documentation. These details are maintained manually and are never overwritten by asset sync.</p></div>
-    </header>
+  <section class="card card--panel ce-section" id="asset-inventory" data-asset-edit-section="inventory" aria-labelledby="asset-inventory-title">
+    <header class="ce-section__header"><h2 class="card__title" id="asset-inventory-title">{{ 'Manual inventory' if asset.provenance == 'manual' else 'Synced inventory' }}</h2></header>
+    <div class="ce-section__body asset-inv{% if not customer_safe %} asset-inv--with-profile{% endif %}"><div class="asset-inv__synced"><dl class="definition-list">
+      <dt>Asset ID</dt><dd>{{ asset.id }}</dd><dt>Company</dt><dd>{{ company.name if company else asset.company_id }}</dd>
+      <dt>Type</dt><dd><span class="asset-type-badge"><img src="{{ asset_type.icon }}" alt="" width="20" height="20"> {{ asset_type_label }}</span></dd><dt>Status</dt><dd>{{ asset.status or '—' }}</dd>
+      {% if cpu_age %}<dt>CPU launched</dt><dd>{{ cpu_age.release_label }} <span class="text-muted">({{ cpu_age.model }}, {% if cpu_age.source_url %}<a href="{{ cpu_age.source_url }}" target="_blank" rel="noopener noreferrer">{{ cpu_age.source_label }}</a>{% else %}{{ cpu_age.source_label }}{% endif %})</span></dd><dt>Approx age</dt><dd>About {{ cpu_age.age_years }} year{{ "s" if cpu_age.age_years != 1 }}</dd>{% endif %}
+      <dt>WAN IPv4</dt><dd>{{ asset.wan_ipv4 or '—' }}</dd><dt>WAN IPv6</dt><dd>{{ asset.wan_ipv6 or '—' }}</dd>
+      {% set wan_location = [asset.wan_city, asset.wan_region_code, asset.wan_country] | select | join(', ') %}<dt>WAN location</dt><dd>{{ wan_location or '—' }}</dd>
+      <dt>Serial number</dt><dd>{{ asset.serial_number or '—' }}</dd><dt>Warranty</dt><dd>{{ asset.warranty_status or '—' }}{% if asset.warranty_end_date %} (ends {{ asset.warranty_end_date }}){% endif %}</dd>
+      {% if not customer_safe %}{% if integration_enabled.syncro %}<dt>Syncro ID</dt><dd>{{ asset.syncro_asset_id or '—' }}</dd>{% endif %}{% if integration_enabled.tacticalrmm %}<dt>Tactical ID</dt><dd>{{ asset.tactical_asset_id or '—' }}</dd>{% endif %}{% endif %}
+      <dt>Provenance</dt><dd>{{ 'Manual' if asset.provenance == 'manual' else 'Integration' }}</dd>
+      <dt>Last sync</dt><dd>{% if asset.last_sync_iso %}<span data-utc="{{ asset.last_sync_iso }}">{{ asset.last_sync_iso }}</span>{% else %}{{ 'Not applicable' if asset.provenance == 'manual' else 'Never' }}{% endif %}</dd>
+    </dl>{% if asset.provenance == 'manual' %}<p class="text-muted">Inventory and documentation are technician-maintained.</p>{% endif %}
+    {% if can_manage_asset and asset.provenance != 'manual' %}<form class="form asset-inv__type" method="post" action="/assets/{{ asset.id }}/asset-type">{% include "partials/csrf.html" %}
+      <label class="form-label" for="asset-type-override">Asset type</label>
+      <small class="form-help" id="asset-type-override-help">Sync keeps a type you choose here. Choose Automatic to follow what the integration reports.</small>
+      <div class="form-inline">
+      <select class="form-input" id="asset-type-override" name="asset_type" aria-describedby="asset-type-override-help">
+        <option value="" {% if asset.asset_type_source != 'manual' %}selected{% endif %}>Automatic from sync ({{ derived_asset_type.label }})</option>
+        {% for group in synced_asset_type_groups %}<optgroup label="{{ group.label }}">{% for item in group.types %}<option value="{{ item.key }}" {% if asset.asset_type_source == 'manual' and item.key == asset_type.key %}selected{% endif %}>{{ item.label }}</option>{% endfor %}</optgroup>{% endfor %}
+      </select>
+      <button class="button button--ghost button--small" type="submit">Save type</button>
+      </div>
+    </form>{% endif %}</div>
+    {% if not customer_safe %}<div class="asset-inv__profile" id="asset-profile" role="group" aria-labelledby="asset-profile-title">
+      <h3 class="asset-inv__heading" id="asset-profile-title">Profile</h3>
+      <p class="form-help">Ownership, support and operational documentation. These details are maintained manually and are never overwritten by asset sync.</p>
     <form id="asset-settings-form" method="post" action="/assets/{{ asset.id }}" class="form">
       {% include "partials/csrf.html" %}
-      <div class="ce-section__body ce-form-grid">
+      <div class="ce-form-grid">
         {% if asset.provenance == 'manual' %}
         <div class="alert alert--info ce-form-grid__full" role="status">Manually documented asset — integrations cannot overwrite it until an authorised match is approved.</div>
         <div class="form-field"><label class="form-label" for="asset-name">Name</label><input class="form-input" id="asset-name" name="name" maxlength="255" required value="{{ asset.name or '' }}" {% if not can_edit %}disabled{% endif %}></div>
@@ -612,32 +633,10 @@
 {% endif %}{% endfor %}</textarea>
           <small class="form-help">One non-sensitive HTTP(S) link per line, optionally prefixed with a label and |.</small></div>
       </div>
-      {% if can_edit %}<footer class="form-actions"><label class="checkbox"><input type="checkbox" name="send_tray_notification" value="1"><span>Send a tray push notification to this asset's device</span></label><button class="button button--primary" type="submit" data-asset-save>Save changes</button><span class="form-help">Saves the profile{{ ' and editable custom fields' if can_manage_asset }}.</span></footer>{% endif %}
+      {% if can_edit %}<footer class="form-actions"><button class="button button--primary" type="submit" data-asset-save>Save changes</button><span class="form-help">Saves the profile{{ ' and editable custom fields' if can_manage_asset }}.</span></footer>{% endif %}
     </form>
-  </section>{% endif %}
-
-  <section class="card card--panel ce-section" id="asset-inventory" data-asset-edit-section="inventory" aria-labelledby="asset-inventory-title">
-    <header class="ce-section__header"><h2 class="card__title" id="asset-inventory-title">{{ 'Manual inventory' if asset.provenance == 'manual' else 'Synced inventory' }}</h2></header>
-    <div class="ce-section__body"><dl class="definition-list">
-      <dt>Asset ID</dt><dd>{{ asset.id }}</dd><dt>Company</dt><dd>{{ company.name if company else asset.company_id }}</dd>
-      <dt>Type</dt><dd><span class="asset-type-badge"><img src="{{ asset_type.icon }}" alt="" width="20" height="20"> {{ asset_type_label }}</span></dd><dt>Status</dt><dd>{{ asset.status or '—' }}</dd>
-      {% if cpu_age %}<dt>CPU launched</dt><dd>{{ cpu_age.release_label }} <span class="text-muted">({{ cpu_age.model }}, {% if cpu_age.source_url %}<a href="{{ cpu_age.source_url }}" target="_blank" rel="noopener noreferrer">{{ cpu_age.source_label }}</a>{% else %}{{ cpu_age.source_label }}{% endif %})</span></dd><dt>Approx age</dt><dd>About {{ cpu_age.age_years }} year{{ "s" if cpu_age.age_years != 1 }} <span class="text-muted">— estimated from the CPU launch date; the device cannot be older than its processor.{% if is_super_admin %} <a href="/assets/cpu-launch-dates">CPU launch dates</a>{% endif %}</span></dd>{% endif %}
-      <dt>WAN IPv4</dt><dd>{{ asset.wan_ipv4 or '—' }}</dd><dt>WAN IPv6</dt><dd>{{ asset.wan_ipv6 or '—' }}</dd>
-      {% set wan_location = [asset.wan_city, asset.wan_region_code, asset.wan_country] | select | join(', ') %}<dt>WAN location</dt><dd>{{ wan_location or '—' }}</dd>
-      <dt>Serial number</dt><dd>{{ asset.serial_number or '—' }}</dd><dt>Warranty</dt><dd>{{ asset.warranty_status or '—' }}{% if asset.warranty_end_date %} (ends {{ asset.warranty_end_date }}){% endif %}</dd>
-      {% if not customer_safe %}{% if integration_enabled.syncro %}<dt>Syncro ID</dt><dd>{{ asset.syncro_asset_id or '—' }}</dd>{% endif %}{% if integration_enabled.tacticalrmm %}<dt>Tactical ID</dt><dd>{{ asset.tactical_asset_id or '—' }}</dd>{% endif %}{% endif %}
-      <dt>Provenance</dt><dd>{{ 'Manual' if asset.provenance == 'manual' else 'Integration' }}</dd>
-      <dt>Last sync</dt><dd>{% if asset.last_sync_iso %}<span data-utc="{{ asset.last_sync_iso }}">{{ asset.last_sync_iso }}</span>{% else %}{{ 'Not applicable' if asset.provenance == 'manual' else 'Never' }}{% endif %}</dd>
-    </dl><p class="text-muted">{{ 'Inventory and documentation are technician-maintained.' if asset.provenance == 'manual' else 'Inventory fields above are sync-owned; operational documentation is manual-owned.' }}</p>
-    {% if can_manage_asset and asset.provenance != 'manual' %}<form class="form-inline" method="post" action="/assets/{{ asset.id }}/asset-type">{% include "partials/csrf.html" %}
-      <label class="form-label" for="asset-type-override">Asset type</label>
-      <select class="form-input" id="asset-type-override" name="asset_type">
-        <option value="" {% if asset.asset_type_source != 'manual' %}selected{% endif %}>Automatic from sync ({{ derived_asset_type.label }})</option>
-        {% for group in synced_asset_type_groups %}<optgroup label="{{ group.label }}">{% for item in group.types %}<option value="{{ item.key }}" {% if asset.asset_type_source == 'manual' and item.key == asset_type.key %}selected{% endif %}>{{ item.label }}</option>{% endfor %}</optgroup>{% endfor %}
-      </select>
-      <button class="button button--ghost button--small" type="submit">Save type</button>
-      <small class="form-help">Sync keeps a type you choose here. Choose Automatic to follow what the integration reports.</small>
-    </form>{% endif %}</div>
+    </div>{% endif %}
+    </div>
   </section>
 
   {% if warranty is not none %}{% set w_end = asset.warranty_end_date %}<section class="card card--panel ce-section" id="asset-warranty" data-asset-edit-section="warranty" aria-labelledby="asset-warranty-title">

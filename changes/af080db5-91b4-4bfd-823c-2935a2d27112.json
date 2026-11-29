@@ -1,0 +1,7 @@
+{
+  "guid": "af080db5-91b4-4bfd-823c-2935a2d27112",
+  "occurred_at": "2026-11-29T23:58Z",
+  "change_type": "Improvement",
+  "summary": "The asset page now shows the profile beside the synced inventory in a single Inventory section, explains the asset type choice before its dropdown, and always sends a tray notification when an asset's profile is saved.",
+  "content_hash": "b5b059ae1c3e116f2eed5763e1f5d4b1d8c10ac310cbf7312c7220e2fb29e6e0"
+}
