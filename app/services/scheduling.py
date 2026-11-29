@@ -68,7 +68,21 @@ BUSY_LOOKBACK_DAYS = 1
 # "workingElsewhere" leave them bookable.
 BUSY_SHOW_AS = ("oof", "busy", "tentative")
 BUSY_LABELS = {"busy": "Busy", "tentative": "Tentative", "oof": "Away"}
+# The role "Technician" switch (``menu.admin.technician``) grants this
+# permission. ``helpdesk.technician`` is not used: any role with ticket access
+# carries it, so it would put customer users on the dispatch board and make the
+# busy-time sync read customers' calendars.
+TECHNICIAN_PERMISSION = "company.switch_all"
 EVENTS = {"created": "appointments.scheduled", "updated": "appointments.updated", "cancelled": "appointments.cancelled"}
+
+
+async def list_technicians() -> list[dict[str, Any]]:
+    """Super Admins and users whose active role has the Technician switch on, by name."""
+
+    from app.repositories import company_memberships as membership_repo
+
+    users = await membership_repo.list_users_with_permission(TECHNICIAN_PERMISSION)
+    return sorted(users, key=lambda user: technician_name(user).casefold())
 
 
 class AppointmentError(Exception):
@@ -708,7 +722,6 @@ async def _calendar_events(m365_service: Any, token: str, url: str) -> list[dict
 async def sync_busy_times(*, now: datetime | None = None) -> int:
     """Import every technician's busy time. Returns how many technicians were updated."""
 
-    from app.repositories import chat_auto_assign as technicians_repo
     from app.services import m365 as m365_service
 
     settings = await load_settings()
@@ -726,7 +739,7 @@ async def sync_busy_times(*, now: datetime | None = None) -> int:
         logger.warning("Could not read technicians' calendars: {}", message)
         await repo.record_busy_sync(synced_at=now, error=message)
         return 0
-    for technician in await technicians_repo.list_all_technicians():
+    for technician in await list_technicians():
         mailbox = str(technician.get("email") or "").strip()
         if not mailbox:
             continue

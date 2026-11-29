@@ -98,7 +98,6 @@ class _FakeM365:
 @pytest.mark.asyncio
 async def test_sync_busy_times_replaces_each_technicians_windows(monkeypatch):
     import app.services.m365 as real
-    from app.repositories import chat_auto_assign
 
     fake = _FakeM365({
         "sam@msp.example": {"value": [_event("2026-12-01T00:00:00", "2026-12-01T01:00:00"),
@@ -108,7 +107,7 @@ async def test_sync_busy_times_replaces_each_technicians_windows(monkeypatch):
     monkeypatch.setattr(real, "acquire_access_token", fake.acquire_access_token)
     monkeypatch.setattr(real, "_graph_get", fake._graph_get)
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=BRISBANE))
-    monkeypatch.setattr(chat_auto_assign, "list_all_technicians", AsyncMock(return_value=[
+    monkeypatch.setattr(scheduling, "list_technicians", AsyncMock(return_value=[
         {"id": 3, "email": "sam@msp.example", "first_name": "Sam", "last_name": "Lee"},
         {"id": 4, "email": "kim@msp.example", "first_name": "Kim", "last_name": "Ng"},
         {"id": 5, "email": "", "first_name": "No", "last_name": "Mail"},
@@ -126,6 +125,35 @@ async def test_sync_busy_times_replaces_each_technicians_windows(monkeypatch):
     assert fake.requests[0][1] == {"Prefer": 'outlook.timezone="UTC"'}
     error = record.await_args.kwargs["error"]
     assert error.startswith("Kim Ng:") and "Calendars.ReadWrite" in error
+
+
+@pytest.mark.asyncio
+async def test_sync_busy_times_reads_only_technicians_calendars(monkeypatch):
+    """Ticket access alone must not make the sync read a customer's calendar."""
+    import app.services.m365 as real
+    from app.repositories import company_memberships
+
+    fake = _FakeM365({"ada@msp.example": {"value": []}, "tia@msp.example": {"value": []}})
+    monkeypatch.setattr(real, "acquire_access_token", fake.acquire_access_token)
+    monkeypatch.setattr(real, "_graph_get", fake._graph_get)
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=BRISBANE))
+    monkeypatch.setattr(company_memberships.db, "fetch_all", AsyncMock(return_value=[
+        {"user_id": 1, "email": "ada@msp.example", "first_name": "Ada", "last_name": "Admin",
+         "is_super_admin": 1, "permissions": None},
+        {"user_id": 2, "email": "tia@msp.example", "first_name": "Tia", "last_name": "Tech",
+         "is_super_admin": 0, "permissions": '{"menu.admin.technician": "write", "menu.tickets": "write"}'},
+        {"user_id": 3, "email": "own@customer.example", "first_name": "Owen", "last_name": "Own",
+         "is_super_admin": 0, "permissions": '{"menu.tickets": "write"}'},
+    ]))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[]))
+    monkeypatch.setattr(repo, "replace_busy_times", AsyncMock())
+    record = AsyncMock()
+    monkeypatch.setattr(repo, "record_busy_sync", record)
+
+    assert await scheduling.sync_busy_times(now=datetime(2026, 11, 30, 12, 0)) == 2
+    mailboxes = {urlsplit(url).path.split("/")[3] for url, _ in fake.requests}
+    assert mailboxes == {"ada@msp.example", "tia@msp.example"}
+    assert record.await_args.kwargs["error"] is None
 
 
 @pytest.mark.asyncio
