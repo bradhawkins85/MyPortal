@@ -13,6 +13,7 @@
       {"label": "Ratings, last 30 days", "value": overview.ratings_since, "variant": "neutral", "href": "#ai-quality-by-feature"},
       {"label": "Rated helpful", "value": (helpful_pct ~ "%") if helpful_pct is not none else "—", "variant": "success" if (helpful_pct or 0) >= 70 else "warning" if helpful_pct is not none else "neutral", "href": "#ai-quality-by-feature"},
       {"label": "Features rated", "value": overview.features_rated, "variant": "info", "href": "#ai-quality-by-feature"},
+      {"label": "Rated less helpful", "value": overview.features_declining or 0, "variant": "danger" if overview.features_declining else "neutral", "href": "#ai-quality-by-feature"},
     ], class="ce-overview__stats") }}
   </section>
 
@@ -47,7 +48,7 @@
       <section class="card card--panel ce-section" id="ai-quality-by-feature" data-ae-section="by-feature" aria-labelledby="ai-quality-by-feature-title">
         <header class="ce-section__header"><div class="ce-section__heading">
           <h2 class="card__title" id="ai-quality-by-feature-title">By feature</h2>
-          <p class="card__subtitle">How people rated each kind of AI output. Only technicians' ratings will teach MyPortal; customers' ratings are shown here for reference. Worst-rated features are listed first.</p>
+          <p class="card__subtitle">How people rated each kind of AI output. Only technicians' ratings will teach MyPortal; customers' ratings are shown here for reference. Worst-rated features are listed first. <em>Last 30 days</em> compares the helpful share with the 30 days before, so a drop after a model or prompt change stands out.</p>
         </div></header>
         <div class="ce-section__body">
           {% set columns = [
@@ -55,6 +56,7 @@
             {"key": "outputs", "label": "Outputs", "sort_type": "number"},
             {"key": "helpful", "label": "Helpful", "sort_type": "number", "mobile_priority": "essential"},
             {"key": "unhelpful", "label": "Not helpful", "sort_type": "number", "mobile_priority": "essential"},
+            {"key": "trend", "label": "Last 30 days", "sort_type": "number", "mobile_priority": "essential"},
             {"key": "top_reason", "label": "Most common reason"},
             {"key": "voters", "label": "Technician / customer votes", "sortable": false},
             {"key": "last_rated", "label": "Last rated", "sort_type": "date"},
@@ -67,12 +69,21 @@
               <td data-column-key="outputs" data-sort-value="{{ row.outputs }}">{{ row.outputs }}</td>
               <td data-column-key="helpful" data-sort-value="{{ row.helpful }}">{{ row.helpful }}</td>
               <td data-column-key="unhelpful" data-sort-value="{{ row.unhelpful }}">{% if row.unhelpful %}<span class="status status--warning">{{ row.unhelpful }}</span>{% else %}0{% endif %}</td>
+              {% set trend = row.trend %}
+              <td data-column-key="trend" data-sort-value="{{ trend.change if trend and trend.change is not none else '' }}">
+                {% if trend and trend.recent_pct is not none %}{{ trend.recent_pct }}% helpful
+                  {% if trend.trend == "down" %}<span class="status status--danger">Down {{ -trend.change }} pts</span>
+                  {% elif trend.trend == "up" %}<span class="status status--success">Up {{ trend.change }} pts</span>
+                  {% elif trend.trend == "steady" %}<span class="status status--neutral">Steady</span>
+                  {% else %}<span class="status status--neutral">Too few votes to compare</span>{% endif %}
+                {% else %}No votes{% endif %}
+              </td>
               <td data-column-key="top_reason">{{ REASON_LABELS.get(row.top_reason, row.top_reason) if row.top_reason else "—" }}</td>
               <td data-column-key="voters">{{ row.technician_votes }} / {{ row.customer_votes }}</td>
               <td data-column-key="last_rated" data-sort-value="{{ row.last_rated_at or '' }}">{% if row.last_rated_at %}<span data-utc="{{ row.last_rated_at }}">{{ row.last_rated_at }}</span>{% else %}Not yet rated{% endif %}</td>
             </tr>
             {% else %}
-            <tr><td colspan="7" class="table__empty">No AI output has been rated yet. Ratings appear here as people use 👍/👎 on AI content.</td></tr>
+            <tr><td colspan="8" class="table__empty">No AI output has been rated yet. Ratings appear here as people use 👍/👎 on AI content.</td></tr>
             {% endfor %}
           {% endcall %}
         </div>

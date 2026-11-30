@@ -226,3 +226,42 @@ async def test_user_rating(quality_db):
     assert await repo.user_rating(response_id, 5) is None
     await repo.save_feedback(response_id=response_id, user_id=5, rating="down", reason=None, comment=None)
     assert await repo.user_rating(response_id, 5) == "down"
+
+
+def test_helpful_trend_by_feature_compares_periods(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from app.repositories import ai_quality as quality_repo
+
+    captured: dict = {}
+
+    async def fake_fetch_all(sql, params=None):
+        captured["sql"] = sql
+        captured["params"] = params
+        return [
+            {"feature": "ticket_ai_summary", "recent_helpful": 1, "recent_votes": 4,
+             "previous_helpful": 4, "previous_votes": 4},
+            {"feature": "ticket_ai_tags", "recent_helpful": 3, "recent_votes": 3,
+             "previous_helpful": 1, "previous_votes": 3},
+            {"feature": "agent", "recent_helpful": 2, "recent_votes": 2,
+             "previous_helpful": 0, "previous_votes": 0},
+            {"feature": "kb", "recent_helpful": 3, "recent_votes": 4,
+             "previous_helpful": 3, "previous_votes": 4},
+        ]
+
+    monkeypatch.setattr(quality_repo.db, "fetch_all", fake_fetch_all)
+    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    result = asyncio.run(quality_repo.helpful_trend_by_feature(now=now))
+
+    assert captured["params"] == (
+        "2026-10-31 12:00:00", "2026-10-31 12:00:00", "2026-10-31 12:00:00", "2026-10-31 12:00:00",
+        "2026-10-01 12:00:00",
+    )
+    assert captured["sql"].count("?") == 5
+    assert result["ticket_ai_summary"]["trend"] == "down"
+    assert result["ticket_ai_summary"]["change"] == -75
+    assert result["ticket_ai_tags"]["trend"] == "up"
+    assert result["agent"]["trend"] is None
+    assert result["agent"]["recent_pct"] == 100
+    assert result["kb"]["trend"] == "steady"

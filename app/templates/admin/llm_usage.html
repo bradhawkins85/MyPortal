@@ -75,6 +75,28 @@
   {% endif %}
 </section>
 
+<section class="card card--panel llmu-card" aria-labelledby="llmu-routing-heading">
+  <header class="llmu-card__header">
+    <h2 id="llmu-routing-heading" class="card__title">Model routing</h2>
+  </header>
+  <p class="llmu-routing__intro">Each function below runs on a model tier: <strong>Fast</strong> for short structured jobs such as tags, <strong>Standard</strong> for everyday writing, and <strong>Reasoning</strong> for long investigations. Change a function's tier in the table.</p>
+  <dl class="llmu-routing">
+    {% for item in routing.models %}
+    <div class="llmu-routing__item">
+      <dt>{{ item.label }}</dt>
+      <dd>{% if item.model %}<code>{{ item.model }}</code>{% else %}<span class="llmu-muted">No model set</span>{% endif %}{% if item.uses_main %} <span class="status status--neutral">Uses the standard model</span>{% endif %}</dd>
+    </div>
+    {% endfor %}
+    <div class="llmu-routing__item">
+      <dt>Fallback</dt>
+      <dd>{% if routing.fallback %}<code>{{ routing.fallback.model }}</code> on {{ routing.fallback.provider }} <span class="status status--success">Tried once if a request fails</span>{% else %}<span class="status status--neutral">None</span>{% endif %}</dd>
+    </div>
+  </dl>
+  {% if routing.models[0].uses_main or routing.models[2].uses_main or not routing.fallback %}
+  <p class="llmu-note" role="note">Name a smaller model with <code>OLLAMA_FAST_MODEL</code>, a stronger one with <code>OLLAMA_REASONING_MODEL</code>, and a backup provider with <code>OLLAMA_FALLBACK_PROVIDER</code>, <code>OLLAMA_FALLBACK_BASE_URL</code>, <code>OLLAMA_FALLBACK_MODEL</code> and <code>OLLAMA_FALLBACK_API_KEY</code> in the environment file.</p>
+  {% endif %}
+</section>
+
 <section class="card card--panel llmu-card" aria-labelledby="llmu-features-heading">
   <header class="llmu-card__header">
     <h2 id="llmu-features-heading" class="card__title">Token share by MyPortal function</h2>
@@ -86,6 +108,7 @@
       <caption class="visually-hidden">Every MyPortal function that uses the LLM, with its share of total tokens</caption>
       <thead><tr>
         <th data-sort="string">Function</th>
+        <th data-sort="string">Model tier</th>
         <th data-sort="string">Model(s)</th>
         <th data-sort="int">Requests</th>
         <th data-sort="int">Input tokens</th>
@@ -99,6 +122,25 @@
           <span class="llmu-feature__name">{{ row.label }}</span>
           <span class="llmu-feature__desc">{{ row.description }}</span>
           {% if row.failed_requests %}<a class="status status--error" href="{{ row.failed_webhooks_url }}" aria-label="View {{ row.failed_requests }} failed webhook calls for {{ row.label }}">{{ row.failed_requests }} failed</a>{% endif %}
+        </td>
+        {% set tier = tiers.get(row.feature) %}
+        <td data-value="{{ tier.tier if tier else '' }}">
+          {% if tier %}
+          <form method="post" action="/admin/llm-usage/tiers" class="llmu-tier">
+            {% include "partials/csrf.html" %}
+            <input type="hidden" name="feature" value="{{ row.feature }}">
+            <input type="hidden" name="return_query" value="{{ return_query }}">
+            <label class="visually-hidden" for="llmu-tier-{{ loop.index }}">Model tier for {{ row.label }}</label>
+            <select id="llmu-tier-{{ loop.index }}" name="tier" class="form-input llmu-tier__select">
+              {% for option in tier_options %}
+              <option value="{{ option.value }}"{% if option.value == tier.tier %} selected{% endif %}>{{ option.label }}{% if option.value == tier.default %} (default){% endif %}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="button button--ghost button--small">Save</button>
+          </form>
+          {% else %}
+          <span class="llmu-muted">{{ unrouted_notes.get(row.feature) or 'Not a chat model' }}</span>
+          {% endif %}
         </td>
         <td data-value="{{ row.models|join(', ') }}">{% if row.models %}{{ row.models|join(', ') }}{% else %}<span class="llmu-muted">{{ 'Not reported' if row.requests else 'Not in range' }}</span>{% endif %}</td>
         <td data-value="{{ row.requests }}">{{ "{:,}".format(row.requests) }}</td>

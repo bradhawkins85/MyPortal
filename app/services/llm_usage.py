@@ -266,7 +266,8 @@ def infer_feature_from_stack() -> str | None:
             __name__, "app.services.module_dispatch",
             "app.services.module_runtime",
         } or (module == "app.services.modules" and names[0] in {
-            "trigger_module", "_invoke_ollama",
+            "trigger_module", "_invoke_ollama", "_invoke_ollama_once",
+            "invoke_llm_with_settings",
         })
         if fallback is None and module.startswith("app.") and not infrastructure:
             fallback = f"{module}.{names[0]}"

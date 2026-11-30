@@ -24,6 +24,40 @@ admins only) shows how much MyPortal uses its LLM providers.
   queue state and history-window controls can further narrow the results.
 - **Usage by model** – the same totals per provider and model.
 
+- **Model routing** – the model each tier runs on and the fallback provider,
+  if one is set. See *Model tiers and fallback* below.
+- **Model tier** column – choose *Fast*, *Standard* or *Reasoning* for each
+  function and click **Save**. The default tier is marked *(default)*.
+
+## Model tiers and fallback
+
+Every function that uses the shared AI module (Administration → Modules →
+Ollama) runs on a tier:
+
+| Tier | Use | Model |
+|---|---|---|
+| Fast | Short structured jobs: ticket and article tags, classification, renaming, link checks | `OLLAMA_FAST_MODEL` |
+| Standard | Everyday writing: summaries, replies, insights, the Agent | `OLLAMA_MODEL` |
+| Reasoning | Longer analysis: report queries | `OLLAMA_REASONING_MODEL` |
+
+A tier with no model of its own uses `OLLAMA_MODEL`, so nothing changes until a
+tier model is set. A model named by the caller (for example
+`REPORT_QUERY_BUILDER_MODEL`) still wins. The AI troubleshooter, health checks,
+minidump analysis, RMM findings and the Marketing Assistant use the
+troubleshooter AI settings (`TROUBLESHOOT_LLM_*`) and show *Uses the
+troubleshooter AI settings* instead of a tier. Embeddings and speech
+transcription show *Not a chat model*.
+
+Set `OLLAMA_FALLBACK_PROVIDER`, `OLLAMA_FALLBACK_BASE_URL`,
+`OLLAMA_FALLBACK_MODEL` and `OLLAMA_FALLBACK_API_KEY` to name a backup
+provider. When a request to the main provider fails it is sent once to the
+fallback. A streamed answer that has already started showing is not retried.
+Both attempts appear in the webhook monitor and in the usage figures.
+
+Tier choices are audited (`llm_usage.tier.update`) and available through the
+API: `GET /api/admin/llm-usage/tiers` and
+`PUT /api/admin/llm-usage/tiers/{feature}` with `{"tier": "fast"}`.
+
 The same data is available as JSON from `GET /api/admin/llm-usage?start=YYYY-MM-DD&end=YYYY-MM-DD`.
 
 ## How usage is recorded

@@ -460,6 +460,18 @@ def page_client(monkeypatch):
         }
 
     monkeypatch.setattr(llm_usage, "build_report", fake_build_report)
+
+    async def fake_ai_settings():
+        return {"provider": "ollama", "model": "llama3", "fast_model": "qwen-small"}
+
+    async def fake_overrides():
+        return {"agent": "reasoning"}
+
+    from app.services import llm_routing
+
+    monkeypatch.setattr(modules, "ollama_runtime_settings", fake_ai_settings)
+    monkeypatch.setattr(llm_routing.tiers_repo, "list_overrides", fake_overrides)
+    llm_routing.invalidate_cache()
     # Exercise the real page and template without unrelated navigation DB reads.
     environment = Environment(
         loader=ChoiceLoader([
@@ -475,7 +487,9 @@ def page_client(monkeypatch):
     monkeypatch.setattr(main_module, "_render_template", render)
     page_app = FastAPI()
     page_app.add_api_route("/admin/llm-usage", main_module.admin_llm_usage_page)
+    page_app.add_api_route("/admin/llm-usage/tiers", main_module.admin_llm_usage_set_tier, methods=["POST"])
     yield TestClient(page_app)
+    llm_routing.invalidate_cache()
 
 
 def test_llm_usage_page_renders_date_range_and_function_share(page_client):
@@ -497,6 +511,67 @@ def test_llm_usage_page_renders_date_range_and_function_share(page_client):
     assert 'href="/admin/webhooks?llm_feature=agent&amp;llm_start=2026-10-01&amp;llm_end=2026-10-02"' in body
     assert 'aria-label="View 1 failed webhook calls for Sophia (search)"' in body
     assert "historical requests (25 tokens) have no saved caller data" in body
+
+
+def test_llm_usage_page_shows_model_routing_and_tier_choices(page_client):
+    body = page_client.get("/admin/llm-usage?start=2026-10-01&end=2026-10-02").text
+
+    assert ">Model routing</h2>" in body
+    assert "<code>qwen-small</code>" in body
+    assert "Uses the standard model" in body  # reasoning tier has no model of its own
+    assert 'action="/admin/llm-usage/tiers"' in body
+    assert '<input type="hidden" name="feature" value="agent">' in body
+    assert '<input type="hidden" name="return_query" value="start=2026-10-01&amp;end=2026-10-02">' in body
+    assert '<option value="reasoning" selected>Reasoning</option>' in body
+    assert '<option value="standard">Standard (default)</option>' in body
+    assert '<option value="fast" selected>Fast (default)</option>' in body
+    assert "OLLAMA_FALLBACK_MODEL" in body
+
+
+def test_llm_usage_tier_form_saves_and_audits(page_client, monkeypatch):
+    from app.services import llm_routing
+
+    saved: list[tuple] = []
+    audits: list[dict] = []
+
+    async def fake_set_tier(feature, tier, *, user_id):
+        saved.append((feature, tier, user_id))
+
+    async def fake_record(**kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(llm_routing, "set_tier", fake_set_tier)
+    monkeypatch.setattr(main_module.audit_service, "record", fake_record)
+
+    response = page_client.post(
+        "/admin/llm-usage/tiers",
+        data={"feature": "ticket_ai_summary", "tier": "Reasoning", "return_query": "start=2026-10-01&end=2026-10-02"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code in (302, 303)
+    assert response.headers["location"].startswith("/admin/llm-usage?start=2026-10-01&end=2026-10-02#llmu-features-heading")
+    assert saved == [("ticket_ai_summary", "reasoning", 1)]
+    assert audits[0]["action"] == "llm_usage.tier.update"
+    assert audits[0]["after"] == {"feature": "ticket_ai_summary", "tier": "reasoning"}
+
+
+def test_llm_usage_tier_form_rejects_unknown_function_and_unsafe_return(page_client, monkeypatch):
+    from app.services import llm_routing
+
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("must not save")
+
+    monkeypatch.setattr(llm_routing, "set_tier", must_not_run)
+
+    response = page_client.post(
+        "/admin/llm-usage/tiers",
+        data={"feature": "not_a_feature", "tier": "fast", "return_query": "//evil.example"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code in (302, 303)
+    assert response.headers["location"].startswith("/admin/llm-usage#llmu-features-heading")
 
 
 @pytest.mark.parametrize("service_name", ["ai_troubleshooter", "marketing_assistant", "rmm_findings", "rag_index"])

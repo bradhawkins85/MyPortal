@@ -175,6 +175,7 @@ from app.security.menu_permissions import (
     menu_has_access,
 )
 from app.repositories import site_settings as site_settings_repo
+from app.schemas.llm_usage import LLMFeatureTierUpdate
 from app.security.cache_control import CacheControlMiddleware
 from app.security.client_ip import get_client_ip
 from app.security.csrf import CSRFMiddleware
@@ -8008,11 +8009,16 @@ async def admin_ai_quality_page(request: Request):
     from app.repositories import ai_quality as quality_repo
     from app.services import llm_usage
 
+    now = datetime.now(timezone.utc)
+    trends = await quality_repo.helpful_trend_by_feature(now=now)
     feature_groups = [
-        {**group, "label": llm_usage.feature_label(group["feature"])}
+        {**group, "label": llm_usage.feature_label(group["feature"]), "trend": trends.get(group["feature"])}
         for group in await quality_repo.aggregate_by_feature()
     ]
-    overview = await quality_repo.rating_overview(since=datetime.now(timezone.utc) - timedelta(days=30))
+    overview = await quality_repo.rating_overview(since=now - timedelta(days=30))
+    overview["features_declining"] = sum(
+        1 for trend in trends.values() if trend.get("trend") == "down"
+    )
     learned_links = [{**link, "label": _learned_link_label(link)} for link in await quality_repo.learned_links()]
     from app.services import ai_text_learning
 
@@ -8133,14 +8139,110 @@ async def admin_llm_usage_page(
         {"label": label, "start": (today - timedelta(days=days - 1)).isoformat(), "end": today.isoformat()}
         for label, days in (("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90))
     ]
+    from app.services import llm_routing
+
+    report = await llm_usage.build_report(start_date, end_date)
+    ai_settings = await modules_service.ollama_runtime_settings()
+    tiers = await llm_routing.tier_assignments([row["feature"] for row in report["features"]])
     return await _render_template(
         "admin/llm_usage.html", request, current_user,
         extra={
             "title": "LLM Usage",
-            "report": await llm_usage.build_report(start_date, end_date),
+            "report": report,
             "presets": presets,
+            "routing": llm_routing.routing_summary(ai_settings),
+            "tiers": tiers,
+            "unrouted_notes": {
+                row["feature"]: llm_routing.unrouted_note(row["feature"]) for row in report["features"]
+            },
+            "tier_options": [
+                {"value": tier, "label": llm_routing.TIER_LABELS[tier]} for tier in llm_routing.TIERS
+            ],
+            "return_query": request.url.query,
         },
     )
+
+
+async def _apply_llm_tier(
+    request: Request, current_user: Mapping[str, Any], feature: str, tier: str
+) -> str | None:
+    """Store a feature's model tier; return an error message on failure."""
+
+    from app.services import llm_routing, llm_usage
+
+    if feature not in llm_usage.FEATURES_BY_KEY:
+        return "Choose a MyPortal function to change."
+    previous = await llm_routing.tier_for(feature)
+    try:
+        await llm_routing.set_tier(feature, tier, user_id=int(current_user["id"]))
+    except ValueError as exc:
+        return str(exc)
+    await audit_service.record(
+        action="llm_usage.tier.update",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="llm_feature",
+        entity_id=None,
+        before={"feature": feature, "tier": previous},
+        after={"feature": feature, "tier": tier},
+    )
+    return None
+
+
+@app.post("/admin/llm-usage/tiers", response_class=HTMLResponse)
+async def admin_llm_usage_set_tier(request: Request):
+    """Choose which model tier one MyPortal function runs on."""
+
+    current_user, redirect = await _require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    feature = str(form.get("feature") or "").strip()
+    tier = str(form.get("tier") or "").strip().lower()
+    return_query = str(form.get("return_query") or "").strip()
+    destination = "/admin/llm-usage"
+    if return_query and len(return_query) <= 200 and all(
+        char.isalnum() or char in "=&-_" for char in return_query
+    ):
+        destination += "?" + return_query
+    destination += "#llmu-features-heading"
+    error = await _apply_llm_tier(request, current_user, feature, tier)
+    if error:
+        return flash_redirect(destination, error, "error")
+    from app.services import llm_usage
+
+    return flash_redirect(destination, f"{llm_usage.feature_label(feature)} model tier saved.", "success")
+
+
+@app.get("/api/admin/llm-usage/tiers", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_tiers(_: dict = Depends(require_super_admin)):
+    """List the model tier each MyPortal AI function runs on, and the configured tier models and fallback."""
+
+    from app.services import llm_routing, llm_usage
+
+    features = [feature.key for feature in llm_usage.FEATURES]
+    return JSONResponse(jsonable_encoder({
+        "routing": llm_routing.routing_summary(await modules_service.ollama_runtime_settings()),
+        "tiers": await llm_routing.tier_assignments(features),
+    }))
+
+
+@app.put("/api/admin/llm-usage/tiers/{feature}", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_set_tier(
+    feature: str,
+    body: LLMFeatureTierUpdate,
+    request: Request,
+    current_user: dict = Depends(require_super_admin),
+):
+    """Choose the model tier (fast, standard or reasoning) one MyPortal AI function runs on."""
+
+    from app.services import llm_routing
+
+    error = await _apply_llm_tier(request, current_user, feature, body.tier.strip().lower())
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
+    assignments = await llm_routing.tier_assignments([feature])
+    return JSONResponse({"feature": feature, **assignments[feature]})
 
 
 @app.get("/api/admin/llm-usage", response_class=JSONResponse, tags=["LLM Usage"])
