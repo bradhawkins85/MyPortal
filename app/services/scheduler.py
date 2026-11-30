@@ -642,6 +642,17 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Prune automation event checks (why an automation did or did not run)
+        # older than 30 days. Daily at 02:20.
+        if not self._scheduler.get_job("automation-event-checks-prune"):
+            self._scheduler.add_job(
+                self._run_automation_event_checks_prune,
+                CronTrigger(hour=2, minute=20, timezone=self._scheduler.timezone),
+                id="automation-event-checks-prune",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         # Prune RMM event log entries older than EVENT_LOG_RETENTION_DAYS from
         # the separate event log database, and move older entries' messages
         # into shared storage. Daily at 03:30; a no-op when that database is
@@ -745,6 +756,21 @@ class SchedulerService:
                     )
             except Exception as exc:
                 log_error("Audit log prune failed", error=str(exc))
+
+    async def _run_automation_event_checks_prune(self) -> None:
+        """Drop automation event checks older than the retention window."""
+        from app.repositories import automations as automation_repo
+
+        async with db.acquire_lock("automation_event_checks_prune", timeout=1) as lock_acquired:
+            if not lock_acquired:
+                return
+            try:
+                await automation_repo.prune_event_checks(
+                    datetime.now(timezone.utc)
+                    - timedelta(days=automation_repo.EVENT_CHECK_RETENTION_DAYS)
+                )
+            except Exception as exc:
+                log_error("Automation event checks prune failed", error=str(exc))
 
     async def _run_ai_feedback_lessons(self) -> None:
         """Rebuild AI text lessons on one worker at a time."""

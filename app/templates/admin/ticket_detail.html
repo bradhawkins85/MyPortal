@@ -2152,6 +2152,37 @@
         <button type="button" class="modal__close" data-ticket-automation-history-close aria-label="Close">×</button>
       </header>
       <div class="modal__body">
+        <section class="ticket-automation-checks" aria-labelledby="ticket-automation-checks-title">
+          <h3 class="card__title" id="ticket-automation-checks-title">Why automations did or didn't run</h3>
+          <p class="card__subtitle">Each time this ticket was created, updated or replied to (including by email), every automation for that trigger was checked. Conditions that were not met are explained here. Kept for 30 days.</p>
+          <div class="management__toolbar">
+            <div class="management__toolbar-search">
+              <input type="search" class="form-input" placeholder="Filter checks" aria-label="Filter automation checks" data-table-filter="ticket-automation-checks-table" />
+            </div>
+            <label class="form-checkbox">
+              <input type="checkbox" data-ticket-automation-checks-skipped-only />
+              <span>Only show automations that did not run</span>
+            </label>
+          </div>
+          <div class="table-wrapper">
+            <table class="table" id="ticket-automation-checks-table" data-table data-table-id="ticket-automation-checks">
+              <caption class="visually-hidden">Automation checks for this ticket</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-sort="string" data-column-key="checked_at">When</th>
+                  <th scope="col" data-sort="string" data-column-key="event">Trigger</th>
+                  <th scope="col" data-sort="string" data-column-key="automation">Automation</th>
+                  <th scope="col" data-sort="string" data-column-key="outcome">Result</th>
+                  <th scope="col" data-column-key="reason">Why</th>
+                </tr>
+              </thead>
+              <tbody data-ticket-automation-checks-rows>
+                <tr><td colspan="5" class="table__empty">Open the audit trail to load automation checks.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <h3 class="card__title">Actions performed</h3>
         <p class="card__subtitle">Automation actions recorded against ticket #{{ ticket.ticket_number or ticket.id }}.</p>
         <div class="management__toolbar">
           <div class="management__toolbar-search">

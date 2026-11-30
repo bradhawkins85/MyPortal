@@ -27,3 +27,8 @@ async def handle_event(
         handler = automations_service.handle_event
         register_event_handler(handler)
     return await handler(event_name, context)
+
+
+async def record_event_not_sent(event_name: str, ticket_id: int, reason: str) -> None:
+    automations_service = import_module("app.services.automations")
+    await automations_service.record_event_not_sent(event_name, ticket_id, reason)

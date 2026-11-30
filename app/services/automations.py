@@ -1021,6 +1021,45 @@ def _operator_filters_match(
     return True
 
 
+_FILTER_OPERATOR_KEYS: dict[str, str] = {
+    "equals": "equals",
+    "not_equals": "not_equals",
+    "not equals": "not_equals",
+    "not-equals": "not_equals",
+    "in": "in",
+    "not_in": "not_in",
+    "not in": "not_in",
+    "not-in": "not_in",
+    "gt": "greater_than",
+    "greater_than": "greater_than",
+    "greater than": "greater_than",
+    "greater-than": "greater_than",
+    "gte": "greater_than_or_equal",
+    "greater_than_or_equal": "greater_than_or_equal",
+    "greater than or equal": "greater_than_or_equal",
+    "greater-than-or-equal": "greater_than_or_equal",
+    "lt": "less_than",
+    "less_than": "less_than",
+    "less than": "less_than",
+    "less-than": "less_than",
+    "lte": "less_than_or_equal",
+    "less_than_or_equal": "less_than_or_equal",
+    "less than or equal": "less_than_or_equal",
+    "less-than-or-equal": "less_than_or_equal",
+    "starts_with": "starts_with",
+    "starts with": "starts_with",
+    "starts-with": "starts_with",
+    "ends_with": "ends_with",
+    "ends with": "ends_with",
+    "ends-with": "ends_with",
+    "contains": "contains",
+    "not_contains": "not_contains",
+    "not contains": "not_contains",
+    "not-contains": "not_contains",
+    "regex": "regex",
+}
+
+
 def _filters_match(
     filters: Mapping[str, Any] | None, context: Mapping[str, Any] | None
 ) -> bool:
@@ -1059,44 +1098,7 @@ def _filters_match(
     if "not" in filters:
         return not _filters_match(filters.get("not"), context)
 
-    operator_keys = {
-        "equals": "equals",
-        "not_equals": "not_equals",
-        "not equals": "not_equals",
-        "not-equals": "not_equals",
-        "in": "in",
-        "not_in": "not_in",
-        "not in": "not_in",
-        "not-in": "not_in",
-        "gt": "greater_than",
-        "greater_than": "greater_than",
-        "greater than": "greater_than",
-        "greater-than": "greater_than",
-        "gte": "greater_than_or_equal",
-        "greater_than_or_equal": "greater_than_or_equal",
-        "greater than or equal": "greater_than_or_equal",
-        "greater-than-or-equal": "greater_than_or_equal",
-        "lt": "less_than",
-        "less_than": "less_than",
-        "less than": "less_than",
-        "less-than": "less_than",
-        "lte": "less_than_or_equal",
-        "less_than_or_equal": "less_than_or_equal",
-        "less than or equal": "less_than_or_equal",
-        "less-than-or-equal": "less_than_or_equal",
-        "starts_with": "starts_with",
-        "starts with": "starts_with",
-        "starts-with": "starts_with",
-        "ends_with": "ends_with",
-        "ends with": "ends_with",
-        "ends-with": "ends_with",
-        "contains": "contains",
-        "not_contains": "not_contains",
-        "not contains": "not_contains",
-        "not-contains": "not_contains",
-        "regex": "regex",
-    }
-    for filter_key, operator in operator_keys.items():
+    for filter_key, operator in _FILTER_OPERATOR_KEYS.items():
         comparison_filters = filters.get(filter_key)
         if isinstance(comparison_filters, Mapping):
             return _operator_filters_match(
@@ -1134,6 +1136,131 @@ def _filters_match(
             if not _value_matches(actual, expected):
                 return False
     return True
+
+
+_OPERATOR_PHRASES: dict[str, str] = {
+    "equals": "is",
+    "not_equals": "is not",
+    "in": "is one of",
+    "not_in": "is not one of",
+    "greater_than": "is greater than",
+    "greater_than_or_equal": "is at least",
+    "less_than": "is less than",
+    "less_than_or_equal": "is at most",
+    "starts_with": "starts with",
+    "ends_with": "ends with",
+    "contains": "contains",
+    "not_contains": "does not contain",
+    "regex": "matches the pattern",
+}
+
+
+def _describe_filter_value(value: Any) -> str:
+    if value is None or value == "":
+        return "empty"
+    if isinstance(value, Mapping):
+        text = json.dumps(value, default=str)
+    elif isinstance(value, (list, tuple, set)):
+        text = ", ".join(str(item) for item in value) or "empty"
+    else:
+        text = str(value)
+    text = " ".join(text.split())
+    if len(text) > 120:
+        text = text[:117] + "..."
+    return f"\"{text}\""
+
+
+def _lookup_filter_value(context: Mapping[str, Any] | None, key: str) -> Any:
+    actual = _resolve_context_value(context, key)
+    if actual is None and "." not in key and isinstance(context, Mapping):
+        ticket_ctx = context.get("ticket")
+        if isinstance(ticket_ctx, Mapping):
+            fallback = _resolve_context_value(ticket_ctx, key)
+            if fallback is not None:
+                actual = fallback
+    return actual
+
+
+def explain_filter_mismatch(
+    filters: Mapping[str, Any] | None,
+    context: Mapping[str, Any] | None,
+    *,
+    prefix: str = "",
+) -> str:
+    """Describe, in plain English, the first trigger condition that failed."""
+
+    generic = "The trigger conditions did not match this event."
+    if not isinstance(filters, Mapping):
+        return "The trigger conditions are not in a supported format."
+
+    if "any" in filters:
+        options = filters["any"]
+        if not isinstance(options, Sequence) or isinstance(options, (str, bytes)):
+            return "The 'any of' conditions are not in a supported format."
+        reasons = [
+            explain_filter_mismatch(
+                option if isinstance(option, Mapping) else {"match": option},
+                context,
+                prefix=prefix,
+            )
+            for option in options
+        ]
+        if not reasons:
+            return "The 'any of' group has no conditions."
+        shown = reasons[:3]
+        more = len(reasons) - len(shown)
+        summary = " OR ".join(shown)
+        if more > 0:
+            summary += f" (and {more} more)"
+        return f"None of the alternative conditions matched: {summary}"
+
+    if "all" in filters:
+        requirements = filters["all"]
+        if not isinstance(requirements, Sequence) or isinstance(requirements, (str, bytes)):
+            return "The 'all of' conditions are not in a supported format."
+        for requirement in requirements:
+            candidate = (
+                requirement if isinstance(requirement, Mapping) else {"match": requirement}
+            )
+            if not _filters_match(candidate, context):
+                return explain_filter_mismatch(candidate, context, prefix=prefix)
+        return generic
+
+    if "not" in filters:
+        return "An excluded ('not') condition matched this event."
+
+    for filter_key, operator in _FILTER_OPERATOR_KEYS.items():
+        comparison_filters = filters.get(filter_key)
+        if isinstance(comparison_filters, Mapping):
+            if not comparison_filters:
+                return "A condition group has no fields."
+            phrase = _OPERATOR_PHRASES.get(operator, operator.replace("_", " "))
+            for key, expected in comparison_filters.items():
+                actual = _lookup_filter_value(context, str(key))
+                if not _compare_values(actual, expected, operator):
+                    return (
+                        f"{prefix}{key} {phrase} {_describe_filter_value(expected)}"
+                        f" was not true (value was {_describe_filter_value(actual)})."
+                    )
+            return generic
+
+    matchers = filters.get("match") if isinstance(filters.get("match"), Mapping) else filters
+    for key, expected in matchers.items():
+        lookup_key = str(key)
+        actual = _lookup_filter_value(context, lookup_key)
+        if isinstance(expected, Mapping):
+            if not isinstance(actual, Mapping):
+                return f"{prefix}{lookup_key} has no value for this event."
+            if not _filters_match(expected, actual):
+                return explain_filter_mismatch(
+                    expected, actual, prefix=f"{prefix}{lookup_key}."
+                )
+        elif not _value_matches(actual, expected):
+            return (
+                f"{prefix}{lookup_key} is {_describe_filter_value(expected)} was not true"
+                f" (value was {_describe_filter_value(actual)})."
+            )
+    return generic
 
 
 def _serialise_datetime(value: Any) -> str | None:
@@ -2415,12 +2542,29 @@ async def handle_event(
         return []
 
     matched: list[dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
+
+    def _check(automation: Mapping[str, Any], outcome: str, reason: str | None) -> None:
+        checks.append(
+            {
+                "automation_id": automation.get("id"),
+                "automation_name": automation.get("name"),
+                "outcome": outcome,
+                "reason": reason,
+            }
+        )
+
     if any(_references_business_hours(automation) for automation in automations):
         context = await _attach_business_hours_context(context)
     for automation in automations:
         filters = automation.get("trigger_filters")
         filters_mapping = filters if isinstance(filters, Mapping) else None
         if not _filters_match(filters_mapping, context):
+            try:
+                reason = explain_filter_mismatch(filters_mapping, context)
+            except Exception:  # pragma: no cover - diagnostics must never block events
+                reason = "The trigger conditions did not match this event."
+            _check(automation, "conditions_not_met", reason)
             continue
         automation_id = int(automation.get("id"))
         if not _claim_reply_event_execution(automation_id, event_key, context):
@@ -2431,12 +2575,19 @@ async def handle_event(
                     "reason": "duplicate_reply_event",
                 }
             )
+            _check(
+                automation,
+                "skipped_duplicate",
+                "Already ran for this reply moments ago (the reply raised both "
+                "'Ticket updated' and 'Ticket replied').",
+            )
             continue
         gated = await _apply_business_hours_gate(
             automation, context, event_name=event_key, allow_pause=True
         )
         if gated is not None:
             matched.append(gated)
+            _check(automation, "business_hours", _describe_business_hours_gate(gated))
             continue
         _schedule_background_execution(
             _execute_automation(automation, context=context),
@@ -2448,7 +2599,120 @@ async def handle_event(
                 "status": "queued",
             }
         )
+        _check(automation, "queued", "Conditions matched; the actions were started.")
+
+    await _record_event_checks(event_key, context, checks)
     return matched
 
 
+def _describe_business_hours_gate(gated: Mapping[str, Any]) -> str:
+    if gated.get("status") == "failed":
+        return "Outside business hours, and it could not be held until opening time."
+    run_after = gated.get("run_after")
+    if run_after:
+        return f"Outside business hours; held to run after {run_after}."
+    return "Outside business hours; the automation is set to skip."
+
+
+def _context_actor_type(context: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(context, Mapping):
+        return None
+    update = context.get("ticket_update")
+    if isinstance(update, Mapping) and update.get("actor_type"):
+        return str(update.get("actor_type"))
+    return None
+
+
+async def _record_event_checks(
+    event_key: str,
+    context: Mapping[str, Any] | None,
+    checks: list[dict[str, Any]],
+) -> None:
+    """Persist the per-automation outcome of a ticket event for diagnostics."""
+
+    ticket_id, _ = _context_ticket_identity(context)
+    if ticket_id is None:
+        return
+    if not checks:
+        checks = [
+            {
+                "automation_id": None,
+                "automation_name": None,
+                "outcome": "no_automations",
+                "reason": "No active automation uses this trigger.",
+            }
+        ]
+    try:
+        await automation_repo.record_event_checks(
+            event_name=event_key,
+            ticket_id=ticket_id,
+            actor_type=_context_actor_type(context),
+            checks=checks,
+        )
+    except Exception as exc:  # pragma: no cover - diagnostics must never block events
+        logger.warning(
+            "Failed to record automation event checks",
+            event=event_key,
+            ticket_id=ticket_id,
+            error=str(exc),
+        )
+
+
+async def record_event_not_sent(event_name: str, ticket_id: int, reason: str) -> None:
+    """Record that a ticket event was not sent to automations at all."""
+
+    try:
+        await automation_repo.record_event_checks(
+            event_name=str(event_name or "").strip().lower() or "unknown",
+            ticket_id=ticket_id,
+            actor_type=None,
+            checks=[
+                {
+                    "automation_id": None,
+                    "automation_name": None,
+                    "outcome": "not_sent",
+                    "reason": reason,
+                }
+            ],
+        )
+    except Exception as exc:  # pragma: no cover - diagnostics must never block events
+        logger.warning(
+            "Failed to record automation event checks",
+            event=event_name,
+            ticket_id=ticket_id,
+            error=str(exc),
+        )
+
+
 automation_dispatch.register_event_handler(handle_event)
+
+
+_EVENT_CHECK_OUTCOME_LABELS: dict[str, tuple[str, str]] = {
+    "queued": ("Ran", "success"),
+    "conditions_not_met": ("Conditions not met", "warning"),
+    "skipped_duplicate": ("Skipped (duplicate)", "neutral"),
+    "business_hours": ("Business hours", "info"),
+    "no_automations": ("No automations", "neutral"),
+    "not_sent": ("Not sent to automations", "danger"),
+}
+
+
+def describe_event_check(check: Mapping[str, Any]) -> dict[str, Any]:
+    """Add plain-English labels to a stored automation event check."""
+
+    record = dict(check)
+    event_name = str(record.get("event_name") or "")
+    labels = {option["value"]: option["label"] for option in TRIGGER_EVENTS}
+    canonical = event_name
+    for primary, aliases in _EVENT_ALIASES.items():
+        if event_name in aliases:
+            canonical = primary
+            break
+    record["event_label"] = labels.get(canonical, event_name or "Unknown event")
+    outcome = str(record.get("outcome") or "")
+    label, variant = _EVENT_CHECK_OUTCOME_LABELS.get(
+        outcome, (outcome.replace("_", " ").capitalize() or "Unknown", "neutral")
+    )
+    record["outcome_label"] = label
+    record["outcome_variant"] = variant
+    return record

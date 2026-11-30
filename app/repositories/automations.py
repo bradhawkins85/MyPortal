@@ -585,3 +585,85 @@ async def list_history_for_ticket(ticket_id: int, *, limit: int = 200) -> list[A
         (ticket_id, limit),
     )
     return [_normalise_history(row) for row in rows]
+
+
+AutomationEventCheckRecord = dict[str, Any]
+EVENT_CHECK_RETENTION_DAYS = 30
+
+
+async def record_event_checks(
+    *,
+    event_name: str,
+    ticket_id: int | None,
+    actor_type: str | None,
+    checks: list[dict[str, Any]],
+    checked_at: datetime | None = None,
+) -> None:
+    """Store why each automation did or did not run for one event."""
+
+    if not checks:
+        return
+    await _ensure_connection()
+    stamp = _prepare_for_storage(checked_at or datetime.now(timezone.utc))
+    rows = [
+        (
+            stamp,
+            event_name[:128],
+            ticket_id,
+            check.get("automation_id"),
+            (str(check["automation_name"])[:255] if check.get("automation_name") else None),
+            str(check.get("outcome") or "unknown")[:32],
+            check.get("reason"),
+            (actor_type[:32] if actor_type else None),
+        )
+        for check in checks
+    ]
+    for row in rows:
+        await db.execute(
+            """
+            INSERT INTO automation_event_checks (
+                checked_at, event_name, ticket_id, automation_id, automation_name,
+                outcome, reason, actor_type
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            row,
+        )
+
+
+async def list_event_checks_for_ticket(
+    ticket_id: int, *, limit: int = 200
+) -> list[AutomationEventCheckRecord]:
+    await _ensure_connection()
+    rows = await db.fetch_all(
+        """
+        SELECT checks.*, automations.name AS current_automation_name
+        FROM automation_event_checks AS checks
+        LEFT JOIN automations ON automations.id = checks.automation_id
+        WHERE checks.ticket_id = ?
+        ORDER BY checks.checked_at DESC, checks.id DESC
+        LIMIT ?
+        """,
+        (ticket_id, limit),
+    )
+    results: list[AutomationEventCheckRecord] = []
+    for row in rows:
+        record = dict(row)
+        checked_at = record.get("checked_at")
+        if isinstance(checked_at, str):
+            with suppress(ValueError):
+                checked_at = datetime.fromisoformat(checked_at)
+        record["checked_at"] = _make_aware(checked_at)
+        current_name = record.pop("current_automation_name", None)
+        if current_name:
+            record["automation_name"] = current_name
+        results.append(record)
+    return results
+
+
+async def prune_event_checks(older_than: datetime) -> None:
+    await _ensure_connection()
+    await db.execute(
+        "DELETE FROM automation_event_checks WHERE checked_at < ?",
+        (_prepare_for_storage(older_than),),
+    )
