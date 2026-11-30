@@ -1,0 +1,88 @@
+/*
+ * RMM software deployment (/rmm/software). Builds on rmm_maintenance.css
+ * (.mw-* cards) and the .scf-* editor components with the shared tokens.
+ */
+
+.sw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.sw-chip__label {
+  color: var(--hf-muted);
+}
+
+.sw-chip code {
+  font-size: var(--font-size-sm);
+}
+
+.sw-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sw-history__item {
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-panel-raised);
+}
+
+.sw-history__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  cursor: pointer;
+}
+
+.sw-history__title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-base);
+}
+
+.sw-history__devices {
+  width: 100%;
+  margin: 0;
+  border-top: 1px solid var(--hf-line);
+}
+
+.sw-device-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin-bottom: var(--space-gap-base);
+}
+
+.sw-device-tools .form-input {
+  flex: 1 1 12rem;
+}
+
+.sw-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-base);
+  max-height: 22rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sw-devices [hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .sw-devices {
+    grid-template-columns: 1fr;
+  }
+}

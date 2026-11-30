@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% block title %}Software deployment{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_software.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Software deployment</span>
+    {% if packages %}
+      <div class="page-header-toolbar">
+        <label class="visually-hidden" for="sw-search">Find software</label>
+        <input id="sw-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find software" data-sw-search />
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions(([{"label": "+ Add software", "type": "link", "variant": "primary", "href": "/rmm/software?new=1#sw-modal", "attrs": {"data-sw-open": "", "aria-haspopup": "dialog", "aria-controls": "sw-modal"}}] if can_edit else []) + [{"label": "Patch management (Chocolatey)", "type": "link", "href": "/rmm/patching"}], menu_id="rmm-software-actions") }}
+{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}
+    <span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+{% set windows_count = devices | selectattr("platform", "equalto", "windows") | list | length %}
+{% set linux_count = devices | selectattr("platform", "equalto", "linux") | list | length %}
+{% set mac_count = devices | selectattr("platform", "equalto", "darwin") | list | length %}
+<div class="admin-grid sw-page">
+  {{ counter_strip([
+    {"label": "Windows devices", "value": windows_count, "variant": "neutral"},
+    {"label": "Linux devices", "value": linux_count, "variant": "neutral"},
+    {"label": "macOS devices", "value": mac_count, "variant": "neutral"},
+  ], total=packages | length, total_label="Applications") }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="sw-catalog-heading" data-sw-group>
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sw-catalog-heading">Applications</h2>
+      <p class="card__subtitle">Each application lists its package for every platform. Deploying it installs, upgrades or removes it with winget on Windows, apt or dnf on Linux and Homebrew on macOS. Devices without a package for their platform are skipped. Chocolatey packages stay under Patch management.</p>
+    </div></div>
+    {% if packages %}
+    <ul class="mw-list">
+      {% for item in packages %}
+      <li class="mw-card" data-sw-item data-sw-text="{{ (item.name ~ ' ' ~ (item.description or '') ~ ' ' ~ (item.platforms | map(attribute='value') | join(' '))) | lower }}">
+        <div class="mw-card__main">
+          <div class="mw-card__title">
+            <strong>{{ item.name }}</strong>
+            {% if item.company_id is none %}<span class="status status--info">Every company</span>{% endif %}
+          </div>
+          {% if item.description %}<p class="mw-card__reason">{{ item.description }}</p>{% endif %}
+          <ul class="mw-chips" aria-label="Packages">
+            {% for platform in item.platforms %}<li class="rmm-chip sw-chip sw-chip--{{ platform.manager }}"><span class="sw-chip__label">{{ platform.label }}</span> <code>{{ platform.value }}</code></li>{% endfor %}
+          </ul>
+        </div>
+        <div class="mw-card__actions">
+          {% if can_edit %}<a class="button button--secondary button--small" href="/rmm/software?deploy={{ item.id }}#sw-deploy" data-sw-deploy="{{ item.id }}" data-sw-name="{{ item.name }}" data-sw-platforms="{{ item.platforms | map(attribute='manager') | join(',') }}" aria-haspopup="dialog" aria-controls="sw-deploy">Deploy</a>{% endif %}
+          {% if item.can_edit %}
+          <a class="button button--ghost button--small" href="/rmm/software?package={{ item.id }}#sw-modal">Edit</a>
+          <form method="post" action="/rmm/software/{{ item.id }}/delete" data-confirm="Delete {{ item.name }}? Deployments already queued still run.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small button--danger">Delete</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="empty-state" data-sw-no-results hidden>No applications match your search.</p>
+    {% else %}
+    <p class="empty-state">No applications yet. Add one with its winget ID, apt or dnf package and Homebrew formula, then deploy it to any mix of Windows, Linux and Mac devices.{% if can_edit %} <a href="/rmm/software?new=1#sw-modal" data-sw-open aria-haspopup="dialog" aria-controls="sw-modal">+ Add your first application</a>{% endif %}</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" id="sw-history" aria-labelledby="sw-history-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sw-history-heading">Recent deployments</h2>
+      <p class="card__subtitle">The last 20 deployments for this company and how each device got on. Open a device's run for its full output.</p>
+    </div></div>
+    {% if deployments %}
+    <ul class="sw-history">
+      {% for item in deployments %}
+      <li class="sw-history__item">
+        <details>
+          <summary class="sw-history__summary">
+            <span class="sw-history__title"><strong>{{ item.action_label }} {{ item.package_name }}</strong> <span class="text-muted">{{ utc(item.created_at) }}{% if item.requested_by_email %} · {{ item.requested_by_email }}{% endif %}</span></span>
+            <span class="mw-chips">
+              {% if item.counts.success %}<span class="status status--success">{{ item.counts.success }} done</span>{% endif %}
+              {% if item.counts.info %}<span class="status status--info">{{ item.counts.info }} waiting</span>{% endif %}
+              {% if item.counts.danger %}<span class="status status--danger">{{ item.counts.danger }} failed</span>{% endif %}
+              {% if item.counts.warning %}<span class="status status--warning">{{ item.counts.warning }} timed out</span>{% endif %}
+              {% if item.counts.neutral %}<span class="status status--neutral">{{ item.counts.neutral }} skipped or cancelled</span>{% endif %}
+            </span>
+          </summary>
+          <table class="table sw-history__devices">
+            <caption class="visually-hidden">Devices in this deployment</caption>
+            <thead><tr><th scope="col">Device</th><th scope="col">Package manager</th><th scope="col">Result</th></tr></thead>
+            <tbody>
+              {% for device in item.devices %}
+              <tr>
+                <td>{% if device.asset_id %}<a href="/assets/{{ device.asset_id }}#scripts">{{ device.device_name }}</a>{% else %}{{ device.device_name }}{% endif %}</td>
+                <td>{{ {"winget": "winget", "brew": "Homebrew", "linux": "apt / dnf"}.get(device.manager, "—") }}</td>
+                <td><span class="status status--{{ device.status_variant }}">{{ device.status_label }}</span>{% if device.skipped_reason %} <span class="text-muted">{{ device.skipped_reason }}</span>{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">Nothing deployed yet. Choose <strong>Deploy</strong> on an application to send it to devices.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if can_edit %}
+{% set e = editing or {} %}
+{% set err = errors or {} %}
+<div class="modal scf-modal mw-modal" id="sw-modal" role="dialog" aria-modal="true" aria-labelledby="sw-modal-title" {% if not editing %}hidden{% endif %} data-sw-modal {% if editing %}data-sw-open-on-load{% endif %}>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/rmm/software{% if e.id %}/{{ e.id }}{% endif %}" data-sw-form novalidate>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div>
+        <p class="scf-preview__eyebrow">Software</p>
+        <h2 class="modal__title" id="sw-modal-title">{{ "Edit " ~ e.name if e.id else "Add software" }}</h2>
+        <p class="scf-editor__subtitle">Enter the application's package for each platform you deploy it to.</p>
+      </div>
+      <a href="/rmm/software" class="modal__close" data-modal-close aria-label="Close software editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="scf-grid">
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="sw-name">Name</label>
+            <input class="form-input" id="sw-name" name="name" maxlength="255" value="{{ e.name or '' }}" placeholder="e.g. Mozilla Firefox" required data-sw-input />
+            {% if err.name %}<p class="form-help form-help--error">{{ err.name }}</p>{% endif %}
+          </div>
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="sw-description">Description <span class="field-optional">optional</span></label>
+            <input class="form-input" id="sw-description" name="description" maxlength="2000" value="{{ e.description or '' }}" placeholder="What it is for, or which licence it needs" />
+          </div>
+        </div>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Packages</legend>
+          <p class="form-help">Leave a platform empty to skip its devices. IDs must match exactly; look them up with <code>winget search</code>, <code>apt-cache search</code>, <code>dnf search</code> or <code>brew search</code>.</p>
+          <div class="scf-grid">
+            {% for field, label, placeholder, help in [
+              ("winget_id", "Windows: winget ID", "Mozilla.Firefox", "Installed for the whole machine where the package allows it."),
+              ("apt_package", "Linux: apt package", "firefox", "Debian, Ubuntu and Proxmox VE."),
+              ("dnf_package", "Linux: dnf / yum package", "firefox", "Fedora, RHEL, Rocky and Alma Linux."),
+              ("brew_package", "macOS: Homebrew formula or cask", "firefox", "Runs as the user who owns Homebrew; Homebrew must already be installed."),
+            ] %}
+            <div class="form-field">
+              <label class="form-label" for="sw-{{ field }}">{{ label }} <span class="field-optional">optional</span></label>
+              <input class="form-input" id="sw-{{ field }}" name="{{ field }}" maxlength="128" value="{{ e[field] or '' }}" placeholder="{{ placeholder }}" autocomplete="off" spellcheck="false" aria-describedby="sw-{{ field }}-help" data-sw-input {% if err[field] %}aria-invalid="true"{% endif %} />
+              <p class="form-help" id="sw-{{ field }}-help">{{ help }}</p>
+              {% if err[field] %}<p class="form-help form-help--error">{{ err[field] }}</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          <label class="form-checkbox"><input type="checkbox" name="brew_cask" value="1" {% if e.brew_cask %}checked{% endif %} data-sw-input /> The Homebrew package is a cask (an app such as Firefox or Slack, not a command-line tool)</label>
+        </fieldset>
+        {% if is_super_admin %}
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Who can deploy it</legend>
+          <div class="ce-choice-list scf-choice-list">
+            <label class="scf-choice"><input type="radio" name="scope" value="company" {% if (e.scope or "company") == "company" %}checked{% endif %} /> <span>{{ company.name if company and company.name else "This company" }} only</span></label>
+            <label class="scf-choice"><input type="radio" name="scope" value="all" {% if e.scope == "all" %}checked{% endif %} /> <span>Every company</span></label>
+          </div>
+          {% if err.scope %}<p class="form-help form-help--error">{{ err.scope }}</p>{% endif %}
+        </fieldset>
+        {% else %}<input type="hidden" name="scope" value="company" />{% endif %}
+      </div>
+      <aside class="scf-preview" aria-label="Summary">
+        <p class="scf-preview__eyebrow">Deploys to</p>
+        <ul class="scf-preview__rules" data-sw-preview role="status" aria-live="polite">
+          <li>Enter a package for at least one platform.</li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/rmm/software" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save software</button>
+    </footer>
+  </form>
+</div>
+
+{% set d = deploying or {} %}
+<div class="modal scf-modal mw-modal" id="sw-deploy" role="dialog" aria-modal="true" aria-labelledby="sw-deploy-title" {% if not deploying %}hidden{% endif %} data-sw-deploy-modal {% if deploying %}data-sw-open-on-load{% endif %}>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/rmm/software/{{ d.id or 0 }}/deploy" data-sw-deploy-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div>
+        <p class="scf-preview__eyebrow">Deploy</p>
+        <h2 class="modal__title" id="sw-deploy-title" data-sw-deploy-name>{{ d.name or "Deploy software" }}</h2>
+        <p class="scf-editor__subtitle">Choose what to do and which devices. Each device runs it as soon as its agent is free.</p>
+      </div>
+      <a href="/rmm/software" class="modal__close" data-modal-close aria-label="Close deploy dialog"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Action</legend>
+          <div class="scf-type-grid mw-type-grid">
+            {% for value, label, help in [("install", "Install", "Add it where it is missing"), ("upgrade", "Upgrade", "Update it, or install it if missing"), ("uninstall", "Uninstall", "Remove it")] %}
+            <label class="scf-type-card">
+              <input type="radio" name="action" value="{{ value }}" {% if loop.first %}checked{% endif %} data-sw-action />
+              <span class="scf-type-card__label">{{ label }}</span>
+              <span class="scf-type-card__help">{{ help }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Devices</legend>
+          {% if devices %}
+          <div class="sw-device-tools">
+            <label class="visually-hidden" for="sw-device-search">Find a device</label>
+            <input id="sw-device-search" type="search" class="form-input" placeholder="Find a device" data-sw-device-search />
+            <button type="button" class="button button--ghost button--small" data-sw-select="all">Select all shown</button>
+            <button type="button" class="button button--ghost button--small" data-sw-select="none">Clear</button>
+          </div>
+          <ul class="sw-devices" aria-label="Devices with an RMM agent">
+            {% for device in devices %}
+            <li data-sw-device data-sw-platform="{{ device.platform }}" data-sw-device-text="{{ device.name | lower }}">
+              <label class="scf-choice"><input type="checkbox" name="asset_ids" value="{{ device.asset_id }}" {% if not device.asset_id %}disabled{% endif %} data-sw-device-box /> <span>{{ device.name }}</span> <span class="rmm-chip">{{ device.platform_label }}</span></label>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty-state">No devices with an active RMM agent yet. Install the agent from a device's asset page first.</p>
+          {% endif %}
+        </fieldset>
+      </div>
+      <aside class="scf-preview" aria-label="Summary">
+        <p class="scf-preview__eyebrow">In plain English</p>
+        <p class="mw-preview" data-sw-deploy-preview role="status" aria-live="polite">Choose devices to see what happens.</p>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/rmm/software" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary" data-sw-deploy-submit>Deploy</button>
+    </footer>
+  </form>
+</div>
+<noscript><style>#sw-modal[hidden], #sw-deploy[hidden] { display: none !important; } #sw-modal:not([hidden]), #sw-deploy:not([hidden]) { position: static; }</style></noscript>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script id="sw-deploy-packages" type="application/json">{{ packages | map(attribute="id") | list | tojson }}</script>
+  <script src="{{ static_url('/static/js/rmm_software.js') }}" defer></script>
+{% endblock %}

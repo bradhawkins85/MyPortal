@@ -39,6 +39,9 @@
 * ``GET /rmm/maintenance`` maintenance windows and snoozes: while one covers a
   device its checks hold their actions and event log rules raise no tickets
   (:mod:`app.services.rmm_maintenance`)
+* ``GET /rmm/software`` a catalog of applications with their winget, apt, dnf
+  and Homebrew packages, deployed (install, upgrade, uninstall) to chosen
+  devices through built-in scripts (:mod:`app.services.rmm_software`)
 * ``GET /rmm/vulnerabilities`` known CVEs (NVD, with CISA's actively exploited
   list) in the software the company's devices report, worst first
   (:mod:`app.services.vulnerabilities`); super admins sync and map software
@@ -80,6 +83,7 @@ from .maintenance_routes import router as maintenance_router
 from .vulnerability_routes import router as vulnerability_router
 from .remote_control_routes import router as remote_control_router
 from .result_rule_routes import router as result_rule_router
+from .software_routes import router as software_router
 from .patch_routes import router as patch_router
 from .printer_routes import router as printer_router
 from .windows_update_routes import router as windows_update_router
@@ -130,11 +134,11 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.39.0",
+    version="1.40.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,
-             vulnerability_router),
+             vulnerability_router, software_router),
     background_jobs=(rmm_scripts.folder_maintenance_loop, rmm_automation.automation_loop),
 )
 
