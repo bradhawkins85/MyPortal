@@ -101,12 +101,15 @@ async def company_overview_report_page(request: Request):
         return redirect
     if company is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    from app.services import report_summaries
+
     report = await company_report_layout.build(company_id, company)
     extra = {
         "title": "Company overview report",
         "report": report,
         "company": company,
         "can_configure_report": _can_configure_report(user, membership),
+        "report_summary": await report_summaries.latest(company_id),
     }
     return await _main()._render_template("reports/index.html", request, user, extra=extra)
 
@@ -158,12 +161,15 @@ async def company_overview_report_pdf(request: Request):
         except (ValueError, OSError):
             pdf_cover_image_data_uri = None
 
+    from app.services import report_summaries
+
     report = await company_report_layout.build(company_id, company)
     base_context = await _main()._build_base_context(
         request,
         user,
         extra={
             "report": report,
+            "report_summary": await report_summaries.latest(company_id),
             "company": company,
             "title": "Company overview report",
             "pdf_cover_image_data_uri": pdf_cover_image_data_uri,
@@ -198,6 +204,57 @@ async def company_overview_report_pdf(request: Request):
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+async def company_overview_report_summary_write(request: Request):
+    """Ask the AI to write the executive summary from the current report."""
+    from app.services import audit as audit_service
+    from app.services import company_report_layout, report_summaries
+
+    user, membership, company, company_id, redirect = await _load_report_context(request)
+    if redirect:
+        return redirect
+    if company is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    if not _can_configure_report(user, membership):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Report design permission required")
+    destination = "/reports/company-overview"
+    report = await company_report_layout.build(company_id, company)
+    try:
+        await report_summaries.write_summary(company_id, company, report, user_id=user.get("id"))
+    except report_summaries.SummaryError as exc:
+        return flash_redirect(destination, report_summaries.message_for(exc.code), "error")
+    await audit_service.log_action(
+        action="report.company_overview.summary_written",
+        user_id=user.get("id"),
+        entity_type="company",
+        entity_id=company_id,
+        metadata={"company_id": company_id},
+        request=request,
+    )
+    return flash_redirect(destination, "Summary written. Check it before sharing the report.", "success")
+
+
+async def company_overview_report_summary_delete(request: Request):
+    """Remove the executive summary from the report."""
+    from app.services import audit as audit_service
+    from app.services import report_summaries
+
+    user, membership, company, company_id, redirect = await _load_report_context(request)
+    if redirect:
+        return redirect
+    if not _can_configure_report(user, membership):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Report design permission required")
+    await report_summaries.remove(company_id)
+    await audit_service.log_action(
+        action="report.company_overview.summary_removed",
+        user_id=user.get("id"),
+        entity_type="company",
+        entity_id=company_id,
+        metadata={"company_id": company_id},
+        request=request,
+    )
+    return flash_redirect("/reports/company-overview", "Summary removed.", "success")
 
 
 async def company_overview_report_settings_page(request: Request):

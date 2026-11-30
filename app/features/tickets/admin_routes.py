@@ -22,6 +22,8 @@ Mirrors the routes that used to live in ``app/main.py``:
 * ``POST /admin/tickets/{ticket_id}/triage/dismiss``
 * ``POST /admin/tickets/{ticket_id}/triage/run``
 * ``POST /admin/tickets/{ticket_id}/time-entry-draft``
+* ``GET /admin/tickets/at-risk``
+* ``POST /admin/tickets/at-risk/sentiment``
 """
 
 from __future__ import annotations
@@ -586,6 +588,52 @@ async def admin_delete_attachment_blocklist_entry(entry_id: int, request: Reques
         "Attachment removed from the blocklist.",
         "success",
     )
+
+@router.get("/admin/tickets/at-risk", response_class=HTMLResponse)
+async def admin_tickets_at_risk_page(request: Request):
+    """Open tickets most likely to breach SLA or upset the customer, worst first."""
+    from app.services import ticket_risk
+
+    main_module = _main()
+    current_user, redirect = await main_module._require_helpdesk_page(request)
+    if redirect:
+        return redirect
+    queue = await ticket_risk.build_queue()
+    return await main_module._render_template(
+        "admin/tickets_at_risk.html",
+        request,
+        current_user,
+        extra={
+            "title": "At-risk tickets",
+            "risk_queue": queue,
+            "risk_counts": {
+                "total": len(queue),
+                "breached": sum(1 for item in queue if (item.get("sla") or {}).get("state") == "breached"),
+                "upset": sum(1 for item in queue if item.get("sentiment") in {"frustrated", "angry"}),
+                "unchecked": sum(1 for item in queue if item.get("needs_sentiment")),
+            },
+        },
+    )
+
+
+@router.post("/admin/tickets/at-risk/sentiment", response_class=HTMLResponse)
+async def admin_tickets_at_risk_sentiment(request: Request):
+    """Ask the AI how customers sound in their latest replies."""
+    from app.services import ticket_risk
+
+    main_module = _main()
+    current_user, redirect = await main_module._require_helpdesk_page(request)
+    if redirect:
+        return redirect
+    queue = await ticket_risk.build_queue()
+    checked = await ticket_risk.check_sentiment(queue)
+    message = (
+        f"Checked the customer's mood on {checked} ticket{'s' if checked != 1 else ''}."
+        if checked
+        else "No customer replies needed checking."
+    )
+    return flash_redirect("/admin/tickets/at-risk", message, "success")
+
 
 @router.get("/admin/tickets", response_class=HTMLResponse)
 async def admin_tickets_page(
