@@ -89,7 +89,7 @@
           {% for p in policies %}<tr>
             <td data-label="Policy"><span><strong>{{ p.name }}</strong><br>{% if p.kind == 'windows' %}Windows Update{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% else %}{{ p.package_id }}{% endif %}</span></td>
             <td data-label="Scope"><span>{{ 'Every company' if p.company_id is none else 'This company' }}{% if p.target_rules is not none %}<br>Advanced rules{% endif %}</span></td>
-            <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}</span></td>
+            <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}{% if p.deployment_window_label %}<br><span class="text-muted">Devices spread over {{ p.deployment_window_label }}</span>{% endif %}</span></td>
             <td data-label="Status"><span class="status status--{{ 'success' if p.is_enabled else 'neutral' }}">{{ 'On' if p.is_enabled else 'Off' }}</span></td>
             <td class="table__actions">{% if can_edit %}
               <details class="rmm-menu rmm-menu--end" data-rmm-menu>
@@ -221,7 +221,18 @@
               <div class="form-field"><label class="form-label" for="patch-cron">Schedule (cron)</label><input class="form-input" id="patch-cron" name="cron" value="{{ e.cron }}" required maxlength="128" aria-describedby="patch-cron-help"{% if errors.get('cron') %} aria-invalid="true"{% endif %}><p class="form-help" id="patch-cron-help">For example, <code>0 2 * * 0</code> runs every Sunday at 02:00.</p></div>
               <div class="form-field"><label class="form-label" for="patch-zone">Schedule time zone</label><input class="form-input" id="patch-zone" name="timezone" value="{{ e.timezone }}" required maxlength="64" placeholder="Australia/Brisbane"></div>
             </div>
-            <p class="form-help">Devices that are offline at the scheduled time run it once when they next check in, up until the next scheduled run.</p>
+            {% set window_options = deployment_windows or [(0, 'Start every device at once')] %}
+            {% set current_window = (e.deployment_window_minutes or 0) | int %}
+            <div class="form-field">
+              <label class="form-label" for="patch-window">Deployment window</label>
+              <select class="form-input" id="patch-window" name="deployment_window_minutes" aria-describedby="patch-window-help{% if errors.get('deployment_window_minutes') %} patch-window-error{% endif %}"{% if errors.get('deployment_window_minutes') %} aria-invalid="true"{% endif %}>
+                {% for minutes, label in window_options %}<option value="{{ minutes }}" {% if current_window == minutes %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                {% if current_window not in window_options | map('first') | list %}<option value="{{ current_window }}" selected>{{ current_window }} minutes</option>{% endif %}
+              </select>
+              <p class="form-help" id="patch-window-help">Spread the start of patching across this period after the scheduled time, so a site's devices do not all download updates at once and overload its internet connection. Each company's devices are spaced evenly through the window. Run now uses the same window.</p>
+              {% if errors.get('deployment_window_minutes') %}<p class="form-help form-help--error" id="patch-window-error">{{ errors.deployment_window_minutes }}</p>{% endif %}
+            </div>
+            <p class="form-help">Devices that are offline at their start time run it once when they next check in, up until the next scheduled run.</p>
           </div>
 
           <div class="ce-subsection" aria-labelledby="patch-step-devices">

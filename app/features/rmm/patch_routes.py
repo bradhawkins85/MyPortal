@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
@@ -63,6 +62,8 @@ async def render(request, context, editing=None, errors=None):
     policies = await repo.list_policies(company_id)
     for policy in policies:
         policy["can_edit"] = can_edit and (policy["company_id"] is not None or bool(user.get("is_super_admin")))
+        window = int((policy.get("settings") or {}).get("deployment_window_minutes") or 0)
+        policy["deployment_window_label"] = patching.window_label(window) if window else ""
     from app.repositories import rmm_windows_updates as updates_repo
     from app.services import rmm_windows_updates
 
@@ -73,6 +74,7 @@ async def render(request, context, editing=None, errors=None):
                "can_manage_sources": can_manage_sources,
                "is_super_admin": bool(user.get("is_super_admin")), "editing": editing, "errors": errors or {},
                "blocks": blocks, "feature_releases": patching.FEATURE_RELEASE_OPTIONS,
+               "deployment_windows": patching.DEPLOYMENT_WINDOW_OPTIONS,
                "policy_templates": [{"key": key, "name": sample["name"], "description": sample["description"]}
                                     for key, sample in patching.POLICY_TEMPLATES.items()] if can_edit else [],
                "categories": sorted(patching.CATEGORIES)})
@@ -161,17 +163,16 @@ async def run(policy_id: int, request: Request):
     user, _, company_id, _ = context
     policy = await editable(policy_id, company_id, user)
     policies = await repo.list_policies(policy.get("company_id"))
-    runs = []
     agents = await agents_repo.list_active_agents(company_id=policy.get("company_id"))
     applied_by_agent = await patching.effective_for_agents(policies, agents)
-    for agent in agents:
-        applied = applied_by_agent[int(agent["id"])]
-        run_id = await patching.queue(agent, applied, {policy_id}, patching.utcnow() + timedelta(minutes=15), user.get("id"))
-        if run_id:
-            runs.append(run_id)
+    # Run now still honours the deployment window; each run waits up to 15 minutes from its start.
+    runs = await patching.queue_fleet(agents, applied_by_agent, {policy_id}, patching.utcnow(), None, user.get("id"))
     await audit.record(action="rmm.patch.run", request=request, user_id=user.get("id"),
                        entity_type="rmm_patch_policy", entity_id=policy_id, metadata={"run_ids": runs})
-    return flash_redirect(PATH, f"Queued patching on {len(runs)} devices. View results in Scripts run history.", "success")
+    window = int(policy["settings"].get("deployment_window_minutes") or 0)
+    spread = f", spread over {patching.window_label(window)}" if window and len(runs) > 1 else ""
+    return flash_redirect(PATH, f"Queued patching on {len(runs)} devices{spread}. View results in Scripts run history.",
+                          "success")
 
 
 @router.post("/api/rmm/patching/targeting/preview")

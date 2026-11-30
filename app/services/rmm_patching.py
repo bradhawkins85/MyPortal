@@ -24,7 +24,14 @@ DEFAULTS = {"name": "", "scope": "company", "kind": "windows", "package_id": "",
             "is_enabled": True, "categories": ["Security Updates", "Critical Updates"], "deferral_days": 0,
             "reboot_mode": "never", "active_start": 8, "active_end": 18, "reboot_delay_minutes": 15,
             "install_missing": False, "ignore_pending_reboots": False, "ignore_checksums": False,
-            "target_release": ""}
+            "target_release": "", "deployment_window_minutes": 0}
+
+# Starting every device at once can saturate a site's internet connection, so a
+# policy can spread each company's devices over a window after the scheduled time.
+DEPLOYMENT_WINDOW_MAX_MINUTES = 720
+DEPLOYMENT_WINDOW_OPTIONS = [(0, "Start every device at once"), (15, "15 minutes"), (30, "30 minutes"),
+                             (60, "1 hour"), (120, "2 hours"), (180, "3 hours"), (240, "4 hours"),
+                             (360, "6 hours"), (480, "8 hours"), (720, "12 hours")]
 
 # Microsoft publishes the minimum cumulative update for each enablement package.
 # These baselines apply to enablement offers; the update source can also offer a full upgrade.
@@ -123,12 +130,26 @@ def validate(payload: Mapping[str, Any], company_id: int, super_admin: bool) -> 
         for key in ("ignore_pending_reboots", "ignore_checksums"):
             if flag(payload.get(key)):
                 settings[key] = True
+    window = None
+    try:
+        window = int(str(payload.get("deployment_window_minutes", 0) or 0))
+        if not 0 <= window <= DEPLOYMENT_WINDOW_MAX_MINUTES:
+            raise ValueError()
+    except (ValueError, TypeError):
+        errors["deployment_window_minutes"] = "Choose how long to spread devices over, up to 12 hours."
+    # Stored only when set, so policies saved before deployment windows existed stay valid.
+    if window:
+        settings["deployment_window_minutes"] = window
     try:
         cron = automation.validate_cron(payload.get("cron"))
         tz = automation.validate_timezone(payload.get("timezone"))
-        next_at = automation.next_run_after(cron, tz)
+        upcoming = automation.next_runs(cron, tz, count=2)
+        next_at = upcoming[0] if upcoming else None
         if next_at is None:
             errors["cron"] = "This schedule has no future run."
+        elif window and len(upcoming) == 2 and upcoming[1] - upcoming[0] <= timedelta(minutes=window):
+            errors["deployment_window_minutes"] = (
+                "The deployment window must end before the next scheduled run. Choose a shorter window.")
     except RunRequestError as exc:
         errors.update(exc.errors)
         cron, tz, next_at = "", "", None
@@ -241,8 +262,70 @@ def manual_apps_current(agent: Mapping[str, Any], config: Mapping[str, Any]) -> 
                 and config.get("windows") is None and config.get("reboot") == {"reboot_mode": "never"})
 
 
+def deployment_window(policies: list[dict[str, Any]], selected: set[int]) -> int:
+    """Minutes to spread a run over: the longest window among the policies it runs."""
+    return max((int(p["settings"].get("deployment_window_minutes") or 0) for p in policies
+                if int(p["id"]) in selected), default=0)
+
+
+def window_label(minutes: int) -> str:
+    label = dict(DEPLOYMENT_WINDOW_OPTIONS).get(minutes)
+    if label and minutes:
+        return label
+    hours, rest = divmod(minutes, 60)
+    parts = ([f"{hours} hour{'s' if hours != 1 else ''}"] if hours else []) + ([f"{rest} minutes"] if rest else [])
+    return " ".join(parts) or "0 minutes"
+
+
+def stagger(windows: Mapping[int, tuple[int, int]]) -> dict[int, timedelta]:
+    """Evenly spaced start offsets per company, from ``{agent_id: (company_id, window minutes)}``.
+
+    Devices of one company usually share an internet connection, so each company's
+    devices are spread across the window independently of other companies."""
+    by_company: dict[int, list[int]] = {}
+    for agent_id, (company_id, _) in windows.items():
+        by_company.setdefault(company_id, []).append(agent_id)
+    offsets: dict[int, timedelta] = {}
+    for agent_ids in by_company.values():
+        agent_ids.sort()
+        for index, agent_id in enumerate(agent_ids):
+            window = windows[agent_id][1]
+            offsets[agent_id] = timedelta(seconds=int(window * 60 * index / len(agent_ids)))
+    return offsets
+
+
+async def queue_fleet(agents: list[dict[str, Any]], applied_by_agent: Mapping[int, list[dict[str, Any]]],
+                      selected: set[int], now: datetime, expires_at: datetime | None,
+                      user_id: int | None = None) -> list[int]:
+    """Queue ``selected`` policies on each agent, staggered by their deployment window.
+
+    With ``expires_at`` None, each run stays collectable for 15 minutes after its start."""
+    windows = {}
+    for agent in agents:
+        applied = applied_by_agent.get(int(agent["id"])) or []
+        if any(int(p["id"]) in selected for p in applied):
+            windows[int(agent["id"])] = (int(agent["company_id"]), deployment_window(applied, selected))
+    offsets = stagger(windows)
+    run_ids = []
+    for agent in agents:
+        if int(agent["id"]) not in offsets:
+            continue
+        start = now + offsets[int(agent["id"])]
+        try:
+            run_id = await queue(agent, applied_by_agent[int(agent["id"])], selected,
+                                 expires_at or start + timedelta(minutes=15), user_id,
+                                 scheduled_for=start if start > now else None)
+        except Exception:
+            logger.exception("Could not queue patches for agent {}", agent["id"])
+            continue
+        if run_id:
+            run_ids.append(run_id)
+    return run_ids
+
+
 async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], selected: set[int],
-                expires_at: datetime, user_id: int | None = None) -> int | None:
+                expires_at: datetime, user_id: int | None = None,
+                scheduled_for: datetime | None = None) -> int | None:
     config = plan(policies, selected)
     if not config["policies"] or await repo.has_active_run(int(agent["id"])):
         return None
@@ -265,7 +348,7 @@ async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], select
         inputs=inputs,
         payload_encrypted=encrypt_secret(json.dumps({"env": {"MYPORTAL_PATCH_PLAN": json.dumps(config)}})),
         timeout_seconds=rmm_scripts.MAX_TIMEOUT_SECONDS if feature_upgrade else 7200,
-        expires_at=expires_at, run_source="patch")
+        expires_at=expires_at, run_source="patch", scheduled_for=scheduled_for)
     rmm_scripts.notify_agent(int(agent["id"]))
     return run_id
 
@@ -314,9 +397,4 @@ async def tick() -> None:
     expires_at = min(deadlines)
     agents = await automation_repo.list_active_agents(company_id=None)
     applied_by_agent = await effective_for_agents(policies, agents)
-    for agent in agents:
-        try:
-            applied = applied_by_agent[int(agent["id"])]
-            await queue(agent, applied, due, expires_at)
-        except Exception:
-            logger.exception("Could not queue patches for agent {}", agent["id"])
+    await queue_fleet(agents, applied_by_agent, due, now, expires_at)
