@@ -1,0 +1,7 @@
+{
+  "guid": "e93dbe80-6c8b-4dc4-9183-79aa5e879193",
+  "occurred_at": "2026-11-30T10:57Z",
+  "change_type": "Fix",
+  "summary": "An asset's Last sync is now the most recent time any source heard from it (Tactical RMM, Syncro, the tray agent or the MyPortal RMM agent), so reports show the same date as the Assets list instead of an old Tactical RMM value.",
+  "content_hash": "fb931c15ed657bd3c8ea4b8a1904e2241944700014ec11d3f35936bb70c29e73"
+}
