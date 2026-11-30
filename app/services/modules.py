@@ -3786,6 +3786,19 @@ async def _record_failure(
     }
 
 
+async def invoke_llm_with_settings(
+    settings: Mapping[str, Any], payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Send one model request with caller-supplied provider settings.
+
+    For features that keep their own provider configuration. The request still
+    goes through the shared request building, webhook monitoring and LLM usage
+    recording of :func:`_invoke_ollama`.
+    """
+
+    return await _invoke_ollama(settings, payload)
+
+
 async def _invoke_ollama(
     settings: Mapping[str, Any],
     payload: Mapping[str, Any],

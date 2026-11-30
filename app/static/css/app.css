@@ -24411,3 +24411,17 @@ a.sch-item__company:focus-visible {
   justify-content: flex-end;
   margin-top: var(--space-gap-roomy);
 }
+
+/* Ticket AI summary "Updated …" line, coloured by the last refresh result. */
+.card__subtitle.ticket-ai-updated {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.card__subtitle.ticket-ai-updated--success {
+  color: var(--color-success);
+}
+
+.card__subtitle.ticket-ai-updated--danger {
+  color: var(--color-danger);
+}

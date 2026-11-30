@@ -88,7 +88,7 @@
       } else if (status && status !== 'skipped') {
         setSectionVisibility(ollamaSection, false);
         ollamaStatus.textContent = model ? `${status} • ${model}` : status;
-        ollamaBody.innerHTML = '<p class="knowledge-base__empty">Ollama did not return a summary for this query.</p>';
+        ollamaBody.innerHTML = '<p class="knowledge-base__empty">The AI model did not return a summary for this query.</p>';
       } else {
         setSectionVisibility(ollamaSection, true);
       }
