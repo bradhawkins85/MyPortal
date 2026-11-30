@@ -309,3 +309,56 @@ async def test_app_policy_ignore_options_reach_the_device_plan(patch_db):
 def test_policy_editor_shows_app_ignore_options():
     template = (ROOT / 'app/templates/rmm/patching.html').read_text()
     assert 'name="ignore_pending_reboots"' in template and 'name="ignore_checksums"' in template
+
+
+@pytest.mark.anyio
+async def test_duplicate_prefills_an_unsaved_copy_that_starts_off(patch_db, monkeypatch):
+    request = SimpleNamespace()
+    source = await save(kind='chocolatey', package_id='googlechrome', display_name='Google Chrome',
+                        install_missing='1', cron='0 3 * * 1', is_enabled='1')
+    get_context = AsyncMock(return_value=({'id': 9}, {}, 1, True))
+    render = AsyncMock()
+    monkeypatch.setattr(patch_routes, '_context', get_context)
+    monkeypatch.setattr(patch_routes, 'render', render)
+
+    await patch_routes.page(request, policy=None, duplicate=source['id'])
+    editing = render.await_args.args[2]
+    assert 'id' not in editing and editing['name'] == 'Copy of Patch PCs'
+    assert editing['duplicate_of'] == 'Patch PCs' and editing['is_enabled'] is False
+    assert editing['package_id'] == 'googlechrome' and editing['display_name'] == 'Google Chrome'
+    assert editing['cron'] == '0 3 * * 1' and editing['install_missing']
+    values = patch.validate({**editing, 'package_id': 'firefox', 'display_name': 'Mozilla Firefox'}, 1, False)
+    assert values['company_id'] == 1 and values['package_id'] == 'firefox'
+    assert len(await repo.list_policies(1)) == 1
+
+    # A company admin can copy a global policy into their own company.
+    global_data = patch.validate(payload(scope='global', name='Global baseline'), 1, True)
+    global_id = await repo.save(None, {**global_data, 'updated_by_user_id': 9})
+    await patch_routes.page(request, policy=None, duplicate=global_id)
+    assert render.await_args.args[2]['scope'] == 'company'
+
+    other = patch.validate(payload(name='Other company'), 2, True)
+    other_id = await repo.save(None, {**other, 'updated_by_user_id': 9})
+    with pytest.raises(HTTPException) as exc:
+        await patch_routes.page(request, policy=None, duplicate=other_id)
+    assert exc.value.status_code == 404
+
+    get_context.return_value = ({'id': 9}, {}, 1, False)
+    await patch_routes.page(request, policy=None, duplicate=source['id'])
+    assert render.await_args.args[2] is None
+
+
+def test_policy_rows_use_an_actions_dropdown_with_duplicate():
+    env = Environment(loader=FileSystemLoader(ROOT / 'app/templates'))
+    template = env.get_template('rmm/patching.html')
+    policies = [{'id': 4, 'name': 'Chrome', 'kind': 'chocolatey', 'package_id': 'googlechrome', 'company_id': 1,
+                 'target_rules': None, 'cron': '0 2 * * *', 'timezone': 'UTC', 'is_enabled': True, 'can_edit': True},
+                {'id': 5, 'name': 'Global', 'kind': 'windows', 'settings': {}, 'company_id': None,
+                 'target_rules': None, 'cron': '0 2 * * *', 'timezone': 'UTC', 'is_enabled': False, 'can_edit': False}]
+    context = template.new_context({'editing': None, 'errors': {}, 'csrf_token': 'test', 'can_edit': True,
+                                   'policies': policies})
+    html = ''.join(template.blocks['content'](context))
+    assert html.count('data-rmm-menu') == 2
+    assert 'href="/rmm/patching?duplicate=4#patch-form"' in html and 'href="/rmm/patching?duplicate=5#patch-form"' in html
+    assert '/rmm/patching/4/run' in html and '/rmm/patching/4/delete' in html
+    assert 'policy=5#' not in html and '/rmm/patching/5/delete' not in html

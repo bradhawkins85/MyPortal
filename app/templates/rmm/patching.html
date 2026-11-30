@@ -91,7 +91,16 @@
             <td data-label="Scope"><span>{{ 'Every company' if p.company_id is none else 'This company' }}{% if p.target_rules is not none %}<br>Advanced rules{% endif %}</span></td>
             <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}</span></td>
             <td data-label="Status"><span class="status status--{{ 'success' if p.is_enabled else 'neutral' }}">{{ 'On' if p.is_enabled else 'Off' }}</span></td>
-            <td class="table__actions">{% if p.can_edit %}<a class="button button--ghost button--small" href="/rmm/patching?policy={{ p.id }}#patch-form">Edit<span class="visually-hidden"> {{ p.name }}</span></a>{% if p.is_enabled %}<form method="post" action="/rmm/patching/{{ p.id }}/run" data-confirm="Run this patch policy now on matching Windows devices?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button--secondary button--small">Run now</button></form>{% endif %}<form method="post" action="/rmm/patching/{{ p.id }}/delete" data-confirm="Delete this patch policy?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button--ghost button--small">Delete</button></form>{% endif %}</td>
+            <td class="table__actions">{% if can_edit %}
+              <details class="rmm-menu rmm-menu--end" data-rmm-menu>
+                <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ p.name }}">Actions <span aria-hidden="true">▾</span></summary>
+                <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="Actions for {{ p.name }}">
+                  {% if p.can_edit %}<a class="dropdown__item" role="menuitem" href="/rmm/patching?policy={{ p.id }}#patch-form">Edit</a>{% endif %}
+                  <a class="dropdown__item" role="menuitem" href="/rmm/patching?duplicate={{ p.id }}#patch-form" title="Open a copy of this policy to adjust and save as a new policy">Duplicate</a>
+                  {% if p.can_edit and p.is_enabled %}<form method="post" action="/rmm/patching/{{ p.id }}/run" class="rmm-menu__form" data-confirm="Run this patch policy now on matching Windows devices?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item" role="menuitem" type="submit">Run now</button></form>{% endif %}
+                  {% if p.can_edit %}<form method="post" action="/rmm/patching/{{ p.id }}/delete" class="rmm-menu__form" data-confirm="Delete this patch policy?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item dropdown__item--danger" role="menuitem" type="submit">Delete</button></form>{% endif %}
+                </div>
+              </details>{% endif %}</td>
           </tr>{% endfor %}
           </tbody></table></div>{% else %}<div class="empty-state"><h3 class="empty-state__title">No patch policies</h3><p class="empty-state__subtitle">Add a Windows Update or application policy to start managing patches.</p></div>{% endif %}
         </div>
@@ -130,7 +139,7 @@
         <header class="ce-section__header">
           <div class="ce-section__heading">
             <h2 class="card__title" id="patch-form-heading">{{ 'Edit' if e.id else 'Add' }} patch policy</h2>
-            <p class="card__subtitle">What to patch, when it runs and which Windows devices it reaches.</p>
+            <p class="card__subtitle">{% if e.duplicate_of %}A copy of {{ e.duplicate_of }}. Change the application, schedule or devices, then turn the policy on and save it as a new policy.{% else %}What to patch, when it runs and which Windows devices it reaches.{% endif %}</p>
           </div>
         </header>
         <form class="ce-section__body form rmm-check-form" id="patch-policy-form" method="post" action="/rmm/patching{% if e.id %}/{{ e.id }}{% endif %}" data-rmm-patch-form>

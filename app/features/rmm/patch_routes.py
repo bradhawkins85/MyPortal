@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -23,12 +23,30 @@ PATH = "/rmm/patching"
 
 
 async def editable(policy_id, company_id, user):
-    policy = await repo.get_policy(policy_id)
-    if not policy or policy.get("company_id") not in {None, company_id}:
-        raise HTTPException(404, "Policy not found")
+    policy = await readable(policy_id, company_id)
     if policy.get("company_id") is None and not user.get("is_super_admin"):
         raise HTTPException(403, "Only super admins can change global policies")
     return policy
+
+
+async def readable(policy_id, company_id):
+    policy = await repo.get_policy(policy_id)
+    if not policy or policy.get("company_id") not in {None, company_id}:
+        raise HTTPException(404, "Policy not found")
+    return policy
+
+
+def duplicate_values(policy, is_super_admin):
+    """Prefill the editor with a copy of ``policy``; nothing is saved until the admin saves it."""
+    values = {key: value for key, value in form_values(policy).items() if key != "id"}
+    values["name"] = f"Copy of {policy.get('name') or 'policy'}"[:255]
+    # Start the copy off: at the same scope the newest matching policy wins, so an
+    # unchanged copy that is on would silently replace the original.
+    values["is_enabled"] = False
+    values["duplicate_of"] = policy.get("name")
+    if not is_super_admin:
+        values["scope"] = "company"
+    return values
 
 
 def form_values(policy):
@@ -64,7 +82,8 @@ async def render(request, context, editing=None, errors=None):
 
 
 @router.get(PATH, response_class=HTMLResponse)
-async def page(request: Request, policy: int | None = Query(None, ge=1), new: bool = False, template: str | None = None):
+async def page(request: Request, policy: int | None = Query(None, ge=1), new: bool = False, template: str | None = None,
+               duplicate: Annotated[int | None, Query(ge=1)] = None):
     context = await _context(request)
     if isinstance(context, RedirectResponse):
         return context
@@ -72,6 +91,8 @@ async def page(request: Request, policy: int | None = Query(None, ge=1), new: bo
     editing = None
     if can_edit and policy:
         editing = form_values(await editable(policy, company_id, user))
+    elif can_edit and duplicate:
+        editing = duplicate_values(await readable(duplicate, company_id), bool(user.get("is_super_admin")))
     elif can_edit and (new or template is not None):
         editing = {**patching.DEFAULTS, "timezone": rmm_automation.default_timezone()}
         if template is not None:
