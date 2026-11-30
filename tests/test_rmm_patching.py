@@ -362,3 +362,68 @@ def test_policy_rows_use_an_actions_dropdown_with_duplicate():
     assert 'href="/rmm/patching?duplicate=4#patch-form"' in html and 'href="/rmm/patching?duplicate=5#patch-form"' in html
     assert '/rmm/patching/4/run' in html and '/rmm/patching/4/delete' in html
     assert 'policy=5#' not in html and '/rmm/patching/5/delete' not in html
+
+
+def test_deployment_window_is_saved_only_when_set_and_must_end_before_the_next_run():
+    assert 'deployment_window_minutes' not in patch.validate(payload(), 1, False)['settings']
+    assert patch.validate(payload(deployment_window_minutes='120'), 1, False)['settings'][
+        'deployment_window_minutes'] == 120
+    app = payload(kind='chocolatey', package_id='googlechrome', display_name='Google Chrome',
+                  deployment_window_minutes='60')
+    assert patch.validate(app, 1, False)['settings']['deployment_window_minutes'] == 60
+    for value in ('-1', '721', 'soon'):
+        with pytest.raises(RunRequestError) as exc:
+            patch.validate(payload(deployment_window_minutes=value), 1, False)
+        assert 'deployment_window_minutes' in exc.value.errors
+    # Hourly runs cannot be spread over two hours.
+    with pytest.raises(RunRequestError) as exc:
+        patch.validate(payload(cron='0 * * * *', deployment_window_minutes='120'), 1, False)
+    assert 'next scheduled run' in exc.value.errors['deployment_window_minutes']
+    # Policies saved before deployment windows existed stay valid.
+    policy = {**payload(), 'company_id': 1, 'package_id': '',
+              'settings': patch.validate(payload(), 1, False)['settings']}
+    assert patch.valid_saved(policy)
+
+
+def test_stagger_spaces_each_companys_devices_evenly_through_the_window():
+    offsets = patch.stagger({1: (1, 60), 2: (1, 60), 3: (1, 60), 4: (1, 60), 9: (2, 60), 10: (3, 0), 11: (3, 0)})
+    assert [offsets[i] for i in (1, 2, 3, 4)] == [timedelta(minutes=m) for m in (0, 15, 30, 45)]
+    assert offsets[9] == timedelta(0)
+    assert offsets[10] == offsets[11] == timedelta(0)
+
+
+@pytest.mark.anyio
+async def test_scheduler_staggers_device_start_times_across_the_window(patch_db, monkeypatch):
+    _, first = await _enrol(patch_db)
+    _, second = await _enrol(patch_db, asset_id=11, uid='agent-uid-0002', tray_id=6)
+    policy = await save(kind='chocolatey', package_id='7zip', display_name='7-Zip', deployment_window_minutes='120')
+    now = datetime(2026, 10, 14, 12)
+    monkeypatch.setattr(patch, 'utcnow', lambda: now)
+    monkeypatch.setattr(rmm_repo, '_utcnow', lambda: now)
+    await patch_db.execute('UPDATE rmm_patch_policies SET next_run_at = %s WHERE id = %s',
+                           (now - timedelta(minutes=1), policy['id']))
+    await patch.tick()
+    # The first device starts now; the second waits for its slot an hour into the window.
+    assert len(await rmm_repo.next_jobs_for_agent(first['id'])) == 1
+    assert await rmm_repo.next_jobs_for_agent(second['id']) == []
+    held = await patch_db.fetch_one('SELECT scheduled_for, expires_at FROM rmm_script_runs WHERE agent_id = %s',
+                                    (second['id'],))
+    scheduled_for = held['scheduled_for']
+    if isinstance(scheduled_for, str):
+        scheduled_for = datetime.fromisoformat(scheduled_for)
+    assert scheduled_for == now + timedelta(hours=1)
+    monkeypatch.setattr(rmm_repo, '_utcnow', lambda: now + timedelta(hours=1))
+    assert len(await rmm_repo.next_jobs_for_agent(second['id'])) == 1
+
+
+def test_policy_editor_shows_the_deployment_window():
+    env = Environment(loader=FileSystemLoader(ROOT / 'app/templates'))
+    template = env.get_template('rmm/patching.html')
+    context = template.new_context({'editing': payload(deployment_window_minutes=90), 'errors': {},
+                                    'categories': sorted(patch.CATEGORIES), 'csrf_token': 'test',
+                                    'is_super_admin': True, 'policies': [],
+                                    'deployment_windows': patch.DEPLOYMENT_WINDOW_OPTIONS})
+    html = ''.join(template.blocks['content'](context))
+    assert 'name="deployment_window_minutes"' in html
+    assert '<option value="90" selected>90 minutes</option>' in html
+    assert patch.window_label(120) == '2 hours' and patch.window_label(90) == '1 hour 30 minutes'
