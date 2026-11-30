@@ -1,0 +1,7 @@
+{
+  "guid": "d82e3c2c-606e-47a4-b395-12d9a7c0a573",
+  "occurred_at": "2026-11-30T00:10Z",
+  "change_type": "Feature",
+  "summary": "Patch management policies now have an Actions dropdown menu with a new Duplicate option, so you can build one policy as a template and copy it for other applications or companies.",
+  "content_hash": "c970d068b72e39d72b639e86bb92a9e627cb558831f66e76846d792d7d153679"
+}
