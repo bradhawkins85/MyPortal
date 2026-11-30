@@ -75,6 +75,8 @@ def monthly_fee(agreement: Mapping[str, Any], month: date) -> float:
     """The share of an agreement's fee that falls in ``month``."""
 
     fee = float(agreement.get("fee_amount") or 0)
+    if agreement.get("agreement_type") == "block":
+        fee += float(agreement.get("topup_fee") or 0)
     if not fee or agreement.get("is_cancelled"):
         return 0.0
     start: date = agreement["start_date"]

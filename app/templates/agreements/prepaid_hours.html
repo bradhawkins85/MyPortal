@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "macros/tables.html" import data_table %}
+{% block title %}Prepaid hours{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/agreements.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Prepaid hours</span>{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="admin-grid agr-page">
+  {% if not blocks %}
+  <section class="card card--panel admin-grid__full">
+    <p class="empty-state">{{ company.name if company and company.name else "Your company" }} has no prepaid hours. Ask us about a block of support hours to draw down as you need them.</p>
+  </section>
+  {% endif %}
+  {% for block in blocks %}
+  <section class="card card--panel admin-grid__full{% if 'exhausted' in block.flags or block.has_overage %} agr-card--over{% elif 'near_limit' in block.flags %} agr-card--near{% endif %}" aria-labelledby="ph-{{ block.id }}-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ph-{{ block.id }}-heading">{{ block.name }}{% if block.status == "ended" %} <span class="status status--neutral">Ended</span>{% elif block.status == "expiring" %} <span class="status status--warning">Ends soon</span>{% endif %}</h2>
+      <p class="card__subtitle">From {{ block.start_date.isoformat() }}{% if block.end_date %} to {{ block.end_date.isoformat() }}{% endif %}. Support time on your tickets is taken from these hours.</p>
+    </div></div>
+    <dl class="ph-stats">
+      <div><dt>Hours purchased</dt><dd>{{ block.purchased_text }}</dd></div>
+      <div><dt>Used</dt><dd>{{ block.used_text }}</dd></div>
+      <div><dt>Left</dt><dd>{{ block.remaining_text }}</dd></div>
+      {% if block.has_overage %}<div><dt>Beyond the block</dt><dd>{{ block.overage_text }}</dd></div>{% endif %}
+    </dl>
+    <span class="agr-meter agr-meter--large" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ block.meter }}" aria-label="Share of {{ block.name }} used"><span class="agr-meter__fill" style="width: {{ block.meter }}%"></span></span>
+    {% if 'exhausted' in block.flags %}<p class="alert alert--error" role="status">These hours are used up. Contact us to top up so support carries on without extra charges.</p>
+    {% elif 'near_limit' in block.flags %}<p class="alert alert--warning" role="status">You have used over {{ block.alert_percent }}% of these hours. Contact us to top up.</p>{% endif %}
+    {% if block.topups %}<p class="form-help">Top-ups: {% for topup in block.topups %}+{{ "%g" | format(topup.hours) }} h on {{ utc(topup.created_at) }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+    {% if block.entries %}
+    <h3 class="ph-subheading">Recent time</h3>
+    {% call data_table([{"label": "Date"}, {"label": "Ticket"}, {"label": "Work"}, {"label": "Time"}], aria_label="Recent time used from " ~ block.name) %}
+      {% for entry in block.entries %}
+      <tr>
+        <td>{{ utc(entry.created_at) }}</td>
+        <td>{% if entry.ticket_id %}<a href="/tickets/{{ entry.ticket_id }}">#{{ entry.ticket_number or entry.ticket_id }}</a> {{ entry.subject or "" }}{% endif %}</td>
+        <td>{{ entry.labour_type or "Support" }}</td>
+        <td>{{ entry.hours_text }}</td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

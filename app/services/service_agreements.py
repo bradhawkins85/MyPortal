@@ -184,7 +184,38 @@ def _covers_labour(agreement: Mapping[str, Any], labour_type_id: Any) -> bool:
 def _allowance_minutes(agreement: Mapping[str, Any]) -> int | None:
     if agreement.get("agreement_type") == "unlimited" or agreement.get("hours_allowance") is None:
         return None
-    return int(round(float(agreement["hours_allowance"]) * 60))
+    hours = float(agreement["hours_allowance"])
+    if agreement.get("agreement_type") == "block":
+        hours += float(agreement.get("topup_hours") or 0)  # hours bought later join the block
+    return int(round(hours * 60))
+
+
+def total_fee(agreement: Mapping[str, Any]) -> float | None:
+    """The agreement's fee, with a prepaid block's top-up fees."""
+
+    fee = agreement.get("fee_amount")
+    extra = float(agreement.get("topup_fee") or 0) if agreement.get("agreement_type") == "block" else 0.0
+    if fee is None and not extra:
+        return None
+    return float(fee or 0) + extra
+
+
+def parse_topup(form: Any) -> dict[str, Any]:
+    """A top-up for a prepaid block from the form, or :class:`AgreementError`."""
+
+    errors: dict[str, str] = {}
+    hours = _decimal(form.get("hours"))
+    if hours is None or hours <= 0 or hours > MAX_HOURS:
+        errors["topup_hours"] = "Enter the hours bought, such as 10."
+    fee = _decimal(form.get("fee_amount")) if str(form.get("fee_amount") or "").strip() else None
+    if fee is not None and fee < 0:
+        errors["topup_fee"] = "The price cannot be negative."
+    if str(form.get("fee_amount") or "").strip() and fee is None:
+        errors["topup_fee"] = "Enter the price as a number, or leave it empty."
+    if errors:
+        raise AgreementError(errors)
+    return {"hours": float(hours), "fee_amount": float(fee) if fee is not None else None,
+            "note": str(form.get("note") or "").strip()[:255] or None}
 
 
 def _entry_date(entry: Mapping[str, Any]) -> date | None:
@@ -282,7 +313,7 @@ def summary(agreement: Mapping[str, Any], usage: Usage | None, *, today: date | 
     if usage is None:
         usage = Usage(period_start=start, period_end=end, allowance_minutes=_allowance_minutes(agreement))
     label, _help = AGREEMENT_TYPES.get(agreement.get("agreement_type"), ("Agreement", ""))
-    fee = agreement.get("fee_amount")
+    fee = total_fee(agreement)
     covered_hours = usage.covered_minutes / 60
     flags = []
     if usage.percent is not None and usage.percent >= 100:
@@ -350,6 +381,35 @@ async def agreement_detail(agreement: Mapping[str, Any], *, today: date | None =
     current = summary(agreement, usage.get((int(agreement["id"]), start)), today=today)
     return {"agreement": current, "history": history,
             "entries": list(reversed(current["usage"].entries))[:200]}
+
+
+async def customer_blocks(company_id: int, *, today: date | None = None) -> list[dict[str, Any]]:
+    """The company's prepaid blocks as its own users see them: balance and recent time, no rates."""
+
+    today = today or _today()
+    blocks = []
+    for record in await repo.list_agreements(company_id=company_id, include_cancelled=False):
+        if record.get("agreement_type") != "block" or record["start_date"] > today:
+            continue
+        detail = await agreement_detail(record, today=today)
+        item = detail["agreement"]
+        topups = await repo.list_topups(int(record["id"]))
+        blocks.append({
+            "id": record["id"], "name": record["name"], "status": item["status"],
+            "start_date": record["start_date"], "end_date": record.get("end_date"),
+            "purchased_text": item["allowance_text"], "used_text": item["used_text"],
+            "remaining_text": item["remaining_text"], "overage_text": item["overage_text"],
+            "has_overage": bool(item["usage"].overage_minutes), "percent": item["percent"], "meter": item["meter"],
+            "flags": item["flags"], "alert_percent": record.get("alert_percent") or 80,
+            "topups": [{"hours": topup["hours"], "created_at": topup["created_at"]} for topup in topups],
+            "entries": [{"ticket_id": entry.get("ticket_id"), "ticket_number": entry.get("ticket_number"),
+                         "subject": entry.get("subject"), "created_at": entry.get("created_at"),
+                         "labour_type": entry.get("labour_type_name"),
+                         "hours_text": hours_text(int(entry.get("minutes_spent") or 0))}
+                        for entry in detail["entries"][:50]],
+        })
+    blocks.sort(key=lambda block: (block["status"] == "ended", block["start_date"]))
+    return blocks
 
 
 # --------------------------------------------------------------------------- #

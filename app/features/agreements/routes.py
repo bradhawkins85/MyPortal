@@ -192,9 +192,14 @@ async def agreement_page(agreement_id: int, request: Request):
     record = await repo.get_agreement(agreement_id)
     if not record:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agreement not found")
+    return await _render_detail(request, user, record)
+
+
+async def _render_detail(request: Request, user: dict[str, Any], record: dict[str, Any], *,
+                         topup_errors: dict[str, str] | None = None, status_code: int = 200):
     detail = await agreements.agreement_detail(record)
     labour_types = await _labour_types()
-    return await _main()._render_template(
+    response = await _main()._render_template(
         "admin/agreement_detail.html",
         request,
         user,
@@ -205,8 +210,88 @@ async def agreement_page(agreement_id: int, request: Request):
             "description": agreements.describe(record, {int(item["id"]): item["name"] for item in labour_types}),
             "can_manage": bool(user.get("is_super_admin")),
             "hours_text": agreements.hours_text,
+            "topups": await repo.list_topups(int(record["id"])) if record.get("agreement_type") == "block" else [],
+            "topup_errors": topup_errors or {},
         },
     )
+    response.status_code = status_code
+    return response
+
+
+async def _block(agreement_id: int) -> dict[str, Any]:
+    record = await repo.get_agreement(agreement_id)
+    if not record:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agreement not found")
+    if record.get("agreement_type") != "block":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only prepaid blocks take top-ups")
+    return record
+
+
+@router.post(PAGE_PATH + "/{agreement_id:int}/top-ups", response_class=HTMLResponse,
+             summary="Add hours to a prepaid block")
+async def add_topup(agreement_id: int, request: Request):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    record = await _block(agreement_id)
+    form = await request.form()
+    try:
+        values = agreements.parse_topup(form)
+    except agreements.AgreementError as exc:
+        return await _render_detail(request, user, record, topup_errors=exc.errors, status_code=400)
+    topup_id = await repo.add_topup(agreement_id, user_id=user.get("id"), **values)
+    await audit_service.record(action="agreements.topup.add", request=request, user_id=user.get("id"),
+                               entity_type="service_agreement", entity_id=agreement_id,
+                               metadata={"topup_id": topup_id, **values})
+    return flash_redirect(f"{PAGE_PATH}/{agreement_id}#agr-topups", f"Added {values['hours']:g} hours to {record['name']}.",
+                          "success")
+
+
+@router.post(PAGE_PATH + "/{agreement_id:int}/top-ups/{topup_id:int}/delete", response_class=HTMLResponse,
+             summary="Remove a top-up from a prepaid block")
+async def delete_topup(agreement_id: int, topup_id: int, request: Request):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    await _block(agreement_id)
+    topup = await repo.get_topup(topup_id)
+    if not topup or int(topup["agreement_id"]) != agreement_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Top-up not found")
+    await repo.delete_topup(topup_id)
+    await audit_service.record(action="agreements.topup.delete", request=request, user_id=user.get("id"),
+                               entity_type="service_agreement", entity_id=agreement_id,
+                               metadata={"topup_id": topup_id, "hours": float(topup["hours"])})
+    return flash_redirect(f"{PAGE_PATH}/{agreement_id}#agr-topups", "Removed the top-up.", "success")
+
+
+class TopupIn(BaseModel):
+    hours: float = Field(gt=0, le=agreements.MAX_HOURS)
+    fee_amount: float | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/api/agreements/{agreement_id}/top-ups", status_code=status.HTTP_201_CREATED,
+             summary="Add hours to a prepaid block")
+async def add_topup_api(agreement_id: int, payload: TopupIn, request: Request,
+                        user: dict = Depends(require_super_admin)) -> dict[str, Any]:
+    await _block(agreement_id)
+    topup_id = await repo.add_topup(agreement_id, hours=payload.hours, fee_amount=payload.fee_amount,
+                                    note=(payload.note or "").strip() or None, user_id=user.get("id"))
+    await audit_service.record(action="agreements.topup.add", request=request, user_id=user.get("id"),
+                               entity_type="service_agreement", entity_id=agreement_id,
+                               metadata={"topup_id": topup_id, **payload.model_dump()})
+    return {"id": topup_id, "agreement_id": agreement_id, **payload.model_dump()}
+
+
+@router.get("/prepaid-hours", response_class=HTMLResponse, summary="The company's prepaid hours")
+async def prepaid_hours_page(request: Request):
+    user, _membership, company, company_id, redirect = await _main()._load_company_section_context(
+        request, permission_field="can_manage_invoices")
+    if redirect:
+        return redirect
+    blocks = await agreements.customer_blocks(int(company_id))
+    return await _main()._render_template("agreements/prepaid_hours.html", request, user,
+                                          extra={"title": "Prepaid hours", "company": company, "blocks": blocks})
 
 
 # --------------------------------------------------------------------------- #

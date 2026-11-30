@@ -1009,6 +1009,16 @@
               </a>
             </li>
           {% endif %}
+          {% if can_manage_invoices and feature_pack_available('agreements') %}
+            <li class="menu__item">
+              <a href="/prepaid-hours" {% if current_path.startswith('/prepaid-hours') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm1 3v4.6l3.4 3.4-1.4 1.4-4-4V7z"/></svg>
+                </span>
+                <span class="menu__label">Prepaid hours</span>
+              </a>
+            </li>
+          {% endif %}
           {% if can_manage_staff %}
             <li class="menu__item">
               <a href="/staff" {% if current_path.startswith('/staff') %}aria-current="page"{% endif %}>
