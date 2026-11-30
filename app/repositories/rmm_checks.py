@@ -25,11 +25,11 @@ _SELECT = (
 
 _STATE_COLUMNS = (
     "status", "value_text", "problem_since", "checked_at", "changed_at", "last_action_at", "ticket_id", "run_id",
-    "next_run_at",
+    "next_run_at", "escalate_at",
 )
 _STATE_SELECT = (
     "SELECT check_id, agent_id, status, value_text, problem_since, checked_at, changed_at, last_action_at, "
-    "ticket_id, run_id, next_run_at, scheduled_at FROM rmm_check_states "
+    "ticket_id, run_id, next_run_at, scheduled_at, escalate_at FROM rmm_check_states "
 )
 
 
@@ -88,7 +88,8 @@ def _state_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if not row:
         return None
     state = dict(row)
-    for key in ("problem_since", "checked_at", "changed_at", "last_action_at", "next_run_at", "scheduled_at"):
+    for key in ("problem_since", "checked_at", "changed_at", "last_action_at", "next_run_at", "scheduled_at",
+                "escalate_at"):
         state[key] = _as_datetime(state.get(key))
     return state
 
@@ -181,7 +182,7 @@ async def update_check(check_id: int, values: dict[str, Any]) -> None:
     # A changed check starts again on every device.
     await db.execute(
         "UPDATE rmm_check_states SET status = 'pending', value_text = NULL, problem_since = NULL, run_id = NULL, "
-        "next_run_at = NULL, scheduled_at = NULL WHERE check_id = %s",
+        "next_run_at = NULL, scheduled_at = NULL, escalate_at = NULL WHERE check_id = %s",
         (check_id,),
     )
     await db.execute("DELETE FROM rmm_check_action_schedules WHERE check_id = %s", (check_id,))
@@ -335,14 +336,15 @@ async def save_state(check_id: int, agent_id: int, state: dict[str, Any]) -> Non
     if existing:
         await db.execute(
             "UPDATE rmm_check_states SET status = %s, value_text = %s, problem_since = %s, checked_at = %s, "
-            "changed_at = %s, last_action_at = %s, ticket_id = %s, run_id = %s, next_run_at = %s "
+            "changed_at = %s, last_action_at = %s, ticket_id = %s, run_id = %s, next_run_at = %s, escalate_at = %s "
             "WHERE check_id = %s AND agent_id = %s",
             (*values, check_id, agent_id),
         )
         return
     await db.execute(
         "INSERT INTO rmm_check_states (status, value_text, problem_since, checked_at, changed_at, last_action_at, "
-        "ticket_id, run_id, next_run_at, check_id, agent_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "ticket_id, run_id, next_run_at, escalate_at, check_id, agent_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (*values, check_id, agent_id),
     )
 

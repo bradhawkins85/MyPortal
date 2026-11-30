@@ -1057,8 +1057,11 @@ async def _script_name(step: Mapping[str, Any]) -> str:
 
 async def _take_action(step: Mapping[str, Any], check: Mapping[str, Any], agent: Mapping[str, Any],
                        state: dict[str, Any], result: str, now: datetime,
-                       scheduled: list[tuple[str, datetime]]) -> str:
-    """Take one action; returns what it did, in words."""
+                       scheduled: list[tuple[str, datetime]], *, escalating: bool = False) -> str:
+    """Take one action; returns what it did, in words.
+
+    A ticket that waits (``escalate_after_minutes``) is only noted as due;
+    :func:`_escalate` raises it with ``escalating`` once it is due."""
 
     check_id, agent_id = int(check["id"]), int(agent["id"])
     device = rmm_actions.device_label(agent)
@@ -1099,6 +1102,11 @@ async def _take_action(step: Mapping[str, Any], check: Mapping[str, Any], agent:
         if ticket:
             await rmm_actions.add_ticket_update(ticket, body=body, reference=reference)
             return f"Updated ticket {rmm_actions.ticket_label(ticket)}."
+        wait = rmm_action_steps.escalate_minutes(step)
+        if wait and not escalating:
+            due = state.get("escalate_at") or now + timedelta(minutes=wait)
+            state["escalate_at"] = due
+            return f"Will raise a ticket at {due.isoformat(timespec='minutes')} UTC if it is still failing."
         created = await rmm_actions.raise_ticket(
             agent=agent, subject=f"{check['name']}: {device}", description=body, reference=reference)
         state["ticket_id"] = int(created["id"])
@@ -1131,9 +1139,37 @@ async def _act_on_failure(check: Mapping[str, Any], agent: Mapping[str, Any], st
     return scheduled
 
 
+async def _escalate(check: Mapping[str, Any], agent: Mapping[str, Any], state: dict[str, Any], result: str,
+                    now: datetime) -> None:
+    """Raise the ticket a check held back, now that it is still failing when due."""
+
+    state["escalate_at"] = None
+    step = next((item for item in rmm_action_steps.steps(check) if item["type"] == "create_ticket"), None)
+    if step is None:
+        return  # the ticket action was removed while it waited
+    device = rmm_actions.device_label(agent)
+    wait = rmm_action_steps.escalate_minutes(step)
+    try:
+        done = await _take_action(step, check, agent, state, result, now, [], escalating=True)
+    except Exception as exc:  # noqa: BLE001 - the result is still stored
+        log_error("RMM check could not raise its ticket", check_id=check.get("id"), agent_id=agent.get("id"),
+                  error=str(exc))
+        done = "Creating the ticket failed."
+    state["last_action_at"] = now
+    await repo.record_failure(int(check["id"]), f"Still failing on {device} after {wait} minutes: {result}. {done}")
+
+
+def _escalation_due(state: Mapping[str, Any], now: datetime) -> bool:
+    due = state.get("escalate_at")
+    return due is not None and now >= due
+
+
 async def _on_recovery(check: Mapping[str, Any], agent: Mapping[str, Any], state: dict[str, Any], result: str) -> None:
     device = rmm_actions.device_label(agent)
     summary = f"Passing again on {device}."
+    if state.get("escalate_at") is not None:
+        state["escalate_at"] = None
+        summary += " It recovered before its ticket was due, so no ticket was raised."
     dropped = await repo.clear_scheduled(int(check["id"]), int(agent["id"]))
     if dropped:
         summary += " Dropped the scheduled script." if dropped == 1 else f" Dropped the {dropped} scheduled scripts."
@@ -1189,7 +1225,8 @@ async def _maintenance_hold(check: Mapping[str, Any], agent: Mapping[str, Any], 
 
 def _blank_state() -> dict[str, Any]:
     return {"status": "pending", "value_text": None, "problem_since": None, "checked_at": None, "changed_at": None,
-            "last_action_at": None, "ticket_id": None, "run_id": None, "next_run_at": None, "scheduled_at": None}
+            "last_action_at": None, "ticket_id": None, "run_id": None, "next_run_at": None, "scheduled_at": None,
+            "escalate_at": None}
 
 
 async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], problem: bool, result: str, *,
@@ -1230,6 +1267,8 @@ async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], prob
                     pass  # waits for a result the action is limited to
                 elif held:
                     pass  # acts once the maintenance window ends, if still failing
+                elif _escalation_due(state, now):
+                    await _escalate(check, agent, state, result, now)
                 elif _action_waiting(check, state):
                     scheduled = await _act_on_failure(check, agent, state, result, now)
                 elif (rmm_action_steps.has_type(check, *rmm_action_steps.REPEATABLE_TYPES)

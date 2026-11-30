@@ -43,12 +43,12 @@ async def test_background_checks_batch_state_for_large_fleet(database, monkeypat
         CREATE TABLE rmm_check_states (
             check_id INTEGER, agent_id INTEGER, status TEXT, value_text TEXT,
             problem_since TEXT, checked_at TEXT, changed_at TEXT, last_action_at TEXT,
-            ticket_id INTEGER, run_id INTEGER, next_run_at TEXT, scheduled_at TEXT
+            ticket_id INTEGER, run_id INTEGER, next_run_at TEXT, scheduled_at TEXT, escalate_at TEXT
         );
     """)
     database.connection.executemany(
         "INSERT INTO rmm_check_states VALUES (1, ?, 'passing', 'Checked in just now', "
-        "NULL, ?, ?, NULL, NULL, NULL, ?, NULL)",
+        "NULL, ?, ?, NULL, NULL, NULL, ?, NULL, NULL)",
         [(agent_id, str(now), str(now), str(now + timedelta(hours=1))) for agent_id in range(1, 1001)],
     )
     agents = [{"id": number, "company_id": 1, "asset_id": number, "last_seen_utc": now}
@@ -98,12 +98,12 @@ async def test_bulk_state_keeps_missing_agents_and_normalises_dates(database):
         CREATE TABLE rmm_check_states (
             check_id INTEGER, agent_id INTEGER, status TEXT, value_text TEXT,
             problem_since TEXT, checked_at TEXT, changed_at TEXT, last_action_at TEXT,
-            ticket_id INTEGER, run_id INTEGER, next_run_at TEXT, scheduled_at TEXT
+            ticket_id INTEGER, run_id INTEGER, next_run_at TEXT, scheduled_at TEXT, escalate_at TEXT
         );
         INSERT INTO rmm_check_states VALUES
-            (1, 2, 'failing', 'Offline', '2026-10-15 12:00:00', NULL, NULL, NULL, 99, NULL, NULL, NULL),
-            (2, 2, 'passing', 'OK', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-            (1, 3, 'passing', 'Other device', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+            (1, 2, 'failing', 'Offline', '2026-10-15 12:00:00', NULL, NULL, NULL, 99, NULL, NULL, NULL, NULL),
+            (2, 2, 'passing', 'OK', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (1, 3, 'passing', 'Other device', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     """)
     states = await repo.list_states_for_agents([1, 2, 2])
     assert states[1] == {}

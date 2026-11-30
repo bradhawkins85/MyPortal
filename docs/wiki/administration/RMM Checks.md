@@ -205,6 +205,12 @@ which failed.
   Enable **Auto-close when resolved** to also move the ticket to **Resolved** when that status
   exists, or **Closed** otherwise. This option is off by default. With it enabled, a later
   failure raises a new ticket, and tickets already resolved or closed are left in that state.
+  Set **Only if still failing after** to a number of minutes to give the actions above the
+  ticket time to fix the problem first. For example: a service check that restarts the service,
+  then a **Run a script** fix, then **Create a ticket** only if still failing after 15 minutes.
+  The ticket is raised with the next result after that time if the check is still failing, and
+  never if it passes again first; the check summary says when the ticket is due. 0 (the default)
+  raises it straight away.
 * **Run a script**: queue a Gitea script on the device. Its values can use
   `{{check.name}}`, `{{check.type}}`, `{{check.target}}`, `{{check.result}}` and
   `{{check.device}}` as well as the usual variables. Each script action has its own script,

@@ -421,7 +421,8 @@ async def sqlite_db(monkeypatch):
                  "522_rmm_event_log_min_level.sql", "530_rmm_script_default_run_as.sql",
                  "531_rmm_meshcentral_nodes.sql", "544_rmm_live_sessions.sql", "547_rmm_ordered_actions.sql",
                  "548_rmm_script_run_scheduled_for.sql", "551_rmm_agent_key.sql",
-                 "559_rmm_schedule_run_once.sql", "571_rmm_private_files.sql"):
+                 "559_rmm_schedule_run_once.sql", "571_rmm_private_files.sql",
+                 "591_rmm_check_ticket_escalation.sql"):
         await conn.executescript(adapter._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text()))
     await conn.executescript("""
         INSERT INTO asset_custom_field_definitions (id, name, field_type) VALUES

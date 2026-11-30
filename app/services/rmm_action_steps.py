@@ -16,7 +16,9 @@ and device under that key. Its own settings follow:
   ``timeout_seconds``; a scheduled script also ``schedule_mode`` and
   ``delay_minutes`` or ``run_time`` and ``schedule_timezone``;
 * Chocolatey: ``package_id``;
-* tickets: ``auto_close_when_resolved`` (checks).
+* tickets: ``auto_close_when_resolved`` and ``escalate_after_minutes`` (checks:
+  wait that long after the check starts failing, so the actions before it can
+  fix the problem, and raise no ticket if it passes again first).
 
 They are stored as JSON (``actions_json``). A check or rule saved before then
 has its one action in older columns, read by :func:`steps`; those columns are
@@ -53,6 +55,7 @@ _KEY = re.compile(r"^[a-z0-9]{1,16}$")
 SCHEDULE_MODES = {"delay": "After a delay", "time": "At the next time of day"}
 DEFAULT_DELAY_MINUTES = 60
 MAX_DELAY_MINUTES = 7 * 24 * 60
+MAX_ESCALATE_MINUTES = 24 * 60
 _RUN_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _TRUE = {"1", "on", "true", "yes"}
 
@@ -210,8 +213,25 @@ def describe(step: Mapping[str, Any]) -> str:
     if kind == "install_choco":
         return f"Install Chocolatey package {step.get('package_id') or ''}".rstrip()
     if kind == "create_ticket":
-        return "Create a ticket" + (" and close it when resolved" if step.get("auto_close_when_resolved") else "")
+        text = "Create a ticket"
+        wait = escalate_minutes(step)
+        if wait:
+            text += f" if still failing {_minutes(wait)} later"
+        return text + (" and close it when resolved" if step.get("auto_close_when_resolved") else "")
     return TYPES.get(str(kind), str(kind))
+
+
+def escalate_minutes(step: Mapping[str, Any]) -> int:
+    """How long a check's ticket waits for the problem to clear (0: straight away)."""
+
+    return _int(step.get("escalate_after_minutes"), 0, 0, MAX_ESCALATE_MINUTES)
+
+
+def _minutes(value: int) -> str:
+    if value % 60 == 0:
+        hours = value // 60
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    return f"{value} minute{'s' if value != 1 else ''}"
 
 
 def describe_all(actions: list[dict[str, Any]]) -> str:
@@ -355,6 +375,7 @@ async def _parse_step(form: Mapping[str, Any], *, key: str, kind: str, prefix: s
             step["package_id"] = str(form.get(prefix + "package_id") or "").strip()[:128]
     elif kind == "create_ticket":
         step["auto_close_when_resolved"] = str(form.get(prefix + "auto_close_when_resolved") or "").lower() in _TRUE
+        step["escalate_after_minutes"] = escalate_minutes({"escalate_after_minutes": form.get(prefix + "escalate_after_minutes")})
     for name, message in problems.items():
         errors[errors_prefix + name] = message
     return step
@@ -445,6 +466,7 @@ def posted_steps(form: Mapping[str, Any], types: Iterable[str], *, legacy_action
             "schedule_timezone": str(form.get(prefix + "schedule_timezone") or "")[:64],
             "package_id": str(form.get(prefix + "package_id") or "")[:128],
             "auto_close_when_resolved": str(form.get(prefix + "auto_close_when_resolved") or "").lower() in _TRUE,
+            "escalate_after_minutes": str(form.get(prefix + "escalate_after_minutes") or "")[:5] or 0,
         })
     return actions
 
@@ -470,6 +492,7 @@ def form_steps(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "schedule_timezone": step.get("schedule_timezone") or rmm_automation.default_timezone(),
             "package_id": step.get("package_id") or "",
             "auto_close_when_resolved": bool(step.get("auto_close_when_resolved")),
+            "escalate_after_minutes": escalate_minutes(step),
         })
     return rows
 
