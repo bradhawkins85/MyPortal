@@ -281,3 +281,38 @@ async def admin_edit_knowledge_base_article_page(request: Request, slug: str):
 
 
 __all__ = ["router"]
+
+
+@router.post("/admin/tickets/{ticket_id:int}/kb-draft", response_class=HTMLResponse,
+             summary="Draft a knowledge base article from a ticket")
+async def draft_article_from_ticket(ticket_id: int, request: Request):
+    """Have the language model draft an unpublished article from the ticket, then open it."""
+
+    from urllib.parse import quote
+
+    from app.repositories import tickets as tickets_repo
+    from app.security.flash import flash_redirect
+    from app.services import kb_drafts
+
+    main_module = _main()
+    current_user, redirect = await main_module._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    try:
+        result = await kb_drafts.draft_from_ticket(ticket, user_id=current_user.get("id"))
+    except kb_drafts.DraftError as exc:
+        return flash_redirect(f"/admin/tickets/{ticket_id}", str(exc), "error")
+    except Exception as exc:  # noqa: BLE001 - never show provider details
+        log_error("Knowledge base draft failed", ticket_id=ticket_id, error=str(exc))
+        return flash_redirect(f"/admin/tickets/{ticket_id}", "Could not draft an article from this ticket.", "error")
+    if result["created"]:
+        await audit_service.record(action="knowledge_base.draft_from_ticket", request=request,
+                                   user_id=current_user.get("id"), entity_type="ticket", entity_id=ticket_id,
+                                   metadata={"slug": result["slug"]})
+    message = ("Drafted an unpublished article. Review every step, then publish it." if result["created"]
+               else "This ticket already has a draft article.")
+    return flash_redirect(f"/admin/knowledge-base/articles/{quote(result['slug'])}", message,
+                          "success" if result["created"] else "info")

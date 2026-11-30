@@ -293,3 +293,13 @@ For questions or issues with conditional logic:
 2. Check the troubleshooting section
 3. Contact your administrator
 4. Submit a support ticket if the issue persists
+
+## Drafting an article from a ticket
+
+On a ticket, **Actions → Draft knowledge base article** (super admins, with the Ollama module on)
+sends the ticket's subject, description and replies to the configured language model and saves
+an **unpublished draft** visible to super admins only. It has a title, summary, symptoms and the
+numbered resolution steps, and notes which ticket it came from. You are taken straight to the
+editor to check every step, remove anything specific to the customer, choose who can see it and
+publish. Tickets opted out of AI are never sent. Each ticket gets one draft; choosing the action
+again opens it. If the ticket does not record how the problem was fixed, no draft is made.
