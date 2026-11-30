@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/service_catalog.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">{{ item.name }}</span>{% endblock %}
+{% block content %}
+{% set err = errors or {} %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-labelledby="sc-request-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sc-request-heading">Your request</h2>
+      <p class="card__subtitle">{{ item.description or "Answer the questions below and we'll get started." }}{% if item.requires_approval %} Your company's approvers are asked to approve it before work starts.{% endif %}</p>
+    </div></div>
+    {% if err %}<div class="alert alert--error" role="alert">{{ err.get("_") or "Check the highlighted answers." }}</div>{% endif %}
+    <form method="post" action="/service-catalog/{{ item.id }}" class="sc-form" novalidate>
+      {% include "partials/csrf.html" %}
+      {% for field in item.fields %}
+      {% set name = "answer_" ~ field.key %}
+      {% set fid = "sc-" ~ field.key %}
+      {% set value = answers.get(field.key, "") %}
+      <div class="form-field">
+        {% if field.type == "checkbox" %}
+        <label class="scf-choice"><input type="checkbox" id="{{ fid }}" name="{{ name }}" value="1" {% if value in (true, "1", "on") %}checked{% endif %} /> <span>{{ field.label }}</span></label>
+        {% else %}
+        <label class="form-label" for="{{ fid }}">{{ field.label }}{% if not field.required %} <span class="field-optional">optional</span>{% endif %}</label>
+        {% if field.type == "textarea" %}
+        <textarea class="form-input" id="{{ fid }}" name="{{ name }}" rows="4" maxlength="4000" {% if field.required %}required{% endif %} {% if err[field.key] %}aria-invalid="true"{% endif %} aria-describedby="{{ fid }}-help">{{ value }}</textarea>
+        {% elif field.type == "select" %}
+        <select class="form-input" id="{{ fid }}" name="{{ name }}" {% if field.required %}required{% endif %} {% if err[field.key] %}aria-invalid="true"{% endif %} aria-describedby="{{ fid }}-help">
+          <option value="">Choose…</option>
+          {% for option in field.options %}<option value="{{ option }}" {% if value == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input class="form-input" id="{{ fid }}" name="{{ name }}" type="{{ {'date': 'date', 'email': 'email'}.get(field.type, 'text') }}" maxlength="500" value="{{ value }}" {% if field.required %}required{% endif %} {% if err[field.key] %}aria-invalid="true"{% endif %} aria-describedby="{{ fid }}-help" />
+        {% endif %}
+        {% endif %}
+        <p class="form-help" id="{{ fid }}-help">{{ field.help }}</p>
+        {% if err[field.key] %}<p class="form-help form-help--error">{{ err[field.key] }}</p>{% endif %}
+      </div>
+      {% endfor %}
+      <div class="sc-form__actions">
+        <a class="button button--ghost" href="/service-catalog">Back</a>
+        <button type="submit" class="button button--primary">Send request</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

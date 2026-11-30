@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Request something{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/service_catalog.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Request something</span>{% endblock %}
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-labelledby="sc-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sc-heading">What do you need?</h2>
+      <p class="card__subtitle">Choose a request and answer a few questions, so we have everything we need first time. For anything else, <a href="/tickets">raise a ticket</a>.</p>
+    </div></div>
+    {% if items %}
+    <ul class="sc-cards">
+      {% for item in items %}
+      <li><a class="sc-card" href="/service-catalog/{{ item.id }}">
+        <span class="sc-card__title">{{ item.name }}</span>
+        {% if item.description %}<span class="sc-card__text">{{ item.description }}</span>{% endif %}
+        {% if item.requires_approval %}<span class="status status--info">Needs approval</span>{% endif %}
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">There are no standard requests yet. <a href="/tickets">Raise a ticket</a> instead.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
