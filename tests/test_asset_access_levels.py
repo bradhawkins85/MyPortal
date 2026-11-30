@@ -64,6 +64,7 @@ def _install(monkeypatch, membership, *, technician=False):
     monkeypatch.setattr(routes.asset_repo, "get_asset_by_id", AsyncMock(return_value=dict(RECORD)))
     monkeypatch.setattr(routes.audit_service, "record", AsyncMock())
     monkeypatch.setattr(routes._main(), "flash_redirect", lambda *a, **k: Response(status_code=303))
+    monkeypatch.setattr(routes.tray_service, "push_notification_to_company_devices", AsyncMock())
 
 
 @pytest.mark.anyio

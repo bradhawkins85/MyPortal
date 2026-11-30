@@ -3156,7 +3156,7 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
 
 .asset-column-visibility__list {
   display: grid;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3166,7 +3166,7 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
 }
 
 .asset-columns--open .asset-columns__toggle {
@@ -15684,7 +15684,7 @@ a.stat-strip__stat:focus-visible {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
 }
 
 .dashboard-summary__attention-link {
@@ -15738,7 +15738,7 @@ a.stat-strip__stat:focus-visible {
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
 }
 
 .dashboard-activity-list {
@@ -15746,7 +15746,7 @@ a.stat-strip__stat:focus-visible {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
 }
 
 .dashboard-activity-list__item {
@@ -15830,7 +15830,7 @@ a.stat-strip__stat:focus-visible {
 /* M365 password reveal helpers */
 .form-field__input-row {
   display: flex;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-gap-tight);
   align-items: center;
 }
 
@@ -20942,6 +20942,43 @@ a.shop-product-card {
 .asset-edit-page .ce-form-grid,
 .settings-workspace .ce-form-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+/* Asset inventory: synced inventory beside the manually-owned profile. */
+.asset-inv--with-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: calc(var(--space-gap-roomy) * 1.5);
+  align-items: start;
+}
+
+.asset-inv__synced,
+.asset-inv__profile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  min-width: 0;
+}
+
+.asset-inv__heading {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.asset-inv__profile > .form-help {
+  margin: 0;
+}
+
+.asset-inv__type {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+}
+
+@media (max-width: 1100px) {
+  .asset-inv--with-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Asset custom fields: one field per row, label + token beside the control. */
