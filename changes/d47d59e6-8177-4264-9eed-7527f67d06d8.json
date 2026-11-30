@@ -1,0 +1,7 @@
+{
+  "guid": "d47d59e6-8177-4264-9eed-7527f67d06d8",
+  "occurred_at": "2026-11-30T01:24Z",
+  "change_type": "Fix",
+  "summary": "Action menus on patch policies, event log rules and device remote-control lists now open over the bottom of the list, so every option is visible without scrolling inside the table.",
+  "content_hash": "bb865a5df7f1e478a1495a6a859676424704d77a77a70ce25a93b582fac56318"
+}

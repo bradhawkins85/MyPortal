@@ -41,6 +41,7 @@
     const menu = document.createElement('details');
     menu.className = 'rmm-menu' + (extraClass ? ' ' + extraClass : '');
     menu.setAttribute('data-rmm-menu', '');
+    menu.setAttribute('data-floating-menu', '');
     const toggle = document.createElement('summary');
     toggle.className = 'button button--ghost button--small rmm-menu__toggle';
     toggle.setAttribute('aria-label', toggleLabel);
@@ -54,6 +55,7 @@
     menu.append(toggle);
     const panel = document.createElement('div');
     panel.className = 'dropdown__menu rmm-menu__panel';
+    panel.setAttribute('data-floating-menu-panel', '');
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', menuLabel);
     menu.append(panel);

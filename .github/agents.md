@@ -352,6 +352,11 @@ Follow these principles:
 - Column visibility is persisted automatically via
   `app/static/js/table_columns.js`; new tables should use this generic
   helper rather than per-table column scripts.
+- Every *Actions ▾* menu (header, toolbar, row or card) must pop over the
+  bottom of its list and stay visible, never clipped by the table wrapper: use
+  `data-header-menu` or `<details data-floating-menu>` with a
+  `data-floating-menu-panel` (see *Row and card action menus* in the Design
+  Guidelines).
 - Status pills use `<span class="status status--<variant>">…</span>`
   (variants: `success`, `warning`, `danger`, `info`, `neutral`).
 - Render timestamps with `<span data-utc="…">…</span>` so the existing JS

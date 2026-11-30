@@ -92,9 +92,9 @@
             <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}{% if p.deployment_window_label %}<br><span class="text-muted">Devices spread over {{ p.deployment_window_label }}</span>{% endif %}</span></td>
             <td data-label="Status"><span class="status status--{{ 'success' if p.is_enabled else 'neutral' }}">{{ 'On' if p.is_enabled else 'Off' }}</span></td>
             <td class="table__actions">{% if can_edit %}
-              <details class="rmm-menu rmm-menu--end" data-rmm-menu>
+              <details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
                 <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ p.name }}">Actions <span aria-hidden="true">▾</span></summary>
-                <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="Actions for {{ p.name }}">
+                <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ p.name }}">
                   {% if p.can_edit %}<a class="dropdown__item" role="menuitem" href="/rmm/patching?policy={{ p.id }}#patch-form">Edit</a>{% endif %}
                   <a class="dropdown__item" role="menuitem" href="/rmm/patching?duplicate={{ p.id }}#patch-form" title="Open a copy of this policy to adjust and save as a new policy">Duplicate</a>
                   {% if p.can_edit and p.is_enabled %}<form method="post" action="/rmm/patching/{{ p.id }}/run" class="rmm-menu__form" data-confirm="Run this patch policy now on matching Windows devices?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item" role="menuitem" type="submit">Run now</button></form>{% endif %}
