@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any
 
@@ -701,6 +701,57 @@ def _identity_conflicts(
     return False
 
 
+# How far an agent check-in must move ``last_sync`` forward before it is
+# written, so a heartbeat every few seconds does not rewrite the asset row.
+_AGENT_SYNC_WRITE_INTERVAL = timedelta(seconds=60)
+
+
+def _agent_sync_params(seen_at: datetime | None) -> tuple[str, str]:
+    seen = _ensure_datetime(seen_at) or datetime.now(timezone.utc)
+    seen = seen.astimezone(timezone.utc) if seen.tzinfo else seen
+    cutoff = seen - _AGENT_SYNC_WRITE_INTERVAL
+    return (
+        seen.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S"),
+        cutoff.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S"),
+    )
+
+
+async def record_tray_device_sync(device_id: int, seen_at: datetime | None = None) -> None:
+    """Move the linked asset's ``last_sync`` up to a tray agent check-in.
+
+    ``last_sync`` is the latest time any source (Tactical RMM, Syncro, the tray
+    agent or the MyPortal RMM agent) heard from the device; it never moves back.
+    Best effort: a failure must never stop the check-in itself.
+    """
+    seen, cutoff = _agent_sync_params(seen_at)
+    try:
+        await db.execute(
+            "UPDATE assets SET last_sync = ? "
+            "WHERE id = (SELECT asset_id FROM tray_devices WHERE id = ? AND status = 'active') "
+            "AND (last_sync IS NULL OR last_sync < ?)",
+            (seen, device_id, cutoff),
+        )
+    except Exception as exc:  # noqa: BLE001 - presence is best effort
+        log_warning("Could not record tray check-in as asset last sync", device_id=device_id, error=str(exc))
+
+
+async def record_rmm_agent_sync(agent_id: int, seen_at: datetime | None = None) -> None:
+    """Move the linked asset's ``last_sync`` up to a MyPortal RMM agent check-in.
+
+    See :func:`record_tray_device_sync`.
+    """
+    seen, cutoff = _agent_sync_params(seen_at)
+    try:
+        await db.execute(
+            "UPDATE assets SET last_sync = ? "
+            "WHERE id = (SELECT asset_id FROM rmm_agents WHERE id = ? AND status = 'active') "
+            "AND (last_sync IS NULL OR last_sync < ?)",
+            (seen, agent_id, cutoff),
+        )
+    except Exception as exc:  # noqa: BLE001 - presence is best effort
+        log_warning("Could not record RMM agent check-in as asset last sync", agent_id=agent_id, error=str(exc))
+
+
 async def upsert_asset(
     *,
     company_id: int,
@@ -835,6 +886,8 @@ async def upsert_asset(
         cpu_name,
         ram_value,
         hdd_size,
+        # Twice: the UPDATE keeps the newer of the stored and incoming last sync.
+        last_sync_db,
         last_sync_db,
         boot_time_db,
         motherboard_manufacturer,
@@ -863,7 +916,7 @@ async def upsert_asset(
                 cpu_name = %s,
                 ram_gb = %s,
                 hdd_size = %s,
-                last_sync = %s,
+                last_sync = CASE WHEN last_sync IS NULL OR last_sync < %s THEN %s ELSE last_sync END,
                 boot_time = COALESCE(%s, boot_time),
                 motherboard_manufacturer = %s,
                 form_factor = %s,

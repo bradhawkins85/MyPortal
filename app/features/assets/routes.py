@@ -577,12 +577,16 @@ async def assets_page(request: Request):
             record["status"] = _status_without_tactical(
                 record.get("status"), tray_device, syncro_enabled=syncro_enabled
             )
+        if tray_device:
+            # The same "Last sync" everywhere: the newest from any source.
+            latest_iso = main_module._to_iso(
+                asset_presence.latest_sync(record.get("last_sync_iso"), tray_device)
+            )
+            if latest_iso:
+                record["last_sync"] = latest_iso
+                record["last_sync_iso"] = latest_iso
+                record["last_sync_sort"] = latest_iso
         if tray_sets_last_sync and tray_device:
-            tray_seen_iso = main_module._to_iso(_tray_last_seen(tray_device))
-            if tray_seen_iso:
-                record["last_sync"] = tray_seen_iso
-                record["last_sync_iso"] = tray_seen_iso
-                record["last_sync_sort"] = tray_seen_iso
             # Match the asset page's "Logged in user".
             tray_user = _tray_console_user(tray_device)
             if tray_user:
@@ -2580,20 +2584,18 @@ async def asset_detail_page(
     tray_sets_status = (
         not integration_enabled["tacticalrmm"] and record.get("provenance") != "manual"
     )
-    tray_device: dict[str, Any] = {}
-    if tray_sets_status or not customer_safe:
-        tray_device = (await tray_repo.list_active_devices_by_asset_ids([asset_id])).get(asset_id) or {}
+    tray_device = (await tray_repo.list_active_devices_by_asset_ids([asset_id])).get(asset_id) or {}
     asset_view = dict(record)
     if tray_sets_status:
         asset_view["status"] = _status_without_tactical(
             record.get("status"), tray_device or None,
             syncro_enabled=integration_enabled["syncro"],
         )
-    if not integration_enabled["tacticalrmm"] and tray_device:
-        # Nothing refreshes the synced "Last sync" without Tactical RMM.
-        tray_seen = _tray_last_seen(tray_device)
-        if tray_seen:
-            asset_view["last_sync"] = tray_seen
+    if tray_device:
+        # The same "Last sync" everywhere: the newest from any source.
+        latest = asset_presence.latest_sync(record.get("last_sync"), tray_device)
+        if latest:
+            asset_view["last_sync"] = latest
     asset_view["last_sync_iso"] = main_module._to_iso(asset_view.get("last_sync"))
     asset_sources = [
         source for source in (

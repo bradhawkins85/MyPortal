@@ -75,15 +75,50 @@ async def test_failed_tray_lookup_leaves_assets_unchanged(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_does_nothing_while_tactical_rmm_is_on(monkeypatch):
+async def test_only_last_sync_moves_while_tactical_rmm_is_on(monkeypatch):
+    _modules(monkeypatch, tacticalrmm=True)
+    seen = datetime.now(timezone.utc)
+    _tray(monkeypatch, {1: {"last_seen_utc": seen, "console_user": "alice"}})
+    trmm_sync = seen - timedelta(days=30)
+    assets = [{"id": 1, "status": "overdue", "last_user": "bob", "last_sync": trmm_sync}]
+
+    await asset_presence.apply_tray_presence(assets)
+
+    assert assets == [{"id": 1, "status": "overdue", "last_user": "bob", "last_sync": seen}]
+
+
+@pytest.mark.anyio
+async def test_skips_lookup_while_tactical_rmm_is_on_without_last_sync(monkeypatch):
     _modules(monkeypatch, tacticalrmm=True)
     lookup = _tray(monkeypatch, {1: {"last_seen_utc": datetime.now(timezone.utc)}})
     assets = [{"id": 1, "status": "overdue", "last_user": "bob"}]
 
-    await asset_presence.apply_tray_presence(assets)
+    await asset_presence.apply_tray_presence(assets, fields=("status", "last_user"))
 
     assert assets == [{"id": 1, "status": "overdue", "last_user": "bob"}]
     lookup.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tacticalrmm", [True, False])
+async def test_keeps_newer_stored_last_sync(monkeypatch, tacticalrmm):
+    _modules(monkeypatch, tacticalrmm=tacticalrmm)
+    synced = datetime.now(timezone.utc)
+    _tray(monkeypatch, {1: {"last_seen_utc": synced - timedelta(days=2)}})
+    assets = [{"id": 1, "last_sync": synced}]
+
+    await asset_presence.apply_tray_presence(assets, fields=("last_sync",))
+
+    assert assets[0]["last_sync"] == synced
+
+
+def test_latest_sync_is_newest_of_every_source():
+    stored = "2026-11-01 10:00:00"
+    device = {"last_seen_utc": datetime(2026, 11, 2, 9, 0), "ws_last_seen_utc": "2026-11-03 08:00:00"}
+
+    assert asset_presence.latest_sync(stored, device) == datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc)
+    assert asset_presence.latest_sync(stored, None) == datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)
+    assert asset_presence.latest_sync(None, None) is None
 
 
 @pytest.mark.anyio

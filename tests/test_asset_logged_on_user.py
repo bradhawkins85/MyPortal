@@ -110,18 +110,17 @@ async def test_no_chip_when_nobody_is_reported(monkeypatch):
 
 @pytest.mark.anyio
 async def test_customer_view_omits_the_logged_on_user(monkeypatch):
-    renderer, tray_lookup = _patch_detail(
+    renderer, _ = _patch_detail(
         monkeypatch,
         record={"id": 10, "company_id": 3, "customer_visible": True, "last_user": "bob"},
         tray_devices={10: {"id": 5, "console_user": "alice"}},
         user={"id": 7},
     )
-    # With Tactical RMM on, the status needs no tray lookup either.
     monkeypatch.setattr(routes, "_module_enabled", AsyncMock(return_value=True))
 
     await routes.asset_detail_page(_request(), 10, customer_preview=False)
 
-    tray_lookup.assert_not_awaited()
+    # The tray is still read for the shared "Last sync", never for the user.
     assert renderer.await_args.kwargs["extra"]["logged_on_user"] is None
 
 

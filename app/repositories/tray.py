@@ -596,6 +596,9 @@ async def update_device_heartbeat(
         f"updated_at = {placeholder} WHERE id = {placeholder}",
         (now, console_user, active, last_ip, agent_version, now, device_id),
     )
+    from app.repositories import assets as assets_repo
+
+    await assets_repo.record_tray_device_sync(device_id, now)
 
 
 async def touch_device_websocket(device_id: int) -> None:
@@ -607,6 +610,9 @@ async def touch_device_websocket(device_id: int) -> None:
         f"WHERE id = {placeholder}",
         (now, device_id),
     )
+    from app.repositories import assets as assets_repo
+
+    await assets_repo.record_tray_device_sync(device_id, now)
 
 
 async def record_overseer_report(device_id: int, *, overseer_version: str | None) -> None:

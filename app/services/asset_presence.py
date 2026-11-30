@@ -53,6 +53,20 @@ def tray_last_seen(device: Mapping[str, Any]) -> datetime | None:
     return max(seen) if seen else None
 
 
+def latest_sync(stored: Any, tray_device: Mapping[str, Any] | None) -> datetime | None:
+    """The most recent time any source heard from the device.
+
+    ``last_sync`` is the same everywhere: the newer of the stored value (written
+    by Tactical RMM, Syncro and agent check-ins) and the tray agent's last seen.
+    """
+    seen = [
+        parsed
+        for parsed in (as_utc(stored), tray_last_seen(tray_device) if tray_device else None)
+        if parsed
+    ]
+    return max(seen) if seen else None
+
+
 def tray_console_user(device: Mapping[str, Any]) -> str:
     """The person the tray agent reports as signed in (or last signed in)."""
     console_user = str(device.get("console_user") or "").strip()
@@ -126,18 +140,24 @@ async def apply_tray_presence(
     id_key: str = "id",
     fields: tuple[str, ...] = ("status", "last_sync", "last_user"),
 ) -> None:
-    """Replace stale Tactical RMM values on ``assets`` in place when it is off.
+    """Replace stale Tactical RMM values on ``assets`` in place.
 
-    ``status`` follows the tray agent (see :func:`status_without_tactical`);
-    ``last_sync`` becomes the tray agent's last check-in and ``last_user`` its
-    signed-in user, when the device has a tray agent. Assets whose
-    ``provenance`` is ``manual`` keep their technician-entered status. Does
-    nothing while Tactical RMM is enabled, and leaves ``assets`` untouched if
-    the tray agent lookup fails.
+    ``last_sync`` always becomes the newest of the stored value and the tray
+    agent's last check-in (see :func:`latest_sync`). When Tactical RMM is off,
+    ``status`` also follows the tray agent (see :func:`status_without_tactical`)
+    and ``last_user`` its signed-in user. Assets whose ``provenance`` is
+    ``manual`` keep their technician-entered status. Leaves ``assets``
+    untouched if the tray agent lookup fails.
     """
     records = [asset for asset in assets if asset.get(id_key)]
-    if not records or await module_enabled("tacticalrmm"):
+    if not records:
         return
+    if await module_enabled("tacticalrmm"):
+        # Tactical RMM keeps status and user current, but a tray check-in can
+        # still be more recent than its last sync.
+        fields = tuple(field for field in fields if field == "last_sync")
+        if not fields:
+            return
     syncro_enabled = await module_enabled("syncro") if "status" in fields else True
     try:
         devices = await tray_repo.list_active_devices_by_asset_ids(
@@ -155,9 +175,9 @@ async def apply_tray_presence(
         if not device:
             continue
         if "last_sync" in fields:
-            seen = tray_last_seen(device)
-            if seen:
-                asset["last_sync"] = seen
+            latest = latest_sync(asset.get("last_sync"), device)
+            if latest:
+                asset["last_sync"] = latest
         if "last_user" in fields:
             user = tray_console_user(device)
             if user:
