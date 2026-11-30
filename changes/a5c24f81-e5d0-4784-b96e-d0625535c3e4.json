@@ -1,0 +1,7 @@
+{
+  "guid": "a5c24f81-e5d0-4784-b96e-d0625535c3e4",
+  "occurred_at": "2026-11-30T23:34Z",
+  "change_type": "Feature",
+  "summary": "Super admins can choose a fast, standard or reasoning model for each AI function on the LLM Usage page, set a fallback AI provider that is tried when the main one fails, and see on AI Quality which features are being rated less helpful than the month before.",
+  "content_hash": "6bb5f5c8e43f47623a114b6f0ba89efc5ef0e056da39c469713f1be6d0b9cd91"
+}

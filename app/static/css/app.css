@@ -23493,6 +23493,41 @@ a.sch-item__company:focus-visible {
   color: var(--color-text-muted);
 }
 
+.llmu-routing__intro {
+  margin: 0 0 var(--space-gap-base);
+  color: var(--color-text-muted);
+}
+
+.llmu-routing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-gap-base);
+  margin: 0;
+}
+
+.llmu-routing__item dt {
+  font-weight: 600;
+}
+
+.llmu-routing__item dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.llmu-tier {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.llmu-tier__select {
+  width: auto;
+  min-width: 8rem;
+}
+
 @media (max-width: 640px) {
   .llmu-range {
     justify-content: flex-start;

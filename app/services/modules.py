@@ -1047,6 +1047,12 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
             "model": "llama3",
             "prompt": "",
             "api_key": "",
+            "fast_model": "",
+            "reasoning_model": "",
+            "fallback_provider": "",
+            "fallback_base_url": "",
+            "fallback_model": "",
+            "fallback_api_key": "",
         },
     },
     {
@@ -1575,7 +1581,19 @@ _ENV_BACKED_MODULE_FIELDS: dict[str, tuple[str, ...]] = {
     "gitea": ("base_url", "public_url", "api_token", "repository", "branch", "path", "verify_ssl"),
     "m365-admin": ("client_id", "client_secret"),
     "ntfy": ("base_url", "topic", "auth_token"),
-    "ollama": ("provider", "base_url", "model", "prompt", "api_key"),
+    "ollama": (
+        "provider",
+        "base_url",
+        "model",
+        "prompt",
+        "api_key",
+        "fast_model",
+        "reasoning_model",
+        "fallback_provider",
+        "fallback_base_url",
+        "fallback_model",
+        "fallback_api_key",
+    ),
     "ollama-mcp": (
         "shared_secret_hash",
         "allowed_actions",
@@ -1775,6 +1793,31 @@ def _coerce_settings(
         _env = os.getenv("OPENAI_API_KEY", "").strip()
         if _env:
             merged["api_key"] = _env
+        for field in (
+            "fast_model",
+            "reasoning_model",
+            "fallback_base_url",
+            "fallback_model",
+            "fallback_api_key",
+        ):
+            merged[field] = str(merged.get(field) or "").strip()
+        fallback_provider = str(merged.get("fallback_provider") or "").strip().lower()
+        merged["fallback_provider"] = (
+            fallback_provider if fallback_provider in {"ollama", "openai", "llamacpp"} else ""
+        )
+        for field, env_name in (
+            ("fast_model", "OLLAMA_FAST_MODEL"),
+            ("reasoning_model", "OLLAMA_REASONING_MODEL"),
+            ("fallback_base_url", "OLLAMA_FALLBACK_BASE_URL"),
+            ("fallback_model", "OLLAMA_FALLBACK_MODEL"),
+            ("fallback_api_key", "OLLAMA_FALLBACK_API_KEY"),
+        ):
+            _env = os.getenv(env_name, "").strip()
+            if _env:
+                merged[field] = _env
+        _env = os.getenv("OLLAMA_FALLBACK_PROVIDER", "").strip().lower()
+        if _env in {"ollama", "openai", "llamacpp"}:
+            merged["fallback_provider"] = _env
     elif slug == "smtp":
         merged.update(
             {
@@ -3796,10 +3839,71 @@ async def invoke_llm_with_settings(
     recording of :func:`_invoke_ollama`.
     """
 
-    return await _invoke_ollama(settings, payload)
+    pinned = dict(payload)
+    # Dedicated provider settings name their own model; never swap in a
+    # shared-module tier model the dedicated provider may not have.
+    if not str(pinned.get("model") or "").strip() and settings.get("model"):
+        pinned["model"] = settings.get("model")
+    return await _invoke_ollama(settings, pinned, allow_fallback=False)
 
 
 async def _invoke_ollama(
+    settings: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    *,
+    event_future: asyncio.Future[int | None] | None = None,
+    allow_fallback: bool = True,
+) -> dict[str, Any]:
+    """Send one model request, routed by tier, with an optional fallback.
+
+    The calling feature's tier (:mod:`app.services.llm_routing`) chooses the
+    model unless the payload names one. When the request fails and a fallback
+    provider is configured it is tried once, unless a streamed answer had
+    already started reaching the user.
+    """
+
+    from app.services import llm_routing
+
+    request_payload = dict(payload)
+    if not str(request_payload.get("model") or "").strip():
+        tier_model = await llm_routing.model_for(llm_usage.current_feature(), settings)
+        if tier_model:
+            request_payload["model"] = tier_model
+
+    on_delta = payload.get("on_delta")
+    delta_started = False
+    if callable(on_delta):
+
+        async def _tracking_delta(text: str) -> None:
+            nonlocal delta_started
+            delta_started = True
+            await on_delta(text)
+
+        request_payload["on_delta"] = _tracking_delta
+
+    result = await _invoke_ollama_once(settings, request_payload, event_future=event_future)
+    if module_result_succeeded(result) or not allow_fallback or delta_started:
+        return result
+    fallback = llm_routing.fallback_settings(settings)
+    if not fallback:
+        return result
+    logger.warning(
+        "AI provider request failed; trying the fallback provider",
+        provider=result.get("provider"),
+        fallback_provider=fallback["provider"],
+        error=result.get("last_error"),
+    )
+    fallback_payload = dict(request_payload)
+    fallback_payload["provider"] = fallback["provider"]
+    fallback_payload["model"] = fallback["model"]
+    fallback_payload["api_key"] = fallback["api_key"]
+    fallback_result = await _invoke_ollama_once(fallback, fallback_payload)
+    fallback_result["fallback_used"] = True
+    fallback_result["primary_error"] = result.get("last_error")
+    return fallback_result
+
+
+async def _invoke_ollama_once(
     settings: Mapping[str, Any],
     payload: Mapping[str, Any],
     *,
@@ -6914,6 +7018,15 @@ async def _load_ai_action_ticket(
     if not ticket:
         raise ValueError(f"Ticket {ticket_id} not found")
     return ticket_id, ticket
+
+
+async def ollama_runtime_settings() -> dict[str, Any]:
+    """Effective AI module settings, or an empty mapping when not configured."""
+
+    ollama_module = await module_repo.get_module("ollama")
+    if not ollama_module:
+        return {}
+    return _resolve_module_settings_for_runtime("ollama", ollama_module)
 
 
 async def _ai_action_ollama_settings() -> Mapping[str, Any]:

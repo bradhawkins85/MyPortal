@@ -1,0 +1,193 @@
+"""Which model each MyPortal AI function runs on.
+
+Every AI function (an :mod:`app.services.llm_usage` feature) runs on one of
+three tiers:
+
+* ``fast`` – short, structured jobs such as tags and classification;
+* ``standard`` – everyday writing such as summaries and replies;
+* ``reasoning`` – longer analysis such as building report queries.
+
+The AI module's ``fast_model`` and ``reasoning_model`` settings
+(``OLLAMA_FAST_MODEL`` / ``OLLAMA_REASONING_MODEL``) name the model for those
+tiers; when a tier has no model the module's main model is used, so nothing
+changes until an admin configures one. Built-in defaults below pick a tier per
+function and a super admin can override them on the LLM Usage page.
+
+The module can also name a fallback provider (``OLLAMA_FALLBACK_*``) that is
+tried once when the main provider fails.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Mapping
+
+from loguru import logger
+
+from app.repositories import llm_feature_tiers as tiers_repo
+
+FAST = "fast"
+STANDARD = "standard"
+REASONING = "reasoning"
+TIERS: tuple[str, ...] = (FAST, STANDARD, REASONING)
+TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning"}
+
+# Functions that never use a chat model, so they have no tier.
+NON_CHAT_FEATURES = frozenset({"rag_embeddings", "speech_transcription"})
+# Functions that call the troubleshooter AI settings (``TROUBLESHOOT_LLM_*``)
+# directly rather than the shared AI module, so a tier does not apply.
+OWN_PROVIDER_FEATURES = frozenset({
+    "ai_troubleshooter",
+    "ai_health_check",
+    "minidump_analysis",
+    "rmm_findings",
+    "marketing_assistant",
+})
+UNROUTED_FEATURES = NON_CHAT_FEATURES | OWN_PROVIDER_FEATURES
+
+DEFAULT_TIERS: dict[str, str] = {
+    "ticket_ai_tags": FAST,
+    "ai_rename_ticket": FAST,
+    "ai_classify_ticket": FAST,
+    "knowledge_base_tags": FAST,
+    "service_status_tags": FAST,
+    "resolution_step_reviews": FAST,
+    "shipment_tracking": FAST,
+    "rag_relationships": FAST,
+    "reporting_ai_query": REASONING,
+}
+
+_CACHE_SECONDS = 60.0
+_cache: tuple[float, dict[str, str]] | None = None
+
+
+def invalidate_cache() -> None:
+    global _cache
+    _cache = None
+
+
+def default_tier(feature: str) -> str:
+    return DEFAULT_TIERS.get(feature, STANDARD)
+
+
+def unrouted_note(feature: str) -> str | None:
+    """Why a function has no tier, in plain language, or ``None``."""
+
+    if feature in NON_CHAT_FEATURES:
+        return "Not a chat model"
+    if feature in OWN_PROVIDER_FEATURES:
+        return "Uses the troubleshooter AI settings"
+    return None
+
+
+def is_routable(feature: str | None) -> bool:
+    return bool(feature) and feature not in UNROUTED_FEATURES
+
+
+async def _overrides() -> dict[str, str]:
+    global _cache
+    now = time.monotonic()
+    if _cache is not None and now - _cache[0] < _CACHE_SECONDS:
+        return _cache[1]
+    try:
+        overrides = await tiers_repo.list_overrides()
+    except Exception as exc:  # pragma: no cover - database fault
+        logger.warning("Could not load AI model tier overrides", error=str(exc))
+        overrides = {}
+    overrides = {key: value for key, value in overrides.items() if value in TIERS}
+    _cache = (now, overrides)
+    return overrides
+
+
+async def tier_for(feature: str | None) -> str:
+    if not is_routable(feature):
+        return STANDARD
+    return (await _overrides()).get(str(feature)) or default_tier(str(feature))
+
+
+async def tier_assignments(features: list[str]) -> dict[str, dict[str, Any]]:
+    """Tier, default tier and whether it was overridden, per feature."""
+
+    overrides = await _overrides()
+    result: dict[str, dict[str, Any]] = {}
+    for feature in features:
+        if not is_routable(feature):
+            continue
+        default = default_tier(feature)
+        tier = overrides.get(feature) or default
+        result[feature] = {"tier": tier, "default": default, "overridden": tier != default}
+    return result
+
+
+async def set_tier(feature: str, tier: str, *, user_id: int | None) -> None:
+    if tier not in TIERS:
+        raise ValueError("Choose fast, standard or reasoning.")
+    if not is_routable(feature):
+        raise ValueError("This function does not use a chat model.")
+    if tier == default_tier(feature):
+        await tiers_repo.clear_override(feature)
+    else:
+        await tiers_repo.set_override(feature, tier, user_id=user_id)
+    invalidate_cache()
+
+
+def tier_models(settings: Mapping[str, Any]) -> dict[str, str]:
+    """The model each tier runs on; a blank tier uses the main model."""
+
+    main = str(settings.get("model") or "").strip()
+    return {
+        FAST: str(settings.get("fast_model") or "").strip() or main,
+        STANDARD: main,
+        REASONING: str(settings.get("reasoning_model") or "").strip() or main,
+    }
+
+
+async def model_for(feature: str | None, settings: Mapping[str, Any]) -> str | None:
+    """The tier model for ``feature``, or ``None`` to use the main model."""
+
+    tier = await tier_for(feature)
+    if tier == STANDARD:
+        return None
+    key = "fast_model" if tier == FAST else "reasoning_model"
+    return str(settings.get(key) or "").strip() or None
+
+
+def fallback_settings(settings: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Provider settings for the fallback, or ``None`` when none is set."""
+
+    model = str(settings.get("fallback_model") or "").strip()
+    base_url = str(settings.get("fallback_base_url") or "").strip()
+    if not (model or base_url):
+        return None
+    provider = str(settings.get("fallback_provider") or "").strip().lower()
+    if provider not in {"ollama", "openai", "llamacpp"}:
+        provider = str(settings.get("provider") or "ollama").strip().lower() or "ollama"
+    return {
+        "provider": provider,
+        "base_url": base_url,
+        "model": model or str(settings.get("model") or "").strip(),
+        "api_key": str(settings.get("fallback_api_key") or "").strip(),
+        "prompt": settings.get("prompt") or "",
+    }
+
+
+def routing_summary(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Plain-language description of the configured tiers and fallback."""
+
+    fallback = fallback_settings(settings)
+    models = tier_models(settings)
+    return {
+        "provider": str(settings.get("provider") or "ollama"),
+        "models": [
+            {
+                "tier": tier,
+                "label": TIER_LABELS[tier],
+                "model": models[tier],
+                "uses_main": tier != STANDARD and models[tier] == models[STANDARD],
+            }
+            for tier in TIERS
+        ],
+        "fallback": (
+            {"provider": fallback["provider"], "model": fallback["model"]} if fallback else None
+        ),
+    }

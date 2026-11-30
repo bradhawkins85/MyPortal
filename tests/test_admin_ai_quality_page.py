@@ -31,7 +31,7 @@ LESSONS = [
 ]
 
 
-def _get(monkeypatch, rows, overview, links=(), lessons=()):
+def _get(monkeypatch, rows, overview, links=(), lessons=(), trends=None):
     async def fake_require_super_admin_page(request):
         return {"id": 1, "email": "admin@example.com", "is_super_admin": True}, None
 
@@ -53,6 +53,11 @@ def _get(monkeypatch, rows, overview, links=(), lessons=()):
     monkeypatch.setattr(main_module, "_require_super_admin_page", fake_require_super_admin_page)
     monkeypatch.setattr(quality_repo, "aggregate_by_feature", fake_aggregate)
     monkeypatch.setattr(quality_repo, "rating_overview", fake_overview)
+
+    async def fake_trends(*, now, days=30):
+        return dict(trends or {})
+
+    monkeypatch.setattr(quality_repo, "helpful_trend_by_feature", fake_trends)
     monkeypatch.setattr(quality_repo, "learned_links", fake_learned_links)
     monkeypatch.setattr(quality_repo, "list_lessons", fake_list_lessons)
     monkeypatch.setattr(main_module.session_manager, "load_session", fake_load_session)
@@ -72,6 +77,21 @@ def test_page_lists_every_rated_feature(monkeypatch):
     assert "20%" in html
     assert "/static/js/asset_edit_sections.js" in html
     assert "/static/js/tables.js" in html
+
+
+def test_page_shows_helpful_trend_and_counts_declining_features(monkeypatch):
+    trends = {
+        "rag_relationships": {"recent_votes": 6, "recent_pct": 33, "previous_votes": 5, "previous_pct": 80,
+                              "change": -47, "trend": "down"},
+        "legacy_x": {"recent_votes": 1, "recent_pct": 100, "previous_votes": 0, "previous_pct": None,
+                     "change": None, "trend": None},
+    }
+    html = _get(monkeypatch, ROWS, {"ratings_since": 5, "helpful_pct": 20, "features_rated": 1}, trends=trends).text
+    assert "Last 30 days" in html
+    assert "33% helpful" in html
+    assert '<span class="status status--danger">Down 47 pts</span>' in html
+    assert "Too few votes to compare" in html
+    assert "Rated less helpful" in html
 
 
 def test_page_explains_empty_state(monkeypatch):

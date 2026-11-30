@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.database import db
@@ -299,6 +299,65 @@ async def aggregate_by_feature() -> list[dict[str, Any]]:
         })
     groups.sort(key=lambda group: (-group["unhelpful"], -group["outputs"], group["feature"]))
     return groups
+
+
+TREND_MIN_VOTES = 3
+TREND_MIN_CHANGE_POINTS = 10
+
+
+def _pct(helpful: int, votes: int) -> int | None:
+    return round(100 * helpful / votes) if votes else None
+
+
+async def helpful_trend_by_feature(*, now: datetime, days: int = 30) -> dict[str, dict[str, Any]]:
+    """Helpful share per feature for the last ``days`` against the ``days`` before.
+
+    ``trend`` is ``up``/``down`` when both periods have at least
+    :data:`TREND_MIN_VOTES` votes and the share moved by at least
+    :data:`TREND_MIN_CHANGE_POINTS` points, ``steady`` otherwise, and ``None``
+    when there are too few votes to tell. A drop usually follows a model or
+    prompt change, so admins can spot it here.
+    """
+
+    now_utc = now.astimezone(timezone.utc)
+    current_start = (now_utc - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    previous_start = (now_utc - timedelta(days=2 * days)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = await db.fetch_all(
+        """SELECT r.feature,
+        SUM(CASE WHEN f.updated_at >= ? AND f.rating = 'up' THEN 1 ELSE 0 END) AS recent_helpful,
+        SUM(CASE WHEN f.updated_at >= ? THEN 1 ELSE 0 END) AS recent_votes,
+        SUM(CASE WHEN f.updated_at < ? AND f.rating = 'up' THEN 1 ELSE 0 END) AS previous_helpful,
+        SUM(CASE WHEN f.updated_at < ? THEN 1 ELSE 0 END) AS previous_votes
+        FROM ai_output_feedback f JOIN ai_outputs r ON r.id = f.response_id
+        WHERE f.updated_at >= ? AND f.rating IN ('up', 'down')
+        GROUP BY r.feature""",
+        (current_start, current_start, current_start, current_start, previous_start),
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        recent_votes = int(row["recent_votes"] or 0)
+        previous_votes = int(row["previous_votes"] or 0)
+        recent_pct = _pct(int(row["recent_helpful"] or 0), recent_votes)
+        previous_pct = _pct(int(row["previous_helpful"] or 0), previous_votes)
+        trend = None
+        change = None
+        if recent_votes >= TREND_MIN_VOTES and previous_votes >= TREND_MIN_VOTES:
+            change = int(recent_pct or 0) - int(previous_pct or 0)
+            if change >= TREND_MIN_CHANGE_POINTS:
+                trend = "up"
+            elif change <= -TREND_MIN_CHANGE_POINTS:
+                trend = "down"
+            else:
+                trend = "steady"
+        result[str(row["feature"])] = {
+            "recent_votes": recent_votes,
+            "recent_pct": recent_pct,
+            "previous_votes": previous_votes,
+            "previous_pct": previous_pct,
+            "change": change,
+            "trend": trend,
+        }
+    return result
 
 
 async def rating_overview(*, since: datetime) -> dict[str, Any]:
