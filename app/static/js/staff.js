@@ -459,7 +459,11 @@
     const offboardingDateField = getField('offboarding-date');
     const offboardingTimeField = getField('offboarding-time');
     const offboardingTimezoneField = getField('offboarding-timezone');
-    const offboardingTypeField = getField('offboarding-type');
+    const offboardingTypeInputs = offboardingForm
+      ? Array.from(offboardingForm.querySelectorAll('input[name="offboarding_type"]'))
+      : [];
+    const offboardingOnBehalfField = getField('offboarding-requested-on-behalf-of');
+    const offboardingTicketField = getField('offboarding-ticket-id');
     const offboardingReasonNotesField = getField('offboarding-reason-notes');
     const offboardingOutOfOfficeField = getField('offboarding-out-of-office');
     const offboardingEmailForwardToField = getField('offboarding-email-forward-to');
@@ -934,14 +938,34 @@
         || !offboardingDateField
         || !offboardingTimeField
         || !offboardingTimezoneField
-        || !offboardingTypeField
+        || !offboardingTypeInputs.length
         || !offboardingReasonNotesField
       ) {
         return;
       }
       offboardingStaffIdField.value = String(staffId);
       offboardingReasonNotesField.value = '';
-      offboardingTypeField.value = 'Resignation';
+      offboardingTypeInputs.forEach((input) => {
+        input.checked = input.value === 'Resignation';
+      });
+      if (offboardingTicketField) offboardingTicketField.value = '';
+      if (offboardingOnBehalfField) {
+        // The person leaving cannot be the one asking for their own offboarding.
+        Array.from(offboardingOnBehalfField.options).forEach((option) => {
+          option.hidden = option.value !== '' && option.value === String(staffId);
+        });
+        offboardingOnBehalfField.value = '';
+      }
+      const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim();
+      offboardingForm.dataset.stfMemberName = memberName || member.email || '';
+      offboardingForm.dataset.stfMemberRole = [member.job_title, member.department].filter(Boolean).join(' · ');
+      offboardingForm.dataset.stfMemberEmail = member.email || '';
+      const offboardingSubtitle = offboardingForm.querySelector('[data-stf-offboard-subtitle]');
+      if (offboardingSubtitle) {
+        offboardingSubtitle.textContent = memberName
+          ? `Tell us when ${memberName} is leaving. Their access is removed once the request is approved.`
+          : 'Tell us who is leaving and when. Their access is removed once the request is approved.';
+      }
       offboardingTimezoneField.value = getBrowserTimezone() || '';
       if (offboardingOutOfOfficeField) offboardingOutOfOfficeField.value = '';
       setDefaultOffboardingDateTime();
@@ -957,6 +981,7 @@
     if (offboardingImmediateButton) {
       offboardingImmediateButton.addEventListener('click', () => {
         setDefaultOffboardingDateTime();
+        offboardingTimeField.dispatchEvent(new Event('change', { bubbles: true }));
       });
     }
 
@@ -1286,14 +1311,25 @@
         const staffId = offboardingStaffIdField ? offboardingStaffIdField.value : '';
         const date = offboardingDateField ? offboardingDateField.value : '';
         const time = offboardingTimeField ? offboardingTimeField.value : '';
-        const offboardingType = offboardingTypeField ? offboardingTypeField.value.trim() : '';
+        const checkedType = offboardingTypeInputs.find((input) => input.checked);
+        const offboardingType = checkedType ? checkedType.value : '';
+        const submitButton = offboardingForm.querySelector('button[type="submit"]');
+        const resetSubmit = () => {
+          if (submitButton) {
+            submitButton.classList.remove('button--processing');
+            submitButton.disabled = false;
+          }
+        };
         const reasonNotes = offboardingReasonNotesField ? offboardingReasonNotesField.value.trim() : '';
         const timezone = offboardingTimezoneField ? offboardingTimezoneField.value.trim() : '';
         const requestedAt = date && time ? `${date}T${time}` : '';
         if (!staffId || !date || !time || !timezone || !offboardingType) {
           setInlineError(offboardingFormError, 'Offboarding date, time, timezone, and type are required.');
+          resetSubmit();
           return;
         }
+        const onBehalfOf = offboardingOnBehalfField ? offboardingOnBehalfField.value : '';
+        const ticketId = offboardingTicketField ? offboardingTicketField.value.trim().replace(/^#/, '') : '';
         const outOfOfficeMessage = offboardingOutOfOfficeField ? offboardingOutOfOfficeField.value.trim() || null : null;
         const forwardChoice = offboardingEmailForwardToField ? offboardingEmailForwardToField.value : '';
         const emailForwardToStaffId = forwardChoice.startsWith('staff:')
@@ -1317,11 +1353,14 @@
               emailForwardToStaffId,
               emailForwardToAddress,
               mailboxGrantStaffIds,
+              requestedOnBehalfOfStaffId: onBehalfOf ? Number(onBehalfOf) : null,
+              ticketId: ticketId || null,
             }),
           });
           window.location.reload();
         } catch (error) {
           setInlineError(offboardingFormError, `Failed to submit offboarding request: ${error.message}`);
+          resetSubmit();
         }
       });
     }

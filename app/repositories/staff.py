@@ -564,6 +564,14 @@ async def update_mobile_phone(staff_id: int, mobile_phone: str) -> None:
     )
 
 
+async def set_offboarding_ticket(staff_id: int, ticket_id: int | None) -> None:
+    """Link (or unlink, with ``None``) the ticket an offboarding request reports to."""
+    await db.execute(
+        "UPDATE staff SET offboarding_ticket_id = %s WHERE id = %s",
+        (ticket_id, staff_id),
+    )
+
+
 async def update_landline_phone(staff_id: int, landline_phone: str) -> None:
     """Update only the landline / direct-line number on an existing staff record."""
     await db.execute(

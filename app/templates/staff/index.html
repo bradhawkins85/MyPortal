@@ -613,72 +613,133 @@
   </div>
 {% endif %}
 
-<div class="modal" id="staff-offboarding-modal" role="dialog" aria-modal="true" hidden>
-  <div class="modal__content modal__content--staff" role="document">
-    <button type="button" class="modal__close" data-modal-close>
-      <span class="visually-hidden">Close offboarding request modal</span>
-      &times;
-    </button>
-    <h2 class="modal__title">Request offboarding</h2>
-    <form id="staff-offboarding-form" class="offboarding-form">
-      <input type="hidden" id="offboarding-staff-id" />
-      <input type="hidden" id="offboarding-timezone" />
-      <div class="offboarding-form__main">
-        <p class="form-help">Schedule when access should be removed. Use "Immediate" to use your current local time.</p>
-        <div class="offboarding-form__date-time">
-          <div class="form-field">
-            <label class="form-label" for="offboarding-date">Offboarding date</label>
-            <input class="form-input" id="offboarding-date" type="date" required />
+<div class="modal stf-modal" id="staff-offboarding-modal" role="dialog" aria-modal="true" aria-labelledby="staff-offboarding-title" aria-describedby="staff-offboarding-subtitle" aria-hidden="true" hidden>
+  <form id="staff-offboarding-form" class="modal__panel modal__panel--wide stf-editor" data-stf-editor="offboard">
+    <input type="hidden" id="offboarding-staff-id" />
+    <input type="hidden" id="offboarding-timezone" />
+
+    <header class="modal__header stf-editor__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close offboarding request"></button>
+      <div>
+        <p class="stf-editor__eyebrow">Offboarding request</p>
+        <h2 class="modal__title" id="staff-offboarding-title">Request offboarding</h2>
+        <p class="stf-editor__subtitle" id="staff-offboarding-subtitle" data-stf-offboard-subtitle>Tell us who is leaving and when. Their access is removed once the request is approved.</p>
+      </div>
+    </header>
+
+    <nav class="stf-tabs" role="tablist" aria-label="Offboarding request details">
+      {{ stf.editor_tab('staff-offboarding', 'schedule', 'When & why', active=True) }}
+      {{ stf.editor_tab('staff-offboarding', 'mailbox', 'Mailbox', count=True) }}
+    </nav>
+
+    <div class="modal__body stf-editor__body">
+      <div class="stf-editor__main">
+        <section class="stf-panel" id="staff-offboarding-panel-schedule" role="tabpanel" aria-labelledby="staff-offboarding-tab-schedule" data-stf-panel="schedule">
+          <div class="stf-panel__intro">
+            <h3 class="stf-panel__title">When are they leaving?</h3>
+            <p class="text-muted">Choose when their access should be removed. The time is in your local time zone.</p>
           </div>
-          <div class="form-field">
-            <label class="form-label" for="offboarding-time">Offboarding time</label>
-            <input class="form-input" id="offboarding-time" type="time" required />
+          {% if has_admin_technician_access %}
+            <div class="stf-grid">
+              <div class="form-field" data-stf-field="requested_on_behalf_of">
+                <label class="form-label" for="offboarding-requested-on-behalf-of">Requested by</label>
+                <select class="form-input" id="offboarding-requested-on-behalf-of" name="requested_on_behalf_of_staff_id" data-searchable="on">
+                  <option value="">Me ({{ ((current_user.first_name or '') ~ ' ' ~ (current_user.last_name or ''))|trim or current_user.email }})</option>
+                  {% for member in active_staff_for_offboarding %}
+                    <option value="{{ member.id }}">{{ ((member.first_name or '') ~ ' ' ~ (member.last_name or ''))|trim or member.email }} ({{ member.email }})</option>
+                  {% endfor %}
+                </select>
+                <p class="form-help">Choose the staff member who asked for this offboarding. The request and approval updates are sent to them.</p>
+                <p class="stf-error" data-stf-error-for="requested_on_behalf_of_staff_id" hidden></p>
+              </div>
+              <div class="form-field" data-stf-field="ticket_id">
+                <label class="form-label" for="offboarding-ticket-id">Ticket ID {{ stf.optional_tag() }}</label>
+                <input class="form-input" id="offboarding-ticket-id" name="ticket_id" type="text" inputmode="numeric" autocomplete="off" maxlength="32" placeholder="e.g. 1042" />
+                <p class="form-help">The customer's existing ticket for this request. The workflow posts its results there, so you can advise them when offboarding is complete.</p>
+                <p class="stf-error" data-stf-error-for="ticket_id" hidden></p>
+              </div>
+            </div>
+          {% endif %}
+          <div class="stf-grid">
+            <div class="form-field" data-stf-field="offboarding_date">
+              <label class="form-label" for="offboarding-date">Offboarding date</label>
+              <input class="form-input" id="offboarding-date" name="offboarding_date" type="date" required />
+              <p class="stf-error" data-stf-error-for="offboarding_date" hidden></p>
+            </div>
+            <div class="form-field" data-stf-field="offboarding_time">
+              <label class="form-label" for="offboarding-time">Offboarding time</label>
+              <div class="stf-offboard__time">
+                <input class="form-input" id="offboarding-time" name="offboarding_time" type="time" required />
+                <button type="button" class="button button--ghost" id="offboarding-immediate" aria-describedby="offboarding-immediate-help">Now</button>
+              </div>
+              <p class="form-help" id="offboarding-immediate-help"><em>Now</em> removes access as soon as the request is approved.</p>
+              <p class="stf-error" data-stf-error-for="offboarding_time" hidden></p>
+            </div>
           </div>
-        </div>
-        <div class="form-field">
-          <label class="form-label" for="offboarding-type">Type</label>
-          <select class="form-input" id="offboarding-type" required>
-            <option value="Resignation">Resignation</option>
-            <option value="Termination">Termination</option>
-          </select>
-        </div>
-        <div class="form-field offboarding-form__immediate">
-          <button type="button" class="button button--ghost" id="offboarding-immediate">Immediate</button>
-        </div>
-        <div class="form-field">
-          <label class="form-label" for="offboarding-reason-notes">Notes <span class="form-label__optional">(optional)</span></label>
-          <textarea class="form-input" id="offboarding-reason-notes" rows="4" maxlength="2000"></textarea>
-        </div>
-        <div class="form-field">
-          <label class="form-label" for="offboarding-out-of-office">Out of office message <span class="form-label__optional">(optional)</span></label>
-          <textarea class="form-input" id="offboarding-out-of-office" rows="3" maxlength="4000" placeholder="e.g. I have left the company. Please contact support@example.com for assistance."></textarea>
-          <p class="form-help">If provided, an automatic reply will be set on the mailbox during offboarding.</p>
-        </div>
+          <fieldset class="form-field stf-fieldset" data-stf-field="offboarding_type">
+            <legend class="form-label">Why are they leaving?</legend>
+            <div class="stf-choice-cards">
+              <label class="stf-choice-card">
+                <input type="radio" name="offboarding_type" value="Resignation" checked />
+                <span class="stf-choice-card__body">
+                  <span class="stf-choice-card__title">Resignation</span>
+                  <span class="stf-choice-card__help">They chose to leave. Access is usually removed on their last day.</span>
+                </span>
+              </label>
+              <label class="stf-choice-card">
+                <input type="radio" name="offboarding_type" value="Termination" />
+                <span class="stf-choice-card__body">
+                  <span class="stf-choice-card__title">Termination</span>
+                  <span class="stf-choice-card__help">Their employment was ended. Access is usually removed straight away.</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          <div class="form-field" data-stf-field="offboarding_notes">
+            <label class="form-label" for="offboarding-reason-notes">Notes {{ stf.optional_tag() }}</label>
+            <textarea class="form-input" id="offboarding-reason-notes" name="offboarding_notes" rows="3" maxlength="2000"></textarea>
+            <p class="form-help">Anything your approvers or technicians should know, such as equipment to collect.</p>
+          </div>
+        </section>
+
+        <section class="stf-panel" id="staff-offboarding-panel-mailbox" role="tabpanel" aria-labelledby="staff-offboarding-tab-mailbox" data-stf-panel="mailbox" hidden>
+          <div class="stf-panel__intro">
+            <h3 class="stf-panel__title">What happens to their mailbox?</h3>
+            <p class="text-muted">All optional. Leave these blank and the mailbox is simply closed.</p>
+          </div>
+          <div class="form-field" data-stf-field="out_of_office">
+            <label class="form-label" for="offboarding-out-of-office">Automatic reply {{ stf.optional_tag() }}</label>
+            <textarea class="form-input" id="offboarding-out-of-office" name="out_of_office" rows="3" maxlength="4000" placeholder="e.g. I have left the company. Please contact support@example.com for assistance."></textarea>
+            <p class="form-help">People who email them receive this reply.</p>
+          </div>
+          {% if offboarding_email_forwarding_enabled %}
+          <div class="form-field" id="offboarding-forward-field" data-stf-field="email_forward_to">
+            <label class="form-label" for="offboarding-email-forward-to">Forward emails to {{ stf.optional_tag() }}</label>
+            <select class="form-input" id="offboarding-email-forward-to" name="email_forward_to">
+              <option value="">No forwarding</option>
+            </select>
+            <p class="form-help">A staff member or distribution list who receives this mailbox's new email.</p>
+          </div>
+          {% endif %}
+          <div class="form-field" data-stf-field="mailbox_grant">
+            <label class="form-label" for="offboarding-mailbox-grant">Give mailbox access to {{ stf.optional_tag() }}</label>
+            <select class="form-input" id="offboarding-mailbox-grant" name="mailbox_grant" multiple size="4"></select>
+            <p class="form-help">Search to add the staff members who can open this mailbox after they leave.</p>
+          </div>
+        </section>
       </div>
-      <div class="offboarding-form__mail">
-        {% if offboarding_email_forwarding_enabled %}
-        <div class="form-field" id="offboarding-forward-field">
-          <label class="form-label" for="offboarding-email-forward-to">Forward emails to <span class="form-label__optional">(optional)</span></label>
-          <select class="form-input" id="offboarding-email-forward-to">
-            <option value="">— No forwarding —</option>
-          </select>
-          <p class="form-help">Choose a staff member or a distribution list to receive this mailbox's email after offboarding.</p>
-        </div>
-        {% endif %}
-        <div class="form-field">
-          <label class="form-label" for="offboarding-mailbox-grant">Grant mailbox access to <span class="form-label__optional">(optional)</span></label>
-          <select class="form-input" id="offboarding-mailbox-grant" multiple size="4">
-          </select>
-          <p class="form-help">Search to add the staff members who should be granted access to this mailbox.</p>
-        </div>
-      </div>
-      <p class="form-help form-help--error offboarding-form__status" id="offboarding-form-error" hidden role="alert" aria-live="polite"></p>
-      <div class="form-actions offboarding-form__actions">
-        <button type="submit" class="button">Submit request</button>
-        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
-      </div>
-    </form>
-  </div>
+
+      {{ stf.preview_aside('staff-offboarding-preview-title') }}
+    </div>
+
+    <footer class="modal__footer stf-editor__footer">
+      <p class="stf-error stf-editor__status" id="offboarding-form-error" data-stf-form-error role="alert" hidden></p>
+      <span class="stf-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="button" class="button" data-stf-next>Next</button>
+      <button type="submit" class="button">Send request</button>
+    </footer>
+  </form>
 </div>
 
 {% set staff_readonly = not can_edit_staff %}
