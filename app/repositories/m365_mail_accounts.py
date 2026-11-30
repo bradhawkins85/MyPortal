@@ -425,19 +425,63 @@ async def get_sync_history(history_id: int) -> dict[str, Any] | None:
 
 
 async def list_sync_history(
-    account_id: int, *, limit: int = 50
+    account_id: int,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    since: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    rows = await db.fetch_all(
-        """
-        SELECT *
-        FROM m365_mail_sync_history
-        WHERE account_id = %s
-        ORDER BY completed_at DESC, id DESC
-        LIMIT %s
-        """,
-        (account_id, max(1, min(int(limit or 50), 200))),
-    )
+    bounded_limit = max(1, min(int(limit or 50), 500))
+    bounded_offset = max(0, int(offset or 0))
+    if since is None:
+        rows = await db.fetch_all(
+            """
+            SELECT *
+            FROM m365_mail_sync_history
+            WHERE account_id = %s
+            ORDER BY completed_at DESC, id DESC
+            LIMIT %s OFFSET %s
+            """,
+            (account_id, bounded_limit, bounded_offset),
+        )
+    else:
+        rows = await db.fetch_all(
+            """
+            SELECT *
+            FROM m365_mail_sync_history
+            WHERE account_id = %s AND completed_at >= %s
+            ORDER BY completed_at DESC, id DESC
+            LIMIT %s OFFSET %s
+            """,
+            (account_id, _to_naive_utc(since), bounded_limit, bounded_offset),
+        )
     return [_normalise_sync_history(row) for row in rows]
+
+
+async def count_sync_history(
+    account_id: int, *, since: datetime | None = None
+) -> int:
+    if since is None:
+        row = await db.fetch_one(
+            "SELECT COUNT(*) AS total FROM m365_mail_sync_history WHERE account_id = %s",
+            (account_id,),
+        )
+    else:
+        row = await db.fetch_one(
+            """
+            SELECT COUNT(*) AS total
+            FROM m365_mail_sync_history
+            WHERE account_id = %s AND completed_at >= %s
+            """,
+            (account_id, _to_naive_utc(since)),
+        )
+    return int((row or {}).get("total") or 0)
+
+
+def _to_naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc)
+    return value.replace(tzinfo=None)
 
 
 def _normalise_message(row: dict[str, Any]) -> dict[str, Any]:

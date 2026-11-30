@@ -1,0 +1,7 @@
+{
+  "guid": "5e16c791-0b56-4b29-bd4c-21fd67c4a1fd",
+  "occurred_at": "2026-11-30T11:09Z",
+  "change_type": "Fix",
+  "summary": "Office 365 mailbox sync history now opens on its own page and shows the last 30 days of runs by default, with a choice of 24 hours up to 90 days and paging through older runs, instead of only about the last day.",
+  "content_hash": "2ff596aa33cb961f54a3ac6314070a33d2ff3a02de218bb81b02ab0e89be8978"
+}

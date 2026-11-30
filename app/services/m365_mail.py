@@ -1217,6 +1217,11 @@ async def _record_sync_history_safe(
         )
 
 
+SYNC_HISTORY_DEFAULT_DAYS = 30
+SYNC_HISTORY_MAX_DAYS = 90
+SYNC_HISTORY_PAGE_SIZE = 100
+
+
 async def list_sync_history(
     account_id: int, *, limit: int = 50
 ) -> list[dict[str, Any]]:
@@ -1224,6 +1229,40 @@ async def list_sync_history(
     if not account:
         raise LookupError("Mailbox account not found")
     return await mail_repo.list_sync_history(account_id, limit=limit)
+
+
+async def get_sync_history_page(
+    account_id: int,
+    *,
+    days: int = SYNC_HISTORY_DEFAULT_DAYS,
+    page: int = 1,
+    per_page: int = SYNC_HISTORY_PAGE_SIZE,
+) -> dict[str, Any]:
+    """Return one page of sync runs completed within the last ``days`` days."""
+
+    account = await mail_repo.get_account(account_id)
+    if not account:
+        raise LookupError("Mailbox account not found")
+    days = max(1, min(int(days or SYNC_HISTORY_DEFAULT_DAYS), SYNC_HISTORY_MAX_DAYS))
+    per_page = max(1, min(int(per_page or SYNC_HISTORY_PAGE_SIZE), 500))
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    total = await mail_repo.count_sync_history(account_id, since=since)
+    total_pages = max(1, -(-total // per_page))
+    page = max(1, min(int(page or 1), total_pages))
+    runs = await mail_repo.list_sync_history(
+        account_id,
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        since=since,
+    )
+    return {
+        "runs": runs,
+        "days": days,
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "total_pages": total_pages,
+    }
 
 
 async def sync_account(

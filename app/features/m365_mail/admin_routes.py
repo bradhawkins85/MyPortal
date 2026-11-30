@@ -43,8 +43,6 @@ async def _render_m365_mail_dashboard(
     success_message: str | None = None,
     error_message: str | None = None,
     sync_result: dict[str, Any] | None = None,
-    history_account_id: int | None = None,
-    history_runs: list[dict[str, Any]] | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     main_module = _main()
@@ -58,14 +56,6 @@ async def _render_m365_mail_dashboard(
         if not editing_account:
             editing_account = await m365_mail_service.get_account(editing_account_id)
     companies = await company_repo.list_companies()
-    history_account = None
-    if history_account_id is not None:
-        for account in accounts:
-            if account.get("id") == history_account_id:
-                history_account = account
-                break
-        if not history_account:
-            history_account = await m365_mail_service.get_account(history_account_id)
     extra = {
         "title": "Office 365 mailboxes",
         "accounts": accounts,
@@ -74,8 +64,6 @@ async def _render_m365_mail_dashboard(
         "success_message": success_message,
         "error_message": error_message,
         "sync_result": sync_result,
-        "history_account": history_account,
-        "history_runs": history_runs or [],
     }
     response = await main_module._render_template(
         "admin/m365_mail.html", request, user, extra=extra
@@ -269,19 +257,35 @@ async def admin_update_m365_mail_account(account_id: int, request: Request):
     "/admin/modules/m365-mail/accounts/{account_id}/history",
     response_class=HTMLResponse,
 )
-async def admin_m365_mail_account_history(account_id: int, request: Request):
+async def admin_m365_mail_account_history(
+    account_id: int,
+    request: Request,
+    days: int = Query(m365_mail_service.SYNC_HISTORY_DEFAULT_DAYS, ge=1, le=m365_mail_service.SYNC_HISTORY_MAX_DAYS),
+    page: int = Query(1, ge=1),
+):
     current_user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
     try:
-        history_runs = await m365_mail_service.list_sync_history(account_id, limit=100)
+        history_page = await m365_mail_service.get_sync_history_page(
+            account_id, days=days, page=page
+        )
     except LookupError:
         return flash_redirect("/admin/modules/m365-mail", "Account not found.", "error")
-    return await _render_m365_mail_dashboard(
+    history_account = await m365_mail_service.get_account(account_id)
+    if not history_account:
+        return flash_redirect("/admin/modules/m365-mail", "Account not found.", "error")
+    label = history_account.get("name") or history_account.get("user_principal_name")
+    return await _main()._render_template(
+        "admin/m365_mail_history.html",
         request,
         current_user,
-        history_account_id=account_id,
-        history_runs=history_runs,
+        extra={
+            "title": f"Sync history · {label}",
+            "history_account": history_account,
+            "history_runs": history_page["runs"],
+            "history_page": history_page,
+        },
     )
 
 
