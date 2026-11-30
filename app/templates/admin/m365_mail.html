@@ -389,7 +389,19 @@
         </a>
         <h2 class="modal__title" id="m365-sync-history-heading">Sync history for {{ history_account.name or history_account.user_principal_name }}</h2>
         <div class="modal__body stack-sm">
-          <p class="text-muted" id="m365-sync-history-description">Review past mailbox sync runs, imported-message decisions, and failure details.</p>
+          {% set hp = history_page or {} %}
+          {% set history_days = hp.days or 30 %}
+          {% set history_url = '/admin/modules/m365-mail/accounts/' ~ history_account.id ~ '/history' %}
+          <p class="text-muted" id="m365-sync-history-description">Review past mailbox sync runs, imported-message decisions, and failure details from the last {{ history_days }} day{{ 's' if history_days != 1 else '' }}.</p>
+          <form method="get" action="{{ history_url }}" class="table-pagination__group" data-m365-history-period>
+            <label for="m365-sync-history-days">Show runs from</label>
+            <select id="m365-sync-history-days" name="days">
+              {% for option_days, option_label in [(1, 'Last 24 hours'), (7, 'Last 7 days'), (30, 'Last 30 days'), (60, 'Last 60 days'), (90, 'Last 90 days')] %}
+                <option value="{{ option_days }}" {% if option_days == history_days %}selected{% endif %}>{{ option_label }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="button button--secondary">Apply</button>
+          </form>
           {% if history_runs %}
             <div class="table-wrapper">
               <table class="table" id="m365-mail-sync-history-table" data-table data-table-id="m365-mail-sync-history">
@@ -487,8 +499,21 @@
                 </tbody>
               </table>
             </div>
+            {% if hp.total_pages and hp.total_pages > 1 %}
+              <nav class="table-pagination table-pagination--active" aria-label="Sync history pages">
+                <div class="table-pagination__group">
+                  {% if hp.page > 1 %}
+                    <a class="button button--secondary table-pagination__button" href="{{ history_url }}?days={{ history_days }}&amp;page={{ hp.page - 1 }}">Newer runs</a>
+                  {% endif %}
+                  {% if hp.page < hp.total_pages %}
+                    <a class="button button--secondary table-pagination__button" href="{{ history_url }}?days={{ history_days }}&amp;page={{ hp.page + 1 }}">Older runs</a>
+                  {% endif %}
+                </div>
+                <p class="table-pagination__status" role="status" aria-live="polite">Page {{ hp.page }} of {{ hp.total_pages }} · {{ hp.total }} run{{ 's' if hp.total != 1 else '' }}</p>
+              </nav>
+            {% endif %}
           {% else %}
-            <p class="empty-state">No sync history has been recorded for this mailbox yet.</p>
+            <p class="empty-state">No sync history has been recorded for this mailbox in the last {{ history_days }} day{{ 's' if history_days != 1 else '' }}.</p>
           {% endif %}
         </div>
       </div>

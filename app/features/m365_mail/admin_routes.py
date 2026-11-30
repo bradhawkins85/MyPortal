@@ -45,6 +45,7 @@ async def _render_m365_mail_dashboard(
     sync_result: dict[str, Any] | None = None,
     history_account_id: int | None = None,
     history_runs: list[dict[str, Any]] | None = None,
+    history_page: dict[str, Any] | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     main_module = _main()
@@ -76,6 +77,7 @@ async def _render_m365_mail_dashboard(
         "sync_result": sync_result,
         "history_account": history_account,
         "history_runs": history_runs or [],
+        "history_page": history_page,
     }
     response = await main_module._render_template(
         "admin/m365_mail.html", request, user, extra=extra
@@ -269,19 +271,27 @@ async def admin_update_m365_mail_account(account_id: int, request: Request):
     "/admin/modules/m365-mail/accounts/{account_id}/history",
     response_class=HTMLResponse,
 )
-async def admin_m365_mail_account_history(account_id: int, request: Request):
+async def admin_m365_mail_account_history(
+    account_id: int,
+    request: Request,
+    days: int = Query(m365_mail_service.SYNC_HISTORY_DEFAULT_DAYS, ge=1, le=m365_mail_service.SYNC_HISTORY_MAX_DAYS),
+    page: int = Query(1, ge=1),
+):
     current_user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
     try:
-        history_runs = await m365_mail_service.list_sync_history(account_id, limit=100)
+        history_page = await m365_mail_service.get_sync_history_page(
+            account_id, days=days, page=page
+        )
     except LookupError:
         return flash_redirect("/admin/modules/m365-mail", "Account not found.", "error")
     return await _render_m365_mail_dashboard(
         request,
         current_user,
         history_account_id=account_id,
-        history_runs=history_runs,
+        history_runs=history_page["runs"],
+        history_page=history_page,
     )
 
 

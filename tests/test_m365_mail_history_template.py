@@ -25,3 +25,10 @@ def test_sync_history_completed_time_is_formatted_in_browser_local_time():
     assert "completedAt.getMonth() + 1" in TEMPLATE
     assert "completedAt.getHours()" in TEMPLATE
     assert "completedAt.getMinutes()" in TEMPLATE
+
+
+def test_sync_history_offers_30_day_window_and_paging():
+    assert "(30, 'Last 30 days')" in TEMPLATE
+    assert 'name="days"' in TEMPLATE
+    assert "Older runs" in TEMPLATE
+    assert "page={{ hp.page + 1 }}" in TEMPLATE
