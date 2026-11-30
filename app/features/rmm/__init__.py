@@ -42,6 +42,9 @@
 * ``GET /rmm/software`` a catalog of applications with their winget, apt, dnf
   and Homebrew packages, deployed (install, upgrade, uninstall) to chosen
   devices through built-in scripts (:mod:`app.services.rmm_software`)
+* ``GET /rmm/availability`` monthly uptime report per company (also as a PDF):
+  availability per device from five-minute samples, a day-by-day strip,
+  Windows patch compliance and failing checks (:mod:`app.services.rmm_availability`)
 * ``GET /rmm/vulnerabilities`` known CVEs (NVD, with CISA's actively exploited
   list) in the software the company's devices report, worst first
   (:mod:`app.services.vulnerabilities`); super admins sync and map software
@@ -67,12 +70,13 @@ from __future__ import annotations
 from app.core.features import FeaturePack
 from app.repositories import rmm as rmm_repo
 
-from app.services import (rmm_automation, rmm_checks, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
+from app.services import (rmm_automation, rmm_availability, rmm_checks, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
                           rmm_scripts,
                           rmm_patching, rmm_printers, rmm_software_updates, rmm_ticket_scripts,
                           rmm_windows_updates, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
+from .availability_routes import router as availability_router
 from .automation_routes import router as automation_router
 from .check_routes import router as check_router
 from .event_log_routes import router as event_log_router
@@ -108,6 +112,8 @@ rmm_scripts.register_server_finish_hook(_follow_up_server_finished_run)
 # check actions scheduled for later.
 rmm_automation.register_tick_job(rmm_event_log_rules.run_due_scheduled)
 rmm_automation.register_tick_job(rmm_checks.tick)
+# Every five minutes each active agent's availability is recorded for uptime reports.
+rmm_automation.register_tick_job(rmm_availability.tick)
 # Snoozes that ended a while ago are tidied away.
 rmm_automation.register_tick_job(rmm_maintenance.tick)
 rmm_automation.register_tick_job(rmm_patching.tick)
@@ -138,7 +144,7 @@ PACK = FeaturePack(
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,
-             vulnerability_router, software_router),
+             vulnerability_router, software_router, availability_router),
     background_jobs=(rmm_scripts.folder_maintenance_loop, rmm_automation.automation_loop),
 )
 

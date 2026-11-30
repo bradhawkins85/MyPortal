@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table %}
+{% block title %}Availability{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_availability.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Availability</span>
+    <form class="page-header-toolbar" method="get" action="/rmm/availability">
+      <label class="visually-hidden" for="av-month">Month</label>
+      <input id="av-month" class="form-input page-header-toolbar__search" type="month" name="month" value="{{ report.month_value }}" max="{{ report.generated_at.strftime('%Y-%m') }}" data-av-month />
+      <button type="submit" class="button button--ghost button--small" data-av-month-submit>Show</button>
+    </form>
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Download PDF", "type": "link", "variant": "primary", "href": "/rmm/availability/report.pdf?month=" ~ report.month_value},
+    {"label": "Previous month", "type": "link", "href": "/rmm/availability?month=" ~ report.previous_month},
+  ] + ([{"label": "Next month", "type": "link", "href": "/rmm/availability?month=" ~ report.next_month}] if report.next_month else []), menu_id="rmm-availability-actions") }}
+{% endblock %}
+
+{% block content %}
+<div class="admin-grid av-page">
+  {{ counter_strip([
+    {"label": "Availability", "value": report.availability_label, "variant": report.variant},
+    {"label": "Devices below " ~ (report.target | int) ~ "%", "value": report.below_target, "variant": ("danger" if report.below_target else "success")},
+    {"label": "Offline in total", "value": report.offline_label, "variant": "neutral"},
+    {"label": "Patched (Windows)", "value": report.patch.label, "variant": report.patch.variant},
+    {"label": "Checks failing now", "value": report.failing_checks, "variant": ("danger" if report.failing_checks else "success"), "href": "/rmm/checks"},
+  ], total=report.devices | length, total_label="Devices") }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="av-days-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="av-days-heading">{{ report.month_label }}{% if report.in_progress %} <span class="text-muted">(so far)</span>{% endif %}</h2>
+      <p class="card__subtitle">How much of each day {{ company.name if company and company.name else "this company" }}'s devices were online, measured every five minutes while MyPortal was running. A device counts as online when its RMM agent checked in within the last five minutes; maintenance and planned shutdowns still count as offline.</p>
+    </div></div>
+    <ol class="av-strip" aria-label="Availability by day">
+      {% for day in report.days %}
+      <li class="av-strip__day av-strip__day--{{ 'future' if day.future else day.variant }}" title="{{ day.label }}">
+        <span class="av-strip__number" aria-hidden="true">{{ day.day.day }}</span>
+        <span class="visually-hidden">{{ day.label }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    <ul class="av-legend" aria-label="Legend">
+      <li><span class="av-legend__swatch av-strip__day--success" aria-hidden="true"></span> {{ report.target | int }}% or more</li>
+      <li><span class="av-legend__swatch av-strip__day--warning" aria-hidden="true"></span> 95% to {{ report.target | int }}%</li>
+      <li><span class="av-legend__swatch av-strip__day--danger" aria-hidden="true"></span> Below 95%</li>
+      <li><span class="av-legend__swatch av-strip__day--neutral" aria-hidden="true"></span> No data</li>
+    </ul>
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="av-devices-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="av-devices-heading">Devices</h2>
+      <p class="card__subtitle">Least available first. Measured time is how long MyPortal watched the device this month.</p>
+    </div></div>
+    {% if report.devices %}
+    {% call data_table([
+      {"label": "Device"}, {"label": "Availability", "sort_type": "number"}, {"label": "Offline"}, {"label": "Measured"},
+    ], aria_label="Availability by device") %}
+      {% for item in report.devices %}
+      <tr>
+        <td>{% if item.asset_id %}<a href="/assets/{{ item.asset_id }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}{% if item.retired %} <span class="status status--neutral">Agent removed</span>{% endif %}</td>
+        <td data-sort-value="{{ item.availability if item.availability is not none else -1 }}"><span class="status status--{{ item.variant }}">{{ item.availability_label }}</span></td>
+        <td>{{ item.offline_label }}</td>
+        <td>{{ (item.observed_minutes / 60) | round(1) }} h</td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% else %}
+    <p class="empty-state">No availability measured for {{ report.month_label }} yet. MyPortal starts recording each device every five minutes once it has an RMM agent; come back once the agents have been online for a while.</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="av-patch-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="av-patch-heading">Windows patching</h2>
+      <p class="card__subtitle">From each Windows device's latest update scan. A device is patched when it is missing no updates and scanned in the last {{ 14 }} days.</p>
+    </div></div>
+    {% if report.patch.scanned %}
+    <dl class="av-stats">
+      <div><dt>Scanned devices</dt><dd>{{ report.patch.scanned }}</dd></div>
+      <div><dt>Fully patched</dt><dd>{{ report.patch.compliant }}</dd></div>
+      <div><dt>Missing updates</dt><dd>{{ report.patch.missing }}</dd></div>
+      <div><dt>Waiting to restart</dt><dd>{{ report.patch.reboot_pending }}</dd></div>
+      <div><dt>Not scanned recently</dt><dd>{{ report.patch.stale }}</dd></div>
+    </dl>
+    {% else %}
+    <p class="empty-state">No Windows update scans yet. Devices scan daily once their RMM agent is installed; see <a href="/rmm/patching">Patch management</a>.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('/static/js/rmm_availability.js') }}" defer></script>
+{% endblock %}
