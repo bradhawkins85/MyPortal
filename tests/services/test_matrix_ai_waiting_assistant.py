@@ -208,120 +208,107 @@ def test_scan_waiting_rooms_queues_second_response_analysis(monkeypatch):
     assert created[0]["created_for_response_number"] == 2
 
 
-def test_ollama_generate_records_webhook_monitor_success(monkeypatch):
-    settings = SimpleNamespace(
-        matrixbot_ai_ollama_url="http://ollama.test",
-        matrixbot_ai_ollama_model="llama3",
+def _no_override_settings():
+    return SimpleNamespace(
+        matrixbot_ai_ollama_url=None,
+        matrixbot_ai_ollama_model=None,
         matrixbot_ai_ollama_provider="ollama",
         matrixbot_ai_ollama_api_key=None,
     )
-    events: list[dict] = []
-    successes: list[dict] = []
 
-    monkeypatch.setattr(assistant, "get_settings", lambda: settings)
 
-    async def fake_create_manual_event(**kwargs):
-        events.append(kwargs)
-        return {"id": 123}
+def test_ollama_generate_uses_shared_ai_module_when_no_dedicated_settings(monkeypatch):
+    from app.services import modules as modules_service
 
-    async def fake_record_manual_success(event_id, **kwargs):
-        successes.append({"event_id": event_id, **kwargs})
-        return {"id": event_id, "status": "succeeded"}
+    calls: list[dict] = []
 
-    monkeypatch.setattr(assistant.webhook_monitor, "create_manual_event", fake_create_manual_event)
-    monkeypatch.setattr(assistant.webhook_monitor, "record_manual_success", fake_record_manual_success)
+    async def fake_trigger(slug, payload, *, background=True, on_complete=None):
+        calls.append({"slug": slug, "payload": payload, "background": background})
+        return {"status": "succeeded", "response": {"response": " ok "}}
 
-    class FakeResponse:
-        status_code = 200
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("dedicated settings path must not run")
 
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"response": "ok"}
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return None
-
-        async def post(self, url, json, headers=None):
-            return FakeResponse()
-
-    monkeypatch.setattr(assistant.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(assistant, "get_settings", _no_override_settings)
+    monkeypatch.setattr(modules_service, "trigger_module", fake_trigger)
+    monkeypatch.setattr(modules_service, "invoke_llm_with_settings", must_not_run)
 
     result = asyncio.run(assistant._ollama_generate("secret transcript", json_format=True))
 
     assert result == "ok"
-    assert events[0]["name"] == "MATRIXBOT_AI Ollama generate"
-    assert events[0]["target_url"] == "http://ollama.test/api/generate"
-    assert events[0]["payload"]["prompt_length"] == len(assistant.agent_instructions() + "\nsecret transcript")
-    assert "prompt_preview" not in events[0]["payload"]
-    assert successes[0]["event_id"] == 123
-    assert successes[0]["response_status"] == 200
+    assert calls[0]["slug"] == "ollama"
+    assert calls[0]["background"] is False
+    assert calls[0]["payload"]["usage_feature"] == "matrix_waiting_assistant"
+    assert calls[0]["payload"]["format"] == "json"
+    assert calls[0]["payload"]["prompt"] == assistant.agent_instructions() + "\nsecret transcript"
 
 
-def test_ollama_generate_supports_openai_compatible_chat_completions(monkeypatch):
+def test_ollama_generate_uses_dedicated_settings_through_shared_call_path(monkeypatch):
+    from app.services import llm_usage
+    from app.services import modules as modules_service
+
     settings = SimpleNamespace(
         matrixbot_ai_ollama_url="https://llamacpp.test",
         matrixbot_ai_ollama_model="local-model",
         matrixbot_ai_ollama_provider="llamacpp",
         matrixbot_ai_ollama_api_key="secret-token",
     )
-    requests: list[dict] = []
+    calls: list[dict] = []
+
+    async def fake_invoke(provider_settings, payload):
+        calls.append({
+            "settings": provider_settings,
+            "payload": payload,
+            "feature": llm_usage.current_feature(),
+        })
+        return {"status": "succeeded", "response": {"response": '{"answer":"ok"}'}}
 
     monkeypatch.setattr(assistant, "get_settings", lambda: settings)
+    monkeypatch.setattr(modules_service, "invoke_llm_with_settings", fake_invoke)
 
-    async def fake_create_manual_event(**kwargs):
-        return {"id": 123}
-
-    async def fake_record_manual_success(event_id, **kwargs):
-        return {"id": event_id, "status": "succeeded"}
-
-    monkeypatch.setattr(assistant.webhook_monitor, "create_manual_event", fake_create_manual_event)
-    monkeypatch.setattr(assistant.webhook_monitor, "record_manual_success", fake_record_manual_success)
-
-    class FakeResponse:
-        status_code = 200
-
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return {"choices": [{"message": {"content": '{"answer":"ok"}'}}]}
-
-    class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return None
-
-        async def post(self, url, json, headers=None):
-            requests.append({"url": url, "json": json, "headers": headers})
-            return FakeResponse()
-
-    monkeypatch.setattr(assistant.httpx, "AsyncClient", FakeClient)
-
-    result = asyncio.run(assistant._ollama_generate("return json", json_format=True))
+    result = asyncio.run(assistant._ollama_generate("return json"))
 
     assert result == '{"answer":"ok"}'
-    assert requests[0]["url"] == "https://llamacpp.test/v1/chat/completions"
-    assert requests[0]["json"] == {
+    assert calls[0]["settings"] == {
+        "provider": "llamacpp",
+        "base_url": "https://llamacpp.test",
         "model": "local-model",
-        "messages": [{"role": "user", "content": assistant.agent_instructions() + "\nreturn json"}],
-        "stream": False,
-        "response_format": {"type": "json_object"},
+        "api_key": "secret-token",
     }
-    assert requests[0]["headers"]["Authorization"] == "Bearer secret-token"
+    assert "format" not in calls[0]["payload"]
+    assert calls[0]["feature"] == "matrix_waiting_assistant"
+    assert llm_usage._current_feature.get() is None
+
+
+def test_ollama_generate_raises_when_model_request_fails(monkeypatch):
+    from app.services import modules as modules_service
+
+    async def fake_trigger(slug, payload, *, background=True, on_complete=None):
+        return {"status": "failed", "last_error": "HTTP 500"}
+
+    monkeypatch.setattr(assistant, "get_settings", _no_override_settings)
+    monkeypatch.setattr(modules_service, "trigger_module", fake_trigger)
+
+    try:
+        asyncio.run(assistant._ollama_generate("hello"))
+    except RuntimeError as exc:
+        assert "HTTP 500" in str(exc)
+    else:
+        raise AssertionError("expected RuntimeError")
+
+
+def test_enabled_no_longer_needs_dedicated_provider_settings(monkeypatch):
+    settings = SimpleNamespace(
+        matrix_enabled=True,
+        matrixbot_ai_waiting_assistant_enabled=True,
+        matrixbot_ai_ollama_enabled=True,
+        matrixbot_ai_ollama_url=None,
+        matrixbot_ai_ollama_model=None,
+        matrixbot_ai_max_responses=2,
+    )
+    monkeypatch.setattr(assistant, "get_settings", lambda: settings)
+
+    assert assistant._enabled() is True
 
 
 def test_build_article_recommendation_messages_formats_one_atomic_plain_text_and_html_message():

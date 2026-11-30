@@ -1,0 +1,7 @@
+{
+  "guid": "25ba6c4e-fe1b-4cca-85e7-8233da07dc21",
+  "occurred_at": "2026-11-30T23:23Z",
+  "change_type": "Improvement",
+  "summary": "The chat waiting assistant now uses the shared AI module by default, and the ticket AI card no longer refers to a specific AI provider and links super admins to failed AI requests.",
+  "content_hash": "391da9e53c80ffc486fd75c722ebe7b43fe325ac93bb5221446a8ccf4d2bf0e1"
+}

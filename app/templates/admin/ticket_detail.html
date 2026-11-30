@@ -104,7 +104,7 @@
     <section class="management__content">
       {% set ticket_status = (ticket.status or 'open') %}
       {% set ai_badge_map = {'succeeded': 'badge--success', 'error': 'badge--danger', 'skipped': 'badge--muted', 'unknown': 'badge--muted'} %}
-      {% set ai_date_color_map = {'succeeded': '#bbf7d0', 'error': '#fecaca', 'skipped': 'rgba(226, 232, 240, 0.75)', 'unknown': 'rgba(226, 232, 240, 0.75)'} %}
+      {% set ai_updated_variants = {'succeeded': 'success', 'error': 'danger'} %}
       {% set resolution_label_map = {'likely_resolved': 'Likely Resolved', 'likely_in_progress': 'Likely In Progress'} %}
       {% set resolution_badge_map = {'likely_resolved': 'badge--success', 'likely_in_progress': 'badge--warning'} %}
       {% set ai_status_value = ticket.ai_summary_status if ticket.ai_summary_status is not none else 'skipped' %}
@@ -574,11 +574,11 @@
                           {% endfor %}
                         </div>
                       {% elif tag_status_lower == 'succeeded' %}
-                        <span class="card__empty">Ollama did not return tags for this ticket.</span>
+                        <span class="card__empty">The AI model did not return tags for this ticket.</span>
                       {% elif tag_status_lower == 'skipped' %}
-                        <span class="card__empty">Enable the Ollama integration module to generate tags.</span>
+                        <span class="card__empty">Turn on the AI module to generate tags.</span>
                       {% elif tag_status_lower == 'error' %}
-                        <span class="card__empty">AI tag generation failed. Check the Ollama module logs.</span>
+                        <span class="card__empty">The AI model could not generate tags.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</span>
                       {% else %}
                         <span class="card__empty">AI tags are not currently available.</span>
                       {% endif %}
@@ -845,7 +845,7 @@
                 <div class="ticket-ai-summary__heading">
                   <h2 class="card__title">AI Summary</h2>
                   {% if ticket.ai_summary_updated_at %}
-                    <span class="card__subtitle" style="margin: 0; color: {{ ai_date_color_map.get(ai_status_lower, 'rgba(226, 232, 240, 0.75)') }}">Updated {{ local_time(ticket.ai_summary_updated_at) }}</span>
+                    <span class="card__subtitle ticket-ai-updated ticket-ai-updated--{{ ai_updated_variants.get(ai_status_lower, 'neutral') }}">Updated {{ local_time(ticket.ai_summary_updated_at) }}</span>
                   {% endif %}
                 </div>
                 <div class="card__collapsible-meta">
@@ -908,11 +908,11 @@
                       {% endif %}
                     {% endfor %}
                   {% elif ai_status_lower == 'succeeded' %}
-                    <p class="card__empty">Ollama did not return a summary for this ticket.</p>
+                    <p class="card__empty">The AI model did not return a summary for this ticket.</p>
                   {% elif ai_status_lower == 'skipped' %}
-                    <p class="card__empty">Enable the Ollama integration module to generate summaries.</p>
+                    <p class="card__empty">Turn on the AI module to generate summaries.</p>
                   {% elif ai_status_lower == 'error' %}
-                    <p class="card__empty">AI summary generation failed. Check the Ollama module logs.</p>
+                    <p class="card__empty">The AI model could not generate a summary.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</p>
                   {% else %}
                     <p class="card__empty">AI summary is not currently available.</p>
                   {% endif %}

@@ -5,11 +5,9 @@ import hashlib
 import html
 import json
 import re
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
-from urllib.parse import urljoin
 
 import nh3
 import httpx
@@ -199,7 +197,6 @@ def _enabled() -> bool:
         settings.matrix_enabled
         and settings.matrixbot_ai_waiting_assistant_enabled
         and settings.matrixbot_ai_ollama_enabled
-        and (settings.matrixbot_ai_ollama_url or settings.matrixbot_ai_ollama_model)
         and settings.matrixbot_ai_max_responses > 0
     )
 
@@ -306,91 +303,66 @@ def _matrixbot_ai_provider(settings: Any) -> str:
     return provider if provider in {"ollama", "openai", "llamacpp"} else "ollama"
 
 
-def _openai_chat_response_text(payload: Mapping[str, Any]) -> str:
-    choices = payload.get("choices")
-    if not isinstance(choices, list) or not choices:
-        return ""
-    first = choices[0] if isinstance(choices[0], Mapping) else {}
-    message = first.get("message")
-    if isinstance(message, Mapping):
-        content = message.get("content")
-        if isinstance(content, list):
-            return "".join(str(part.get("text") or "") if isinstance(part, Mapping) else str(part) for part in content).strip()
-        return str(content or "").strip()
-    return str(first.get("text") or "").strip()
+_USAGE_FEATURE = "matrix_waiting_assistant"
+
+
+def _provider_override(settings: Any) -> dict[str, Any] | None:
+    """Return dedicated ``MATRIXBOT_AI_OLLAMA_*`` provider settings, if any.
+
+    When none of the URL, model or API key is set the assistant uses the shared
+    AI module (Administration > Modules > Ollama), so one provider
+    configuration serves every AI feature.
+    """
+
+    base_url = str(getattr(settings, "matrixbot_ai_ollama_url", "") or "").strip()
+    model = str(getattr(settings, "matrixbot_ai_ollama_model", "") or "").strip()
+    api_key = str(getattr(settings, "matrixbot_ai_ollama_api_key", "") or "").strip()
+    if not (base_url or model or api_key):
+        return None
+    provider = _matrixbot_ai_provider(settings)
+    return {
+        "provider": provider,
+        "base_url": base_url,
+        "model": model or ("gpt-4.1-mini" if provider == "openai" else "llama3"),
+        "api_key": api_key,
+    }
+
+
+def _result_text(result: Mapping[str, Any]) -> str:
+    response = result.get("response")
+    if isinstance(response, Mapping):
+        return str(response.get("response") or response.get("message") or response.get("text") or "").strip()
+    return str(response or "").strip()
 
 
 async def _ollama_generate(prompt: str, *, json_format: bool = False) -> str:
-    prompt = agent_instructions() + "\n" + prompt
-    settings = get_settings()
-    provider = _matrixbot_ai_provider(settings)
-    default_base_url = "https://api.openai.com" if provider == "openai" else "http://127.0.0.1:11434"
-    configured_base_url = str(settings.matrixbot_ai_ollama_url or "").strip()
-    if provider == "openai" and configured_base_url.rstrip("/") == "http://127.0.0.1:11434":
-        configured_base_url = ""
-    base_url = (configured_base_url or default_base_url).rstrip("/")
-    model = (settings.matrixbot_ai_ollama_model or ("gpt-4.1-mini" if provider == "openai" else "llama3")).strip()
-    headers = {"Content-Type": "application/json"}
-    if provider == "ollama":
-        body: dict[str, Any] = {"model": model, "prompt": prompt, "stream": False}
-        if json_format:
-            body["format"] = "json"
-        target_url = urljoin(f"{base_url}/", "api/generate")
+    """Send one prompt through MyPortal's shared model-call path.
+
+    Requests share the provider handling, timeouts, webhook monitoring and LLM
+    usage recording of every other AI feature.
+    """
+
+    from app.services import modules as modules_service
+
+    payload: dict[str, Any] = {
+        "prompt": agent_instructions() + "\n" + prompt,
+        "usage_feature": _USAGE_FEATURE,
+    }
+    if json_format:
+        payload["format"] = "json"
+    override = _provider_override(get_settings())
+    if override is None:
+        result = await modules_service.trigger_module("ollama", payload, background=False)
     else:
-        body = {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False}
-        if json_format:
-            body["response_format"] = {"type": "json_object"}
-        target_url = urljoin(f"{base_url}/", "v1/chat/completions")
-        api_key = str(getattr(settings, "matrixbot_ai_ollama_api_key", "") or "").strip()
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-    provider_label = "Ollama" if provider == "ollama" else provider
-    monitor_event = await _create_monitor_event(
-        f"MATRIXBOT_AI {provider_label} generate",
-        target_url,
-        {"provider": provider, "model": model, "json_format": json_format, "prompt": prompt},
-    )
-    started = time.monotonic()
-    try:
-        async with monitored_client(httpx.AsyncClient, timeout=45) as client:
-            response = await client.post(target_url, json=body, headers=headers)
-        response.raise_for_status()
-        payload = response.json()
-        result = (str(payload.get("response") or "").strip() if provider == "ollama" else _openai_chat_response_text(payload))
-        await llm_usage.record_usage(
-            feature="matrix_waiting_assistant",
-            webhook_event_id=(monitor_event or {}).get("id"),
-            provider=provider,
-            model=model,
-            status="succeeded",
-            usage=llm_usage.extract_token_usage(payload),
-            prompt=prompt,
-            response_text=result,
-            duration_ms=int((time.monotonic() - started) * 1000),
-        )
-        await _record_monitor_success(
-            monitor_event,
-            response_status=response.status_code,
-            response_body=result,
-            request_body={"provider": provider, "model": model, "json_format": json_format, "prompt": prompt},
-        )
-        return result
-    except Exception as exc:
-        await _record_monitor_failure(
-            monitor_event,
-            error_message=str(exc),
-            request_body={"provider": provider, "model": model, "json_format": json_format, "prompt": prompt},
-        )
-        await llm_usage.record_usage(
-            feature="matrix_waiting_assistant",
-            webhook_event_id=(monitor_event or {}).get("id"),
-            provider=provider,
-            model=model,
-            status="failed",
-            usage=(0, 0),
-            duration_ms=int((time.monotonic() - started) * 1000),
-        )
-        raise
+        token = llm_usage.set_current_feature(_USAGE_FEATURE)
+        try:
+            result = await modules_service.invoke_llm_with_settings(override, payload)
+        finally:
+            llm_usage.reset_current_feature(token)
+    if not modules_service.module_result_succeeded(result):
+        reason = str((result or {}).get("last_error") or (result or {}).get("reason") or "").strip()
+        raise RuntimeError(reason or "The language model request failed")
+    return _result_text(result)
 
 
 async def _chat_transcript(room_id: int) -> str:
