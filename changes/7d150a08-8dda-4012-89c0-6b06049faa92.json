@@ -1,0 +1,7 @@
+{
+  "guid": "7d150a08-8dda-4012-89c0-6b06049faa92",
+  "occurred_at": "2026-11-30T00:57Z",
+  "change_type": "Fix",
+  "summary": "Load Previous Reply on a ticket now also restores the reply options you had set, including who to email, internal note, resolution step choices, minutes spent, labour type and billable.",
+  "content_hash": "eb7aa49da77fd6ff1a80f3f2671fe0fafda336dc6bc51ccaa5576a77ecef6fc0"
+}
