@@ -102,11 +102,14 @@
     const open = wireModal(deploy, sync);
     document.querySelectorAll('[data-sw-deploy]').forEach((trigger) => {
       trigger.addEventListener('click', (event) => {
+        // Only a numeric package ID ever reaches the form's action URL.
+        const packageId = Number.parseInt(trigger.getAttribute('data-sw-deploy') || '', 10);
+        if (!Number.isSafeInteger(packageId) || packageId < 1) return;
         event.preventDefault();
         managers = (trigger.getAttribute('data-sw-platforms') || '').split(',').filter(Boolean);
         name = trigger.getAttribute('data-sw-name') || '';
         if (title) title.textContent = `Deploy ${name}`;
-        form.setAttribute('action', `/rmm/software/${trigger.getAttribute('data-sw-deploy')}/deploy`);
+        form.action = '/rmm/software/' + String(packageId) + '/deploy';
         form.querySelectorAll('[data-sw-device-box]').forEach((box) => { box.checked = false; });
         open(trigger);
       });
@@ -131,7 +134,9 @@
       });
     });
     if (deploy.hasAttribute('data-sw-open-on-load')) {
-      const current = document.querySelector(`[data-sw-deploy][href$="deploy=${form.getAttribute('action').split('/')[3]}#sw-deploy"]`);
+      const openId = Number.parseInt((form.getAttribute('action') || '').split('/')[3] || '', 10);
+      const current = Array.from(document.querySelectorAll('[data-sw-deploy]'))
+        .find((link) => Number.parseInt(link.getAttribute('data-sw-deploy') || '', 10) === openId);
       if (current) managers = (current.getAttribute('data-sw-platforms') || '').split(',').filter(Boolean);
       sync();
     }
