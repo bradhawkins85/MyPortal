@@ -4374,6 +4374,107 @@ async def _check_mailbox_auditing_enabled_all_users(
                    + ("…" if len(not_audited) > 5 else ""), not_audited)
 
 
+_MAILBOX_MAX_MESSAGE_SIZE = "150MB"
+_MAILBOX_MAX_MESSAGE_SIZE_BYTES = 150 * 1024 * 1024
+_MAILBOX_MESSAGE_SIZE_KEYS = ("MaxSendSize", "MaxReceiveSize")
+_MAILBOX_MESSAGE_SIZE_FILTER = (
+    "RecipientTypeDetails -eq 'UserMailbox' -or RecipientTypeDetails -eq 'SharedMailbox'"
+)
+_EXO_SIZE_BYTES_RE = re.compile(r"\(([\d,]+)\s*bytes\)", re.IGNORECASE)
+_EXO_SIZE_UNIT_RE = re.compile(r"^\s*([\d.]+)\s*(B|KB|MB|GB)\b", re.IGNORECASE)
+_EXO_SIZE_UNITS = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3}
+
+
+def _parse_exo_size_bytes(value: Any) -> int | None:
+    """Convert an Exchange ByteQuantifiedSize value to bytes.
+
+    Exchange returns values such as ``"35 MB (36,700,160 bytes)"``.  Returns
+    ``None`` for ``Unlimited`` or values that cannot be parsed.
+    """
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if not isinstance(value, str):
+        return None
+    match = _EXO_SIZE_BYTES_RE.search(value)
+    if match:
+        return int(match.group(1).replace(",", ""))
+    match = _EXO_SIZE_UNIT_RE.match(value)
+    if match:
+        return int(float(match.group(1)) * _EXO_SIZE_UNITS[match.group(2).upper()])
+    return None
+
+
+def _message_size_shortfalls(row: Mapping[str, Any]) -> list[str]:
+    """Return the size keys on *row* that are below the 150 MB maximum."""
+    shortfalls = []
+    for key in _MAILBOX_MESSAGE_SIZE_KEYS:
+        size = _parse_exo_size_bytes(row.get(key))
+        if size is None or size < _MAILBOX_MAX_MESSAGE_SIZE_BYTES:
+            shortfalls.append(key)
+    return shortfalls
+
+
+async def _check_mailbox_max_message_size(
+    exo_token: str, tenant_id: str
+) -> dict[str, Any]:
+    check_id = "bp_mailbox_max_message_size"
+    check_name = "Mailbox send and receive size limits are set to the maximum (150 MB)"
+    try:
+        data = await _exo_invoke_command(
+            exo_token, tenant_id, "Get-Mailbox",
+            {"ResultSize": "Unlimited", "Filter": _MAILBOX_MESSAGE_SIZE_FILTER},
+        )
+    except M365Error as exc:
+        return _result(check_id, check_name, STATUS_UNKNOWN,
+                       f"Unable to query Get-Mailbox: {exc}")
+    rows = [r for r in data.get("value") or [] if isinstance(r, dict)]
+
+    plan_note = ""
+    low_plans: list[str] = []
+    try:
+        plans = await _exo_invoke_command(exo_token, tenant_id, "Get-MailboxPlan")
+    except M365Error as exc:
+        plan_note = f" Mailbox plans could not be checked: {exc}"
+    else:
+        low_plans = [
+            str(p.get("DisplayName") or p.get("Name") or p.get("Identity") or "?")
+            for p in plans.get("value") or []
+            if isinstance(p, dict) and _message_size_shortfalls(p)
+        ]
+
+    if not rows and not low_plans:
+        return _result(check_id, check_name, STATUS_UNKNOWN,
+                       "No user or shared mailboxes found to evaluate." + plan_note)
+    low_mailboxes = [
+        _account_finding(r, identity_key="UserPrincipalName")
+        for r in rows
+        if _message_size_shortfalls(r)
+    ]
+    if not low_mailboxes and not low_plans:
+        return _result(check_id, check_name, STATUS_PASS,
+                       f"All {len(rows)} user and shared mailbox(es) and every mailbox plan "
+                       "allow 150 MB send and receive sizes." + plan_note)
+    parts = []
+    if low_mailboxes:
+        parts.append(
+            f"{len(low_mailboxes)} mailbox(es) have a send or receive limit below 150 MB: "
+            + ", ".join(a["name"] for a in low_mailboxes[:5])
+            + ("…" if len(low_mailboxes) > 5 else "")
+        )
+    if low_plans:
+        parts.append(
+            f"{len(low_plans)} mailbox plan(s) give new mailboxes less than 150 MB: "
+            + ", ".join(low_plans[:5])
+            + ("…" if len(low_plans) > 5 else "")
+        )
+    return _result(check_id, check_name, STATUS_FAIL,
+                   ". ".join(parts) + "." + plan_note, low_mailboxes)
+
+
 async def _check_block_users_message_limit(
     exo_token: str, tenant_id: str
 ) -> dict[str, Any]:
@@ -5629,6 +5730,30 @@ _BEST_PRACTICES: list[dict[str, Any]] = [
         "remediation_mailbox_params": {"AuditEnabled": True},
         "requires_licenses": [CAP_EXCHANGE_ONLINE],
         "is_cis_benchmark": True,
+    },
+    {
+        "id": "bp_mailbox_max_message_size",
+        "name": "Mailbox send and receive size limits are set to the maximum (150 MB)",
+        "description": (
+            "Exchange Online defaults mailboxes to a 35 MB send and 36 MB receive "
+            "limit, so users cannot send or receive larger attachments. Raising "
+            "MaxSendSize and MaxReceiveSize to the 150 MB maximum on every mailbox "
+            "plan and on existing user and shared mailboxes avoids failed messages "
+            "and non-delivery reports."
+        ),
+        "remediation": (
+            "Connect to Exchange Online PowerShell and run "
+            "Get-MailboxPlan | Set-MailboxPlan -MaxSendSize 150MB -MaxReceiveSize 150MB "
+            "so new mailboxes inherit the maximum, then "
+            "Get-Mailbox -RecipientTypeDetails UserMailbox,SharedMailbox -ResultSize Unlimited "
+            "| Set-Mailbox -MaxSendSize 150MB -MaxReceiveSize 150MB."
+        ),
+        "source": _check_mailbox_max_message_size,
+        "source_type": "exo",
+        "default_enabled": True,
+        "has_remediation": True,
+        "remediation_type": "mailbox_max_message_size_exo",
+        "requires_licenses": [CAP_EXCHANGE_ONLINE],
     },
     {
         "id": "bp_block_users_message_limit",
@@ -8501,6 +8626,81 @@ async def _remediate_foreach_mailbox(
     return all_ok
 
 
+async def _remediate_mailbox_max_message_size(
+    exo_token: str, tenant_id: str, company_id: int, check_id: str
+) -> tuple[bool, str]:
+    """Raise send/receive limits to 150 MB on mailbox plans and mailboxes.
+
+    Mailbox plans are updated first so new mailboxes inherit the maximum;
+    existing user and shared mailboxes below the maximum are then updated.
+    Objects already at the maximum are skipped, so the action is safe to retry.
+    """
+    desired = {key: _MAILBOX_MAX_MESSAGE_SIZE for key in _MAILBOX_MESSAGE_SIZE_KEYS}
+    failures: list[str] = []
+    plans_updated = 0
+    mailboxes_updated = 0
+
+    try:
+        plans = await _exo_invoke_command(exo_token, tenant_id, "Get-MailboxPlan")
+    except M365Error as exc:
+        plans = {}
+        failures.append(f"Get-MailboxPlan: {exc}")
+    for plan in plans.get("value") or []:
+        if not isinstance(plan, dict) or not _message_size_shortfalls(plan):
+            continue
+        identity = plan.get("Identity") or plan.get("Name")
+        if not identity:
+            continue
+        try:
+            await _exo_invoke_command(
+                exo_token, tenant_id, "Set-MailboxPlan", {"Identity": identity, **desired}
+            )
+            plans_updated += 1
+        except M365Error as exc:
+            log_error(
+                "M365 mailbox size remediation – Set-MailboxPlan failed",
+                company_id=company_id, check_id=check_id, identity=identity, error=str(exc),
+            )
+            failures.append(f"plan {identity}: {exc}")
+
+    try:
+        data = await _exo_invoke_command(
+            exo_token, tenant_id, "Get-Mailbox",
+            {"ResultSize": "Unlimited", "Filter": _MAILBOX_MESSAGE_SIZE_FILTER},
+        )
+    except M365Error as exc:
+        log_error(
+            "M365 mailbox size remediation – Get-Mailbox failed",
+            company_id=company_id, check_id=check_id, error=str(exc),
+        )
+        return False, f"Unable to query Get-Mailbox: {exc}"
+    for mailbox in data.get("value") or []:
+        if not isinstance(mailbox, dict) or not _message_size_shortfalls(mailbox):
+            continue
+        identity = mailbox.get("UserPrincipalName") or mailbox.get("Identity")
+        if not identity:
+            continue
+        try:
+            await _exo_invoke_command(
+                exo_token, tenant_id, "Set-Mailbox", {"Identity": identity, **desired}
+            )
+            mailboxes_updated += 1
+        except M365Error as exc:
+            log_error(
+                "M365 mailbox size remediation – Set-Mailbox failed",
+                company_id=company_id, check_id=check_id, identity=identity, error=str(exc),
+            )
+            failures.append(f"{identity}: {exc}")
+
+    summary = (
+        f"Set 150 MB send and receive limits on {plans_updated} mailbox plan(s) "
+        f"and {mailboxes_updated} mailbox(es)."
+    )
+    if failures:
+        return False, summary + " Failed: " + "; ".join(failures[:5])
+    return True, summary
+
+
 async def _remediate_foreach_owa_mailbox_policy(
     exo_token: str,
     tenant_id: str,
@@ -9681,6 +9881,10 @@ async def remediate_check(company_id: int, check_id: str) -> dict[str, Any]:
             )
             if not success:
                 outcome_message = "One or more mailbox remediation updates failed."
+        elif bp.get("remediation_type") == "mailbox_max_message_size_exo":
+            success, outcome_message = await _remediate_mailbox_max_message_size(
+                exo_token, tenant_id, company_id, check_id
+            )
         elif bp.get("remediation_type") == "it_contact_baseline_exo":
             try:
                 success, outcome_message = await _remediate_it_contact_baseline(
