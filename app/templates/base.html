@@ -632,7 +632,7 @@
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">
-              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') %}aria-current="page"{% endif %}>
+              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 4v10h14V8zm1.5 2.5 1-1L11 13l-3.5 3.5-1-1L9 13zM12 15h5v1.5h-5z"/></svg></span>
                 <span class="menu__label">Scripts</span>
               </a>
@@ -683,6 +683,12 @@
               <a href="/rmm/availability" {% if current_path.startswith('/rmm/availability') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3h2v16h16v2H3zm4 10h3v4H7zm5-4h3v8h-3zm5-4h3v12h-3z"/></svg></span>
                 <span class="menu__label">Availability</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="{{ '/rmm/wallboard/links' if is_super_admin else '/rmm/wallboard' }}" {% if current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 4h20v13H13v2h4v2H7v-2h4v-2H2zm2 2v9h16V6zm2 2h5v2H6zm0 3h3v2H6zm7-3h5v5h-5z"/></svg></span>
+                <span class="menu__label">Wallboard</span>
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts and is_super_admin %}<li class="menu__item">

@@ -45,6 +45,9 @@
 * ``GET /rmm/availability`` monthly uptime report per company (also as a PDF):
   availability per device from five-minute samples, a day-by-day strip,
   Windows patch compliance and failing checks (:mod:`app.services.rmm_availability`)
+* ``GET /rmm/wallboard`` a full-screen NOC board of failing checks, devices
+  that went offline today and tickets breaching their SLA, with read-only
+  kiosk links for screens (``/wallboard/{token}``, :mod:`app.services.rmm_wallboard`)
 * ``GET /rmm/vulnerabilities`` known CVEs (NVD, with CISA's actively exploited
   list) in the software the company's devices report, worst first
   (:mod:`app.services.vulnerabilities`); super admins sync and map software
@@ -90,6 +93,7 @@ from .result_rule_routes import router as result_rule_router
 from .software_routes import router as software_router
 from .patch_routes import router as patch_router
 from .printer_routes import router as printer_router
+from .wallboard_routes import router as wallboard_router
 from .windows_update_routes import router as windows_update_router
 from .routes import router
 
@@ -140,11 +144,11 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.40.0",
+    version="1.41.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,
-             vulnerability_router, software_router, availability_router),
+             vulnerability_router, software_router, availability_router, wallboard_router),
     background_jobs=(rmm_scripts.folder_maintenance_loop, rmm_automation.automation_loop),
 )
 

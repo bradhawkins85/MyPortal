@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Wallboard · {{ title }}</title>
+  <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}" />
+  <link rel="stylesheet" href="{{ static_url('/static/css/rmm_wallboard.css') }}" />
+  <noscript><meta http-equiv="refresh" content="{{ board.refresh_seconds }}" /></noscript>
+</head>
+<body class="theme-default wb-body">
+  <main class="wb" data-wallboard data-wallboard-url="{{ data_url }}" data-wallboard-refresh="{{ board.refresh_seconds }}">
+    <header class="wb__header">
+      <div>
+        <h1 class="wb__title" data-wb-title>{{ title }}</h1>
+        <p class="wb__meta" role="status" aria-live="polite">Updated <span data-wb-updated data-utc="{{ board.generated_at }}">{{ board.generated_at }}</span> · refreshes every minute<span data-wb-error hidden> · could not refresh, showing the last update</span></p>
+      </div>
+      <div class="wb__header-side">
+        <p class="wb__clock" data-wb-clock aria-hidden="true"></p>
+        {% if scope_toggle %}<a class="button button--ghost button--small" href="{{ scope_toggle.href }}">{{ scope_toggle.label }}</a>{% endif %}
+        {% if exit_url %}<a class="button button--ghost button--small" href="{{ exit_url }}">Exit</a>{% endif %}
+      </div>
+    </header>
+
+    <ul class="wb__kpis" aria-label="Summary">
+      <li class="wb-kpi wb-kpi--{{ 'danger' if board.counts.failing_checks else 'success' }}" data-wb-kpi="failing_checks"><span class="wb-kpi__value" data-wb-count="failing_checks">{{ board.counts.failing_checks }}</span><span class="wb-kpi__label">Failing checks</span></li>
+      <li class="wb-kpi wb-kpi--{{ 'warning' if board.counts.offline else 'success' }}" data-wb-kpi="offline"><span class="wb-kpi__value" data-wb-count="offline">{{ board.counts.offline }}</span><span class="wb-kpi__label">Went offline today</span></li>
+      <li class="wb-kpi wb-kpi--{{ 'danger' if board.counts.breached else 'success' }}" data-wb-kpi="breached"><span class="wb-kpi__value" data-wb-count="breached">{{ board.counts.breached }}</span><span class="wb-kpi__label">SLA breached</span></li>
+      <li class="wb-kpi wb-kpi--{{ 'warning' if board.counts.at_risk else 'success' }}" data-wb-kpi="at_risk"><span class="wb-kpi__value" data-wb-count="at_risk">{{ board.counts.at_risk }}</span><span class="wb-kpi__label">SLA at risk</span></li>
+      <li class="wb-kpi wb-kpi--neutral"><span class="wb-kpi__value"><span data-wb-count="online">{{ board.counts.online }}</span>/<span data-wb-count="devices">{{ board.counts.devices }}</span></span><span class="wb-kpi__label">Devices online</span></li>
+    </ul>
+
+    <div class="wb__columns">
+      <section class="wb-panel" aria-labelledby="wb-checks-heading">
+        <h2 class="wb-panel__title" id="wb-checks-heading">Failing checks</h2>
+        <ul class="wb-list" data-wb-list="checks" data-wb-empty="Every check is passing.">
+          {% for item in board.checks %}
+          <li class="wb-item wb-item--danger"><strong class="wb-item__title">{{ item.check }}</strong><span class="wb-item__line">{{ item.device }}{% if item.company %} · {{ item.company }}{% endif %}</span><span class="wb-item__detail">{{ item.result }}</span><span class="wb-item__when">{{ item.since_label }}</span></li>
+          {% else %}<li class="wb-item wb-item--empty">Every check is passing.</li>{% endfor %}
+        </ul>
+      </section>
+      <section class="wb-panel" aria-labelledby="wb-offline-heading">
+        <h2 class="wb-panel__title" id="wb-offline-heading">Went offline in the last day</h2>
+        <ul class="wb-list" data-wb-list="offline" data-wb-empty="No devices went offline in the last day.">
+          {% for item in board.offline %}
+          <li class="wb-item wb-item--warning"><strong class="wb-item__title">{{ item.device }}</strong><span class="wb-item__line">{{ item.company }}{% if item.os %} · {{ item.os }}{% endif %}</span><span class="wb-item__when">Last seen {{ item.last_seen_label }}</span></li>
+          {% else %}<li class="wb-item wb-item--empty">No devices went offline in the last day.</li>{% endfor %}
+        </ul>
+      </section>
+      <section class="wb-panel" aria-labelledby="wb-tickets-heading">
+        <h2 class="wb-panel__title" id="wb-tickets-heading">Tickets needing attention</h2>
+        <ul class="wb-list" data-wb-list="tickets" data-wb-empty="No tickets are breaching or close to their SLA.">
+          {% for item in board.tickets %}
+          <li class="wb-item wb-item--{{ 'danger' if item.state == 'breached' else 'warning' }}"><strong class="wb-item__title">#{{ item.number }} {{ item.subject }}</strong><span class="wb-item__line">{{ item.company }} · {{ item.priority }} · {{ item.assigned }}</span><span class="wb-item__when">{{ item.state_label }}{% if item.paused %} (paused){% endif %}</span></li>
+          {% else %}<li class="wb-item wb-item--empty">No tickets are breaching or close to their SLA.</li>{% endfor %}
+        </ul>
+      </section>
+    </div>
+  </main>
+  <script src="{{ static_url('/static/js/rmm_wallboard.js') }}" defer></script>
+</body>
+</html>
