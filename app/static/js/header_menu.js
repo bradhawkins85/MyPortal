@@ -27,6 +27,9 @@
  *   </details>
  * While open, the panel is position:fixed against its toggle so it pops over
  * cards, sections and short pages instead of being clipped by their overflow.
+ * Every row or card "Actions ▾" menu must use one of these two contracts so
+ * it opens over the bottom of its list (flipping upward near the viewport
+ * edge) rather than being hidden behind a scrolling table wrapper.
  */
 (function () {
   'use strict';
@@ -415,6 +418,16 @@
       repositionOpenMenus();
     });
   }
+
+  // `toggle` does not bubble, so listen in the capture phase to place floating
+  // menus that scripts add after page load (e.g. rows drawn in the browser).
+  document.addEventListener('toggle', function (event) {
+    var details = event.target;
+    if (details && details.tagName === 'DETAILS' && details.hasAttribute('data-floating-menu') && !details.__floatingMenuBound) {
+      attachFloatingMenu(details);
+      placeFloatingMenu(details);
+    }
+  }, true);
 
   window.addEventListener('scroll', queueReposition, true);
   window.addEventListener('resize', queueReposition);

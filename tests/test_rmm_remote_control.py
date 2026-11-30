@@ -731,3 +731,21 @@ async def test_invalid_rustdesk_options_stop_the_session_and_show_on_the_setting
     _r, _agent = await _enrol(sqlite_db)
     with pytest.raises(remote.RemoteControlError, match="RUSTDESK_OPTIONS"):
         await remote.start(provider="rustdesk", company_id=1, asset_id=10, user_id=9)
+
+
+def test_every_rmm_row_menu_floats_over_its_list():
+    # Action menus must pop over the bottom of a list rather than be clipped by
+    # the table wrapper (see "Row and card action menus" in the Design Guidelines).
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for path in (root / "app/templates").rglob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        for tag in re.findall(r"<details[^>]*data-rmm-menu[^>]*>", text):
+            assert "data-floating-menu" in tag, f"{path}: {tag}"
+        for tag in re.findall(r"<div[^>]*rmm-menu__panel[^>]*>", text):
+            assert "data-floating-menu-panel" in tag, f"{path}: {tag}"
+    script = (root / "app/static/js/rmm_remote_control.js").read_text(encoding="utf-8")
+    assert "setAttribute('data-floating-menu', '')" in script
+    assert "setAttribute('data-floating-menu-panel', '')" in script

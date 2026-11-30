@@ -359,6 +359,9 @@ def test_policy_rows_use_an_actions_dropdown_with_duplicate():
                                    'policies': policies})
     html = ''.join(template.blocks['content'](context))
     assert html.count('data-rmm-menu') == 2
+    # Row menus float over the bottom of the list instead of being clipped by the table wrapper.
+    assert html.count('data-rmm-menu data-floating-menu') == 2
+    assert html.count('data-floating-menu-panel') == 2
     assert 'href="/rmm/patching?duplicate=4#patch-form"' in html and 'href="/rmm/patching?duplicate=5#patch-form"' in html
     assert '/rmm/patching/4/run' in html and '/rmm/patching/4/delete' in html
     assert 'policy=5#' not in html and '/rmm/patching/5/delete' not in html

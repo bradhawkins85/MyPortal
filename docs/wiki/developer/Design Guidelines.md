@@ -704,6 +704,23 @@ Use macros from `templates/macros/tables.html`: `data_table`, `table_toolbar`,
 `table_column_picker`, `empty_state`. Column visibility is persisted via
 `app/static/js/table_columns.js` with `localStorage` + server preferences API.
 
+#### Row and card action menus
+
+Every *Actions ▾* menu — page header, table toolbar, table row or card — must
+open **over** the content below it and stay fully visible. It must never be
+clipped by the table wrapper or card so that the user has to scroll inside the
+list to reach the last items. Use one of the two floating contracts in
+`app/static/js/header_menu.js`; both fix the open panel to the viewport next to
+its toggle and flip it upward when there is not enough room below:
+
+- `<div class="header-menu" data-header-menu>` with `data-header-menu-toggle`
+  and `data-header-menu-panel` (header and toolbar menus, `render_action`).
+- A native `<details data-floating-menu>` whose panel carries
+  `data-floating-menu-panel` (row menus such as `rmm-menu` and `sch-more`).
+  Menus a script adds after page load are placed too.
+
+Do not build a row menu as a plain absolutely positioned panel.
+
 Timestamps inside tables must use `<span data-utc="ISO-string">…</span>` so
 `main.js` localises them to the browser timezone. Never call `strftime` in
 templates for user-facing dates.

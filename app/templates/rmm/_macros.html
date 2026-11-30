@@ -141,9 +141,9 @@
 {%- if rustdesk_modes is none or rustdesk_modes is undefined %}{% set rustdesk_modes = RUSTDESK_DEFAULT_MODES %}{% endif -%}
 <div class="rmm-asset-actions">
   {%- if "rustdesk" in providers and not rustdesk_in_menu %}
-  <details class="rmm-menu" data-rmm-menu>
+  <details class="rmm-menu" data-rmm-menu data-floating-menu>
     <summary class="button button--ghost button--small rmm-menu__toggle rmm-menu__toggle--icon" title="RustDesk actions" aria-label="RustDesk actions for {{ asset_name }}"><img class="rmm-rustdesk__icon" src="/static/images/rustdesk.svg" alt="" width="16" height="16"> <span aria-hidden="true">▾</span></summary>
-    <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="RustDesk actions for {{ asset_name }}">
+    <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="RustDesk actions for {{ asset_name }}">
       {%- for entry in rustdesk_modes %}{% set mode = entry.mode %}{% set label = entry.label %}
       <button type="button" class="dropdown__item" role="menuitem" data-rmm-remote="rustdesk" data-rmm-remote-mode="{{ mode }}" data-rmm-remote-asset="{{ asset_id }}" data-rmm-remote-name="{{ asset_name }}">{{ label }}</button>
       {%- endfor %}
@@ -151,13 +151,13 @@
   </details>
   {%- endif %}
   {%- if "meshcentral" in providers or run_script or run_command or choco_install or tray_repair or (rustdesk_in_menu and "rustdesk" in providers) %}
-  <details class="rmm-menu" data-rmm-menu>
+  <details class="rmm-menu" data-rmm-menu data-floating-menu>
     {%- if "meshcentral" in providers %}
     <summary class="button button--ghost button--small rmm-menu__toggle rmm-menu__toggle--icon" title="MeshCentral and RMM actions" aria-label="RMM actions for {{ asset_name }}"><img class="rmm-meshcentral__icon" src="/static/images/meshcentral.svg" alt="" width="16" height="16"> <span aria-hidden="true">▾</span></summary>
     {%- else %}
     <summary class="button button--ghost button--small rmm-menu__toggle" title="RMM actions" aria-label="RMM actions for {{ asset_name }}">RMM <span aria-hidden="true">▾</span></summary>
     {%- endif %}
-    <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="RMM actions for {{ asset_name }}">
+    <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="RMM actions for {{ asset_name }}">
       {%- if rustdesk_in_menu and "rustdesk" in providers %}
       {%- for entry in rustdesk_modes %}{% set mode = entry.mode %}{% set label = entry.label %}
       <button type="button" class="dropdown__item" role="menuitem" data-rmm-remote="rustdesk" data-rmm-remote-mode="{{ mode }}" data-rmm-remote-asset="{{ asset_id }}" data-rmm-remote-name="{{ asset_name }}">RustDesk: {{ label | lower }}</button>
@@ -229,9 +229,9 @@
 {# One event log rule's Action menu (rules page and the asset page's Event log
    automations). asset_id sends the technician back to that asset page. #}
 {% macro event_log_rule_menu(rule, csrf_token=none, asset_id=none) -%}
-<details class="rmm-menu rmm-menu--end" data-rmm-menu>
+<details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
   <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ rule.name }}">Action <span aria-hidden="true">▾</span></summary>
-  <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="Actions for {{ rule.name }}">
+  <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ rule.name }}">
     <a class="dropdown__item" role="menuitem" href="/rmm/event-logs/rules?rule={{ rule.id }}#rmm-event-log-rule-form">Edit</a>
     {%- if rule.action == "drop" %}
     <a class="dropdown__item" role="menuitem" href="/rmm/event-logs/rules?run={{ rule.id }}{% if asset_id %}&amp;asset_id={{ asset_id }}{% endif %}#rmm-event-log-run-now">Run now</a>
@@ -253,9 +253,9 @@
 
 {# One script result rule's Action menu (rules page and a script's page). #}
 {% macro result_rule_menu(rule, csrf_token=none) -%}
-<details class="rmm-menu rmm-menu--end" data-rmm-menu>
+<details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
   <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ rule.name }}">Action <span aria-hidden="true">▾</span></summary>
-  <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="Actions for {{ rule.name }}">
+  <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ rule.name }}">
     <a class="dropdown__item" role="menuitem" href="/rmm/scripts/result-rules?rule={{ rule.id }}#rmm-result-rule-form">Edit</a>
     <form method="post" action="/rmm/scripts/result-rules/{{ rule.id }}/enabled" class="rmm-menu__form">
       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
@@ -274,9 +274,9 @@
    (asset_id) a company or every-company check can also be copied as the
    device's own check, which replaces it on that device. #}
 {% macro check_menu(check, csrf_token=none, asset_id=none, can_run=false) -%}
-<details class="rmm-menu rmm-menu--end" data-rmm-menu>
+<details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
   <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ check.name }}">Action <span aria-hidden="true">▾</span></summary>
-  <div class="dropdown__menu rmm-menu__panel" role="menu" aria-label="Actions for {{ check.name }}">
+  <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ check.name }}">
     {%- if can_run and check.is_enabled and (check.applies is not defined or check.applies) %}
     <form method="post" action="/rmm/checks/{{ check.id }}/run" class="rmm-menu__form">
       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
