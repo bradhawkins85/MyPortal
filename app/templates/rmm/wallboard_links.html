@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% block title %}Wallboard links{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Wallboard links</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Open wallboard", "type": "link", "variant": "primary", "href": "/rmm/wallboard"},
+    {"label": "Every company", "type": "link", "href": "/rmm/wallboard?scope=all"},
+  ], menu_id="rmm-wallboard-actions") }}
+{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}Never{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="admin-grid">
+  {% if new_link %}
+  <section class="card card--panel admin-grid__full" aria-labelledby="wb-new-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="wb-new-heading">Your new link</h2>
+      <p class="card__subtitle">Open it on the screen now. It is shown only once: anyone with it can see the wallboard, so treat it like a password. Revoke it below if it is lost.</p>
+    </div></div>
+    <label class="form-label" for="wb-new-link">Wallboard link</label>
+    <input class="form-input" id="wb-new-link" readonly value="{{ new_link }}" data-wb-new-link />
+  </section>
+  {% endif %}
+
+  <section class="card card--panel" aria-labelledby="wb-add-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="wb-add-heading">Add a screen</h2>
+      <p class="card__subtitle">A kiosk link shows the read-only wallboard on a TV or spare monitor without signing in. It reaches nothing else.</p>
+    </div></div>
+    <form method="post" action="/rmm/wallboard/links" class="scf-grid">
+      {% include "partials/csrf.html" %}
+      <div class="form-field">
+        <label class="form-label" for="wb-name">Screen name</label>
+        <input class="form-input" id="wb-name" name="name" maxlength="255" value="{{ form.name }}" placeholder="e.g. Service desk TV" required {% if errors.name %}aria-invalid="true" aria-describedby="wb-name-error"{% endif %} />
+        {% if errors.name %}<p class="form-help form-help--error" id="wb-name-error">{{ errors.name }}</p>{% endif %}
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="wb-company">Shows</label>
+        <select class="form-input" id="wb-company" name="company_id" {% if errors.company_id %}aria-invalid="true" aria-describedby="wb-company-error"{% endif %}>
+          <option value="all">Every company</option>
+          {% for company in companies %}<option value="{{ company.id }}" {% if form.company_id == company.id | string %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+        </select>
+        {% if errors.company_id %}<p class="form-help form-help--error" id="wb-company-error">{{ errors.company_id }}</p>{% endif %}
+      </div>
+      <div class="form-field scf-grid__full"><button type="submit" class="button button--primary">Make link</button></div>
+    </form>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="wb-links-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="wb-links-heading">Screens</h2>
+      <p class="card__subtitle">Revoking a link stops that screen updating straight away.</p>
+    </div></div>
+    {% if links %}
+    <ul class="mw-list">
+      {% for link in links %}
+      <li class="mw-card{% if link.revoked_at %} mw-card--off{% endif %}">
+        <div class="mw-card__main">
+          <div class="mw-card__title"><strong>{{ link.name }}</strong>{% if link.revoked_at %} <span class="status status--neutral">Revoked</span>{% else %} <span class="status status--success">Active</span>{% endif %}</div>
+          <ul class="mw-chips" aria-label="Details">
+            <li class="rmm-chip">{{ link.company_name or "Every company" }}</li>
+            <li class="rmm-chip">Last used&nbsp;{{ utc(link.last_used_at) }}</li>
+          </ul>
+        </div>
+        {% if not link.revoked_at %}
+        <div class="mw-card__actions">
+          <form method="post" action="/rmm/wallboard/links/{{ link.id }}/revoke" data-confirm="Revoke {{ link.name }}? The screen stops updating.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small button--danger">Revoke</button>
+          </form>
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">No screens yet. Add one to put the wallboard on a TV in the office.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

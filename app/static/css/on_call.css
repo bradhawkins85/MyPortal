@@ -1,0 +1,95 @@
+/* On-call page (/admin/on-call). Builds on rmm_maintenance.css (.mw-*) and the
+   .scf-* editor components with shared tokens. */
+
+.oc-now {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-gap-base);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oc-now__item {
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-top: 4px solid var(--hf-accent);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-panel-raised);
+}
+
+.oc-now__rota,
+.oc-now__detail {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--font-size-sm);
+}
+
+.oc-now__person {
+  margin: var(--space-gap-tight) 0;
+  color: var(--hf-copy-strong);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+}
+
+.oc-shifts,
+.oc-steps,
+.oc-covers {
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: 1.25rem;
+  color: var(--hf-muted);
+  font-size: var(--font-size-sm);
+}
+
+.oc-covers {
+  padding-left: 0;
+  list-style: none;
+}
+
+.oc-covers li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+}
+
+.oc-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-base);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oc-members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
+.oc-members__position {
+  width: 4.5rem;
+}
+
+.oc-priorities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base);
+}
+
+.oc-step-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.oc-step-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-gap-base);
+  align-items: end;
+}

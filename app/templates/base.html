@@ -470,6 +470,17 @@
               </a>
             </li>
           {% endif %}
+          {% if can_access_tickets and feature_pack_available('service_catalog') %}
+            {% set catalog_admin = is_super_admin | default(false) %}
+            <li class="menu__item">
+              <a href="{{ '/admin/service-catalog' if catalog_admin else '/service-catalog' }}" {% if current_path.startswith('/service-catalog') or current_path.startswith('/admin/service-catalog') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm11 0h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg>
+                </span>
+                <span class="menu__label">{{ "Service catalog" if catalog_admin else "Request something" }}</span>
+              </a>
+            </li>
+          {% endif %}
           {% if feature_pack_available('csat') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
             <li class="menu__item">
               <a href="/admin/csat" {% if current_path.startswith('/admin/csat') %}aria-current="page"{% endif %}>
@@ -500,6 +511,26 @@
               </a>
             </li>
           {% endif %}
+          {% if feature_pack_available('on_call') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
+            <li class="menu__item">
+              <a href="/admin/on-call" {% if current_path.startswith('/admin/on-call') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a6 6 0 0 1 6 6v4.6l2 3.4v2H4v-2l2-3.4V8a6 6 0 0 1 6-6zm0 2a4 4 0 0 0-4 4v5.1L6.7 16h10.6L16 13.1V8a4 4 0 0 0-4-4zm-2 15h4a2 2 0 0 1-4 0z"/></svg>
+                </span>
+                <span class="menu__label">On call</span>
+              </a>
+            </li>
+          {% endif %}
+          {% if feature_pack_available('changes') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
+            <li class="menu__item">
+              <a href="/admin/changes" {% if current_path.startswith('/admin/changes') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M7 3 3 7l4 4V8h10V6H7zm10 10v3H7v2h10v3l4-4z"/></svg>
+                </span>
+                <span class="menu__label">Changes</span>
+              </a>
+            </li>
+          {% endif %}
           {% if feature_pack_available('projects') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
             <li class="menu__item">
               <a href="/admin/projects" {% if current_path.startswith('/admin/projects') %}aria-current="page"{% endif %}>
@@ -517,6 +548,16 @@
                   <svg viewBox="0 0 24 24" focusable="false"><path d="M6 2h9l5 5v15H6zm8 1.5V8h4.5zM8 11h10v2H8zm0 4h10v2H8zm0-8h4v2H8z"/></svg>
                 </span>
                 <span class="menu__label">Agreements</span>
+              </a>
+            </li>
+          {% endif %}
+          {% if feature_pack_available('utilisation') and (is_super_admin | default(false)) %}
+            <li class="menu__item">
+              <a href="/admin/utilisation" {% if current_path.startswith('/admin/utilisation') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a10 10 0 1 1-10 10h2a8 8 0 1 0 8-8zm1 4v5.6l3.7 3.7-1.4 1.4L11 12.4V6zM2 2h8v8H8V5.4L3.4 10 2 8.6 6.6 4H2z"/></svg>
+                </span>
+                <span class="menu__label">Utilisation</span>
               </a>
             </li>
           {% endif %}
@@ -632,7 +673,7 @@
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">
-              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') %}aria-current="page"{% endif %}>
+              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 4v10h14V8zm1.5 2.5 1-1L11 13l-3.5 3.5-1-1L9 13zM12 15h5v1.5h-5z"/></svg></span>
                 <span class="menu__label">Scripts</span>
               </a>
@@ -671,6 +712,24 @@
               <a href="/rmm/patching" {% if current_path.startswith('/rmm/patching') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v3a6 6 0 1 0 6 6h3a9 9 0 1 1-9-9zm2 0h7v7h-3V8l-5 5-2-2 5-5h-2z"/></svg></span>
                 <span class="menu__label">Patch management</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="/rmm/software" {% if current_path.startswith('/rmm/software') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zm2 2v3h3V6zm7-2h7v7h-7zm2 2v3h3V6zM4 13h7v7H4zm2 2v3h3v-3zm10-2h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/></svg></span>
+                <span class="menu__label">Software</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="/rmm/availability" {% if current_path.startswith('/rmm/availability') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3h2v16h16v2H3zm4 10h3v4H7zm5-4h3v8h-3zm5-4h3v12h-3z"/></svg></span>
+                <span class="menu__label">Availability</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="{{ '/rmm/wallboard/links' if is_super_admin else '/rmm/wallboard' }}" {% if current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 4h20v13H13v2h4v2H7v-2h4v-2H2zm2 2v9h16V6zm2 2h5v2H6zm0 3h3v2H6zm7-3h5v5h-5z"/></svg></span>
+                <span class="menu__label">Wallboard</span>
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts and is_super_admin %}<li class="menu__item">
@@ -968,6 +1027,16 @@
                   <svg viewBox="0 0 24 24" focusable="false"><path d="M6 2h12a2 2 0 0 1 2 2v17l-3-2-3 2-3-2-3 2-3-2V4a2 2 0 0 1 2-2zm3 5v2h6V7zm0 4v2h4v-2zm0 4v2h6v-2z"/></svg>
                 </span>
                 <span class="menu__label">Invoices</span>
+              </a>
+            </li>
+          {% endif %}
+          {% if can_manage_invoices and feature_pack_available('agreements') %}
+            <li class="menu__item">
+              <a href="/prepaid-hours" {% if current_path.startswith('/prepaid-hours') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm1 3v4.6l3.4 3.4-1.4 1.4-4-4V7z"/></svg>
+                </span>
+                <span class="menu__label">Prepaid hours</span>
               </a>
             </li>
           {% endif %}

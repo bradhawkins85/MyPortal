@@ -670,7 +670,7 @@ def test_checks_page_and_asset_sections_render():
         disk_metrics=checks.DISK_METRICS, memory_metrics=checks.MEMORY_METRICS, comparisons=checks.COMPARISONS,
         network_directions=checks.NETWORK_DIRECTIONS, service_states=checks.SERVICE_STATES,
         service_fixes=checks.SERVICE_FIXES, file_states=checks.FILE_STATES, process_states=checks.PROCESS_STATES,
-        program_states=checks.PROGRAM_STATES, proxmox_conditions=rmm_proxmox.CONDITIONS,
+        program_states=checks.PROGRAM_STATES, certificate_sources=checks.CERTIFICATE_SOURCES, proxmox_conditions=rmm_proxmox.CONDITIONS,
         version_operators=checks.VERSION_OPERATORS,
         script_expectations=checks.SCRIPT_EXPECTATIONS, result_examples=checks.RESULT_EXAMPLES, statuses=checks.STATUSES,
         devices=[{"asset_id": 10, "asset_name": "PC-01"}],

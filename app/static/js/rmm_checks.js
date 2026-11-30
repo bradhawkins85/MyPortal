@@ -96,6 +96,8 @@
       }
       case 'network': return 'Network throughput' + (value('network_interface') ? ' on ' + value('network_interface') : '');
       case 'snmp': return value('snmp_host') ? 'SNMP ' + value('snmp_host') : 'SNMP';
+      case 'disk_health': return 'Disk health' + (value('disk_health_disk') ? ' of ' + value('disk_health_disk') : '');
+      case 'certificate': return value('certificate_target') && value('certificate_target') !== '*' ? 'Certificate ' + value('certificate_target') : 'Certificate expiry';
       case 'script': return selectedText('check_script_id') || 'Script check';
       case 'offline': return 'Agent offline';
       default: return '';
@@ -166,6 +168,24 @@
         if (condition === 'responds') return host + ' does not answer SNMP for ' + oid + lasting + '.';
         const fails = { above: 'is above', below: 'is below', equals: 'does not equal', not_equals: 'equals', contains: 'does not contain', not_contains: 'contains' };
         return 'SNMP ' + oid + ' on ' + host + ' ' + (fails[condition] || '') + ' ' + (value('snmp_value') || '?') + lasting + ', or the device does not answer.';
+      }
+      case 'disk_health': {
+        const parts = ['reports a SMART failure', 'is ' + (value('disk_health_wear') || '80') + '% worn'];
+        if (Number(value('disk_health_temperature')) > 0) parts.push('runs above ' + value('disk_health_temperature') + ' °C');
+        const sectors = form.querySelector('input[type="checkbox"][name="disk_health_bad_sectors"]');
+        if (sectors && sectors.checked) parts.push('has reallocated or pending sectors');
+        const last = parts.pop();
+        return (value('disk_health_disk') ? 'Disk ' + value('disk_health_disk') : 'Any disk') + ' ' + parts.join(', ') + ' or ' + last + lasting + '.';
+      }
+      case 'certificate': {
+        const days = value('certificate_days') || '30';
+        const target = value('certificate_target');
+        const where = {
+          endpoint: 'The certificate on ' + (target || 'the endpoint'),
+          file: 'The certificate in ' + (target || 'the file'),
+          store: !target || target === '*' ? 'A certificate in the Windows store' : 'A Windows store certificate matching “' + target + '”',
+        }[value('certificate_source')] || 'The certificate';
+        return where + ' expires within ' + days + ' day' + (days === '1' ? '' : 's') + lasting + '.';
       }
       case 'script': {
         const expect = form.querySelector('[name="script_expect"]');

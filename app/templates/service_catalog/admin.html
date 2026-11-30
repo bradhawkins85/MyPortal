@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% block title %}Service catalog{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/service_catalog.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Service catalog</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "+ Add request type", "type": "link", "variant": "primary", "href": "/admin/service-catalog?new=1#sc-editor", "attrs": {"aria-haspopup": "dialog", "aria-controls": "sc-editor"}},
+    {"label": "View as a customer", "type": "link", "href": "/service-catalog"},
+  ], menu_id="service-catalog-actions") }}
+{% endblock %}
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-labelledby="sc-admin-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sc-admin-heading">Request types</h2>
+      <p class="card__subtitle">Standard requests customers choose under Request something. Each gives them a form instead of a blank ticket, and sets the ticket's category, priority, assignee, checklist and approval.</p>
+    </div></div>
+    {% if items %}
+    <ul class="mw-list">
+      {% for item in items %}
+      <li class="mw-card{% if not item.is_enabled %} mw-card--off{% endif %}">
+        <div class="mw-card__main">
+          <div class="mw-card__title"><strong>{{ item.name }}</strong>{% if not item.is_enabled %} <span class="status status--neutral">Hidden</span>{% endif %}</div>
+          {% if item.description %}<p class="mw-card__reason">{{ item.description }}</p>{% endif %}
+          <ul class="mw-chips" aria-label="Details">{% for chip in item.chips %}<li class="rmm-chip">{{ chip }}</li>{% endfor %}</ul>
+        </div>
+        <div class="mw-card__actions">
+          <a class="button button--ghost button--small" href="/admin/service-catalog?item={{ item.id }}#sc-editor">Edit</a>
+          <a class="button button--ghost button--small" href="/admin/service-catalog?duplicate={{ item.id }}#sc-editor">Duplicate</a>
+          <form method="post" action="/admin/service-catalog/{{ item.id }}/delete" data-confirm="Delete {{ item.name }}? Tickets already raised are unchanged.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small button--danger">Delete</button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">No request types yet. Add your common requests, such as New starter, Leaver or New laptop, so customers send everything you need first time. <a href="/admin/service-catalog?new=1#sc-editor">+ Add your first request type</a></p>
+    {% endif %}
+  </section>
+</div>
+
+{% if editing %}
+{% set e = editing %}
+{% set err = errors or {} %}
+<div class="modal scf-modal mw-modal" id="sc-editor" role="dialog" aria-modal="true" aria-labelledby="sc-editor-title" data-sc-modal>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/service-catalog{% if e.id %}/{{ e.id }}{% endif %}" novalidate data-sc-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div><p class="scf-preview__eyebrow">Request type</p><h2 class="modal__title" id="sc-editor-title">{{ "Edit " ~ e.name if e.id else "Add request type" }}</h2>
+      <p class="scf-editor__subtitle">What customers fill in, and how the ticket is set up.</p></div>
+      <a href="/admin/service-catalog" class="modal__close" data-modal-close aria-label="Close request type editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="scf-grid">
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="sc-name">Name</label>
+            <input class="form-input" id="sc-name" name="name" maxlength="255" value="{{ e.name or '' }}" placeholder="e.g. New starter" required data-sc-name />
+            {% if err.name %}<p class="form-help form-help--error">{{ err.name }}</p>{% endif %}
+          </div>
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="sc-description">What it's for <span class="field-optional">optional</span></label>
+            <input class="form-input" id="sc-description" name="description" maxlength="2000" value="{{ e.description or '' }}" placeholder="e.g. Set up accounts and a computer for someone joining" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sc-category">Ticket category <span class="field-optional">optional</span></label>
+            <input class="form-input" id="sc-category" name="category" maxlength="100" value="{{ e.category or '' }}" placeholder="e.g. Onboarding" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sc-priority">Priority</label>
+            <select class="form-input" id="sc-priority" name="priority">{% for key, label in priorities.items() %}<option value="{{ key }}" {% if e.priority == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sc-assigned">Assign to</label>
+            <select class="form-input" id="sc-assigned" name="assigned_user_id">
+              <option value="">Leave unassigned</option>
+              {% for tech in technicians %}<option value="{{ tech.id }}" {% if e.assigned_user_id == tech.id %}selected{% endif %}>{{ tech.name }}</option>{% endfor %}
+            </select>
+            {% if err.assigned_user_id %}<p class="form-help form-help--error">{{ err.assigned_user_id }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sc-order">Order in the list</label>
+            <input class="form-input" type="number" min="0" max="9999" id="sc-order" name="sort_order" value="{{ e.sort_order or 0 }}" />
+          </div>
+        </div>
+
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Questions</legend>
+          <p class="form-help">Customers answer these in order. The first short answer is added to the ticket subject, such as "New starter: Sam Lee". Leave a row's label empty to skip it.</p>
+          <ol class="sc-rows" data-sc-fields>
+            {% for field in e.rows.fields %}
+            {% set i = loop.index0 %}
+            <li class="sc-row" data-sc-row {% if not field.label and i > 0 and not (e.rows.fields[i - 1].label) %}data-sc-blank{% endif %}>
+              <div class="form-field">
+                <label class="form-label" for="sc-field-{{ i }}-label">Question</label>
+                <input class="form-input" id="sc-field-{{ i }}-label" name="field_{{ i }}_label" maxlength="200" value="{{ field.label or '' }}" placeholder="e.g. Full name" />
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sc-field-{{ i }}-type">Answer</label>
+                <select class="form-input" id="sc-field-{{ i }}-type" name="field_{{ i }}_type" data-sc-type>{% for key, label in field_types.items() %}<option value="{{ key }}" {% if (field.type or 'text') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+              </div>
+              <div class="form-field sc-row__options" data-sc-options {% if field.type != "select" %}hidden{% endif %}>
+                <label class="form-label" for="sc-field-{{ i }}-options">Options, one per line</label>
+                <textarea class="form-input" id="sc-field-{{ i }}-options" name="field_{{ i }}_options" rows="3">{{ (field.options or []) | join("\n") }}</textarea>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sc-field-{{ i }}-help">Help text <span class="field-optional">optional</span></label>
+                <input class="form-input" id="sc-field-{{ i }}-help" name="field_{{ i }}_help" maxlength="300" value="{{ field.help or '' }}" />
+              </div>
+              <label class="scf-choice"><input type="checkbox" name="field_{{ i }}_required" value="1" {% if field.required %}checked{% endif %} /> <span>Required</span></label>
+              {% if err['field_' ~ i] %}<p class="form-help form-help--error">{{ err['field_' ~ i] }}</p>{% endif %}
+            </li>
+            {% endfor %}
+          </ol>
+          <button type="button" class="button button--secondary button--small" data-sc-add hidden>+ Add a question</button>
+        </fieldset>
+
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Checklist on every ticket</legend>
+          <p class="form-help">Tasks added to the ticket for the technician to tick off, such as "Create Microsoft 365 account".</p>
+          <ol class="sc-tasks">
+            {% for task in e.rows.tasks %}
+            <li><label class="visually-hidden" for="sc-task-{{ loop.index0 }}">Task {{ loop.index }}</label><input class="form-input" id="sc-task-{{ loop.index0 }}" name="task_{{ loop.index0 }}" maxlength="255" value="{{ task }}" placeholder="{{ 'e.g. Create Microsoft 365 account' if loop.first else '' }}" /></li>
+            {% endfor %}
+          </ol>
+        </fieldset>
+
+        <label class="scf-switch">
+          <input type="hidden" name="requires_approval" value="0" />
+          <input type="checkbox" name="requires_approval" value="1" {% if e.requires_approval %}checked{% endif %} />
+          <span class="scf-switch__track" aria-hidden="true"></span>
+          <span>Needs approval (uses the company's change approval, when it has one)</span>
+        </label>
+        <label class="scf-switch">
+          <input type="hidden" name="is_enabled" value="0" />
+          <input type="checkbox" name="is_enabled" value="1" {% if e.is_enabled %}checked{% endif %} />
+          <span class="scf-switch__track" aria-hidden="true"></span>
+          <span>Customers can choose it</span>
+        </label>
+      </div>
+      <aside class="scf-preview" aria-label="Preview">
+        <p class="scf-preview__eyebrow">Customers see</p>
+        <p class="sc-preview__title" data-sc-preview-title>{{ e.name or "Your request" }}</p>
+        <ol class="scf-preview__rules" data-sc-preview role="status" aria-live="polite">
+          {% for field in e.rows.fields if field.label %}<li>{{ field.label }}{% if not field.required %} (optional){% endif %}</li>{% else %}<li>Add a question to see it here.</li>{% endfor %}
+        </ol>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/service-catalog" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save request type</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/service_catalog_admin.js') }}" defer></script>{% endblock %}

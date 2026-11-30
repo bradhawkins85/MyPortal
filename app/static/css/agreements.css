@@ -164,3 +164,48 @@
   color: var(--hf-muted);
   background: var(--hf-bg-sunken);
 }
+
+/* Customer prepaid hours page and block top-ups. */
+.ph-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-gap-base);
+  margin: 0 0 var(--space-gap-base);
+}
+
+.ph-stats dt {
+  color: var(--hf-muted);
+  font-size: var(--font-size-sm);
+}
+
+.ph-stats dd {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+}
+
+.ph-subheading {
+  margin: var(--space-gap-roomy) 0 var(--space-gap-base);
+  font-size: var(--font-size-md);
+}
+
+.agr-topups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+  list-style: none;
+}
+
+.agr-topups li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
+.agr-topup-form {
+  align-items: end;
+}

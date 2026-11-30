@@ -93,10 +93,13 @@ CHECK_TYPES = {
     "program": "Program check",
     "proxmox": "Proxmox VE",
     "snmp": "SNMP",
+    "disk_health": "Disk health",
+    "certificate": "Certificate expiry",
     "script": "Script result",
     "offline": "Agent offline",
 }
-AGENT_TYPES = ("disk", "ping", "cpu", "memory", "service", "network", "file", "process", "program", "proxmox", "snmp")
+AGENT_TYPES = ("disk", "ping", "cpu", "memory", "service", "network", "file", "process", "program", "proxmox", "snmp",
+               "disk_health", "certificate")
 STATS_TYPES = ("disk", "ping", "cpu", "memory", "network")
 ACTIONS = {
     "none": "Show the result only",
@@ -205,6 +208,8 @@ RESULT_EXAMPLES = {
     "process": ("Not running", "Running", "Could not list processes"),
     "program": ("Not installed", "Installed", "Version mismatch", "Unknown"),
     "proxmox": rmm_proxmox.RESULT_EXAMPLES,
+    "disk_health": ("SMART predicts failure", "wear", "reallocated", "Unknown"),
+    "certificate": ("expired", "expires in", "Could not check it", "No matching certificate"),
     "script": ("Exit code 1", "The script timed out"),
     "offline": ("Has never checked in",),
 }
@@ -228,6 +233,17 @@ _PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\[^\\/\x00-\x1f]|/|%[A-Za-z0-9_()]+%)
 _PROCESS = re.compile(r'^[^\x00-\x1f\\/*?"<>|]{1,255}$')
 
 GB = 1024 ** 3
+
+MAX_CERTIFICATES = 50
+CERTIFICATE_SOURCES = {
+    "endpoint": "A website or service (host:port)",
+    "file": "A certificate file",
+    "store": "The Windows certificate store",
+}
+DEFAULT_CERTIFICATE_DAYS = 30
+MAX_CERTIFICATE_DAYS = 365
+DEFAULT_DISK_WEAR = 80
+_ENDPOINT = re.compile(r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,252})):([0-9]{1,5})$")
 
 
 class CheckError(ValueError):
@@ -459,6 +475,21 @@ def describe(check: Mapping[str, Any]) -> str:
         return (f"{where}: data {NETWORK_DIRECTIONS.get(settings.get('direction'), 'received and sent')} "
                 f"{COMPARISONS.get(settings.get('operator'), 'is above')} "
                 f"{_round(float(settings.get('threshold_mbps') or 0))} Mbps{lasting}")
+    if kind == "disk_health":
+        disk = f"Disk {target}" if target else "Any disk"
+        parts = ["reports a SMART failure", f"is {int(settings.get('wear_percent') or DEFAULT_DISK_WEAR)}% worn"]
+        if settings.get("max_temperature_c"):
+            parts.append(f"runs above {_round(float(settings['max_temperature_c']))} °C")
+        if settings.get("bad_sectors"):
+            parts.append("has reallocated or pending sectors")
+        return f"{disk} {', '.join(parts[:-1])} or {parts[-1]}{lasting}"
+    if kind == "certificate":
+        days = int(settings.get("warn_days") or DEFAULT_CERTIFICATE_DAYS)
+        source = settings.get("source") or "endpoint"
+        where = {"endpoint": f"The certificate on {target}", "file": f"The certificate in {target}",
+                 "store": ("A certificate in the Windows store" if target in ("", "*")
+                           else f"A Windows store certificate matching “{target}”")}.get(source, target)
+        return f"{where} expires within {days} day{'s' if days != 1 else ''}{lasting}"
     if kind == "script":
         name = check.get("check_script_name") or "The script"
         expect = settings.get("expect") or "exit_code"
@@ -661,6 +692,35 @@ def parse_settings(check_type: str, form: Mapping[str, Any]) -> tuple[str, dict[
                                              MIN_SCRIPT_INTERVAL, MAX_SCRIPT_INTERVAL)}
     elif check_type == "snmp":
         target, settings = _parse_snmp(form, errors)
+    elif check_type == "disk_health":
+        target = str(form.get("disk_health_disk") or "").strip()
+        if len(target) > 128 or re.search(r"[\x00-\x1f]", target):
+            errors["disk_health_disk"] = "Keep the disk name to 128 characters on one line, or leave it empty for every disk."
+        temperature = str(form.get("disk_health_temperature") or "").strip()
+        settings = {
+            "wear_percent": _int(form.get("disk_health_wear"), DEFAULT_DISK_WEAR, 1, 100),
+            "max_temperature_c": (threshold("disk_health_temperature", low=1, high=150, label="a temperature in °C")
+                                  if temperature else None),
+            "bad_sectors": str(form.get("disk_health_bad_sectors") or "").lower() in ("1", "on", "true", "yes"),
+        }
+    elif check_type == "certificate":
+        source = str(form.get("certificate_source") or "endpoint")
+        target = str(form.get("certificate_target") or "").strip()
+        if source not in CERTIFICATE_SOURCES:
+            errors["certificate_source"] = "Choose where the certificate is."
+        elif source == "endpoint":
+            match = _ENDPOINT.match(target)
+            if not match or ".." in target or not 1 <= int(match.group(1)) <= 65535:
+                errors["certificate_target"] = "Enter a host name and port such as intranet.example.local:443."
+        elif source == "file":
+            if len(target) > 255 or not _PATH.match(target):
+                errors["certificate_target"] = "Enter the certificate file's full path, such as /etc/ssl/certs/app.pem."
+        else:
+            target = target or "*"
+            if len(target) > 255 or re.search(r"[\x00-\x1f]", target):
+                errors["certificate_target"] = "Enter part of the certificate's subject, or * for every certificate."
+        settings = {"source": source, "warn_days": _int(form.get("certificate_days"), DEFAULT_CERTIFICATE_DAYS, 1,
+                                                         MAX_CERTIFICATE_DAYS)}
     elif check_type == "offline":
         duration = _int(form.get("duration_minutes"), 30, MIN_OFFLINE_MINUTES, MAX_DURATION_MINUTES)
     return target, settings, duration, errors
@@ -997,8 +1057,11 @@ async def _script_name(step: Mapping[str, Any]) -> str:
 
 async def _take_action(step: Mapping[str, Any], check: Mapping[str, Any], agent: Mapping[str, Any],
                        state: dict[str, Any], result: str, now: datetime,
-                       scheduled: list[tuple[str, datetime]]) -> str:
-    """Take one action; returns what it did, in words."""
+                       scheduled: list[tuple[str, datetime]], *, escalating: bool = False) -> str:
+    """Take one action; returns what it did, in words.
+
+    A ticket that waits (``escalate_after_minutes``) is only noted as due;
+    :func:`_escalate` raises it with ``escalating`` once it is due."""
 
     check_id, agent_id = int(check["id"]), int(agent["id"])
     device = rmm_actions.device_label(agent)
@@ -1039,6 +1102,11 @@ async def _take_action(step: Mapping[str, Any], check: Mapping[str, Any], agent:
         if ticket:
             await rmm_actions.add_ticket_update(ticket, body=body, reference=reference)
             return f"Updated ticket {rmm_actions.ticket_label(ticket)}."
+        wait = rmm_action_steps.escalate_minutes(step)
+        if wait and not escalating:
+            due = state.get("escalate_at") or now + timedelta(minutes=wait)
+            state["escalate_at"] = due
+            return f"Will raise a ticket at {due.isoformat(timespec='minutes')} UTC if it is still failing."
         created = await rmm_actions.raise_ticket(
             agent=agent, subject=f"{check['name']}: {device}", description=body, reference=reference)
         state["ticket_id"] = int(created["id"])
@@ -1071,9 +1139,37 @@ async def _act_on_failure(check: Mapping[str, Any], agent: Mapping[str, Any], st
     return scheduled
 
 
+async def _escalate(check: Mapping[str, Any], agent: Mapping[str, Any], state: dict[str, Any], result: str,
+                    now: datetime) -> None:
+    """Raise the ticket a check held back, now that it is still failing when due."""
+
+    state["escalate_at"] = None
+    step = next((item for item in rmm_action_steps.steps(check) if item["type"] == "create_ticket"), None)
+    if step is None:
+        return  # the ticket action was removed while it waited
+    device = rmm_actions.device_label(agent)
+    wait = rmm_action_steps.escalate_minutes(step)
+    try:
+        done = await _take_action(step, check, agent, state, result, now, [], escalating=True)
+    except Exception as exc:  # noqa: BLE001 - the result is still stored
+        log_error("RMM check could not raise its ticket", check_id=check.get("id"), agent_id=agent.get("id"),
+                  error=str(exc))
+        done = "Creating the ticket failed."
+    state["last_action_at"] = now
+    await repo.record_failure(int(check["id"]), f"Still failing on {device} after {wait} minutes: {result}. {done}")
+
+
+def _escalation_due(state: Mapping[str, Any], now: datetime) -> bool:
+    due = state.get("escalate_at")
+    return due is not None and now >= due
+
+
 async def _on_recovery(check: Mapping[str, Any], agent: Mapping[str, Any], state: dict[str, Any], result: str) -> None:
     device = rmm_actions.device_label(agent)
     summary = f"Passing again on {device}."
+    if state.get("escalate_at") is not None:
+        state["escalate_at"] = None
+        summary += " It recovered before its ticket was due, so no ticket was raised."
     dropped = await repo.clear_scheduled(int(check["id"]), int(agent["id"]))
     if dropped:
         summary += " Dropped the scheduled script." if dropped == 1 else f" Dropped the {dropped} scheduled scripts."
@@ -1129,7 +1225,8 @@ async def _maintenance_hold(check: Mapping[str, Any], agent: Mapping[str, Any], 
 
 def _blank_state() -> dict[str, Any]:
     return {"status": "pending", "value_text": None, "problem_since": None, "checked_at": None, "changed_at": None,
-            "last_action_at": None, "ticket_id": None, "run_id": None, "next_run_at": None, "scheduled_at": None}
+            "last_action_at": None, "ticket_id": None, "run_id": None, "next_run_at": None, "scheduled_at": None,
+            "escalate_at": None}
 
 
 async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], problem: bool, result: str, *,
@@ -1170,6 +1267,8 @@ async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], prob
                     pass  # waits for a result the action is limited to
                 elif held:
                     pass  # acts once the maintenance window ends, if still failing
+                elif _escalation_due(state, now):
+                    await _escalate(check, agent, state, result, now)
                 elif _action_waiting(check, state):
                     scheduled = await _act_on_failure(check, agent, state, result, now)
                 elif (rmm_action_steps.has_type(check, *rmm_action_steps.REPEATABLE_TYPES)
@@ -1219,8 +1318,15 @@ def agent_config_for(checks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     programs: dict[str, str] = {}
     services: dict[str, dict[str, str]] = {}
     snmp: dict[tuple[Any, ...], dict[str, Any]] = {}
+    certificates: dict[tuple[str, str], dict[str, str]] = {}
     oid_count = 0
     for check in checks:
+        if check["check_type"] == "certificate":
+            source = str((check.get("settings") or {}).get("source") or "endpoint")
+            key = (source, str(check.get("target") or ""))
+            if key not in certificates and len(certificates) < MAX_CERTIFICATES:
+                certificates[key] = {"source": key[0], "target": key[1]}
+            continue
         if check["check_type"] == "snmp" and oid_count < MAX_SNMP:
             polled = _snmp_target(check)
             if polled is not None:
@@ -1263,6 +1369,8 @@ def agent_config_for(checks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "programs": list(programs.values()),
         "proxmox": "proxmox" in kinds,
         "snmp": list(snmp.values()),
+        "disk_health": "disk_health" in kinds,
+        "certificates": list(certificates.values()),
     }
 
 
@@ -1302,6 +1410,102 @@ def _file_result(item: Mapping[str, Any]) -> str:
     return text + (f" ({', '.join(details)})" if details else "")
 
 
+def _disk_health_result(target: str, settings: Mapping[str, Any],
+                        disks: list[Mapping[str, Any]] | None) -> tuple[bool, str] | None:
+    """Disk health: SMART failure, wear, temperature and bad sectors on each disk."""
+
+    if disks is None:
+        return None
+    if target:
+        wanted = target.casefold()
+        disks = [disk for disk in disks if any(wanted in str(disk.get(field) or "").casefold()
+                                               for field in ("name", "model", "serial"))]
+        if not disks:
+            return True, f"{target} was not found on the device"
+    if not disks:
+        return None
+    readable = [disk for disk in disks if not disk.get("error") or disk.get("healthy") is not None]
+    if not readable:
+        return True, f"Unknown: {str(disks[0].get('error'))[:200]}"
+    wear_limit = float(settings.get("wear_percent") or DEFAULT_DISK_WEAR)
+    max_temperature = _number(settings.get("max_temperature_c"))
+    problems: list[str] = []
+    for disk in readable:
+        label = str(disk.get("model") or disk.get("name") or "Disk")[:80]
+        found: list[str] = []
+        if disk.get("healthy") is False:
+            found.append(str(disk.get("status") or "SMART predicts failure")[:120])
+        wear = _number(disk.get("wear_percent"))
+        if wear is not None and wear >= wear_limit:
+            found.append(f"{_round(wear)}% wear")
+        temperature = _number(disk.get("temperature_c"))
+        if max_temperature and temperature is not None and temperature > max_temperature:
+            found.append(f"{_round(temperature)} °C")
+        if settings.get("bad_sectors"):
+            reallocated = int(_number(disk.get("reallocated_sectors")) or 0)
+            pending = int(_number(disk.get("pending_sectors")) or 0)
+            if reallocated or pending:
+                found.append(f"{reallocated} reallocated and {pending} pending sectors")
+        if found:
+            problems.append(f"{label}: {', '.join(found)}")
+    if problems:
+        return True, "; ".join(problems)
+    wears = [value for value in (_number(disk.get("wear_percent")) for disk in readable) if value is not None]
+    text = f"{len(readable)} disk{'s' if len(readable) != 1 else ''} healthy"
+    if wears:
+        text += f", highest wear {_round(max(wears))}%"
+    return False, text
+
+
+def _parse_utc(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _common_name(subject: str) -> str:
+    match = re.search(r"CN=([^,]+)", subject)
+    return (match.group(1) if match else subject or "Certificate").strip()[:120]
+
+
+def _certificate_result(check: Mapping[str, Any], reports: list[Mapping[str, Any]] | None,
+                        now: datetime | None = None) -> tuple[bool, str] | None:
+    """Certificate expiry: the soonest-expiring certificate found at the check's target."""
+
+    settings = check.get("settings") or {}
+    source = str(settings.get("source") or "endpoint")
+    target = str(check.get("target") or "")
+    item = next((entry for entry in reports or []
+                 if entry.get("source") == source and str(entry.get("target") or "") == target), None)
+    if item is None:
+        return None
+    if item.get("error"):
+        return True, f"Could not check it: {str(item['error'])[:200]}"
+    found = [(expiry, cert) for cert in item.get("certificates") or []
+             if (expiry := _parse_utc(cert.get("not_after_utc"))) is not None]
+    if not found:
+        return True, "No matching certificate found"
+    now = now or _utcnow()
+    warn_days = int(settings.get("warn_days") or DEFAULT_CERTIFICATE_DAYS)
+    found.sort(key=lambda pair: pair[0])
+    expiry, cert = found[0]
+    days = math.floor((expiry - now).total_seconds() / 86400)
+    name = _common_name(str(cert.get("subject") or ""))
+    when = expiry.strftime("%Y-%m-%d")
+    if days < 0:
+        text = f"{name} expired {-days} day{'s' if days != -1 else ''} ago ({when})"
+    else:
+        text = f"{name} expires in {days} day{'s' if days != 1 else ''} ({when})"
+    expiring = sum(1 for item_expiry, _ in found if (item_expiry - now).total_seconds() < warn_days * 86400)
+    if len(found) > 1:
+        text = f"Soonest: {text}" + (f"; {expiring} of {len(found)} expire within {warn_days} days" if expiring > 1 else "")
+    return days < warn_days, text
+
+
 def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool, str] | None:
     """Whether a report shows a problem for the check, and the result in words.
 
@@ -1338,6 +1542,10 @@ def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool,
         return False, worst[2] if len(results) == 1 else f"Lowest: {worst[2]}"
     if kind == "snmp":
         return _snmp_result(check, report)
+    if kind == "disk_health":
+        return _disk_health_result(target, settings, report.get("disk_health"))
+    if kind == "certificate":
+        return _certificate_result(check, report.get("certificates"))
     if kind == "ping":
         ping = next((item for item in report.get("pings") or []
                      if str(item.get("target") or "").casefold() == target.casefold()), None)

@@ -16,6 +16,8 @@
   "process": ("A program is not running, or is running when it should not be.", "M3 5h18v14H3zM3 9h18M7 13l2 2-2 2M12 17h4"),
   "proxmox": ("On a Proxmox VE host: a guest stops, storage fills, a ZFS pool degrades, a backup fails or the cluster loses quorum.", "M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01M11 7h6M11 17h6"),
   "snmp": ("A switch, firewall, UPS or printer stops answering SNMP or reports a bad value. Polled by a device on the same network.", "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 10v4M16 7h2M16 17h2"),
+  "disk_health": ("A disk's SMART health predicts failure, it wears out, runs hot or gains bad sectors.", "M4 6h16v12H4zM8 10h8M8 14h4M17 14h.01"),
+  "certificate": ("A TLS certificate on a website, in a file or in the Windows store is about to expire.", "M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6zM9 12l2 2 4-4"),
   "script": ("Run a script on a schedule and test its exit code or output.", "M4 17l6-6-6-6M12 19h8"),
   "offline": ("The device's agent stops checking in.", "M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5.2-2.8M19 13a10 10 0 0 0-2.4-1.6M2 9.5a15 15 0 0 1 4.3-2.7M12 20h.01"),
 } %}
@@ -49,6 +51,10 @@
   "snmp_security_level": "rmm-check-snmp-security-level", "snmp_auth_protocol": "rmm-check-snmp-auth-protocol",
   "snmp_auth_password": "rmm-check-snmp-auth-password", "snmp_priv_protocol": "rmm-check-snmp-priv-protocol",
   "snmp_priv_password": "rmm-check-snmp-priv-password",
+  "disk_health_disk": "rmm-check-disk-health-disk", "disk_health_wear": "rmm-check-disk-health-wear",
+  "disk_health_temperature": "rmm-check-disk-health-temperature",
+  "certificate_source": "rmm-check-certificate-source", "certificate_target": "rmm-check-certificate-target",
+  "certificate_days": "rmm-check-certificate-days",
   "proxmox_condition": "rmm-check-proxmox-condition", "proxmox_target": "rmm-check-proxmox-target", "proxmox_threshold": "rmm-check-proxmox-threshold",
   "package_id": "rmm-check-package-id",
   "check_script_id": "rmm-check-script", "script_expect": "rmm-check-script-expect", "script_value": "rmm-check-script-value",
@@ -329,6 +335,57 @@
             {{ field_error("program_version") }}
           </div>
         </div>
+      </fieldset>
+
+      <fieldset class="rmm-check__settings" data-rmm-check-fields="disk_health">
+        <legend class="visually-hidden">Disk health settings</legend>
+        <p class="form-help">The agent reads each physical disk's health every 30 minutes. Windows uses its storage reliability counters; Linux and macOS need <code>smartmontools</code> installed, otherwise the result is Unknown.</p>
+        <div class="rmm-field-row">
+          <div class="form-field rmm-field--grow">
+            <label class="form-label" for="rmm-check-disk-health-disk">Disk <span class="field-optional">optional</span></label>
+            <input class="form-input" id="rmm-check-disk-health-disk" name="disk_health_disk" maxlength="128" value="{{ e.disk_health_disk }}" placeholder="Every disk" autocomplete="off" spellcheck="false"{{ invalid("disk_health_disk", "rmm-check-disk-health-disk-help") }}>
+            <p class="form-help" id="rmm-check-disk-health-disk-help">Part of a disk's model, serial number or device name, such as Samsung or /dev/sda. Leave empty to watch every disk.</p>
+            {{ field_error("disk_health_disk") }}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rmm-check-disk-health-wear">Worn out at</label>
+            <div class="rmm-input-unit"><input class="form-input" id="rmm-check-disk-health-wear" name="disk_health_wear" type="number" min="1" max="100" step="1" value="{{ e.disk_health_wear }}"{{ invalid("disk_health_wear", "rmm-check-disk-health-wear-help") }}><span class="rmm-input-unit__suffix" aria-hidden="true">%</span></div>
+            <p class="form-help" id="rmm-check-disk-health-wear-help">How much of an SSD's rated life is used up.</p>
+            {{ field_error("disk_health_wear") }}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rmm-check-disk-health-temperature">Too hot above <span class="field-optional">optional</span></label>
+            <div class="rmm-input-unit"><input class="form-input" id="rmm-check-disk-health-temperature" name="disk_health_temperature" type="number" min="1" max="150" step="1" value="{{ e.disk_health_temperature }}" placeholder="Off"{{ invalid("disk_health_temperature") }}><span class="rmm-input-unit__suffix" aria-hidden="true">°C</span></div>
+            {{ field_error("disk_health_temperature") }}
+          </div>
+        </div>
+        <input type="hidden" name="disk_health_bad_sectors" value="0">
+        <label class="form-checkbox"><input type="checkbox" name="disk_health_bad_sectors" value="1" {% if e.disk_health_bad_sectors in (true, "True", "1", "on") %}checked{% endif %}> Fail when a disk has reallocated or pending sectors</label>
+      </fieldset>
+
+      <fieldset class="rmm-check__settings" data-rmm-check-fields="certificate">
+        <legend class="visually-hidden">Certificate settings</legend>
+        <div class="rmm-field-row">
+          <div class="form-field">
+            <label class="form-label" for="rmm-check-certificate-source">Where is it?</label>
+            <select class="form-input" id="rmm-check-certificate-source" name="certificate_source" data-rmm-certificate-source{{ invalid("certificate_source") }}>
+              {% for key, label in certificate_sources.items() %}<option value="{{ key }}" {% if e.certificate_source == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            {{ field_error("certificate_source") }}
+          </div>
+          <div class="form-field rmm-field--grow">
+            <label class="form-label" for="rmm-check-certificate-target">Certificate</label>
+            <input class="form-input" id="rmm-check-certificate-target" name="certificate_target" maxlength="255" value="{{ e.certificate_target }}" placeholder="intranet.example.local:443" autocomplete="off" spellcheck="false"{{ invalid("certificate_target", "rmm-check-certificate-target-help") }}>
+            <p class="form-help" id="rmm-check-certificate-target-help" data-rmm-certificate-help>A website or service: its host name and port, such as intranet.example.local:443 or rdp01:3389. A file: its full path (PEM or DER). The Windows store: part of the subject, such as contoso.com, or leave empty for every certificate in the computer's Personal store.</p>
+            {{ field_error("certificate_target") }}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="rmm-check-certificate-days">Warn when it expires within</label>
+            <div class="rmm-input-unit"><input class="form-input" id="rmm-check-certificate-days" name="certificate_days" type="number" min="1" max="365" step="1" value="{{ e.certificate_days }}"{{ invalid("certificate_days") }}><span class="rmm-input-unit__suffix" aria-hidden="true">days</span></div>
+            {{ field_error("certificate_days") }}
+          </div>
+        </div>
+        <p class="form-help">The device the check runs on connects to the endpoint itself, so internal sites work. Self-signed and internally issued certificates are fine: only the expiry date is checked.</p>
       </fieldset>
 
       {% set snmp_saved = e.snmp_saved if e.snmp_saved is defined and e.snmp_saved else {} %}

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Availability report {{ report.month_label }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 10pt; color: #1f2933; }
+  h1 { font-size: 18pt; margin: 0 0 2mm; }
+  h2 { font-size: 12pt; margin: 7mm 0 2mm; }
+  .meta { color: #52606d; margin: 0 0 5mm; }
+  .kpis { display: flex; gap: 4mm; margin: 4mm 0; }
+  .kpi { flex: 1; border: 1px solid #d9dee3; border-radius: 2mm; padding: 3mm; }
+  .kpi b { display: block; font-size: 15pt; }
+  .kpi span { color: #52606d; font-size: 8.5pt; }
+  .strip { display: flex; gap: 0.6mm; }
+  .strip div { flex: 1; height: 7mm; border-radius: 0.8mm; font-size: 6pt; color: #fff; text-align: center; line-height: 7mm; }
+  .success { background: #2f9e44; } .warning { background: #e67700; } .danger { background: #c92a2a; }
+  .neutral { background: #adb5bd; } .future { background: #e9ecef; color: #868e96; }
+  table { width: 100%; border-collapse: collapse; margin-top: 2mm; }
+  th, td { text-align: left; padding: 1.6mm 2mm; border-bottom: 1px solid #e4e7eb; }
+  th { font-size: 8.5pt; color: #52606d; text-transform: uppercase; letter-spacing: 0.03em; }
+  td.num, th.num { text-align: right; }
+  .note { color: #52606d; font-size: 8.5pt; margin-top: 6mm; }
+</style>
+</head>
+<body>
+  <h1>Availability report</h1>
+  <p class="meta">{{ company.name if company and company.name else "" }} · {{ report.month_label }}{% if report.in_progress %} (to {{ report.generated_at.strftime('%d %B') }}){% endif %} · Generated {{ report.generated_at.strftime('%Y-%m-%d %H:%M') }} UTC</p>
+  <div class="kpis">
+    <div class="kpi"><b>{{ report.availability_label }}</b><span>Availability across {{ report.devices | length }} devices</span></div>
+    <div class="kpi"><b>{{ report.below_target }}</b><span>Devices below {{ report.target | int }}%</span></div>
+    <div class="kpi"><b>{{ report.patch.label }}</b><span>Windows devices fully patched</span></div>
+    <div class="kpi"><b>{{ report.failing_checks }}</b><span>Checks failing at the time of the report</span></div>
+  </div>
+  <h2>By day</h2>
+  <div class="strip">{% for day in report.days %}<div class="{{ 'future' if day.future else day.variant }}">{{ day.day.day }}</div>{% endfor %}</div>
+  <h2>By device</h2>
+  {% if report.devices %}
+  <table>
+    <thead><tr><th>Device</th><th class="num">Availability</th><th class="num">Offline</th><th class="num">Measured</th></tr></thead>
+    <tbody>
+      {% for item in report.devices %}
+      <tr><td>{{ item.name }}</td><td class="num">{{ item.availability_label }}</td><td class="num">{{ item.offline_label }}</td><td class="num">{{ (item.observed_minutes / 60) | round(1) }} h</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No availability measured for this month.</p>{% endif %}
+  <h2>Windows patching</h2>
+  <p>{{ report.patch.compliant }} of {{ report.patch.scanned }} scanned Windows devices are fully patched; {{ report.patch.missing }} are missing updates, {{ report.patch.reboot_pending }} are waiting to restart and {{ report.patch.stale }} have not scanned in the last 14 days.</p>
+  <p class="note">Availability is measured every five minutes while MyPortal is running: a device is online when its RMM agent checked in within the last five minutes. Planned maintenance and shutdowns count as offline. Days are UTC.</p>
+</body>
+</html>

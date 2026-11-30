@@ -154,6 +154,25 @@ the service starts, then whenever `GET /api/rmm/agent/inventory/config` says one
 is due (daily, or when a technician presses **Refresh now** on the asset page).
 See `internal/inventory` and `docs/wiki/administration/RMM Inventory.md`.
 
+## Disk health and certificates
+
+While a device has a **Disk health** check, `GET /api/rmm/agent/checks/config`
+answers `"disk_health": true` and every check report carries `"disk_health"`: one
+entry per physical disk with its name, model, serial, `healthy` (SMART passed,
+`null` when unknown), status, wear percent, temperature, reallocated and pending
+sectors and power-on hours, or an `error`. The agent reads disks at most every
+30 minutes with `smartctl --scan -j` and `smartctl -a -j` (Windows without
+smartmontools: `Get-PhysicalDisk` and `Get-StorageReliabilityCounter`). See
+`internal/checks/diskhealth*.go`.
+
+**Certificate expiry** checks are listed under `"certificates"` as
+`{"source", "target"}`: `endpoint` (`host:port`, a TLS handshake with
+verification on; when it fails the presented certificate is read from the
+verification error), `file` (PEM or DER, up to 1 MB) or `store` (Windows
+`Cert:\LocalMachine\My`, filtered by subject). The report's `"certificates"`
+gives each target's subject, issuer, expiry (`not_after_utc`) and thumbprint, or
+an `error`. See `internal/checks/certificates.go`.
+
 ## Proxmox VE
 
 On a Proxmox VE host (it has `/etc/pve` and `pvesh`) the inventory snapshot gets

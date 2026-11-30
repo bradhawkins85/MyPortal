@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% set c = change %}
+{% block title %}Change #{{ c.id }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/changes.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Change #{{ c.id }}: {{ c.title }}</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions(([{"label": "Edit", "type": "link", "href": "/admin/changes?change=" ~ c.id ~ "#ch-editor"}] if c.can_edit else []) + ([{"label": "Open ticket", "type": "link", "href": "/admin/tickets/" ~ c.ticket_id}] if c.ticket_id else []) + [{"label": "All changes", "type": "link", "href": "/admin/changes"}], menu_id="change-actions") }}
+{% endblock %}
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full ch-card--{{ c.status_variant }}" aria-labelledby="ch-summary-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ch-summary-heading">{{ c.company_name }} <span class="status status--{{ c.status_variant }}">{{ c.status_label }}</span></h2>
+      <p class="card__subtitle">{{ c.type_label }} change, {{ c.risk_label | lower }} risk. {% if c.planned_start %}Planned {{ utc(c.planned_start) }} to {{ utc(c.planned_end) }}.{% else %}Not scheduled yet.{% endif %}</p>
+    </div></div>
+    <dl class="ch-details">
+      <div><dt>What and why</dt><dd>{{ c.description or "—" }}</dd></div>
+      <div><dt>Impact on users</dt><dd>{{ c.impact or "—" }}</dd></div>
+      <div><dt>Rollback plan</dt><dd>{{ c.rollback_plan or "—" }}</dd></div>
+      <div><dt>Affected devices</dt><dd>{{ c.asset_names | join(", ") or "Not limited to particular devices" }}</dd></div>
+      <div><dt>RMM alerts</dt><dd>{% if c.maintenance_window_ids %}Held by {{ c.maintenance_window_ids | length }} maintenance window{{ "s" if c.maintenance_window_ids | length != 1 }} (<a href="/rmm/maintenance">see them</a>){% elif c.hold_alerts %}Held once approved{% else %}Not held{% endif %}</dd></div>
+      {% if c.outcome %}<div><dt>Outcome</dt><dd>{{ c.outcome }}</dd></div>{% endif %}
+    </dl>
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="ch-approval-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ch-approval-heading">Approval</h2>
+      <p class="card__subtitle">{% if c.status in ("draft", "rejected") %}Send it to the company's change approvers. Standard changes are pre-approved.{% elif workflow %}Approvers decide on the change's ticket; this page updates when they do.{% else %}No approval was needed.{% endif %}</p>
+    </div></div>
+    {% if workflow and workflow.decisions %}
+    <ul class="ch-decisions">
+      {% for decision in workflow.decisions %}
+      <li><span>{{ decision.approver_name }}</span> <span class="status status--{{ {'approved': 'success', 'denied': 'danger'}.get(decision.status, 'info') }}">{{ decision.status | capitalize }}</span>{% if decision.decided_at %} <span class="text-muted">{{ utc(decision.decided_at) }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if c.can_submit %}
+    <form method="post" action="/admin/changes/{{ c.id }}/submit">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="button button--primary">{{ "Send for approval again" if c.status == "rejected" else "Send for approval" }}</button>
+    </form>
+    {% endif %}
+  </section>
+
+  {% if c.can_cancel %}
+  <section class="card card--panel admin-grid__full" aria-labelledby="ch-close-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ch-close-heading">{{ "Finish the change" if c.can_complete else "Cancel the change" }}</h2>
+      <p class="card__subtitle">Record how it went. Any held RMM alerts come back straight away.</p>
+    </div></div>
+    <form method="post" action="/admin/changes/{{ c.id }}/close" class="ch-close">
+      {% include "partials/csrf.html" %}
+      <div class="form-field">
+        <label class="form-label" for="ch-outcome">Outcome <span class="field-optional">optional</span></label>
+        <textarea class="form-input" id="ch-outcome" name="outcome" rows="2" maxlength="4000" placeholder="e.g. Switch replaced, all ports tested"></textarea>
+      </div>
+      <div class="ch-close__buttons">
+        {% if c.can_complete %}
+        <button type="submit" name="result" value="completed" class="button button--primary">Completed</button>
+        <button type="submit" name="result" value="failed" class="button button--secondary">Completed with problems</button>
+        {% endif %}
+        <button type="submit" name="result" value="cancelled" class="button button--ghost button--danger" data-confirm="Cancel this change?">Cancel change</button>
+      </div>
+    </form>
+    {% if c.status == "draft" %}
+    <form method="post" action="/admin/changes/{{ c.id }}/delete" data-confirm="Delete this draft?" class="ch-delete">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="button button--ghost button--small button--danger">Delete draft</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

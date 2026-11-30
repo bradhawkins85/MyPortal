@@ -389,6 +389,52 @@ type CheckConfig struct {
 	// SNMP lists network devices to ask for OIDs, one entry per device and
 	// credentials.
 	SNMP []SNMPTarget `json:"snmp"`
+	// DiskHealth asks for each physical disk's SMART health, wear and
+	// temperature.
+	DiskHealth bool `json:"disk_health"`
+	// Certificates lists TLS endpoints, certificate files and (Windows)
+	// certificate store filters whose expiry dates MyPortal watches.
+	Certificates []CertificateTarget `json:"certificates"`
+}
+
+// CertificateTarget is one place to read certificates from. Source is
+// "endpoint" (Target is host:port), "file" (a PEM or DER file) or "store"
+// (Windows LocalMachine\My, Target filters on subject; empty or * is all).
+type CertificateTarget struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
+// CertificateInfo is one certificate found at a CertificateTarget.
+type CertificateInfo struct {
+	Subject     string `json:"subject"`
+	Issuer      string `json:"issuer"`
+	NotAfterUTC string `json:"not_after_utc"`
+	Thumbprint  string `json:"thumbprint,omitempty"`
+}
+
+// CertificateStatus is what was found at a CertificateTarget.
+type CertificateStatus struct {
+	Source       string            `json:"source"`
+	Target       string            `json:"target"`
+	Certificates []CertificateInfo `json:"certificates"`
+	Error        string            `json:"error,omitempty"`
+}
+
+// DiskHealth is one physical disk's health as SMART (or, on Windows, the
+// storage reliability counters) reports it. Healthy is nil when unknown.
+type DiskHealth struct {
+	Name               string   `json:"name"`
+	Model              string   `json:"model,omitempty"`
+	Serial             string   `json:"serial,omitempty"`
+	Healthy            *bool    `json:"healthy"`
+	Status             string   `json:"status,omitempty"`
+	WearPercent        *float64 `json:"wear_percent"`
+	TemperatureC       *float64 `json:"temperature_c"`
+	ReallocatedSectors *int64   `json:"reallocated_sectors"`
+	PendingSectors     *int64   `json:"pending_sectors"`
+	PowerOnHours       *int64   `json:"power_on_hours"`
+	Error              string   `json:"error,omitempty"`
 }
 
 // SNMPTarget is a network device the agent polls over SNMP v1, v2c or v3.
@@ -494,6 +540,9 @@ type CheckReport struct {
 	Programs   []ProgramStatus `json:"programs"`
 	Proxmox    *proxmox.Status `json:"proxmox,omitempty"`
 	SNMP       []SNMPResult    `json:"snmp"`
+	// DiskHealth is nil unless the config asked for it.
+	DiskHealth   []DiskHealth        `json:"disk_health"`
+	Certificates []CertificateStatus `json:"certificates"`
 }
 
 // GetCheckConfig asks what to measure for checks.

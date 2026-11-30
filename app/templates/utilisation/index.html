@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table %}
+{% block title %}Utilisation{% endblock %}
+{% block header_title %}<span class="header__title-text">Utilisation and profitability</span>{% endblock %}
+{% set query = "month=" ~ report.month_value ~ "&hours_per_day=" ~ report.hours_per_day ~ "&cost_per_hour=" ~ report.cost_per_hour %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Download CSV", "type": "link", "variant": "primary", "href": "/admin/utilisation.csv?" ~ query},
+    {"label": "Service agreements", "type": "link", "href": "/admin/agreements"},
+  ], menu_id="utilisation-actions") }}
+{% endblock %}
+
+{% macro money(value) -%}{%- if value is none -%}—{%- else -%}{{ "{:,.2f}".format(value) }}{%- endif -%}{%- endmacro %}
+{% macro pct(value) -%}{%- if value is none -%}—{%- else -%}{{ value }}%{%- endif -%}{%- endmacro %}
+
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-labelledby="ut-options-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ut-options-heading">{{ report.month_label }}{% if report.in_progress %} <span class="text-muted">(so far)</span>{% endif %}</h2>
+      <p class="card__subtitle">From time logged on tickets. Capacity is {{ report.capacity_hours }} hours per technician: the month's weekdays{% if report.in_progress %} up to today{% endif %} at {{ report.hours_per_day }} hours a day.</p>
+    </div></div>
+    <form method="get" action="/admin/utilisation" class="scf-grid">
+      <div class="form-field">
+        <label class="form-label" for="ut-month">Month</label>
+        <input class="form-input" type="month" id="ut-month" name="month" value="{{ report.month_value }}" />
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="ut-hours">Hours a technician works a day</label>
+        <input class="form-input" type="number" step="0.1" min="1" max="24" id="ut-hours" name="hours_per_day" value="{{ report.hours_per_day }}" />
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="ut-cost">Internal cost per hour <span class="field-optional">optional</span></label>
+        <input class="form-input" type="number" step="0.01" min="0" id="ut-cost" name="cost_per_hour" value="{{ report.cost_per_hour or '' }}" placeholder="e.g. 55" aria-describedby="ut-cost-help" />
+        <p class="form-help" id="ut-cost-help">What an hour of a technician costs you, to show margin per company.</p>
+      </div>
+      <div class="form-field"><button type="submit" class="button button--secondary">Update report</button></div>
+    </form>
+  </section>
+
+  {{ counter_strip([
+    {"label": "Hours logged", "value": report.totals.logged_hours, "variant": "neutral"},
+    {"label": "Billable share", "value": pct(report.totals.billable_share), "variant": "info"},
+    {"label": "Team billable utilisation", "value": pct(report.totals.team_utilisation), "variant": "neutral"},
+    {"label": "Revenue (estimate)", "value": money(report.totals.revenue), "variant": "neutral"},
+    {"label": "Effective rate", "value": money(report.totals.effective_rate), "variant": "neutral"},
+  ] + ([{"label": "Companies losing money", "value": report.totals.unprofitable, "variant": ("danger" if report.totals.unprofitable else "success")}] if report.cost_per_hour else [])) }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="ut-tech-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ut-tech-heading">Technicians</h2>
+      <p class="card__subtitle">Billable utilisation is billable hours over capacity; {{ report.target_billable_percent }}% or more is green.</p>
+    </div></div>
+    {% if report.technicians %}
+    {% call data_table([{"label": "Technician"}, {"label": "Logged", "sort_type": "number"}, {"label": "Billable", "sort_type": "number"}, {"label": "Non-billable", "sort_type": "number"}, {"label": "Utilisation", "sort_type": "number"}, {"label": "Billable utilisation", "sort_type": "number"}], aria_label="Technician utilisation") %}
+      {% for row in report.technicians %}
+      <tr>
+        <td>{{ row.name }}{% if not row.is_technician %} <span class="status status--neutral">Not a technician</span>{% endif %}</td>
+        <td>{{ row.logged_hours }} h</td>
+        <td>{{ row.billable_hours }} h</td>
+        <td>{{ row.non_billable_hours }} h</td>
+        <td data-sort-value="{{ row.utilisation or 0 }}">{{ pct(row.utilisation) }}</td>
+        <td data-sort-value="{{ row.billable_utilisation or 0 }}"><span class="status status--{{ row.variant }}">{{ pct(row.billable_utilisation) }}</span></td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% else %}<p class="empty-state">No technicians or time logged in {{ report.month_label }}.</p>{% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="ut-company-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ut-company-heading">Companies</h2>
+      <p class="card__subtitle">Revenue is this month's share of agreement fees plus billable time at its labour rate. {% if report.cost_per_hour %}Least profitable first.{% else %}Lowest effective rate first; enter an internal cost per hour to see margin.{% endif %} An estimate for reviewing contracts, not an accounting figure.</p>
+    </div></div>
+    {% if report.companies %}
+    {% call data_table([{"label": "Company"}, {"label": "Hours", "sort_type": "number"}, {"label": "Agreement fees", "sort_type": "number"}, {"label": "Billable time", "sort_type": "number"}, {"label": "Revenue", "sort_type": "number"}, {"label": "Effective rate", "sort_type": "number"}, {"label": "Margin", "sort_type": "number"}], aria_label="Company profitability") %}
+      {% for row in report.companies %}
+      <tr>
+        <td><a href="/admin/agreements?company_id={{ row.company_id }}">{{ row.name }}</a>{% if row.agreements %}<br><span class="text-muted">{{ row.agreements | join(", ") }}</span>{% endif %}</td>
+        <td>{{ row.hours }} h</td>
+        <td>{{ money(row.fees) }}</td>
+        <td>{{ money(row.billable_value) }}</td>
+        <td>{{ money(row.revenue) }}</td>
+        <td data-sort-value="{{ row.effective_rate or 0 }}">{{ money(row.effective_rate) }}</td>
+        <td data-sort-value="{{ row.margin or 0 }}">{% if row.margin is none %}—{% else %}<span class="status status--{{ row.variant }}">{{ money(row.margin) }} ({{ pct(row.margin_percent) }})</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% else %}<p class="empty-state">No time or agreement fees in {{ report.month_label }}.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

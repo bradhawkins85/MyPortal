@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% block title %}On call{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/on_call.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">On call</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions(([
+    {"label": "+ Add escalation policy", "type": "link", "variant": "primary", "href": "/admin/on-call?new=policy#oc-policy", "attrs": {"aria-haspopup": "dialog", "aria-controls": "oc-policy"}},
+    {"label": "+ Add rota", "type": "link", "href": "/admin/on-call?new=rota#oc-rota", "attrs": {"aria-haspopup": "dialog", "aria-controls": "oc-rota"}},
+  ] if can_edit else []) + [{"label": "Notification settings", "type": "link", "href": "/notifications/settings"}], menu_id="on-call-actions") }}
+{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+{% set err = errors or {} %}
+<div class="admin-grid oc-page">
+  {{ counter_strip([
+    {"label": "Open pages", "value": pages | length, "variant": ("danger" if pages else "success")},
+    {"label": "Rotas", "value": rotas | length, "variant": "neutral"},
+    {"label": "Escalation policies", "value": policies | selectattr("is_enabled") | list | length, "variant": "neutral"},
+  ]) }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="oc-now-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="oc-now-heading">On call now</h2>
+      <p class="card__subtitle">Who gets paged first on each rota, until when, and who is next.</p>
+    </div></div>
+    {% if rotas %}
+    <ul class="oc-now">
+      {% for rota in rotas %}
+      <li class="oc-now__item">
+        <p class="oc-now__rota">{{ rota.name }}</p>
+        {% if rota.now %}
+        <p class="oc-now__person">{{ people.get(rota.now.user_id, "Unknown") }}{% if rota.now.override %} <span class="status status--info">Cover</span>{% endif %}</p>
+        <p class="oc-now__detail">Until {{ utc(rota.now.ends_at) }}{% if rota.now.next_user_id %} · then {{ people.get(rota.now.next_user_id, "Unknown") }}{% endif %}</p>
+        {% else %}
+        <p class="oc-now__person text-muted">Nobody yet</p>
+        <p class="oc-now__detail">The rota starts {{ rota.starts_on }} at {{ rota.handover_time }}.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">No rotas yet. A rota hands on-call duty between technicians every week (or every few days) at a set time.{% if can_edit %} <a href="/admin/on-call?new=rota#oc-rota">+ Add your first rota</a>{% endif %}</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="oc-pages-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="oc-pages-heading">Open pages</h2>
+      <p class="card__subtitle">Tickets an escalation policy is paging people about. Paging stops when a technician replies or adds a note, the ticket closes, or someone acknowledges it here.</p>
+    </div></div>
+    {% if pages %}
+    <ul class="mw-list">
+      {% for page in pages %}
+      <li class="mw-card mw-card--active">
+        <div class="mw-card__main">
+          <div class="mw-card__title"><a href="/admin/tickets/{{ page.ticket_id }}"><strong>#{{ page.ticket_number or page.ticket_id }} {{ page.subject }}</strong></a></div>
+          <ul class="mw-chips" aria-label="Details">
+            <li class="rmm-chip">{{ page.company_name or "No company" }}</li>
+            <li class="rmm-chip">{{ page.policy_name }}</li>
+            <li class="rmm-chip">Step {{ page.step_index + 1 }}</li>
+            <li class="rmm-chip">Started&nbsp;{{ utc(page.started_at) }}</li>
+          </ul>
+          <p class="mw-card__reason">Paged: {{ page.paged_names | join(", ") or "nobody (check the rota)" }}</p>
+        </div>
+        <div class="mw-card__actions">
+          <form method="post" action="/admin/on-call/pages/{{ page.id }}/acknowledge">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--primary button--small">Acknowledge</button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">Nothing is being paged right now.</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="oc-rotas-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="oc-rotas-heading">Rotas</h2>
+      <p class="card__subtitle">Members take turns in order. Cover puts someone else on call for a while, such as a holiday or a swap, and wins over the rota.</p>
+    </div></div>
+    {% if rotas %}
+    <ul class="mw-list">
+      {% for rota in rotas %}
+      <li class="mw-card">
+        <div class="mw-card__main">
+          <div class="mw-card__title"><strong>{{ rota.name }}</strong></div>
+          <ul class="mw-chips" aria-label="Details">
+            <li class="rmm-chip">Hands over every {{ rota.shift_days }} day{{ "s" if rota.shift_days != 1 }} at {{ rota.handover_time }} ({{ rota.timezone }})</li>
+            <li class="rmm-chip">{{ rota.member_names | length }} member{{ "s" if rota.member_names | length != 1 }}</li>
+          </ul>
+          <p class="mw-card__reason">In order: {{ rota.member_names | join(" → ") }}</p>
+          {% if rota.upcoming %}
+          <ol class="oc-shifts" aria-label="Next shifts on {{ rota.name }}">
+            {% for shift in rota.upcoming %}<li>{{ utc(shift.starts_at) }}: {{ people.get(shift.user_id, "Unknown") }}</li>{% endfor %}
+          </ol>
+          {% endif %}
+          {% if rota.overrides %}
+          <ul class="oc-covers" aria-label="Cover on {{ rota.name }}">
+            {% for override in rota.overrides %}
+            <li>
+              <span>{{ people.get(override.user_id, override.user_email) }} covers {{ utc(override.starts_at) }} to {{ utc(override.ends_at) }}{% if override.reason %} ({{ override.reason }}){% endif %}</span>
+              <form method="post" action="/admin/on-call/overrides/{{ override.id }}/delete" data-confirm="Remove this cover?">
+                {% include "partials/csrf.html" %}
+                <button type="submit" class="button button--ghost button--small">Remove</button>
+              </form>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        </div>
+        <div class="mw-card__actions">
+          <a class="button button--secondary button--small" href="/admin/on-call?cover={{ rota.id }}#oc-cover" aria-haspopup="dialog" aria-controls="oc-cover">Add cover</a>
+          {% if can_edit %}
+          <a class="button button--ghost button--small" href="/admin/on-call?rota={{ rota.id }}#oc-rota">Edit</a>
+          <form method="post" action="/admin/on-call/rotas/{{ rota.id }}/delete" data-confirm="Delete {{ rota.name }}? Policies that use it stop paging whoever is on call.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small button--danger">Delete</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">No rotas yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="oc-policies-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="oc-policies-heading">Escalation policies</h2>
+      <p class="card__subtitle">Which tickets page someone, and who is paged next if nobody responds.</p>
+    </div></div>
+    {% if policies %}
+    <ul class="mw-list">
+      {% for policy in policies %}
+      <li class="mw-card{% if not policy.is_enabled %} mw-card--off{% endif %}">
+        <div class="mw-card__main">
+          <div class="mw-card__title"><strong>{{ policy.name }}</strong>{% if not policy.is_enabled %} <span class="status status--neutral">Off</span>{% endif %}</div>
+          <ul class="mw-chips" aria-label="Details">
+            {% if policy.rota_name %}<li class="rmm-chip">Rota: {{ policy.rota_name }}</li>{% endif %}
+            <li class="rmm-chip">{{ policy.company_name or "Every company" }}</li>
+            {% if policy.outside_hours_only %}<li class="rmm-chip">Outside business hours</li>{% endif %}
+          </ul>
+          <ol class="oc-steps">{% for line in policy.summary %}<li>{{ line }}</li>{% endfor %}</ol>
+        </div>
+        {% if can_edit %}
+        <div class="mw-card__actions">
+          <a class="button button--ghost button--small" href="/admin/on-call?policy={{ policy.id }}#oc-policy">Edit</a>
+          <form method="post" action="/admin/on-call/policies/{{ policy.id }}/delete" data-confirm="Delete {{ policy.name }}?">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small button--danger">Delete</button>
+          </form>
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-state">No escalation policies yet. Add one so urgent tickets raised out of hours page whoever is on call, then their backup if nobody responds.{% if can_edit %} <a href="/admin/on-call?new=policy#oc-policy">+ Add your first policy</a>{% endif %}</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if rota_editing %}
+{% set e = rota_editing %}
+<div class="modal scf-modal mw-modal" id="oc-rota" role="dialog" aria-modal="true" aria-labelledby="oc-rota-title" data-oc-modal>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/on-call/rotas{% if e.id %}/{{ e.id }}{% endif %}" novalidate>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div><p class="scf-preview__eyebrow">Rota</p><h2 class="modal__title" id="oc-rota-title">{{ "Edit " ~ e.name if e.id else "Add rota" }}</h2>
+      <p class="scf-editor__subtitle">Choose who takes turns, how long each shift lasts and when it hands over.</p></div>
+      <a href="/admin/on-call" class="modal__close" data-modal-close aria-label="Close rota editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="scf-grid">
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="oc-rota-name">Name</label>
+            <input class="form-input" id="oc-rota-name" name="name" maxlength="255" value="{{ e.name or '' }}" placeholder="e.g. After hours" required />
+            {% if err.name %}<p class="form-help form-help--error">{{ err.name }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-rota-start">First shift starts</label>
+            <input class="form-input" type="date" id="oc-rota-start" name="starts_on" value="{{ e.starts_on or '' }}" required />
+            {% if err.starts_on %}<p class="form-help form-help--error">{{ err.starts_on }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-rota-time">Hands over at</label>
+            <input class="form-input" type="time" id="oc-rota-time" name="handover_time" value="{{ e.handover_time or '09:00' }}" required />
+            {% if err.handover_time %}<p class="form-help form-help--error">{{ err.handover_time }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-rota-days">Each shift lasts (days)</label>
+            <input class="form-input" type="number" min="1" max="28" id="oc-rota-days" name="shift_days" value="{{ e.shift_days or 7 }}" required />
+            <p class="form-help">7 for a weekly rota, 1 to change every day.</p>
+            {% if err.shift_days %}<p class="form-help form-help--error">{{ err.shift_days }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-rota-tz">Time zone</label>
+            <select class="form-input" id="oc-rota-tz" name="timezone">
+              {% for zone in timezones %}<option value="{{ zone }}" {% if zone == e.timezone %}selected{% endif %}>{{ zone }}</option>{% endfor %}
+            </select>
+            {% if err.timezone %}<p class="form-help form-help--error">{{ err.timezone }}</p>{% endif %}
+          </div>
+        </div>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Members and their order</legend>
+          <p class="form-help">Tick who takes turns and number them; the first shift goes to number 1.</p>
+          <ul class="oc-members">
+            {% for tech in technicians %}
+            <li>
+              <label class="scf-choice"><input type="checkbox" name="member_ids" value="{{ tech.id }}" {% if tech.id in e.member_ids %}checked{% endif %} /> <span>{{ tech.name }}</span></label>
+              <label class="visually-hidden" for="oc-position-{{ tech.id }}">Order for {{ tech.name }}</label>
+              <input class="form-input oc-members__position" type="number" min="1" max="99" id="oc-position-{{ tech.id }}" name="position_{{ tech.id }}" value="{{ e.positions.get(tech.id, '') }}" placeholder="#" />
+            </li>
+            {% endfor %}
+          </ul>
+          {% if err.member_ids %}<p class="form-help form-help--error">{{ err.member_ids }}</p>{% endif %}
+        </fieldset>
+      </div>
+      <aside class="scf-preview" aria-label="Summary">
+        <p class="scf-preview__eyebrow">How it works</p>
+        <ul class="scf-preview__rules">
+          <li>Each member is on call for one shift, then it moves to the next.</li>
+          <li>Handover follows daylight saving in the rota's time zone.</li>
+          <li>Add cover for holidays instead of changing the order.</li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/on-call" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save rota</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+
+{% if cover_for %}
+<div class="modal scf-modal mw-modal" id="oc-cover" role="dialog" aria-modal="true" aria-labelledby="oc-cover-title" data-oc-modal>
+  <form class="modal__panel scf-editor" method="post" action="/admin/on-call/rotas/{{ cover_for.id }}/overrides" novalidate>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div><p class="scf-preview__eyebrow">{{ cover_for.name }}</p><h2 class="modal__title" id="oc-cover-title">Add cover</h2>
+      <p class="scf-editor__subtitle">Times are in {{ cover_for.timezone }}.</p></div>
+      <a href="/admin/on-call" class="modal__close" data-modal-close aria-label="Close cover editor"></a>
+    </header>
+    <div class="modal__body">
+      {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+      <div class="scf-grid">
+        <div class="form-field scf-grid__full">
+          <label class="form-label" for="oc-cover-user">Who covers</label>
+          <select class="form-input" id="oc-cover-user" name="user_id">
+            {% for tech in technicians %}{% if can_edit or tech.id == current_user.id %}<option value="{{ tech.id }}" {% if tech.id == current_user.id %}selected{% endif %}>{{ tech.name }}</option>{% endif %}{% endfor %}
+          </select>
+          {% if not can_edit %}<p class="form-help">You can add cover for yourself; a super admin can add it for others.</p>{% endif %}
+          {% if err.user_id %}<p class="form-help form-help--error">{{ err.user_id }}</p>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="oc-cover-start">From</label>
+          <input class="form-input" type="datetime-local" id="oc-cover-start" name="starts_at" required />
+          {% if err.starts_at %}<p class="form-help form-help--error">{{ err.starts_at }}</p>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="oc-cover-end">Until</label>
+          <input class="form-input" type="datetime-local" id="oc-cover-end" name="ends_at" required />
+          {% if err.ends_at %}<p class="form-help form-help--error">{{ err.ends_at }}</p>{% endif %}
+        </div>
+        <div class="form-field scf-grid__full">
+          <label class="form-label" for="oc-cover-reason">Reason <span class="field-optional">optional</span></label>
+          <input class="form-input" id="oc-cover-reason" name="reason" maxlength="255" placeholder="e.g. Holiday swap" />
+        </div>
+      </div>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/on-call" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Add cover</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+
+{% if policy_editing %}
+{% set p = policy_editing %}
+<div class="modal scf-modal mw-modal" id="oc-policy" role="dialog" aria-modal="true" aria-labelledby="oc-policy-title" data-oc-modal>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/on-call/policies{% if p.id %}/{{ p.id }}{% endif %}" novalidate data-oc-policy-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div><p class="scf-preview__eyebrow">Escalation policy</p><h2 class="modal__title" id="oc-policy-title">{{ "Edit " ~ p.name if p.id else "Add escalation policy" }}</h2>
+      <p class="scf-editor__subtitle">Choose which tickets page someone and who is paged if nobody responds.</p></div>
+      <a href="/admin/on-call" class="modal__close" data-modal-close aria-label="Close policy editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="scf-grid">
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="oc-policy-name">Name</label>
+            <input class="form-input" id="oc-policy-name" name="name" maxlength="255" value="{{ p.name or '' }}" placeholder="e.g. Urgent after hours" required />
+            {% if err.name %}<p class="form-help form-help--error">{{ err.name }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-policy-rota">Rota</label>
+            <select class="form-input" id="oc-policy-rota" name="rota_id">
+              <option value="">No rota (named technicians only)</option>
+              {% for rota in rotas %}<option value="{{ rota.id }}" {% if p.rota_id == rota.id or (not p.id and loop.first) %}selected{% endif %}>{{ rota.name }}</option>{% endfor %}
+            </select>
+            {% if err.rota_id %}<p class="form-help form-help--error">{{ err.rota_id }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="oc-policy-company">Tickets for</label>
+            <select class="form-input" id="oc-policy-company" name="company_id">
+              <option value="all">Every company</option>
+              {% for company in companies %}<option value="{{ company.id }}" {% if p.company_id | string == company.id | string %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+            </select>
+            {% if err.company_id %}<p class="form-help form-help--error">{{ err.company_id }}</p>{% endif %}
+          </div>
+        </div>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Priorities</legend>
+          <div class="oc-priorities">
+            {% for key, label in priorities.items() %}<label class="scf-choice"><input type="checkbox" name="priorities" value="{{ key }}" {% if key in (p.priorities or []) %}checked{% endif %} /> <span>{{ label }}</span></label>{% endfor %}
+          </div>
+          <p class="form-help">Leave all unticked to page for every priority.</p>
+        </fieldset>
+        <label class="scf-switch">
+          <input type="hidden" name="outside_hours_only" value="0" />
+          <input type="checkbox" name="outside_hours_only" value="1" {% if p.outside_hours_only %}checked{% endif %} />
+          <span class="scf-switch__track" aria-hidden="true"></span>
+          <span>Only tickets raised outside business hours (uses each company's business hours; companies without them are never paged)</span>
+        </label>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Steps</legend>
+          <p class="form-help">Step 1 pages as soon as a matching ticket arrives. Each later step waits for its minutes after the step before; leave a step's "Page" empty to skip it.</p>
+          {% if err.steps %}<p class="form-help form-help--error">{{ err.steps }}</p>{% endif %}
+          <ol class="oc-step-rows">
+            {% for index in range(max_steps) %}
+            {% set step = (p.steps or [])[index] if index < (p.steps or []) | length else {} %}
+            <li class="oc-step-row">
+              <div class="form-field">
+                <label class="form-label" for="oc-step-{{ index }}-target">Page</label>
+                <select class="form-input" id="oc-step-{{ index }}-target" name="step_{{ index }}_target">
+                  <option value="">{{ "Choose…" if index == 0 else "No step" }}</option>
+                  {% for key, label in targets.items() %}<option value="{{ key }}" {% if step.target == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="oc-step-{{ index }}-user">Technician</label>
+                <select class="form-input" id="oc-step-{{ index }}-user" name="step_{{ index }}_user_id">
+                  <option value="">Only for a named technician</option>
+                  {% for tech in technicians %}<option value="{{ tech.id }}" {% if step.user_id == tech.id %}selected{% endif %}>{{ tech.name }}</option>{% endfor %}
+                </select>
+              </div>
+              {% if index > 0 %}
+              <div class="form-field">
+                <label class="form-label" for="oc-step-{{ index }}-after">After (minutes)</label>
+                <input class="form-input" type="number" min="1" max="1440" id="oc-step-{{ index }}-after" name="step_{{ index }}_after" value="{{ step.after_minutes or 15 }}" />
+              </div>
+              {% endif %}
+              {% if err['step_' ~ index] %}<p class="form-help form-help--error">{{ err['step_' ~ index] }}</p>{% endif %}
+            </li>
+            {% endfor %}
+          </ol>
+        </fieldset>
+        <label class="scf-switch">
+          <input type="hidden" name="is_enabled" value="0" />
+          <input type="checkbox" name="is_enabled" value="1" {% if p.is_enabled %}checked{% endif %} />
+          <span class="scf-switch__track" aria-hidden="true"></span>
+          <span>Policy is on</span>
+        </label>
+      </div>
+      <aside class="scf-preview" aria-label="Summary">
+        <p class="scf-preview__eyebrow">How paging stops</p>
+        <ul class="scf-preview__rules">
+          <li>A technician replies to or adds a note on the ticket.</li>
+          <li>The ticket is resolved or closed.</li>
+          <li>Someone presses Acknowledge on this page.</li>
+        </ul>
+        <p class="form-help">Pages arrive as On-call page notifications: in the portal, by email and by SMS, as each technician sets in their notification settings.</p>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/on-call" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save policy</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('/static/js/on_call.js') }}" defer></script>
+{% endblock %}

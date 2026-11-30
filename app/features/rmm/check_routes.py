@@ -66,6 +66,10 @@ FORM_DEFAULTS: dict[str, Any] = {
     "snmp_host": "", "snmp_port": "161", "snmp_version": "v2c", "snmp_preset": "uptime",
     "snmp_oid": rmm_checks.SNMP_PRESETS["uptime"]["oid"], "snmp_condition": "responds", "snmp_value": "",
     "snmp_username": "", "snmp_security_level": "authPriv", "snmp_auth_protocol": "SHA", "snmp_priv_protocol": "AES",
+    "disk_health_disk": "", "disk_health_wear": str(rmm_checks.DEFAULT_DISK_WEAR), "disk_health_temperature": "",
+    "disk_health_bad_sectors": True,
+    "certificate_source": "endpoint", "certificate_target": "",
+    "certificate_days": str(rmm_checks.DEFAULT_CERTIFICATE_DAYS),
     "script_expect": "exit_code", "script_value": "0", "script_interval": str(rmm_checks.DEFAULT_SCRIPT_INTERVAL),
 }
 DEFAULT_DURATIONS = {"cpu": 30, "memory": 15, "network": 15, "offline": 30}
@@ -126,6 +130,15 @@ def form_values(check: dict[str, Any]) -> dict[str, Any]:
     elif kind == "program":
         values.update(program_name=target, program_expected=settings.get("expected", "installed"),
                       program_version_operator=settings.get("version_operator", "none"), program_version=settings.get("version", ""))
+    elif kind == "disk_health":
+        temperature = settings.get("max_temperature_c")
+        values.update(disk_health_disk=target, disk_health_wear=str(settings.get("wear_percent") or rmm_checks.DEFAULT_DISK_WEAR),
+                      disk_health_temperature=rmm_checks._round(float(temperature)) if temperature else "",
+                      disk_health_bad_sectors=bool(settings.get("bad_sectors")))
+    elif kind == "certificate":
+        values.update(certificate_source=settings.get("source") or "endpoint",
+                      certificate_target="" if target == "*" else target,
+                      certificate_days=str(settings.get("warn_days") or rmm_checks.DEFAULT_CERTIFICATE_DAYS))
     elif kind == "proxmox":
         values.update(proxmox_condition=settings.get("condition") or "guest", proxmox_target=target,
                       proxmox_threshold=rmm_checks._round(float(settings.get("threshold") or 85)))
@@ -282,6 +295,7 @@ async def _render(
             "file_states": rmm_checks.FILE_STATES,
             "process_states": rmm_checks.PROCESS_STATES,
             "program_states": rmm_checks.PROGRAM_STATES,
+            "certificate_sources": rmm_checks.CERTIFICATE_SOURCES,
             "proxmox_conditions": rmm_proxmox.CONDITIONS,
             "snmp_versions": rmm_checks.SNMP_VERSIONS,
             "snmp_security_levels": rmm_checks.SNMP_SECURITY_LEVELS,
@@ -710,6 +724,39 @@ class AgentSnmp(BaseModel):
     error: str | None = Field(default=None, max_length=1000)
 
 
+class AgentDiskHealth(BaseModel):
+    name: str = Field(max_length=255)
+    model: str | None = Field(default=None, max_length=255)
+    serial: str | None = Field(default=None, max_length=255)
+    healthy: bool | None = None
+    status: str | None = Field(default=None, max_length=255)
+    wear_percent: float | None = Field(default=None, ge=0, le=1000)
+    temperature_c: float | None = Field(default=None, ge=-100, le=1000)
+    reallocated_sectors: int | None = Field(default=None, ge=0)
+    pending_sectors: int | None = Field(default=None, ge=0)
+    power_on_hours: int | None = Field(default=None, ge=0)
+    error: str | None = Field(default=None, max_length=1000)
+
+
+class AgentCertificateInfo(BaseModel):
+    subject: str = Field(default="", max_length=2048)
+    issuer: str = Field(default="", max_length=2048)
+    not_after_utc: str = Field(max_length=64)
+    thumbprint: str | None = Field(default=None, max_length=128)
+
+
+class AgentCertificate(BaseModel):
+    source: str = Field(max_length=16)
+    target: str = Field(default="", max_length=255)
+    certificates: list[AgentCertificateInfo] = Field(default_factory=list, max_length=50)
+    error: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("certificates", mode="before")
+    @classmethod
+    def _null_is_empty(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+
 class AgentCheckReport(BaseModel):
     cpu_percent: float | None = Field(default=None, ge=0, le=100)
     memory: AgentMemory | None = None
@@ -723,8 +770,11 @@ class AgentCheckReport(BaseModel):
     snmp: list[AgentSnmp] = Field(default_factory=list, max_length=rmm_checks.MAX_SNMP)
     # Cleaned and capped by rmm_proxmox.normalise when a check reads it.
     proxmox: dict[str, Any] | None = None
+    # None when the agent was not asked for it (or is older than the check).
+    disk_health: list[AgentDiskHealth] | None = Field(default=None, max_length=32)
+    certificates: list[AgentCertificate] = Field(default_factory=list, max_length=rmm_checks.MAX_CERTIFICATES)
 
-    @field_validator("pings", "services", "files", "processes", "programs", "snmp", mode="before")
+    @field_validator("pings", "services", "files", "processes", "programs", "snmp", "certificates", mode="before")
     @classmethod
     def _null_is_empty(cls, value: Any) -> Any:
         # Go agents send an empty list as null when nothing was measured.

@@ -11,6 +11,8 @@ from app.core.database import db
 _SELECT = (
     "SELECT a.id, a.company_id, a.name, a.agreement_type, a.hours_allowance, a.period, a.start_date, a.end_date, "
     "a.fee_amount, a.alert_percent, a.notes, a.is_cancelled, a.created_by_user_id, a.created_at, a.updated_at, "
+    "(SELECT COALESCE(SUM(u.hours), 0) FROM service_agreement_topups u WHERE u.agreement_id = a.id) AS topup_hours, "
+    "(SELECT COALESCE(SUM(u.fee_amount), 0) FROM service_agreement_topups u WHERE u.agreement_id = a.id) AS topup_fee, "
     "c.name AS company_name FROM service_agreements a LEFT JOIN companies c ON c.id = a.company_id"
 )
 _COLUMNS = ("company_id", "name", "agreement_type", "hours_allowance", "period", "start_date", "end_date",
@@ -40,6 +42,8 @@ def _normalise(row: dict[str, Any] | None) -> dict[str, Any] | None:
     for key in ("hours_allowance", "fee_amount"):
         if record.get(key) is not None:
             record[key] = float(record[key])
+    record["topup_hours"] = float(record.get("topup_hours") or 0)
+    record["topup_fee"] = float(record.get("topup_fee") or 0)
     record["start_date"] = _as_date(record.get("start_date"))
     record["end_date"] = _as_date(record.get("end_date"))
     record["is_cancelled"] = bool(record.get("is_cancelled"))
@@ -155,3 +159,34 @@ async def record_alert(agreement_id: int, kind: str, period_start: date) -> bool
         # Another instance recorded it first (unique key).
         return False
     return True
+
+
+async def list_topups(agreement_id: int) -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        "SELECT u.id, u.agreement_id, u.hours, u.fee_amount, u.note, u.created_by_user_id, u.created_at, "
+        "us.email AS created_by_email FROM service_agreement_topups u LEFT JOIN users us ON us.id = u.created_by_user_id "
+        "WHERE u.agreement_id = %s ORDER BY u.created_at DESC, u.id DESC",
+        (agreement_id,),
+    )
+    return [{**dict(row), "hours": float(row["hours"]),
+             "fee_amount": float(row["fee_amount"]) if row.get("fee_amount") is not None else None}
+            for row in rows or []]
+
+
+async def add_topup(agreement_id: int, *, hours: float, fee_amount: float | None, note: str | None,
+                    user_id: int | None) -> int:
+    return await db.execute_returning_lastrowid(
+        "INSERT INTO service_agreement_topups (agreement_id, hours, fee_amount, note, created_by_user_id) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (agreement_id, hours, fee_amount, note, user_id),
+    )
+
+
+async def get_topup(topup_id: int) -> dict[str, Any] | None:
+    row = await db.fetch_one("SELECT id, agreement_id, hours, fee_amount FROM service_agreement_topups WHERE id = %s",
+                             (topup_id,))
+    return dict(row) if row else None
+
+
+async def delete_topup(topup_id: int) -> None:
+    await db.execute("DELETE FROM service_agreement_topups WHERE id = %s", (topup_id,))

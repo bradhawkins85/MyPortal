@@ -32,6 +32,14 @@
   {% if not ticket.xero_invoice_number and is_super_admin and module_enabled.get('xero', false) %}
     {% set _ = ticket_header_actions.append({"label": "Bill Now", "type": "button", "attrs": {"data-ticket-bill-now": ticket.id}}) %}
   {% endif %}
+  {% if is_super_admin and module_enabled.get('ollama', false) and feature_pack_available('knowledge_base') %}
+    {% set _ = ticket_header_actions.append({
+      "label": "Draft knowledge base article",
+      "type": "form",
+      "action": "/admin/tickets/" ~ ticket.id ~ "/kb-draft",
+      "attrs": {"data-confirm": "Send this ticket's description and replies to the configured language model to draft an unpublished article?"}
+    }) %}
+  {% endif %}
   {% if can_delete_ticket %}
     {% set _ = ticket_header_actions.append({
       "label": "Delete ticket",

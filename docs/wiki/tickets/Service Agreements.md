@@ -60,3 +60,18 @@ The automation context has `agreement.name`, `company_name`, `type`, `used`, `al
 | `PUT`/`DELETE` | `/api/agreements/{id}` | Super admins |
 
 Disable the feature with `DISABLED_FEATURE_PACKS=agreements`; agreements stay in the database.
+
+## Topping up a prepaid block
+
+When a customer buys more hours, open the block and use **Top-ups → Add hours** (super admins)
+with the hours bought and, optionally, the price and a note such as the invoice number. The hours
+join the block's allowance and the price joins its fee, so the balance, effective rate and usage
+alerts carry on as one block. **Remove** takes a top-up back out.
+`POST /api/agreements/{id}/top-ups` does the same.
+
+## What customers see
+
+Company users who can manage invoices get **Prepaid hours** (`/prepaid-hours`) in their menu: each
+prepaid block's hours purchased, used and left, a meter, a warning once usage passes the block's
+alert percentage or the hours run out, top-ups, and the last 50 time entries taken from the block
+(date, ticket, type of work and time; never rates or values).
