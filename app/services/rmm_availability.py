@@ -213,4 +213,5 @@ async def report(company_id: int, month: date, now: datetime | None = None) -> d
                   "variant": patch_variant(patch_value)},
         "failing_checks": await repo.failing_checks(company_id),
         "generated_at": now,
+        "latest_month": now.strftime("%Y-%m"),
     }

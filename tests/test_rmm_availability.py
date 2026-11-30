@@ -119,7 +119,7 @@ def _report():
         "offline_label": "20 min",
         "patch": {"scanned": 2, "compliant": 1, "missing": 1, "stale": 0, "reboot_pending": 0, "percent": 50.0,
                   "label": "50.0%", "variant": "danger"},
-        "failing_checks": 0, "generated_at": NOW,
+        "failing_checks": 0, "generated_at": NOW, "latest_month": "2026-11",
     }
 
 

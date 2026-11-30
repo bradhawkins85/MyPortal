@@ -9,7 +9,7 @@
     <span class="header__title-text">Availability</span>
     <form class="page-header-toolbar" method="get" action="/rmm/availability">
       <label class="visually-hidden" for="av-month">Month</label>
-      <input id="av-month" class="form-input page-header-toolbar__search" type="month" name="month" value="{{ report.month_value }}" max="{{ report.generated_at.strftime('%Y-%m') }}" data-av-month />
+      <input id="av-month" class="form-input page-header-toolbar__search" type="month" name="month" value="{{ report.month_value }}" max="{{ report.latest_month }}" data-av-month />
       <button type="submit" class="button button--ghost button--small" data-av-month-submit>Show</button>
     </form>
   </div>
