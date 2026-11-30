@@ -58,12 +58,12 @@ DEFAULT_TIERS: dict[str, str] = {
 }
 
 _CACHE_SECONDS = 60.0
-_cache: tuple[float, dict[str, str]] | None = None
+# Loaded overrides and when they were loaded (``time.monotonic()``).
+_CACHE: dict[str, Any] = {}
 
 
 def invalidate_cache() -> None:
-    global _cache
-    _cache = None
+    _CACHE.clear()
 
 
 def default_tier(feature: str) -> str:
@@ -85,17 +85,17 @@ def is_routable(feature: str | None) -> bool:
 
 
 async def _overrides() -> dict[str, str]:
-    global _cache
     now = time.monotonic()
-    if _cache is not None and now - _cache[0] < _CACHE_SECONDS:
-        return _cache[1]
+    if "overrides" in _CACHE and now - _CACHE["loaded_at"] < _CACHE_SECONDS:
+        return _CACHE["overrides"]
     try:
         overrides = await tiers_repo.list_overrides()
     except Exception as exc:  # pragma: no cover - database fault
         logger.warning("Could not load AI model tier overrides", error=str(exc))
         overrides = {}
     overrides = {key: value for key, value in overrides.items() if value in TIERS}
-    _cache = (now, overrides)
+    _CACHE["overrides"] = overrides
+    _CACHE["loaded_at"] = now
     return overrides
 
 
