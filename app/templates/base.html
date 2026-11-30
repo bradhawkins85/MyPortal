@@ -530,6 +530,16 @@
               </a>
             </li>
           {% endif %}
+          {% if feature_pack_available('utilisation') and (is_super_admin | default(false)) %}
+            <li class="menu__item">
+              <a href="/admin/utilisation" {% if current_path.startswith('/admin/utilisation') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a10 10 0 1 1-10 10h2a8 8 0 1 0 8-8zm1 4v5.6l3.7 3.7-1.4 1.4L11 12.4V6zM2 2h8v8H8V5.4L3.4 10 2 8.6 6.6 4H2z"/></svg>
+                </span>
+                <span class="menu__label">Utilisation</span>
+              </a>
+            </li>
+          {% endif %}
           {% if can_access_marketing %}
             <li class="menu__item">
               <a href="/admin/marketing" {% if current_path.startswith('/admin/marketing') %}aria-current="page"{% endif %}>
