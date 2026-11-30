@@ -17,6 +17,7 @@ reviewing contracts, not an accounting figure.
 
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -47,7 +48,7 @@ def parse_number(value: Any, default: float, low: float, high: float) -> float:
         number = float(Decimal(str(value).strip()))
     except (InvalidOperation, ValueError, TypeError):
         return default
-    if number != number:  # NaN
+    if not math.isfinite(number):
         return default
     return max(low, min(high, number))
 

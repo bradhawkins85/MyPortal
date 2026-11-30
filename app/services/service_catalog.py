@@ -32,7 +32,6 @@ FIELD_TYPES = {
     "email": "Email address",
 }
 PRIORITIES = {"low": "Low", "normal": "Normal", "high": "High", "urgent": "Urgent"}
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class CatalogError(Exception):
@@ -55,6 +54,16 @@ def _key(label: str, taken: set[str]) -> str:
         key, number = f"{base}_{number}", number + 1
     taken.add(key)
     return key
+
+
+def is_email(value: str) -> bool:
+    """A plausible email address, checked without a backtracking regular expression."""
+
+    if len(value) > 254 or any(char.isspace() for char in value) or value.count("@") != 1:
+        return False
+    local, domain = value.split("@")
+    labels = domain.split(".")
+    return bool(local) and len(labels) >= 2 and all(labels)
 
 
 def _true(value: Any) -> bool:
@@ -128,7 +137,7 @@ def parse_answers(item: Mapping[str, Any], form: Mapping[str, Any]) -> dict[str,
                 date.fromisoformat(value)
             except ValueError:
                 errors[key] = f"Enter {field['label']} as a date."
-        elif kind == "email" and not _EMAIL.match(value):
+        elif kind == "email" and not is_email(value):
             errors[key] = f"Enter a valid email address for {field['label']}."
         elif kind != "textarea":
             value = " ".join(value.split())[:500]

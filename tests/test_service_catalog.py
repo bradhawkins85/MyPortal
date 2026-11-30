@@ -166,3 +166,15 @@ async def test_repository_binds_values(monkeypatch):
     await repo.delete_item(1)
     for sql, params in calls:
         assert sql.count("%s") == len(params), sql
+
+
+def test_email_check_is_fast_and_strict():
+    import time
+
+    assert catalog.is_email("sam@example.com")
+    for bad in ("sam@example", "sam@@example.com", "sam lee@example.com", "@example.com", "sam@example..com",
+                "a" * 250 + "@b.co"):
+        assert not catalog.is_email(bad)
+    started = time.perf_counter()
+    assert not catalog.is_email("!@!." + "!." * 50_000)
+    assert time.perf_counter() - started < 0.5
