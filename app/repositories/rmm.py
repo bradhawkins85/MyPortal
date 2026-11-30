@@ -493,6 +493,9 @@ async def record_agent_checkin(agent_id: int, details: dict[str, Any]) -> None:
             "live_tools_supported = COALESCE(%s, live_tools_supported) WHERE id = %s",
             base_params + (agent_id,),
         )
+    from app.repositories import assets as assets_repo
+
+    await assets_repo.record_rmm_agent_sync(agent_id, now)
 
 
 async def set_agent_status(agent_id: int, status: str) -> None:

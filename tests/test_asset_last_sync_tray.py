@@ -1,4 +1,4 @@
-"""Without Tactical RMM, the Assets list Last Sync shows the tray agent's last check-in."""
+"""The Assets list Last Sync is the newest of the synced value and the tray agent's check-in."""
 
 from __future__ import annotations
 
@@ -73,8 +73,19 @@ async def test_last_sync_uses_latest_tray_check_in_when_trmm_disabled(monkeypatc
 
 
 @pytest.mark.anyio
-async def test_last_sync_keeps_trmm_value_when_trmm_enabled(monkeypatch):
+async def test_last_sync_uses_newer_tray_check_in_when_trmm_enabled(monkeypatch):
     captured = _wire(monkeypatch, trmm_enabled=True, tray_device=TRAY_DEVICE)
+
+    await assets_routes.assets_page(SimpleNamespace(state=SimpleNamespace()))
+
+    assert captured["assets"][0]["last_sync_iso"] == "2026-11-19T08:30:00+00:00"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("trmm_enabled", [True, False])
+async def test_last_sync_keeps_newer_trmm_value(monkeypatch, trmm_enabled):
+    stale_tray = dict(TRAY_DEVICE, last_seen_utc=datetime(2025, 6, 1), ws_last_seen_utc=None)
+    captured = _wire(monkeypatch, trmm_enabled=trmm_enabled, tray_device=stale_tray)
 
     await assets_routes.assets_page(SimpleNamespace(state=SimpleNamespace()))
 
