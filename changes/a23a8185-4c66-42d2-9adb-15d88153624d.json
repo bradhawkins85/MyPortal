@@ -1,0 +1,7 @@
+{
+  "guid": "a23a8185-4c66-42d2-9adb-15d88153624d",
+  "occurred_at": "2026-12-01T00:06Z",
+  "change_type": "Feature",
+  "summary": "Technicians can ask the Agent to add a note, change status or priority, assign a ticket to themselves or log time on a named ticket and confirm each action before it runs, and the AI troubleshooter now links library scripts that match its recommended steps.",
+  "content_hash": "da48182415efa7b3dff2d0b6c7b224a55114d398c6600f34ffe4adcd496c36f2"
+}

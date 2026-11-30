@@ -48,6 +48,7 @@ UNROUTED_FEATURES = NON_CHAT_FEATURES | OWN_PROVIDER_FEATURES
 DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
+    "agent_actions": FAST,
     "ai_rename_ticket": FAST,
     "ai_classify_ticket": FAST,
     "knowledge_base_tags": FAST,

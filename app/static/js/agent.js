@@ -400,6 +400,8 @@
     const evidence = panel.querySelector('[data-agent-evidence]');
     const evidenceLists = panel.querySelector('[data-agent-evidence-lists]');
     const createTicketButton = panel.querySelector('[data-agent-create-ticket]');
+    const actionsPanel = panel.querySelector('[data-agent-actions]');
+    const actionList = panel.querySelector('[data-agent-action-list]');
     const saveNameInput = panel.querySelector('[data-agent-save-name]');
     const saveSearchButton = panel.querySelector('[data-agent-save-search]');
     const savedLibrary = panel.querySelector('[data-agent-saved-library]');
@@ -451,6 +453,82 @@
       }
       if (results) results.hidden = true;
       if (createTicketButton) createTicketButton.hidden = true;
+      if (actionsPanel) actionsPanel.hidden = true;
+      if (actionList) actionList.innerHTML = '';
+    }
+
+    function csrfToken() {
+      const meta = document.querySelector('meta[name="csrf-token"]');
+      return meta ? meta.getAttribute('content') || '' : '';
+    }
+
+    function renderActions(actions) {
+      if (!actionsPanel || !actionList) return;
+      actionList.innerHTML = '';
+      const items = Array.isArray(actions) ? actions : [];
+      items.forEach((action) => {
+        if (!action || !action.token) return;
+        const item = document.createElement('li');
+        item.className = 'agent-actions__item';
+        const label = document.createElement('span');
+        label.className = 'status status--info';
+        label.textContent = String(action.label || 'Action');
+        const preview = document.createElement('p');
+        preview.className = 'agent-actions__preview';
+        preview.textContent = String(action.preview || '');
+        const controls = document.createElement('div');
+        controls.className = 'agent-actions__controls';
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.className = 'button button--primary button--small';
+        confirm.textContent = 'Confirm';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'button button--ghost button--small';
+        cancel.textContent = 'Cancel';
+        const result = document.createElement('span');
+        result.className = 'agent-actions__result';
+        result.setAttribute('role', 'status');
+        cancel.addEventListener('click', () => {
+          item.remove();
+          if (!actionList.children.length) actionsPanel.hidden = true;
+        });
+        confirm.addEventListener('click', async () => {
+          confirm.disabled = true;
+          cancel.disabled = true;
+          result.textContent = 'Working…';
+          try {
+            const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+            const token = csrfToken();
+            if (token) headers['X-CSRF-Token'] = token;
+            const response = await fetch('/api/agent/actions/execute', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ token: action.token }),
+            });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(body.detail || 'The action could not be done.');
+            result.textContent = String(body.message || 'Done.');
+            const url = String(body.url || '');
+            if (url.startsWith('/') && !url.startsWith('//')) {
+              const link = document.createElement('a');
+              link.href = url;
+              link.textContent = 'Open ticket';
+              result.append(' ', link);
+            }
+            confirm.remove();
+            cancel.remove();
+          } catch (error) {
+            result.textContent = error instanceof Error ? error.message : 'The action could not be done.';
+            confirm.disabled = false;
+            cancel.disabled = false;
+          }
+        });
+        controls.append(confirm, cancel, result);
+        item.append(label, preview, controls);
+        actionList.appendChild(item);
+      });
+      actionsPanel.hidden = actionList.children.length === 0;
     }
 
     function renderClarification(question, options) {
@@ -691,12 +769,15 @@
             if (shouldShowButton) createTicketButton.hidden = false;
           }
 
+          renderActions(payload.proposed_actions);
+
           if (results) {
+            const actionsVisible = actionsPanel && !actionsPanel.hidden;
             const answerVisible = answer && !answer.hidden;
             const sourcesVisible = sources && !sources.hidden;
             const evidenceVisible = evidence && !evidence.hidden;
             const ticketButtonVisible = createTicketButton && !createTicketButton.hidden;
-            results.hidden = !(answerVisible || sourcesVisible || evidenceVisible || ticketButtonVisible);
+            results.hidden = !(answerVisible || sourcesVisible || evidenceVisible || ticketButtonVisible || actionsVisible);
           }
         }
       } catch (error) {

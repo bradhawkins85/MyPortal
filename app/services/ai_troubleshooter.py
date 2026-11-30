@@ -1567,6 +1567,7 @@ async def run_research_and_plan(
     if web_sources:
         await _note(ticket_id, _web_steps_note(web_sources))
     plan["web_sources"] = web_sources
+    await _suggest_scripts(ticket_id, plan, company_id=company_id, platform=platform, llm=llm)
 
     if not plan["log_requests"] or not (can_collect or stored_requests):
         return plan
@@ -1655,6 +1656,38 @@ async def run_research_and_plan(
         delivered=delivered,
     )
     return plan
+
+
+async def _suggest_scripts(
+    ticket_id: int,
+    plan: Mapping[str, Any],
+    *,
+    company_id: Any,
+    platform: str,
+    llm: Mapping[str, str],
+) -> None:
+    """Post library scripts that match the plan's steps; never runs them."""
+
+    from app.services import troubleshooter_scripts
+
+    async def chat(messages: list[dict[str, str]]) -> str:
+        return await _chat(llm, messages, json_mode=True)
+
+    try:
+        suggestions = await troubleshooter_scripts.suggest(
+            steps=plan.get("steps") or [],
+            company_id=int(company_id) if company_id is not None else None,
+            platform=platform,
+            chat=chat,
+        )
+    except Exception as exc:  # optional extra: never stop the troubleshooter
+        log_warning("AI troubleshooter could not suggest scripts", ticket_id=ticket_id, error=str(exc))
+        return
+    if suggestions:
+        await _note(ticket_id, troubleshooter_scripts.note_html(_note_header(), suggestions))
+    plan_suggestions = list(suggestions)
+    if isinstance(plan, dict):
+        plan["suggested_scripts"] = plan_suggestions
 
 
 # ---------------------------------------------------------------------------

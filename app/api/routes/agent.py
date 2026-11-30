@@ -14,6 +14,8 @@ import io
 from app.api.dependencies.auth import get_current_user, require_super_admin
 from app.api.routes import ai_quality as ai_quality_routes
 from app.schemas.agent import (
+    AgentActionExecuteRequest,
+    AgentActionExecuteResponse,
     AgentQueryRequest,
     AgentQueryResponse,
     AgentSavedSearchCreateRequest,
@@ -33,6 +35,19 @@ from app.services import audit as audit_service
 from app.services import rag_outbox, rag_relationships as rag_relationship_service
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
+
+
+async def _propose_actions(query: str, current_user: dict) -> list[dict]:
+    """Ticket actions the technician asked for, for them to confirm."""
+
+    from app.services import agent_actions
+
+    try:
+        ticket_ids = agent_service._extract_explicit_ticket_ids(query)
+        return await agent_actions.propose(query, current_user, ticket_ids=ticket_ids)
+    except Exception:
+        logger.exception("Agent ticket action proposal failed")
+        return []
 _RAG_INDEX_TASKS: dict[int, asyncio.Task[None]] = {}
 
 
@@ -184,7 +199,41 @@ async def query_agent(
         source_filters=list(payload.source_filters or []),
         result=result,
     )
+    result["proposed_actions"] = await _propose_actions(payload.query, current_user)
     return AgentQueryResponse(**result)
+
+
+@router.post("/actions/execute", response_model=AgentActionExecuteResponse)
+async def execute_agent_action(
+    payload: AgentActionExecuteRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+) -> AgentActionExecuteResponse:
+    """Run a ticket action the Agent proposed, after the technician confirmed it."""
+
+    from app.services import agent_actions
+
+    try:
+        outcome = await agent_actions.execute(payload.token, current_user)
+    except agent_actions.ActionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=agent_actions.message_for(exc.code)
+        ) from exc
+    await audit_service.record(
+        action=f"agent.action.{outcome['type']}",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="ticket",
+        entity_id=outcome["ticket_id"],
+        before=outcome["before"],
+        after=outcome["after"],
+        metadata={"source": "agent"},
+    )
+    return AgentActionExecuteResponse(
+        status="done",
+        message=f"{agent_actions.ACTION_LABELS[outcome['type']]}: done.",
+        url=outcome["url"],
+    )
 
 
 @router.post("/feedback", status_code=status.HTTP_204_NO_CONTENT)
@@ -286,6 +335,7 @@ async def stream_agent_query(
                     source_filters=list(payload.source_filters or []),
                     result=result,
                 )
+                result["proposed_actions"] = await _propose_actions(payload.query, current_user)
                 await queue.put({"event": "result", **result})
                 await queue.put({"event": "done", "metrics": result.get("metrics")})
             except asyncio.CancelledError:

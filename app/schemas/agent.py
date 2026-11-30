@@ -269,6 +269,26 @@ class AgentSavedSearchItem(BaseModel):
     updated_at: datetime | None = None
 
 
+class AgentProposedAction(BaseModel):
+    """A ticket action the Agent suggests; it runs only when confirmed."""
+
+    type: str
+    label: str
+    ticket_id: int
+    preview: str
+    token: str
+
+
+class AgentActionExecuteRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=4096, description="The token from a proposed action")
+
+
+class AgentActionExecuteResponse(BaseModel):
+    status: str
+    message: str
+    url: str | None = None
+
+
 class AgentQueryResponse(BaseModel):
     query: str
     status: str
@@ -290,6 +310,7 @@ class AgentQueryResponse(BaseModel):
     needs_clarification: bool = False
     clarifying_question: str | None = None
     clarification_options: list[str] = Field(default_factory=list)
+    proposed_actions: list[AgentProposedAction] = Field(default_factory=list)
 
 
 class AgentFeedbackRequest(AiFeedbackRequest):
