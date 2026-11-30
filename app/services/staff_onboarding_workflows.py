@@ -3720,32 +3720,37 @@ async def _run_offboarding_step(
         )
         steps_executed.append("disable_sign_in")
 
-    # Apply mailbox settings (OOO reply and/or email forwarding) BEFORE removing
-    # licences.  Once the Exchange Online licence is revoked the /mailboxSettings
-    # endpoint returns 404.  Doing this while the mailbox is still active ensures
-    # the settings are applied.  A 404 here means the user has no Exchange Online
+    # Apply the OOO reply and email forwarding BEFORE removing licences: once
+    # the Exchange Online licence is revoked the mailbox stops accepting these
+    # settings.  A 404 on /mailboxSettings means the user has no Exchange Online
     # mailbox at all; log a warning and continue rather than failing the step.
-    if out_of_office_message or forwarding_address:
-        mailbox_settings_patch: dict[str, Any] = {}
-        if out_of_office_message:
-            mailbox_settings_patch["automaticRepliesSetting"] = {
+    # Graph's mailboxSettings has no forwarding properties (sending them is a
+    # 400), so forwarding goes through Exchange Online ``Set-Mailbox``.
+    if forwarding_address:
+        if not user_upn:
+            raise WorkflowStepError(
+                "Email forwarding requires the user's principal name"
+            )
+        await m365_service.set_mailbox_forwarding(
+            company_id, user_upn, forwarding_address
+        )
+        steps_executed.append("set_email_forwarding")
+
+    if out_of_office_message:
+        mailbox_settings_patch: dict[str, Any] = {
+            "automaticRepliesSetting": {
                 "status": "AlwaysEnabled",
                 "internalReplyMessage": out_of_office_message,
                 "externalReplyMessage": out_of_office_message,
             }
-        if forwarding_address:
-            mailbox_settings_patch["forwardingSmtpAddress"] = forwarding_address
-            mailbox_settings_patch["isForwardingEnabled"] = True
+        }
         try:
             await _graph_patch(
                 access_token,
                 f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/mailboxSettings",
                 mailbox_settings_patch,
             )
-            if out_of_office_message:
-                steps_executed.append("set_out_of_office")
-            if forwarding_address:
-                steps_executed.append("set_email_forwarding")
+            steps_executed.append("set_out_of_office")
         except WorkflowStepError as exc:
             if exc.http_status == 404:
                 # The user has no Exchange Online mailbox (or it has already been

@@ -1777,3 +1777,93 @@ async def test_create_user_step_exposes_generated_upn_as_staff_email(monkeypatch
     assert workflows._resolve_template_value(
         "Username / Email: ${vars.staff.email}", vars_map=vars_map
     ) == "Username / Email: john.smith@example.com"
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_sets_forwarding_via_exchange_not_graph(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(
+            return_value={
+                "id": "user-2",
+                "userPrincipalName": "offboard.user@example.com",
+            }
+        ),
+    )
+    forwarding_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        workflows.m365_service, "set_mailbox_forwarding", forwarding_mock
+    )
+    graph_patch = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows, "_graph_patch", graph_patch)
+
+    result = await workflows._run_offboarding_step(
+        company_id=9,
+        staff={"id": 704, "email": "offboard.user@example.com"},
+        policy_config={},
+        step_config={
+            "disable_sign_in": False,
+            "revoke_licenses": False,
+            "remove_from_groups": False,
+            "forwarding_address": "manager@example.com",
+            "out_of_office_message": "I have left the company.",
+        },
+        vars_map={},
+    )
+
+    forwarding_mock.assert_awaited_once_with(
+        9, "offboard.user@example.com", "manager@example.com"
+    )
+    graph_patch.assert_awaited_once()
+    patch_body = graph_patch.await_args.args[2]
+    assert "forwardingSmtpAddress" not in patch_body
+    assert "isForwardingEnabled" not in patch_body
+    assert patch_body["automaticRepliesSetting"]["status"] == "AlwaysEnabled"
+    assert "set_email_forwarding" in result["steps_executed"]
+    assert "set_out_of_office" in result["steps_executed"]
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_forwarding_only_skips_mailbox_settings_patch(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(
+            return_value={
+                "id": "user-2",
+                "userPrincipalName": "offboard.user@example.com",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        workflows.m365_service, "set_mailbox_forwarding", AsyncMock(return_value=None)
+    )
+    graph_patch = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows, "_graph_patch", graph_patch)
+
+    result = await workflows._run_offboarding_step(
+        company_id=9,
+        staff={"id": 704, "email": "offboard.user@example.com"},
+        policy_config={},
+        step_config={
+            "disable_sign_in": False,
+            "revoke_licenses": False,
+            "remove_from_groups": False,
+            "forwarding_address": "manager@example.com",
+        },
+        vars_map={},
+    )
+
+    graph_patch.assert_not_awaited()
+    assert result["steps_executed"] == ["set_email_forwarding"]

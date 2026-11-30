@@ -1,0 +1,7 @@
+{
+  "guid": "89270242-bb88-44fc-b60b-2555ebb3399e",
+  "occurred_at": "2026-11-30T00:48Z",
+  "change_type": "Fix",
+  "summary": "Staff offboarding with an email forwarding address no longer fails with a Microsoft Graph error; the leaver's mail is now forwarded through Exchange Online.",
+  "content_hash": "37c18692f863b9683907943fac4ff2ae516131cf6cb637731c58ea5d0cbd5723"
+}
