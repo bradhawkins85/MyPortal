@@ -500,6 +500,16 @@
               </a>
             </li>
           {% endif %}
+          {% if feature_pack_available('on_call') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
+            <li class="menu__item">
+              <a href="/admin/on-call" {% if current_path.startswith('/admin/on-call') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2a6 6 0 0 1 6 6v4.6l2 3.4v2H4v-2l2-3.4V8a6 6 0 0 1 6-6zm0 2a4 4 0 0 0-4 4v5.1L6.7 16h10.6L16 13.1V8a4 4 0 0 0-4-4zm-2 15h4a2 2 0 0 1-4 0z"/></svg>
+                </span>
+                <span class="menu__label">On call</span>
+              </a>
+            </li>
+          {% endif %}
           {% if feature_pack_available('projects') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
             <li class="menu__item">
               <a href="/admin/projects" {% if current_path.startswith('/admin/projects') %}aria-current="page"{% endif %}>
