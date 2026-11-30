@@ -2222,6 +2222,21 @@ async def _execute_policy_step(
         }
 
     if step_type == "create_ticket":
+        linked_ticket_id = _coerce_positive_int(vars_map.get("offboarding.ticket_id"))
+        linked_ticket = (
+            await tickets_repo.get_ticket(linked_ticket_id) if linked_ticket_id else None
+        )
+        if linked_ticket and int(linked_ticket.get("company_id") or 0) == int(
+            company_id
+        ):
+            # The request named the customer's existing ticket: report there
+            # instead of opening a second one.
+            return {
+                "ticket_id": int(linked_ticket["id"]),
+                "ticket_number": linked_ticket.get("ticket_number")
+                or linked_ticket.get("id"),
+                "reused_existing_ticket": True,
+            }
         subject = str(
             _resolve_template_value(step.get("subject"), vars_map=vars_map)
             or "Staff onboarding workflow checkpoint"
@@ -4008,6 +4023,22 @@ async def _execute_policy_steps(
         vars_map["offboarding.out_of_office_message"] = ooo_message
         vars_map["offboarding.email_forward_to"] = forward_to
         vars_map["offboarding.mailbox_grant_emails"] = grant_emails
+        linked_ticket_id = _coerce_positive_int(staff.get("offboarding_ticket_id"))
+        linked_ticket = (
+            await tickets_repo.get_ticket(linked_ticket_id) if linked_ticket_id else None
+        )
+        if linked_ticket and int(linked_ticket.get("company_id") or 0) == int(
+            company_id
+        ):
+            linked_number = linked_ticket.get("ticket_number") or linked_ticket.get(
+                "id"
+            )
+            vars_map["offboarding.ticket_id"] = int(linked_ticket["id"])
+            vars_map["offboarding.ticket_number"] = linked_number
+            # Ticket steps default to ${vars.ticket_number}; point them at the
+            # customer's ticket from the start.
+            vars_map["ticket_id"] = int(linked_ticket["id"])
+            vars_map["ticket_number"] = linked_number
 
     secret_vars: set[str] = set()
 

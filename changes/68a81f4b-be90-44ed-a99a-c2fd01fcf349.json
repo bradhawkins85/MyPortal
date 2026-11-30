@@ -1,0 +1,7 @@
+{
+  "guid": "68a81f4b-be90-44ed-a99a-c2fd01fcf349",
+  "occurred_at": "2026-11-30T01:19Z",
+  "change_type": "Feature",
+  "summary": "Technicians can now request staff offboarding on behalf of a staff member and link it to the customer's existing ticket so the workflow's results are posted there, and the Request offboarding form now matches the Add staff member editor with tabs, choice cards and a live preview.",
+  "content_hash": "b672d7be9edd35da70bbdbcfc3e64e047c7af562e050b4ac3e3c599213e666a4"
+}

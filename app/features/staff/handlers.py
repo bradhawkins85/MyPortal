@@ -54,6 +54,7 @@ staff_access_service = main_module.staff_access_service
 staff_field_config_service = main_module.staff_field_config_service
 staff_onboarding_workflow_service = main_module.staff_onboarding_workflow_service
 staff_repo = main_module.staff_repo
+tickets_repo = main_module.tickets_repo
 tickets_service = main_module.tickets_service
 user_company_repo = main_module.user_company_repo
 user_repo = main_module.user_repo
@@ -2559,6 +2560,11 @@ async def _build_workflow_variable_catalog(
                         "Give mailbox access to",
                         "manager@example.com",
                     ),
+                    _variable(
+                        "offboarding.ticket_number",
+                        "Linked ticket number",
+                        "1042",
+                    ),
                 ],
             }
         )
@@ -3926,6 +3932,31 @@ async def _resolve_on_behalf_of_staff(
     return member
 
 
+async def _resolve_offboarding_ticket(
+    raw_value: Any, user: Mapping[str, Any], request: Request, company_id: int
+) -> dict[str, Any] | None:
+    """Validate the existing ticket an offboarding request should report to.
+
+    Technicians may name a ticket (by ticket number or ID) from the customer's
+    original request; the offboarding workflow then posts its results there.
+    """
+    value = str(raw_value or "").strip().lstrip("#")
+    if not value:
+        return None
+    if not await main_module._has_admin_technician_access(user, request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only technicians can link an offboarding request to a ticket",
+        )
+    ticket = await tickets_repo.get_ticket_by_number_or_id(value)
+    if not ticket or int(ticket.get("company_id") or 0) != int(company_id or 0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Ticket {value} was not found for this company",
+        )
+    return dict(ticket)
+
+
 async def _on_behalf_of_requester_details(
     member: Mapping[str, Any],
 ) -> tuple[int | None, str | None, str | None]:
@@ -4624,14 +4655,42 @@ async def request_staff_offboarding(staff_id: int, request: Request):
             detail="A valid requested offboarding date/time is required",
         )
 
+    target_company_id = int(existing.get("company_id") or company_id or 0)
+    on_behalf_of = await _resolve_on_behalf_of_staff(
+        payload.get("requestedOnBehalfOfStaffId")
+        or payload.get("requested_on_behalf_of_staff_id"),
+        user,
+        request,
+        target_company_id,
+    )
+    if on_behalf_of is not None and int(on_behalf_of["id"]) == int(staff_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Choose someone other than the person being offboarded as the requester",
+        )
+    linked_ticket = await _resolve_offboarding_ticket(
+        payload.get("ticketId") or payload.get("ticket_id"),
+        user,
+        request,
+        target_company_id,
+    )
+
     request_notes = (
         f"Type: {offboarding_type}"
         if not notes
         else f"Type: {offboarding_type}\n\nNotes: {notes}"
     )
+    submitter_id = int(user["id"]) if user.get("id") is not None else None
+    requester_id = submitter_id
     requested_by_name, requested_by_email = (
         staff_onboarding_workflow_service.requested_by_details(user)
     )
+    if on_behalf_of is not None:
+        (
+            requester_id,
+            requested_by_name,
+            requested_by_email,
+        ) = await _on_behalf_of_requester_details(on_behalf_of)
 
     updated = await staff_repo.update_staff(
         staff_id,
@@ -4659,7 +4718,7 @@ async def request_staff_offboarding(staff_id: int, request: Request):
         onboarding_complete=bool(existing.get("onboarding_complete", False)),
         onboarding_completed_at=existing.get("onboarding_completed_at"),
         approval_status="pending",
-        requested_by_user_id=int(user["id"]) if user.get("id") is not None else None,
+        requested_by_user_id=requester_id,
         requested_by_name=requested_by_name,
         requested_by_email=requested_by_email,
         requested_at=datetime.now(tz=timezone.utc),
@@ -4672,17 +4731,23 @@ async def request_staff_offboarding(staff_id: int, request: Request):
         offboarding_email_forward_to=email_forward_to,
         offboarding_mailbox_grant_emails=mailbox_grant_emails_json,
     )
+    # Set (or clear) the linked ticket on every request so a ticket from an
+    # earlier, denied request is never reused.
+    linked_ticket_id = int(linked_ticket["id"]) if linked_ticket else None
+    await staff_repo.set_offboarding_ticket(staff_id, linked_ticket_id)
+    updated["offboarding_ticket_id"] = linked_ticket_id
 
     approver_user_ids = (
         await staff_onboarding_workflow_service.notify_staff_approval_requested(
             company_id=int(updated["company_id"]),
             staff=updated,
-            requester_user_id=int(user["id"]) if user.get("id") is not None else None,
+            requester_user_id=requester_id,
             direction=staff_onboarding_workflow_service.DIRECTION_OFFBOARDING,
+            requester_name=requested_by_name,
         )
     )
     await audit_service.log_action(
-        user_id=int(user["id"]) if user.get("id") is not None else None,
+        user_id=submitter_id,
         action="staff.offboarding.requested",
         entity_type="staff",
         entity_id=staff_id,
@@ -4699,6 +4764,11 @@ async def request_staff_offboarding(staff_id: int, request: Request):
             "out_of_office_message": out_of_office_message,
             "email_forward_to": email_forward_to,
             "mailbox_grant_emails": mailbox_grant_emails,
+            "requested_on_behalf_of_staff_id": (
+                int(on_behalf_of["id"]) if on_behalf_of else None
+            ),
+            "requested_by_user_id": requester_id,
+            "offboarding_ticket_id": linked_ticket_id,
         },
     )
 

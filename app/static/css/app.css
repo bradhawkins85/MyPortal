@@ -6889,6 +6889,87 @@ body:has(.stf-modal.is-visible) {
   outline-offset: 2px;
 }
 
+/* Offboarding request editor: date/time row and leaving-reason choice cards */
+.stf-offboard__time {
+  display: flex;
+  gap: var(--space-gap-tight);
+}
+
+.stf-offboard__time .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stf-choice-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-gap-base);
+}
+
+.stf-choice-card {
+  position: relative;
+  display: flex;
+  cursor: pointer;
+}
+
+.stf-choice-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stf-choice-card__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-bg-sunken);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.stf-choice-card__title {
+  font-weight: 600;
+  color: var(--hf-copy);
+}
+
+.stf-choice-card__help {
+  font-size: 0.8rem;
+  color: var(--hf-muted);
+}
+
+.stf-choice-card:hover .stf-choice-card__body {
+  border-color: var(--hf-accent-ring);
+}
+
+.stf-choice-card input:checked + .stf-choice-card__body {
+  border-color: var(--hf-accent);
+  background: var(--hf-accent-soft);
+}
+
+.stf-choice-card input:checked + .stf-choice-card__body .stf-choice-card__title {
+  color: var(--hf-accent-strong);
+}
+
+.stf-choice-card input:focus-visible + .stf-choice-card__body {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .stf-choice-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stf-choice-card__body {
+    transition: none;
+  }
+}
+
 /* Lifecycle stage track */
 .stf-stages {
   display: flex;
@@ -15888,41 +15969,6 @@ a.stat-strip__stat:focus-visible {
 
 .backup-grid__cell--neutral {
   background: linear-gradient(135deg, rgba(148, 163, 184, 0.12), rgba(100, 116, 139, 0.08));
-}
-
-.offboarding-form {
-  display: grid;
-  gap: calc(var(--space-gap-roomy) * 1.25);
-  grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.9fr);
-}
-
-.offboarding-form__main,
-.offboarding-form__mail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-gap-base);
-}
-
-.offboarding-form__date-time {
-  display: grid;
-  gap: var(--space-gap-base);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.offboarding-form__immediate {
-  align-items: flex-start;
-}
-
-.offboarding-form__status,
-.offboarding-form__actions {
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 760px) {
-  .offboarding-form,
-  .offboarding-form__date-time {
-    grid-template-columns: 1fr;
-  }
 }
 
 .documentation-search { display: grid; gap: var(--space-gap-roomy); min-width: 0; }

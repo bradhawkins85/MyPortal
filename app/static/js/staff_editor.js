@@ -7,6 +7,7 @@
   // close with a cancelable 'modal:beforeclose' event.
 
   const DIRTY_CONFIRM = 'Discard your unsaved changes to this staff member?';
+  const OFFBOARD_DIRTY_CONFIRM = 'Discard this offboarding request?';
   const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   // Guards against a double-click on Next landing on Send request.
   const SUBMIT_ARM_DELAY_MS = 1000;
@@ -292,7 +293,7 @@
 
     function updateTabIndicators() {
       const marked = new Set();
-      if (mode === 'edit') {
+      if (mode !== 'add') {
         changedControls().forEach((input) => marked.add(panelOf(input)));
       } else {
         trackedControls().forEach((input) => {
@@ -315,6 +316,17 @@
           }
         });
         detailsCount.textContent = answered.size ? String(answered.size) : '';
+      }
+
+      const mailboxCount = form.querySelector('[data-stf-tab="mailbox"] [data-stf-tab-count]');
+      if (mailboxCount) {
+        const mailboxPanel = form.querySelector('[data-stf-panel="mailbox"]');
+        const chosen = mailboxPanel
+          ? Array.from(mailboxPanel.querySelectorAll('[data-stf-field]')).filter((field) => (
+            Array.from(field.querySelectorAll('input, select, textarea')).some((input) => controlValue(input).trim())
+          )).length
+          : 0;
+        mailboxCount.textContent = chosen ? String(chosen) : '';
       }
     }
 
@@ -400,8 +412,76 @@
       });
     }
 
+    function selectedLabels(input) {
+      if (!input || input.tagName !== 'SELECT') {
+        return [];
+      }
+      return Array.from(input.selectedOptions)
+        .filter((option) => option.value)
+        .map((option) => option.textContent.trim());
+    }
+
+    function updateOffboardPreview() {
+      const name = form.dataset.stfMemberName || '';
+      const role = form.dataset.stfMemberRole || '';
+      const parts = name.split(/\s+/).filter(Boolean);
+      const initials = `${(parts[0] || '').charAt(0)}${(parts.length > 1 ? parts[parts.length - 1] : '').charAt(0)}`.toUpperCase();
+      preview.initials.textContent = initials || '?';
+      preview.name.textContent = name || 'Staff member';
+      preview.name.classList.toggle('is-placeholder', !name);
+      preview.role.textContent = role || 'No job title or department';
+      preview.role.classList.toggle('is-placeholder', !role);
+
+      preview.chips.replaceChildren();
+      preview.facts.replaceChildren();
+      preview.rules.replaceChildren();
+
+      const typeInput = form.querySelector('input[name="offboarding_type"]:checked');
+      const type = typeInput ? typeInput.value : '';
+      addChip('Awaiting approval', 'warning');
+      if (type) {
+        addChip(type, type === 'Termination' ? 'danger' : 'info');
+      }
+
+      const date = String((control('offboarding_date') || {}).value || '');
+      const time = String((control('offboarding_time') || {}).value || '');
+      const when = date && time ? formatDate(`${date}T${time}`, true) : '';
+      const relative = date ? relativeDays(daysUntil(date)) : '';
+      addFact('Email', form.dataset.stfMemberEmail || '');
+      addFact('Leaves', when ? `${when}${relative ? ` (${relative})` : ''}` : '');
+      const requestedBy = control('requested_on_behalf_of_staff_id');
+      if (requestedBy && requestedBy.value) {
+        addFact('Requested by', selectedLabels(requestedBy)[0] || '');
+      }
+      const ticket = String((control('ticket_id') || {}).value || '').trim().replace(/^#/, '');
+      addFact('Ticket', ticket ? `#${ticket}` : '');
+      const autoReply = String((control('out_of_office') || {}).value || '').trim();
+      addFact('Auto reply', autoReply ? 'Set' : '');
+      addFact('Forward to', selectedLabels(control('email_forward_to'))[0] || '');
+      const grants = selectedLabels(control('mailbox_grant'));
+      addFact('Access for', grants.length > 2 ? `${grants.slice(0, 2).join(', ')} and ${grants.length - 2} more` : grants.join(', '));
+
+      const missing = missingRequired();
+      if (missing.length) {
+        addRule(`Still needed: ${missing.map(labelFor).join(', ')}.`, 'warning');
+      } else {
+        addRule('Ready to send.', 'success');
+      }
+      if (when) {
+        addRule(`Access is removed ${when}, once the request is approved.`, 'danger');
+      }
+      if (ticket) {
+        addRule(`Results are posted to ticket #${ticket}, so you can advise the customer there.`, 'info');
+      }
+      addRule('Your approvers are notified when you send this request.', 'info');
+    }
+
     function updatePreview() {
       if (!preview.name) {
+        return;
+      }
+      if (mode === 'offboard') {
+        updateOffboardPreview();
         return;
       }
       const first = value('first_name');
@@ -491,7 +571,7 @@
       });
       form.querySelectorAll('[aria-invalid="true"]').forEach((node) => node.removeAttribute('aria-invalid'));
       tabs.forEach((tab) => tab.classList.remove('has-error'));
-      if (formError && mode === 'add') {
+      if (formError && mode !== 'edit') {
         formError.textContent = '';
         formError.hidden = true;
       }
@@ -532,7 +612,7 @@
       if (!invalid.length) {
         return true;
       }
-      if (formError && mode === 'add') {
+      if (formError && mode !== 'edit') {
         formError.textContent = invalid.length === 1 ? 'Check the highlighted field.' : `Check the ${invalid.length} highlighted fields.`;
         formError.hidden = false;
       }
@@ -560,7 +640,7 @@
         event.stopImmediatePropagation();
         return;
       }
-      if (mode === 'add') {
+      if (mode !== 'edit') {
         snapshot = readState();
         if (submitButton) {
           submitButton.classList.add('button--processing');
@@ -607,6 +687,12 @@
     });
 
     modal.addEventListener('modal:beforeclose', (event) => {
+      if (mode === 'offboard') {
+        if (isDirty() && !window.confirm(OFFBOARD_DIRTY_CONFIRM)) {
+          event.preventDefault();
+        }
+        return;
+      }
       if (flags.canEditStaff && isDirty() && !window.confirm(DIRTY_CONFIRM)) {
         event.preventDefault();
       }
