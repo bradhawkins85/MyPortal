@@ -52,3 +52,18 @@ async def list_clocks(ticket_id: int) -> list[dict[str, Any]]:
         (ticket_id,),
     )
     return [dict(row) for row in rows]
+
+
+async def list_user_clocks(ticket_id: int, user_id: int) -> list[dict[str, Any]]:
+    """One technician's clocks on a ticket, oldest first."""
+
+    rows = await db.fetch_all(
+        """
+        SELECT started_at, last_seen_at, ended_at
+        FROM ticket_page_clocks
+        WHERE ticket_id = %s AND user_id = %s
+        ORDER BY started_at ASC, id ASC
+        """,
+        (ticket_id, user_id),
+    )
+    return [dict(row) for row in rows]

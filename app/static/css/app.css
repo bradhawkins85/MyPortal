@@ -24460,3 +24460,64 @@ a.sch-item__company:focus-visible {
 .card__subtitle.ticket-ai-updated--danger {
   color: var(--color-danger);
 }
+
+/* Ticket AI triage suggestion card. */
+.ticket-triage {
+  border-left: 3px solid var(--color-accent);
+}
+
+.ticket-triage__header {
+  margin-bottom: var(--space-gap-base);
+}
+
+.ticket-triage__eyebrow {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ticket-triage__list {
+  list-style: none;
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+}
+
+.ticket-triage__list .form-help {
+  margin: 0 0 0 1.75rem;
+}
+
+.ticket-triage__note,
+.ticket-triage__questions {
+  margin: 0 0 var(--space-gap-base);
+}
+
+.ticket-triage__questions ul {
+  margin: var(--space-gap-tight) 0;
+  padding-left: 1.25rem;
+}
+
+.ticket-triage__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.ticket-triage__spacer {
+  flex: 1 1 auto;
+}
+
+.ticket-reply-worklog__draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  margin-bottom: var(--space-gap-base);
+}
+
+.ticket-reply-worklog__draft .form-help {
+  margin: 0;
+}

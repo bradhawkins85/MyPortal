@@ -117,6 +117,63 @@
 
       <div class="management__body management__body--columns management__body--ticket-detail management__body--ticket-detail-admin">
         <div class="management__column management__column--details">
+          {% set triage = ticket_triage %}
+          {% if triage and (triage.status == 'failed' or (triage.status == 'pending' and (triage.has_changes or triage.missing_info or triage.duplicate_of))) %}
+          <section class="card card--panel ticket-triage" aria-labelledby="ticket-triage-title" data-ticket-triage>
+            <header class="ticket-triage__header">
+              <p class="ticket-triage__eyebrow">AI suggestion</p>
+              <h2 class="card__title" id="ticket-triage-title">Triage this ticket</h2>
+              <p class="card__subtitle">Tick what to apply. Nothing changes on the ticket until you choose.</p>
+            </header>
+            {% if triage.status == 'failed' %}
+              <p class="card__empty">{{ triage.error or 'The AI model could not triage this ticket.' }}</p>
+              <form method="post" action="/admin/tickets/{{ ticket.id }}/triage/run" class="ticket-triage__actions">
+                {% include "partials/csrf.html" %}
+                <button type="submit" class="button button--secondary button--small">Try again</button>
+              </form>
+            {% else %}
+              <form method="post" action="/admin/tickets/{{ ticket.id }}/triage/apply" class="ticket-triage__form">
+                {% include "partials/csrf.html" %}
+                {% if triage.has_changes %}
+                <ul class="ticket-triage__list">
+                  {% if triage.category %}
+                  <li><label class="checkbox"><input type="checkbox" name="apply" value="category" checked>
+                    <span>Category <strong>{{ triage.category }}</strong>{% if ticket.category %} <span class="text-muted">(now {{ ticket.category }})</span>{% endif %}</span></label></li>
+                  {% endif %}
+                  {% if triage.priority %}
+                  <li><label class="checkbox"><input type="checkbox" name="apply" value="priority" checked>
+                    <span>Priority <strong>{{ triage.priority | title }}</strong>{% if ticket.priority %} <span class="text-muted">(now {{ ticket.priority | title }})</span>{% endif %}</span></label></li>
+                  {% endif %}
+                  {% if triage.assignee_user_id %}
+                  <li><label class="checkbox"><input type="checkbox" name="apply" value="assignee" checked>
+                    <span>Assign to <strong>{{ triage.assignee_name }}</strong></span></label>
+                    {% if triage.assignee_reason %}<p class="form-help">{{ triage.assignee_reason }}</p>{% endif %}</li>
+                  {% endif %}
+                </ul>
+                {% endif %}
+                {% if triage.duplicate_of %}
+                <p class="ticket-triage__note">Possible duplicate of <a href="/admin/tickets/{{ triage.duplicate_of }}">{{ triage.duplicate_label }}</a>.</p>
+                {% endif %}
+                {% if triage.missing_info %}
+                <div class="ticket-triage__questions">
+                  <p class="form-label">Details to ask the requester</p>
+                  <ul>{% for question in triage.missing_info %}<li>{{ question }}</li>{% endfor %}</ul>
+                  <button type="button" class="button button--ghost button--small" data-ticket-triage-ask data-questions="{{ triage.missing_info | tojson | forceescape }}">Add these questions to a reply</button>
+                </div>
+                {% endif %}
+                <div class="ticket-triage__actions">
+                  <button type="submit" formaction="/admin/tickets/{{ ticket.id }}/triage/dismiss" class="button button--ghost button--small">Dismiss</button>
+                  <span class="ticket-triage__spacer"></span>
+                  {% if triage.has_changes %}
+                  <button type="submit" class="button button--primary button--small">Apply selected</button>
+                  {% else %}
+                  <button type="submit" class="button button--secondary button--small">Done</button>
+                  {% endif %}
+                </div>
+              </form>
+            {% endif %}
+          </section>
+          {% endif %}
           <details class="card card--panel card-collapsible" open>
             <summary class="card__header card__header--collapsible">
               <h2 class="card__title">Ticket details</h2>
@@ -1621,6 +1678,12 @@
               </div>
               <details class="ticket-reply-worklog" open>
                 <summary>Time &amp; billing</summary>
+              {% if not ticket_ai_opted_out and module_enabled.get('ollama', false) %}
+              <div class="ticket-reply-worklog__draft">
+                <button type="button" class="button button--secondary button--small" data-ticket-time-entry-draft data-ticket-id="{{ ticket.id }}">Draft time entry</button>
+                <p class="form-help" role="status" aria-live="polite" data-ticket-time-entry-status>AI writes an invoice-ready note and estimates your time since your last entry. Check it before saving.</p>
+              </div>
+              {% endif %}
               <div class="ticket-reply-worklog__fields">
               <div class="form-field">
                 <label class="form-label" for="ticket-reply-minutes">Minutes spent</label>

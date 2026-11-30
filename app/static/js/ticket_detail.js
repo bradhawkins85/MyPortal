@@ -4165,6 +4165,118 @@
     });
   }
 
+  function appendToReplyEditor(html, text) {
+    const editor = document.querySelector('#ticket-reply-form [data-rich-text-content]');
+    const fallback = document.querySelector('#ticket-reply-form [data-rich-text-value]');
+    if (editor instanceof HTMLElement) {
+      const current = editor.innerHTML.trim();
+      editor.innerHTML = current ? `${current}${html}` : html;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.focus();
+      return;
+    }
+    if (fallback instanceof HTMLTextAreaElement) {
+      fallback.value = fallback.value.trim() ? `${fallback.value}\n\n${text}` : text;
+      fallback.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function initialiseTriageQuestions() {
+    const button = document.querySelector('[data-ticket-triage-ask]');
+    if (!(button instanceof HTMLButtonElement)) {
+      return;
+    }
+    button.addEventListener('click', () => {
+      let questions = [];
+      try {
+        questions = JSON.parse(button.getAttribute('data-questions') || '[]');
+      } catch (error) {
+        questions = [];
+      }
+      questions = Array.isArray(questions) ? questions.map((item) => String(item)).filter(Boolean) : [];
+      if (!questions.length) {
+        return;
+      }
+      const intro = 'To help us look into this, could you let us know:';
+      const html = `<p>${escapeHtml(intro)}</p><ul>${questions.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+      const text = `${intro}\n${questions.map((item) => `- ${item}`).join('\n')}`;
+      const internal = document.querySelector('#ticket-reply-form input[name="isInternal"]');
+      if (internal instanceof HTMLInputElement && internal.checked) {
+        internal.checked = false;
+        internal.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      appendToReplyEditor(html, text);
+      const composer = document.querySelector('.ticket-reply-composer');
+      if (composer instanceof HTMLDetailsElement) {
+        composer.open = true;
+      }
+    });
+  }
+
+  function initialiseTimeEntryDraft() {
+    const button = document.querySelector('[data-ticket-time-entry-draft]');
+    if (!(button instanceof HTMLButtonElement)) {
+      return;
+    }
+    const ticketId = button.getAttribute('data-ticket-id') || '';
+    const statusEl = document.querySelector('[data-ticket-time-entry-status]');
+    const form = document.getElementById('ticket-reply-form');
+
+    function setStatus(message) {
+      if (statusEl instanceof HTMLElement) {
+        statusEl.textContent = message;
+      }
+    }
+
+    button.addEventListener('click', async () => {
+      if (!ticketId || button.disabled || !(form instanceof HTMLFormElement)) {
+        return;
+      }
+      button.disabled = true;
+      button.classList.add('is-loading');
+      setStatus('Drafting a time entry from your recent activity...');
+      try {
+        const headers = { Accept: 'application/json' };
+        const csrfToken = getCsrfToken();
+        if (csrfToken) {
+          headers['X-CSRF-Token'] = csrfToken;
+        }
+        const response = await fetch(`/admin/tickets/${encodeURIComponent(ticketId)}/time-entry-draft`, {
+          method: 'POST',
+          headers,
+        });
+        if (!response.ok) {
+          throw new Error(await getApiErrorMessage(response, 'Unable to draft a time entry.'));
+        }
+        const draft = await response.json();
+        const note = String(draft.note || '');
+        appendToReplyEditor(`<p>${escapeHtml(note)}</p>`, note);
+        const internal = form.querySelector('input[name="isInternal"]');
+        if (internal instanceof HTMLInputElement && !internal.checked) {
+          internal.checked = true;
+          internal.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const minutes = form.querySelector('input[name="minutesSpent"]');
+        if (minutes instanceof HTMLInputElement && Number.isFinite(Number(draft.minutes))) {
+          minutes.value = String(draft.minutes);
+          minutes.dispatchEvent(new Event('input', { bubbles: true }));
+          minutes.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const labour = form.querySelector('select[name="labourTypeId"]');
+        if (labour instanceof HTMLSelectElement && draft.labour_type_id) {
+          labour.value = String(draft.labour_type_id);
+          labour.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        setStatus(`${String(draft.basis || '')} Check the note and minutes, then post it as an internal note.`.trim());
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : 'Unable to draft a time entry.');
+      } finally {
+        button.disabled = false;
+        button.classList.remove('is-loading');
+      }
+    });
+  }
+
   function initialiseCannedResponses() {
     const pickerModal = document.querySelector('[data-canned-responses-modal]');
     const createModal = document.querySelector('[data-canned-response-create-modal]');
@@ -4304,6 +4416,8 @@
     initialiseTicketMentions();
     initialiseCannedResponses();
     initialiseSuggestedReply();
+    initialiseTriageQuestions();
+    initialiseTimeEntryDraft();
     initialiseAttachmentActions();
     initTicketRelated();
     convertUtcElements();

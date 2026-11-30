@@ -12853,6 +12853,14 @@ async def _render_ticket_detail(
     from app.services import ai_consent
 
     ticket_ai_opted_out = not await ai_consent.is_ai_allowed_for_ticket(ticket)
+    ticket_triage_view = None
+    if not ticket_ai_opted_out:
+        try:
+            from app.services import ticket_triage
+
+            ticket_triage_view = await ticket_triage.present(ticket)
+        except Exception as exc:
+            log_error("Failed to load ticket AI triage", ticket_id=ticket_id, error=str(exc))
     from app.services import ai_text_outputs
 
     extra = {
@@ -12884,6 +12892,7 @@ async def _render_ticket_detail(
             and item.get("type") in {"knowledge_base", "tickets"}
             for item in ticket_related_items
         ),
+        "ticket_triage": ticket_triage_view,
         "ticket_labour_types": labour_types,
         "ticket_billable_minutes": total_billable_minutes,
         "ticket_non_billable_minutes": total_non_billable_minutes,
