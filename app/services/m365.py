@@ -8390,6 +8390,47 @@ async def convert_mailbox_to_shared(company_id: int, upn: str) -> None:
     )
 
 
+async def set_mailbox_forwarding(
+    company_id: int,
+    upn: str,
+    forwarding_address: str,
+    *,
+    deliver_to_mailbox: bool = True,
+) -> None:
+    """Forward a mailbox's mail to an SMTP address using Exchange Online.
+
+    Microsoft Graph's ``mailboxSettings`` resource has no forwarding
+    properties (a PATCH carrying them is rejected with 400), so forwarding is
+    set with ``Set-Mailbox -ForwardingSmtpAddress`` via the Exchange Online
+    PowerShell REST ``InvokeCommand`` API.
+    """
+    normalised_upn = str(upn or "").strip()
+    if not normalised_upn:
+        raise M365Error("A user principal name is required", http_status=400)
+    address = str(forwarding_address or "").strip()
+    if address.lower().startswith("smtp:"):
+        address = address[5:].strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", address):
+        raise M365Error("A valid forwarding email address is required", http_status=400)
+
+    exo_token, tenant_id = await _acquire_exo_access_token(company_id)
+    await _exo_invoke_command(
+        exo_token,
+        tenant_id,
+        "Set-Mailbox",
+        {
+            "Identity": normalised_upn,
+            "ForwardingSmtpAddress": f"smtp:{address}",
+            "DeliverToMailboxAndForward": bool(deliver_to_mailbox),
+        },
+    )
+    log_info(
+        "M365 mailbox forwarding set for offboarded user",
+        company_id=company_id,
+        upn=normalised_upn,
+    )
+
+
 def _exo_rows(data: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     rows = (data or {}).get("value") or []
     if isinstance(rows, dict):

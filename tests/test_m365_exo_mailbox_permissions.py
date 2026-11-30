@@ -1077,3 +1077,37 @@ async def test_convert_mailbox_to_shared_invokes_set_mailbox(monkeypatch):
         "Set-Mailbox",
         {"Identity": "user@example.com", "Type": "Shared"},
     )
+
+
+@pytest.mark.anyio
+async def test_set_mailbox_forwarding_invokes_set_mailbox(monkeypatch):
+    acquire = AsyncMock(return_value=("exo-token", "tenant-1"))
+    invoke = AsyncMock(return_value={})
+    monkeypatch.setattr(m365_service, "_acquire_exo_access_token", acquire)
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    await m365_service.set_mailbox_forwarding(
+        42, " user@example.com ", " SMTP:manager@example.com "
+    )
+
+    invoke.assert_awaited_once_with(
+        "exo-token",
+        "tenant-1",
+        "Set-Mailbox",
+        {
+            "Identity": "user@example.com",
+            "ForwardingSmtpAddress": "smtp:manager@example.com",
+            "DeliverToMailboxAndForward": True,
+        },
+    )
+
+
+@pytest.mark.anyio
+async def test_set_mailbox_forwarding_rejects_invalid_address(monkeypatch):
+    invoke = AsyncMock(return_value={})
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error):
+        await m365_service.set_mailbox_forwarding(42, "user@example.com", "not-an-email")
+
+    invoke.assert_not_awaited()
