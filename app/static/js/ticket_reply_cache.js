@@ -126,6 +126,70 @@
     hidden.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  function cacheFields(form) {
+    return Array.from(form.querySelectorAll('[data-ticket-reply-cache-field]')).filter(
+      (field) => field.name && (field instanceof HTMLInputElement || field instanceof HTMLSelectElement),
+    );
+  }
+
+  function collectFields(form) {
+    const values = {};
+    cacheFields(form).forEach((field) => {
+      if (field instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio')) {
+        values[field.name] = field.checked;
+      } else {
+        values[field.name] = field.value;
+      }
+    });
+    return values;
+  }
+
+  function applyFields(form, values) {
+    if (!values || typeof values !== 'object') {
+      return;
+    }
+    cacheFields(form).forEach((field) => {
+      if (!Object.prototype.hasOwnProperty.call(values, field.name)) {
+        return;
+      }
+      const value = values[field.name];
+      if (field instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio')) {
+        if (typeof value !== 'boolean' || field.checked === value) {
+          return;
+        }
+        field.checked = value;
+      } else {
+        if (typeof value !== 'string' || field.value === value) {
+          return;
+        }
+        if (field instanceof HTMLSelectElement && !Array.from(field.options).some((option) => option.value === value)) {
+          return;
+        }
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
+  function serialiseCache(html, fields) {
+    return JSON.stringify({ v: 2, html, fields });
+  }
+
+  function parseCache(plaintext) {
+    if (plaintext.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(plaintext);
+        if (parsed && typeof parsed.html === 'string') {
+          return { html: parsed.html, fields: parsed.fields || null };
+        }
+      } catch (error) {
+        // Fall through: treat as a legacy HTML-only cache entry.
+      }
+    }
+    return { html: plaintext, fields: null };
+  }
+
   function debounce(callback, delay) {
     let timeoutId;
     return (...args) => {
@@ -161,7 +225,7 @@
         return;
       }
       try {
-        writeCookie(cookieName, await encryptReply(html, cookieName));
+        writeCookie(cookieName, await encryptReply(serialiseCache(html, collectFields(form)), cookieName));
       } catch (error) {
         console.warn('Unable to cache encrypted ticket reply.', error);
       }
@@ -172,6 +236,19 @@
       (surface || hidden).addEventListener(eventName, save);
       hidden.addEventListener(eventName, save);
     });
+    // Option changes refresh an existing draft's cache but never clear it, so
+    // toggling an option before loading the previous reply does not discard it.
+    const saveFields = () => {
+      if (!isReplyEmpty(surface, hidden)) {
+        save();
+      }
+    };
+    cacheFields(form).forEach((field) => {
+      field.addEventListener('change', saveFields);
+      if (field instanceof HTMLInputElement && field.type !== 'checkbox' && field.type !== 'radio') {
+        field.addEventListener('input', saveFields);
+      }
+    });
     editor?.querySelectorAll('[data-rich-text-button]').forEach((button) => {
       button.addEventListener('click', () => window.setTimeout(save, 0));
     });
@@ -180,9 +257,11 @@
       event.preventDefault();
       event.stopPropagation();
       try {
-        const cached = await decryptReply(decodeURIComponent(readCookie(cookieName)), cookieName);
-        if (cached && isReplyEmpty(surface, hidden)) {
-          applyReply(surface, hidden, cached);
+        const plaintext = await decryptReply(decodeURIComponent(readCookie(cookieName)), cookieName);
+        const cached = parseCache(plaintext);
+        if (cached.html && isReplyEmpty(surface, hidden)) {
+          applyReply(surface, hidden, cached.html);
+          applyFields(form, cached.fields);
         }
       } catch (error) {
         console.warn('Unable to load encrypted ticket reply cache.', error);

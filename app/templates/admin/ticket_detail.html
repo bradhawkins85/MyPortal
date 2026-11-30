@@ -1580,11 +1580,11 @@
                 <input type="hidden" name="replyEmailChoices" value="1" />
                 <div class="ticket-reply-flags--inline">
                   <label class="checkbox">
-                    <input type="checkbox" name="emailRequester" value="true" checked />
+                    <input type="checkbox" name="emailRequester" value="true" checked data-ticket-reply-cache-field />
                     <span>Requester</span>
                   </label>
                   <label class="checkbox">
-                    <input type="checkbox" name="emailWatchers" value="true" checked />
+                    <input type="checkbox" name="emailWatchers" value="true" checked data-ticket-reply-cache-field />
                     <span>Watchers{% if ticket_watchers %} ({{ ticket_watchers | length }}){% endif %}</span>
                   </label>
                 </div>
@@ -1592,20 +1592,20 @@
               </fieldset>
               <div class="form-field form-field--checkbox">
                 <label class="checkbox">
-                  <input type="checkbox" name="isInternal" value="true" />
+                  <input type="checkbox" name="isInternal" value="true" data-ticket-reply-cache-field />
                   <span>Write an internal note instead</span>
                 </label>
               </div>
               <div class="form-field form-field--checkbox">
                 <label class="checkbox">
-                  <input type="checkbox" name="isResolutionStep" value="true" data-resolution-classification="resolution" />
+                  <input type="checkbox" name="isResolutionStep" value="true" data-resolution-classification="resolution" data-ticket-reply-cache-field />
                   <span>Mark this reply as a resolution step</span>
                 </label>
                 <p class="form-help">Resolution steps receive extra emphasis when AI creates the final resolution outline.</p>
               </div>
               <div class="form-field form-field--checkbox">
                 <label class="checkbox">
-                  <input type="checkbox" name="isNotResolutionStep" value="true" data-resolution-classification="excluded" />
+                  <input type="checkbox" name="isNotResolutionStep" value="true" data-resolution-classification="excluded" data-ticket-reply-cache-field />
                   <span>Not a resolution step</span>
                 </label>
                 <p class="form-help">Explicitly exclude this entry from AI resolution step generation.</p>
@@ -1619,6 +1619,7 @@
                 <input
                   id="ticket-reply-minutes"
                   name="minutesSpent"
+                  data-ticket-reply-cache-field
                   class="form-input"
                   type="number"
                   min="0"
@@ -1630,7 +1631,7 @@
               </div>
               <div class="form-field">
                 <label class="form-label" for="ticket-reply-labour">Labour type</label>
-                <select id="ticket-reply-labour" name="labourTypeId" class="form-input" data-searchable="on">
+                <select id="ticket-reply-labour" name="labourTypeId" class="form-input" data-searchable="on" data-ticket-reply-cache-field>
                   <option value="">No labour type</option>
                   {% for labour_type in ticket_labour_types %}
                     <option value="{{ labour_type.id }}"{% if labour_type.is_default %} selected{% endif %}>
@@ -1646,6 +1647,7 @@
                     <input
                       type="checkbox"
                       name="isBillable"
+                      data-ticket-reply-cache-field
                       value="true"
                       {% if ticket_company is none or ticket_company.default_ticket_replies_billable is not defined or ticket_company.default_ticket_replies_billable %}checked{% endif %}
                     />
