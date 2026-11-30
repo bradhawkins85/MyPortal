@@ -1,0 +1,67 @@
+/* Change management (/admin/changes). Builds on rmm_maintenance.css (.mw-*) and shared tokens. */
+
+.ch-card--info { border-left-color: var(--hf-accent); }
+.ch-card--success { border-left-color: var(--hf-success); }
+.ch-card--danger { border-left-color: var(--hf-danger); }
+.ch-card--warning { border-left-color: var(--hf-warning); }
+
+.ch-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+}
+
+.ch-filter .form-input {
+  max-width: 20rem;
+}
+
+.ch-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-gap-base);
+  margin: 0;
+}
+
+.ch-details dt {
+  color: var(--hf-muted);
+  font-size: var(--font-size-sm);
+}
+
+.ch-details dd {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.ch-decisions,
+.ch-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+  list-style: none;
+}
+
+.ch-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.ch-close {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+}
+
+.ch-close__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base);
+}
+
+.ch-delete {
+  margin-top: var(--space-gap-base);
+}

@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% block title %}Changes{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/changes.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Changes</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "+ New change", "type": "link", "variant": "primary", "href": "/admin/changes?new=1" ~ ("&company_id=" ~ company_filter if company_filter else "") ~ "#ch-editor", "attrs": {"aria-haspopup": "dialog", "aria-controls": "ch-editor"}},
+    {"label": "Approval matrix", "type": "link", "href": "/admin/approvals"},
+  ], menu_id="changes-actions") }}
+{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}Not scheduled{%- endif -%}
+{%- endmacro %}
+
+{% macro change_card(item) -%}
+  <li class="mw-card ch-card ch-card--{{ item.status_variant }}">
+    <div class="mw-card__main">
+      <div class="mw-card__title"><a href="/admin/changes/{{ item.id }}"><strong>#{{ item.id }} {{ item.title }}</strong></a> <span class="status status--{{ item.status_variant }}">{{ item.status_label }}</span></div>
+      <p class="mw-card__schedule">{% if item.planned_start %}{{ utc(item.planned_start) }} to {{ utc(item.planned_end) }}{% else %}Not scheduled{% endif %}</p>
+      <ul class="mw-chips" aria-label="Details">
+        <li class="rmm-chip">{{ item.company_name }}</li>
+        <li class="rmm-chip">{{ item.type_label }}</li>
+        <li class="rmm-chip">{{ item.risk_label }} risk</li>
+        {% if item.asset_ids %}<li class="rmm-chip">{{ item.asset_ids | length }} device{{ "s" if item.asset_ids | length != 1 }}</li>{% endif %}
+        {% if item.ticket_id %}<li class="rmm-chip">Ticket #{{ item.ticket_number or item.ticket_id }}</li>{% endif %}
+      </ul>
+    </div>
+    <div class="mw-card__actions">
+      <a class="button button--ghost button--small" href="/admin/changes/{{ item.id }}">Open</a>
+      {% if item.can_edit %}<a class="button button--ghost button--small" href="/admin/changes?change={{ item.id }}#ch-editor">Edit</a>{% endif %}
+    </div>
+  </li>
+{%- endmacro %}
+
+{% block content %}
+<div class="admin-grid">
+  {{ counter_strip([
+    {"label": "Waiting for approval", "value": groups.open | selectattr("status", "equalto", "pending_approval") | list | length, "variant": "info"},
+    {"label": "Approved", "value": groups.open | selectattr("status", "equalto", "approved") | list | length, "variant": "success"},
+    {"label": "Drafts and rejected", "value": groups.draft | length, "variant": "neutral"},
+  ], total=count, total_label="Changes") }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="ch-filter-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ch-filter-heading">Planned changes</h2>
+      <p class="card__subtitle">Plan work on a customer's systems, send it to their approvers and, once approved, hold RMM alerts for the affected devices while the work happens.</p>
+    </div></div>
+    <form method="get" action="/admin/changes" class="ch-filter">
+      <label class="form-label" for="ch-company-filter">Company</label>
+      <select class="form-input" id="ch-company-filter" name="company_id" data-ch-autosubmit>
+        <option value="">Every company</option>
+        {% for company in companies %}<option value="{{ company.id }}" {% if company_filter == company.id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="button button--ghost button--small" data-ch-filter-submit>Show</button>
+    </form>
+  </section>
+
+  {% for key, heading, empty in [
+      ("open", "Waiting for approval or approved", "Nothing is waiting for approval or scheduled."),
+      ("draft", "Drafts and rejected", "No drafts."),
+      ("closed", "Completed and cancelled", "No closed changes yet."),
+  ] %}
+  <section class="card card--panel admin-grid__full" aria-labelledby="ch-{{ key }}-heading">
+    <div class="card__header"><div><h2 class="card__title" id="ch-{{ key }}-heading">{{ heading }} <span class="text-muted">({{ groups[key] | length }})</span></h2></div></div>
+    {% if groups[key] %}<ul class="mw-list">{% for item in groups[key] %}{{ change_card(item) }}{% endfor %}</ul>
+    {% else %}<p class="empty-state">{{ empty }}{% if key == "open" and not count %} <a href="/admin/changes?new=1#ch-editor">+ Plan your first change</a>{% endif %}</p>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if editing %}
+{% set e = editing %}
+{% set err = errors or {} %}
+<div class="modal scf-modal mw-modal" id="ch-editor" role="dialog" aria-modal="true" aria-labelledby="ch-editor-title" data-ch-modal>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/changes{% if e.id %}/{{ e.id }}{% endif %}" novalidate data-ch-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div><p class="scf-preview__eyebrow">Change request</p><h2 class="modal__title" id="ch-editor-title">{{ "Edit change #" ~ e.id if e.id else "New change" }}</h2>
+      <p class="scf-editor__subtitle">What is changing, when, what could go wrong and how to undo it. Times are in {{ zone_name }}.</p></div>
+      <a href="/admin/changes" class="modal__close" data-modal-close aria-label="Close change editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if err %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="scf-grid">
+          <div class="form-field">
+            <label class="form-label" for="ch-company">Company</label>
+            <select class="form-input" id="ch-company" name="company_id" {% if not e.id %}data-ch-company{% endif %} required>
+              <option value="">Choose a company…</option>
+              {% for company in companies %}<option value="{{ company.id }}" {% if e.company_id == company.id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+            </select>
+            {% if err.company_id %}<p class="form-help form-help--error">{{ err.company_id }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="ch-risk">Risk</label>
+            <select class="form-input" id="ch-risk" name="risk">{% for key, label in risks.items() %}<option value="{{ key }}" {% if e.risk == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          </div>
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="ch-title">What is changing</label>
+            <input class="form-input" id="ch-title" name="title" maxlength="255" value="{{ e.title or '' }}" placeholder="e.g. Replace the core switch" required />
+            {% if err.title %}<p class="form-help form-help--error">{{ err.title }}</p>{% endif %}
+          </div>
+        </div>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Kind of change</legend>
+          <div class="scf-type-grid mw-type-grid">
+            {% for key, info in change_types.items() %}
+            <label class="scf-type-card">
+              <input type="radio" name="change_type" value="{{ key }}" {% if (e.change_type or "normal") == key %}checked{% endif %} />
+              <span class="scf-type-card__label">{{ info[0] }}</span>
+              <span class="scf-type-card__help">{{ info[1] }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <div class="scf-grid">
+          <div class="form-field">
+            <label class="form-label" for="ch-start">Starts <span class="field-optional">optional</span></label>
+            <input class="form-input" type="datetime-local" id="ch-start" name="planned_start" value="{{ e.planned_start_local or '' }}" />
+            {% if err.planned_start %}<p class="form-help form-help--error">{{ err.planned_start }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="ch-end">Ends <span class="field-optional">optional</span></label>
+            <input class="form-input" type="datetime-local" id="ch-end" name="planned_end" value="{{ e.planned_end_local or '' }}" />
+            {% if err.planned_end %}<p class="form-help form-help--error">{{ err.planned_end }}</p>{% endif %}
+          </div>
+          <div class="form-field scf-grid__full">
+            <label class="form-label" for="ch-description">What and why <span class="field-optional">optional</span></label>
+            <textarea class="form-input" id="ch-description" name="description" rows="3" maxlength="8000">{{ e.description or '' }}</textarea>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="ch-impact">Impact on users <span class="field-optional">optional</span></label>
+            <textarea class="form-input" id="ch-impact" name="impact" rows="3" maxlength="4000" placeholder="e.g. Network down for 15 minutes">{{ e.impact or '' }}</textarea>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="ch-rollback">Rollback plan <span class="field-optional">optional</span></label>
+            <textarea class="form-input" id="ch-rollback" name="rollback_plan" rows="3" maxlength="4000" placeholder="e.g. Reconnect the old switch">{{ e.rollback_plan or '' }}</textarea>
+          </div>
+        </div>
+        <fieldset class="mw-fieldset">
+          <legend class="form-label">Affected devices <span class="field-optional">optional</span></legend>
+          {% set company_assets = assets.get(e.company_id, []) if e.company_id else [] %}
+          {% if company_assets %}
+          <ul class="ch-devices">{% for asset in company_assets %}<li><label class="scf-choice"><input type="checkbox" name="asset_ids" value="{{ asset.id }}" {% if asset.id in (e.asset_ids or []) %}checked{% endif %} /> <span>{{ asset.name }}</span></label></li>{% endfor %}</ul>
+          {% elif e.company_id %}<p class="form-help">This company has no assets.</p>
+          {% else %}<p class="form-help">Choose the company first to pick its devices.</p>{% endif %}
+          <label class="scf-switch">
+            <input type="hidden" name="hold_alerts" value="0" />
+            <input type="checkbox" name="hold_alerts" value="1" {% if e.hold_alerts %}checked{% endif %} />
+            <span class="scf-switch__track" aria-hidden="true"></span>
+            <span>Once approved, hold RMM alerts for these devices (or the whole company when none are chosen) while the change happens</span>
+          </label>
+        </fieldset>
+      </div>
+      <aside class="scf-preview" aria-label="How approval works">
+        <p class="scf-preview__eyebrow">After saving</p>
+        <ul class="scf-preview__rules">
+          <li>Send it for approval from the change's page: a ticket is raised and the company's change approvers are asked.</li>
+          <li>Standard changes are pre-approved.</li>
+          <li>Once approved, alerts are held for the planned window; complete or cancel it to end the hold.</li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/changes" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save change</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/changes.js') }}" defer></script>{% endblock %}
