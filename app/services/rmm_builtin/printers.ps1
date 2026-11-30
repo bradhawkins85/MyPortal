@@ -2,8 +2,9 @@
 # Runs through the RMM agent's script runner as the service account, so no
 # agent update is needed. Lists the device's printers with Get-Printer, adds
 # each signed-in user's own printer connections and default printer from
-# their loaded registry hive, and prints one ##myportal-printers= line of
-# gzip-compressed, base64-encoded JSON.
+# their loaded registry hive, reads when each printer last printed from the
+# Windows print history (turning that log on if it is off), and prints one
+# ##myportal-printers= line of gzip-compressed, base64-encoded JSON.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $errors = New-Object System.Collections.Generic.List[string]
@@ -80,8 +81,39 @@ try {
         }
 } catch { $errors.Add("users: $($_.Exception.Message)") }
 
+# When each printer last printed a document, and who printed it, from Windows'
+# print history (event 307 in the PrintService Operational log, newest first).
+# Windows leaves that log off by default, so the scan turns it on; Last used
+# then fills in as people print.
+$printHistory = 'unavailable'
+try {
+    $logName = 'Microsoft-Windows-PrintService/Operational'
+    $log = Get-WinEvent -ListLog $logName -ErrorAction Stop
+    if ($log.IsEnabled) { $printHistory = 'on' } else {
+        $log.IsEnabled = $true
+        $log.SaveChanges()
+        $printHistory = 'turned_on'
+    }
+    $lastUsed = @{}
+    Get-WinEvent -FilterHashtable @{ LogName = $logName; Id = 307 } -MaxEvents 5000 -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $data = ([xml]$_.ToXml()).Event.UserData.DocumentPrinted
+            $key = ([string]$data.Param5).ToLowerInvariant()
+            if ($key -and -not $lastUsed.ContainsKey($key)) {
+                $lastUsed[$key] = @{ at = $_.TimeCreated.ToUniversalTime().ToString('o'); by = [string]$data.Param3 }
+            }
+        }
+    foreach ($key in @($printers.Keys)) {
+        # A print server connection can be logged by its share name alone.
+        $short = ($key -split '\\')[-1]
+        $use = if ($lastUsed.ContainsKey($key)) { $lastUsed[$key] } elseif ($key.StartsWith('\\')) { $lastUsed[$short] }
+        if ($use) { $printers[$key].last_used = $use.at; $printers[$key].last_used_by = $use.by }
+    }
+} catch { $errors.Add("print history: $($_.Exception.Message)") }
+
 $state = [ordered]@{
     scanned_at = (Get-Date).ToUniversalTime().ToString('o')
+    print_history = $printHistory
     printers   = @($printers.Values)
     errors     = @($errors)
 }

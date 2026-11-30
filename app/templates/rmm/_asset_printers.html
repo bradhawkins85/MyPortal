@@ -6,6 +6,7 @@
     <div class="ce-section__heading">
       <h2 class="card__title" id="asset-printers-heading">Printers</h2>
       <p class="card__subtitle">{% if scan %}Scanned <span data-utc="{{ scan.scanned_at }}">{{ scan.scanned_at }}</span>. Lists the device's printers and the printer connections of users signed in at the time. Printers no longer seen are kept for a year.{% else %}This device has not reported its printers yet. Connected Windows devices scan once a day{% if pr.can_run %}, or press <strong>Scan now</strong>{% endif %}.{% endif %}{% if pr.scan_pending %} <strong>A scan is waiting for the device.</strong>{% endif %}</p>
+      {% if scan %}<p class="card__subtitle">{% if pr.print_history == 'turned_on' %}Windows print history was off on this device, so the scan turned it on. <strong>Last used</strong> fills in as people print.{% elif pr.print_history == 'unavailable' %}Windows print history could not be read on this device, so <strong>Last used</strong> shows the most recent print MyPortal already knows of.{% elif pr.print_history == 'on' %}<strong>Last used</strong> is the last document Windows recorded for each printer; printers with no recorded prints show “No prints recorded”.{% else %}<strong>Last used</strong> appears after the device's next scan.{% endif %}</p>{% endif %}
     </div>
     {% if pr.can_run %}<form method="post" action="/rmm/assets/{{ asset.id }}/printers/scan">{% include "partials/csrf.html" %}
       <button type="submit" class="button button--ghost button--small"{% if pr.scan_pending %} disabled{% endif %}>Scan now</button>
@@ -15,6 +16,7 @@
   <div class="ce-section__body rmm-inventory">
     {{ counter_strip([
       {"label": "Installed", "value": pr.counts.total, "variant": "info"},
+      {"label": "Used in last 30 days", "value": pr.counts.recent, "variant": "neutral"},
       {"label": "Jobs queued", "value": pr.counts.jobs, "variant": "warning" if pr.counts.jobs else "neutral"},
       {"label": "Shared", "value": pr.counts.shared, "variant": "neutral"},
       {"label": "Need attention", "value": pr.counts.attention, "variant": "danger" if pr.counts.attention else "success"},
@@ -32,6 +34,7 @@
       <thead><tr>
         <th scope="col" data-sort="string" data-column-key="name">Name</th>
         <th scope="col" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values="{{ pr.status_options | tojson | forceescape }}">Status</th>
+        <th scope="col" data-sort="date" data-column-key="last-used">Last used</th>
         <th scope="col" data-sort="number" data-column-key="jobs">Jobs</th>
         <th scope="col" data-sort="string" data-column-key="type" data-filter-options="multiple" data-filter-values="{{ pr.type_options | tojson | forceescape }}">Type</th>
         <th scope="col" data-sort="string" data-column-key="driver">Driver</th>
@@ -47,6 +50,7 @@
       <tbody>{% for printer in pr.printers %}<tr>
         <td data-label="Name">{{ printer.name }}{% if printer.comment %}<br><span class="text-muted">{{ printer.comment }}</span>{% endif %}{% if printer.pending_label %}<br><span class="status status--info" title="Waiting for the device to report back">{{ printer.pending_label }}</span>{% if printer.pending_name %} <span class="text-muted">to {{ printer.pending_name }}</span>{% endif %}{% endif %}</td>
         <td data-label="Status" data-value="{{ printer.status_label }}"><span class="status status--{{ printer.status_variant }}"{% if printer.printer_status and printer.printer_status != printer.status_label %} title="PrinterStatus: {{ printer.printer_status }}"{% endif %}>{{ printer.status_label }}</span></td>
+        <td data-label="Last used" data-value="{{ printer.last_used_at or '' }}">{% if printer.last_used_at %}<span data-utc="{{ printer.last_used_at }}">{{ printer.last_used_at }}</span>{% if printer.last_used_by %}<br><span class="text-muted">by {{ printer.last_used_by }}</span>{% endif %}{% else %}<span class="text-muted">No prints recorded</span>{% endif %}</td>
         <td data-label="Jobs" data-value="{{ printer.job_count if printer.job_count is not none else -1 }}">{{ printer.job_count if printer.job_count is not none else '—' }}</td>
         <td data-label="Type">{{ printer.type_label }}</td>
         <td data-label="Driver">{{ printer.driver_name or '—' }}</td>
