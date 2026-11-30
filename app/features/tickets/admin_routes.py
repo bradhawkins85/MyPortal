@@ -924,11 +924,14 @@ async def admin_draft_ticket_time_entry(ticket_id: int, request: Request):
     try:
         draft = await time_entry_drafts.draft_time_entry(ticket, user=current_user)
     except time_entry_drafts.DraftError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+        return JSONResponse(
+            {"detail": time_entry_drafts.message_for(exc.code)},
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
     except Exception as exc:
         log_error("Failed to draft ticket time entry", ticket_id=ticket_id, error=str(exc))
         return JSONResponse(
-            {"detail": "Could not draft a time entry for this ticket."},
+            {"detail": time_entry_drafts.GENERIC_MESSAGE},
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     return JSONResponse({

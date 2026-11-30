@@ -139,6 +139,10 @@ async def test_route_returns_draft_or_friendly_error(monkeypatch):
     assert response.status_code == 422
     assert "secret" not in response.body.decode()
 
+    monkeypatch.setattr(drafts, "draft_time_entry", AsyncMock(side_effect=drafts.DraftError("no_activity")))
+    response = await admin_routes.admin_draft_ticket_time_entry(7, SimpleNamespace())
+    assert json.loads(response.body) == {"detail": drafts.MESSAGES["no_activity"]}
+
 
 def test_reply_form_has_draft_button_and_script():
     template = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")

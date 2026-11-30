@@ -32,8 +32,27 @@ MIN_MINUTES = 5
 MAX_MINUTES = 480
 
 
+MESSAGES = {
+    "opted_out": "The requester asked not to have their requests processed by AI.",
+    "no_activity": "You have no replies or notes on this ticket since your last time entry.",
+    "model_failed": "The AI model could not draft a time entry.",
+    "invalid_answer": "The AI model returned an invalid time entry.",
+}
+GENERIC_MESSAGE = "Could not draft a time entry for this ticket."
+
+
 class DraftError(Exception):
-    """No time entry could be drafted; the message is safe to show."""
+    """No time entry could be drafted; ``code`` picks the message to show."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(MESSAGES.get(code, GENERIC_MESSAGE))
+        self.code = code
+
+
+def message_for(code: str) -> str:
+    """The fixed message shown to the technician for an error code."""
+
+    return MESSAGES.get(code, GENERIC_MESSAGE)
 
 
 def _as_utc(value: Any) -> datetime | None:
@@ -147,11 +166,11 @@ async def draft_time_entry(ticket: Mapping[str, Any], *, user: Mapping[str, Any]
     ticket_id = int(ticket["id"])
     user_id = int(user["id"])
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
-        raise DraftError("The requester asked not to have their requests processed by AI.")
+        raise DraftError("opted_out")
     replies = await tickets_repo.list_replies(ticket_id)
     activity, cutoff = activity_since_last_entry(replies, user_id)
     if not activity:
-        raise DraftError("You have no replies or notes on this ticket since your last time entry.")
+        raise DraftError("no_activity")
     minutes_open = open_minutes(await clocks_repo.list_user_clocks(ticket_id, user_id), cutoff)
     labour_rows = await labour_types_repo.list_labour_types()
     labour_types = {str(row["name"]): row for row in labour_rows if row.get("name") and row.get("id")}
@@ -187,11 +206,11 @@ async def draft_time_entry(ticket: Mapping[str, Any], *, user: Mapping[str, Any]
         background=False,
     )
     if not modules_service.module_result_succeeded(result):
-        raise DraftError("The AI model could not draft a time entry.")
+        raise DraftError("model_failed")
     try:
         draft = parse_draft(result.get("response"), labour_types)
     except ValueError as exc:
-        raise DraftError("The AI model returned an invalid time entry.") from exc
+        raise DraftError("invalid_answer") from exc
     if minutes_open and draft["minutes"] > round_minutes(minutes_open) * 2:
         draft["minutes"] = round_minutes(minutes_open)
     count = len(activity)
