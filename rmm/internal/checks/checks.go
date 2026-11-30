@@ -1,5 +1,6 @@
 // Package checks measures what MyPortal's checks watch: CPU load, memory,
-// disk space, network throughput, ping targets, services, files,
+// disk space, disk health (SMART), certificate expiry, network throughput,
+// ping targets, services, files,
 // processes, SNMP values from network devices and, on Proxmox VE hosts, the cluster, guests, storage, ZFS pools
 // and backups. MyPortal says what to measure (client.CheckConfig) and judges the
 // results; a service check may also have the agent start, restart or stop the
@@ -22,6 +23,9 @@ type Collector struct {
 	cpu     cpuSampler
 	netPrev map[string]netCounters
 	netTime time.Time
+
+	diskHealthCache []client.DiskHealth
+	diskHealthAt    time.Time
 }
 
 type netCounters struct {
@@ -101,6 +105,13 @@ func (c *Collector) Collect(ctx context.Context, cfg client.CheckConfig) client.
 			defer wg.Done()
 			snmpResults[i] = PollSNMP(ctx, target)
 		}(i, target)
+	}
+	if cfg.DiskHealth {
+		report.DiskHealth = c.diskHealth(ctx)
+	}
+	report.Certificates = []client.CertificateStatus{}
+	if len(cfg.Certificates) > 0 {
+		report.Certificates = CheckCertificates(ctx, cfg.Certificates)
 	}
 	if cfg.Proxmox {
 		status := proxmox.Collect(ctx, false)

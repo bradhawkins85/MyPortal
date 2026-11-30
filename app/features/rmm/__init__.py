@@ -17,8 +17,8 @@
 * ``GET /rmm/scripts/result-rules`` rules that read a script's output, exit
   code and returned values when it finishes, then raise a ticket or run
   another script on the device (:mod:`app.services.rmm_script_result_rules`)
-* ``GET /rmm/checks`` checks for disk space, ping, CPU, memory, services,
-  network throughput, script results and agents that stop checking in, with
+* ``GET /rmm/checks`` checks for disk space, disk health (SMART), certificate
+  expiry, ping, CPU, memory, services, network throughput, script results and agents that stop checking in, with
   the same actions as event log rules; the agent reports what they need and
   device stats go to the separate stats database (:mod:`app.services.rmm_checks`)
 * each asset page's Hardware & software section: the hardware and installed
@@ -130,7 +130,7 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.38.0",
+    version="1.39.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

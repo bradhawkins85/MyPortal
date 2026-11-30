@@ -22,6 +22,8 @@ started and when it was last checked.
 | **Program check** | A program is missing (or installed when it should not be), or an installed version fails an optional numeric comparison. Use its exact installed software name, ignoring case. | Agent |
 | **Proxmox VE** | On a Proxmox VE host: a virtual machine or container (by VMID or name, anywhere in the cluster) is not running, storage is fuller than a percentage, a ZFS pool is not `ONLINE`, the latest backup job on the node failed, the cluster has lost quorum, or a cluster node is offline. | Agent |
 | **SNMP** | A network device (switch, firewall, UPS, printer, NAS) does not answer SNMP for an OID, or the value is above, below, equal to, different from, containing or not containing what you enter. | Agent on the same network |
+| **Disk health** | A physical disk's SMART health predicts failure (or an NVMe drive raises a critical warning), it is worn past a percentage of its rated life, it runs hotter than an optional temperature, or (optionally) it has reallocated or pending sectors. Leave the disk empty for every disk, or enter part of its model, serial number or device name. | Agent, every 30 minutes |
+| **Certificate expiry** | A TLS certificate expires within a number of days (or has expired). Watch a website or service by `host:port` (the device connects to it, so internal sites work), a PEM or DER certificate file, or certificates in the Windows computer's Personal store whose subject contains some text. | Agent |
 | **Script result** | A Gitea script, run on the device every few minutes, does not return what you expect: an exit code, or output that contains, does not contain or exactly matches some text. | Server queues the script |
 | **Agent offline** | The agent has not checked in for a number of minutes, for example 30 for a server. | Server |
 
@@ -82,6 +84,17 @@ look across the whole cluster, so a guest that migrates or fails over to another
 found; templates never count as running. Storage, ZFS pool and node checks watch one name, or every
 one with `*` or a blank name. A device that is not a Proxmox VE host reports **Not a Proxmox VE
 host**; older agents leave Proxmox VE checks waiting for measurements.
+
+A **Disk health** check reads each disk every 30 minutes, since SMART values change slowly and
+reading them can wake a sleeping disk. Windows uses `Get-PhysicalDisk` and
+`Get-StorageReliabilityCounter` (or `smartctl` when smartmontools is installed); Linux and macOS
+need `smartctl` from smartmontools, otherwise the result is **Unknown: smartctl is not installed**.
+Wear comes from NVMe's *percentage used* or the SSD life attributes (177, 202, 231, 233).
+
+A **Certificate expiry** check only reads the expiry date: self-signed and internally issued
+certificates are fine, and an expired certificate is still read. With several certificates (a
+file with a chain, or a store filter) the one that expires first decides the result. The Windows
+store is only on Windows; other devices report that and fail the check.
 
 ## Who a check applies to
 
