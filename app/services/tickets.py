@@ -1051,6 +1051,12 @@ async def _emit_ticket_event(
         return
 
     if ticket_record.get("merged_into_ticket_id"):
+        if trigger_automations and ticket_record.get("id") is not None:
+            await automations_service.record_event_not_sent(
+                event_name,
+                int(ticket_record["id"]),
+                "This ticket was merged into another ticket, so automations did not run.",
+            )
         return
 
     if trigger_automations:

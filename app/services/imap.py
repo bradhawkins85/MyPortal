@@ -27,6 +27,7 @@ from app.repositories import staff as staff_repo
 from app.repositories import users as users_repo
 from app.repositories import tickets as tickets_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
+from app.services import automation_dispatch as automations_service
 from app.services import modules as modules_service
 from app.services import ticket_attachments as attachments_service
 from app.services import tickets as tickets_service
@@ -2210,6 +2211,11 @@ async def sync_account(account_id: int) -> dict[str, Any]:
             if isinstance(ticket_id, int):
                 # For existing tickets (replies), always add a conversation entry
                 # For new tickets, create_ticket already adds the initial reply
+                created_reply: Mapping[str, Any] | None = None
+                reply_not_sent_reason = (
+                    "An email reply arrived but had no readable message or "
+                    "attachments, so no reply was added and automations did not run."
+                )
                 if not is_new_ticket:
                     conversation_source = body or ""
                     sanitized = _sanitize_inbound_reply_body(conversation_source)
@@ -2229,7 +2235,7 @@ async def sync_account(account_id: int) -> dict[str, Any]:
                         )
                         reply_added = False
                         try:
-                            await tickets_repo.create_reply(
+                            created_reply = await tickets_repo.create_reply(
                                 ticket_id=int(ticket_id),
                                 author_id=reply_author_id,
                                 body=reply_body,
@@ -2247,6 +2253,10 @@ async def sync_account(account_id: int) -> dict[str, Any]:
                                 ticket_id=ticket_id,
                             )
                         except Exception as exc:  # pragma: no cover - defensive logging
+                            reply_not_sent_reason = (
+                                "The email reply could not be saved to the ticket, "
+                                "so automations did not run."
+                            )
                             log_error(
                                 "Failed to add email reply to ticket",
                                 account_id=account_id,
@@ -2288,9 +2298,29 @@ async def sync_account(account_id: int) -> dict[str, Any]:
                     if is_new_ticket:
                         await tickets_service.emit_ticket_created_event(int(ticket_id))
                     elif reply_actor is not None:
+                        reply_event_payload = (
+                            dict(created_reply) if isinstance(created_reply, Mapping) else None
+                        )
+                        if reply_event_payload is not None and email_attachments:
+                            reply_event_payload["attachments"] = [
+                                {"filename": item.get("filename")}
+                                for item in email_attachments
+                            ]
                         await tickets_service.emit_ticket_updated_event(
                             ticket_id,
                             actor=reply_actor or None,
+                            reply=reply_event_payload,
+                        )
+                        await tickets_service.emit_ticket_replied_event(
+                            ticket_id,
+                            actor=reply_actor or None,
+                            reply=reply_event_payload,
+                        )
+                    else:
+                        await automations_service.record_event_not_sent(
+                            "tickets.updated",
+                            int(ticket_id),
+                            reply_not_sent_reason,
                         )
                 except Exception as exc:  # pragma: no cover - defensive logging
                     log_error(

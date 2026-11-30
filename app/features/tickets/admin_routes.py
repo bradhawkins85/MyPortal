@@ -41,6 +41,7 @@ from app.security.csrf import parse_csrf_form
 from app.security.flash import _safe_redirect_target, flash_redirect, local_redirect
 from app.repositories import assets as assets_repo
 from app.repositories import automations as automation_repo
+from app.services import automations as automations_service
 from app.repositories import companies as company_repo
 from app.repositories import company_memberships as membership_repo
 from app.repositories import staff as staff_repo
@@ -747,6 +748,10 @@ async def admin_ticket_automation_history(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
 
     rows = await automation_repo.list_history_for_ticket(ticket_id, limit=limit)
+    check_rows = await automation_repo.list_event_checks_for_ticket(ticket_id, limit=limit)
+    checks = [
+        automations_service.describe_event_check(check) for check in check_rows
+    ]
 
     def encode(value: Any) -> Any:
         if isinstance(value, datetime):
@@ -764,6 +769,7 @@ async def admin_ticket_automation_history(
             "subject": ticket.get("subject"),
         },
         "history": [encode(row) for row in rows],
+        "checks": [encode(row) for row in checks],
     })
 
 @router.post("/admin/tickets/{ticket_id:int}/suggest-reply", response_class=JSONResponse)

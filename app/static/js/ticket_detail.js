@@ -3787,11 +3787,50 @@
     }).join('');
   }
 
+  const AUTOMATION_CHECK_VARIANTS = new Set(['success', 'warning', 'danger', 'info', 'neutral']);
+
+  function renderAutomationCheckRows(tbody, rows, skippedOnly) {
+    if (!tbody) return;
+    const list = Array.isArray(rows) ? rows : [];
+    const visible = skippedOnly ? list.filter((item) => item.outcome !== 'queued') : list;
+    if (visible.length === 0) {
+      const message = list.length === 0
+        ? 'No automation checks have been recorded for this ticket in the last 30 days.'
+        : 'Every recorded automation ran for this ticket.';
+      tbody.innerHTML = `<tr><td colspan="5" class="table__empty">${message}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = visible.map((item) => {
+      const automation = item.automation_name || (item.automation_id ? `#${item.automation_id}` : '—');
+      const variant = AUTOMATION_CHECK_VARIANTS.has(item.outcome_variant) ? item.outcome_variant : 'neutral';
+      const trigger = item.actor_type
+        ? `${item.event_label || item.event_name || '—'} (by ${item.actor_type})`
+        : (item.event_label || item.event_name || '—');
+      return `
+        <tr>
+          <td data-label="When" data-column-key="checked_at">${escapeHtml(formatAutomationHistoryDate(item.checked_at))}</td>
+          <td data-label="Trigger" data-column-key="event">${escapeHtml(trigger)}</td>
+          <td data-label="Automation" data-column-key="automation">${escapeHtml(automation)}</td>
+          <td data-label="Result" data-column-key="outcome"><span class="status status--${variant}">${escapeHtml(item.outcome_label || item.outcome || 'Unknown')}</span></td>
+          <td data-label="Why" data-column-key="reason">${escapeHtml(item.reason || '—')}</td>
+        </tr>`;
+    }).join('');
+  }
+
   function initialiseAutomationHistoryModal() {
     const modal = document.getElementById('ticket-automation-history-modal');
     const tbody = document.querySelector('[data-ticket-automation-history-rows]');
     const openButton = document.querySelector('[data-ticket-automation-history-open]');
     if (!modal || !tbody || !openButton) return;
+    const checksBody = document.querySelector('[data-ticket-automation-checks-rows]');
+    const skippedOnlyToggle = document.querySelector('[data-ticket-automation-checks-skipped-only]');
+    let checkRows = [];
+    const skippedOnly = () => Boolean(skippedOnlyToggle && skippedOnlyToggle.checked);
+    if (skippedOnlyToggle) {
+      skippedOnlyToggle.addEventListener('change', () => {
+        renderAutomationCheckRows(checksBody, checkRows, skippedOnly());
+      });
+    }
 
     const closeModal = () => { modal.hidden = true; };
     const openModal = () => { modal.hidden = false; };
@@ -3804,6 +3843,9 @@
       const ticketId = openButton.getAttribute('data-ticket-id');
       if (!ticketId) return;
       tbody.innerHTML = '<tr><td colspan="6" class="table__empty">Loading automation audit trail…</td></tr>';
+      if (checksBody) {
+        checksBody.innerHTML = '<tr><td colspan="5" class="table__empty">Loading automation checks…</td></tr>';
+      }
       openModal();
       try {
         const response = await fetch(`/admin/tickets/${encodeURIComponent(ticketId)}/automation-history`, {
@@ -3813,8 +3855,13 @@
         if (!response.ok) throw new Error(`Request failed with ${response.status}`);
         const payload = await response.json();
         renderAutomationHistoryRows(tbody, payload.history || []);
+        checkRows = payload.checks || [];
+        renderAutomationCheckRows(checksBody, checkRows, skippedOnly());
       } catch (error) {
         tbody.innerHTML = `<tr><td colspan="6" class="table__empty">Unable to load automation audit trail: ${escapeHtml(error.message)}</td></tr>`;
+        if (checksBody) {
+          checksBody.innerHTML = `<tr><td colspan="5" class="table__empty">Unable to load automation checks: ${escapeHtml(error.message)}</td></tr>`;
+        }
       }
     });
   }

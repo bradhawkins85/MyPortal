@@ -1134,6 +1134,7 @@ async def test_sync_account_runs_automations_after_saving_attachments(monkeypatc
 
     async def fake_create_reply(**_payload):
         events.append("create_reply")
+        return {"id": 501, "ticket_id": 99, "body": "<p>Voicemail</p>", "is_internal": False}
 
     async def fake_save_email_attachment(**payload):
         events.append("save:" + str(payload["filename"]))
@@ -1141,8 +1142,11 @@ async def test_sync_account_runs_automations_after_saving_attachments(monkeypatc
     async def fake_emit_created(ticket_id):
         events.append(f"created:{ticket_id}")
 
-    async def fake_emit_updated(ticket_id, *, actor=None):
-        events.append(f"updated:{ticket_id}")
+    async def fake_emit_updated(ticket_id, *, actor=None, reply=None):
+        events.append(f"updated:{ticket_id}:reply={reply['id'] if reply else None}")
+
+    async def fake_emit_replied(ticket_id, *, actor=None, reply=None):
+        events.append(f"replied:{ticket_id}:reply={reply['id'] if reply else None}")
 
     message = MIMEMultipart()
     message["From"] = "Caller <caller@example.com>"
@@ -1188,12 +1192,20 @@ async def test_sync_account_runs_automations_after_saving_attachments(monkeypatc
     monkeypatch.setattr(imap.tickets_service, "schedule_ticket_ai_refresh", lambda *_a, **_k: None)
     monkeypatch.setattr(imap.tickets_service, "emit_ticket_created_event", fake_emit_created)
     monkeypatch.setattr(imap.tickets_service, "emit_ticket_updated_event", fake_emit_updated)
+    monkeypatch.setattr(imap.tickets_service, "emit_ticket_replied_event", fake_emit_replied)
 
     result = await imap.sync_account(5)
 
     assert result["errors"] == []
     if is_reply:
-        assert events == ["create_reply", "save:voicemail.mp3", "updated:99"]
+        # Email replies raise both "Ticket updated" and "Ticket replied", with the
+        # reply in context, the same as a reply posted in the portal.
+        assert events == [
+            "create_reply",
+            "save:voicemail.mp3",
+            "updated:99:reply=501",
+            "replied:99:reply=501",
+        ]
     else:
         assert created_tickets[0]["trigger_automations"] is False
         assert events == ["create_ticket", "save:voicemail.mp3", "created:99"]
