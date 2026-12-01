@@ -1,0 +1,7 @@
+{
+  "guid": "8bfc000a-5f0b-49f8-956f-34c22e27ed41",
+  "occurred_at": "2026-12-01T06:13Z",
+  "change_type": "Fix",
+  "summary": "Device names in the Availability report's Devices table are now easy to read on the dark theme, and the Windows patching summary no longer appears on the Availability page.",
+  "content_hash": "564afeb51a074cdea11a6670ee726f65a9cbf0ef6d13bee7855c7349319686a1"
+}

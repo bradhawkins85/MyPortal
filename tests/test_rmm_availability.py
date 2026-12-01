@@ -130,10 +130,11 @@ def test_page_and_pdf_templates_render():
     env.globals["static_url"] = lambda path: path
     page = env.get_template("rmm/availability.html").render(company={"name": "Contoso"}, report=_report())
     assert "&lt;b&gt;PC&lt;/b&gt;" in page and "av-strip__day--future" in page
-    assert "[Download PDF]" in page and "Contoso" in page and "Fully patched" in page
+    assert "[Download PDF]" in page and "Contoso" in page and "av-device-link" in page
+    assert "Windows patching" not in page and "Patched (Windows)" not in page
     empty = env.get_template("rmm/availability.html").render(
         company=None, report={**_report(), "devices": [], "patch": {**_report()["patch"], "scanned": 0}})
-    assert "No availability measured" in empty and "No Windows update scans yet" in empty
+    assert "No availability measured" in empty
     pdf_html = env.get_template("rmm/availability_pdf.html").render(company={"name": "Contoso"}, report=_report())
     assert "Availability report" in pdf_html and "&lt;b&gt;PC&lt;/b&gt;" in pdf_html
     try:
