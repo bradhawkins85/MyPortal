@@ -51,26 +51,15 @@
   border-radius: var(--hf-radius-sm);
 }
 
-.av-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: var(--space-gap-base);
-  margin: 0;
-}
-
-.av-stats div {
-  padding: var(--space-gap-base);
-  border: 1px solid var(--hf-line);
-  border-radius: var(--hf-radius-md);
-}
-
-.av-stats dt {
-  color: var(--hf-muted);
-  font-size: var(--font-size-sm);
-}
-
-.av-stats dd {
-  margin: 0;
-  font-size: var(--font-size-xl);
+.av-device-link,
+.av-device-link:visited {
+  color: var(--hf-copy-strong);
   font-weight: 600;
+  text-decoration: none;
+}
+
+.av-device-link:hover,
+.av-device-link:focus-visible {
+  color: var(--hf-accent-strong);
+  text-decoration: underline;
 }

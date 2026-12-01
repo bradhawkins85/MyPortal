@@ -27,7 +27,6 @@
     {"label": "Availability", "value": report.availability_label, "variant": report.variant},
     {"label": "Devices below " ~ (report.target | int) ~ "%", "value": report.below_target, "variant": ("danger" if report.below_target else "success")},
     {"label": "Offline in total", "value": report.offline_label, "variant": "neutral"},
-    {"label": "Patched (Windows)", "value": report.patch.label, "variant": report.patch.variant},
     {"label": "Checks failing now", "value": report.failing_checks, "variant": ("danger" if report.failing_checks else "success"), "href": "/rmm/checks"},
   ], total=report.devices | length, total_label="Devices") }}
 
@@ -63,7 +62,7 @@
     ], aria_label="Availability by device") %}
       {% for item in report.devices %}
       <tr>
-        <td>{% if item.asset_id %}<a href="/assets/{{ item.asset_id }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}{% if item.retired %} <span class="status status--neutral">Agent removed</span>{% endif %}</td>
+        <td>{% if item.asset_id %}<a class="av-device-link" href="/assets/{{ item.asset_id }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}{% if item.retired %} <span class="status status--neutral">Agent removed</span>{% endif %}</td>
         <td data-sort-value="{{ item.availability if item.availability is not none else -1 }}"><span class="status status--{{ item.variant }}">{{ item.availability_label }}</span></td>
         <td>{{ item.offline_label }}</td>
         <td>{{ (item.observed_minutes / 60) | round(1) }} h</td>
@@ -75,23 +74,6 @@
     {% endif %}
   </section>
 
-  <section class="card card--panel admin-grid__full" aria-labelledby="av-patch-heading">
-    <div class="card__header"><div>
-      <h2 class="card__title" id="av-patch-heading">Windows patching</h2>
-      <p class="card__subtitle">From each Windows device's latest update scan. A device is patched when it is missing no updates and scanned in the last {{ 14 }} days.</p>
-    </div></div>
-    {% if report.patch.scanned %}
-    <dl class="av-stats">
-      <div><dt>Scanned devices</dt><dd>{{ report.patch.scanned }}</dd></div>
-      <div><dt>Fully patched</dt><dd>{{ report.patch.compliant }}</dd></div>
-      <div><dt>Missing updates</dt><dd>{{ report.patch.missing }}</dd></div>
-      <div><dt>Waiting to restart</dt><dd>{{ report.patch.reboot_pending }}</dd></div>
-      <div><dt>Not scanned recently</dt><dd>{{ report.patch.stale }}</dd></div>
-    </dl>
-    {% else %}
-    <p class="empty-state">No Windows update scans yet. Devices scan daily once their RMM agent is installed; see <a href="/rmm/patching">Patch management</a>.</p>
-    {% endif %}
-  </section>
 </div>
 {% endblock %}
 
