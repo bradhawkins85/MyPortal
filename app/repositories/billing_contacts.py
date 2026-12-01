@@ -160,21 +160,11 @@ async def get_billing_contacts_for_companies(
         return {}
     
     placeholders = ", ".join(["%s"] * len(company_ids))
-    rows = await db.fetch_all(
-        "SELECT bc.company_id, bc.staff_id, s.email "
-        "FROM billing_contacts bc "
-        "JOIN staff s ON s.id = bc.staff_id "
-        "WHERE bc.company_id IN (" + placeholders + ") "
-        "ORDER BY bc.company_id, s.email",
-        tuple(company_ids),
-    )
-    
-    custom_rows = await db.fetch_all(
-        "SELECT company_id, email FROM billing_contact_emails "
-        "WHERE company_id IN (" + placeholders + ") "
-        "ORDER BY company_id, email",
-        tuple(company_ids),
-    )
+    staff_sql = "SELECT bc.company_id, bc.staff_id, s.email FROM billing_contacts bc JOIN staff s ON s.id = bc.staff_id WHERE bc.company_id IN (" + placeholders + ") ORDER BY bc.company_id, s.email"  # nosec B608 - placeholders only
+    rows = await db.fetch_all(staff_sql, tuple(company_ids))
+
+    custom_sql = "SELECT company_id, email FROM billing_contact_emails WHERE company_id IN (" + placeholders + ") ORDER BY company_id, email"  # nosec B608 - placeholders only
+    custom_rows = await db.fetch_all(custom_sql, tuple(company_ids))
 
     result: dict[int, list[dict[str, Any]]] = {}
     seen: dict[int, set[str]] = {}

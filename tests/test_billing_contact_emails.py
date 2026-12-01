@@ -50,7 +50,7 @@ def super_admin(monkeypatch):
 
 
 def test_migration_creates_billing_contact_emails_table():
-    content = (ROOT / "migrations" / "604_billing_contact_emails.sql").read_text()
+    content = (ROOT / "migrations" / "606_billing_contact_emails.sql").read_text()
     assert content.startswith("-- phase: expand")
     assert "CREATE TABLE IF NOT EXISTS billing_contact_emails" in content
     assert "UNIQUE KEY uq_billing_contact_emails_company_email (company_id, email)" in content

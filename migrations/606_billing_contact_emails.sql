@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 604: custom billing contact email addresses.
+-- Migration 606: custom billing contact email addresses.
 --
 -- Billing contacts were limited to company staff. Customers often want
 -- invoices and billing notices sent to an address that is not a staff member
