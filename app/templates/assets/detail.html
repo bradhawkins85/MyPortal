@@ -850,11 +850,23 @@
   </section>{% endif %}
 
   {% if not customer_safe %}<section class="card card--panel ce-section" id="asset-tickets" data-asset-edit-section="tickets" aria-labelledby="asset-tickets-title">
-    <header class="ce-section__header"><h2 class="card__title" id="asset-tickets-title">Linked tickets</h2></header>
-    <div class="ce-section__body"><ul>
-      {% for ticket in tickets %}<li><a href="/admin/tickets/{{ ticket.id }}">#{{ ticket.id }} — {{ ticket.subject or 'Ticket' }}</a> <span class="text-muted">{{ ticket.status or '' }}</span></li>
-      {% else %}<li class="text-muted">No tickets link to this asset.</li>{% endfor %}
-    </ul></div>
+    <header class="ce-section__header"><div class="ce-section__heading"><h2 class="card__title" id="asset-tickets-title">Linked tickets</h2>
+      <p class="card__subtitle">Tickets that reference this asset, most recently updated first.</p></div></header>
+    <div class="ce-section__body">
+      {% if tickets %}<ul class="ce-ticket-list" aria-labelledby="asset-tickets-title">
+        {% for ticket in tickets %}{% set _status = (ticket.status or '') | string %}{% set _status_key = _status | lower %}<li class="ce-ticket-list__item">
+          <a class="ce-ticket-list__link" href="/admin/tickets/{{ ticket.id }}">
+            <span class="ce-ticket-list__number">#{{ ticket.id }}</span>
+            <span class="ce-ticket-list__subject">{{ ticket.subject or 'Untitled ticket' }}</span>
+            <span class="ce-ticket-list__meta">
+              {% if _status %}<span class="status status--{{ 'neutral' if _status_key in ['closed', 'resolved', 'cancelled', 'canceled'] else 'info' }}">{{ _status | replace('_', ' ') | capitalize }}</span>{% endif %}
+              {% if ticket.updated_at %}{% set _updated = ticket.updated_at.isoformat() if ticket.updated_at.isoformat is defined else ticket.updated_at %}<span class="ce-ticket-list__updated">Updated <time data-utc="{{ _updated }}">{{ _updated }}</time></span>{% endif %}
+            </span>
+          </a>
+        </li>{% endfor %}
+      </ul>
+      {% else %}<p class="text-muted">No tickets link to this asset yet. Link an asset from a ticket to see it here.</p>{% endif %}
+    </div>
   </section>{% endif %}
 
   {% if can_view_asset_relationships %}<section class="card card--panel ce-section" id="asset-relationships" data-asset-edit-section="relationships" aria-labelledby="asset-relationships-title">

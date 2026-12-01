@@ -1,0 +1,7 @@
+{
+  "guid": "bf890001-30b0-434b-aa03-d7106ae7ec16",
+  "occurred_at": "2026-12-01T05:55Z",
+  "change_type": "Improvement",
+  "summary": "Linked tickets on the asset edit page are now easy to read on the dark theme, with each ticket shown as a row with its number, subject, status and last update instead of hard-to-see blue links.",
+  "content_hash": "739e964da939f2191cec51290d32ec85e027e7b19805c9c248007fab379f5ca0"
+}
