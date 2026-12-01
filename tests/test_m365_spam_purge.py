@@ -476,6 +476,34 @@ async def test_scc_invoke_401_with_admin_consent_points_at_tenant_role(monkeypat
     assert "tenant-side role" in str(excinfo.value)
 
 
+@pytest.mark.anyio("asyncio")
+async def test_scc_invoke_403_not_allowed_points_at_purview_role(monkeypatch):
+    """Purview's RBAC refusal must name the admin's role, not consent."""
+    token = _make_scc_token({
+        "aud": "https://ps.compliance.protection.outlook.com",
+        "appid": "client-id",
+        "scp": "Exchange.Manage User.Read",
+        "upn": "admin@contoso.onmicrosoft.com",
+        "oid": "user-oid",
+    })
+    body = '{"error":{"message":"User is not allowed to call Get-ProtectionAlert"}}'
+    monkeypatch.setattr(
+        m365_service.httpx, "AsyncClient", _fake_scc_client([httpx.Response(403, text=body)])
+    )
+
+    with pytest.raises(M365Error) as excinfo:
+        await m365_service._scc_invoke_command(
+            token, "08fa9092-c049-429b-bd82-28119ef5dd7f", "Get-ProtectionAlert"
+        )
+
+    message = str(excinfo.value)
+    assert excinfo.value.http_status == 403
+    assert "admin@contoso.onmicrosoft.com" in message
+    assert "Microsoft Purview role" in message
+    assert "Get-ProtectionAlert" in message
+    assert "not admin consent" not in message
+
+
 def test_delegated_reconnect_error_is_not_app_hints():
     """The 503 delegated-reconnect error must surface verbatim, without 401 hints."""
     message = service._failure_message(
