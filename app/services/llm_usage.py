@@ -105,6 +105,16 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.tickets", "refresh_ticket_ai_insights"),),
     ),
     LLMFeature(
+        "ticket_triage", "Ticket triage",
+        "Suggests a category, priority, likely duplicate and missing-detail questions for new tickets.",
+        callers=(("app.services.ticket_triage", "triage_ticket"),),
+    ),
+    LLMFeature(
+        "ticket_time_entry_drafts", "Time entry drafts",
+        "Drafts a billable time entry note and estimate from a technician's ticket activity.",
+        callers=(("app.services.time_entry_drafts", "draft_time_entry"),),
+    ),
+    LLMFeature(
         "ticket_reply_suggestions", "Ticket reply suggestions",
         "Drafts suggested replies for technicians.",
         callers=(("app.services.ticket_reply_suggestions", "suggest_reply"),),

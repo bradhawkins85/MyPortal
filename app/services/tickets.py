@@ -2034,6 +2034,14 @@ async def create_ticket(
 
     if trigger_automations:
         await _run_ticket_created_automations(enriched_ticket)
+        new_ticket_id = enriched_ticket.get("id")
+        if isinstance(new_ticket_id, int) and new_ticket_id > 0:
+            try:
+                from app.services import ticket_triage
+
+                ticket_triage.schedule_triage(new_ticket_id)
+            except Exception as exc:  # pragma: no cover - defensive logging
+                log_error("Failed to schedule ticket AI triage", ticket_id=new_ticket_id, error=str(exc))
     await broadcast_ticket_event(action="created", ticket_id=enriched_ticket.get("id"))
 
     # Push to Solidtime as a project (no-op if module disabled).

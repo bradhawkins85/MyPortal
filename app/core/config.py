@@ -907,6 +907,15 @@ class Settings(BaseSettings):
         validation_alias="AI_TAG_THRESHOLD",
         ge=1,
     )
+    ticket_ai_triage_enabled: bool = Field(
+        default=True,
+        validation_alias="TICKET_AI_TRIAGE_ENABLED",
+        description=(
+            "Suggest a category, priority, likely duplicate, missing-detail "
+            "questions and an assignee for each new ticket with one AI call. "
+            "Suggestions are only applied when a technician accepts them."
+        ),
+    )
     ticket_ai_refresh_debounce_seconds: float = Field(
         default=45,
         validation_alias="TICKET_AI_REFRESH_DEBOUNCE_SECONDS",

@@ -18,6 +18,10 @@ Mirrors the routes that used to live in ``app/main.py``:
 * ``POST /admin/tickets/{ticket_id}/replies``
 * ``POST /admin/tickets/canned-responses``
 * ``POST /admin/tickets/{ticket_id}/suggest-reply``
+* ``POST /admin/tickets/{ticket_id}/triage/apply``
+* ``POST /admin/tickets/{ticket_id}/triage/dismiss``
+* ``POST /admin/tickets/{ticket_id}/triage/run``
+* ``POST /admin/tickets/{ticket_id}/time-entry-draft``
 """
 
 from __future__ import annotations
@@ -815,6 +819,128 @@ async def admin_suggest_ticket_reply(ticket_id: int, request: Request):
         log_error("Failed to record reply suggestion for rating", ticket_id=ticket_id, error=str(exc))
         quality_response_id = None
     return JSONResponse({**result, "quality_response_id": quality_response_id})
+
+
+async def _triage_ticket_or_404(request: Request, ticket_id: int):
+    main_module = _main()
+    current_user, redirect = await main_module._require_helpdesk_page(request)
+    if redirect:
+        return None, None, redirect
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    return current_user, ticket, None
+
+
+@router.post("/admin/tickets/{ticket_id:int}/triage/apply", response_class=HTMLResponse)
+async def admin_apply_ticket_triage(ticket_id: int, request: Request):
+    """Apply the AI triage suggestions the technician ticked."""
+    from app.services import ticket_triage
+
+    current_user, ticket, redirect = await _triage_ticket_or_404(request, ticket_id)
+    if redirect:
+        return redirect
+    form = await request.form()
+    fields = [str(value) for value in form.getlist("apply")] if hasattr(form, "getlist") else []
+    destination = f"/admin/tickets/{ticket_id}"
+    try:
+        changes = await ticket_triage.apply(ticket_id, fields, user=current_user)
+    except ticket_triage.TriageError as exc:
+        return flash_redirect(destination, str(exc), "error")
+    await audit_service.record(
+        action="ticket.triage.apply",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="ticket",
+        entity_id=ticket_id,
+        before=changes["before"],
+        after=changes["after"],
+    )
+    if changes["after"]:
+        tickets_service.schedule_ticket_ai_refresh(ticket_id)
+        await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
+        await tickets_service.emit_ticket_details_updated_event(
+            ticket_id, actor_type="technician", actor=current_user
+        )
+        return flash_redirect(destination, "Triage suggestions applied.", "success")
+    return flash_redirect(destination, "Triage suggestions closed without changes.", "success")
+
+
+@router.post("/admin/tickets/{ticket_id:int}/triage/dismiss", response_class=HTMLResponse)
+async def admin_dismiss_ticket_triage(ticket_id: int, request: Request):
+    """Hide the AI triage suggestions without changing the ticket."""
+    from app.services import ticket_triage
+
+    current_user, ticket, redirect = await _triage_ticket_or_404(request, ticket_id)
+    if redirect:
+        return redirect
+    destination = f"/admin/tickets/{ticket_id}"
+    try:
+        await ticket_triage.dismiss(ticket_id, user=current_user)
+    except ticket_triage.TriageError as exc:
+        return flash_redirect(destination, str(exc), "error")
+    await audit_service.record(
+        action="ticket.triage.dismiss",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="ticket",
+        entity_id=ticket_id,
+    )
+    return flash_redirect(destination, "Triage suggestions dismissed.", "success")
+
+
+@router.post("/admin/tickets/{ticket_id:int}/triage/run", response_class=HTMLResponse)
+async def admin_run_ticket_triage(ticket_id: int, request: Request):
+    """Ask the AI to triage the ticket now (again)."""
+    from app.services import ticket_triage
+
+    current_user, ticket, redirect = await _triage_ticket_or_404(request, ticket_id)
+    if redirect:
+        return redirect
+    destination = f"/admin/tickets/{ticket_id}"
+    try:
+        result = await ticket_triage.triage_ticket(ticket_id, force=True)
+    except Exception as exc:
+        log_error("Ticket AI triage failed", ticket_id=ticket_id, error=str(exc))
+        return flash_redirect(destination, "The AI model could not triage this ticket.", "error")
+    if not result or result.get("status") != "pending":
+        message = (result or {}).get("error") or "The AI model could not triage this ticket."
+        return flash_redirect(destination, message, "error")
+    return flash_redirect(destination, "Triage suggestions are ready to review.", "success")
+
+
+@router.post("/admin/tickets/{ticket_id:int}/time-entry-draft", response_class=JSONResponse)
+async def admin_draft_ticket_time_entry(ticket_id: int, request: Request):
+    """Draft a time entry note, minutes and labour type from the technician's activity."""
+    from app.services import time_entry_drafts
+
+    main_module = _main()
+    current_user, redirect = await main_module._require_helpdesk_page(request)
+    if redirect:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not permitted")
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    try:
+        draft = await time_entry_drafts.draft_time_entry(ticket, user=current_user)
+    except time_entry_drafts.DraftError as exc:
+        return JSONResponse(
+            {"detail": time_entry_drafts.message_for(exc.code)},
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    except Exception as exc:
+        log_error("Failed to draft ticket time entry", ticket_id=ticket_id, error=str(exc))
+        return JSONResponse(
+            {"detail": time_entry_drafts.GENERIC_MESSAGE},
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    return JSONResponse({
+        "note": draft["note"],
+        "minutes": draft["minutes"],
+        "labour_type_id": draft["labour_type_id"],
+        "labour_type_name": draft["labour_type_name"],
+        "basis": draft["basis"],
+    })
 
 
 async def _ticket_rag_document_id(ticket_id: int) -> int | None:
