@@ -1,10 +1,30 @@
 import asyncio
 from datetime import datetime, timezone
 
+import pytest
+
 from app.core.config import Settings
 from app.features.receive_sms import PACK
 from app.features.receive_sms import routes as receive_sms_routes
 from app.features.receive_sms.routes import _decode_message, _normalise_phone, _parse_sms_datetime
+
+
+@pytest.fixture(autouse=True)
+def _no_ai_matching_or_db(monkeypatch):
+    """Keep route tests off the database and the AI provider by default."""
+
+    async def no_ai(*_args, **_kwargs):
+        return None
+
+    async def no_contact(*_args, **_kwargs):
+        return {"requester_id": None, "requester_staff_id": None, "company_id": None}
+
+    async def no_link(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", no_ai)
+    monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
+    monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", no_link)
 
 
 def test_receive_sms_pack_metadata_and_default_enabled():

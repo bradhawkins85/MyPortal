@@ -45,6 +45,9 @@ class CallRecordingResponse(BaseModel):
     minutes_spent: Optional[int] = None
     is_billable: bool = False
     labour_type_id: Optional[int] = None
+    ai_match_status: Optional[str] = None
+    ai_match_reason: Optional[str] = None
+    ai_matched_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     
@@ -91,3 +94,19 @@ class CallRecordingStatusSummary(BaseModel):
     processing: int = 0
     failed: int = 0
     unknown: int = 0
+
+
+class AiTicketMatchRequest(BaseModel):
+    """Options for filing a transcribed call into a related open ticket."""
+
+    force: bool = Field(default=False, description="Re-run even if matching already ran for this recording.")
+
+
+class AiTicketMatchResponse(BaseModel):
+    """Outcome of AI ticket filing for a call recording."""
+
+    recording_id: int
+    status: str = Field(description="matched, no_match, no_candidates, already_linked, opted_out or failed.")
+    reason: str = ""
+    ticket_id: Optional[int] = None
+    tasks_added: list[str] = Field(default_factory=list)

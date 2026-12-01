@@ -6,6 +6,8 @@ from app.api.dependencies.auth import require_super_admin
 from app.api.dependencies.database import require_database
 from app.repositories import call_recordings as call_recordings_repo
 from app.schemas.call_recordings import (
+    AiTicketMatchRequest,
+    AiTicketMatchResponse,
     CallRecordingCreate,
     CallRecordingResponse,
     CallRecordingStatusSummary,
@@ -298,6 +300,28 @@ async def transcribe_recording(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+
+@router.post("/{recording_id}/match-ticket", response_model=AiTicketMatchResponse)
+async def match_recording_to_ticket(
+    recording_id: int,
+    payload: AiTicketMatchRequest,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Use AI to file a transcribed call into a related open ticket (super admin only).
+
+    Appends internal call notes and any agreed follow-up tasks to the open
+    ticket of the caller (or their company) that the call is about, and links
+    the recording to it. Nothing is written when no open ticket matches.
+    """
+    try:
+        result = await call_recordings_service.file_recording_to_open_ticket(
+            recording_id, force=payload.force
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return AiTicketMatchResponse.model_validate(result)
 
 
 @router.post("/{recording_id}/create-ticket")

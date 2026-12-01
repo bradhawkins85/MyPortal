@@ -261,6 +261,11 @@ Content-Type: application/json
 GET /api/call-recordings?transcriptionStatus=queued&limit=100
 ```
 
+## Filing Calls into Open Tickets
+
+Once a call is transcribed, the AI can add call notes and follow-up tasks to the
+caller's related open ticket. See [AI Filing of SMS and Calls](AI%20Filing%20of%20SMS%20and%20Calls.md).
+
 ## Security Notes
 
 - Scheduled tasks run with system-level permissions

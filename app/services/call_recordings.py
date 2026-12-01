@@ -1111,15 +1111,22 @@ async def process_queued_transcriptions() -> dict[str, Any]:
     
     try:
         # Transcribe the recording (this updates status to processing, then completed or failed)
-        await transcribe_recording(recording_id, force=False)
-        
+        transcribed = await transcribe_recording(recording_id, force=False)
+
         logger.info(f"Successfully transcribed recording {recording_id}")
-        
-        return {
+
+        result: dict[str, Any] = {
             "status": "ok",
             "processed": 1,
             "recording_id": recording_id,
         }
+        if transcribed and transcribed.get("transcription_status") == "completed":
+            filing = await auto_file_recording(recording_id)
+            if filing:
+                result["ai_ticket_match"] = filing.get("status")
+                if filing.get("ticket_id"):
+                    result["ticket_id"] = filing["ticket_id"]
+        return result
     except Exception as exc:
         # The transcribe_recording function already marks as failed,
         # but log the error here for monitoring
@@ -1751,3 +1758,184 @@ async def create_ticket_from_recording(
 
     logger.info(f"Created ticket {ticket['id']} from recording {recording_id}")
     return ticket
+
+
+AI_MATCH_STATUSES_FINAL = frozenset(
+    {"matched", "no_match", "no_candidates", "already_linked", "opted_out", "disabled"}
+)
+
+
+def ai_ticket_matching_enabled() -> bool:
+    """Whether transcribed calls are automatically filed into open tickets."""
+    return _env_bool(os.getenv("CALL_RECORDINGS_AI_TICKET_MATCHING"), True)
+
+
+def _call_party_name(recording: Mapping[str, Any]) -> str:
+    for prefix in ("caller", "callee"):
+        first = recording.get(f"{prefix}_first_name")
+        last = recording.get(f"{prefix}_last_name")
+        if first or last:
+            return " ".join(part for part in (first, last) if part)
+    return ""
+
+
+async def _call_contact(recording: Mapping[str, Any]) -> dict[str, Any]:
+    """Identify who the call was with so their open tickets can be offered."""
+    from app.repositories import users as users_repo
+
+    staff_id = recording.get("caller_staff_id") or recording.get("callee_staff_id")
+    company_id = await call_recordings_repo.get_staff_company_id(int(staff_id)) if staff_id else None
+    requester_id = None
+    phone = str(recording.get("phone_number") or "").strip()
+    if phone:
+        user = await users_repo.get_user_by_phone(phone)
+        if user:
+            requester_id = int(user["id"])
+            if company_id is None and user.get("company_id") is not None:
+                company_id = int(user["company_id"])
+    return {
+        "requester_id": requester_id,
+        "requester_staff_id": int(staff_id) if staff_id else None,
+        "company_id": company_id,
+    }
+
+
+def _call_notes_html(recording: Mapping[str, Any], notes: str, reason: str) -> str:
+    from html import escape
+
+    from app.core.phone_utils import normalize_to_e164
+    from app.services.sanitization import sanitize_rich_text
+
+    call_date = recording.get("call_date")
+    details: list[str] = []
+    if isinstance(call_date, datetime):
+        stamp = call_date.astimezone(timezone.utc) if call_date.tzinfo else call_date.replace(tzinfo=timezone.utc)
+        details.append(escape(stamp.strftime("%Y-%m-%d %H:%M")) + " UTC")
+    phone = str(recording.get("phone_number") or "").strip()
+    if phone:
+        details.append(escape(normalize_to_e164(phone) or phone))
+    party = _call_party_name(recording)
+    if party:
+        details.append(escape(party))
+    duration = recording.get("duration_seconds")
+    if duration:
+        minutes, seconds = divmod(int(duration), 60)
+        details.append(f"{minutes}m {seconds:02d}s")
+    paragraphs = "".join(
+        f"<p>{escape(chunk).replace(chr(10), '<br>')}</p>"
+        for chunk in re.split(r"\n\s*\n", notes.strip())
+        if chunk.strip()
+    )
+    body = (
+        "<p><strong>Call notes</strong> — added automatically from a call recording.</p>"
+        + (f"<p>{' · '.join(details)}</p>" if details else "")
+        + paragraphs
+        + (f"<p><em>Filed here because: {escape(reason)}</em></p>" if reason else "")
+    )
+    return sanitize_rich_text(body).html
+
+
+async def file_recording_to_open_ticket(recording_id: int, *, force: bool = False) -> dict[str, Any]:
+    """Append a transcribed call's notes and follow-up tasks to a related open ticket.
+
+    The AI is offered only the open tickets of the person on the call (and
+    their company). Nothing is written unless it names one of those tickets.
+    Returns ``{"status": ..., "reason": ..., "ticket_id": ..., "tasks_added": ...}``.
+    """
+    from app.repositories import ticket_tasks as ticket_tasks_repo
+    from app.repositories import tickets as tickets_repo
+    from app.services import ai_ticket_matching
+    from app.services import tickets as tickets_service
+
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not recording:
+        raise ValueError(f"Recording {recording_id} not found")
+
+    async def _finish(status: str, reason: str, **extra: Any) -> dict[str, Any]:
+        await call_recordings_repo.set_ai_match_result(recording_id, status=status, reason=reason)
+        return {"status": status, "reason": reason, "recording_id": recording_id, **extra}
+
+    if not force and recording.get("ai_match_status") in AI_MATCH_STATUSES_FINAL:
+        return {"status": recording["ai_match_status"], "reason": recording.get("ai_match_reason") or "", "recording_id": recording_id}
+    if recording.get("linked_ticket_id"):
+        return await _finish("already_linked", "Recording is already linked to a ticket", ticket_id=recording["linked_ticket_id"])
+    transcription = str(recording.get("transcription") or "").strip()
+    if not transcription:
+        raise ValueError("Recording has no transcription. Please transcribe it first.")
+    if not await ai_consent.is_ai_allowed_for_call(recording):
+        return await _finish("opted_out", "A party to the call opted out of AI processing")
+
+    contact = await _call_contact(recording)
+    candidates = await ai_ticket_matching.find_open_ticket_candidates(**contact)
+    if not candidates:
+        return await _finish("no_candidates", "No open tickets found for the caller or their company")
+
+    call_date = recording.get("call_date")
+    decision = await ai_ticket_matching.analyse_call_for_ticket(
+        transcription,
+        candidates,
+        call_context={
+            "date": call_date.isoformat() if isinstance(call_date, datetime) else None,
+            "contact": _call_party_name(recording),
+            "duration_seconds": recording.get("duration_seconds"),
+        },
+    )
+    if decision is None:
+        return await _finish("failed", "The AI provider gave no usable answer")
+    ticket_id = decision.get("ticket_id")
+    if not ticket_id:
+        return await _finish("no_match", decision.get("reason") or "Call did not match an open ticket")
+
+    notes = decision.get("notes") or _summary_fallback(transcription)
+    reply = await tickets_repo.create_reply(
+        ticket_id=int(ticket_id),
+        author_id=None,
+        body=_call_notes_html(recording, notes, decision.get("reason") or ""),
+        is_internal=True,
+        external_reference=f"call-recording:{recording_id}",
+        author_display_name="Call recording AI",
+        is_not_resolution_step=True,
+    )
+    await call_recordings_repo.link_recording_to_ticket(recording_id, int(ticket_id))
+
+    existing = await ticket_tasks_repo.list_tasks(int(ticket_id))
+    existing_names = {str(task.get("task_name") or "").strip().lower() for task in existing}
+    next_order = max((int(task.get("sort_order") or 0) for task in existing), default=-1) + 1
+    tasks_added: list[str] = []
+    for task_name in decision.get("tasks") or []:
+        if task_name.lower() in existing_names:
+            continue
+        await ticket_tasks_repo.create_task(ticket_id=int(ticket_id), task_name=task_name, sort_order=next_order)
+        existing_names.add(task_name.lower())
+        next_order += 1
+        tasks_added.append(task_name)
+
+    ticket = await tickets_repo.get_ticket(int(ticket_id))
+    if ticket:
+        await tickets_service.emit_ticket_updated_event(ticket, actor_type="system", reply=reply)
+    tickets_service.schedule_ticket_ai_refresh(int(ticket_id))
+
+    logger.info(
+        "Filed call recording {} into ticket {} with {} task(s)", recording_id, ticket_id, len(tasks_added)
+    )
+    return await _finish(
+        "matched",
+        decision.get("reason") or "",
+        ticket_id=int(ticket_id),
+        tasks_added=tasks_added,
+    )
+
+
+async def auto_file_recording(recording_id: int) -> dict[str, Any] | None:
+    """Run AI ticket filing after transcription; never raises."""
+    if not ai_ticket_matching_enabled():
+        return None
+    try:
+        return await file_recording_to_open_ticket(recording_id)
+    except Exception as exc:
+        logger.error(f"AI ticket filing failed for recording {recording_id}: {exc}")
+        try:
+            await call_recordings_repo.set_ai_match_result(recording_id, status="failed", reason=str(exc)[:500])
+        except Exception:
+            logger.exception("Could not record AI ticket filing failure")
+        return None
