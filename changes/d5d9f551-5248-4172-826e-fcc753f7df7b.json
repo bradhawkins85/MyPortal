@@ -1,0 +1,7 @@
+{
+  "guid": "d5d9f551-5248-4172-826e-fcc753f7df7b",
+  "occurred_at": "2026-12-01T02:28Z",
+  "change_type": "Improvement",
+  "summary": "Microsoft 365 Diagnostics now opens from the Microsoft 365 page's section list, below Signatures, instead of the main sidebar.",
+  "content_hash": "a5ceb756019a3c4ac0d48b8d0afdc5383f79b470e62626886ff16e3c82fa3365"
+}
