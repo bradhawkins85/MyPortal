@@ -20703,6 +20703,90 @@ a.shop-product-card {
   color: var(--hf-accent-strong);
 }
 
+.ce-ticket-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ce-ticket-list__link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+  color: var(--hf-copy);
+  text-decoration: none;
+}
+
+.ce-ticket-list__link:hover {
+  border-color: var(--hf-line-strong);
+  background: var(--hf-panel-raised);
+}
+
+.ce-ticket-list__link:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+
+.ce-ticket-list__number {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-accent-soft);
+  color: var(--hf-copy-strong);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ce-ticket-list__subject {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--hf-copy-strong);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ce-ticket-list__link:hover .ce-ticket-list__subject {
+  text-decoration: underline;
+}
+
+.ce-ticket-list__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+}
+
+.ce-ticket-list__updated {
+  color: var(--hf-muted);
+  font-size: 0.875em;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .ce-ticket-list__link {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ce-ticket-list__subject {
+    white-space: normal;
+  }
+
+  .ce-ticket-list__meta {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
 /* Closures ---------------------------------------------------------------- */
 
 .ce-closure.scf-item {
