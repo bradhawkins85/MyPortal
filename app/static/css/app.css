@@ -20821,6 +20821,37 @@ a.shop-product-card {
   color: var(--hf-muted);
 }
 
+.billing-contact-item {
+  gap: var(--space-gap-roomy);
+}
+
+.billing-contact-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.billing-contact-email-form {
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--space-gap-roomy);
+  min-width: 0;
+}
+
+.billing-contact-email-form__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-gap-roomy);
+}
+
+.billing-contact-email-form__field {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .ce-workspace .billing-contacts-list > [data-empty-message] {
   margin: 0;
   padding: var(--space-gap-roomy);

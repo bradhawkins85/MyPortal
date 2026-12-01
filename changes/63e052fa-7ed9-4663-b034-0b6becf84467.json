@@ -1,0 +1,7 @@
+{
+  "guid": "63e052fa-7ed9-4663-b034-0b6becf84467",
+  "occurred_at": "2026-12-01T00:12Z",
+  "change_type": "Feature",
+  "summary": "Billing contacts on the Edit company page can now include any email address, not just staff members, so renewal reminders and price change notices can go to an accounts inbox or external bookkeeper.",
+  "content_hash": "a00e511e89e7e6e72b3efd3af32da5a93635ae80156b2f98de7d37adccfa2b70"
+}

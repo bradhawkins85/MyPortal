@@ -558,6 +558,33 @@ async def _record_issue(
     )
 
 
+async def _billing_recipient_emails(company_id: int, primary_email: str) -> list[str]:
+    """Return every valid billing contact email, starting with ``primary_email``.
+
+    Includes staff billing contacts and custom billing email addresses, without
+    duplicates (compared case-insensitively).
+    """
+    recipients = [primary_email]
+    seen = {primary_email.lower()}
+    contacts = await billing_contacts_repo.list_billing_contacts_for_company(company_id)
+    for contact in contacts:
+        raw_email = str(contact.get("email") or "").strip()
+        if not raw_email:
+            continue
+        try:
+            normalised = validate_email(
+                raw_email, check_deliverability=False
+            ).normalized
+        except EmailNotValidError:
+            continue
+        if normalised.lower() in seen:
+            continue
+        seen.add(normalised.lower())
+        recipients.append(normalised)
+    return recipients
+
+
+
 async def _process_reminder(
     *,
     company: dict[str, Any],
@@ -648,7 +675,7 @@ async def _process_reminder(
     ):
         sent, _ = await email_service.send_email(
             subject=subject,
-            recipients=[billing_email],
+            recipients=await _billing_recipient_emails(company_id, billing_email),
             html_body=html_message,
             text_body=message,
         )
