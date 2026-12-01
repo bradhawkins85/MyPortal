@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function setup(responses, {blockPopups = false} = {}) {
+function setup(responses, {blockPopups = false, stored = null, connect = null} = {}) {
   class Element {
     constructor() { this.hidden = true; this.attributes = {}; this.listeners = {}; this.classList = {toggle() {}}; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
@@ -26,11 +26,26 @@ function setup(responses, {blockPopups = false} = {}) {
   const tab = {closed: false, opener: {}, document: {title: '', body: {textContent: ''}}, location: {},
     close() { this.closed = true; }};
   tab.location.replace = url => { tab.location.href = url; };
-  const window = {location: {}, open: (...args) => { opened.push(args); return blockPopups ? null : tab; }};
+  // sessionStorage for this tab; a reload keeps it.
+  const storage = {items: stored ? {'myportal.rmm.remoteSession': JSON.stringify(stored)} : {},
+    getItem(key) { return Object.prototype.hasOwnProperty.call(this.items, key) ? this.items[key] : null; },
+    setItem(key, value) { this.items[key] = String(value); },
+    removeItem(key) { delete this.items[key]; }};
+  // Connect on a finished activation run in the script runs table.
+  const connectButton = new Element();
+  connectButton.dataset = connect || {};
+  connectButton.closest = selector => selector === '[data-rmm-remote-connect]' ? connectButton : null;
+  const runRow = {querySelector: () => connectButton};
+  const window = {location: {}, sessionStorage: storage,
+    open: (...args) => { opened.push(args); return blockPopups ? null : tab; }};
   const document = {
     addEventListener: (name, callback) => { if (name === 'click') clicks.push(callback); },
-    querySelector: selector => selector === '[data-rmm-remote-status]' ? box : null,
-    querySelectorAll: selector => selector === '[data-rmm-remote]' ? [button] : [],
+    querySelector: selector => selector === '[data-rmm-remote-status]' ? box
+      : selector.startsWith('[data-rmm-run-row=') ? runRow : null,
+    querySelectorAll: selector => [
+      ...(selector.split(', ').includes('[data-rmm-remote]') ? [button] : []),
+      ...(selector.split(', ').includes('[data-rmm-remote-connect]') ? [connectButton] : []),
+    ],
   };
   vm.runInNewContext(fs.readFileSync('app/static/js/rmm_remote_control.js', 'utf8'), {
     window, document, Element,
@@ -43,8 +58,12 @@ function setup(responses, {blockPopups = false} = {}) {
     setTimeout: callback => { timers.push(callback); return timers.length; },
     clearTimeout() {},
   });
-  return {message, link, button, box, dismiss, opened, window, requests, tab,
+  return {message, link, button, box, dismiss, opened, window, requests, tab, storage, connectButton,
     click: async () => { for (const click of clicks) await click({target: button, preventDefault() {}}); },
+    clickConnect: async () => {
+      for (const click of clicks) await click({target: connectButton, preventDefault() {}});
+    },
+    settle: () => new Promise(resolve => setImmediate(resolve)),
     poll: async () => { timers.shift()(); await new Promise(resolve => setImmediate(resolve)); },
   };
 }
@@ -195,4 +214,64 @@ test('the status box can be dismissed and stays closed while the session finishe
   // Starting another session shows the box again.
   await app.click();
   assert.equal(app.box.hidden, false);
+});
+
+const rustdeskActivating = {id: 7, run_id: 70, label: 'RustDesk', status: 'activating', run_status: 'running'};
+const rustdeskReady = {id: 7, run_id: 70, label: 'RustDesk', mode: 'remote', status: 'ready',
+  launch_url: 'rustdesk://connection/new/123?password=x'};
+
+test('a reload while the script runs picks the session up and still opens it', async () => {
+  // First page: the session is switching on and is remembered for the tab.
+  const before = setup([rustdeskActivating], {});
+  before.button.dataset = {rmmRemote: 'rustdesk', rmmRemoteAsset: '10', rmmRemoteName: 'PC'};
+  await before.click();
+  const stored = JSON.parse(before.storage.getItem('myportal.rmm.remoteSession'));
+  assert.equal(stored.id, 7);
+  assert.equal(stored.target, ' on PC');
+
+  // Reloaded page: progress shows again and RustDesk opens once the device reports back.
+  const after = setup([rustdeskActivating, rustdeskReady], {stored});
+  await after.settle();
+  assert.equal(after.requests[0].url, '/api/rmm/remote-sessions/7');
+  assert.match(after.message.textContent, /Switching on RustDesk on PC: the script is running/);
+  assert.equal(after.box.hidden, false);
+  assert.equal(after.button.disabled, true);
+  await after.poll();
+  assert.equal(after.window.location.href, rustdeskReady.launch_url);
+  assert.equal(after.link.href, rustdeskReady.launch_url);
+  assert.equal(after.link.hidden, false);
+  assert.equal(after.button.disabled, false);
+  assert.equal(after.connectButton.hidden, false);
+  assert.equal(after.storage.getItem('myportal.rmm.remoteSession'), null);
+});
+
+test('a remembered session that is too old is forgotten', async () => {
+  const app = setup([], {stored: {id: 7, startedAt: Date.now() - 11 * 60 * 1000, target: ''}});
+  await app.settle();
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.storage.getItem('myportal.rmm.remoteSession'), null);
+});
+
+const connectData = {rmmRemoteConnect: '7', rmmRemoteConnectProvider: 'rustdesk', rmmRemoteConnectMode: 'remote',
+  rmmRemoteConnectAsset: '10', rmmRemoteConnectName: 'PC'};
+
+test('Connect opens the last session again while its link lasts', async () => {
+  const app = setup([rustdeskReady], {connect: connectData});
+  await app.clickConnect();
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests[0].url, '/api/rmm/remote-sessions/7');
+  assert.equal(app.window.location.href, rustdeskReady.launch_url);
+  assert.match(app.message.textContent, /RustDesk is opening on PC/);
+});
+
+test('Connect switches on a new session of the same kind once the last one has ended', async () => {
+  const ended = {...rustdeskReady, status: 'expired', launch_url: null};
+  const app = setup([ended, {...rustdeskActivating, id: 8, run_id: 80}, {...rustdeskReady, id: 8, run_id: 80}],
+    {connect: connectData});
+  await app.clickConnect();
+  assert.equal(app.requests[1].url, '/api/rmm/assets/10/remote-control');
+  assert.deepEqual(JSON.parse(app.requests[1].options.body), {provider: 'rustdesk', mode: 'remote'});
+  assert.match(app.message.textContent, /Switching on RustDesk on PC/);
+  await app.poll();
+  assert.equal(app.window.location.href, rustdeskReady.launch_url);
 });

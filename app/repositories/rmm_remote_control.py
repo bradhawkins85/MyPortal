@@ -109,6 +109,21 @@ async def get_session_for_run(run_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+async def sessions_for_runs(run_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """The remote session each activation run belongs to, keyed by run id."""
+
+    ids = sorted({int(run_id) for run_id in run_ids})
+    if not ids:
+        return {}
+    placeholders = ", ".join(["%s"] * len(ids))
+    rows = await db.fetch_all(
+        "SELECT id, run_id, provider, mode, asset_id FROM rmm_remote_sessions "  # nosec B608 - placeholders only
+        "WHERE run_id IN (" + placeholders + ")",
+        tuple(ids),
+    )
+    return {int(row["run_id"]): dict(row) for row in rows or [] if row.get("run_id") is not None}
+
+
 async def store_values(session_id: int, values_encrypted: str) -> None:
     await db.execute(
         "UPDATE rmm_remote_sessions SET values_encrypted = %s WHERE id = %s AND status = 'activating'",

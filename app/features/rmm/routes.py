@@ -44,6 +44,7 @@ from app.repositories import assets as assets_repo
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_live as rmm_live_repo
 from app.repositories import rmm_script_result_rules as result_rules_repo
+from app.repositories import rmm_remote_control as rmm_remote_control_repo
 from app.security.client_ip import get_client_ip
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
@@ -172,6 +173,21 @@ def _script_tree(groups: list[dict[str, Any]]) -> dict[str, Any]:
     return finish(root)
 
 
+async def _attach_remote_sessions(runs: list[dict[str, Any]], providers: set[str]) -> None:
+    """Give each remote control activation run its session, so the table can offer Connect."""
+
+    run_ids = [int(run["id"]) for run in runs if run.get("run_source") == rmm_remote_control.RUN_SOURCE]
+    sessions = await rmm_remote_control_repo.sessions_for_runs(run_ids)
+    for run in runs:
+        session = sessions.get(int(run["id"])) if run.get("run_source") == rmm_remote_control.RUN_SOURCE else None
+        if session and session.get("provider") in providers:
+            run["remote_session"] = {
+                "id": int(session["id"]),
+                "provider": session["provider"],
+                "mode": session.get("mode") or "remote",
+            }
+
+
 async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) -> dict[str, Any]:
     """The asset page's Scripts card: the device's RMM agent and its script run history."""
 
@@ -187,6 +203,9 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
             company_id=company_id, asset_id=asset_id, limit=rmm_repo.ASSET_RUN_HISTORY_LIMIT
         )
     ]
+    remote_control = await rmm_remote_control.enabled_providers(company_id) if can_run and agent else []
+    if remote_control:
+        await _attach_remote_sessions(runs, {item["provider"] for item in remote_control})
     return {
         "agent": _serialise({key: agent.get(key) for key in _AGENT_PUBLIC_FIELDS}) if agent else None,
         "deploy": deploy,
@@ -199,7 +218,7 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
         "can_run": can_run,
         "agent_state": rmm_scripts.agent_state(agent),
         # RustDesk and MeshCentral are switched on through the agent, so they need one.
-        "remote_control": await rmm_remote_control.enabled_providers(company_id) if can_run and agent else [],
+        "remote_control": remote_control,
         "command_languages": rmm_commands.languages_for(agent) if can_run and agent else [],
         "tray_repair": bool(can_run and rmm_tray_repair.supported(agent)),
         "uninstall": bool(can_run and rmm_agent_uninstall.supported(agent)),
