@@ -2730,7 +2730,7 @@ async def _scc_invoke_command(
             ) from exc
     if response.status_code not in (200, 201, 204):
         error_detail = _exo_error_detail(response)
-        raw_body = " ".join(getattr(response, "text", "") or "").split()
+        raw_body = (getattr(response, "text", "") or "").split()
         raw_detail = " ".join(raw_body)[:2000]
         log_error(
             "Security & Compliance InvokeCommand failed",
@@ -2754,7 +2754,21 @@ async def _scc_invoke_command(
         detail_suffix = f": {error_detail}" if error_detail else ""
         if response.status_code in (401, 403):
             claims = _jwt_claims(scc_token)
-            if claims and claims.get("adminconsenttoken"):
+            rbac_denied = "is not allowed to call" in f"{error_detail} {raw_detail}".lower()
+            if response.status_code == 403 and rbac_denied:
+                # Purview authenticated the caller and consent is in place;
+                # the cmdlet is missing from the caller's Purview role groups.
+                upn = claims.get("upn") or claims.get("preferred_username") or "the signed-in administrator"
+                interpretation = (
+                    f"Purview refused the cmdlet for {upn}: that account has no "
+                    f"Microsoft Purview role that includes {cmdlet_name}. In the "
+                    "Microsoft Purview portal (Settings → Roles and scopes → Role "
+                    "groups) add the account to Organization Management or "
+                    "Compliance Administrator, or reconnect the company as a "
+                    "Global Administrator, then wait up to an hour for the role "
+                    "to apply"
+                )
+            elif claims and claims.get("adminconsenttoken"):
                 interpretation = (
                     "adminconsenttoken present = the consent is valid; the "
                     "rejection is the administrator's tenant-side role"
