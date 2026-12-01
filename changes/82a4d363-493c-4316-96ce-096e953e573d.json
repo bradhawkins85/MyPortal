@@ -1,0 +1,7 @@
+{
+  "guid": "82a4d363-493c-4316-96ce-096e953e573d",
+  "occurred_at": "2026-12-01T23:41Z",
+  "change_type": "Feature",
+  "summary": "Inbound SMS messages are now added to the sender's related open ticket when the AI judges the reply relevant, and transcribed calls automatically add call notes and agreed follow-up tasks to the caller's related open ticket, so techs on the road no longer need to update tickets by hand.",
+  "content_hash": "207131ea627d8e02ec9df8e6f10fa398d01a76df038b1ca4a3b48c888722db26"
+}
