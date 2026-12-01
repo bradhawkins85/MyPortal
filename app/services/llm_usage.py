@@ -115,6 +115,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.time_entry_drafts", "draft_time_entry"),),
     ),
     LLMFeature(
+        "agent_actions", "Agent ticket actions",
+        "Turns a technician's request in the Agent into ticket actions they confirm.",
+        callers=(("app.services.agent_actions", "propose"),),
+    ),
+    LLMFeature(
         "ticket_reply_suggestions", "Ticket reply suggestions",
         "Drafts suggested replies for technicians.",
         callers=(("app.services.ticket_reply_suggestions", "suggest_reply"),),
