@@ -3847,6 +3847,22 @@ async def invoke_llm_with_settings(
     return await _invoke_ollama(settings, pinned, allow_fallback=False)
 
 
+# llama.cpp counts a reasoning model's thinking (``reasoning_content``)
+# against ``max_tokens``. Budgets sized for the final answer alone ran out
+# mid-thought with finish_reason="length" and an empty answer, so local
+# llama.cpp requests always leave this much room for reasoning first.
+_LLAMACPP_MIN_MAX_TOKENS = 2048
+
+
+def _chat_completion_max_tokens(provider: str, requested: Any) -> Any:
+    if provider != "llamacpp":
+        return requested
+    try:
+        return max(int(requested), _LLAMACPP_MIN_MAX_TOKENS)
+    except (TypeError, ValueError):
+        return requested
+
+
 async def _invoke_ollama(
     settings: Mapping[str, Any],
     payload: Mapping[str, Any],
@@ -3965,7 +3981,9 @@ async def _invoke_ollama_once(
         if payload.get("temperature") is not None:
             body["temperature"] = payload.get("temperature")
         if payload.get("max_tokens") is not None:
-            body["max_tokens"] = payload.get("max_tokens")
+            body["max_tokens"] = _chat_completion_max_tokens(
+                provider, payload.get("max_tokens")
+            )
         if payload.get("response_format") is not None:
             body["response_format"] = payload.get("response_format")
         elif payload.get("format") == "json":

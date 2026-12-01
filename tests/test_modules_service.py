@@ -501,6 +501,41 @@ def test_invoke_ollama_supports_llamacpp_openai_compatible_endpoint(monkeypatch)
     assert client_factory.captured_kwargs["url"] == "http://llama.local:8080/v1/chat/completions"
     assert "Authorization" not in client_factory.captured_kwargs["headers"]
 
+
+def test_chat_completion_max_tokens_leaves_room_for_llamacpp_reasoning():
+    # A reasoning model on llama.cpp spent all 600 triage tokens thinking and
+    # returned empty content with finish_reason="length".
+    assert modules._chat_completion_max_tokens("llamacpp", 600) == modules._LLAMACPP_MIN_MAX_TOKENS
+    assert modules._chat_completion_max_tokens("llamacpp", 4096) == 4096
+    assert modules._chat_completion_max_tokens("openai", 600) == 600
+    assert modules._chat_completion_max_tokens("llamacpp", "bad") == "bad"
+
+
+def test_invoke_ollama_raises_llamacpp_max_tokens_floor(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monitor = modules._webhook_monitor()
+    monkeypatch.setattr(monitor, "create_manual_event", AsyncMock(return_value={"id": 24}))
+    monkeypatch.setattr(modules, "_record_success", AsyncMock(return_value={"id": 24, "status": "succeeded"}))
+    monkeypatch.setattr(modules.llm_usage, "record_usage", AsyncMock())
+
+    class FakeResponse:
+        status_code = 200
+        text = json.dumps({"choices": [{"message": {"content": "{}"}}]})
+        request = httpx.Request("POST", "http://example.com")
+        def raise_for_status(self):
+            return None
+
+    client_factory = _AsyncClientFactory(FakeResponse())
+    monkeypatch.setattr(modules.httpx, "AsyncClient", lambda *a, **kw: client_factory)
+
+    asyncio.run(modules._invoke_ollama_once(
+        {"provider": "llamacpp", "base_url": "http://llama.local:8484", "model": "gemma4:e2b"},
+        {"prompt": "Hi", "max_tokens": 600, "format": "json"},
+    ))
+
+    assert client_factory.captured_kwargs["json"]["max_tokens"] == modules._LLAMACPP_MIN_MAX_TOKENS
+
 def test_invoke_ollama_records_event_failure(monkeypatch):
     async def fake_enqueue_event(**kwargs):
         return {"id": 4, "status": "pending", "attempt_count": 0}
