@@ -282,7 +282,6 @@
           {% set can_access_dmarc = feature_pack_available('dmarc') and (is_super_admin or menu_access.get('menu.dmarc') in ['read', 'write']) %}
           {% set can_access_m365_configuration = is_super_admin or menu_access.get('menu.m365.configuration') in ['read', 'write'] %}
           {% set can_access_m365_licenses = is_super_admin or menu_access.get('menu.m365.licenses') in ['read', 'write'] %}
-          {% set can_access_m365_diagnostics = is_super_admin or menu_access.get('menu.m365.diagnostics') in ['read', 'write'] %}
           {% set can_access_m365_signatures = is_super_admin or menu_access.get('menu.m365.signatures') in ['read', 'write'] %}
           {% set can_access_m365_out_of_office = is_super_admin or menu_access.get('menu.m365.out_of_office') in ['read', 'write'] %}
           {% set can_access_compliance_checks_library = is_super_admin or menu_access.get('menu.compliance_checks.library') in ['read', 'write'] %}
@@ -337,7 +336,6 @@
             {% set can_manage_licenses = false %}
             {% set can_access_m365_configuration = false %}
             {% set can_access_m365_licenses = false %}
-            {% set can_access_m365_diagnostics = false %}
             {% set can_access_m365_signatures = false %}
             {% set can_access_m365_out_of_office = false %}
             {% set can_access_m365_spam_purge = false %}
@@ -844,16 +842,6 @@
                       <svg viewBox="0 0 24 24" focusable="false"><path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
                     </span>
                     Licenses
-                  </a>
-                </li>
-                {% endif %}
-                {% if can_access_m365_diagnostics %}
-                <li class="menu__subitem">
-                  <a href="/m365/diagnostics" {% if current_path.startswith('/m365/diagnostics') %}aria-current="page"{% endif %}>
-                    <span class="menu__icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" focusable="false"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zM16.2 13H19v6h-2.8z"/></svg>
-                    </span>
-                    Diagnostics
                   </a>
                 </li>
                 {% endif %}

@@ -60,3 +60,15 @@ def test_guided_setup_has_three_steps_with_completion_ticks() -> None:
     assert 'step_top(3, "Verify and activate", activate_done)' in source
     assert "m365-step--done" in source and "Completed" in source
     assert "{% set consent_done = has_credentials and consent_granted %}" in source
+
+
+def test_diagnostics_is_linked_from_the_workspace_nav_not_the_sidebar() -> None:
+    source = TEMPLATE_PATH.read_text(encoding="utf-8")
+    base = (ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
+
+    signatures = source.index('("signatures", "Signatures", "", true)')
+    diagnostics = source.index('("diagnostics", "Diagnostics", "", is_super_admin, "/m365/diagnostics")')
+    assert signatures < diagnostics
+    # A page link carries no data-ae-link, so the workspace JS lets it navigate.
+    assert '<a class="ce-nav__link" href="{{ item[4] }}">' in source
+    assert 'href="/m365/diagnostics"' not in base

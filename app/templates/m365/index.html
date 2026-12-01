@@ -88,6 +88,7 @@
         ("Workloads", [
           ("sync", "Synchronisation", "", true),
           ("signatures", "Signatures", "", true),
+          ("diagnostics", "Diagnostics", "", is_super_admin, "/m365/diagnostics"),
         ]),
       ] %}
       {% for group_label, items in m365_groups %}
@@ -96,11 +97,18 @@
           <div class="ce-nav__group" data-ae-nav-group>
             <p class="ce-nav__group-title" id="m365-nav-group-{{ loop.index }}">{{ group_label }}</p>
             <ul class="ce-nav__list" aria-labelledby="m365-nav-group-{{ loop.index }}">
-              {% for key, label, count, _visible in visible_items %}
+              {% for item in visible_items %}
+                {% set key, label, count = item[0], item[1], item[2] %}
+                {% if item | length > 4 %}
+                <li><a class="ce-nav__link" href="{{ item[4] }}">
+                  <span class="ce-nav__label">{{ label }}</span>
+                </a></li>
+                {% else %}
                 <li><a class="ce-nav__link" href="#m365-{{ key }}" data-ae-link="{{ key }}">
                   <span class="ce-nav__label">{{ label }}</span>
                   {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
                 </a></li>
+                {% endif %}
               {% endfor %}
             </ul>
           </div>
