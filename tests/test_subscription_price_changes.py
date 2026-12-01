@@ -45,7 +45,7 @@ async def test_remove_billing_contact(monkeypatch):
 @pytest.mark.anyio("asyncio")
 async def test_list_billing_contacts_for_company(monkeypatch):
     """Test listing billing contacts for a company."""
-    mock_fetch_all = AsyncMock(return_value=[
+    mock_fetch_all = AsyncMock(side_effect=[[
         {
             "id": 1,
             "company_id": 5,
@@ -64,14 +64,28 @@ async def test_list_billing_contacts_for_company(monkeypatch):
             "first_name": "Jane",
             "last_name": "Smith",
         },
-    ])
+    ], [
+        {
+            "id": 7,
+            "company_id": 5,
+            "email": "accounts@example.org",
+            "name": "Accounts team",
+            "created_at": "2025-01-02",
+        },
+    ]])
     
     with patch("app.repositories.billing_contacts.db.fetch_all", mock_fetch_all):
         contacts = await billing_contacts_repo.list_billing_contacts_for_company(5)
         
-        assert len(contacts) == 2
+        assert len(contacts) == 3
         assert contacts[0]["email"] == "test1@example.com"
+        assert contacts[0]["kind"] == "staff"
         assert contacts[1]["email"] == "test2@example.com"
+        assert contacts[2]["email"] == "accounts@example.org"
+        assert contacts[2]["kind"] == "email"
+        assert contacts[2]["staff_id"] is None
+        assert contacts[2]["email_id"] == 7
+        assert contacts[2]["name"] == "Accounts team"
 
 
 @pytest.mark.anyio("asyncio")

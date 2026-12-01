@@ -1681,7 +1681,7 @@
         <header class="ce-section__header">
           <div class="ce-section__heading">
             <h2 class="card__title" id="ce-billing-contacts-title">Billing contacts</h2>
-            <p class="card__subtitle">Manage staff members who receive billing notifications for this company, including subscription price changes.</p>
+            <p class="card__subtitle">Choose who receives billing notifications for this company, such as renewal reminders and subscription price changes. Add staff members or any other email address, like an accounts inbox or an external bookkeeper.</p>
           </div>
         </header>
         <div class="ce-section__body">
@@ -1695,11 +1695,46 @@
                 </option>
               {% endfor %}
             </select>
-            <p class="form-helper">Select a staff member to add as a billing contact for price change notifications.</p>
+            <p class="form-helper">Select a staff member to add as a billing contact.</p>
           </div>
+          <fieldset class="form-field billing-contact-email-form" data-billing-email-form>
+            <legend class="form-label">Add another email address</legend>
+            <div class="billing-contact-email-form__row">
+              <div class="billing-contact-email-form__field">
+                <label class="form-label" for="billing-contact-email-input">Email address</label>
+                <input class="form-input" type="email" id="billing-contact-email-input" maxlength="255" autocomplete="off" placeholder="accounts@example.com" data-billing-email-input />
+              </div>
+              <div class="billing-contact-email-form__field">
+                <label class="form-label" for="billing-contact-email-name">Name <span class="text-muted">optional</span></label>
+                <input class="form-input" type="text" id="billing-contact-email-name" maxlength="255" autocomplete="off" placeholder="Accounts team" data-billing-email-name />
+              </div>
+              <button type="button" class="button button--secondary" data-billing-email-add>+ Add email</button>
+            </div>
+            <p class="form-helper">Use this for addresses that are not staff members, such as a shared accounts inbox.</p>
+            <p class="form-error" role="alert" data-billing-email-error hidden></p>
+          </fieldset>
           <div class="billing-contacts-list" id="billing-contacts-list">
             {% if billing_contacts %}
               {% for contact in billing_contacts %}
+                {% if contact.kind == 'email' %}
+                <div class="billing-contact-item" data-email-id="{{ contact.email_id }}">
+                  <div class="billing-contact-info">
+                    <span class="billing-contact-email">{{ contact.email }}</span>
+                    {% if contact.name %}
+                      <span class="billing-contact-name">{{ contact.name }}</span>
+                    {% endif %}
+                  </div>
+                  <span class="status status--neutral">Custom email</span>
+                  <button 
+                    type="button" 
+                    class="button button--ghost button--small" 
+                    data-billing-email-remove="{{ contact.email_id }}"
+                    title="Remove billing contact"
+                  >
+                    Remove
+                  </button>
+                </div>
+                {% else %}
                 <div class="billing-contact-item" data-staff-id="{{ contact.staff_id }}">
                   <div class="billing-contact-info">
                     <span class="billing-contact-email">{{ contact.email }}</span>
@@ -1707,6 +1742,7 @@
                       <span class="billing-contact-name">{{ contact.first_name }} {{ contact.last_name }}</span>
                     {% endif %}
                   </div>
+                  <span class="status status--info">Staff</span>
                   <button 
                     type="button" 
                     class="button button--ghost button--small" 
@@ -1716,6 +1752,7 @@
                     Remove
                   </button>
                 </div>
+                {% endif %}
               {% endfor %}
             {% else %}
               <p class="text-muted" data-empty-message>No billing contacts configured yet.</p>
@@ -3128,16 +3165,84 @@
           }
         });
         
+        // Handle adding a custom (non-staff) billing email
+        const emailInput = document.querySelector('[data-billing-email-input]');
+        const emailName = document.querySelector('[data-billing-email-name]');
+        const emailAdd = document.querySelector('[data-billing-email-add]');
+        const emailError = document.querySelector('[data-billing-email-error]');
+
+        function showEmailError(message) {
+          if (!emailError) return;
+          emailError.textContent = message || '';
+          emailError.hidden = !message;
+        }
+
+        async function addCustomEmail() {
+          const email = (emailInput?.value || '').trim();
+          const name = (emailName?.value || '').trim();
+          if (!email) {
+            showEmailError('Enter an email address.');
+            emailInput?.focus();
+            return;
+          }
+          if (emailInput && !emailInput.checkValidity()) {
+            showEmailError('Enter a valid email address.');
+            emailInput.focus();
+            return;
+          }
+          showEmailError('');
+          emailAdd.disabled = true;
+          try {
+            const response = await fetch(`/admin/companies/${companyId}/billing-contacts/emails/add`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': document.querySelector('input[name="_csrf"]')?.value || ''
+              },
+              body: JSON.stringify({ email, name })
+            });
+            if (response.ok) {
+              const data = await response.json();
+              const existing = list.querySelector(`[data-email-id="${CSS.escape(String(data.contact.email_id))}"]`);
+              if (!existing) addBillingContactToList(data.contact);
+              emailInput.value = '';
+              if (emailName) emailName.value = '';
+            } else {
+              const error = await response.json().catch(() => ({}));
+              showEmailError(error.detail || 'Failed to add billing email.');
+            }
+          } catch (err) {
+            console.error('Error adding billing email:', err);
+            showEmailError('Failed to add billing email.');
+          } finally {
+            emailAdd.disabled = false;
+          }
+        }
+
+        if (emailAdd) {
+          emailAdd.addEventListener('click', addCustomEmail);
+          [emailInput, emailName].forEach(function(input) {
+            input?.addEventListener('keydown', function(e) {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addCustomEmail();
+              }
+            });
+          });
+        }
+
         // Handle removing billing contact
         list.addEventListener('click', async function(e) {
-          const btn = e.target.closest('[data-billing-contact-remove]');
+          const btn = e.target.closest('[data-billing-contact-remove], [data-billing-email-remove]');
           if (!btn) return;
           
-          const staffId = btn.dataset.billingContactRemove;
           const item = btn.closest('.billing-contact-item');
+          const removeUrl = btn.dataset.billingEmailRemove
+            ? `/admin/companies/${companyId}/billing-contacts/emails/${encodeURIComponent(btn.dataset.billingEmailRemove)}/remove`
+            : `/admin/companies/${companyId}/billing-contacts/${encodeURIComponent(btn.dataset.billingContactRemove)}/remove`;
           
           try {
-            const response = await fetch(`/admin/companies/${companyId}/billing-contacts/${staffId}/remove`, {
+            const response = await fetch(removeUrl, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -3165,19 +3270,30 @@
           const emptyMsg = list.querySelector('[data-empty-message]');
           if (emptyMsg) emptyMsg.remove();
           
-          const fullName = [contact.first_name, contact.last_name].filter(Boolean).join(' ');
+          const isEmail = contact.kind === 'email';
+          const fullName = isEmail
+            ? (contact.name || '')
+            : [contact.first_name, contact.last_name].filter(Boolean).join(' ');
           const item = document.createElement('div');
           item.className = 'billing-contact-item';
-          item.dataset.staffId = contact.staff_id;
+          if (isEmail) {
+            item.dataset.emailId = contact.email_id;
+          } else {
+            item.dataset.staffId = contact.staff_id;
+          }
+          const removeAttr = isEmail
+            ? `data-billing-email-remove="${escapeHtml(String(contact.email_id))}"`
+            : `data-billing-contact-remove="${escapeHtml(String(contact.staff_id))}"`;
           item.innerHTML = `
             <div class="billing-contact-info">
               <span class="billing-contact-email">${escapeHtml(contact.email)}</span>
               ${fullName ? `<span class="billing-contact-name">${escapeHtml(fullName)}</span>` : ''}
             </div>
+            <span class="status ${isEmail ? 'status--neutral' : 'status--info'}">${isEmail ? 'Custom email' : 'Staff'}</span>
             <button 
               type="button" 
               class="button button--ghost button--small" 
-              data-billing-contact-remove="${contact.staff_id}"
+              ${removeAttr}
               title="Remove billing contact"
             >
               Remove

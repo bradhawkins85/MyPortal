@@ -2768,6 +2768,94 @@ async def admin_remove_billing_contact(
     return JSONResponse({"success": True})
 
 
+async def admin_add_billing_contact_email(company_id: int, request: Request):
+    """Add a custom (non-staff) email address as a billing contact."""
+    from email_validator import EmailNotValidError, validate_email
+
+    from app.repositories import billing_contacts as billing_contacts_repo
+    from app.repositories import companies as company_repo
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, Mapping):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid request body"
+        )
+
+    raw_email = str(payload.get("email") or "").strip()
+    if not raw_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Email address required"
+        )
+    if len(raw_email) > 255:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Email address is too long"
+        )
+    try:
+        email = validate_email(raw_email, check_deliverability=False).normalized
+    except EmailNotValidError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid email address: {exc}",
+        )
+
+    name = str(payload.get("name") or "").strip()[:255] or None
+
+    company = await company_repo.get_company_by_id(company_id)
+    if not company:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Company not found"
+        )
+
+    staff_contacts = await billing_contacts_repo.list_staff_billing_contacts_for_company(
+        company_id
+    )
+    if any(
+        str(contact.get("email") or "").strip().lower() == email.lower()
+        for contact in staff_contacts
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That address already belongs to a staff billing contact",
+        )
+
+    contact = await billing_contacts_repo.add_billing_contact_email(
+        company_id, email, name
+    )
+    return JSONResponse(
+        {
+            "success": True,
+            "contact": {
+                "kind": "email",
+                "email_id": contact.get("email_id"),
+                "staff_id": None,
+                "email": contact.get("email"),
+                "name": contact.get("name"),
+            },
+        }
+    )
+
+
+async def admin_remove_billing_contact_email(
+    company_id: int, email_id: int, request: Request
+):
+    """Remove a custom billing email address from a company."""
+    from app.repositories import billing_contacts as billing_contacts_repo
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+
+    await billing_contacts_repo.remove_billing_contact_email(company_id, email_id)
+    return JSONResponse({"success": True})
+
+
 async def admin_company_m365_provision(
     company_id: int, request: Request, tenant_id: str = Query(...)
 ):

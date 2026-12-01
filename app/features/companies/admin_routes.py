@@ -191,6 +191,16 @@ _add(
     handlers.admin_remove_billing_contact,
     ["POST"],
 )
+_add(
+    "/admin/companies/{company_id}/billing-contacts/emails/add",
+    handlers.admin_add_billing_contact_email,
+    ["POST"],
+)
+_add(
+    "/admin/companies/{company_id}/billing-contacts/emails/{email_id}/remove",
+    handlers.admin_remove_billing_contact_email,
+    ["POST"],
+)
 
 # --- Microsoft 365 per-company credentials -----------------------------------
 _add(
