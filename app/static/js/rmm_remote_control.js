@@ -146,6 +146,9 @@
 
   const box = document.querySelector('[data-rmm-remote-status]');
   if (!box) {
+    document.querySelectorAll('[data-rmm-remote-connect]').forEach(function (button) {
+      button.hidden = true;
+    });
     return;
   }
   const message = box.querySelector('[data-rmm-remote-message]');
@@ -166,6 +169,37 @@
   // Set when the viewer closes the status box; progress for that session stays
   // hidden (errors still show) until another remote session is started.
   let dismissed = false;
+  // The session being switched on is remembered for this tab, so a reload
+  // picks up its progress and still opens it once the device reports back.
+  const STORAGE_KEY = 'myportal.rmm.remoteSession';
+
+  function remember(sessionId, startedAt) {
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ id: sessionId, startedAt: startedAt, target: target }));
+    } catch (error) {
+      // Without storage, progress simply stops at a reload.
+    }
+  }
+
+  function forget() {
+    try {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      // Nothing stored.
+    }
+  }
+
+  function remembered() {
+    try {
+      const stored = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) || 'null');
+      if (stored && Number(stored.id) > 0 && Number(stored.startedAt) > 0) {
+        return stored;
+      }
+    } catch (error) {
+      // Unreadable: start afresh.
+    }
+    return null;
+  }
 
   function csrfToken() {
     const meta = document.querySelector('meta[name="csrf-token"]');
@@ -243,7 +277,7 @@
 
   function setBusy(value) {
     busy = value;
-    document.querySelectorAll('[data-rmm-remote]').forEach(function (button) {
+    document.querySelectorAll('[data-rmm-remote], [data-rmm-remote-connect]').forEach(function (button) {
       button.disabled = value;
     });
   }
@@ -289,24 +323,41 @@
     link.hidden = false;
   }
 
+  // Offers Connect on the activation run's row once the session is ready.
+  function showConnect(session) {
+    if (!session.run_id) {
+      return;
+    }
+    const row = document.querySelector('[data-rmm-run-row="' + Number(session.run_id) + '"]');
+    const button = row ? row.querySelector('[data-rmm-remote-connect]') : null;
+    if (button) {
+      button.hidden = false;
+    }
+  }
+
   function render(session, startedAt) {
     if (session.status === 'ready' && session.launch_url) {
       finish();
+      forget();
+      showConnect(session);
       launch(session);
       return;
     }
     if (session.status !== 'activating') {
       finish();
+      forget();
       closeMeshTab();
       show(session.error || (session.label + ' could not be switched on.'), true);
       return;
     }
     if (Date.now() - startedAt > GIVE_UP_MS) {
       finish();
+      forget();
       closeMeshTab();
       show('The device has not reported back. Check its script runs.', true);
       return;
     }
+    remember(session.id, startedAt);
     show('Switching on ' + session.label + target + ': ' + (RUN_STATUS[session.run_status] || 'working') + '…' + note, false);
     timer = setTimeout(function () {
       poll(session.id, startedAt);
@@ -319,6 +370,7 @@
       render(data.session, startedAt);
     } catch (error) {
       finish();
+      forget();
       closeMeshTab();
       show(error.message, true);
     }
@@ -331,29 +383,29 @@
     });
   }
 
-  document.addEventListener('click', async function (event) {
-    const button = event.target instanceof Element ? event.target.closest('[data-rmm-remote]') : null;
-    if (!button || busy) {
-      return;
-    }
-    event.preventDefault();
+  // Clears the status box for a new session; MeshCentral's tab is reserved
+  // here, on the click, so pop-up blockers allow it.
+  function begin(provider, assetName) {
     finish();
     closeMeshTab();
-    const provider = button.dataset.rmmRemote;
+    forget();
     if (provider === 'meshcentral') {
       meshTab = reserveTab();
     }
     setBusy(true);
     dismissed = false;
     note = '';
-    target = button.dataset.rmmRemoteName ? ' on ' + button.dataset.rmmRemoteName : '';
+    target = assetName ? ' on ' + assetName : '';
     link.hidden = true;
     link.removeAttribute('href');
-    show('Starting…', false);
+  }
+
+  async function start(provider, mode, assetId, startNote) {
+    show(startNote || 'Starting…', false);
     try {
-      const data = await api('/api/rmm/assets/' + encodeURIComponent(button.dataset.rmmRemoteAsset) + '/remote-control', {
+      const data = await api('/api/rmm/assets/' + encodeURIComponent(assetId) + '/remote-control', {
         method: 'POST',
-        body: JSON.stringify({ provider: provider, mode: button.dataset.rmmRemoteMode || 'remote' }),
+        body: JSON.stringify({ provider: provider, mode: mode || 'remote' }),
       });
       const session = data.session || {};
       const openUrl = String(session.open_url || '');
@@ -375,5 +427,60 @@
       closeMeshTab();
       show(error.message, true);
     }
+  }
+
+  // Connect on a finished activation run: opens that session again while its
+  // link lasts, otherwise switches on a new session of the same kind.
+  async function connect(button) {
+    const provider = button.dataset.rmmRemoteConnectProvider;
+    const mode = button.dataset.rmmRemoteConnectMode || 'remote';
+    begin(provider, button.dataset.rmmRemoteConnectName);
+    show('Connecting…', false);
+    let session = null;
+    try {
+      const data = await api('/api/rmm/remote-sessions/' + encodeURIComponent(button.dataset.rmmRemoteConnect));
+      session = data.session || null;
+    } catch (error) {
+      // Ended or started by someone else: a new session is switched on below.
+      session = null;
+    }
+    if (session && (session.status === 'activating' || (session.status === 'ready' && session.launch_url))) {
+      render(session, Date.now());
+      return;
+    }
+    await start(provider, mode, button.dataset.rmmRemoteConnectAsset, 'That session has ended, so a new one is starting…');
+  }
+
+  document.addEventListener('click', function (event) {
+    const element = event.target instanceof Element ? event.target : null;
+    const button = element ? element.closest('[data-rmm-remote-connect]') : null;
+    if (!button || !button.dataset || !button.dataset.rmmRemoteConnect || busy) {
+      return undefined;
+    }
+    event.preventDefault();
+    return connect(button);
   });
+
+  document.addEventListener('click', function (event) {
+    const button = event.target instanceof Element ? event.target.closest('[data-rmm-remote]') : null;
+    if (!button || busy) {
+      return undefined;
+    }
+    event.preventDefault();
+    begin(button.dataset.rmmRemote, button.dataset.rmmRemoteName);
+    return start(button.dataset.rmmRemote, button.dataset.rmmRemoteMode || 'remote', button.dataset.rmmRemoteAsset);
+  });
+
+  // Picks up a session that was still switching on when the page reloaded.
+  const pending = remembered();
+  if (pending) {
+    if (Date.now() - Number(pending.startedAt) > GIVE_UP_MS) {
+      forget();
+    } else {
+      target = typeof pending.target === 'string' ? pending.target : '';
+      setBusy(true);
+      show('Checking on the remote session' + target + '…', false);
+      poll(Number(pending.id), Number(pending.startedAt));
+    }
+  }
 })();

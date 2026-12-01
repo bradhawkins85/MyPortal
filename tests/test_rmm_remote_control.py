@@ -749,3 +749,35 @@ def test_every_rmm_row_menu_floats_over_its_list():
     script = (root / "app/static/js/rmm_remote_control.js").read_text(encoding="utf-8")
     assert "setAttribute('data-floating-menu', '')" in script
     assert "setAttribute('data-floating-menu-panel', '')" in script
+
+
+@pytest.mark.anyio
+async def test_script_runs_offer_connect_on_finished_remote_control_runs(sqlite_db, monkeypatch):
+    from app.features.rmm import routes
+
+    monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "")
+    await remote.save_settings("rustdesk", {"is_enabled": "1"}, user_id=9)
+    _r, agent = await _enrol(sqlite_db)
+    session = await remote.start(provider="rustdesk", company_id=1, asset_id=10, user_id=9, mode="file_transfer")
+    await rmm_scripts.wait_for_jobs(agent, wait_seconds=0)
+
+    assert await remote_repo.sessions_for_runs([]) == {}
+    found = await remote_repo.sessions_for_runs([session["run_id"], 999999])
+    assert list(found) == [session["run_id"]] and found[session["run_id"]]["id"] == session["id"]
+
+    context = await routes.asset_rmm_context(1, 10, can_run=True)
+    run = next(item for item in context["runs"] if item["id"] == session["run_id"])
+    assert run["remote_session"] == {"id": session["id"], "provider": "rustdesk", "mode": "file_transfer"}
+    # Without permission to run scripts there is no remote control, so no Connect.
+    assert "remote_session" not in (await routes.asset_rmm_context(1, 10, can_run=False))["runs"][0]
+
+    template = _environment().from_string(
+        '{% import "rmm/_macros.html" as rmm_ui %}{{ rmm_ui.run_rows(runs, show_device=false, can_run=True) }}'
+    )
+    running = template.render(runs=[run])
+    assert f'data-rmm-remote-connect="{session["id"]}"' in running
+    assert 'data-rmm-remote-connect-mode="file_transfer"' in running and " hidden>Connect" in running
+    finished = template.render(runs=[{**run, "status": "completed"}])
+    assert 'class="button button--small" data-rmm-remote-connect=' in finished and " hidden>Connect" not in finished
+    other = template.render(runs=[{**run, "status": "completed", "remote_session": None}])
+    assert "data-rmm-remote-connect" not in other
