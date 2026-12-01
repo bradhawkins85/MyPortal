@@ -49,6 +49,7 @@ DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
     "agent_actions": FAST,
+    "ticket_sentiment": FAST,
     "ai_rename_ticket": FAST,
     "ai_classify_ticket": FAST,
     "knowledge_base_tags": FAST,

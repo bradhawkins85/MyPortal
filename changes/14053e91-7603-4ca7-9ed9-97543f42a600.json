@@ -1,0 +1,7 @@
+{
+  "guid": "14053e91-7603-4ca7-9ed9-97543f42a600",
+  "occurred_at": "2026-12-01T00:09Z",
+  "change_type": "Feature",
+  "summary": "Technicians get an at-risk tickets queue ranked by SLA state, waiting customer replies and AI-read customer mood, and report designers can have AI write an executive summary with highlights and recommendations for the company overview report and its PDF.",
+  "content_hash": "e71533c89545a45c1e62e74f845754886d487fa2d97cb7f4c5f4ac709b615358"
+}

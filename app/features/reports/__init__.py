@@ -12,6 +12,8 @@ Owns the report view/admin routes:
 * ``POST /admin/reports/pdf-cover-image``
 * ``POST /admin/reports/pdf-cover-image/delete``
 * ``GET /admin/reports/pdf-cover-image/preview``
+* ``POST /reports/company-overview/summary``
+* ``POST /reports/company-overview/summary/delete``
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from .routes import router as reports_router
 
 PACK = FeaturePack(
     slug="reports",
-    version="1.1.0",
+    version="1.2.0",
     routers=(reports_router,),
 )
 

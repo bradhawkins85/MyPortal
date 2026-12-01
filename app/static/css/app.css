@@ -24553,3 +24553,24 @@ a.sch-item__company:focus-visible {
   align-items: center;
   gap: var(--space-gap-tight);
 }
+
+/* At-risk tickets queue. */
+.risk-intro {
+  margin: 0 0 var(--space-gap-base);
+  color: var(--color-text-muted);
+}
+
+.risk-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.risk-reason-note {
+  margin: var(--space-gap-tight) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}

@@ -66,6 +66,18 @@ router.add_api_route(
     response_class=FileResponse,
     include_in_schema=False,
 )
+router.add_api_route(
+    "/reports/company-overview/summary",
+    handlers.company_overview_report_summary_write,
+    methods=["POST"],
+    summary="Write the report's executive summary with AI",
+)
+router.add_api_route(
+    "/reports/company-overview/summary/delete",
+    handlers.company_overview_report_summary_delete,
+    methods=["POST"],
+    summary="Remove the report's executive summary",
+)
 
 
 __all__ = ["router"]

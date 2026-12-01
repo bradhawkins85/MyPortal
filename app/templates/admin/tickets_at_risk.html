@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% block header_title %}At-risk tickets{% endblock %}
+{% block header_actions %}<div class="header-actions header-actions--right">
+  <form method="post" action="/admin/tickets/at-risk/sentiment">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="button button--primary"{% if not risk_counts.unchecked %} disabled aria-disabled="true"{% endif %}>Check customer mood</button>
+  </form>
+  <a class="button button--ghost" href="/admin/tickets">All tickets</a>
+</div>{% endblock %}
+{% block content %}
+<p class="risk-intro">Open tickets most likely to breach their SLA or upset the customer, worst first. <em>Check customer mood</em> asks the AI how customers sound in their latest unanswered replies (up to 15 tickets at a time).</p>
+{{ counter_strip([
+  {"label": "At risk", "value": risk_counts.total, "variant": "warning" if risk_counts.total else "neutral"},
+  {"label": "SLA breached", "value": risk_counts.breached, "variant": "danger" if risk_counts.breached else "neutral"},
+  {"label": "Frustrated or angry", "value": risk_counts.upset, "variant": "danger" if risk_counts.upset else "neutral"},
+  {"label": "Mood not checked", "value": risk_counts.unchecked, "variant": "info" if risk_counts.unchecked else "neutral"},
+]) }}
+<section class="card card--panel" aria-labelledby="risk-queue-title">
+  <h2 class="visually-hidden" id="risk-queue-title">At-risk tickets</h2>
+  {% set columns = [
+    {"key": "risk", "label": "Risk", "sort_type": "number", "mobile_priority": "essential"},
+    {"key": "ticket", "label": "Ticket", "mobile_priority": "essential"},
+    {"key": "company", "label": "Company"},
+    {"key": "why", "label": "Why", "sortable": false},
+    {"key": "waiting", "label": "Customer waiting since", "sort_type": "date"},
+    {"key": "priority", "label": "Priority"},
+  ] %}
+  {{ table_toolbar("risk-queue", search=true, search_placeholder="Filter tickets", columns=columns) }}
+  {% call data_table(columns, table_id="risk-queue", columns=columns, aria_label="Open tickets at risk, worst first") %}
+    {% for item in risk_queue %}
+    <tr>
+      <td data-column-key="risk" data-sort-value="{{ item.score }}"><span class="status status--{{ item.level }}">{{ item.score }}</span></td>
+      <td data-column-key="ticket"><a href="/admin/tickets/{{ item.id }}">#{{ item.ticket_number or item.id }} {{ item.subject }}</a></td>
+      <td data-column-key="company">{{ item.company_name or '—' }}</td>
+      <td data-column-key="why">
+        <ul class="risk-reasons">{% for reason in item.reasons %}<li class="status status--neutral">{{ reason }}</li>{% endfor %}</ul>
+        {% if item.sentiment_reason %}<p class="risk-reason-note">{{ item.sentiment_reason }}</p>{% endif %}
+      </td>
+      <td data-column-key="waiting" data-sort-value="{{ item.waiting_since or '' }}">{% if item.waiting_since %}<span data-utc="{{ item.waiting_since }}">{{ item.waiting_since }}</span>{% else %}—{% endif %}</td>
+      <td data-column-key="priority">{{ (item.priority or 'normal') | title }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="table__empty">No open tickets are at risk right now. Tickets appear here when their SLA is at risk or breached, or a customer is waiting on a reply.</td></tr>
+    {% endfor %}
+  {% endcall %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script>{% endblock %}

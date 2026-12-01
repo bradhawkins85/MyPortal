@@ -24,6 +24,8 @@ EXPECTED = {
     ("POST", "/admin/reports/pdf-cover-image"),
     ("POST", "/admin/reports/pdf-cover-image/delete"),
     ("GET", "/admin/reports/pdf-cover-image/preview"),
+    ("POST", "/reports/company-overview/summary"),
+    ("POST", "/reports/company-overview/summary/delete"),
 }
 
 
@@ -77,6 +79,8 @@ def test_reports_pack_owns_handlers():
     assert report_routes.router.routes[7].endpoint == report_handlers.admin_report_cover_image_upload
     assert report_routes.router.routes[8].endpoint == report_handlers.admin_report_cover_image_delete
     assert report_routes.router.routes[9].endpoint == report_handlers.admin_report_cover_image_preview
+    assert report_routes.router.routes[10].endpoint == report_handlers.company_overview_report_summary_write
+    assert report_routes.router.routes[11].endpoint == report_handlers.company_overview_report_summary_delete
 
 
 def test_reports_pack_loads_and_reloads_cleanly():
