@@ -1,0 +1,7 @@
+{
+  "guid": "aaea3570-d167-4d23-97fc-14c839cdee3f",
+  "occurred_at": "2026-12-02T04:41Z",
+  "change_type": "Feature",
+  "summary": "Call Recordings can now import Unifi Talk calls and voicemails straight from the SMB share Unifi Talk saves recordings to, picking up the caller's number and call time from each file, so the SFTP download is no longer needed.",
+  "content_hash": "4f27e80c3e948481d88d17cbd9617acec70f9031a0637c40181fcae032348ec1"
+}

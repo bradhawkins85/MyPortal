@@ -163,6 +163,7 @@ CALL_RECORDINGS_PHONE_SYSTEM_TYPES: tuple[str, ...] = (
     "generic",
     "grandstream-ucm",
     "3cx",
+    "unifi-talk",
 )
 """Supported phone system types for call recording processing.
 
@@ -171,7 +172,10 @@ values. ``generic`` is the default and uses the existing audio-file/title
 based discovery. ``grandstream-ucm`` parses the
 ``.rd_files_netdisk_YYYY-MM.csv`` index files produced by Grandstream UCM
 appliances. ``3cx`` is reserved for 3CX-specific processing and currently
-falls back to the generic discovery flow.
+falls back to the generic discovery flow. ``unifi-talk`` reads the
+``Unifi Talk/<server>/<YYYY-MM>/{Calls,Voicemails}`` folders that Unifi Talk
+writes to an SMB share, taking the caller number and local call time from
+each file name.
 """
 
 DEFAULT_CHATGPT_TOOLS = [
