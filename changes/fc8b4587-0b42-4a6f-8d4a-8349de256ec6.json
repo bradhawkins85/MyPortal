@@ -1,0 +1,7 @@
+{
+  "guid": "fc8b4587-0b42-4a6f-8d4a-8349de256ec6",
+  "occurred_at": "2026-12-02T23:56Z",
+  "change_type": "Fix",
+  "summary": "Calls are now filed into the caller's open tickets even when the call shows the number with a country code (+61 4\u2026) and the contact's number is saved as 04\u2026.",
+  "content_hash": "84a608199a0070f099228231df932628b3bdd546cef796364bfd5b2b8bc49b9d"
+}
