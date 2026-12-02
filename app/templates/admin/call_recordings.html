@@ -105,12 +105,13 @@
                 <th data-sort="number" data-column-key="duration">Duration</th>
                 <th data-sort="string" data-column-key="transcription_status">Transcription Status</th>
                 <th data-sort="string" data-column-key="linked_ticket">Linked Ticket</th>
+                <th data-sort="string" data-column-key="ai_ticket_match">AI Ticket Match</th>
                 <th data-column-key="actions">Actions</th>
               </tr>
             </thead>
             <tbody id="recordings-tbody">
               <tr>
-                <td colspan="6" class="data-table__loading">Loading recordings...</td>
+                <td colspan="7" class="data-table__loading">Loading recordings...</td>
               </tr>
             </tbody>
           </table>
@@ -314,7 +315,7 @@
     // Load recordings
     async function loadRecordings() {
       const tbody = document.getElementById('recordings-tbody');
-      tbody.innerHTML = '<tr><td colspan="6" class="data-table__loading">Loading...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="data-table__loading">Loading...</td></tr>';
 
       loadStatusSummary();
 
@@ -338,7 +339,7 @@
         console.log('Loaded recordings:', recordings.length);
         
         if (recordings.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No recordings found</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No recordings found</td></tr>';
           return;
         }
 
@@ -370,6 +371,7 @@
               ? `<a href="/admin/tickets/${rec.linked_ticket_id}" class="link">#${rec.linked_ticket_number}</a>` 
               : '<span class="text-muted">—</span>';
             const linkedTicketValue = rec.linked_ticket_number || '';
+            const aiMatch = getAiMatchCell(rec);
 
             return `
               <tr>
@@ -378,6 +380,7 @@
                 <td data-value="${durationValue}">${duration}</td>
                 <td data-value="${rec.transcription_status || ''}">${statusBadge}</td>
                 <td data-value="${linkedTicketValue}">${linkedTicket}</td>
+                <td data-value="${aiMatch.value}">${aiMatch.html}</td>
                 <td>
                   <div class="header-menu" data-header-menu>
                     <button type="button"
@@ -408,7 +411,7 @@
             `;
           } catch (err) {
             console.error('Error rendering recording row:', rec, err);
-            return `<tr><td colspan="6" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
+            return `<tr><td colspan="7" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
           }
         }).join('');
         
@@ -429,8 +432,42 @@
         }
       } catch (error) {
         console.error('Error loading recordings:', error);
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger">Error loading recordings</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger">Error loading recordings</td></tr>';
       }
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[ch]));
+    }
+
+    // Outcome of the automatic "file this call into a related open ticket" step.
+    function getAiMatchCell(rec) {
+      const status = rec.ai_match_status || '';
+      const reason = rec.ai_match_reason ? ` title="${escapeHtml(rec.ai_match_reason)}"` : '';
+      if (status === 'matched') {
+        if (rec.linked_ticket_id && rec.linked_ticket_number) {
+          return {
+            value: `matched ${rec.linked_ticket_number}`,
+            html: `<span class="badge badge--success"${reason}>Filed</span> <a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="link">#${escapeHtml(rec.linked_ticket_number)}</a>`,
+          };
+        }
+        return { value: 'matched', html: `<span class="badge"${reason}>Filed, since unlinked</span>` };
+      }
+      const labels = {
+        no_match: ['No matching ticket', ''],
+        no_candidates: ['No open tickets', ''],
+        already_linked: ['Already linked', ''],
+        opted_out: ['AI opted out', ''],
+        disabled: ['Off', ''],
+        failed: ['Failed', ' badge--danger'],
+      };
+      if (labels[status]) {
+        const [label, variant] = labels[status];
+        return { value: status, html: `<span class="badge${variant}"${reason}>${label}</span>` };
+      }
+      return { value: '', html: '<span class="text-muted">—</span>' };
     }
 
     function getStatusBadge(status) {

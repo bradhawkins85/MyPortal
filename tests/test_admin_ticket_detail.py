@@ -304,7 +304,17 @@ async def test_render_ticket_detail_includes_attachments(monkeypatch):
 
 
 @pytest.mark.anyio("asyncio")
-async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch):
+@pytest.mark.parametrize(
+    "call_date",
+    [
+        datetime(2025, 1, 1, 11, 0, tzinfo=timezone.utc),
+        # The call recordings repository returns naive UTC datetimes; mixing
+        # them with aware reply timestamps must not break the timeline sort.
+        datetime(2025, 1, 1, 11, 0),
+    ],
+    ids=["aware", "naive"],
+)
+async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_date):
     request = _make_request("/admin/tickets/3")
     user = {"id": 1, "is_super_admin": True, "email": "tech@example.com"}
 
@@ -337,7 +347,7 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch):
         {
             "id": 99,
             "file_name": "call.mp3",
-            "call_date": datetime(2025, 1, 1, 11, 0, tzinfo=timezone.utc),
+            "call_date": call_date,
             "duration_seconds": 90,
             "minutes_spent": 5,
             "is_billable": False,
@@ -437,6 +447,7 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch):
     assert [entry["type"] for entry in timeline] == ["call_recording", "reply"]
     assert timeline[0]["id"] == 99
     assert timeline[1]["id"] == 10
+    assert timeline[0]["call_date"] == datetime(2025, 1, 1, 11, 0, tzinfo=timezone.utc)
 
 
 @pytest.mark.anyio("asyncio")
