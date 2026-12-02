@@ -368,7 +368,7 @@
             const durationValue = transcriptDur ? transcriptDur.seconds : (rec.duration_seconds || 0);
             const statusBadge = getStatusBadge(rec.transcription_status);
             const linkedTicket = rec.linked_ticket_number 
-              ? `<a href="/admin/tickets/${rec.linked_ticket_id}" class="link">#${rec.linked_ticket_number}</a>` 
+              ? `<a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="cr-ticket-link">#${escapeHtml(rec.linked_ticket_number)}</a>` 
               : '<span class="text-muted">—</span>';
             const linkedTicketValue = rec.linked_ticket_number || '';
             const aiMatch = getAiMatchCell(rec);
@@ -454,7 +454,7 @@
         if (ticketId) {
           return {
             value: `${status} ${ticketNumber}`,
-            html: `<span class="badge badge--success"${reason}>${label}</span> <a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="link">#${escapeHtml(ticketNumber)}</a>`,
+            html: `<a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="badge badge--success cr-ticket-badge"${reason} aria-label="${escapeHtml(label)}: ticket #${escapeHtml(ticketNumber)}">#${escapeHtml(ticketNumber)}</a>`,
           };
         }
         return { value: status, html: `<span class="badge badge--success"${reason}>${label}</span>` };
@@ -777,6 +777,42 @@
   </script>
 
   <style>
+    .cr-ticket-link,
+    .cr-ticket-link:visited {
+      display: inline-flex;
+      align-items: center;
+      padding: var(--space-compact) var(--space-gap-tight);
+      border: 1px solid var(--color-border);
+      border-radius: 999px;
+      color: var(--color-text);
+      font-size: 0.85rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .cr-ticket-link:hover,
+    .cr-ticket-link:focus-visible {
+      color: var(--color-accent);
+      border-color: var(--color-accent);
+      text-decoration: underline;
+    }
+
+    .cr-ticket-badge,
+    .cr-ticket-badge:visited {
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .cr-ticket-badge:hover,
+    .cr-ticket-badge:focus-visible {
+      text-decoration: underline;
+      filter: brightness(1.15);
+    }
+
     .status-summary {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
