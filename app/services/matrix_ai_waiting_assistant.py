@@ -10,11 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 import nh3
-import httpx
 
 from app.core.ai_identity import agent_instructions, get_agent_name, personalise_agent_text
-from app.services.monitored_http import monitored_client
-
 from app.core.config import get_settings
 from app.core.logging import log_error
 from app.repositories import chat as chat_repo

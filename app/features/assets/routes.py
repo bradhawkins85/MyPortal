@@ -315,7 +315,6 @@ async def _tactical_rmm_enabled() -> bool:
 _INTEGRATION_SOURCE_MODULES = ("syncro", "tacticalrmm")
 
 _status_without_tactical = asset_presence.status_without_tactical
-_tray_last_seen = asset_presence.tray_last_seen
 _tray_console_user = asset_presence.tray_console_user
 
 
