@@ -12,6 +12,7 @@ from app.schemas.call_recordings import (
     CallRecordingResponse,
     CallRecordingStatusSummary,
     CallRecordingUpdate,
+    CallSummaryRequest,
     LinkRecordingRequest,
     TranscriptionRequest,
 )
@@ -300,6 +301,30 @@ async def transcribe_recording(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+
+@router.post("/{recording_id}/summarize", response_model=CallRecordingResponse)
+async def summarize_recording(
+    recording_id: int,
+    payload: CallSummaryRequest | None = None,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Write the AI summary of a transcribed call (super admin only).
+
+    The summary gives an overview of the call and the responsibilities each
+    party took on, and is shown above the transcription. Returns 400 when the
+    recording has no transcription and 503 when the AI module cannot produce a
+    summary.
+    """
+    force = payload.force if payload is not None else True
+    try:
+        updated = await call_recordings_service.generate_call_summary(recording_id, force=force)
+    except call_recordings_service.CallSummaryUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return CallRecordingResponse.model_validate(updated)
 
 
 @router.post("/{recording_id}/match-ticket", response_model=AiTicketMatchResponse)

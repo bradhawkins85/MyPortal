@@ -185,8 +185,11 @@ FEATURES: tuple[LLMFeature, ...] = (
     ),
     LLMFeature(
         "call_summaries", "Call recording summaries",
-        "Summarises call recording transcriptions.",
-        callers=(("app.services.call_recordings", "summarize_transcription"),),
+        "Summarises call recordings: the summary and responsibilities shown above the transcription, and ticket descriptions.",
+        callers=(
+            ("app.services.call_recordings", "summarize_transcription"),
+            ("app.services.call_recordings", "generate_call_summary"),
+        ),
     ),
     LLMFeature(
         SPEECH_TRANSCRIPTION_FEATURE, "Speech transcription",

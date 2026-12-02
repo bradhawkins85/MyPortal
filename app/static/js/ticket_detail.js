@@ -4476,11 +4476,27 @@
       }
       metaElement.textContent = meta.join(' · ');
       renderCallTranscriptLines(contentElement, data.transcription);
+      if (window.MyPortalCallSummary) {
+        window.MyPortalCallSummary.mount(modal.querySelector('[data-call-summary]'), {
+          recordingId: data.recording_id,
+          hasTranscription: Boolean(data.transcription),
+          summary: data.ai_summary,
+          status: data.ai_summary_status,
+          canGenerate: modal.dataset.callSummaryCanGenerate === 'true',
+          onUpdate: (recording) => {
+            data.ai_summary = recording.ai_summary;
+            data.ai_summary_status = recording.ai_summary_status;
+          },
+        });
+      }
       modal.hidden = false;
       modal.classList.add('is-visible');
       modal.setAttribute('aria-hidden', 'false');
       document.addEventListener('keydown', handleKeydown);
       contentElement.scrollTop = 0;
+      if (contentElement.parentElement) {
+        contentElement.parentElement.scrollTop = 0;
+      }
       const closeButton = modal.querySelector('button[data-call-transcript-close]');
       if (closeButton) {
         closeButton.focus();

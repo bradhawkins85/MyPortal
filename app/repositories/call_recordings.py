@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -55,6 +56,21 @@ def _coerce_datetime(value: Any) -> datetime | None:
     return _ensure_utc(parsed).replace(tzinfo=None)
 
 
+def _parse_ai_summary(value: Any) -> dict[str, Any] | None:
+    """Decode the stored AI summary JSON; anything unreadable is treated as missing."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", errors="replace")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
     """Map database row to recording dict with proper type conversions."""
     mapped = dict(row)
@@ -68,6 +84,10 @@ def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
         mapped["updated_at"] = _coerce_datetime(mapped["updated_at"])
     if mapped.get("ai_matched_at"):
         mapped["ai_matched_at"] = _coerce_datetime(mapped["ai_matched_at"])
+    if mapped.get("ai_summary_updated_at"):
+        mapped["ai_summary_updated_at"] = _coerce_datetime(mapped["ai_summary_updated_at"])
+    if "ai_summary" in mapped:
+        mapped["ai_summary"] = _parse_ai_summary(mapped["ai_summary"])
     
     # Convert int fields
     for field in ["id", "caller_staff_id", "callee_staff_id", "duration_seconds", "linked_ticket_id", "ai_matched_ticket_id", "minutes_spent", "labour_type_id"]:
@@ -652,6 +672,36 @@ async def set_ai_match_result(
         "ai_matched_ticket_id = %s, ai_matched_at = UTC_TIMESTAMP() WHERE id = %s",
         (status, (reason or "")[:500] or None, ticket_id, recording_id),
     )
+
+
+async def set_ai_summary(
+    recording_id: int,
+    *,
+    status: str | None,
+    summary: dict[str, Any] | None = None,
+) -> None:
+    """Store the AI call summary and its status.
+
+    ``status`` is "completed", "failed" or "skipped"; ``None`` clears the
+    summary so the backfill writes it again.
+    """
+    await db.execute(
+        "UPDATE call_recordings SET ai_summary = %s, ai_summary_status = %s, "
+        "ai_summary_updated_at = UTC_TIMESTAMP() WHERE id = %s",
+        (json.dumps(summary) if summary is not None else None, status, recording_id),
+    )
+
+
+async def list_recordings_needing_ai_summary(limit: int = 1) -> list[dict[str, Any]]:
+    """Transcribed recordings that have never been summarised, newest call first."""
+    rows = await db.fetch_all(
+        "SELECT id FROM call_recordings "
+        "WHERE transcription_status = 'completed' AND ai_summary_status IS NULL "
+        "AND transcription IS NOT NULL AND transcription <> '' "
+        "ORDER BY call_date DESC LIMIT %s",
+        (limit,),
+    )
+    return [{"id": int(row["id"])} for row in rows]
 
 
 async def get_staff_company_id(staff_id: int) -> int | None:
