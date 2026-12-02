@@ -1,0 +1,7 @@
+{
+  "guid": "dbbe8954-48ab-42b5-a583-0d5463a6dc52",
+  "occurred_at": "2026-12-02T03:25Z",
+  "change_type": "Improvement",
+  "summary": "The Call Recordings list now has an AI Ticket Match column showing which ticket the AI filed each call into, or why it didn't.",
+  "content_hash": "ccabcfe6bae196dc5914068515219dfe6e2986f31d7527a86a436bdca6308260"
+}
