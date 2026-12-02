@@ -70,7 +70,7 @@ def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
         mapped["ai_matched_at"] = _coerce_datetime(mapped["ai_matched_at"])
     
     # Convert int fields
-    for field in ["id", "caller_staff_id", "callee_staff_id", "duration_seconds", "linked_ticket_id", "minutes_spent", "labour_type_id"]:
+    for field in ["id", "caller_staff_id", "callee_staff_id", "duration_seconds", "linked_ticket_id", "ai_matched_ticket_id", "minutes_spent", "labour_type_id"]:
         if field in mapped and mapped[field] is not None:
             mapped[field] = int(mapped[field])
     
@@ -126,12 +126,14 @@ async def list_call_recordings(
             ce.email AS callee_email,
             t.ticket_number AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
+            amt.ticket_number AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
         LEFT JOIN staff cs ON cr.caller_staff_id = cs.id
         LEFT JOIN staff ce ON cr.callee_staff_id = ce.id
         LEFT JOIN tickets t ON cr.linked_ticket_id = t.id
+        LEFT JOIN tickets amt ON cr.ai_matched_ticket_id = amt.id
         LEFT JOIN ticket_labour_types lt ON cr.labour_type_id = lt.id
         WHERE {where_clause}
         ORDER BY cr.call_date DESC
@@ -260,12 +262,14 @@ async def get_call_recording_by_id(recording_id: int) -> dict[str, Any] | None:
             ce.email AS callee_email,
             t.ticket_number AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
+            amt.ticket_number AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
         LEFT JOIN staff cs ON cr.caller_staff_id = cs.id
         LEFT JOIN staff ce ON cr.callee_staff_id = ce.id
         LEFT JOIN tickets t ON cr.linked_ticket_id = t.id
+        LEFT JOIN tickets amt ON cr.ai_matched_ticket_id = amt.id
         LEFT JOIN ticket_labour_types lt ON cr.labour_type_id = lt.id
         WHERE cr.id = %s
     """
@@ -286,12 +290,14 @@ async def get_call_recording_by_file_path(file_path: str) -> dict[str, Any] | No
             ce.email AS callee_email,
             t.ticket_number AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
+            amt.ticket_number AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
         LEFT JOIN staff cs ON cr.caller_staff_id = cs.id
         LEFT JOIN staff ce ON cr.callee_staff_id = ce.id
         LEFT JOIN tickets t ON cr.linked_ticket_id = t.id
+        LEFT JOIN tickets amt ON cr.ai_matched_ticket_id = amt.id
         LEFT JOIN ticket_labour_types lt ON cr.labour_type_id = lt.id
         WHERE cr.file_path = %s
         LIMIT 1
@@ -579,12 +585,22 @@ async def lookup_staff_by_phone(phone_number: str) -> int | None:
 _lookup_staff_by_phone = lookup_staff_by_phone
 
 
-async def set_ai_match_result(recording_id: int, *, status: str, reason: str | None = None) -> None:
-    """Record the outcome of automatic AI ticket matching for a recording."""
+async def set_ai_match_result(
+    recording_id: int,
+    *,
+    status: str,
+    reason: str | None = None,
+    ticket_id: int | None = None,
+) -> None:
+    """Record the outcome of automatic AI ticket matching for a recording.
+
+    ``ticket_id`` is kept separately from ``linked_ticket_id`` so the ticket the
+    AI filed the call into stays visible after the link is cleared.
+    """
     await db.execute(
         "UPDATE call_recordings SET ai_match_status = %s, ai_match_reason = %s, "
-        "ai_matched_at = UTC_TIMESTAMP() WHERE id = %s",
-        (status, (reason or "")[:500] or None, recording_id),
+        "ai_matched_ticket_id = %s, ai_matched_at = UTC_TIMESTAMP() WHERE id = %s",
+        (status, (reason or "")[:500] or None, ticket_id, recording_id),
     )
 
 
