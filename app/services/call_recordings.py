@@ -1923,7 +1923,7 @@ async def create_ticket_from_recording(
 
 
 AI_MATCH_STATUSES_FINAL = frozenset(
-    {"matched", "no_match", "no_candidates", "already_linked", "opted_out", "disabled"}
+    {"matched", "no_match", "no_candidates", "already_linked", "opted_out", "disabled", "ticket_created"}
 )
 
 
@@ -2093,16 +2093,173 @@ async def file_recording_to_open_ticket(recording_id: int, *, force: bool = Fals
     )
 
 
+def is_voicemail_recording(recording: Mapping[str, Any]) -> bool:
+    """Whether the recording came from a Unifi Talk ``Voicemails`` folder."""
+    file_path = str(recording.get("file_path") or "").strip()
+    if not file_path:
+        return False
+    return _unifi_talk_recording_kind(Path(file_path)) == "voicemail"
+
+
+async def _link_voicemail_caller(recording: dict[str, Any]) -> dict[str, Any]:
+    """Match the voicemail caller to a staff contact and record it on the recording."""
+    if recording.get("caller_staff_id"):
+        return recording
+    phone = str(recording.get("phone_number") or "").strip()
+    if not phone:
+        return recording
+    staff_id = await call_recordings_repo.lookup_staff_contact_by_phone(phone)
+    if not staff_id:
+        return recording
+    await call_recordings_repo.force_update_call_recording(
+        int(recording["id"]), caller_staff_id=staff_id
+    )
+    refreshed = await call_recordings_repo.get_call_recording_by_id(int(recording["id"]))
+    return refreshed or {**recording, "caller_staff_id": staff_id}
+
+
+def _voicemail_description_html(recording: Mapping[str, Any], summary: str, transcription: str) -> str:
+    from html import escape
+
+    from app.core.phone_utils import normalize_to_e164
+    from app.services.sanitization import sanitize_rich_text
+
+    def _paragraphs(text: str) -> str:
+        return "".join(
+            f"<p>{escape(chunk).replace(chr(10), '<br>')}</p>"
+            for chunk in re.split(r"\n\s*\n", text.strip())
+            if chunk.strip()
+        )
+
+    details: list[str] = []
+    call_date = recording.get("call_date")
+    if isinstance(call_date, datetime):
+        stamp = call_date.astimezone(timezone.utc) if call_date.tzinfo else call_date.replace(tzinfo=timezone.utc)
+        details.append(escape(stamp.strftime("%Y-%m-%d %H:%M")) + " UTC")
+    phone = str(recording.get("phone_number") or "").strip()
+    if phone:
+        details.append(escape(normalize_to_e164(phone) or phone))
+    party = _call_party_name(recording)
+    if party:
+        details.append(escape(party))
+    duration = recording.get("duration_seconds")
+    if duration:
+        minutes, seconds = divmod(int(duration), 60)
+        details.append(f"{minutes}m {seconds:02d}s")
+    body = (
+        "<p><strong>Voicemail</strong> — ticket created automatically from a voicemail recording.</p>"
+        + (f"<p>{' · '.join(details)}</p>" if details else "")
+        + "<p><strong>Summary</strong></p>"
+        + _paragraphs(summary)
+        + "<p><strong>Transcript</strong></p>"
+        + _paragraphs(transcription)
+    )
+    return sanitize_rich_text(body).html
+
+
+async def create_ticket_from_voicemail(recording_id: int) -> dict[str, Any]:
+    """Open a new ticket for a transcribed voicemail that no ticket covers yet.
+
+    The caller is matched to a staff contact (mobile or landline) and, when
+    found, becomes the ticket's requester and sets its company.
+    """
+    from app.core.phone_utils import normalize_to_e164
+    from app.services import tickets as tickets_service
+
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not recording:
+        raise ValueError(f"Recording {recording_id} not found")
+    if recording.get("linked_ticket_id"):
+        return {
+            "status": "already_linked",
+            "ticket_id": int(recording["linked_ticket_id"]),
+            "recording_id": recording_id,
+        }
+    transcription = str(recording.get("transcription") or "").strip()
+    if not transcription:
+        raise ValueError("Recording has no transcription. Please transcribe it first.")
+
+    recording = await _link_voicemail_caller(recording)
+    contact = await _call_contact(recording)
+
+    if await ai_consent.is_ai_allowed_for_call(recording):
+        summary = await summarize_transcription(transcription)
+    else:
+        summary = _summary_fallback(transcription)
+
+    phone = str(recording.get("phone_number") or "").strip()
+    caller = _call_party_name(recording) or (normalize_to_e164(phone) or phone if phone else "") or "unknown caller"
+    headline = next((line.strip() for line in summary.splitlines() if line.strip()), "")
+    subject = f"Voicemail from {caller}"
+    if headline:
+        subject = f"{subject}: {headline}"
+    subject = subject[:200]
+
+    ticket = await tickets_service.create_ticket(
+        subject=subject,
+        description=_voicemail_description_html(recording, summary, transcription),
+        requester_id=contact.get("requester_id"),
+        requester_staff_id=contact.get("requester_staff_id"),
+        company_id=contact.get("company_id"),
+        assigned_user_id=None,
+        priority="normal",
+        status=await tickets_service.resolve_status_or_default(None),
+        category=None,
+        module_slug="call-recordings",
+        external_reference=f"call-recording:{recording_id}",
+        trigger_automations=True,
+        initial_reply_author_id=contact.get("requester_id"),
+    )
+    ticket_id = int(ticket["id"])
+    await call_recordings_repo.link_recording_to_ticket(recording_id, ticket_id)
+    reason = (
+        "New ticket created for voicemail; caller matched to a contact"
+        if contact.get("requester_staff_id") or contact.get("requester_id")
+        else "New ticket created for voicemail; caller not found in contacts"
+    )
+    await call_recordings_repo.set_ai_match_result(
+        recording_id, status="ticket_created", reason=reason, ticket_id=ticket_id
+    )
+    logger.info("Created ticket {} from voicemail recording {}", ticket_id, recording_id)
+    return {
+        "status": "ticket_created",
+        "reason": reason,
+        "recording_id": recording_id,
+        "ticket_id": ticket_id,
+        "requester_staff_id": contact.get("requester_staff_id"),
+    }
+
+
 async def auto_file_recording(recording_id: int) -> dict[str, Any] | None:
-    """Run AI ticket filing after transcription; never raises."""
-    if not ai_ticket_matching_enabled():
-        return None
+    """Run AI ticket filing after transcription; never raises.
+
+    Voicemails that are not filed into an existing ticket get a new ticket.
+    """
+    filing: dict[str, Any] | None = None
     try:
-        return await file_recording_to_open_ticket(recording_id)
+        recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+        if recording and is_voicemail_recording(recording):
+            # Link the caller first so their open tickets are offered to the AI.
+            await _link_voicemail_caller(recording)
     except Exception as exc:
-        logger.error(f"AI ticket filing failed for recording {recording_id}: {exc}")
+        logger.error(f"Could not match voicemail caller for recording {recording_id}: {exc}")
+    if ai_ticket_matching_enabled():
         try:
-            await call_recordings_repo.set_ai_match_result(recording_id, status="failed", reason=str(exc)[:500])
-        except Exception:
-            logger.exception("Could not record AI ticket filing failure")
-        return None
+            filing = await file_recording_to_open_ticket(recording_id)
+        except Exception as exc:
+            logger.error(f"AI ticket filing failed for recording {recording_id}: {exc}")
+            try:
+                await call_recordings_repo.set_ai_match_result(recording_id, status="failed", reason=str(exc)[:500])
+            except Exception:
+                logger.exception("Could not record AI ticket filing failure")
+
+    if filing and filing.get("status") in {"matched", "already_linked"}:
+        return filing
+    try:
+        recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+        if not recording or not is_voicemail_recording(recording) or recording.get("linked_ticket_id"):
+            return filing
+        return await create_ticket_from_voicemail(recording_id)
+    except Exception as exc:
+        logger.error(f"Creating a ticket for voicemail recording {recording_id} failed: {exc}")
+        return filing

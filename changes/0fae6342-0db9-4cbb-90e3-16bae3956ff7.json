@@ -1,0 +1,7 @@
+{
+  "guid": "0fae6342-0db9-4cbb-90e3-16bae3956ff7",
+  "occurred_at": "2026-12-02T04:57Z",
+  "change_type": "Feature",
+  "summary": "Unifi Talk voicemails now open a new ticket automatically once transcribed when they don't belong to an existing ticket, with the caller matched to their MyPortal contact by mobile or landline number.",
+  "content_hash": "9d688243cdedf10f27cf36b27c2c1703b08501cc3cfb3f75becf5662078808d2"
+}

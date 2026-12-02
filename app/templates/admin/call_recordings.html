@@ -446,17 +446,18 @@
     function getAiMatchCell(rec) {
       const status = rec.ai_match_status || '';
       const reason = rec.ai_match_reason ? ` title="${escapeHtml(rec.ai_match_reason)}"` : '';
-      if (status === 'matched') {
+      if (status === 'matched' || status === 'ticket_created') {
         // Prefer the ticket the AI filed into; it survives the link being cleared.
+        const label = status === 'matched' ? 'Filed' : 'New ticket';
         const ticketId = rec.ai_matched_ticket_id || rec.linked_ticket_id;
         const ticketNumber = (rec.ai_matched_ticket_id ? rec.ai_matched_ticket_number : rec.linked_ticket_number) || ticketId;
         if (ticketId) {
           return {
-            value: `matched ${ticketNumber}`,
-            html: `<span class="badge badge--success"${reason}>Filed</span> <a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="link">#${escapeHtml(ticketNumber)}</a>`,
+            value: `${status} ${ticketNumber}`,
+            html: `<span class="badge badge--success"${reason}>${label}</span> <a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="link">#${escapeHtml(ticketNumber)}</a>`,
           };
         }
-        return { value: 'matched', html: `<span class="badge badge--success"${reason}>Filed</span>` };
+        return { value: status, html: `<span class="badge badge--success"${reason}>${label}</span>` };
       }
       const labels = {
         no_match: ['No matching ticket', ''],
