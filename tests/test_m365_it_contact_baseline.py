@@ -229,3 +229,113 @@ async def test_it_contact_baseline_rejects_onmicrosoft_default_domain(monkeypatc
 
     assert result["status"] == service.STATUS_FAIL
     assert "onmicrosoft.com" in result["details"]
+
+
+@pytest.mark.anyio
+async def test_it_contact_baseline_retries_hide_while_new_contact_replicates(monkeypatch, baseline_config):
+    monkeypatch.setattr(service, "_EXO_REPLICATION_RETRY_DELAYS", (0, 0, 0))
+    set_attempts: dict[str, int] = {}
+
+    async def invoke(_token, _tenant, cmdlet, params=None):
+        if cmdlet == "Get-AcceptedDomain":
+            return {"value": [{"Name": "customer.example", "DomainType": "Authoritative", "Default": True}]}
+        if cmdlet in {"Set-MailContact", "Set-DistributionGroup"}:
+            key = f'{cmdlet}:{params["Identity"]}'
+            set_attempts[key] = set_attempts.get(key, 0) + 1
+            if set_attempts[key] < 3:
+                raise M365Error(
+                    f"Exchange Online {cmdlet} failed (404): object couldn't be found",
+                    http_status=404,
+                )
+        return {"value": []}
+
+    monkeypatch.setattr(service, "_exo_invoke_command", AsyncMock(side_effect=invoke))
+
+    success, message = await service._remediate_it_contact_baseline("token", "tenant")
+
+    assert success is True, message
+    assert set_attempts["Set-MailContact:Hawkins IT"] == 3
+    assert set_attempts["Set-DistributionGroup:IT"] == 3
+
+
+@pytest.mark.anyio
+async def test_it_contact_baseline_hide_gives_up_after_replication_retries(monkeypatch, baseline_config):
+    monkeypatch.setattr(service, "_EXO_REPLICATION_RETRY_DELAYS", (0, 0))
+
+    async def invoke(_token, _tenant, cmdlet, params=None):
+        if cmdlet == "Get-AcceptedDomain":
+            return {"value": [{"Name": "customer.example", "DomainType": "Authoritative", "Default": True}]}
+        if cmdlet == "Set-MailContact":
+            raise M365Error("Exchange Online Set-MailContact failed (404)", http_status=404)
+        return {"value": []}
+
+    command = AsyncMock(side_effect=invoke)
+    monkeypatch.setattr(service, "_exo_invoke_command", command)
+
+    with pytest.raises(M365Error):
+        await service._remediate_it_contact_baseline("token", "tenant")
+    assert sum(call.args[2] == "Set-MailContact" for call in command.await_args_list) == 3
+
+
+def _existing_unhidden_baseline(cmdlet, params):
+    if cmdlet == "Get-AcceptedDomain":
+        return {"value": [{"Name": "customer.example", "DomainType": "Authoritative", "Default": True}]}
+    if cmdlet == "Get-MailContact":
+        return {"value": [
+            {"Name": "Hawkins IT", "ExternalEmailAddress": "SMTP:it@msp.example", "HiddenFromAddressListsEnabled": False},
+            {"Name": "Hawkins IT Support", "ExternalEmailAddress": "support@msp.example", "HiddenFromAddressListsEnabled": True},
+        ]}
+    if cmdlet == "Get-DistributionGroup":
+        return {"value": [
+            {"Name": "IT", "PrimarySmtpAddress": "it@customer.example", "HiddenFromAddressListsEnabled": False, "RequireSenderAuthenticationEnabled": False},
+            {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
+        ]}
+    if cmdlet == "Get-DistributionGroupMember":
+        external = "it@msp.example" if params["Identity"] == "IT" else "support@msp.example"
+        return {"value": [{"ExternalEmailAddress": external}]}
+    if cmdlet == "Get-TransportRule":
+        return {"value": [{
+            "Name": service._IT_BASELINE_RULE_NAME,
+            "RecipientAddressContainsWords": ["msp.example"],
+            "StopRuleProcessing": True,
+            "Enabled": True,
+        }]}
+    return {"value": []}
+
+
+@pytest.mark.anyio
+async def test_it_contact_baseline_check_reports_unhidden_objects(monkeypatch, baseline_config):
+    async def invoke(_token, _tenant, cmdlet, params=None):
+        return _existing_unhidden_baseline(cmdlet, params)
+
+    monkeypatch.setattr(service, "_exo_invoke_command", AsyncMock(side_effect=invoke))
+
+    result = await service._check_it_contact_baseline("token", "tenant")
+
+    assert result["status"] == service.STATUS_FAIL
+    assert "Hawkins IT not hidden" in result["details"]
+    assert "lists, IT not hidden" in result["details"]
+    assert "differs" not in result["details"]
+
+
+@pytest.mark.anyio
+async def test_it_contact_baseline_hides_existing_matching_objects(monkeypatch, baseline_config):
+    async def invoke(_token, _tenant, cmdlet, params=None):
+        return _existing_unhidden_baseline(cmdlet, params)
+
+    command = AsyncMock(side_effect=invoke)
+    monkeypatch.setattr(service, "_exo_invoke_command", command)
+
+    success, message = await service._remediate_it_contact_baseline("token", "tenant")
+
+    assert success is True
+    assert "Hid" in message
+    writes = [
+        (call.args[2], call.args[3])
+        for call in command.await_args_list
+        if call.args[2].startswith(("New-", "Set-"))
+    ]
+    assert writes == [
+        ("Set-MailContact", {"Identity": "Hawkins IT", "HiddenFromAddressListsEnabled": True}),
+        ("Set-DistributionGroup", {"Identity": "IT", "HiddenFromAddressListsEnabled": True}),
+    ]
