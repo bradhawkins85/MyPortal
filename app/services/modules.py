@@ -43,6 +43,7 @@ from app.services.module_constants import ALWAYS_ON_TICKET_ACTION_MODULE_SLUGS
 from app.services.transcription import (
     TranscriptionSettings,
     build_asr_request,
+    clean_segments,
     engine_label,
     normalise_engine,
     record_transcription_usage,
@@ -8612,11 +8613,15 @@ def _parse_whisperx_response(
     """
     try:
         result = response.json()
-        text = (result.get("text") or "").strip()
-        segments = result.get("segments") or []
-        return text, [s for s in segments if isinstance(s, dict)]
     except ValueError:
         return response.text.strip(), []
+    text = (result.get("text") or "").strip()
+    raw_segments = [s for s in (result.get("segments") or []) if isinstance(s, dict)]
+    segments = clean_segments(raw_segments)
+    if raw_segments and segments:
+        # Rebuild the text without the segments dropped as hallucinations.
+        text = " ".join(s["text"] for s in segments)
+    return text, segments
 
 
 def _split_text_to_lines(text: str) -> list[str]:

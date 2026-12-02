@@ -144,6 +144,30 @@ built-in authentication; if you put it behind an authenticating reverse
 proxy, set `WHISPERCPP_API_KEY` and it is sent as a `Bearer` token. Keep the
 server on a private network either way.
 
+## Improving accuracy
+
+The biggest factor is the Whisper **model** your transcription server loads,
+which is set on that server, not in MyPortal. Telephone audio is low quality,
+so use `large-v3` or `large-v3-turbo` (or at least `medium`); `tiny`, `base`
+and `small` models make many mistakes on phone calls. For WhisperX set
+`ASR_MODEL` on the `whisper-asr-webservice` container; for whisper.cpp start
+`whisper-server` with a `ggml-large-v3*.bin` model.
+
+MyPortal also sends these options with every request:
+
+| Option | WhisperX | whisper.cpp |
+|--------|----------|-------------|
+| Context prompt (`TRANSCRIPTION_PROMPT`) | `initial_prompt` | `prompt` |
+| Skip silence | `vad_filter=true` | `suppress_non_speech=true` |
+| Beam search (`WHISPERCPP_BEAM_SIZE`, default 5) | server default | `beam_size` |
+| Retry at higher temperature when decoding fails | server default | `temperature=0`, `temperature_inc=0.2` |
+
+Add names Whisper keeps misspelling (your company, clients, products) to
+`TRANSCRIPTION_PROMPT`, written as a short natural sentence. Segments that
+Whisper itself scores as silence, repetition loops and echoes of the prompt
+are dropped from the transcript, which removes the invented "Thank you." and
+repeated lines that appear when one side of a call is quiet.
+
 ## Caller and callee labels
 
 Call recording transcripts label each line **Caller** or **Callee** when the

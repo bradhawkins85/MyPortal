@@ -556,6 +556,11 @@ FEATURES: tuple[Feature, ...] = (
             S("WHISPERCPP_BASE_URL", "whisper.cpp server URL", "url", help="Required for the whispercpp engine."),
             S("WHISPERCPP_API_KEY", "whisper.cpp API key", "secret", help="Only needed behind an authenticating proxy."),
             S("WHISPERCPP_LANGUAGE", "whisper.cpp language", default="en"),
+            S(
+                "TRANSCRIPTION_PROMPT",
+                "Transcription context",
+                help="Optional sentence naming your company, clients and products to improve spelling. Blank uses a built-in prompt; off sends none.",
+            ),
         ),
     ),
     # -- Telephony and messaging --------------------------------------------

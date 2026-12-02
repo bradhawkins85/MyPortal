@@ -1,0 +1,7 @@
+{
+  "guid": "c8ee9995-8f0f-4735-9572-cd47f4b60aae",
+  "occurred_at": "2026-12-02T12:10Z",
+  "change_type": "Improvement",
+  "summary": "Call and voicemail transcriptions are more accurate, with fewer invented or repeated lines when one side of the call is quiet.",
+  "content_hash": "8de9ad6db8bfb4fd11cd75d03266f74111bc536247c192b209e1adedc6fa4c1b"
+}

@@ -33,6 +33,7 @@ from app.services.ai_prompt_security import (
 from app.services.transcription import (
     TranscriptionSettings,
     build_asr_request,
+    clean_segments,
     engine_label,
     record_transcription_usage,
 )
@@ -1289,11 +1290,15 @@ def _parse_whisperx_response(response: httpx.Response) -> tuple[str, list[dict[s
     """
     try:
         result = response.json()
-        text = (result.get("text") or "").strip()
-        segments = result.get("segments") or []
-        return text, [s for s in segments if isinstance(s, dict)]
     except ValueError:
         return response.text.strip(), []
+    text = (result.get("text") or "").strip()
+    raw_segments = [s for s in (result.get("segments") or []) if isinstance(s, dict)]
+    segments = clean_segments(raw_segments)
+    if raw_segments and segments:
+        # Rebuild the text without the segments dropped as hallucinations.
+        text = " ".join(s["text"] for s in segments)
+    return text, segments
 
 
 def _split_text_to_lines(text: str) -> list[str]:
@@ -1674,6 +1679,10 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                             result = response.json()
                             logger.debug(f"{label} response body (JSON): {result}")
                             transcription = result.get("text", "")
+                            cleaned = clean_segments(result.get("segments"))
+                            if cleaned:
+                                # Drop segments Whisper most likely hallucinated.
+                                transcription = " ".join(seg["text"] for seg in cleaned)
                         except ValueError as exc:
                             # Not JSON - check if it's plain text
                             content_type = response.headers.get("content-type", "").lower()
