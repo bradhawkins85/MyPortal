@@ -1,0 +1,7 @@
+{
+  "guid": "2054204a-8766-4e5b-b7d3-94630b229a1f",
+  "occurred_at": "2026-12-02T07:51Z",
+  "change_type": "Fix",
+  "summary": "Automation emails that include the latest technician reply (such as awaiting-response reminders) now show that reply when it was written by any helpdesk technician, not only the assigned technician or a super admin.",
+  "content_hash": "6ea1da119d8135eee172578cd4707ccefec0794dce32770ba209be77b64a0b71"
+}
