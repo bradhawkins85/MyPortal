@@ -3746,9 +3746,15 @@ async def _run_offboarding_step(
             raise WorkflowStepError(
                 "Email forwarding requires the user's principal name"
             )
-        await m365_service.set_mailbox_forwarding(
-            company_id, user_upn, forwarding_address
-        )
+        try:
+            await m365_service.set_mailbox_forwarding(
+                company_id, user_upn, forwarding_address
+            )
+        except M365Error as exc:
+            raise M365Error(
+                f"Setting up email forwarding failed: {exc}",
+                http_status=exc.http_status,
+            ) from exc
         steps_executed.append("set_email_forwarding")
 
     if out_of_office_message:
@@ -3844,7 +3850,10 @@ async def _run_offboarding_step(
                     user_upn=user_upn,
                 )
             else:
-                raise
+                raise M365Error(
+                    f"Converting the mailbox to a shared mailbox failed: {exc}",
+                    http_status=exc.http_status,
+                ) from exc
 
     if remove_licenses:
         license_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]

@@ -2044,8 +2044,9 @@ async def _exo_invoke_command(
             error=error_detail,
         )
         detail_suffix = f": {error_detail}" if error_detail else ""
+        hint = _EXO_AUTH_FAILURE_HINTS.get(response.status_code, "")
         raise M365Error(
-            f"Exchange Online {cmdlet_name} failed ({response.status_code}){detail_suffix}",
+            f"Exchange Online {cmdlet_name} failed ({response.status_code}){detail_suffix}{hint}",
             http_status=response.status_code,
         )
     if response.status_code == 204 or not response.text:
@@ -2056,6 +2057,41 @@ async def _exo_invoke_command(
         raise M365Error(
             f"Exchange Online {cmdlet_name} response parse error: {exc}"
         ) from exc
+
+
+# Exchange Online answers authentication and authorisation failures with an
+# empty body, so the status code alone says nothing about the fix.  These
+# hints name the setting an administrator has to change.
+_EXO_AUTH_FAILURE_HINTS: dict[int, str] = {
+    401: (
+        ". Exchange Online did not accept MyPortal's sign-in for this tenant. "
+        "The MyPortal app needs the Exchange.ManageAsApp application permission "
+        "(Office 365 Exchange Online) with admin consent, and the Exchange "
+        "Administrator role in the customer's tenant. Reconnect or re-provision "
+        "Microsoft 365 from the company's settings, wait a few minutes for the "
+        "change to reach Exchange Online, then retry."
+    ),
+    403: (
+        ". Exchange Online signed MyPortal in but refused this action. Assign "
+        "the Exchange Administrator role to the MyPortal app in the customer's "
+        "tenant (or reconnect Microsoft 365 from the company's settings), then retry."
+    ),
+}
+
+_WWW_AUTHENTICATE_PARAM = re.compile(r'(\w+)="([^"]*)"')
+
+
+def _www_authenticate_detail(response: httpx.Response) -> str:
+    """Return the error description from a ``WWW-Authenticate`` header, if any."""
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return ""
+    try:
+        value = headers.get("www-authenticate") or ""
+    except AttributeError:
+        return ""
+    params = dict(_WWW_AUTHENTICATE_PARAM.findall(str(value)))
+    return params.get("error_description") or params.get("error") or ""
 
 
 def _exo_error_detail(response: httpx.Response) -> str:
@@ -2092,6 +2128,7 @@ def _exo_error_detail(response: httpx.Response) -> str:
             (body.get("Message"), body.get("message"), body.get("error_description"))
         )
     candidates.append(getattr(response, "text", ""))
+    candidates.append(_www_authenticate_detail(response))
 
     for candidate in candidates:
         if not isinstance(candidate, str) or not candidate.strip():

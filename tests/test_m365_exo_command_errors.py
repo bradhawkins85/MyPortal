@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from app.services.m365 import M365Error, _exo_invoke_command
@@ -43,10 +44,12 @@ async def test_exo_invoke_command_surfaces_json_error_message():
             )
 
     assert exc_info.value.http_status == 403
-    assert str(exc_info.value) == (
+    message = str(exc_info.value)
+    assert message.startswith(
         "Exchange Online Set-AntiPhishPolicy failed (403): "
         "The role assigned to application is not supported."
     )
+    assert "Exchange Administrator role" in message
 
 
 @pytest.mark.anyio("asyncio")
@@ -129,3 +132,64 @@ async def test_exo_invoke_command_appends_cmdlet_detail_to_generic_message():
         "Exchange Online Set-MailboxMessageConfiguration failed (400): "
         "Invalid Operation - The length of the property is too long."
     )
+
+
+def _client_returning(response):
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return response
+
+    return Client
+
+
+@pytest.mark.anyio("asyncio")
+async def test_exo_invoke_command_explains_empty_401():
+    response = httpx.Response(
+        401,
+        headers={
+            "WWW-Authenticate": (
+                'Bearer client_id="00000002-0000-0ff1-ce00-000000000000", '
+                'error="invalid_token", '
+                'error_description="The token is missing the required role."'
+            )
+        },
+        request=httpx.Request("POST", "https://outlook.office365.com/"),
+    )
+
+    with patch("app.services.m365.httpx.AsyncClient", _client_returning(response)):
+        with pytest.raises(M365Error) as exc_info:
+            await _exo_invoke_command("token", "tenant-id", "Set-Mailbox")
+
+    message = str(exc_info.value)
+    assert exc_info.value.http_status == 401
+    assert message.startswith(
+        "Exchange Online Set-Mailbox failed (401): The token is missing the required role."
+    )
+    assert "Exchange.ManageAsApp" in message
+    assert "Exchange Administrator" in message
+
+
+@pytest.mark.anyio("asyncio")
+async def test_exo_invoke_command_explains_401_without_any_detail():
+    response = httpx.Response(
+        401, request=httpx.Request("POST", "https://outlook.office365.com/")
+    )
+
+    with patch("app.services.m365.httpx.AsyncClient", _client_returning(response)):
+        with pytest.raises(M365Error) as exc_info:
+            await _exo_invoke_command("token", "tenant-id", "Set-Mailbox")
+
+    message = str(exc_info.value)
+    assert message.startswith(
+        "Exchange Online Set-Mailbox failed (401). Exchange Online did not accept"
+    )
+    assert "Exchange.ManageAsApp" in message
