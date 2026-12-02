@@ -1,0 +1,7 @@
+{
+  "guid": "f382747b-79bf-4a8b-8ca5-82807b102340",
+  "occurred_at": "2026-12-02T03:24Z",
+  "change_type": "Fix",
+  "summary": "Tickets with a linked call recording open again instead of failing with a date comparison error, and call times on the customer portal show in the right time zone.",
+  "content_hash": "13bf4aec6679f07a3e7359f02ca40e2cd906161210875fe99de8c54fd5b6f567"
+}

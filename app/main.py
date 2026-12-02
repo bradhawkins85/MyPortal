@@ -11271,6 +11271,15 @@ async def _render_portal_tickets_page(
     return response
 
 
+def _timeline_utc(value: Any) -> datetime | None:
+    """Return a timeline timestamp as aware UTC; stored naive values are UTC."""
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _format_attachment_uploaded_iso(uploaded_at: datetime | None) -> str | None:
     """Normalize attachment timestamps to UTC ISO strings."""
     if not isinstance(uploaded_at, datetime):
@@ -11625,12 +11634,8 @@ async def _render_portal_ticket_detail(
     
     # Add call recordings to timeline
     for recording in call_recordings:
-        call_date = recording.get("call_date")
-        call_date_iso = (
-            call_date.astimezone(timezone.utc).isoformat()
-            if hasattr(call_date, "astimezone")
-            else ""
-        )
+        call_date = _timeline_utc(recording.get("call_date"))
+        call_date_iso = call_date.isoformat() if call_date else ""
         
         minutes_value = recording.get("minutes_spent")
         minutes_spent = minutes_value if isinstance(minutes_value, int) and minutes_value >= 0 else None
@@ -12521,6 +12526,7 @@ async def _render_ticket_detail(
         enriched_recordings.append(
             {
                 **recording,
+                "call_date": _timeline_utc(recording.get("call_date")) or recording.get("call_date"),
                 "caller_name": caller_name,
                 "callee_name": callee_name,
                 "minutes_spent": minutes_spent,
@@ -12561,7 +12567,7 @@ async def _render_ticket_detail(
             ),
             *({**recording, "type": "call_recording"} for recording in enriched_recordings),
         ],
-        key=lambda item: (
+        key=lambda item: _timeline_utc(
             item.get("call_date")
             if item.get("type") == "call_recording"
             else item.get("created_at")
