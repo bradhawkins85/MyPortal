@@ -106,26 +106,144 @@ def _whispercpp_url(base: str) -> str:
     return f"{base}/inference"
 
 
+# Context given to Whisper before the audio. It steers spelling, casing and
+# punctuation towards a support phone call, which noticeably improves accuracy
+# on short, noisy telephone audio. ``TRANSCRIPTION_PROMPT`` replaces it;
+# ``TRANSCRIPTION_PROMPT=off`` sends none.
+DEFAULT_TRANSCRIPTION_PROMPT = (
+    "Hello, thanks for calling. This is a phone call with an IT support team "
+    "about computers, laptops, email, Microsoft 365, Outlook, Teams, passwords, "
+    "printers, Wi-Fi and the network."
+)
+_PROMPT_DISABLED = {"off", "none", "false", "0", "no"}
+DEFAULT_WHISPERCPP_BEAM_SIZE = 5
+
+
+def transcription_prompt() -> str:
+    """Return the configured transcription prompt, or ``""`` when disabled."""
+
+    configured = os.getenv("TRANSCRIPTION_PROMPT", "").strip()
+    if configured.lower() in _PROMPT_DISABLED:
+        return ""
+    return configured or DEFAULT_TRANSCRIPTION_PROMPT
+
+
+def _whispercpp_beam_size() -> int:
+    raw = os.getenv("WHISPERCPP_BEAM_SIZE", "").strip()
+    try:
+        value = int(raw) if raw else DEFAULT_WHISPERCPP_BEAM_SIZE
+    except ValueError:
+        return DEFAULT_WHISPERCPP_BEAM_SIZE
+    return min(max(value, 1), 10)
+
+
 def build_asr_request(
-    engine: str, base_url: str, *, api_key: str = "", language: str = ""
+    engine: str,
+    base_url: str,
+    *,
+    api_key: str = "",
+    language: str = "",
+    prompt: str | None = None,
 ) -> AsrRequest:
-    """Build the request URL, upload field and options for *engine*."""
+    """Build the request URL, upload field and options for *engine*.
+
+    *prompt* defaults to :func:`transcription_prompt`; pass ``""`` for none.
+    """
 
     base = (base_url or "").strip().rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    if prompt is None:
+        prompt = transcription_prompt()
     if normalise_engine(engine) == ENGINE_WHISPERCPP:
         # whisper-server reads options from multipart form fields;
-        # ``verbose_json`` includes the timed segments used for stereo merging.
-        data = {"response_format": "verbose_json"}
+        # ``verbose_json`` includes the timed segments used for stereo merging
+        # and the confidence values used to drop hallucinated segments. Beam
+        # search with temperature fallback is more accurate than the server's
+        # greedy default, and non-speech tokens ("[BLANK_AUDIO]") are suppressed.
+        data = {
+            "response_format": "verbose_json",
+            "temperature": "0.0",
+            "temperature_inc": "0.2",
+            "beam_size": str(_whispercpp_beam_size()),
+            "suppress_non_speech": "true",
+        }
         if language:
             data["language"] = language
+        if prompt:
+            data["prompt"] = prompt
         return AsrRequest(url=_whispercpp_url(base), file_field="file", data=data, headers=headers)
     # WhisperX /asr uses FastAPI Query(...) parameters, so options MUST be URL
-    # query parameters; form fields are silently ignored.
-    params = {"output": "json"}
+    # query parameters; form fields are silently ignored. ``vad_filter`` skips
+    # silence, which is where Whisper invents text.
+    params = {"output": "json", "vad_filter": "true"}
     if language:
         params["language"] = language
+    if prompt:
+        params["initial_prompt"] = prompt
     return AsrRequest(url=f"{base}/asr", file_field="audio_file", params=params, headers=headers)
+
+
+# Whisper's own thresholds for treating a segment as silence or a decoding
+# failure (see openai-whisper ``transcribe``).
+_NO_SPEECH_THRESHOLD = 0.6
+_LOGPROB_THRESHOLD = -1.0
+_COMPRESSION_RATIO_THRESHOLD = 2.4
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalised_words(text: str) -> str:
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in text.lower()).split())
+
+
+def clean_segments(
+    segments: Any, *, prompt: str | None = None
+) -> list[dict[str, Any]]:
+    """Drop segments Whisper most likely hallucinated.
+
+    Removes segments that Whisper scores as silence with low confidence,
+    repetition loops (high compression ratio), echoes of the prompt, empty
+    text and immediate repeats of the previous segment (three or more words,
+    so short replies such as "Yes." twice are kept). Segments without
+    scores are kept.
+    """
+
+    if prompt is None:
+        prompt = transcription_prompt()
+    prompt_words = _normalised_words(prompt)
+    cleaned: list[dict[str, Any]] = []
+    previous = ""
+    for segment in segments or ():
+        if not isinstance(segment, dict):
+            continue
+        text = str(segment.get("text") or "").strip()
+        words = _normalised_words(text)
+        if not words:
+            continue
+        no_speech = _as_float(segment.get("no_speech_prob"))
+        avg_logprob = _as_float(segment.get("avg_logprob"))
+        compression = _as_float(segment.get("compression_ratio"))
+        if (
+            no_speech is not None
+            and avg_logprob is not None
+            and no_speech > _NO_SPEECH_THRESHOLD
+            and avg_logprob < _LOGPROB_THRESHOLD
+        ):
+            continue
+        if compression is not None and compression > _COMPRESSION_RATIO_THRESHOLD:
+            continue
+        if prompt_words and len(words) >= 12 and words in prompt_words:
+            continue
+        if words == previous and len(words.split()) >= 3:
+            continue
+        previous = words
+        cleaned.append({**segment, "text": text})
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -231,7 +349,10 @@ class TranscriptionClient:
             if not isinstance(payload, dict):
                 raise TranscriptionUnavailable(f"{label} returned an invalid response")
             text = str(payload.get("text") or "").strip()
-            segments = tuple(item for item in (payload.get("segments") or ()) if isinstance(item, dict))
+            raw_segments = [item for item in (payload.get("segments") or ()) if isinstance(item, dict)]
+            segments = tuple(clean_segments(raw_segments))
+            if raw_segments and segments:
+                text = " ".join(item["text"] for item in segments)
         if not text:
             raise TranscriptionUnavailable(f"{label} returned an empty transcription")
         return TranscriptionResult(text=text, segments=segments)
