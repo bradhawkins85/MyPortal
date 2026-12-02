@@ -140,6 +140,15 @@
       </header>
       <div class="modal__body modal__body--transcript">
         <div id="transcript-info" class="transcript-info"></div>
+        <section class="call-summary" data-call-summary aria-labelledby="transcript-summary-title" hidden>
+          <div class="call-summary__header">
+            <h3 class="call-summary__title" id="transcript-summary-title">AI summary</h3>
+            <span class="status status--info">AI generated</span>
+            <button type="button" class="button button--ghost button--small call-summary__generate" data-call-summary-generate hidden>Regenerate</button>
+          </div>
+          <div class="call-summary__body" data-call-summary-body></div>
+          <p class="call-summary__status" data-call-summary-status role="status" aria-live="polite" hidden></p>
+        </section>
         <div id="transcript-content" class="transcript-content"></div>
       </div>
     </div>
@@ -539,6 +548,14 @@
           }).join('');
         }
         
+        window.MyPortalCallSummary.mount(modal.querySelector('[data-call-summary]'), {
+          recordingId: recording.id,
+          hasTranscription: Boolean(rawTranscript),
+          summary: recording.ai_summary,
+          status: recording.ai_summary_status,
+          canGenerate: true,
+        });
+
         modal.showModal();
       } catch (error) {
         console.error('Error viewing transcript:', error);
@@ -1108,4 +1125,5 @@
 
   <!-- Load tables.js for sorting and filtering functionality -->
   <script src="{{ static_url('/static/js/tables.js') }}"></script>
+  <script src="{{ static_url('/static/js/call_summary.js') }}"></script>
 {% endblock %}

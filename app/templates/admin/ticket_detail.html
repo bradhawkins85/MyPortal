@@ -1868,6 +1868,10 @@
                               <p><strong>Duration:</strong> {{ recording.duration_seconds }} seconds</p>
                             {% endif %}
                             {% if recording.transcription %}
+                              {% if recording.ai_summary and recording.ai_summary.overview %}
+                                <p><strong>AI summary:</strong></p>
+                                <p class="call-transcript__preview">{{ recording.ai_summary.overview }}</p>
+                              {% endif %}
                               <p><strong>Transcription:</strong></p>
                               <p class="call-transcript__preview" data-call-transcript-preview>{{ recording.transcription }}</p>
                               <script type="application/json" data-call-transcript-data>{{ {
@@ -1875,7 +1879,10 @@
                                 'call_date': recording.call_date.isoformat() if recording.call_date and recording.call_date.isoformat is defined else '',
                                 'file_name': recording.file_name or '',
                                 'duration_seconds': recording.duration_seconds or 0,
-                                'transcription': recording.transcription
+                                'transcription': recording.transcription,
+                                'recording_id': recording.id,
+                                'ai_summary': recording.ai_summary,
+                                'ai_summary_status': recording.ai_summary_status
                               }|tojson }}</script>
                               <button
                                 type="button"
@@ -2212,7 +2219,7 @@
   </div>
 
 
-  <div class="modal call-transcript" id="call-transcript-modal" role="dialog" aria-modal="true" aria-labelledby="call-transcript-title" aria-describedby="call-transcript-meta" hidden data-call-transcript-modal>
+  <div class="modal call-transcript" id="call-transcript-modal" role="dialog" aria-modal="true" aria-labelledby="call-transcript-title" aria-describedby="call-transcript-meta" hidden data-call-transcript-modal data-call-summary-can-generate="{{ 'true' if is_super_admin else 'false' }}">
     <div class="modal__backdrop" data-call-transcript-close></div>
     <div class="modal__dialog modal__dialog--wide call-transcript__dialog">
       <header class="modal__header">
@@ -2223,7 +2230,18 @@
         </div>
         <button type="button" class="modal__close" data-call-transcript-close aria-label="Close transcription">×</button>
       </header>
-      <div class="modal__body call-transcript__body" data-call-transcript-content tabindex="0" aria-label="Transcription"></div>
+      <div class="modal__body call-transcript__scroll">
+        <section class="call-summary" data-call-summary aria-labelledby="call-transcript-summary-title" hidden>
+          <div class="call-summary__header">
+            <h3 class="call-summary__title" id="call-transcript-summary-title">AI summary</h3>
+            <span class="status status--info">AI generated</span>
+            <button type="button" class="button button--ghost button--small call-summary__generate" data-call-summary-generate hidden>Regenerate</button>
+          </div>
+          <div class="call-summary__body" data-call-summary-body></div>
+          <p class="call-summary__status" data-call-summary-status role="status" aria-live="polite" hidden></p>
+        </section>
+        <div class="call-transcript__body" data-call-transcript-content tabindex="0" aria-label="Transcription"></div>
+      </div>
     </div>
   </div>
 
@@ -2372,6 +2390,7 @@
   <script src="{{ static_url('/static/js/rich_text_editor.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_reply_cache.js') }}" defer></script>
   {% if remote_control_providers %}<script src="{{ static_url('/static/js/rmm_remote_control.js') }}" defer></script>{% endif %}
+  <script src="{{ static_url('/static/js/call_summary.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_detail.js') }}" defer></script>
   <script src="{{ static_url('/static/js/email_recipients.js') }}" defer></script>
   <script>

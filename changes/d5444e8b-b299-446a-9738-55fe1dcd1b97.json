@@ -1,0 +1,7 @@
+{
+  "guid": "d5444e8b-b299-446a-9738-55fe1dcd1b97",
+  "occurred_at": "2026-12-02T11:07Z",
+  "change_type": "Feature",
+  "summary": "Call transcriptions now open with an AI summary of the call and the responsibilities each person took on, on both the Call Recordings page and the ticket timeline; calls that were already transcribed are summarised automatically.",
+  "content_hash": "a548e60c583191b5ffa065f0de11f3812b67096105a57a237af1184964cb6021"
+}

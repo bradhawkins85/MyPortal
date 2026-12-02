@@ -30,6 +30,18 @@ class CallRecordingUpdate(BaseModel):
     labour_type_id: Optional[int] = Field(default=None, validation_alias="labourTypeId")
 
 
+class CallSummaryResponsibility(BaseModel):
+    party: str = Field(description="Who took on the actions, e.g. the caller's name, Caller or Callee.")
+    actions: list[str] = Field(default_factory=list)
+
+
+class CallSummary(BaseModel):
+    """AI summary of a call shown above its transcription."""
+
+    overview: str = ""
+    responsibilities: list[CallSummaryResponsibility] = Field(default_factory=list)
+
+
 class CallRecordingResponse(BaseModel):
     id: int
     file_path: str
@@ -50,6 +62,9 @@ class CallRecordingResponse(BaseModel):
     ai_matched_ticket_id: Optional[int] = None
     ai_matched_ticket_number: Optional[int | str] = None
     ai_matched_at: Optional[datetime] = None
+    ai_summary: Optional[CallSummary] = None
+    ai_summary_status: Optional[str] = None
+    ai_summary_updated_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     
@@ -96,6 +111,12 @@ class CallRecordingStatusSummary(BaseModel):
     processing: int = 0
     failed: int = 0
     unknown: int = 0
+
+
+class CallSummaryRequest(BaseModel):
+    """Options for writing the AI summary of a transcribed call."""
+
+    force: bool = Field(default=True, description="Replace an existing summary.")
 
 
 class AiTicketMatchRequest(BaseModel):
