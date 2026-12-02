@@ -46,6 +46,19 @@ _AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".ogg", ".flac"}
 PHONE_SYSTEM_GENERIC = "generic"
 PHONE_SYSTEM_GRANDSTREAM_UCM = "grandstream-ucm"
 PHONE_SYSTEM_3CX = "3cx"
+PHONE_SYSTEM_UNIFI_TALK = "unifi-talk"
+
+# Unifi Talk writes recordings to an SMB share laid out as
+# ``Unifi Talk/<server name>/<YYYY-MM>/{Calls,Voicemails}/<file>.mp3`` with
+# file names such as ``20261202_143202_61407638672_0004_51a7a4.mp3`` (call)
+# or ``20261202_143409_61407638672_61756195185_f484a5.mp3`` (voicemail). The
+# third segment is always the caller's number and the date/time is the Talk
+# server's local time.
+_UNIFI_TALK_FOLDER_KINDS = {"calls": "call", "voicemails": "voicemail"}
+_UNIFI_TALK_PERIOD_PATTERN = re.compile(r"^\d{4}-\d{2}$")
+_UNIFI_TALK_FILE_PATTERN = re.compile(
+    r"^(?P<date>\d{8})_(?P<time>\d{6})_(?P<caller>[^_]+)_(?P<target>[^_]+)_(?P<suffix>[^_]+)$"
+)
 
 # Grandstream UCM emits a hidden CSV index per month named e.g.
 # ``.rd_files_netdisk_2026-04.csv`` which lives next to a folder called
@@ -283,6 +296,7 @@ def _normalize_phone_system_type(phone_system_type: str | None) -> str:
         PHONE_SYSTEM_GENERIC,
         PHONE_SYSTEM_GRANDSTREAM_UCM,
         PHONE_SYSTEM_3CX,
+        PHONE_SYSTEM_UNIFI_TALK,
     }:
         return candidate
     return PHONE_SYSTEM_GENERIC
@@ -593,6 +607,150 @@ async def _sync_grandstream_ucm(
     }
 
 
+def _unifi_talk_recording_kind(audio_path: Path) -> str | None:
+    """Return ``call``/``voicemail`` when ``audio_path`` sits in the Talk layout.
+
+    The file must live in a ``Calls`` or ``Voicemails`` folder whose parent is
+    a ``YYYY-MM`` month folder; anything else on the share is ignored.
+    """
+    kind = _UNIFI_TALK_FOLDER_KINDS.get(audio_path.parent.name.strip().lower())
+    if kind is None:
+        return None
+    if not _UNIFI_TALK_PERIOD_PATTERN.match(audio_path.parent.parent.name.strip()):
+        return None
+    return kind
+
+
+def _parse_unifi_talk_file_name(file_name: str) -> dict[str, Any] | None:
+    """Parse a Unifi Talk recording name into caller number and local time."""
+    match = _UNIFI_TALK_FILE_PATTERN.match(Path(file_name).stem)
+    if not match:
+        return None
+    try:
+        local_time = datetime.strptime(
+            f"{match.group('date')}{match.group('time')}", "%Y%m%d%H%M%S"
+        )
+    except ValueError:
+        return None
+    caller = _coerce_grandstream_phone(match.group("caller"))
+    return {
+        "phone_number": caller,
+        "target": match.group("target"),
+        "local_time": local_time,
+    }
+
+
+def _unifi_talk_call_date(local_time: datetime) -> datetime:
+    """Convert a Talk server local timestamp to UTC using the portal time zone."""
+    from app.services.business_hours import resolve_zone
+
+    return local_time.replace(tzinfo=resolve_zone(None)).astimezone(timezone.utc)
+
+
+def _audio_duration_seconds(audio_path: Path) -> int | None:
+    """Return an audio file's length in whole seconds, if it can be read."""
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(str(audio_path))
+    except Exception as exc:  # pragma: no cover - depends on file contents
+        logger.debug(f"Could not read audio length from {audio_path}: {exc}")
+        return None
+    length = getattr(getattr(audio, "info", None), "length", None)
+    if not length:
+        return None
+    return int(round(float(length)))
+
+
+async def _sync_unifi_talk(
+    base_path: Path,
+    *,
+    force: bool,
+) -> dict[str, Any]:
+    """Synchronise recordings written to the Unifi Talk SMB share layout."""
+    created = 0
+    updated = 0
+    skipped = 0
+    errors: list[str] = []
+    matched = 0
+
+    for audio_file in _iter_audio_files(base_path):
+        if _unifi_talk_recording_kind(audio_file) is None:
+            continue
+        parsed = _parse_unifi_talk_file_name(audio_file.name)
+        if parsed is None:
+            skipped += 1
+            continue
+        matched += 1
+
+        phone_number = parsed["phone_number"]
+        call_date = _unifi_talk_call_date(parsed["local_time"])
+
+        existing = await call_recordings_repo.get_call_recording_by_file_path(
+            str(audio_file)
+        )
+        if existing:
+            if not force:
+                skipped += 1
+                continue
+            updates: dict[str, Any] = {}
+            if audio_file.name != existing.get("file_name"):
+                updates["file_name"] = audio_file.name
+            if phone_number and phone_number != existing.get("phone_number"):
+                updates["phone_number"] = phone_number
+            if call_date != existing.get("call_date"):
+                updates["call_date"] = call_date
+            duration = _audio_duration_seconds(audio_file)
+            if duration is not None and duration != existing.get("duration_seconds"):
+                updates["duration_seconds"] = duration
+            if phone_number:
+                staff_id = await call_recordings_repo.lookup_staff_by_phone(
+                    phone_number
+                )
+                if staff_id and staff_id != existing.get("caller_staff_id"):
+                    updates["caller_staff_id"] = staff_id
+            if updates:
+                await call_recordings_repo.force_update_call_recording(
+                    existing["id"], **updates
+                )
+                updated += 1
+            else:
+                skipped += 1
+            continue
+
+        try:
+            await call_recordings_repo.create_call_recording(
+                file_path=str(audio_file),
+                file_name=audio_file.name,
+                phone_number=phone_number,
+                call_date=call_date,
+                duration_seconds=_audio_duration_seconds(audio_file),
+                transcription=None,
+                transcription_status="pending",
+            )
+            created += 1
+        except Exception as exc:  # pragma: no cover - database dependent
+            logger.error(
+                f"Failed to persist Unifi Talk call recording {audio_file}: {exc}"
+            )
+            errors.append(f"Failed to persist call recording {audio_file.name}.")
+
+    if matched == 0 and not errors:
+        errors.append(
+            "No Unifi Talk recordings were found. Expected "
+            "'Unifi Talk/<server>/<YYYY-MM>/Calls' or '.../Voicemails' folders "
+            "beneath the configured recordings path."
+        )
+
+    return {
+        "status": "ok",
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+    }
+
+
 def _validate_recordings_path(
     recordings_path: str,
     trusted_base: str | None = None,
@@ -643,6 +801,8 @@ async def sync_recordings_from_filesystem(
     resolved_phone_system = _normalize_phone_system_type(phone_system_type)
     if resolved_phone_system == PHONE_SYSTEM_GRANDSTREAM_UCM:
         return await _sync_grandstream_ucm(base_path, force=False)
+    if resolved_phone_system == PHONE_SYSTEM_UNIFI_TALK:
+        return await _sync_unifi_talk(base_path, force=False)
     # ``3cx`` currently shares the generic discovery flow.
 
     created = 0
@@ -779,6 +939,8 @@ async def force_sync_recordings_from_filesystem(
     resolved_phone_system = _normalize_phone_system_type(phone_system_type)
     if resolved_phone_system == PHONE_SYSTEM_GRANDSTREAM_UCM:
         return await _sync_grandstream_ucm(base_path, force=True)
+    if resolved_phone_system == PHONE_SYSTEM_UNIFI_TALK:
+        return await _sync_unifi_talk(base_path, force=True)
     # ``3cx`` currently shares the generic discovery flow.
 
     created = 0

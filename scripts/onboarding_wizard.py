@@ -574,14 +574,14 @@ FEATURES: tuple[Feature, ...] = (
                 "Phone system",
                 "choice",
                 default="generic",
-                choices=("generic", "grandstream-ucm", "3cx"),
+                choices=("generic", "grandstream-ucm", "3cx", "unifi-talk"),
             ),
         ),
     ),
     Feature(
         "unifi_talk",
         "Unifi Talk",
-        "Import call recordings from a Unifi Talk server via SFTP.",
+        "Legacy: import Unifi Talk recordings via SFTP. Prefer the SMB share with Call Recordings phone system unifi-talk.",
         modules=("unifi-talk",),
         group=_TELEPHONY,
         settings=(
