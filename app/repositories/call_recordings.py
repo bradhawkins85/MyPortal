@@ -585,6 +585,56 @@ async def lookup_staff_by_phone(phone_number: str) -> int | None:
 _lookup_staff_by_phone = lookup_staff_by_phone
 
 
+_NATIONAL_NUMBER_DIGITS = 9
+
+
+async def lookup_staff_contact_by_phone(phone_number: str) -> int | None:
+    """Find the staff contact for a caller's number on mobile or landline.
+
+    Tries :func:`lookup_staff_by_phone` first, then exact landline matches,
+    then compares the last nine digits (the national number) so that
+    ``61407638672``, ``+61 407 638 672`` and ``0407 638 672`` all match.
+    """
+    staff_id = await lookup_staff_by_phone(phone_number)
+    if staff_id:
+        return staff_id
+
+    candidates = [value for value in (normalize_to_e164(phone_number), phone_number) if value]
+    for candidate in candidates:
+        row = await db.fetch_one(
+            "SELECT id FROM staff WHERE landline_phone = %s ORDER BY id ASC LIMIT 1",
+            (candidate,),
+        )
+        if row:
+            return int(row["id"])
+
+    digits = "".join(c for c in phone_number if c.isdigit())
+    if len(digits) < _NATIONAL_NUMBER_DIGITS:
+        return None
+    pattern = f"%{digits[-_NATIONAL_NUMBER_DIGITS:]}"
+    row = await db.fetch_one(
+        """
+        SELECT id FROM staff
+        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
+        ORDER BY id ASC LIMIT 1
+        """,
+        (pattern,),
+    )
+    if row:
+        return int(row["id"])
+    row = await db.fetch_one(
+        """
+        SELECT id FROM staff
+        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(landline_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
+        ORDER BY id ASC LIMIT 1
+        """,
+        (pattern,),
+    )
+    if row:
+        return int(row["id"])
+    return None
+
+
 async def set_ai_match_result(
     recording_id: int,
     *,
