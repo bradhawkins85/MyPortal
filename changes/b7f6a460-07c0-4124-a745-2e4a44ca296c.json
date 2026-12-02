@@ -1,0 +1,7 @@
+{
+  "guid": "b7f6a460-07c0-4124-a745-2e4a44ca296c",
+  "occurred_at": "2026-12-02T08:21Z",
+  "change_type": "Improvement",
+  "summary": "On the Call Recordings page, a call filed into a ticket now shows the ticket number in the green badge as a link, and linked ticket numbers are easier to read.",
+  "content_hash": "d691faa5bdafd04e21c333de199a8ea7510ac4b20a5b33e250697b801902a210"
+}

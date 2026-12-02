@@ -69,11 +69,15 @@ def test_ai_match_cell_links_ticket_and_escapes_reason(tmp_path: Path) -> None:
     result = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True)  # nosec B603
     matched, unlinked, no_number, no_match, not_run = json.loads(result.stdout)
 
-    assert '<a href="/admin/tickets/5" class="link">#1234</a>' in matched["html"]
+    assert '<a href="/admin/tickets/5" class="badge badge--success cr-ticket-badge"' in matched["html"]
+    assert 'aria-label="Filed: ticket #1234">#1234</a>' in matched["html"]
+    assert ">Filed<" not in matched["html"]
     assert "<img" not in matched["html"]
     assert "&lt;img src=x onerror=alert(1)&gt;" in matched["html"]
-    assert '<a href="/admin/tickets/7" class="link">#4321</a>' in unlinked["html"]
-    assert '<a href="/admin/tickets/8" class="link">#8</a>' in no_number["html"]
+    assert '<a href="/admin/tickets/7" class="badge badge--success cr-ticket-badge"' in unlinked["html"]
+    assert ">#4321</a>" in unlinked["html"]
+    assert '<a href="/admin/tickets/8" class="badge badge--success cr-ticket-badge"' in no_number["html"]
+    assert ">#8</a>" in no_number["html"]
     assert "since unlinked" not in html
     assert "No matching ticket" in no_match["html"]
     assert not_run["value"] == ""
