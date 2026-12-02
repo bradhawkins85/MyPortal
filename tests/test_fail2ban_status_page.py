@@ -293,6 +293,15 @@ def page_env(monkeypatch, files):
     monkeypatch.setattr(main, "_require_super_admin_page", admin)
     settings = SimpleNamespace(fail2ban_log_path=files.log, fail2ban_status_path=files.status)
     monkeypatch.setattr(config, "get_settings", lambda: settings)
+    files.known = {}
+
+    async def classify(addresses):
+        return {
+            address: files.known.get(address, {"status": "unknown", "assets": []})
+            for address in addresses
+        }
+
+    monkeypatch.setattr(handlers.wan_ip_history, "classify_addresses", classify)
     return files
 
 
@@ -358,3 +367,72 @@ async def test_page_explains_a_missing_setup(page_env):
     assert response.status_code == 200
     assert "No ban snapshot yet" in body
     assert "myportal-fail2ban-snapshot.timer" in body
+
+
+# --- recent connections ---------------------------------------------------
+
+def test_connections_list_each_address_once_newest_first(files):
+    files.log.write_text(
+        success(NOW - timedelta(hours=3), "203.0.113.5")
+        + fail(NOW - timedelta(hours=2), "198.51.100.7")
+        + success(NOW - timedelta(hours=1), "203.0.113.5")
+        + probe(NOW - timedelta(minutes=5), "::ffff:198.51.100.7")
+    )
+    overview = service.build_overview(files.log, None, NOW)
+    rows = overview["connections"]
+
+    assert [row["ip"] for row in rows] == ["198.51.100.7", "203.0.113.5"]
+    first, second = rows
+    assert first["total"] == 2
+    assert first["breakdown"] == "1 failed sign-in, 1 unknown page"
+    assert first["last_event"] == "Unknown page"
+    assert second["total"] == 2 and second["breakdown"] == "2 signed in"
+    assert second["first_seen"] == (NOW - timedelta(hours=3)).isoformat()
+    assert second["last_seen"] == (NOW - timedelta(hours=1)).isoformat()
+
+
+@pytest.mark.asyncio
+async def test_page_shows_known_historical_and_unknown_connections(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        success(now - timedelta(minutes=3), "203.0.113.5")
+        + success(now - timedelta(minutes=2), "198.51.100.9")
+        + fail(now - timedelta(minutes=1), "192.0.2.77")
+    )
+    page_env.known = {
+        "203.0.113.5": {"status": "current", "assets": ["PC-01 (Acme)"]},
+        "198.51.100.9": {"status": "historical", "assets": ["<b>Old PC</b>"]},
+    }
+
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "Recent connections" in body
+    assert '<span class="status status--success">Known</span>' in body
+    assert '<span class="status status--info">Historical</span>' in body
+    assert '<span class="status status--neutral">Unknown</span>' in body
+    assert "PC-01 (Acme)" in body
+    assert "<b>Old PC</b>" not in body
+
+    def connections(body):
+        return body.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
+
+    body = connections((await handlers.admin_fail2ban_page(page_request(b"known=historical"))).body.decode())
+    assert "<code>198.51.100.9</code>" in body
+    assert "<code>203.0.113.5</code>" not in body and "<code>192.0.2.77</code>" not in body
+
+    body = connections((await handlers.admin_fail2ban_page(page_request(b"conn_q=acme"))).body.decode())
+    assert "<code>203.0.113.5</code>" in body and "<code>198.51.100.9</code>" not in body
+
+
+@pytest.mark.asyncio
+async def test_page_renders_when_known_lookup_fails(page_env, monkeypatch):
+    page_env.log.write_text(success(datetime.now(timezone.utc), "203.0.113.5"))
+
+    async def broken(addresses):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(handlers.wan_ip_history, "classify_addresses", broken)
+    response = await handlers.admin_fail2ban_page(page_request())
+    body = response.body.decode()
+    assert response.status_code == 200
+    assert "couldn&#39;t look up the addresses" in body or "couldn't look up the addresses" in body
+    assert '<span class="status status--neutral">Unknown</span>' in body

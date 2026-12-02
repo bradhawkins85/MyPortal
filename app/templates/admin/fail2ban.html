@@ -197,6 +197,63 @@
       </div>
     </section>
 
+    <section class="card card--panel" aria-labelledby="f2b-connections-title">
+      <header class="card__header">
+        <div>
+          <h2 class="card__title" id="f2b-connections-title">Recent connections</h2>
+          <p class="card__subtitle">Every address in the last 24 hours of the log, listed once. Known addresses are the public IPs your tray agents report now; historical ones were reported before.</p>
+        </div>
+      </header>
+      <div class="card__body">
+        {% if not f2b_known_lookup_ok %}
+        <p class="f2b-note" role="status">MyPortal couldn't look up the addresses tray agents report, so every address shows as Unknown.</p>
+        {% endif %}
+        {% set connection_columns = [
+          {"key": "ip", "label": "Address", "mobile_priority": "essential"},
+          {"key": "known", "label": "Known", "filter_options": "multiple", "width": "16%", "mobile_priority": "essential"},
+          {"key": "devices", "label": "Reported by"},
+          {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "15%"},
+          {"key": "first_seen", "label": "First seen", "sort_type": "date", "width": "15%", "default_visible": false},
+          {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
+          {"key": "breakdown", "label": "Breakdown"},
+          {"key": "last_event", "label": "Last event", "filter_options": "multiple", "width": "13%"},
+          {"key": "blocked", "label": "Fail2ban", "filter_options": "multiple", "width": "11%"}
+        ] %}
+        {% set known_options = [("", "Any address")] %}
+        {% for value, label in f2b_known_labels.items() %}{% set _ = known_options.append((value, label)) %}{% endfor %}
+        {{ table_toolbar("f2b-connections", search=true, search_name="conn_q",
+                         search_placeholder="Search addresses, events or devices", search_value=f2b_connection_search,
+                         filters=[{"name": "known", "label": "Known", "value": f2b_known_filter, "options": known_options}],
+                         columns=connection_columns) }}
+        <div id="f2b-connections">
+        {% call data_table(connection_columns, table_id="f2b-connections", columns=connection_columns, aria_label="Addresses that connected to MyPortal recently") %}
+          {% for row in f2b_connections %}
+          <tr>
+            <td data-column-key="ip"><code>{{ row.ip }}</code></td>
+            <td data-column-key="known" data-sort-value="{{ row.known_label }}">
+              {%- if row.known == "current" -%}<span class="status status--success">{{ row.known_label }}</span>
+              {%- elif row.known == "historical" -%}<span class="status status--info">{{ row.known_label }}</span>
+              {%- else -%}<span class="status status--neutral">{{ row.known_label }}</span>{%- endif -%}
+            </td>
+            <td data-column-key="devices">{{ row.known_assets | join(", ") if row.known_assets else "—" }}</td>
+            <td data-column-key="last_seen" data-sort-value="{{ row.last_seen }}">{{ utc(row.last_seen) }}</td>
+            <td data-column-key="first_seen" data-sort-value="{{ row.first_seen }}">{{ utc(row.first_seen) }}</td>
+            <td data-column-key="events" data-sort-value="{{ row.total }}">{{ row.total }}</td>
+            <td data-column-key="breakdown">{{ row.breakdown }}</td>
+            <td data-column-key="last_event">{{ row.last_event }}</td>
+            <td data-column-key="blocked">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="9" class="table__empty">
+            {%- if f2b_connection_search or f2b_known_filter -%}No addresses match this search.
+            {%- else -%}No connections in the last 24 hours. Addresses appear here as soon as MyPortal logs a sign-in or a bot scan.{%- endif -%}
+          </td></tr>
+          {% endfor %}
+        {% endcall %}
+        </div>
+      </div>
+    </section>
+
   </section>
 </div>
 {% endblock %}

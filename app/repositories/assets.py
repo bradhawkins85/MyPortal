@@ -10,7 +10,7 @@ import aiomysql
 import aiosqlite
 
 from app.core.database import db
-from app.repositories import asset_checkbox_defaults
+from app.repositories import asset_checkbox_defaults, wan_ip_history
 from app.core.logging import log_warning
 from app.services import asset_types, cpu_catalog
 
@@ -180,12 +180,13 @@ async def update_asset_wan_ips(
             "WHERE id = %s",
             (wan_ipv4, wan_ipv6, wan_city, wan_country, wan_region_code, now, asset_id),
         )
-        return
-    await db.execute(
-        "UPDATE assets SET wan_ipv4 = COALESCE(%s, wan_ipv4), "
-        "wan_ipv6 = COALESCE(%s, wan_ipv6), wan_ip_updated_at = %s WHERE id = %s",
-        (wan_ipv4, wan_ipv6, now, asset_id),
-    )
+    else:
+        await db.execute(
+            "UPDATE assets SET wan_ipv4 = COALESCE(%s, wan_ipv4), "
+            "wan_ipv6 = COALESCE(%s, wan_ipv6), wan_ip_updated_at = %s WHERE id = %s",
+            (wan_ipv4, wan_ipv6, now, asset_id),
+        )
+    await wan_ip_history.safe_record_asset_wan_ips(asset_id, (wan_ipv4, wan_ipv6))
 
 
 async def list_assets_for_knowledge_base_editor() -> list[dict[str, Any]]:
