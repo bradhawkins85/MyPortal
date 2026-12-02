@@ -563,6 +563,53 @@ async def test_enrich_ticket_context_uses_latest_public_technician_reply(monkeyp
 
 
 @pytest.mark.anyio
+async def test_enrich_ticket_context_detects_helpdesk_role_technician_reply(monkeypatch):
+    """A helpdesk technician who is not the assignee is found through their
+    role memberships; the users row itself carries no permissions."""
+
+    ticket = {"id": 99, "requester_id": 7, "assigned_user_id": 11}
+    replies = [
+        {"id": 1, "author_id": 7, "body": "Printer is offline", "is_internal": False},
+        {"id": 2, "author_id": 12, "body": "Please restart it", "is_internal": False},
+    ]
+    users = {
+        7: {"id": 7, "email": "requester@example.com"},
+        12: {"id": 12, "email": "tech2@example.com", "first_name": "Sam", "last_name": "Ray"},
+    }
+
+    async def fake_list_replies(ticket_id, include_internal=True):
+        return replies
+
+    async def fake_list_watchers(ticket_id):
+        return []
+
+    async def fake_get_user_by_id(user_id):
+        return users.get(user_id)
+
+    checked: list[tuple[int, str]] = []
+
+    async def fake_user_has_role_permission(user_id, permission):
+        checked.append((user_id, permission))
+        return user_id == 12 and permission == tickets_service.HELPDESK_PERMISSION_KEY
+
+    monkeypatch.setattr(tickets_repo, "list_replies", fake_list_replies)
+    monkeypatch.setattr(tickets_repo, "list_watchers", fake_list_watchers)
+    monkeypatch.setattr(tickets_service.user_repo, "get_user_by_id", fake_get_user_by_id)
+    monkeypatch.setattr(
+        tickets_service.membership_repo,
+        "user_has_role_permission",
+        fake_user_has_role_permission,
+    )
+
+    enriched = await tickets_service._enrich_ticket_context(ticket)
+
+    assert enriched["latest_reply"]["id"] == 2
+    assert enriched["latest_reply"]["body"] == "Please restart it"
+    assert enriched["latest_reply"]["author_display_name"] == "Sam Ray"
+    assert (12, tickets_service.HELPDESK_PERMISSION_KEY) in checked
+
+
+@pytest.mark.anyio
 async def test_enrich_ticket_context_treats_workflow_reply_by_requester_as_technician(monkeypatch):
     """A workflow reply authored by the approving technician counts as a
     technician reply even when that technician also raised the request."""

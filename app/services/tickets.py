@@ -767,6 +767,7 @@ async def _enrich_ticket_context(ticket: Mapping[str, Any]) -> TicketRecord:
         technician_author: Mapping[str, Any] | None = None
         customer_reply: Mapping[str, Any] | None = None
         customer_author: Mapping[str, Any] | None = None
+        helpdesk_role_cache: dict[Any, bool] = {}
         for reply_record in reversed(replies):
             if bool(reply_record.get("is_internal")):
                 continue
@@ -804,6 +805,18 @@ async def _enrich_ticket_context(ticket: Mapping[str, Any]) -> TicketRecord:
                 or bool(author_user and author_user.get("is_super_admin"))
                 or HELPDESK_PERMISSION_KEY in set(permissions or [])
             )
+            if not is_technician and author_user is not None:
+                # User rows carry no permissions; helpdesk access comes from
+                # role memberships, so ask for them explicitly.
+                if author_id not in helpdesk_role_cache:
+                    helpdesk_role_cache[author_id] = bool(
+                        await _safely_call(
+                            membership_repo.user_has_role_permission,
+                            author_id,
+                            HELPDESK_PERMISSION_KEY,
+                        )
+                    )
+                is_technician = helpdesk_role_cache[author_id]
             if is_technician:
                 technician_reply = reply_record
                 technician_author = author_user
