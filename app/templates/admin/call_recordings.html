@@ -880,7 +880,7 @@
       line-height: 1.6;
       overflow-y: auto;
       color: #f9fafb;
-      flex: 1 1 0;
+      flex: 1 1 auto;
       min-height: 0;
     }
 
@@ -891,8 +891,10 @@
       overflow: hidden;
     }
 
+    /* Flex from the natural size (not 0): the modal is auto-height, so a
+       zero basis collapses the body and hides the whole transcript. */
     .modal__body--transcript {
-      flex: 1 1 0;
+      flex: 1 1 auto;
       min-height: 0;
       display: flex;
       flex-direction: column;
