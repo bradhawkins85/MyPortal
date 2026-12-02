@@ -291,3 +291,114 @@ def test_split_stereo_wav_preserves_frame_rate(tmp_path):
     finally:
         callee_path.unlink(missing_ok=True)
         caller_path.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Caller channel per phone system / stereo MP3 split
+# ---------------------------------------------------------------------------
+
+def _read_mono_samples(path: Path) -> array.array:
+    with wave.open(str(path), "rb") as w:
+        assert w.getnchannels() == 1
+        return array.array("h", w.readframes(w.getnframes()))
+
+
+def _rms(samples: array.array) -> float:
+    return (sum(s * s for s in samples) / max(len(samples), 1)) ** 0.5
+
+
+def _make_stereo_tone_wav(path: Path, *, left_amp: int, right_amp: int, seconds: float = 1.0) -> None:
+    import math
+
+    rate = 8000
+    samples = array.array("h")
+    for i in range(int(rate * seconds)):
+        value = math.sin(2 * math.pi * 440 * i / rate)
+        samples.append(int(left_amp * value))
+        samples.append(int(right_amp * value))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.tobytes())
+
+
+def _encode_mp3(src: Path, dest: Path, *, mono: bool = False) -> None:
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg is not installed")
+    command = [ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", str(src)]
+    if mono:
+        command += ["-ac", "1"]
+    command += [str(dest)]
+    subprocess.run(command, check=True)
+
+
+def test_stereo_caller_channel_per_phone_system():
+    from app.services import call_recordings as service
+
+    assert service._STEREO_CALLER_CHANNEL[service.PHONE_SYSTEM_GRANDSTREAM_UCM] == "right"
+    assert service._STEREO_CALLER_CHANNEL[service.PHONE_SYSTEM_UNIFI_TALK] == "left"
+
+
+def test_split_stereo_wav_caller_on_left(tmp_path):
+    src = tmp_path / "stereo.wav"
+    _make_stereo_wav(src)  # left samples = 100, right samples = 200
+
+    callee_path, caller_path = _split_stereo_wav(src, caller_channel="left")
+    try:
+        assert set(_read_mono_samples(caller_path)) == {100}
+        assert set(_read_mono_samples(callee_path)) == {200}
+    finally:
+        callee_path.unlink(missing_ok=True)
+        caller_path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_split_stereo_audio_splits_unifi_talk_mp3(tmp_path):
+    from app.services.call_recordings import _split_stereo_audio
+
+    wav = tmp_path / "tone.wav"
+    _make_stereo_tone_wav(wav, left_amp=12000, right_amp=1500)
+    mp3 = tmp_path / "20261202_143202_61407638672_0004_51a7a4.mp3"
+    _encode_mp3(wav, mp3)
+
+    result = await _split_stereo_audio(mp3, caller_channel="left")
+    assert result is not None
+    callee_path, caller_path = result
+    try:
+        assert caller_path.parent != mp3.parent
+        caller_rms = _rms(_read_mono_samples(caller_path))
+        callee_rms = _rms(_read_mono_samples(callee_path))
+        assert caller_rms > callee_rms * 4
+    finally:
+        callee_path.unlink(missing_ok=True)
+        caller_path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_split_stereo_audio_returns_none_for_mono_mp3(tmp_path):
+    from app.services.call_recordings import _split_stereo_audio
+
+    wav = tmp_path / "tone.wav"
+    _make_stereo_tone_wav(wav, left_amp=8000, right_amp=8000)
+    mp3 = tmp_path / "mono.mp3"
+    _encode_mp3(wav, mp3, mono=True)
+
+    assert await _split_stereo_audio(mp3, caller_channel="left") is None
+
+
+@pytest.mark.asyncio
+async def test_split_stereo_audio_without_ffmpeg_returns_none(tmp_path, monkeypatch):
+    from app.services import call_recordings as service
+
+    wav = tmp_path / "tone.wav"
+    _make_stereo_tone_wav(wav, left_amp=8000, right_amp=1000)
+    mp3 = tmp_path / "call.mp3"
+    _encode_mp3(wav, mp3)
+
+    monkeypatch.setattr(service.shutil, "which", lambda name: None)
+    assert await service._split_stereo_audio(mp3, caller_channel="left") is None

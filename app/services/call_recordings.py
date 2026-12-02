@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import array
+import asyncio
 import csv
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import wave
 from datetime import datetime, timezone
@@ -1110,11 +1114,12 @@ async def force_sync_recordings_from_filesystem(
 _WAV_TYPECODES: dict[int, str] = {1: "b", 2: "h", 4: "l"}
 
 
-def _split_stereo_wav(file_path: Path) -> tuple[Path, Path] | None:
+def _split_stereo_wav(file_path: Path, *, caller_channel: str = "right") -> tuple[Path, Path] | None:
     """Split a stereo WAV file into two temporary mono channel files.
 
-    For Grandstream UCM recordings the **right** channel carries the **caller**
-    and the **left** channel carries the **callee**.
+    *caller_channel* names the channel that carries the **caller**; the other
+    channel carries the **callee**. Grandstream UCM records the caller on the
+    right, Unifi Talk on the left.
 
     Returns ``(callee_path, caller_path)`` on success, or ``None`` when the
     file is not a 2-channel PCM WAV (e.g. mono, non-WAV, or unsupported
@@ -1142,8 +1147,12 @@ def _split_stereo_wav(file_path: Path) -> tuple[Path, Path] | None:
 
     samples: array.array = array.array(typecode, raw_data)
     # Stereo samples are interleaved: [L0, R0, L1, R1, …]
-    callee_samples = samples[0::2]   # left  channel = callee
-    caller_samples = samples[1::2]   # right channel = caller
+    left_samples = samples[0::2]
+    right_samples = samples[1::2]
+    if caller_channel == "left":
+        caller_samples, callee_samples = left_samples, right_samples
+    else:
+        caller_samples, callee_samples = right_samples, left_samples
 
     stem = file_path.stem
     callee_path = file_path.parent / f"{stem}_callee_ch.wav"
@@ -1162,6 +1171,108 @@ def _split_stereo_wav(file_path: Path) -> tuple[Path, Path] | None:
         return None
 
     return callee_path, caller_path
+
+
+# Which stereo channel carries the caller for phone systems that record each
+# party on its own channel.
+_STEREO_CALLER_CHANNEL: dict[str, str] = {
+    PHONE_SYSTEM_GRANDSTREAM_UCM: "right",
+    PHONE_SYSTEM_UNIFI_TALK: "left",
+}
+_FFMPEG_SPLIT_TIMEOUT_SECONDS = 300
+
+
+def _audio_channel_count(file_path: Path) -> int | None:
+    """Return the number of audio channels in *file_path*, or ``None`` if unknown."""
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(str(file_path))
+    except Exception:  # noqa: BLE001 - unreadable or unsupported audio
+        return None
+    channels = getattr(getattr(audio, "info", None), "channels", None)
+    return channels if isinstance(channels, int) else None
+
+
+def _temp_wav_path(prefix: str) -> Path:
+    fd, name = tempfile.mkstemp(prefix=prefix, suffix=".wav")
+    os.close(fd)
+    return Path(name)
+
+
+async def _split_stereo_with_ffmpeg(
+    file_path: Path, *, caller_channel: str = "right"
+) -> tuple[Path, Path] | None:
+    """Split stereo audio of any format (e.g. MP3) into mono WAVs using ffmpeg.
+
+    Returns ``(callee_path, caller_path)`` or ``None`` when ffmpeg is missing
+    or fails. The caller is responsible for deleting both files.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        logger.warning(
+            "ffmpeg is not installed; cannot split stereo recording {} into caller and callee",
+            file_path.name,
+        )
+        return None
+
+    caller_index, callee_index = (0, 1) if caller_channel == "left" else (1, 0)
+    callee_path = _temp_wav_path("myportal_callee_")
+    caller_path = _temp_wav_path("myportal_caller_")
+    command = [
+        ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", os.fspath(file_path.absolute()),
+        "-map", "0:a:0", "-af", f"pan=mono|c0=c{callee_index}", "-c:a", "pcm_s16le",
+        os.fspath(callee_path),
+        "-map", "0:a:0", "-af", f"pan=mono|c0=c{caller_index}", "-c:a", "pcm_s16le",
+        os.fspath(caller_path),
+    ]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        )
+        try:
+            _, stderr = await asyncio.wait_for(
+                process.communicate(), timeout=_FFMPEG_SPLIT_TIMEOUT_SECONDS
+            )
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            raise
+    except (OSError, asyncio.TimeoutError) as exc:
+        logger.warning("ffmpeg could not split stereo recording {}: {}", file_path.name, exc)
+        callee_path.unlink(missing_ok=True)
+        caller_path.unlink(missing_ok=True)
+        return None
+
+    if process.returncode != 0:
+        logger.warning(
+            "ffmpeg could not split stereo recording {}: {}",
+            file_path.name,
+            (stderr or b"").decode(errors="replace").strip()[:500],
+        )
+        callee_path.unlink(missing_ok=True)
+        caller_path.unlink(missing_ok=True)
+        return None
+    return callee_path, caller_path
+
+
+async def _split_stereo_audio(
+    file_path: Path, *, caller_channel: str = "right"
+) -> tuple[Path, Path] | None:
+    """Split a stereo recording into ``(callee_path, caller_path)`` mono WAVs.
+
+    PCM WAV files are split in-process; other formats (such as Unifi Talk's
+    MP3 recordings) are split with ffmpeg. Returns ``None`` for mono audio or
+    when the file cannot be split.
+    """
+    if file_path.suffix.lower() == ".wav":
+        split = _split_stereo_wav(file_path, caller_channel=caller_channel)
+        if split is not None:
+            return split
+    if _audio_channel_count(file_path) != 2:
+        return None
+    return await _split_stereo_with_ffmpeg(file_path, caller_channel=caller_channel)
 
 
 def _fmt_time(seconds: float) -> str:
@@ -1437,26 +1548,31 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
             settings.get("language"),
         )
 
-        # Attempt stereo channel split (Grandstream UCM: right=caller, left=callee).
-        # Stereo split is enabled explicitly via the transcription setting OR
-        # automatically when the Call Recordings module is configured for
-        # Grandstream UCM (which records each participant on a separate channel).
+        # Attempt stereo channel split so the transcript labels Caller and
+        # Callee. Stereo split is enabled explicitly via the transcription
+        # setting OR automatically when the Call Recordings module is
+        # configured for a phone system that records each participant on a
+        # separate channel (Grandstream UCM: caller right; Unifi Talk: caller left).
         stereo_split = settings.get("stereo_split", False)
-        if not stereo_split:
-            call_recordings_module = await modules_service.get_module(
-                "call-recordings", redact=False
-            )
-            if call_recordings_module:
-                cr_settings = call_recordings_module.get("settings", {})
-                if _normalize_phone_system_type(cr_settings.get("phone_system_type")) == PHONE_SYSTEM_GRANDSTREAM_UCM:
-                    stereo_split = True
+        caller_channel = "right"
+        call_recordings_module = await modules_service.get_module(
+            "call-recordings", redact=False
+        )
+        if call_recordings_module:
+            cr_settings = call_recordings_module.get("settings", {})
+            phone_system = _normalize_phone_system_type(cr_settings.get("phone_system_type"))
+            if phone_system in _STEREO_CALLER_CHANNEL:
+                stereo_split = True
+                caller_channel = _STEREO_CALLER_CHANNEL[phone_system]
         stereo_channel_paths: tuple[Path, Path] | None = None
         if stereo_split:
-            stereo_channel_paths = _split_stereo_wav(Path(file_path))
+            stereo_channel_paths = await _split_stereo_audio(
+                Path(file_path), caller_channel=caller_channel
+            )
             if stereo_channel_paths is None:
                 logger.info(
-                    "Stereo split requested but recording {} is not a 2-channel WAV; "
-                    "transcribing as a single channel",
+                    "Stereo split requested but recording {} is not 2-channel audio "
+                    "that could be split; transcribing as a single channel",
                     recording_id,
                 )
 

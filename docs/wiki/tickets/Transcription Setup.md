@@ -144,6 +144,25 @@ built-in authentication; if you put it behind an authenticating reverse
 proxy, set `WHISPERCPP_API_KEY` and it is sent as a `Bearer` token. Keep the
 server on a private network either way.
 
+## Caller and callee labels
+
+Call recording transcripts label each line **Caller** or **Callee** when the
+recording keeps each party on its own stereo channel. MyPortal transcribes
+the two channels separately and merges them in time order. This happens
+automatically for these phone systems (`CALL_RECORDINGS_PHONE_SYSTEM`):
+
+| Phone system | Caller channel | Callee channel |
+|--------------|----------------|----------------|
+| `grandstream-ucm` | Right | Left |
+| `unifi-talk` | Left | Right |
+
+For other phone systems set `WHISPERX_STEREO_SPLIT=true` (or
+`WHISPERCPP_STEREO_SPLIT=true`); the caller is then taken from the right
+channel. PCM WAV files are split directly; MP3 and other formats need
+`ffmpeg` on the MyPortal server (the install scripts add it). Mono
+recordings are transcribed as one unlabelled transcript. Re-transcribe
+existing recordings from the Call Recordings page to add labels to them.
+
 ## Monitoring
 
 ### Check Task Execution

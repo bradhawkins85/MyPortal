@@ -144,8 +144,9 @@ install_system_packages() {
 
   # git/curl/flock/runuser are used by the upgrade coordinator; the pango,
   # harfbuzz and libmagic runtime libraries are loaded by WeasyPrint (PDF
-  # rendering) and python-magic.
-  packages+=(ca-certificates git curl util-linux libpango-1.0-0 libpangoft2-1.0-0 libmagic1)
+  # rendering) and python-magic; ffmpeg splits stereo MP3 call recordings
+  # into caller and callee channels for transcription.
+  packages+=(ca-certificates git curl util-linux libpango-1.0-0 libpangoft2-1.0-0 libmagic1 ffmpeg)
   if apt_package_available libharfbuzz-subset0; then
     packages+=(libharfbuzz-subset0)
   fi
