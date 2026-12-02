@@ -42,18 +42,55 @@ def test_env_selects_unifi_talk(monkeypatch):
     assert normalised["phone_system_type"] == "unifi-talk"
 
 
+OUTBOUND_NAME = "20261202_134136_0001_61400000000_36e702.mp3"
+
+
 @pytest.mark.parametrize(
-    ("name", "target"),
-    [(CALL_NAME, "0004"), (VOICEMAIL_NAME, "61756195185")],
+    ("name", "expected"),
+    [
+        (CALL_NAME, {"phone_number": "61407638672", "extension": "0004", "direction": "inbound",
+                     "local_time": datetime(2026, 12, 2, 14, 32, 2)}),
+        (VOICEMAIL_NAME, {"phone_number": "61407638672", "extension": None, "direction": "inbound",
+                          "local_time": datetime(2026, 12, 2, 14, 34, 9)}),
+        (OUTBOUND_NAME, {"phone_number": "61400000000", "extension": "0001", "direction": "outbound",
+                         "local_time": datetime(2026, 12, 2, 13, 41, 36)}),
+    ],
 )
-def test_parse_unifi_talk_file_name(name, target):
-    parsed = service._parse_unifi_talk_file_name(name)
-    assert parsed == {
-        "phone_number": "61407638672",
-        "target": target,
-        "local_time": datetime(2026, 12, 2, 14, 32 if name == CALL_NAME else 34,
-                               2 if name == CALL_NAME else 9),
-    }
+def test_parse_unifi_talk_file_name(name, expected):
+    assert service._parse_unifi_talk_file_name(name) == expected
+
+
+@pytest.mark.asyncio
+async def test_sync_corrects_outbound_recordings_stored_with_extension(tmp_path):
+    month = tmp_path / "Unifi Talk" / "Office" / "2026-12" / "Calls"
+    month.mkdir(parents=True)
+    outbound = month / OUTBOUND_NAME
+    outbound.write_bytes(b"fake audio")
+    existing = {"id": 4, "phone_number": "0001", "caller_staff_id": None}
+
+    with patch.object(service.call_recordings_repo, "get_call_recording_by_file_path",
+                      AsyncMock(return_value=existing)), \
+         patch.object(service.call_recordings_repo, "lookup_staff_by_phone",
+                      AsyncMock(return_value=15)), \
+         patch.object(service.call_recordings_repo, "force_update_call_recording",
+                      AsyncMock()) as update:
+        result = await service.sync_recordings_from_filesystem(
+            str(tmp_path), phone_system_type="unifi-talk", trusted_base=str(tmp_path)
+        )
+
+    assert result["updated"] == 1
+    update.assert_awaited_once_with(4, phone_number="61400000000", caller_staff_id=15)
+
+    existing["phone_number"] = "61400000000"
+    with patch.object(service.call_recordings_repo, "get_call_recording_by_file_path",
+                      AsyncMock(return_value=existing)), \
+         patch.object(service.call_recordings_repo, "force_update_call_recording",
+                      AsyncMock()) as update:
+        result = await service.sync_recordings_from_filesystem(
+            str(tmp_path), phone_system_type="unifi-talk", trusted_base=str(tmp_path)
+        )
+    assert result["skipped"] == 1
+    update.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -107,7 +144,7 @@ async def test_sync_unifi_talk_creates_calls_and_voicemails(tmp_path):
 async def test_sync_unifi_talk_skips_existing_and_reports_missing_layout(tmp_path):
     _make_layout(tmp_path)
     with patch.object(service.call_recordings_repo, "get_call_recording_by_file_path",
-                      AsyncMock(return_value={"id": 9})), \
+                      AsyncMock(return_value={"id": 9, "phone_number": "61407638672"})), \
          patch.object(service.call_recordings_repo, "create_call_recording", AsyncMock()) as create:
         result = await service.sync_recordings_from_filesystem(
             str(tmp_path), phone_system_type="unifi-talk", trusted_base=str(tmp_path)

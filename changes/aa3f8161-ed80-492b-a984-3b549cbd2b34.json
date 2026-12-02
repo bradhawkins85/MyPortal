@@ -1,0 +1,7 @@
+{
+  "guid": "aa3f8161-ed80-492b-a984-3b549cbd2b34",
+  "occurred_at": "2026-12-02T08:00Z",
+  "change_type": "Fix",
+  "summary": "Outgoing Unifi Talk call recordings now show the number that was dialled instead of the internal extension, and recordings already imported are corrected on the next sync.",
+  "content_hash": "31765885edc83d8e96ffba3064dfb4578c43d7adaf7eccd514494d435a613111"
+}

@@ -51,9 +51,11 @@ PHONE_SYSTEM_UNIFI_TALK = "unifi-talk"
 # Unifi Talk writes recordings to an SMB share laid out as
 # ``Unifi Talk/<server name>/<YYYY-MM>/{Calls,Voicemails}/<file>.mp3`` with
 # file names such as ``20261202_143202_61407638672_0004_51a7a4.mp3`` (call)
-# or ``20261202_143409_61407638672_61756195185_f484a5.mp3`` (voicemail). The
-# third segment is always the caller's number and the date/time is the Talk
-# server's local time.
+# or ``20261202_143409_61407638672_61756195185_f484a5.mp3`` (voicemail). An
+# inbound call is ``<caller>_<extension>``; an outbound call is
+# ``<extension>_<dialled number>`` (``20261202_134136_0001_61400000000_36e702``).
+# The external party's number is recorded either way. The date/time is the
+# Talk server's local time.
 _UNIFI_TALK_FOLDER_KINDS = {"calls": "call", "voicemails": "voicemail"}
 _UNIFI_TALK_PERIOD_PATTERN = re.compile(r"^\d{4}-\d{2}$")
 _UNIFI_TALK_FILE_PATTERN = re.compile(
@@ -633,9 +635,18 @@ def _parse_unifi_talk_file_name(file_name: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     caller = _coerce_grandstream_phone(match.group("caller"))
+    target = _coerce_grandstream_phone(match.group("target"))
+    if _is_likely_extension(caller) and target and not _is_likely_extension(target):
+        return {
+            "phone_number": target,
+            "extension": caller,
+            "direction": "outbound",
+            "local_time": local_time,
+        }
     return {
         "phone_number": caller,
-        "target": match.group("target"),
+        "extension": target if _is_likely_extension(target) else None,
+        "direction": "inbound",
         "local_time": local_time,
     }
 
@@ -691,7 +702,19 @@ async def _sync_unifi_talk(
         )
         if existing:
             if not force:
-                skipped += 1
+                # Correct recordings stored before outbound names were parsed
+                # (the extension was saved as the phone number).
+                if phone_number and phone_number != existing.get("phone_number"):
+                    corrections: dict[str, Any] = {"phone_number": phone_number}
+                    staff_id = await call_recordings_repo.lookup_staff_by_phone(phone_number)
+                    if staff_id and staff_id != existing.get("caller_staff_id"):
+                        corrections["caller_staff_id"] = staff_id
+                    await call_recordings_repo.force_update_call_recording(
+                        existing["id"], **corrections
+                    )
+                    updated += 1
+                else:
+                    skipped += 1
                 continue
             updates: dict[str, Any] = {}
             if audio_file.name != existing.get("file_name"):
