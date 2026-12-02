@@ -9,8 +9,8 @@ from app.services.m365 import M365Error
 @pytest.fixture
 def baseline_config(monkeypatch):
     profiles = [
-        {"contact": "Hawkins IT", "group": "IT", "alias": "it", "external": "it@msp.example"},
-        {"contact": "Hawkins IT Support", "group": "IT Support", "alias": "itsupport", "external": "support@msp.example"},
+        {"contact": "Hawkins IT", "group": "IT", "alias": "it", "group_hidden": True, "external": "it@msp.example"},
+        {"contact": "Hawkins IT Support", "group": "IT Support", "alias": "itsupport", "group_hidden": False, "external": "support@msp.example"},
     ]
     monkeypatch.setattr(service, "_it_baseline_config", lambda: (profiles, "msp.example"))
     return profiles
@@ -108,7 +108,7 @@ async def test_it_contact_baseline_treats_create_conflict_as_success_after_reins
         if cmdlet == "Get-DistributionGroup":
             return {"value": [
                 {"Name": "IT", "PrimarySmtpAddress": "it@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
-                {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
+                {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": False, "RequireSenderAuthenticationEnabled": False},
             ]}
         if cmdlet == "Get-DistributionGroupMember":
             group = params["Identity"]
@@ -147,7 +147,7 @@ async def test_it_contact_baseline_treats_group_create_conflict_as_success_after
         [{"Name": "IT", "PrimarySmtpAddress": "it@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False}],
         [
             {"Name": "IT", "PrimarySmtpAddress": "it@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
-            {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
+            {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": False, "RequireSenderAuthenticationEnabled": False},
         ],
     ]
 
@@ -188,10 +188,9 @@ async def test_it_contact_baseline_treats_group_create_conflict_as_success_after
 
     assert success is True
     assert "Created" in message
-    assert ("Set-DistributionGroup", {"Identity": "IT Support", "HiddenFromAddressListsEnabled": True}) in [
-        (call.args[2], call.args[3] if len(call.args) > 3 else None)
-        for call in command.await_args_list
-    ]
+    assert all(
+        call.args[2] != "Set-DistributionGroup" for call in command.await_args_list
+    )
 
 
 @pytest.mark.anyio
@@ -256,6 +255,7 @@ async def test_it_contact_baseline_retries_hide_while_new_contact_replicates(mon
     assert success is True, message
     assert set_attempts["Set-MailContact:Hawkins IT"] == 3
     assert set_attempts["Set-DistributionGroup:IT"] == 3
+    assert "Set-DistributionGroup:IT Support" not in set_attempts
 
 
 @pytest.mark.anyio
@@ -288,7 +288,7 @@ def _existing_unhidden_baseline(cmdlet, params):
     if cmdlet == "Get-DistributionGroup":
         return {"value": [
             {"Name": "IT", "PrimarySmtpAddress": "it@customer.example", "HiddenFromAddressListsEnabled": False, "RequireSenderAuthenticationEnabled": False},
-            {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": True, "RequireSenderAuthenticationEnabled": False},
+            {"Name": "IT Support", "PrimarySmtpAddress": "itsupport@customer.example", "HiddenFromAddressListsEnabled": False, "RequireSenderAuthenticationEnabled": False},
         ]}
     if cmdlet == "Get-DistributionGroupMember":
         external = "it@msp.example" if params["Identity"] == "IT" else "support@msp.example"
@@ -329,7 +329,7 @@ async def test_it_contact_baseline_hides_existing_matching_objects(monkeypatch, 
     success, message = await service._remediate_it_contact_baseline("token", "tenant")
 
     assert success is True
-    assert "Hid" in message
+    assert "visibility" in message
     writes = [
         (call.args[2], call.args[3])
         for call in command.await_args_list
@@ -339,3 +339,38 @@ async def test_it_contact_baseline_hides_existing_matching_objects(monkeypatch, 
         ("Set-MailContact", {"Identity": "Hawkins IT", "HiddenFromAddressListsEnabled": True}),
         ("Set-DistributionGroup", {"Identity": "IT", "HiddenFromAddressListsEnabled": True}),
     ]
+
+
+@pytest.mark.anyio
+async def test_it_contact_baseline_shows_hidden_it_support_group_in_gal(monkeypatch, baseline_config):
+    async def invoke(_token, _tenant, cmdlet, params=None):
+        response = _existing_unhidden_baseline(cmdlet, params)
+        if cmdlet in {"Get-MailContact", "Get-DistributionGroup"}:
+            for row in response["value"]:
+                row["HiddenFromAddressListsEnabled"] = True
+        return response
+
+    command = AsyncMock(side_effect=invoke)
+    monkeypatch.setattr(service, "_exo_invoke_command", command)
+
+    result = await service._check_it_contact_baseline("token", "tenant")
+    assert result["status"] == service.STATUS_FAIL
+    assert "IT Support not shown in the address lists" in result["details"]
+
+    success, _message = await service._remediate_it_contact_baseline("token", "tenant")
+
+    assert success is True
+    writes = [
+        (call.args[2], call.args[3])
+        for call in command.await_args_list
+        if call.args[2].startswith(("New-", "Set-"))
+    ]
+    assert writes == [
+        ("Set-DistributionGroup", {"Identity": "IT Support", "HiddenFromAddressListsEnabled": False}),
+    ]
+
+
+def test_it_baseline_config_keeps_only_it_support_group_in_gal():
+    profiles, _words = service._it_baseline_config()
+    by_group = {profile["group"]: profile["group_hidden"] for profile in profiles}
+    assert by_group == {"IT": True, "IT Support": False}
