@@ -2345,18 +2345,22 @@ def _call_party_name(recording: Mapping[str, Any]) -> str:
 
 async def _call_contact(recording: Mapping[str, Any]) -> dict[str, Any]:
     """Identify who the call was with so their open tickets can be offered."""
+    from app.core.phone_utils import phone_match_variants
     from app.repositories import users as users_repo
 
+    phone = str(recording.get("phone_number") or "").strip()
     staff_id = recording.get("caller_staff_id") or recording.get("callee_staff_id")
+    if not staff_id and phone:
+        staff_id = await call_recordings_repo.lookup_staff_contact_by_phone(phone)
     company_id = await call_recordings_repo.get_staff_company_id(int(staff_id)) if staff_id else None
     requester_id = None
-    phone = str(recording.get("phone_number") or "").strip()
-    if phone:
-        user = await users_repo.get_user_by_phone(phone)
+    for variant in phone_match_variants(phone):
+        user = await users_repo.get_user_by_phone(variant)
         if user:
             requester_id = int(user["id"])
             if company_id is None and user.get("company_id") is not None:
                 company_id = int(user["company_id"])
+            break
     return {
         "requester_id": requester_id,
         "requester_staff_id": int(staff_id) if staff_id else None,

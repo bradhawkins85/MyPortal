@@ -1,6 +1,8 @@
 """Utility functions for phone number handling and E.164 formatting."""
 from __future__ import annotations
 
+import re
+
 import phonenumbers
 from phonenumbers import NumberParseException
 
@@ -45,3 +47,31 @@ def normalize_to_e164(phone_number: str, default_region: str = "AU") -> str | No
     except NumberParseException:
         # If parsing fails, return None
         return None
+
+
+def phone_match_variants(phone_number: str, default_region: str = "AU") -> list[str]:
+    """Return digit-only spellings of ``phone_number`` to compare stored numbers against.
+
+    Stored numbers may be international (``61400000000``) or national with a
+    trunk prefix (``0400000000``), so both forms are returned alongside the
+    digits as given. The original digits come first.
+    """
+    digits = re.sub(r"\D+", "", phone_number or "")
+    if not digits:
+        return []
+    variants = [digits]
+    try:
+        parsed = phonenumbers.parse(phone_number, default_region)
+    except NumberParseException:
+        return variants
+    if phonenumbers.is_possible_number(parsed):
+        international = re.sub(
+            r"\D+", "", phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+        )
+        national = re.sub(
+            r"\D+", "", phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.NATIONAL)
+        )
+        for candidate in (international, national):
+            if candidate and candidate not in variants:
+                variants.append(candidate)
+    return variants

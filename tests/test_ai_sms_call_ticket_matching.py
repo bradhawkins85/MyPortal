@@ -452,3 +452,58 @@ def test_migration_relaxes_sms_link_key_and_adds_call_match_columns():
     assert "ADD COLUMN IF NOT EXISTS ai_match_status" in sql
     assert "ADD COLUMN IF NOT EXISTS ai_match_reason" in sql
     assert "ADD COLUMN IF NOT EXISTS ai_matched_at" in sql
+
+
+# --- call contact lookup across number formats -------------------------------
+
+
+def test_phone_match_variants_cover_international_and_national_forms():
+    from app.core.phone_utils import phone_match_variants
+
+    assert phone_match_variants("+61400000000") == ["61400000000", "0400000000"]
+    assert phone_match_variants("0400 000 000") == ["0400000000", "61400000000"]
+    assert phone_match_variants("") == []
+
+
+def test_call_contact_matches_user_stored_in_national_format(monkeypatch):
+    from app.repositories import users as users_repo
+
+    looked_up: list[str] = []
+
+    async def get_user_by_phone(phone):
+        looked_up.append(phone)
+        return {"id": 5, "company_id": 4} if phone == "0400000000" else None
+
+    async def no_staff(_phone):
+        return None
+
+    monkeypatch.setattr(users_repo, "get_user_by_phone", get_user_by_phone)
+    monkeypatch.setattr(call_recordings_service.call_recordings_repo, "lookup_staff_contact_by_phone", no_staff)
+
+    contact = asyncio.run(call_recordings_service._call_contact({"phone_number": "+61400000000"}))
+
+    assert contact == {"requester_id": 5, "requester_staff_id": None, "company_id": 4}
+    assert looked_up == ["61400000000", "0400000000"]
+
+
+def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
+    from app.repositories import users as users_repo
+
+    async def no_user(_phone):
+        return None
+
+    async def staff_lookup(phone):
+        assert phone == "+61400000000"
+        return 8
+
+    async def staff_company(staff_id):
+        assert staff_id == 8
+        return 4
+
+    monkeypatch.setattr(users_repo, "get_user_by_phone", no_user)
+    monkeypatch.setattr(call_recordings_service.call_recordings_repo, "lookup_staff_contact_by_phone", staff_lookup)
+    monkeypatch.setattr(call_recordings_service.call_recordings_repo, "get_staff_company_id", staff_company)
+
+    contact = asyncio.run(call_recordings_service._call_contact({"phone_number": "+61400000000"}))
+
+    assert contact == {"requester_id": None, "requester_staff_id": 8, "company_id": 4}
