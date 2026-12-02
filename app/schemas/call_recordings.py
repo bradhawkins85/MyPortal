@@ -47,6 +47,8 @@ class CallRecordingResponse(BaseModel):
     labour_type_id: Optional[int] = None
     ai_match_status: Optional[str] = None
     ai_match_reason: Optional[str] = None
+    ai_matched_ticket_id: Optional[int] = None
+    ai_matched_ticket_number: Optional[int | str] = None
     ai_matched_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

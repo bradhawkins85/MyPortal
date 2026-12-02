@@ -447,13 +447,16 @@
       const status = rec.ai_match_status || '';
       const reason = rec.ai_match_reason ? ` title="${escapeHtml(rec.ai_match_reason)}"` : '';
       if (status === 'matched') {
-        if (rec.linked_ticket_id && rec.linked_ticket_number) {
+        // Prefer the ticket the AI filed into; it survives the link being cleared.
+        const ticketId = rec.ai_matched_ticket_id || rec.linked_ticket_id;
+        const ticketNumber = (rec.ai_matched_ticket_id ? rec.ai_matched_ticket_number : rec.linked_ticket_number) || ticketId;
+        if (ticketId) {
           return {
-            value: `matched ${rec.linked_ticket_number}`,
-            html: `<span class="badge badge--success"${reason}>Filed</span> <a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="link">#${escapeHtml(rec.linked_ticket_number)}</a>`,
+            value: `matched ${ticketNumber}`,
+            html: `<span class="badge badge--success"${reason}>Filed</span> <a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="link">#${escapeHtml(ticketNumber)}</a>`,
           };
         }
-        return { value: 'matched', html: `<span class="badge"${reason}>Filed, since unlinked</span>` };
+        return { value: 'matched', html: `<span class="badge badge--success"${reason}>Filed</span>` };
       }
       const labels = {
         no_match: ['No matching ticket', ''],

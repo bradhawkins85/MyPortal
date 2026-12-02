@@ -1,0 +1,7 @@
+{
+  "guid": "bc89b581-79e9-4d2f-8502-424a335134b4",
+  "occurred_at": "2026-12-02T04:44Z",
+  "change_type": "Fix",
+  "summary": "The AI Ticket Match column on Call Recordings now shows the ticket number the AI filed each call into, even after the recording has been unlinked.",
+  "content_hash": "ff9996b82bb966aaf4cc19b8219da2100197600c400c457cf3b2b3b4260dfaaa"
+}

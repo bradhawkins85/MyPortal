@@ -1852,7 +1852,12 @@ async def file_recording_to_open_ticket(recording_id: int, *, force: bool = Fals
         raise ValueError(f"Recording {recording_id} not found")
 
     async def _finish(status: str, reason: str, **extra: Any) -> dict[str, Any]:
-        await call_recordings_repo.set_ai_match_result(recording_id, status=status, reason=reason)
+        await call_recordings_repo.set_ai_match_result(
+            recording_id,
+            status=status,
+            reason=reason,
+            ticket_id=extra.get("ticket_id") if status == "matched" else None,
+        )
         return {"status": status, "reason": reason, "recording_id": recording_id, **extra}
 
     if not force and recording.get("ai_match_status") in AI_MATCH_STATUSES_FINAL:

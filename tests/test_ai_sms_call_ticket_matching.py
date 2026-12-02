@@ -284,13 +284,15 @@ def call_env(monkeypatch):
             "call_date": datetime(2026, 6, 16, 3, 0, tzinfo=timezone.utc), "duration_seconds": 125,
         },
         "replies": [], "tasks": [], "links": [], "results": [], "events": 0,
+        "matched_ticket_ids": [],
     }
 
     async def get_recording(_recording_id):
         return dict(state["recording"])
 
-    async def set_result(recording_id, *, status, reason=None):
+    async def set_result(recording_id, *, status, reason=None, ticket_id=None):
         state["results"].append((recording_id, status, reason))
+        state["matched_ticket_ids"].append(ticket_id)
 
     async def link(recording_id, ticket_id):
         state["links"].append((recording_id, ticket_id))
@@ -361,6 +363,7 @@ def test_call_recording_filed_into_matching_ticket_with_tasks(monkeypatch, call_
     assert call_env["links"] == [(3, 10)]
     assert call_env["tasks"] == [{"ticket_id": 10, "task_name": "Book onsite visit", "sort_order": 3}]
     assert call_env["results"][-1][1] == "matched"
+    assert call_env["matched_ticket_ids"][-1] == 10
     assert call_env["events"] == 1
 
 
@@ -373,6 +376,7 @@ def test_call_recording_without_match_writes_nothing(monkeypatch, call_env):
     result = asyncio.run(call_recordings_service.file_recording_to_open_ticket(3))
 
     assert result["status"] == "no_match"
+    assert call_env["matched_ticket_ids"] == [None]
     assert call_env["replies"] == [] and call_env["tasks"] == [] and call_env["links"] == []
 
 
