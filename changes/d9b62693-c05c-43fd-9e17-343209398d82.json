@@ -1,0 +1,7 @@
+{
+  "guid": "d9b62693-c05c-43fd-9e17-343209398d82",
+  "occurred_at": "2026-12-02T11:12Z",
+  "change_type": "Fix",
+  "summary": "Unifi Talk call transcriptions label and colour-code the Caller and Callee again on the ticket page and the Call Recordings page.",
+  "content_hash": "7398cb00c34d82cc2209735e90d63d5701cc7f89f5767d0eb103b7fafcd8bf2c"
+}
