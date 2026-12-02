@@ -785,3 +785,27 @@ def test_linked_asset_tactical_icon_hidden_when_module_disabled() -> None:
 
     assert "const tacticalEnabled = linkedContainer.dataset.tacticalEnabled === 'true';" in script
     assert "} else if (tacticalEnabled) {" in script
+
+
+def test_call_recording_entry_opens_transcription_modal_and_is_internal() -> None:
+    template = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    script = Path("app/static/js/ticket_detail.js").read_text(encoding="utf-8")
+
+    start = template.index("{% if timeline_entry.type == 'call_recording' %}")
+    end = template.index("{% set reply = timeline_entry %}", start)
+    entry = template[start:end]
+
+    assert 'title="Call recordings and transcriptions are visible to staff only.">Internal</span>' in entry
+    assert "data-call-transcript-open" in entry
+    assert 'aria-controls="call-transcript-modal"' in entry
+    assert '<script type="application/json" data-call-transcript-data>' in entry
+    assert "|tojson" in entry
+    assert "data-timeline-message-toggle" not in entry
+
+    assert 'id="call-transcript-modal" role="dialog"' in template
+    assert "data-call-transcript-content" in template
+    assert "function initialiseCallTranscripts()" in script
+    assert "initialiseCallTranscripts();" in script
+    # The transcript is rendered as text nodes, never as HTML.
+    body = script[script.index("function renderCallTranscriptLines"):script.index("function initialiseCallTranscripts")]
+    assert "innerHTML" not in body

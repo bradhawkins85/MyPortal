@@ -24689,3 +24689,74 @@ a.sch-item__company:focus-visible {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
+
+/* Call recording transcription: timeline preview and full-transcript modal */
+.call-transcript__preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+}
+
+.timeline__body .call-transcript__open {
+  align-self: flex-start;
+  justify-self: start;
+  width: auto;
+  margin-top: var(--space-gap-tight);
+}
+
+.call-transcript__dialog {
+  width: min(96vw, 56rem);
+}
+
+.call-transcript__eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.call-transcript__meta {
+  margin: 0.35rem 0 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.call-transcript__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.call-transcript__line {
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.25rem;
+}
+
+.call-transcript__line--blank {
+  min-height: 0.75rem;
+  padding: 0;
+}
+
+.call-transcript__line--caller {
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.call-transcript__line--callee {
+  background-color: color-mix(in srgb, var(--color-success) 12%, transparent);
+}
+
+@media (max-width: 640px) {
+  .call-transcript__dialog {
+    width: 100%;
+    max-height: 92vh;
+  }
+}

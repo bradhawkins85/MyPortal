@@ -564,7 +564,18 @@ async def test_render_portal_ticket_detail_reply_visibility(monkeypatch, has_hel
     monkeypatch.setattr(main.user_repo, "get_user_by_id", AsyncMock(side_effect=fake_get_user_by_id))
 
     from app.repositories import call_recordings as call_recordings_repo
-    monkeypatch.setattr(call_recordings_repo, "list_ticket_call_recordings", AsyncMock(return_value=[]))
+    recordings_mock = AsyncMock(
+        return_value=[
+            {
+                "id": 77,
+                "file_name": "call.wav",
+                "call_date": datetime(2025, 1, 10, 9, 0, tzinfo=timezone.utc),
+                "duration_seconds": 120,
+                "transcription": "**Caller:** Internal only transcript",
+            }
+        ]
+    )
+    monkeypatch.setattr(call_recordings_repo, "list_ticket_call_recordings", recordings_mock)
     monkeypatch.setattr(main.tickets_repo, "list_watchers", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.tickets_repo, "list_ticket_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.staff_repo, "list_enabled_staff_users", AsyncMock(return_value=[]))
@@ -579,6 +590,12 @@ async def test_render_portal_ticket_detail_reply_visibility(monkeypatch, has_hel
     monkeypatch.setattr(main, "_render_template", fake_render_template)
 
     response = await main._render_portal_ticket_detail(request, user, ticket_id=41)
+
+    # Call recordings and their transcriptions are internal notes and never
+    # reach the customer-facing view.
+    assert not any(
+        entry.get("type") == "call_recording" for entry in captured["extra"]["ticket_replies"]
+    )
 
     assert isinstance(response, HTMLResponse)
     assert response.status_code == status.HTTP_200_OK
@@ -934,3 +951,10 @@ def test_portal_ticket_detail_template_hides_technician_reply_controls_from_end_
     assert "(has_helpdesk_access or is_super_admin) and ticket.status in ['resolved', 'closed']" in template[
         :resolution_card
     ].rsplit("{% if", 1)[1]
+
+
+def test_portal_ticket_detail_template_omits_call_recordings() -> None:
+    template = Path("app/templates/tickets/detail.html").read_text(encoding="utf-8")
+
+    assert "call_recording" not in template
+    assert "reply.transcription" not in template
