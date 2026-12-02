@@ -11498,9 +11498,9 @@ async def _render_portal_ticket_detail(
         log_error("Failed to load per-reply recipient counts", error=str(exc))
         reply_recipient_counts = {}
 
-    # Fetch call recordings linked to this ticket
-    from app.repositories import call_recordings as call_recordings_repo
-    call_recordings = await call_recordings_repo.list_ticket_call_recordings(ticket_id)
+    # Call recordings and their transcriptions are internal notes: they are
+    # only shown on the staff (admin) ticket view, never on this
+    # customer-facing page.
 
     # Get ticket watchers (fetched early so user IDs are included in the batch lookup)
     watcher_records = await tickets_repo.list_watchers(ticket_id)
@@ -11629,53 +11629,6 @@ async def _render_portal_ticket_detail(
                 "is_split_hidden": bool(reply.get("is_split_hidden")),
                 "split_to_ticket_id": reply.get("split_to_ticket_id"),
                 "split_to_ticket_number": reply.get("split_to_ticket_number"),
-            }
-        )
-    
-    # Add call recordings to timeline
-    for recording in call_recordings:
-        call_date = _timeline_utc(recording.get("call_date"))
-        call_date_iso = call_date.isoformat() if call_date else ""
-        
-        minutes_value = recording.get("minutes_spent")
-        minutes_spent = minutes_value if isinstance(minutes_value, int) and minutes_value >= 0 else None
-        billable_flag = bool(recording.get("is_billable"))
-        labour_type_name = str(recording.get("labour_type_name") or "").strip() or None
-        time_summary = tickets_service.format_reply_time_summary(
-            minutes_spent,
-            billable_flag,
-            labour_type_name,
-        )
-        
-        # Format caller/callee information
-        caller_name = None
-        if recording.get("caller_first_name") or recording.get("caller_last_name"):
-            caller_name = f"{recording.get('caller_first_name', '')} {recording.get('caller_last_name', '')}".strip()
-        elif recording.get("caller_number"):
-            caller_name = recording.get("caller_number")
-        
-        callee_name = None
-        if recording.get("callee_first_name") or recording.get("callee_last_name"):
-            callee_name = f"{recording.get('callee_first_name', '')} {recording.get('callee_last_name', '')}".strip()
-        elif recording.get("callee_number"):
-            callee_name = recording.get("callee_number")
-        
-        timeline_entries.append(
-            {
-                "id": recording.get("id"),
-                "type": "call_recording",
-                "call_date": call_date,
-                "created_iso": call_date_iso,
-                "file_name": recording.get("file_name"),
-                "caller_name": caller_name or "Unknown",
-                "callee_name": callee_name or "Unknown",
-                "duration_seconds": recording.get("duration_seconds"),
-                "transcription": recording.get("transcription"),
-                "time_summary": time_summary,
-                "minutes_spent": minutes_spent,
-                "is_billable": billable_flag,
-                "labour_type_name": labour_type_name,
-                "labour_type_code": recording.get("labour_type_code"),
             }
         )
     

@@ -4388,6 +4388,129 @@
     });
   }
 
+  function formatCallDuration(totalSeconds) {
+    const seconds = Number(totalSeconds);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      return '';
+    }
+    const minutes = Math.floor(seconds / 60);
+    const remainder = Math.floor(seconds % 60);
+    return `${minutes}m ${String(remainder).padStart(2, '0')}s`;
+  }
+
+  function renderCallTranscriptLines(container, transcription) {
+    container.replaceChildren();
+    const lines = String(transcription || '').split('\n');
+    lines.forEach((line) => {
+      const row = document.createElement('div');
+      row.className = 'call-transcript__line';
+      const match = line.match(/^\s*(?:\[[^\]]*\]\s*)?\*\*(Caller|Callee):\*\*/i);
+      if (match) {
+        row.classList.add(`call-transcript__line--${match[1].toLowerCase()}`);
+      }
+      const parts = line.split(/\*\*(Caller|Callee):\*\*/i);
+      parts.forEach((part, index) => {
+        if (index % 2 === 1) {
+          const speaker = document.createElement('strong');
+          speaker.textContent = `${part}:`;
+          row.appendChild(speaker);
+        } else if (part) {
+          row.appendChild(document.createTextNode(part));
+        }
+      });
+      if (!line.trim()) {
+        row.classList.add('call-transcript__line--blank');
+      }
+      container.appendChild(row);
+    });
+  }
+
+  function initialiseCallTranscripts() {
+    const modal = document.getElementById('call-transcript-modal');
+    const triggers = document.querySelectorAll('[data-call-transcript-open]');
+    if (!modal || !triggers.length) {
+      return;
+    }
+    const titleElement = modal.querySelector('[data-call-transcript-title]');
+    const metaElement = modal.querySelector('[data-call-transcript-meta]');
+    const contentElement = modal.querySelector('[data-call-transcript-content]');
+    if (!titleElement || !metaElement || !contentElement) {
+      return;
+    }
+    let activeTrigger = null;
+
+    function closeModal() {
+      modal.hidden = true;
+      modal.classList.remove('is-visible');
+      modal.setAttribute('aria-hidden', 'true');
+      document.removeEventListener('keydown', handleKeydown);
+      if (activeTrigger && typeof activeTrigger.focus === 'function') {
+        activeTrigger.focus();
+      }
+      activeTrigger = null;
+    }
+
+    function handleKeydown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeModal();
+      }
+    }
+
+    function openModal(trigger, data) {
+      activeTrigger = trigger;
+      titleElement.textContent = data.title || 'Call transcription';
+      const meta = [];
+      if (data.call_date) {
+        const parsed = new Date(data.call_date);
+        if (!Number.isNaN(parsed.getTime())) {
+          meta.push(parsed.toLocaleString());
+        }
+      }
+      const duration = formatCallDuration(data.duration_seconds);
+      if (duration) {
+        meta.push(duration);
+      }
+      if (data.file_name) {
+        meta.push(data.file_name);
+      }
+      metaElement.textContent = meta.join(' · ');
+      renderCallTranscriptLines(contentElement, data.transcription);
+      modal.hidden = false;
+      modal.classList.add('is-visible');
+      modal.setAttribute('aria-hidden', 'false');
+      document.addEventListener('keydown', handleKeydown);
+      contentElement.scrollTop = 0;
+      const closeButton = modal.querySelector('button[data-call-transcript-close]');
+      if (closeButton) {
+        closeButton.focus();
+      }
+    }
+
+    modal.querySelectorAll('[data-call-transcript-close]').forEach((element) => {
+      element.addEventListener('click', closeModal);
+    });
+
+    triggers.forEach((trigger) => {
+      const dataElement = trigger.parentElement?.querySelector('[data-call-transcript-data]');
+      if (!dataElement) {
+        return;
+      }
+      let data = null;
+      try {
+        data = JSON.parse(dataElement.textContent || '{}');
+      } catch (error) {
+        console.error('Unable to read call transcription:', error);
+        return;
+      }
+      trigger.hidden = false;
+      trigger.addEventListener('click', (event) => {
+        event.preventDefault();
+        openModal(trigger, data || {});
+      });
+    });
+  }
+
   function ready() {
     const messageWrappers = document.querySelectorAll('[data-timeline-message]');
 
@@ -4407,6 +4530,7 @@
     initialiseReplyTimeEditing();
     initialiseReplyTroubleshooting();
     initialiseCallRecordingTimeEditing();
+    initialiseCallTranscripts();
     initialiseTicketDetailsAutosave();
     initialiseShipmentWatchProviderDetection();
     initialiseAssetSelector();

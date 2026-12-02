@@ -1819,6 +1819,7 @@
                             </span>
                             <span class="timeline__action">
                               <strong>📞 Call Recording:</strong> {{ recording.caller_name or 'Unknown' }} → {{ recording.callee_name or 'Unknown' }}
+                              <span class="badge badge--muted" title="Call recordings and transcriptions are visible to staff only.">Internal</span>
                             </span>
                             <span
                               class="timeline__meta timeline__meta-group"
@@ -1867,18 +1868,22 @@
                               <p><strong>Duration:</strong> {{ recording.duration_seconds }} seconds</p>
                             {% endif %}
                             {% if recording.transcription %}
-                              <div class="timeline__message-content" data-timeline-message-content>
-                                <p><strong>Transcription:</strong></p>
-                                <div class="rich-text-viewer">{{ recording.transcription }}</div>
-                              </div>
+                              <p><strong>Transcription:</strong></p>
+                              <p class="call-transcript__preview" data-call-transcript-preview>{{ recording.transcription }}</p>
+                              <script type="application/json" data-call-transcript-data>{{ {
+                                'title': (recording.caller_name or 'Unknown') ~ ' → ' ~ (recording.callee_name or 'Unknown'),
+                                'call_date': recording.call_date.isoformat() if recording.call_date and recording.call_date.isoformat is defined else '',
+                                'file_name': recording.file_name or '',
+                                'duration_seconds': recording.duration_seconds or 0,
+                                'transcription': recording.transcription
+                              }|tojson }}</script>
                               <button
                                 type="button"
-                                class="button button--ghost button--small timeline__message-toggle"
-                                data-timeline-message-toggle
-                                data-more-label="Show transcription"
-                                data-less-label="Hide transcription"
+                                class="button button--secondary button--small call-transcript__open"
+                                data-call-transcript-open
+                                aria-haspopup="dialog"
+                                aria-controls="call-transcript-modal"
                                 hidden
-                                aria-expanded="false"
                               >
                                 Show transcription
                               </button>
@@ -2206,6 +2211,21 @@
     </div>
   </div>
 
+
+  <div class="modal call-transcript" id="call-transcript-modal" role="dialog" aria-modal="true" aria-labelledby="call-transcript-title" aria-describedby="call-transcript-meta" hidden data-call-transcript-modal>
+    <div class="modal__backdrop" data-call-transcript-close></div>
+    <div class="modal__dialog modal__dialog--wide call-transcript__dialog">
+      <header class="modal__header">
+        <div>
+          <p class="call-transcript__eyebrow">Call transcription · Internal</p>
+          <h2 class="modal__title" id="call-transcript-title" data-call-transcript-title>Call transcription</h2>
+          <p class="call-transcript__meta" id="call-transcript-meta" data-call-transcript-meta></p>
+        </div>
+        <button type="button" class="modal__close" data-call-transcript-close aria-label="Close transcription">×</button>
+      </header>
+      <div class="modal__body call-transcript__body" data-call-transcript-content tabindex="0" aria-label="Transcription"></div>
+    </div>
+  </div>
 
   <div class="modal" id="ticket-automation-history-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-automation-history-title" hidden>
     <div class="modal__backdrop" data-ticket-automation-history-close></div>
