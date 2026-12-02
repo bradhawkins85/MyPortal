@@ -29,6 +29,7 @@ ACTIVITY_WINDOW = timedelta(hours=24)
 MAX_TAIL_BYTES = 4 * 1024 * 1024
 LATEST_EVENTS = 50
 TOP_ADDRESSES = 10
+MAX_CONNECTIONS = 2000
 PROXY_CHECK_MIN_EVENTS = 10
 
 EVENT_LOGIN_FAIL = "login_fail"
@@ -600,6 +601,57 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
     }
 
 
+def _canonical_ip(value: str) -> str:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return value
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def build_connections(events: list[LogEvent], banned_ips: set[str]) -> list[dict[str, Any]]:
+    """One row per address seen in the log window, newest first."""
+
+    rows: dict[str, dict[str, Any]] = {}
+    for event in events:
+        ip = _canonical_ip(event.ip)
+        row = rows.get(ip)
+        if row is None:
+            row = rows[ip] = {
+                "ip": ip,
+                "first_seen": event.occurred_at,
+                "last_seen": event.occurred_at,
+                "kinds": Counter(),
+                "last_event": event,
+            }
+        row["kinds"][event.kind] += 1
+        if event.occurred_at < row["first_seen"]:
+            row["first_seen"] = event.occurred_at
+        if event.occurred_at >= row["last_seen"]:
+            row["last_seen"] = event.occurred_at
+            row["last_event"] = event
+    banned = {_canonical_ip(ip) for ip in banned_ips}
+    ordered = sorted(rows.values(), key=lambda row: (row["last_seen"], row["ip"]), reverse=True)
+    return [
+        {
+            "ip": row["ip"],
+            "first_seen": row["first_seen"].isoformat(),
+            "last_seen": row["last_seen"].isoformat(),
+            "total": sum(row["kinds"].values()),
+            "breakdown": ", ".join(
+                f"{row['kinds'][kind]} {EVENT_LABELS[kind].lower()}"
+                for kind in (EVENT_LOGIN_SUCCESS, EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE)
+                if row["kinds"].get(kind)
+            ),
+            "last_event": row["last_event"].label,
+            "blocked": row["ip"] in banned,
+        }
+        for row in ordered[:MAX_CONNECTIONS]
+    ]
+
+
 def build_overview(log_path: Path | None, status_path: Path | None, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     log = read_recent_events(log_path, now)
@@ -621,5 +673,6 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
         "jails": jails,
         "bans": bans,
         "activity": build_activity(events, {row["ip"] for row in bans}),
+        "connections": build_connections(events, {row["ip"] for row in bans}),
         "log_path": log.path,
     }

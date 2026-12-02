@@ -117,3 +117,10 @@
     display: none;
   }
 }
+
+.f2b-note {
+  margin: 0 0 var(--space-gap-base);
+  padding: var(--space-gap-base) var(--space-compact-inline);
+  border-left: 3px solid var(--f2b-warn);
+  border-radius: 0.35rem;
+}

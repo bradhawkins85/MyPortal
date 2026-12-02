@@ -67,6 +67,13 @@ to see, without signing in to the server:
   unblocked and the last event MyPortal logged for it.
 - **Recent activity**: failed sign-ins, scanner traps and unknown pages from
   the last 24 hours, and the busiest addresses.
+- **Recent connections**: every address in the last 24 hours of the log,
+  listed once, with a sortable, filterable table. The **Known** column says
+  whether the address is one your tray agents report as their public (WAN)
+  IP now (**Known**), one they reported before (**Historical**), or neither
+  (**Unknown**). **Reported by** names the devices. MyPortal keeps every WAN
+  IP a tray agent reports, so historical matches survive an address change.
+  IPv6 addresses must match exactly.
 
 The page is view only. MyPortal runs without root access, so it can't talk to
 Fail2ban directly. Instead, a small root job,
