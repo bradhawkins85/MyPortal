@@ -85,15 +85,8 @@ async def classify_addresses(addresses: Iterable[str]) -> dict[str, dict[str, An
 
     for chunk in _chunks(wanted):
         placeholders = ", ".join(["%s"] * len(chunk))
-        rows = await db.fetch_all(
-            "SELECT a.id AS asset_id, a.name AS asset_name, c.name AS company_name, "
-            "a.wan_ipv4, a.wan_ipv6 "
-            "FROM assets a LEFT JOIN companies c ON c.id = a.company_id "
-            "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IN (" + placeholders + ") "
-            "OR a.wan_ipv6 IN (" + placeholders + ")) "
-            "ORDER BY a.name ASC, a.id ASC",
-            tuple(chunk) + tuple(chunk),
-        )
+        query = "SELECT a.id AS asset_id, a.name AS asset_name, c.name AS company_name, a.wan_ipv4, a.wan_ipv6 FROM assets a LEFT JOIN companies c ON c.id = a.company_id WHERE a.archived_at IS NULL AND (a.wan_ipv4 IN (" + placeholders + ") OR a.wan_ipv6 IN (" + placeholders + ")) ORDER BY a.name ASC, a.id ASC"  # nosec B608
+        rows = await db.fetch_all(query, tuple(chunk) + tuple(chunk))
         for row in rows or []:
             for column in ("wan_ipv4", "wan_ipv6"):
                 address = normalise_address(row.get(column))
@@ -108,15 +101,8 @@ async def classify_addresses(addresses: Iterable[str]) -> dict[str, dict[str, An
     remaining = [address for address, entry in result.items() if entry["status"] == KNOWN_UNKNOWN]
     for chunk in _chunks(remaining):
         placeholders = ", ".join(["%s"] * len(chunk))
-        rows = await db.fetch_all(
-            "SELECT h.ip_address, h.asset_id, a.name AS asset_name, c.name AS company_name "
-            "FROM asset_wan_ip_history h "
-            "LEFT JOIN assets a ON a.id = h.asset_id "
-            "LEFT JOIN companies c ON c.id = h.company_id "
-            "WHERE h.ip_address IN (" + placeholders + ") "
-            "ORDER BY h.last_seen_at DESC, h.id DESC",
-            tuple(chunk),
-        )
+        query = "SELECT h.ip_address, h.asset_id, a.name AS asset_name, c.name AS company_name FROM asset_wan_ip_history h LEFT JOIN assets a ON a.id = h.asset_id LEFT JOIN companies c ON c.id = h.company_id WHERE h.ip_address IN (" + placeholders + ") ORDER BY h.last_seen_at DESC, h.id DESC"  # nosec B608
+        rows = await db.fetch_all(query, tuple(chunk))
         for row in rows or []:
             entry = result.get(normalise_address(row.get("ip_address")) or "")
             if entry is None:
