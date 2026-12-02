@@ -66,6 +66,8 @@ def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
         mapped["created_at"] = _coerce_datetime(mapped["created_at"])
     if "updated_at" in mapped and mapped["updated_at"]:
         mapped["updated_at"] = _coerce_datetime(mapped["updated_at"])
+    if mapped.get("ai_matched_at"):
+        mapped["ai_matched_at"] = _coerce_datetime(mapped["ai_matched_at"])
     
     # Convert int fields
     for field in ["id", "caller_staff_id", "callee_staff_id", "duration_seconds", "linked_ticket_id", "minutes_spent", "labour_type_id"]:
@@ -575,3 +577,20 @@ async def lookup_staff_by_phone(phone_number: str) -> int | None:
 
 # Keep the private version for backward compatibility
 _lookup_staff_by_phone = lookup_staff_by_phone
+
+
+async def set_ai_match_result(recording_id: int, *, status: str, reason: str | None = None) -> None:
+    """Record the outcome of automatic AI ticket matching for a recording."""
+    await db.execute(
+        "UPDATE call_recordings SET ai_match_status = %s, ai_match_reason = %s, "
+        "ai_matched_at = UTC_TIMESTAMP() WHERE id = %s",
+        (status, (reason or "")[:500] or None, recording_id),
+    )
+
+
+async def get_staff_company_id(staff_id: int) -> int | None:
+    """Return the company a staff contact belongs to."""
+    row = await db.fetch_one("SELECT company_id FROM staff WHERE id = %s", (staff_id,))
+    if not row or row.get("company_id") is None:
+        return None
+    return int(row["company_id"])

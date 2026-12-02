@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 from datetime import date, datetime, timezone
 from typing import Any
@@ -11,8 +12,10 @@ from pydantic import BaseModel, Field
 from app.api.dependencies.api_keys import require_api_key
 from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
-from app.core.logging import log_error
+from app.core.logging import log_error, log_info
 from app.repositories import tickets as tickets_repo
+from app.services import ai_consent
+from app.services import ai_ticket_matching
 from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
 
@@ -142,6 +145,82 @@ async def _find_sms_ticket(normalised_phone: str, sms_day: date) -> dict[str, An
     return await tickets_repo.get_ticket(int(row["id"]))
 
 
+def ai_sms_matching_enabled() -> bool:
+    """Whether the AI may file an SMS into one of the sender's open tickets."""
+
+    return (os.getenv("RECEIVE_SMS_AI_TICKET_MATCHING") or "true").strip().lower() not in {"0", "false", "no", "off"}
+
+
+async def _ai_allowed_for_contact(contact: dict[str, Any]) -> bool:
+    if contact.get("requester_id") and not await ai_consent.is_ai_allowed_for_user(contact["requester_id"]):
+        return False
+    if contact.get("requester_staff_id") and not await ai_consent.is_ai_allowed_for_staff(contact["requester_staff_id"]):
+        return False
+    return True
+
+
+async def _ai_select_sms_ticket(
+    message_text: str,
+    normalised_phone: str,
+    contact: dict[str, Any],
+    sender_name: str | None,
+) -> dict[str, Any] | None:
+    """Let the AI pick which of the sender's open tickets the SMS belongs to.
+
+    Returns ``None`` when AI matching does not apply (no open tickets, sender
+    opted out, or the provider gave no usable answer) so the caller keeps the
+    original per-sender threading. Otherwise returns ``{"ticket": ticket or
+    None, "reason": str}`` where ``None`` means "start a new ticket".
+    """
+
+    if not ai_sms_matching_enabled():
+        return None
+    try:
+        if not await _ai_allowed_for_contact(contact):
+            return None
+        candidates = await ai_ticket_matching.find_open_ticket_candidates(
+            requester_id=contact.get("requester_id"),
+            requester_staff_id=contact.get("requester_staff_id"),
+            sms_phone_normalized=normalised_phone,
+        )
+        if not candidates:
+            return None
+        decision = await ai_ticket_matching.match_sms_to_ticket(
+            message_text, candidates, sender_name=sender_name
+        )
+        if decision is None:
+            return None
+        ticket = None
+        if decision.get("ticket_id"):
+            ticket = await tickets_repo.get_ticket(int(decision["ticket_id"]))
+        log_info(
+            "AI matched inbound SMS",
+            ticket_id=decision.get("ticket_id"),
+            candidates=len(candidates),
+            reason=decision.get("reason"),
+        )
+        return {"ticket": ticket, "reason": decision.get("reason") or ""}
+    except Exception as exc:  # AI matching must never block SMS intake
+        log_error("AI SMS ticket matching failed; using sender threading", error=str(exc))
+        return None
+
+
+async def _ensure_sms_link(ticket_id: int, from_number: str, normalised_phone: str, sms_day: date) -> None:
+    existing = await db.fetch_one(
+        "SELECT id FROM sms_ticket_links WHERE ticket_id = %s AND from_number_normalized = %s LIMIT 1",
+        (ticket_id, normalised_phone),
+    )
+    if existing:
+        return
+    await db.execute(
+        """
+        INSERT INTO sms_ticket_links (ticket_id, from_number, from_number_normalized, sms_date, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+        """,
+        (ticket_id, from_number, normalised_phone, sms_day),
+    )
+
+
 async def _refresh_sms_ticket_ai(ticket_id: int) -> None:
     """Run the same AI enrichment pipeline used by standard ticket creation/reply flows."""
 
@@ -161,7 +240,12 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Sender phone number is required")
 
     body = sanitize_rich_text(message_text).html
-    ticket = await _find_sms_ticket(normalised_phone, sms_day)
+    contact = await _find_contact(payload.from_number)
+    ai_choice = await _ai_select_sms_ticket(message_text, normalised_phone, contact, payload.name)
+    if ai_choice is not None:
+        ticket = ai_choice["ticket"]
+    else:
+        ticket = await _find_sms_ticket(normalised_phone, sms_day)
     action = "created"
     reply: dict[str, Any] | None = None
     try:
@@ -174,7 +258,6 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
                 action = "appended"
             author_id = ticket.get("requester_id")
             if author_id is None:
-                contact = await _find_contact(payload.from_number)
                 author_id = contact.get("requester_id")
             reply = await tickets_repo.create_reply(
                 ticket_id=int(ticket["id"]), author_id=author_id, body=body,
@@ -182,7 +265,6 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
                 author_display_name=(payload.name or payload.from_number) if author_id is None else None,
             )
         else:
-            contact = await _find_contact(payload.from_number)
             status_value = await tickets_service.resolve_status_or_default(None)
             subject_name = (payload.name or payload.from_number).strip()
             ticket = await tickets_service.create_ticket(
@@ -192,14 +274,8 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
                 category="SMS", module_slug="receive_sms", external_reference=f"sms:{normalised_phone}:{sms_day.isoformat()}",
                 trigger_automations=True, initial_reply_author_id=contact.get("requester_id"),
             )
-            await db.execute(
-                """
-                INSERT INTO sms_ticket_links (ticket_id, from_number, from_number_normalized, sms_date, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
-                """,
-                (ticket["id"], payload.from_number, normalised_phone, sms_day),
-            )
         ticket_id = int(ticket["id"])
+        await _ensure_sms_link(ticket_id, payload.from_number, normalised_phone, sms_day)
         await _refresh_sms_ticket_ai(ticket_id)
         if reply is not None:
             await tickets_service.emit_ticket_replied_event(
@@ -215,4 +291,8 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
     except Exception as exc:
         log_error("Failed to process inbound SMS", error=str(exc), from_number=payload.from_number)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process inbound SMS") from exc
-    return {"status": action, "ticket_id": ticket.get("id"), "sms_date": sms_day.isoformat()}
+    result: dict[str, Any] = {"status": action, "ticket_id": ticket.get("id"), "sms_date": sms_day.isoformat()}
+    if ai_choice is not None:
+        result["ai_matched"] = ai_choice["ticket"] is not None
+        result["ai_reason"] = ai_choice["reason"]
+    return result
