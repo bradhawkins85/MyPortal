@@ -1,0 +1,7 @@
+{
+  "guid": "ac753f68-c553-4b86-8800-6f08d6257952",
+  "occurred_at": "2026-12-02T10:33Z",
+  "change_type": "Fix",
+  "summary": "Call recordings on a ticket now have a Show transcription button that opens the full transcription in a popup, and call recordings and their transcriptions are kept as internal notes that customers no longer see on their ticket view.",
+  "content_hash": "712db45f1a0169b2584d60fdde6033f76388f38c6b580985ce39ae8aaa03c2a5"
+}
