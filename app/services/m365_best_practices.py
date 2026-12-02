@@ -645,8 +645,33 @@ def _find_conflicting_recipient(
     return None
 
 
+# Exchange Online writes land on one domain controller and replicate to the
+# others over several seconds, so a ``Set-*`` straight after ``New-*`` can be
+# routed to a DC that has not seen the new object yet and fail with 404.
+_EXO_REPLICATION_RETRY_DELAYS: tuple[float, ...] = (5.0, 10.0, 15.0, 30.0)
+
+
+async def _exo_set_after_replication(
+    exo_token: str, tenant_id: str, cmdlet: str, parameters: dict[str, Any]
+) -> None:
+    """Run an EXO ``Set-*`` cmdlet, retrying while a new object is still replicating."""
+    for delay in (*_EXO_REPLICATION_RETRY_DELAYS, None):
+        try:
+            await _exo_invoke_command(exo_token, tenant_id, cmdlet, parameters)
+            return
+        except M365Error as exc:
+            if exc.http_status != 404 or delay is None:
+                raise
+        await asyncio.sleep(delay)
+
+
 async def _inspect_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[str, Any]:
-    """Return desired baseline state, missing objects, and non-destructive conflicts."""
+    """Return desired baseline state, missing objects, and non-destructive conflicts.
+
+    ``unhidden`` lists baseline contacts and groups that otherwise match but are
+    still visible in the address lists (for example when an earlier remediation
+    created them and could not hide them yet); remediation hides them.
+    """
     profiles, recipient_words = _it_baseline_config()
     if not recipient_words or any(not profile["external"] for profile in profiles):
         return {"error": "Configure both M365 IT external addresses and the recipient match value."}
@@ -665,6 +690,7 @@ async def _inspect_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[s
     recipients = _exo_rows(await _exo_invoke_command(exo_token, tenant_id, "Get-Recipient"))
     rules = _exo_rows(await _exo_invoke_command(exo_token, tenant_id, "Get-TransportRule"))
     missing: list[tuple[str, dict[str, str]]] = []
+    unhidden: list[tuple[str, dict[str, str]]] = []
     conflicts: list[str] = []
     for profile in profiles:
         contact = next((row for row in contacts if str(row.get("Name") or "").casefold() == profile["contact"].casefold()), None)
@@ -679,9 +705,10 @@ async def _inspect_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[s
                 conflicts.append(f'{profile["contact"]} mail contact conflicts with an existing Exchange recipient')
             else:
                 missing.append(("contact", profile))
-        elif (_smtp_value(contact.get("ExternalEmailAddress")) != profile["external"].lower()
-              or not _coerce_exo_bool(contact.get("HiddenFromAddressListsEnabled"))):
+        elif _smtp_value(contact.get("ExternalEmailAddress")) != profile["external"].lower():
             conflicts.append(f'{profile["contact"]} mail contact differs from the configured baseline')
+        elif not _coerce_exo_bool(contact.get("HiddenFromAddressListsEnabled")):
+            unhidden.append(("contact", profile))
         group = next((row for row in groups if str(row.get("Name") or "").casefold() == profile["group"].casefold()), None)
         desired_smtp = f'{profile["alias"]}@{domain}'.lower()
         if group is None:
@@ -696,10 +723,11 @@ async def _inspect_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[s
             else:
                 missing.append(("group", profile))
         elif (_smtp_value(group.get("PrimarySmtpAddress")) != desired_smtp
-              or not _coerce_exo_bool(group.get("HiddenFromAddressListsEnabled"))
               or _coerce_exo_bool(group.get("RequireSenderAuthenticationEnabled"))):
             conflicts.append(f'{profile["group"]} distribution group differs from the configured baseline')
         else:
+            if not _coerce_exo_bool(group.get("HiddenFromAddressListsEnabled")):
+                unhidden.append(("group", profile))
             members = _exo_rows(await _exo_invoke_command(
                 exo_token, tenant_id, "Get-DistributionGroupMember", {"Identity": profile["group"]}
             ))
@@ -723,7 +751,7 @@ async def _inspect_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[s
                 or not _coerce_exo_bool(rule.get("Enabled"))):
             conflicts.append(f'{_IT_BASELINE_RULE_NAME} transport rule differs from the configured baseline')
     return {"profiles": profiles, "recipient_words": recipient_words, "domain": domain,
-            "missing": missing, "conflicts": conflicts}
+            "missing": missing, "unhidden": unhidden, "conflicts": conflicts}
 
 
 async def _check_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[str, Any]:
@@ -736,9 +764,12 @@ async def _check_it_contact_baseline(exo_token: str, tenant_id: str) -> dict[str
         return _result(check_id, check_name, STATUS_FAIL, state["error"])
     if state["conflicts"]:
         return _result(check_id, check_name, STATUS_FAIL, "; ".join(state["conflicts"]) + ". Existing objects are never overwritten.")
-    if state["missing"]:
-        labels = [kind for kind, _ in state["missing"]]
-        return _result(check_id, check_name, STATUS_FAIL, f"The baseline is incomplete ({', '.join(labels)} missing). Run remediation to create only missing objects.")
+    if state["missing"] or state["unhidden"]:
+        problems = [f"{kind} missing" for kind, _ in state["missing"]]
+        problems += [
+            f'{profile[kind]} not hidden from the address lists' for kind, profile in state["unhidden"]
+        ]
+        return _result(check_id, check_name, STATUS_FAIL, f"The baseline is incomplete ({', '.join(problems)}). Run remediation to create missing objects and hide baseline contacts and groups from the address lists.")
     return _result(check_id, check_name, STATUS_PASS, "IT and IT Support contacts, groups, and external-forward transport rule match the configured baseline.")
 
 
@@ -781,7 +812,7 @@ async def _remediate_it_contact_baseline(exo_token: str, tenant_id: str) -> tupl
                 okay, message = await _confirm_create_conflict(kind, profile)
                 if not okay:
                     return False, message
-            await _exo_invoke_command(exo_token, tenant_id, "Set-MailContact", {
+            await _exo_set_after_replication(exo_token, tenant_id, "Set-MailContact", {
                 "Identity": profile["contact"], "HiddenFromAddressListsEnabled": True
             })
         elif kind == "group":
@@ -797,7 +828,7 @@ async def _remediate_it_contact_baseline(exo_token: str, tenant_id: str) -> tupl
                 okay, message = await _confirm_create_conflict(kind, profile)
                 if not okay:
                     return False, message
-            await _exo_invoke_command(exo_token, tenant_id, "Set-DistributionGroup", {
+            await _exo_set_after_replication(exo_token, tenant_id, "Set-DistributionGroup", {
                 "Identity": profile["group"], "HiddenFromAddressListsEnabled": True
             })
         elif kind == "rule":
@@ -813,6 +844,15 @@ async def _remediate_it_contact_baseline(exo_token: str, tenant_id: str) -> tupl
                 okay, message = await _confirm_create_conflict(kind, profile)
                 if not okay:
                     return False, message
+    for kind, profile in state["unhidden"]:
+        cmdlet = "Set-MailContact" if kind == "contact" else "Set-DistributionGroup"
+        await _exo_set_after_replication(exo_token, tenant_id, cmdlet, {
+            "Identity": profile[kind], "HiddenFromAddressListsEnabled": True
+        })
+    if state["missing"] and state["unhidden"]:
+        return True, "Created the missing IT contact forwarding baseline objects and hid existing ones from the address lists."
+    if state["unhidden"]:
+        return True, "Hid the IT contact forwarding baseline contacts and groups from the address lists."
     return True, "Created the missing IT contact forwarding baseline objects."
 
 
