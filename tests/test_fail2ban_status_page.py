@@ -45,11 +45,11 @@ def success(at, ip):
 
 
 def snapshot(generated_at=NOW - timedelta(seconds=30), *, jails=None, fail2ban=None, log_path="/var/log/myportal/auth.log"):
-    def jail(name, bans=()):
+    def jail(name, bans=(), bantime=3600):
         return {
             "name": name, "running": True, "currently_failed": 1, "total_failed": 9,
             "currently_banned": len(bans), "total_banned": 4, "files": [log_path],
-            "settings": {"bantime": 3600, "findtime": 300, "maxretry": 5,
+            "settings": {"bantime": bantime, "findtime": 300, "maxretry": 5,
                          "bantime_increment": False, "bantime_maxtime": None},
             "bans": list(bans), "bans_truncated": False,
         }
@@ -64,6 +64,7 @@ def snapshot(generated_at=NOW - timedelta(seconds=30), *, jails=None, fail2ban=N
             jail("myportal-honeypot", [{"ip": "198.51.100.7", "banned_at": "2026-11-26T11:30:00+00:00",
                                         "ban_seconds": -1, "unbans_at": None}]),
             jail("myportal-probe"),
+            jail("myportal-manual", bantime=-1),
         ],
     }
 
@@ -112,7 +113,12 @@ def test_healthy_overview(files):
         "1 failed sign-in in the last 24 hours": "info",
         "The ban snapshot is current": "success",
     }
-    assert [jail["label"] for jail in overview["jails"]] == ["Sign-in failures", "Scanner traps", "Unknown pages"]
+    assert [jail["label"] for jail in overview["jails"]] == [
+        "Sign-in failures", "Scanner traps", "Unknown pages", "Manual blocks",
+    ]
+    assert overview["jails"][3]["rules"] == (
+        "Never blocks anyone by itself. Every manual block is permanent until you remove it."
+    )
     assert overview["jails"][0]["rules"] == "Blocks an address after 5 failed sign-ins within 5 minutes, for 1 hour."
     bans = overview["bans"]
     assert [ban["ip"] for ban in bans] == ["198.51.100.7", "203.0.113.10"]
@@ -647,5 +653,61 @@ async def test_page_offers_row_actions_and_modals(page_env):
     assert body.count('data-f2b-lines-open') == 2
     assert body.count('data-f2b-block-open') == 1
     assert 'data-f2b-block-open\n                          data-ip="203.0.113.5"' in body
-    assert '<script type="application/json" id="f2b-block-jails">' in body
+    assert "myportal-manual" in body
+    assert "data-f2b-manual-setup" in body  # no ban snapshot, so the setup steps show
     assert "/static/js/fail2ban.js" in body
+
+
+# --- manual blocks jail -------------------------------------------------------
+
+def test_missing_manual_jail_asks_for_setup(files):
+    data = snapshot(log_path=str(files.log))
+    data["jails"] = [jail for jail in data["jails"] if jail["name"] != "myportal-manual"]
+    write_status(files, data)
+    result = checks(service.build_overview(files.log, files.status, NOW))
+    assert result["The Manual blocks jail isn't loaded"] == "warning"
+
+
+def test_manual_jail_that_is_not_permanent_is_flagged(files):
+    data = snapshot(log_path=str(files.log))
+    for jail in data["jails"]:
+        if jail["name"] == "myportal-manual":
+            jail["settings"]["bantime"] = 86400
+    write_status(files, data)
+    overview = service.build_overview(files.log, files.status, NOW)
+    assert checks(overview)["Manual blocks aren't permanent"] == "warning"
+    manual = next(jail for jail in overview["jails"] if jail["name"] == "myportal-manual")
+    assert manual["rules"] == "Never blocks anyone by itself. Manual blocks last 1 day."
+
+
+@pytest.mark.asyncio
+async def test_block_modal_hides_setup_steps_once_the_manual_jail_runs(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(request(now - timedelta(minutes=1), "8.8.8.8"))
+    write_status(page_env, snapshot(now - timedelta(seconds=10), log_path=str(page_env.log)))
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "data-f2b-manual-setup" not in body
+    assert "isn&#39;t set to block permanently" not in body and "isn't set to block permanently" not in body
+    assert "Goes into the <strong>Manual blocks</strong> jail" in body
+
+
+def test_bundled_manual_jail_is_permanent_and_its_filter_never_matches():
+    import configparser
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "deploy" / "fail2ban"
+    jail = configparser.ConfigParser(interpolation=None)
+    jail.read(root / "myportal-manual.local")
+    assert jail["myportal-manual"]["bantime"] == "-1"
+    assert jail["myportal-manual"]["filter"] == "myportal-manual"
+
+    filt = configparser.ConfigParser(interpolation=None)
+    filt.read(root / "myportal-manual.conf")
+    regex = re.compile(filt["Definition"]["failregex"].replace("<ADDR>", r"(?P<addr>\S+)"))
+    for sample in (
+        fail(NOW, "203.0.113.10"), trap(NOW, "203.0.113.10"), probe(NOW, "203.0.113.10"),
+        success(NOW, "203.0.113.10"), request(NOW, "203.0.113.10"),
+    ):
+        # Fail2ban matches what follows the timestamp.
+        assert not regex.search(sample.split(" ", 1)[1].rstrip("\n"))

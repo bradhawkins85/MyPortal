@@ -1,0 +1,25 @@
+# MyPortal manual blocks. Copy to /etc/fail2ban/jail.d/ and set logpath to the
+# FAIL2BAN_LOG_PATH value from MyPortal's .env (the filter never matches; the
+# jail only needs an existing file to start).
+#
+# Holds only addresses an admin blocks by hand, so it is always clear which
+# jail to unblock from:
+#
+#   sudo fail2ban-client set myportal-manual banip 203.0.113.10
+#   sudo fail2ban-client set myportal-manual unbanip 203.0.113.10
+#
+# bantime = -1 makes every block permanent until it is removed by hand.
+# Fail2ban 0.11 or later keeps permanent bans in its database, so they come
+# back after Fail2ban or the server restarts.
+[myportal-manual]
+enabled = true
+filter = myportal-manual
+# Never ban the host itself.
+ignoreip = 127.0.0.1/8 ::1
+logpath = /var/log/myportal/auth.log
+backend = auto
+banaction = iptables-multiport
+port = http,https
+maxretry = 1
+findtime = 600
+bantime = -1

@@ -279,17 +279,8 @@
   </section>
 </div>
 
-{% set f2b_block_jails = [] %}
-{% for jail in f2b.jails if jail.name in ("myportal-honeypot", "myportal-probe", "myportal-auth") %}
-  {% set _ = f2b_block_jails.append({"name": jail.name, "label": jail.label, "rules": jail.rules or "", "running": jail.running}) %}
-{% endfor %}
-{% if not f2b_block_jails %}
-  {% set f2b_block_jails = [
-    {"name": "myportal-honeypot", "label": "Scanner traps", "rules": "", "running": false},
-    {"name": "myportal-probe", "label": "Unknown pages", "rules": "", "running": false}
-  ] %}
-{% endif %}
-<script type="application/json" id="f2b-block-jails">{{ f2b_block_jails | tojson }}</script>
+{% set manual = namespace(jail=none) %}
+{% for jail in f2b.jails if jail.name == "myportal-manual" %}{% set manual.jail = jail %}{% endfor %}
 
 <div class="modal" id="f2b-lines-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-lines-title" hidden
      data-f2b-lines-url="/admin/fail2ban/address">
@@ -327,16 +318,31 @@
       <div>
         <p class="f2b-modal__eyebrow muted">Block an address</p>
         <h2 class="modal__title" id="f2b-block-title" data-f2b-block-title>Block address</h2>
-        <p class="text-muted">MyPortal can't block addresses itself. Run this command on the MyPortal server and Fail2ban blocks the address on the web ports.</p>
+        <p class="text-muted">MyPortal can't block addresses itself. Copy this command and run it on the MyPortal server.</p>
       </div>
       <button type="button" class="modal__close" data-modal-close aria-label="Close block command"></button>
     </header>
     <div class="modal__body">
       <p class="f2b-note f2b-note--danger" data-f2b-block-warning hidden></p>
-      <fieldset class="f2b-jail-choice">
-        <legend class="form-label">Which jail should hold the block?</legend>
-        <div class="f2b-jail-choice__options" data-f2b-block-jails></div>
-      </fieldset>
+      {% if manual.jail and manual.jail.loaded and manual.jail.running %}
+        {% if not manual.jail.permanent %}
+        <p class="f2b-note f2b-note--danger">The Manual blocks jail isn't set to block permanently (its ban time is {{ manual.jail.bantime }} seconds). Set <code>bantime = -1</code> in <code>/etc/fail2ban/jail.d/myportal-manual.local</code> and reload Fail2ban.</p>
+        {% endif %}
+      {% else %}
+      <div class="f2b-note f2b-note--danger" data-f2b-manual-setup>
+        <p class="f2b-setup__intro">
+          {%- if f2b.snapshot.state == "ok" -%}
+          The Manual blocks jail isn't set up on this server yet, so the command below will fail. Install it once from the MyPortal folder:
+          {%- else -%}
+          MyPortal can't see Fail2ban right now. If you haven't installed the Manual blocks jail yet, do it once from the MyPortal folder:
+          {%- endif -%}
+        </p>
+        <pre class="f2b-setup__commands"><code>sudo cp deploy/fail2ban/myportal-manual.conf /etc/fail2ban/filter.d/
+sudo cp deploy/fail2ban/myportal-manual.local /etc/fail2ban/jail.d/
+sudo fail2ban-client reload</code></pre>
+      </div>
+      {% endif %}
+      <p class="f2b-command__jail">Goes into the <strong>Manual blocks</strong> jail (<code>myportal-manual</code>), which only holds addresses blocked by hand. The block is permanent until you run the undo command.</p>
       <div class="f2b-command">
         <p class="form-label" id="f2b-block-command-label">Block</p>
         <div class="f2b-command__row">
@@ -351,7 +357,7 @@
           <button type="button" class="button button--ghost button--small" data-f2b-copy="f2b-unblock-command">Copy<span class="visually-hidden"> undo command</span></button>
         </div>
       </div>
-      <p class="muted f2b-command__help">The block lasts as long as the jail's ban time, and the address then shows under <strong>Blocked now</strong> after the next ban snapshot. For a permanent block, add the address to your server's firewall instead.</p>
+      <p class="muted f2b-command__help">Fail2ban blocks the address on the web ports and keeps the block after restarts. It shows under <strong>Blocked now</strong> as <em>Manual blocks</em> after the next ban snapshot, about a minute later.</p>
       <p class="visually-hidden" role="status" aria-live="polite" data-f2b-copy-status></p>
     </div>
     <footer class="modal__footer f2b-modal__footer">

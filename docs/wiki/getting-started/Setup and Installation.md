@@ -266,9 +266,12 @@ applied migration must never be edited.
 To protect against brute-force attacks, configure Fail2ban:
 
 1. Set `FAIL2BAN_LOG_PATH` in `/etc/myportal.env`.
-2. Copy the filter `deploy/fail2ban/myportal-auth.conf` to `/etc/fail2ban/filter.d/`.
-3. Copy the jail `deploy/fail2ban/myportal-auth.local` to `/etc/fail2ban/jail.d/`.
-4. Update `logpath` in the jail configuration.
+2. Copy the filters `deploy/fail2ban/myportal-auth.conf` and
+   `deploy/fail2ban/myportal-manual.conf` to `/etc/fail2ban/filter.d/`.
+3. Copy the jails `deploy/fail2ban/myportal-auth.local` and
+   `deploy/fail2ban/myportal-manual.local` to `/etc/fail2ban/jail.d/`. The
+   manual jail holds the permanent blocks admins add from the Fail2ban page.
+4. Update `logpath` in the jail configurations.
 5. Restart Fail2ban: `systemctl restart fail2ban`.
 
 See [Fail2ban](Fail2ban%20Setup.md) for details.

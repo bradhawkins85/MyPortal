@@ -215,48 +215,22 @@
   overflow-wrap: anywhere;
 }
 
-.f2b-jail-choice {
-  margin: 0 0 var(--space-gap-base);
-  padding: 0;
-  border: 0;
+.f2b-setup__intro {
+  margin: 0 0 0.5rem;
 }
 
-.f2b-jail-choice__options {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.f2b-jail-choice__option {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  padding: 0.65rem 0.8rem;
+.f2b-setup__commands {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
   border: 1px solid var(--hf-line);
-  border-radius: var(--hf-radius-md);
-  cursor: pointer;
+  border-radius: var(--hf-radius-sm);
+  overflow-x: auto;
+  font-size: 0.85rem;
+  user-select: all;
 }
 
-.f2b-jail-choice__option:has(input:checked) {
-  border-color: var(--hf-line-strong);
-  background: var(--hf-accent-soft);
-}
-
-.f2b-jail-choice__option input {
-  margin-top: 0.2rem;
-}
-
-.f2b-jail-choice__text {
-  display: grid;
-  gap: 0.15rem;
-}
-
-.f2b-jail-choice__title {
-  font-weight: 600;
-}
-
-.f2b-jail-choice__name,
-.f2b-jail-choice__help {
-  font-size: 0.8rem;
+.f2b-command__jail {
+  margin: 0 0 var(--space-gap-base);
 }
 
 .f2b-command {

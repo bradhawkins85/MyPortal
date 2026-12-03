@@ -1,0 +1,7 @@
+{
+  "guid": "2c7764ca-129f-49ec-a3c0-a0973d36cb93",
+  "occurred_at": "2026-12-03T01:01Z",
+  "change_type": "Feature",
+  "summary": "Addresses blocked by hand from the Fail2ban page now go into their own permanent Manual blocks list, so it is always clear where to unblock them from.",
+  "content_hash": "59e7be9bf55649ec0be0391c04cd54c45100ea264d069e4209f27ab7ff2f5d6a"
+}

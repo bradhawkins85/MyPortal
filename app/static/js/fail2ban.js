@@ -3,8 +3,9 @@
  *
  * - "View log lines" fetches /admin/fail2ban/address?ip=… and lists the
  *   address's entries from the last 24 hours in #f2b-lines-modal.
- * - "Block command" fills #f2b-block-modal with a fail2ban-client command the
- *   admin copies and runs on the server. The page itself never blocks anyone.
+ * - "Block command" fills #f2b-block-modal with a fail2ban-client command for
+ *   the myportal-manual jail (permanent, manual blocks only) that the admin
+ *   copies and runs on the server. The page itself never blocks anyone.
  *
  * Addresses come from server-rendered data-ip attributes that the server has
  * already validated as IP addresses; everything is written with textContent.
@@ -12,34 +13,7 @@
 (function () {
   'use strict';
 
-  const JAIL_STORAGE_KEY = 'myportal:fail2ban:block-jail';
-
-  function readJails() {
-    const node = document.getElementById('f2b-block-jails');
-    if (!node) return [];
-    try {
-      const value = JSON.parse(node.textContent || '[]');
-      return Array.isArray(value) ? value : [];
-    } catch (error) {
-      return [];
-    }
-  }
-
-  function rememberedJail() {
-    try {
-      return window.localStorage.getItem(JAIL_STORAGE_KEY);
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function rememberJail(name) {
-    try {
-      window.localStorage.setItem(JAIL_STORAGE_KEY, name);
-    } catch (error) {
-      /* storage unavailable: the default jail is used next time */
-    }
-  }
+  const MANUAL_JAIL = 'myportal-manual';
 
   function openModal(modal, trigger) {
     if (!modal) return;
@@ -75,53 +49,14 @@
   /* ---------------------------------------------------------------- block */
 
   const blockModal = document.getElementById('f2b-block-modal');
-  const jails = readJails();
-  let blockState = { ip: '', jail: '' };
+  let blockIp = '';
 
   function renderBlock() {
     if (!blockModal) return;
     const command = blockModal.querySelector('[data-f2b-block-command]');
     const undo = blockModal.querySelector('[data-f2b-unblock-command]');
-    if (command) command.textContent = `sudo fail2ban-client set ${blockState.jail} banip ${blockState.ip}`;
-    if (undo) undo.textContent = `sudo fail2ban-client set ${blockState.jail} unbanip ${blockState.ip}`;
-  }
-
-  function buildJailChoices() {
-    const container = blockModal && blockModal.querySelector('[data-f2b-block-jails]');
-    if (!container) return;
-    container.textContent = '';
-    const remembered = rememberedJail();
-    const fallback = (jails.find((jail) => jail.name === 'myportal-honeypot') || jails[0] || {}).name || 'myportal-honeypot';
-    blockState.jail = jails.some((jail) => jail.name === remembered) ? remembered : fallback;
-    jails.forEach((jail) => {
-      const option = document.createElement('label');
-      option.className = 'f2b-jail-choice__option';
-      const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'f2b-block-jail';
-      input.value = jail.name;
-      input.checked = jail.name === blockState.jail;
-      input.addEventListener('change', () => {
-        blockState.jail = jail.name;
-        rememberJail(jail.name);
-        renderBlock();
-      });
-      const text = document.createElement('span');
-      text.className = 'f2b-jail-choice__text';
-      const title = document.createElement('span');
-      title.className = 'f2b-jail-choice__title';
-      title.textContent = jail.label;
-      const name = document.createElement('code');
-      name.className = 'f2b-jail-choice__name';
-      name.textContent = jail.name;
-      const help = document.createElement('span');
-      help.className = 'f2b-jail-choice__help muted';
-      help.textContent = jail.rules || (jail.running ? '' : 'Not reported running by the last ban snapshot.');
-      text.append(title, name);
-      if (help.textContent) text.append(help);
-      option.append(input, text);
-      container.append(option);
-    });
+    if (command) command.textContent = `sudo fail2ban-client set ${MANUAL_JAIL} banip ${blockIp}`;
+    if (undo) undo.textContent = `sudo fail2ban-client set ${MANUAL_JAIL} unbanip ${blockIp}`;
   }
 
   function blockWarning(data) {
@@ -142,8 +77,7 @@
 
   function openBlock(trigger, data) {
     if (!blockModal || !data.ip) return;
-    blockState = { ip: data.ip, jail: blockState.jail };
-    buildJailChoices();
+    blockIp = data.ip;
     const title = blockModal.querySelector('[data-f2b-block-title]');
     if (title) title.textContent = `Block ${data.ip}`;
     const warning = blockModal.querySelector('[data-f2b-block-warning]');

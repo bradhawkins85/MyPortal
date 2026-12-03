@@ -87,7 +87,16 @@ EXPECTED_JAILS: dict[str, JailInfo] = {
         "Blocks anonymous visitors that keep asking for pages and API endpoints that don't exist.",
         "unknown-page requests",
     ),
+    "myportal-manual": JailInfo(
+        "Manual blocks",
+        "Holds only the addresses an admin blocks by hand with the Block command on this page.",
+        "manual blocks",
+    ),
 }
+
+# The jail the page's "Block command" targets. Its filter never matches, so
+# every address in it was blocked by hand and stays blocked until unblocked.
+MANUAL_JAIL = "myportal-manual"
 
 
 @dataclass
@@ -603,6 +612,15 @@ def describe_rules(info: JailInfo | None, settings: dict[str, Any]) -> str | Non
     return text
 
 
+def describe_manual_rules(settings: dict[str, Any]) -> str | None:
+    bantime = settings.get("bantime")
+    if not isinstance(bantime, int):
+        return None
+    if bantime < 0:
+        return "Never blocks anyone by itself. Every manual block is permanent until you remove it."
+    return f"Never blocks anyone by itself. Manual blocks last {humanize_seconds(bantime)}."
+
+
 def humanize_age(delta: timedelta) -> str:
     seconds = max(0, int(delta.total_seconds()))
     if seconds < 60:
@@ -761,6 +779,12 @@ def build_health(
                 "warning", f"The {jail['label']} jail reads a different file",
                 f"It watches {', '.join(jail['files'])} but MyPortal writes {log.path}. Set logpath in its jail file.",
             ))
+        elif jail["name"] == MANUAL_JAIL and isinstance(jail.get("bantime"), int) and not jail["permanent"]:
+            checks.append(_check(
+                "warning", "Manual blocks aren't permanent",
+                f"The {MANUAL_JAIL} jail unblocks addresses after {humanize_seconds(jail['bantime'])}. "
+                f"Set bantime = -1 in /etc/fail2ban/jail.d/{MANUAL_JAIL}.local and reload Fail2ban.",
+            ))
     return checks
 
 
@@ -788,7 +812,10 @@ def build_jails(snapshot: SnapshotRead) -> list[dict[str, Any]]:
             "currently_failed": (data or {}).get("currently_failed"),
             "total_failed": (data or {}).get("total_failed"),
             "files": [str(item) for item in ((data or {}).get("files") or [])],
-            "rules": describe_rules(info, settings) if data else None,
+            "rules": (describe_manual_rules(settings) if name == MANUAL_JAIL else describe_rules(info, settings))
+            if data else None,
+            "permanent": isinstance(settings.get("bantime"), int) and settings["bantime"] < 0,
+            "bantime": settings.get("bantime"),
             "bans_truncated": bool((data or {}).get("bans_truncated")),
         })
     return jails
