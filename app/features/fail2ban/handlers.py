@@ -52,18 +52,15 @@ async def _annotate_known(connections: list[dict]) -> bool:
     return ok
 
 
-def _filter_connections(connections: list[dict], *, known: str, query: str) -> list[dict]:
+def _filter_connections(connections: list[dict], *, query: str) -> list[dict]:
     query = query.strip().lower()
     return [
         row
         for row in connections
-        if (not known or row["known"] == known)
-        and (
-            not query
-            or query in row["ip"].lower()
-            or query in row["breakdown"].lower()
-            or any(query in label.lower() for label in row["known_assets"])
-        )
+        if not query
+        or query in row["ip"].lower()
+        or query in row["breakdown"].lower()
+        or any(query in label.lower() for label in row["known_assets"])
     ]
 
 
@@ -87,9 +84,6 @@ async def admin_fail2ban_page(request: Request):
         jail_filter = ""
     search = (request.query_params.get("q") or "").strip()[:100]
     known_lookup_ok = await _annotate_known(overview["connections"])
-    known_filter = (request.query_params.get("known") or "").strip()
-    if known_filter not in KNOWN_LABELS:
-        known_filter = ""
     connection_search = (request.query_params.get("conn_q") or "").strip()[:100]
 
     response = await main._render_template(
@@ -102,11 +96,7 @@ async def admin_fail2ban_page(request: Request):
             "f2b_bans": _filter_bans(overview["bans"], jail=jail_filter, query=search),
             "f2b_jail_filter": jail_filter,
             "f2b_search": search,
-            "f2b_connections": _filter_connections(
-                overview["connections"], known=known_filter, query=connection_search
-            ),
-            "f2b_known_filter": known_filter,
-            "f2b_known_labels": KNOWN_LABELS,
+            "f2b_connections": _filter_connections(overview["connections"], query=connection_search),
             "f2b_known_lookup_ok": known_lookup_ok,
             "f2b_connection_search": connection_search,
         },

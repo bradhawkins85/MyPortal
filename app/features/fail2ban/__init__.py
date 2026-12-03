@@ -21,7 +21,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="fail2ban",
-    version="1.2.0",
+    version="1.2.1",
     routers=(router,),
 )
 

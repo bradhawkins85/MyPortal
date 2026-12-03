@@ -226,11 +226,8 @@
           {"key": "blocked", "label": "Fail2ban", "filter_options": "multiple", "width": "11%"},
           {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
-        {% set known_options = [("", "Any address")] %}
-        {% for value, label in f2b_known_labels.items() %}{% set _ = known_options.append((value, label)) %}{% endfor %}
         {{ table_toolbar("f2b-connections", search=true, search_name="conn_q",
                          search_placeholder="Search addresses, events or devices", search_value=f2b_connection_search,
-                         filters=[{"name": "known", "label": "Known", "value": f2b_known_filter, "options": known_options}],
                          columns=connection_columns) }}
         <div id="f2b-connections">
         {% call data_table(connection_columns, table_id="f2b-connections", columns=connection_columns, aria_label="Addresses that connected to MyPortal recently") %}
@@ -267,7 +264,7 @@
           </tr>
           {% else %}
           <tr><td colspan="10" class="table__empty">
-            {%- if f2b_connection_search or f2b_known_filter -%}No addresses match this search.
+            {%- if f2b_connection_search -%}No addresses match this search.
             {%- else -%}No connections in the last 24 hours. Addresses appear here as soon as MyPortal logs a sign-in or a bot scan.{%- endif -%}
           </td></tr>
           {% endfor %}

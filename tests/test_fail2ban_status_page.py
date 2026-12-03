@@ -508,9 +508,8 @@ async def test_page_shows_known_historical_and_unknown_connections(page_env):
     def connections(body):
         return body.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
 
-    body = connections((await handlers.admin_fail2ban_page(page_request(b"known=historical"))).body.decode())
-    assert "<code>198.51.100.9</code>" in body
-    assert "<code>203.0.113.5</code>" not in body and "<code>192.0.2.77</code>" not in body
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert 'id="f2b-connections-filter-known"' not in body  # the column filter covers this
 
     body = connections((await handlers.admin_fail2ban_page(page_request(b"conn_q=acme"))).body.decode())
     assert "<code>203.0.113.5</code>" in body and "<code>198.51.100.9</code>" not in body
