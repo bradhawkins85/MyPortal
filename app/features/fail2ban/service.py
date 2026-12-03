@@ -31,6 +31,7 @@ SCAN_CHUNK_BYTES = 1024 * 1024
 LATEST_EVENTS = 50
 TOP_ADDRESSES = 10
 MAX_CONNECTIONS = 2000
+ADDRESS_LINES_LIMIT = 200
 PROXY_CHECK_MIN_EVENTS = 10
 
 EVENT_LOGIN_FAIL = "login_fail"
@@ -269,6 +270,12 @@ class _WindowScanner:
         self._stamps: dict[str, datetime | None] = {}
         self._addresses: dict[str, str | None] = {}
 
+    @property
+    def done(self) -> bool:
+        """True when nothing older could change the result."""
+
+        return False
+
     def stamp(self, line: str) -> datetime | None:
         head, sep, _ = line.partition(" | ")
         if not sep:
@@ -353,6 +360,36 @@ class _WindowScanner:
             seen.last_seen = at
 
 
+def _scan_files(path: Path, scanner: "_WindowScanner", max_bytes: int | None = None) -> bool:
+    """Feed ``scanner`` the log and its rotated files, newest first.
+
+    Plain files are read backwards and reading stops at the first line older
+    than the window, or when ``scanner.done`` says it has enough. Compressed
+    rotated files are read whole. Returns ``True`` when ``max_bytes`` ran out
+    before the window was covered.
+    """
+
+    since = scanner.since
+    budget = max_bytes or MAX_SCAN_BYTES
+    for index, file in enumerate([path] + _rotated_logs(path)):
+        if index and file.stat().st_mtime < since.timestamp():
+            return False
+        compressed = file.suffix == ".gz"
+        chunks = _gzip_chunks(file) if compressed else _plain_chunks_newest_first(file)
+        for size, lines in chunks:
+            budget -= size
+            scanner.feed(lines)
+            if budget <= 0:
+                break
+            if not compressed and (scanner.done or (scanner.oldest is not None and scanner.oldest < since)):
+                break
+        if scanner.done or (scanner.oldest is not None and scanner.oldest < since):
+            return False
+        if budget <= 0:
+            return True
+    return False
+
+
 def read_recent_events(
     path: Path | None,
     now: datetime,
@@ -375,25 +412,8 @@ def read_recent_events(
     result.exists = True
     since = now - window
     scanner = _WindowScanner(since, now + timedelta(minutes=5))
-    budget = max_bytes or MAX_SCAN_BYTES
     try:
-        for index, file in enumerate([path] + _rotated_logs(path)):
-            if index and file.stat().st_mtime < since.timestamp():
-                break
-            compressed = file.suffix == ".gz"
-            chunks = _gzip_chunks(file) if compressed else _plain_chunks_newest_first(file)
-            for size, lines in chunks:
-                budget -= size
-                scanner.feed(lines)
-                if budget <= 0:
-                    break
-                if not compressed and scanner.oldest is not None and scanner.oldest < since:
-                    break
-            if scanner.oldest is not None and scanner.oldest < since:
-                break
-            if budget <= 0:
-                result.truncated = True
-                break
+        result.truncated = _scan_files(path, scanner, max_bytes)
     except OSError as exc:
         result.readable = False
         result.error = str(exc)
@@ -407,6 +427,93 @@ def read_recent_events(
     result.request_count = scanner.request_count
     if events:
         result.last_event_at = events[-1].occurred_at
+    return result
+
+
+class _AddressScanner(_WindowScanner):
+    """Collect the newest log entries for one address."""
+
+    def __init__(self, since: datetime, until: datetime, address: str, limit: int) -> None:
+        super().__init__(since, until)
+        self.address = address
+        self.limit = limit
+        self.entries: list[dict[str, Any]] = []
+        # Cheap substring test before parsing; the exact address is checked after.
+        self._needle = address.split("%", 1)[0]
+
+    @property
+    def done(self) -> bool:
+        return len(self.entries) >= self.limit
+
+    def feed(self, lines: list[str]) -> None:
+        self._bounds(lines)
+        for line in lines:
+            if self._needle not in line:
+                continue
+            entry = self._entry(line)
+            if entry is not None:
+                self.entries.append(entry)
+
+    def _entry(self, line: str) -> dict[str, Any] | None:
+        if " | AUTH LOGIN " in line or " | HONEYPOT " in line:
+            event = parse_log_line(line)
+            if event is None or self._address(event.ip) != self.address:
+                return None
+            if not self.since <= event.occurred_at <= self.until:
+                return None
+            return {
+                "occurred_at": event.occurred_at.isoformat(),
+                "kind": event.kind,
+                "label": event.label,
+                "detail": event.detail,
+                "status": event.fields.get("status"),
+            }
+        if " | Request completed" not in line:
+            return None
+        parts = line.split(" | ", 6)
+        if len(parts) < 7 or not parts[5].startswith(REQUEST_TAG):
+            return None
+        fields = _first_fields(parts[6])
+        if not parts[6].startswith("client_ip=") or self._address(fields.get("client_ip", "")) != self.address:
+            return None
+        at = _parse_time(parts[0].strip())
+        if at is None or not self.since <= at <= self.until:
+            return None
+        return {
+            "occurred_at": at.isoformat(),
+            "kind": EVENT_REQUEST,
+            "label": "Server error" if parts[5] != REQUEST_TAG else EVENT_LABELS[EVENT_REQUEST],
+            "detail": f"{fields.get('method', '')} {fields.get('route', '')}".strip(),
+            "status": fields.get("status_code"),
+        }
+
+
+def read_address_lines(
+    path: Path | None,
+    address: str,
+    now: datetime | None = None,
+    limit: int = ADDRESS_LINES_LIMIT,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Return the newest log entries (up to ``limit``) for ``address`` in the window.
+
+    Raises ``ValueError`` when ``address`` is not an IP address.
+    """
+
+    canonical = _canonical_ip(address.strip())
+    ipaddress.ip_address(canonical)  # raises ValueError for anything else
+    now = now or datetime.now(timezone.utc)
+    result: dict[str, Any] = {"ip": canonical, "entries": [], "limited": False, "truncated": False}
+    if path is None:
+        return result
+    path = path.expanduser()
+    if not path.exists():
+        return result
+    scanner = _AddressScanner(now - ACTIVITY_WINDOW, now + timedelta(minutes=5), canonical, limit)
+    result["truncated"] = _scan_files(path, scanner, max_bytes)
+    entries = sorted(scanner.entries, key=lambda entry: entry["occurred_at"], reverse=True)
+    result["limited"] = len(entries) >= limit
+    result["entries"] = entries[:limit]
     return result
 
 
@@ -802,9 +909,23 @@ def build_connections(
             "breakdown": _breakdown(row["kinds"]),
             "last_event": row["latest"][1],
             "blocked": row["ip"] in banned,
+            **_address_flags(row["ip"]),
         }
         for row in ordered[:MAX_CONNECTIONS]
     ]
+
+
+def _address_flags(value: str) -> dict[str, bool]:
+    """Whether a block command can be offered, and whether to warn first."""
+
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return {"blockable": False, "private": False}
+    return {
+        "blockable": not (address.is_loopback or address.is_unspecified or address.is_multicast),
+        "private": not address.is_global,
+    }
 
 
 def _breakdown(kinds: Counter) -> str:

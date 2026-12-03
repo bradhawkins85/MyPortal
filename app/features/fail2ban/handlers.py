@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from app.core.logging import log_warning
 from app.repositories import wan_ip_history
@@ -112,4 +113,27 @@ async def admin_fail2ban_page(request: Request):
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+async def admin_fail2ban_address(request: Request):
+    """Return the newest Fail2ban log entries (last 24 hours) for one address."""
+
+    from app.core.config import get_settings
+
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return JSONResponse({"detail": "Sign in as a super admin."}, status_code=401)
+
+    raw = (request.query_params.get("ip") or "").strip()[:64]
+    settings = get_settings()
+    try:
+        result = await asyncio.to_thread(service.read_address_lines, settings.fail2ban_log_path, raw)
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
+    except OSError:
+        return JSONResponse({"detail": "The Fail2ban log can't be read."}, status_code=503)
+    response = JSONResponse(result)
+    response.headers["Cache-Control"] = "no-store"
     return response

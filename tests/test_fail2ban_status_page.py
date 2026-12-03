@@ -548,3 +548,104 @@ async def test_page_counts_requests_and_explains_caps(page_env, monkeypatch):
     monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 100)
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
     assert "too large to read all 24 hours" in body
+
+
+# --- per-address log lines and block commands -------------------------------
+
+def test_read_address_lines_returns_only_that_address_newest_first(files):
+    files.log.write_text(
+        success(NOW - timedelta(hours=30), "203.0.113.5")
+        + fail(NOW - timedelta(minutes=50), "203.0.113.5")
+        + request(NOW - timedelta(minutes=40), "203.0.113.50", route="/203.0.113.5")
+        + request(NOW - timedelta(minutes=30), "203.0.113.5", route="/api/rmm/agent/event-logs")
+        + request(NOW - timedelta(minutes=20), "::ffff:203.0.113.5", status=500, level="ERROR").replace(
+            "Request completed", "Request completed with server error")
+        + probe(NOW - timedelta(minutes=10), "203.0.113.5", path="/<b>x</b>")
+    )
+    result = service.read_address_lines(files.log, " 203.0.113.5 ", NOW)
+
+    assert result["ip"] == "203.0.113.5"
+    assert [entry["label"] for entry in result["entries"]] == [
+        "Unknown page", "Server error", "Request", "Failed sign-in",
+    ]
+    assert result["entries"][0]["detail"] == "GET /<b>x</b>"
+    assert result["entries"][1]["status"] == "500"
+    assert result["entries"][2]["detail"] == "POST /api/rmm/agent/event-logs"
+    assert result["limited"] is False and result["truncated"] is False
+
+
+def test_read_address_lines_stops_at_the_limit(files, monkeypatch):
+    monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 512)
+    files.log.write_text("".join(request(NOW - timedelta(minutes=300 - i), "198.51.100.1") for i in range(300)))
+    result = service.read_address_lines(files.log, "198.51.100.1", NOW, limit=20)
+    assert result["limited"] is True
+    assert len(result["entries"]) == 20
+    assert result["entries"][0]["occurred_at"] == (NOW - timedelta(minutes=1)).isoformat()
+
+
+@pytest.mark.parametrize("value", ["", "not-an-ip", "1.2.3.4; rm -rf /", "203.0.113.5/24"])
+def test_read_address_lines_rejects_anything_but_an_address(files, value):
+    with pytest.raises(ValueError):
+        service.read_address_lines(files.log, value, NOW)
+
+
+def test_connections_flag_which_addresses_can_be_blocked(files):
+    files.log.write_text(
+        request(NOW - timedelta(minutes=3), "8.8.8.8")
+        + request(NOW - timedelta(minutes=2), "192.168.3.164")
+        + request(NOW - timedelta(minutes=1), "127.0.0.1")
+    )
+    rows = {row["ip"]: row for row in service.build_overview(files.log, None, NOW)["connections"]}
+    assert (rows["8.8.8.8"]["blockable"], rows["8.8.8.8"]["private"]) == (True, False)
+    assert (rows["192.168.3.164"]["blockable"], rows["192.168.3.164"]["private"]) == (True, True)
+    assert rows["127.0.0.1"]["blockable"] is False
+
+
+def address_request(query: bytes):
+    import app.main as main
+
+    return Request({
+        "type": "http", "method": "GET", "scheme": "https", "path": "/admin/fail2ban/address", "root_path": "",
+        "query_string": query, "headers": [], "server": ("portal.test", 443),
+        "app": main.app, "router": main.app.router,
+    })
+
+
+@pytest.mark.asyncio
+async def test_address_endpoint_returns_json_for_super_admins(page_env):
+    page_env.log.write_text(request(datetime.now(timezone.utc) - timedelta(minutes=1), "203.0.113.5"))
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=203.0.113.5"))
+    data = json.loads(response.body)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert data["ip"] == "203.0.113.5" and len(data["entries"]) == 1
+
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=1.2.3.4%3Becho"))
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_address_endpoint_rejects_anyone_else(monkeypatch):
+    import app.main as main
+
+    async def anonymous(request):
+        return None, RedirectResponse("/login", status_code=303)
+
+    monkeypatch.setattr(main, "_require_super_admin_page", anonymous)
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=203.0.113.5"))
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_page_offers_row_actions_and_modals(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        request(now - timedelta(minutes=2), "203.0.113.5") + request(now - timedelta(minutes=1), "127.0.0.1")
+    )
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert 'id="f2b-lines-modal"' in body and 'id="f2b-block-modal"' in body
+    assert body.count('data-f2b-lines-open') == 2
+    assert body.count('data-f2b-block-open') == 1
+    assert 'data-f2b-block-open\n                          data-ip="203.0.113.5"' in body
+    assert '<script type="application/json" id="f2b-block-jails">' in body
+    assert "/static/js/fail2ban.js" in body

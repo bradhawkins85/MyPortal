@@ -1,0 +1,7 @@
+{
+  "guid": "2a38b035-c9f2-4e4e-9bf6-ab3288519065",
+  "occurred_at": "2026-12-03T00:56Z",
+  "change_type": "Feature",
+  "summary": "Each address in the Fail2ban page's Recent connections now has an Actions menu to see everything it did in the last 24 hours and to copy a ready-made command that blocks it on the server.",
+  "content_hash": "f5c6cb640f5b70d447de1de799a9de2ec481f1e10e40eb4429b2f7793dd94ac4"
+}

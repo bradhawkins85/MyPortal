@@ -78,7 +78,15 @@ to see, without signing in to the server:
   IP now (**Known**), one they reported before (**Historical**), or neither
   (**Unknown**). **Reported by** names the devices. MyPortal keeps every WAN
   IP a tray agent reports, so historical matches survive an address change.
-  IPv6 addresses must match exactly.
+  IPv6 addresses must match exactly. Each row's **Actions** menu offers:
+  - **View log lines**: everything that address did in the last 24 hours
+    (up to the newest 200 entries): sign-ins, failures, bot scans and each
+    request with its method, path and status.
+  - **Block command**: a `sudo fail2ban-client set <jail> banip <address>`
+    command to copy and run on the server, plus the matching `unbanip`
+    command. MyPortal never blocks anyone itself. Pick the jail whose ban
+    time you want; the page warns before you block an address your tray
+    agents report, or a private address.
 
 The page is view only. MyPortal runs without root access, so it can't talk to
 Fail2ban directly. Instead, a small root job,
