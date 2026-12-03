@@ -13,6 +13,7 @@ from app.api.dependencies.api_keys import require_api_key
 from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
 from app.core.logging import log_error, log_info
+from app.core.phone_utils import phone_match_variants
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent
 from app.services import ai_ticket_matching
@@ -90,30 +91,35 @@ def _decode_message(value: str) -> str:
 
 
 async def _find_contact(phone: str) -> dict[str, Any]:
-    normalised = _normalise_phone(phone)
-    if not normalised:
-        return {"requester_id": None, "company_id": None}
-    like = f"%{normalised}%"
-    user = await db.fetch_one(
-        """
-        SELECT id, company_id FROM users
-        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
-        ORDER BY id ASC LIMIT 1
-        """,
-        (like,),
-    )
-    if user:
-        return {"requester_id": int(user["id"]), "company_id": user.get("company_id")}
-    staff = await db.fetch_one(
-        """
-        SELECT id, company_id FROM staff
-        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
-        ORDER BY id ASC LIMIT 1
-        """,
-        (like,),
-    )
-    if staff:
-        return {"requester_staff_id": int(staff["id"]), "company_id": staff.get("company_id"), "requester_id": None}
+    """Find the user or staff member whose mobile number matches the SMS sender.
+
+    Senders arrive in international form (``+61400000000``) while mobiles are
+    often stored nationally (``0400 000 000``), so every spelling from
+    :func:`phone_match_variants` is tried against the stored digits.
+    """
+    variants = phone_match_variants(phone)
+    for variant in variants:
+        user = await db.fetch_one(
+            """
+            SELECT id, company_id FROM users
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '') = %s
+            ORDER BY id ASC LIMIT 1
+            """,
+            (variant,),
+        )
+        if user:
+            return {"requester_id": int(user["id"]), "requester_staff_id": None, "company_id": user.get("company_id")}
+    for variant in variants:
+        staff = await db.fetch_one(
+            """
+            SELECT id, company_id FROM staff
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '') = %s
+            ORDER BY id ASC LIMIT 1
+            """,
+            (variant,),
+        )
+        if staff:
+            return {"requester_id": None, "requester_staff_id": int(staff["id"]), "company_id": staff.get("company_id")}
     return {"requester_id": None, "requester_staff_id": None, "company_id": None}
 
 
