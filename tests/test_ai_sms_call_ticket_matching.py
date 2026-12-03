@@ -507,3 +507,57 @@ def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
     contact = asyncio.run(call_recordings_service._call_contact({"phone_number": "+61400000000"}))
 
     assert contact == {"requester_id": None, "requester_staff_id": 8, "company_id": 4}
+
+
+class _PhoneDB:
+    """Fake DB holding stored mobiles, compared the way the SQL strips formatting."""
+
+    def __init__(self, users=(), staff=()):
+        self.tables = {"users": list(users), "staff": list(staff)}
+        self.params: list = []
+
+    async def fetch_one(self, sql, params):
+        self.params.append(params)
+        table = "users" if "FROM users" in sql else "staff"
+        for row in self.tables[table]:
+            stored = "".join(ch for ch in row["mobile_phone"] if ch not in " -()+.")
+            if stored == params[0]:
+                return row
+        return None
+
+
+def test_sms_contact_matches_international_sender_to_national_user_mobile(monkeypatch):
+    fake_db = _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": "0400 000 000"}])
+    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+
+    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
+
+    assert contact == {"requester_id": 9, "requester_staff_id": None, "company_id": 4}
+
+
+def test_sms_contact_matches_international_sender_to_national_staff_mobile(monkeypatch):
+    fake_db = _PhoneDB(staff=[{"id": 3, "company_id": 6, "mobile_phone": "0400-000-000"}])
+    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+
+    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
+
+    assert contact == {"requester_id": None, "requester_staff_id": 3, "company_id": 6}
+    assert all(len(params) == 1 for params in fake_db.params)
+
+
+def test_sms_contact_matches_stored_international_mobile(monkeypatch):
+    fake_db = _PhoneDB(users=[{"id": 2, "company_id": 1, "mobile_phone": "+61 400 000 000"}])
+    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+
+    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
+
+    assert contact["requester_id"] == 2
+
+
+def test_sms_contact_unknown_number_has_no_requester(monkeypatch):
+    fake_db = _PhoneDB(users=[{"id": 2, "company_id": 1, "mobile_phone": "0411 111 111"}])
+    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+
+    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
+
+    assert contact == {"requester_id": None, "requester_staff_id": None, "company_id": None}
