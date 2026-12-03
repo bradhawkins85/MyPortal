@@ -137,3 +137,23 @@ async def get_package(package_id: str) -> dict | None:
     first = rows[0]
     return {'package_id': first['package_id'], 'title': first['title'], 'version': first['version'],
             'names': [row['display_name'] for row in rows if row['display_name']]}
+
+
+async def find_exact_many(names: list[str]) -> list[dict]:
+    """Stored packages whose ID, title or saved Software name equals one of ``names``.
+
+    Like :func:`find_exact` for many names at once, without a row limit. Each
+    row carries one saved Software name of the package (or ``None``).
+    """
+    keys = sorted({name.lower() for name in names if name})
+    rows: list[dict] = []
+    for offset in range(0, len(keys), 300):
+        batch = tuple(keys[offset:offset + 300])
+        marks = ', '.join('%s' for _ in batch)
+        rows.extend(await db.fetch_all(
+            'SELECT p.package_id, p.title, p.version, m.name AS display_name '
+            'FROM rmm_chocolatey_packages p '
+            'LEFT JOIN rmm_chocolatey_software_matches m ON m.package_id = p.package_id '
+            f'WHERE LOWER(p.package_id) IN ({marks}) OR LOWER(p.title) IN ({marks}) '  # nosec B608 - bound values
+            f'OR LOWER(m.name) IN ({marks})', batch * 3) or [])
+    return rows

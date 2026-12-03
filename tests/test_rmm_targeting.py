@@ -470,3 +470,39 @@ def test_unknown_vulnerability_inventory_never_matches(context, rule):
     context["vulnerability"] = {"has_vulnerable_software": None}
     context["vulnerable_software"] = None
     assert not matches_rules(group(rule), context)
+
+
+def test_update_available_fields_are_offered():
+    fields = {field["key"]: field for field in field_catalogue()}
+    assert fields["software.update_available"]["label"] == "Installed app has available update"
+    assert fields["software.update_available"]["type"] == "list"
+    assert "keyed" not in fields["software.update_available"]
+    assert fields["vulnerability.has_updatable_vulnerable_software"]["type"] == "boolean"
+    assert fields["vulnerability.has_updatable_vulnerable_software"]["category"] == "Vulnerabilities"
+
+
+def test_update_available_rules_match_updatable_apps(context):
+    context["updatable_software"] = ["Google Chrome"]
+    context["vulnerability"] = {"has_vulnerable_software": True, "has_updatable_vulnerable_software": True}
+    context["vulnerable_software"] = ["Google Chrome"]
+    assert matches_rules(group(condition("software.update_available", "is_set")), context)
+    assert matches_rules(group(condition("software.update_available", "contains", "chrome")), context)
+    assert not matches_rules(group(condition("software.update_available", "contains", "firefox")), context)
+    assert matches_rules(group(condition("vulnerability.has_updatable_vulnerable_software", value=True)), context)
+    context["updatable_software"] = []
+    context["vulnerability"]["has_updatable_vulnerable_software"] = False
+    assert not matches_rules(group(condition("software.update_available", "is_set")), context)
+    assert matches_rules(group(condition("software.update_available", "not_contains", "chrome")), context)
+    assert not matches_rules(group(condition("vulnerability.has_updatable_vulnerable_software", value=True)), context)
+
+
+@pytest.mark.parametrize("rule", [
+    condition("software.update_available", "is_set"),
+    condition("software.update_available", "not_contains", "chrome"),
+    condition("vulnerability.has_updatable_vulnerable_software", value=True),
+    condition("vulnerability.has_updatable_vulnerable_software", value=False),
+])
+def test_unknown_update_availability_never_matches(context, rule):
+    context["updatable_software"] = None
+    context["vulnerability"] = {"has_vulnerable_software": True, "has_updatable_vulnerable_software": None}
+    assert not matches_rules(group(rule), context)

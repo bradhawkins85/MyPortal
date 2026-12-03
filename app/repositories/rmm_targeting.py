@@ -18,7 +18,7 @@ from typing import Any
 from loguru import logger
 
 from app.core.database import db
-from app.services import asset_types
+from app.services import asset_types, chocolatey_catalog
 
 _BATCH_SIZE = 400
 _GIB = 1024 ** 3
@@ -188,6 +188,53 @@ def _map_value(mapping: dict[str, Any], row: Mapping[str, Any], value: Any) -> N
         mapping[str(definition_id)] = value
 
 
+async def _load_updatable_software(
+    agents: Mapping[int, Mapping[str, Any]],
+    system_installs: Mapping[int, Mapping[str, list[str]]],
+    updatable: dict[int, list[str] | None],
+) -> None:
+    """Record each device's installed apps with a newer catalogue version.
+
+    Mirrors the one-off upgrade: one non-user installation of the app and a
+    single Chocolatey package match whose numeric version is newer. Devices
+    that are not Windows have none; a catalogue failure leaves Windows devices
+    unknown so negative conditions do not match them.
+    """
+    windows = [agent_id for agent_id in system_installs
+               if str(agents[agent_id].get("os") or "").lower() == "windows"]
+    for agent_id in system_installs:
+        if agent_id not in windows:
+            updatable[agent_id] = []
+    names = {name for agent_id in windows for name, versions in system_installs[agent_id].items()
+             if len(versions) == 1}
+    if not windows:
+        return
+    try:
+        latest = await chocolatey_catalog.latest_versions(sorted(names)) if names else {}
+    except Exception as exc:  # noqa: BLE001 - update availability stays unknown, other rules still work
+        logger.warning("Chocolatey catalogue unavailable for device targeting: {}", exc)
+        return
+    for agent_id in windows:
+        found = []
+        for name, versions in system_installs[agent_id].items():
+            if len(versions) != 1 or name.casefold() not in latest:
+                continue
+            current = chocolatey_catalog.version_key(versions[0])
+            newest = chocolatey_catalog.version_key(str(latest[name.casefold()] or ""))
+            if current is not None and newest is not None and current < newest:
+                found.append(name)
+        updatable[agent_id] = found
+
+
+def _updatable_vulnerable(vulnerable: list[str] | None, updatable: list[str] | None) -> bool | None:
+    if vulnerable is not None and not vulnerable:
+        return False
+    if vulnerable is None or updatable is None:
+        return None
+    available = {name.casefold() for name in updatable}
+    return any(name.casefold() in available for name in vulnerable)
+
+
 async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     """Return inventory contexts keyed by agent ID, excluding archived companies.
 
@@ -247,6 +294,9 @@ async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[st
     # Open vulnerability findings follow software inventory: unknown software
     # leaves them unknown rather than reporting a device as not vulnerable.
     vulnerable_software: dict[int, list[str] | None] = {key: None for key in candidates}
+    # Installed apps with a newer Chocolatey catalogue version, judged as the
+    # one-off upgrade action does. Only Windows devices can take such updates.
+    updatable_software: dict[int, list[str] | None] = {key: None for key in candidates}
     for batch in _batches(candidates):
         rows = await db.fetch_all(
             f"SELECT * FROM rmm_device_inventory WHERE agent_id IN ({_marks(batch)})", batch,  # nosec B608
@@ -268,11 +318,14 @@ async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[st
         known_ids = tuple(agent_id for agent_id in batch if software[agent_id] is not None)
         if known_ids:
             rows = await db.fetch_all(
-                "SELECT agent_id, name, version, publisher FROM rmm_device_software "
+                "SELECT agent_id, name, version, publisher, source FROM rmm_device_software "
                 f"WHERE agent_id IN ({_marks(known_ids)}) ORDER BY name, version", known_ids,  # nosec B608
             )
+            system_installs: dict[int, dict[str, list[str]]] = {agent_id: {} for agent_id in known_ids}
             for row in rows or []:
                 agent_id, name = int(row["agent_id"]), str(row["name"])
+                if row.get("source") != "user":
+                    system_installs[agent_id].setdefault(name, []).append(str(row.get("version") or ""))
                 if name not in software[agent_id]:
                     software[agent_id].append(name)
                 for key, values in (("version", software_versions), ("publisher", software_publishers)):
@@ -300,6 +353,7 @@ async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[st
                     continue
                 if name not in vulnerable_software[agent_id]:
                     vulnerable_software[agent_id].append(name)
+            await _load_updatable_software(candidates, system_installs, updatable_software)
 
     company_variables: dict[int, dict[str, Any]] = {key: {} for key in companies}
     company_tags: dict[int, set[str]] = {key: set() for key in companies}
@@ -469,9 +523,14 @@ async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[st
             "software": software[agent_id],
             "software_versions": software_versions[agent_id],
             "software_publishers": software_publishers[agent_id],
-            "vulnerability": {"has_vulnerable_software": (
-                bool(vulnerable_software[agent_id]) if vulnerable_software[agent_id] is not None else None)},
+            "vulnerability": {
+                "has_vulnerable_software": (
+                    bool(vulnerable_software[agent_id]) if vulnerable_software[agent_id] is not None else None),
+                "has_updatable_vulnerable_software": _updatable_vulnerable(
+                    vulnerable_software[agent_id], updatable_software[agent_id]),
+            },
             "vulnerable_software": vulnerable_software[agent_id],
+            "updatable_software": updatable_software[agent_id],
             "asset_tags": sorted(names) if names is not None else None,
             "company_tags": sorted(company_tags[company_id]),
             "asset_custom": asset_custom.get(asset_id) if canonical_asset is not None else None,
@@ -589,7 +648,8 @@ async def context_for_asset(
     return {
         "agent": public_agent, "asset": asset, "company": company,
         "software": None, "software_versions": None, "software_publishers": None,
-        "vulnerability": {"has_vulnerable_software": None}, "vulnerable_software": None,
+        "vulnerability": {"has_vulnerable_software": None, "has_updatable_vulnerable_software": None},
+        "vulnerable_software": None, "updatable_software": None,
         "asset_tags": asset_tags,
         "company_tags": sorted(set(company_tag_ids.values())),
         "asset_custom": asset_custom,

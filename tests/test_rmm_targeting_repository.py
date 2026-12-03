@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.repositories import rmm_targeting as targeting
+from app.repositories import chocolatey_catalog as catalog_repo, rmm_targeting as targeting
 from app.services import asset_presence
 
 
@@ -57,7 +57,10 @@ def inventory_db(monkeypatch):
             cpu_logical_processors INT, ram_bytes INT, disk_total_bytes INT,
             system_disk_free_bytes INT, os_name TEXT, os_version TEXT, os_build TEXT,
             bios_version TEXT, domain TEXT, arch TEXT, hostname TEXT, last_boot_at TEXT, details_json TEXT);
-        CREATE TABLE rmm_device_software (agent_id INT, name TEXT, version TEXT, publisher TEXT);
+        CREATE TABLE rmm_device_software (agent_id INT, name TEXT, version TEXT, publisher TEXT,
+            source TEXT);
+        CREATE TABLE rmm_chocolatey_packages (package_id TEXT PRIMARY KEY, title TEXT, version TEXT);
+        CREATE TABLE rmm_chocolatey_software_matches (name TEXT PRIMARY KEY, package_id TEXT);
         CREATE TABLE vuln_findings (id INTEGER PRIMARY KEY, agent_id INT, company_id INT, cve_id TEXT,
             software_name TEXT, status TEXT);
         INSERT INTO companies VALUES (1, 'VIP', 0, 1, 'private-token'), (2, 'Other', 0, 0, NULL),
@@ -90,6 +93,7 @@ def inventory_db(monkeypatch):
     """)
     adapter = _Database(connection)
     monkeypatch.setattr(targeting, "db", adapter)
+    monkeypatch.setattr(catalog_repo, "db", adapter)
     # Tactical RMM on: synced asset values are used as stored (no tray overlay).
     async def module_on(_slug):
         return True
@@ -123,7 +127,8 @@ async def test_context_loads_inventory_and_preserves_typed_fields(inventory_db):
             system_disk_free_bytes=?, os_name='Windows Server', os_version='10.0.20348',
             os_build='20348', bios_version='2.1', domain='example.test' WHERE agent_id=1
     """, (64 * 1024 ** 3, 512 * 1024 ** 3, 20 * 1024 ** 3))
-    inventory_db.connection.execute("INSERT INTO rmm_device_software VALUES (1, 'WireGuard', '1.0', 'WireGuard Project')")
+    inventory_db.connection.execute("INSERT INTO rmm_device_software (agent_id, name, version, publisher) "
+                                    "VALUES (1, 'WireGuard', '1.0', 'WireGuard Project')")
     contexts = await targeting.contexts_for_agents([_agent()])
     context = contexts[1]
     assert context["company"]["vip"] is True
@@ -406,7 +411,8 @@ async def test_open_vulnerability_findings_follow_known_software_and_company(inv
     _snapshot(inventory_db, agent_id=1)
     _snapshot(inventory_db, agent_id=4, company_id=2, asset_id=20)
     inventory_db.connection.executescript("""
-        INSERT INTO rmm_device_software VALUES (1, 'Google Chrome', '120.0', 'Google');
+        INSERT INTO rmm_device_software (agent_id, name, version, publisher)
+            VALUES (1, 'Google Chrome', '120.0', 'Google');
         INSERT INTO vuln_findings (agent_id, company_id, cve_id, software_name, status) VALUES
             (1, 1, 'CVE-2026-0001', 'Google Chrome', 'open'),
             (1, 1, 'CVE-2026-0002', 'Google Chrome', 'open'),
@@ -419,12 +425,16 @@ async def test_open_vulnerability_findings_follow_known_software_and_company(inv
         _agent(1), _agent(2, asset_id=30), _agent(4, company_id=2, asset_id=20),
     ])
     assert contexts[1]["vulnerable_software"] == ["Google Chrome"]
-    assert contexts[1]["vulnerability"] == {"has_vulnerable_software": True}
+    # Not Windows: no update MyPortal can apply, so the vulnerable app has none.
+    assert contexts[1]["vulnerability"] == {"has_vulnerable_software": True,
+                                            "has_updatable_vulnerable_software": False}
     assert contexts[4]["vulnerable_software"] == []
-    assert contexts[4]["vulnerability"] == {"has_vulnerable_software": False}
+    assert contexts[4]["vulnerability"] == {"has_vulnerable_software": False,
+                                            "has_updatable_vulnerable_software": False}
     # Agent 2 has no inventory snapshot, so its software (and findings) are unknown.
     assert contexts[2]["vulnerable_software"] is None
-    assert contexts[2]["vulnerability"] == {"has_vulnerable_software": None}
+    assert contexts[2]["vulnerability"] == {"has_vulnerable_software": None,
+                                            "has_updatable_vulnerable_software": None}
 
 
 @pytest.mark.asyncio
@@ -434,11 +444,63 @@ async def test_missing_vulnerability_table_leaves_findings_unknown(inventory_db)
     context = (await targeting.contexts_for_agents([_agent(1)]))[1]
     assert context["software"] == []
     assert context["vulnerable_software"] is None
-    assert context["vulnerability"] == {"has_vulnerable_software": None}
+    assert context["vulnerability"] == {"has_vulnerable_software": None,
+                                        "has_updatable_vulnerable_software": None}
 
 
 @pytest.mark.asyncio
 async def test_asset_context_without_agent_has_unknown_vulnerabilities(inventory_db):
     context = await targeting.context_for_asset(1, 10)
     assert context["vulnerable_software"] is None
-    assert context["vulnerability"] == {"has_vulnerable_software": None}
+    assert context["updatable_software"] is None
+    assert context["vulnerability"] == {"has_vulnerable_software": None,
+                                        "has_updatable_vulnerable_software": None}
+
+
+def _updatable_fixture(inventory_db):
+    _snapshot(inventory_db, agent_id=1)
+    _snapshot(inventory_db, agent_id=4, company_id=2, asset_id=20)
+    inventory_db.connection.executescript("""
+        UPDATE rmm_agents SET os = 'windows' WHERE id IN (1, 4);
+        INSERT INTO rmm_chocolatey_packages VALUES ('googlechrome', 'Google Chrome', '131.0.1'),
+            ('7zip', '7-Zip', '24.08'), ('notepadplusplus', 'Notepad++', '8.7'),
+            ('vlc', 'VLC media player', '3.0.21'), ('vlc-nightly', 'VLC Nightly', '4.0');
+        INSERT INTO rmm_chocolatey_software_matches VALUES ('7-Zip 23.01 (x64)', '7zip'),
+            ('VLC', 'vlc'), ('VLC Nightly Alias', 'vlc-nightly');
+        INSERT INTO rmm_device_software (agent_id, name, version, publisher, source) VALUES
+            (1, 'Google Chrome', '120.0', 'Google', 'registry'),
+            (1, '7-Zip 23.01 (x64)', '23.01', 'Igor Pavlov', 'registry'),
+            (1, 'Notepad++', '8.7', 'Notepad++ Team', 'registry'),
+            (1, 'Zoom', '5.0', 'Zoom', 'user'),
+            (1, 'Paint.NET', '4.0', 'dotPDN', 'registry'),
+            (4, 'Google Chrome', '120.0', 'Google', 'registry'),
+            (4, 'Google Chrome', '131.0', 'Google', 'registry');
+        INSERT INTO vuln_findings (agent_id, company_id, cve_id, software_name, status) VALUES
+            (1, 1, 'CVE-2026-0001', 'Google Chrome', 'open'),
+            (4, 2, 'CVE-2026-0002', 'Google Chrome', 'open');
+    """)
+
+
+@pytest.mark.asyncio
+async def test_installed_apps_with_newer_catalogue_version_are_updatable(inventory_db):
+    _updatable_fixture(inventory_db)
+    contexts = await targeting.contexts_for_agents([_agent(1), _agent(4, company_id=2, asset_id=20)])
+    # Newer catalogue version via title and saved match; same version, per-user
+    # installs and unmatched apps are not updatable.
+    assert contexts[1]["updatable_software"] == ["7-Zip 23.01 (x64)", "Google Chrome"]
+    assert contexts[1]["vulnerability"]["has_updatable_vulnerable_software"] is True
+    # Two installations of one app are ambiguous, as for the one-off upgrade.
+    assert contexts[4]["updatable_software"] == []
+    assert contexts[4]["vulnerability"] == {"has_vulnerable_software": True,
+                                            "has_updatable_vulnerable_software": False}
+
+
+@pytest.mark.asyncio
+async def test_catalogue_failure_leaves_update_availability_unknown(inventory_db):
+    _updatable_fixture(inventory_db)
+    inventory_db.connection.execute("DROP TABLE rmm_chocolatey_packages")
+    context = (await targeting.contexts_for_agents([_agent(1)]))[1]
+    assert context["software"]
+    assert context["updatable_software"] is None
+    assert context["vulnerability"] == {"has_vulnerable_software": True,
+                                        "has_updatable_vulnerable_software": None}
