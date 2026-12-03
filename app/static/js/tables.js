@@ -31,6 +31,12 @@
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
     const panelRect = panel.getBoundingClientRect();
+    // A fixed panel is placed relative to the viewport unless an ancestor
+    // (such as a sticky header with backdrop-filter) becomes its containing
+    // block. At left/top 0 the panel sits at that block's origin, so subtract
+    // it to land next to the anchor either way.
+    const originLeft = panelRect.left;
+    const originTop = panelRect.top;
     const left = Math.max(margin, Math.min(anchorRect.left, viewportWidth - panelRect.width - margin));
     const spaceBelow = viewportHeight - anchorRect.bottom - gap - margin;
     const spaceAbove = anchorRect.top - gap - margin;
@@ -43,8 +49,8 @@
       if (panelRect.height > spaceAbove) panel.style.maxHeight = `${spaceAbove}px`;
       top = anchorRect.top - gap - height;
     }
-    panel.style.left = `${Math.round(left)}px`;
-    panel.style.top = `${Math.round(top)}px`;
+    panel.style.left = `${Math.round(left - originLeft)}px`;
+    panel.style.top = `${Math.round(top - originTop)}px`;
   }
 
   /** Operators that test only whether a cell is filled in, so they take no value. */

@@ -23,6 +23,26 @@
     if (focusTarget) focusTarget.focus();
   }
 
+  // main.js only clicks a modal's close button on Escape; each page closes
+  // its own modals, so handle the X, Close and Escape here.
+  function closeModal(modal) {
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    const trigger = modal._f2bTrigger;
+    const menu = trigger && trigger.closest('details');
+    const focusTarget = menu ? menu.querySelector('summary') : trigger;
+    if (focusTarget && document.contains(focusTarget)) focusTarget.focus();
+  }
+
+  document.querySelectorAll('#f2b-lines-modal, #f2b-block-modal').forEach((modal) => {
+    modal.addEventListener('click', (event) => {
+      if (event.target.closest('[data-modal-close]')) {
+        event.preventDefault();
+        closeModal(modal);
+      }
+    });
+  });
+
   function closeMenu(element) {
     const menu = element && element.closest('details[open]');
     if (menu) menu.removeAttribute('open');
