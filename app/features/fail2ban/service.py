@@ -21,12 +21,13 @@ from collections import Counter, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 SNAPSHOT_VERSION = 1
 SNAPSHOT_STALE_AFTER = timedelta(minutes=5)
 ACTIVITY_WINDOW = timedelta(hours=24)
-MAX_TAIL_BYTES = 4 * 1024 * 1024
+MAX_SCAN_BYTES = 512 * 1024 * 1024
+SCAN_CHUNK_BYTES = 1024 * 1024
 LATEST_EVENTS = 50
 TOP_ADDRESSES = 10
 MAX_CONNECTIONS = 2000
@@ -36,6 +37,11 @@ EVENT_LOGIN_FAIL = "login_fail"
 EVENT_LOGIN_SUCCESS = "login_success"
 EVENT_TRAP = "trap"
 EVENT_PROBE = "probe"
+EVENT_REQUEST = "request"
+
+# The request logger writes "Request completed" (and "... with server error")
+# for every request it does not exempt, with the proxy-aware client_ip.
+REQUEST_TAG = "Request completed"
 
 _EVENT_TAGS = (
     ("AUTH LOGIN FAIL", EVENT_LOGIN_FAIL),
@@ -49,6 +55,7 @@ EVENT_LABELS = {
     EVENT_LOGIN_SUCCESS: "Signed in",
     EVENT_TRAP: "Scanner trap",
     EVENT_PROBE: "Unknown page",
+    EVENT_REQUEST: "Request",
 }
 
 EVENT_JAILS = {
@@ -164,40 +171,64 @@ def parse_log_line(line: str) -> LogEvent | None:
     return None
 
 
-def _tail_lines(path: Path, max_bytes: int = MAX_TAIL_BYTES) -> list[str]:
-    if path.suffix == ".gz":
-        chunks: deque[bytes] = deque()
-        size = 0
-        with gzip.open(path, "rb") as handle:
-            while chunk := handle.read(256 * 1024):
-                chunks.append(chunk)
-                size += len(chunk)
-                while size - len(chunks[0]) >= max_bytes:
-                    size -= len(chunks.popleft())
-        data = b"".join(chunks)[-max_bytes:]
-        partial = size > max_bytes
-    else:
-        with path.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            end = handle.tell()
-            start = max(0, end - max_bytes)
-            handle.seek(start)
-            data = handle.read()
-        partial = start > 0
-    lines = data.decode("utf-8", errors="replace").splitlines()
-    if partial and lines:
-        lines = lines[1:]
-    return lines
+def _plain_chunks_newest_first(path: Path, chunk_size: int | None = None) -> Iterator[tuple[int, list[str]]]:
+    """Yield ``(bytes_read, lines)`` from the end of ``path`` towards its start."""
+
+    chunk_size = chunk_size or SCAN_CHUNK_BYTES
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        position = handle.tell()
+        carry = b""
+        while position > 0:
+            size = min(chunk_size, position)
+            position -= size
+            handle.seek(position)
+            data = handle.read(size) + carry
+            carry = b""
+            if position > 0:
+                # The bytes before the first newline finish a line that starts
+                # in the previous (older) chunk.
+                cut = data.find(b"\n")
+                if cut < 0:
+                    carry = data
+                    yield size, []
+                    continue
+                carry, data = data[:cut], data[cut + 1:]
+            yield size, data.decode("utf-8", errors="replace").splitlines()
 
 
-def _previous_log(path: Path) -> Path | None:
-    """Return the newest rotated sibling of ``path`` (loguru naming)."""
+def _gzip_chunks(path: Path, chunk_size: int | None = None) -> Iterator[tuple[int, list[str]]]:
+    """Yield ``(bytes_read, lines)`` from a compressed log, oldest first."""
+
+    chunk_size = chunk_size or SCAN_CHUNK_BYTES
+    with gzip.open(path, "rb") as handle:
+        carry = b""
+        while chunk := handle.read(chunk_size):
+            data = carry + chunk
+            cut = data.rfind(b"\n")
+            if cut < 0:
+                carry = data
+                yield len(chunk), []
+                continue
+            carry = data[cut + 1:]
+            yield len(chunk), data[:cut].decode("utf-8", errors="replace").splitlines()
+        if carry:
+            yield 0, [carry.decode("utf-8", errors="replace")]
+
+
+def _rotated_logs(path: Path) -> list[Path]:
+    """Return rotated siblings of ``path`` (loguru naming), newest first."""
 
     pattern = f"{path.stem}.*{path.suffix}*"
     candidates = [p for p in path.parent.glob(pattern) if p != path and p.is_file()]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda p: p.stat().st_mtime)
+    return sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+@dataclass
+class AddressRequests:
+    first_seen: datetime
+    last_seen: datetime
+    count: int = 0
 
 
 @dataclass
@@ -207,52 +238,175 @@ class LogRead:
     exists: bool = False
     readable: bool = True
     error: str | None = None
+    # Sign-ins, failures, traps and probes in the window, oldest first.
     events: list[LogEvent] | None = None
+    # "Request completed" lines in the window, counted per address rather than
+    # kept, because a busy portal writes hundreds of thousands a day.
+    requests: dict[str, AddressRequests] | None = None
+    request_count: int = 0
     last_event_at: datetime | None = None
     # Newest line of any kind. The Fail2ban sink also receives MyPortal's
     # ordinary INFO messages, so this shows the log is being written even
     # when nobody has failed to sign in.
     last_entry_at: datetime | None = None
+    # True when the log was too large to read the whole window; the page then
+    # covers only ``covered_since`` onwards.
+    truncated: bool = False
+    covered_since: datetime | None = None
 
 
-def _last_entry_time(lines: list[str]) -> datetime | None:
-    for raw in reversed(lines):
-        stamp, sep, _ = raw.partition(" | ")
-        if sep:
-            parsed = _parse_time(stamp.strip())
-            if parsed is not None:
-                return parsed
-    return None
+class _WindowScanner:
+    """Collect the events and per-address requests inside ``[since, until]``."""
+
+    def __init__(self, since: datetime, until: datetime) -> None:
+        self.since = since
+        self.until = until
+        self.events: list[LogEvent] = []
+        self.requests: dict[str, AddressRequests] = {}
+        self.request_count = 0
+        self.newest: datetime | None = None
+        self.oldest: datetime | None = None
+        self._stamps: dict[str, datetime | None] = {}
+        self._addresses: dict[str, str | None] = {}
+
+    def stamp(self, line: str) -> datetime | None:
+        head, sep, _ = line.partition(" | ")
+        if not sep:
+            return None
+        text = head.strip()
+        # Many lines share a second; parse each second (and offset) once.
+        key = text[:19] + text[23:] if len(text) > 23 and text[19] == "." else text
+        if key in self._stamps:
+            return self._stamps[key]
+        if len(self._stamps) > 100_000:
+            self._stamps.clear()
+        parsed = _parse_time(key)
+        self._stamps[key] = parsed
+        return parsed
+
+    def _address(self, value: str) -> str | None:
+        if value in self._addresses:
+            return self._addresses[value]
+        if len(self._addresses) > 100_000:
+            self._addresses.clear()
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            canonical = None
+        else:
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                address = address.ipv4_mapped
+            canonical = str(address)
+        self._addresses[value] = canonical
+        return canonical
+
+    def _bounds(self, lines: list[str]) -> None:
+        for line in lines:
+            at = self.stamp(line)
+            if at is not None:
+                if self.oldest is None or at < self.oldest:
+                    self.oldest = at
+                break
+        for line in reversed(lines):
+            at = self.stamp(line)
+            if at is not None:
+                if self.newest is None or at > self.newest:
+                    self.newest = at
+                break
+
+    def feed(self, lines: list[str]) -> None:
+        self._bounds(lines)
+        for line in lines:
+            if " | AUTH LOGIN " in line or " | HONEYPOT " in line:
+                event = parse_log_line(line)
+                if event is not None and self.since <= event.occurred_at <= self.until:
+                    self.events.append(event)
+            elif " | Request completed" in line:
+                self._request(line)
+
+    def _request(self, line: str) -> None:
+        # The first five columns (time, level, request id, user id, feature)
+        # never hold client text, so the message is always the sixth.
+        parts = line.split(" | ", 6)
+        if len(parts) < 7 or not parts[5].startswith(REQUEST_TAG):
+            return
+        at = self.stamp(line)
+        if at is None or not self.since <= at <= self.until:
+            return
+        # client_ip sorts first among the request fields; the route a client
+        # chooses comes later and cannot replace it.
+        fields = parts[6]
+        if not fields.startswith("client_ip="):
+            return
+        address = self._address(fields[len("client_ip="):].split(" ", 1)[0])
+        if address is None:
+            return
+        self.request_count += 1
+        seen = self.requests.get(address)
+        if seen is None:
+            self.requests[address] = AddressRequests(at, at, 1)
+            return
+        seen.count += 1
+        if at < seen.first_seen:
+            seen.first_seen = at
+        if at > seen.last_seen:
+            seen.last_seen = at
 
 
-def read_recent_events(path: Path | None, now: datetime, window: timedelta = ACTIVITY_WINDOW) -> LogRead:
+def read_recent_events(
+    path: Path | None,
+    now: datetime,
+    window: timedelta = ACTIVITY_WINDOW,
+    max_bytes: int | None = None,
+) -> LogRead:
+    """Read the whole window from the log and its rotated files, newest first.
+
+    Plain files are read backwards and reading stops at the first line older
+    than the window; compressed rotated files are read whole. At most
+    ``max_bytes`` are read, after which ``truncated`` is set.
+    """
+
     if path is None:
-        return LogRead(configured=False, path=None, events=[])
+        return LogRead(configured=False, path=None, events=[], requests={})
     path = path.expanduser()
-    result = LogRead(configured=True, path=str(path), events=[])
+    result = LogRead(configured=True, path=str(path), events=[], requests={})
     if not path.exists():
         return result
     result.exists = True
     since = now - window
+    scanner = _WindowScanner(since, now + timedelta(minutes=5))
+    budget = max_bytes or MAX_SCAN_BYTES
     try:
-        lines = _tail_lines(path)
-        result.last_entry_at = _last_entry_time(lines)
-        events = [event for event in map(parse_log_line, lines) if event]
-        if not events or events[0].occurred_at > since:
-            previous = _previous_log(path)
-            if previous is not None:
-                older_lines = _tail_lines(previous)
-                if result.last_entry_at is None:
-                    result.last_entry_at = _last_entry_time(older_lines)
-                older = [event for event in map(parse_log_line, older_lines) if event]
-                events = older + events
+        for index, file in enumerate([path] + _rotated_logs(path)):
+            if index and file.stat().st_mtime < since.timestamp():
+                break
+            compressed = file.suffix == ".gz"
+            chunks = _gzip_chunks(file) if compressed else _plain_chunks_newest_first(file)
+            for size, lines in chunks:
+                budget -= size
+                scanner.feed(lines)
+                if budget <= 0:
+                    break
+                if not compressed and scanner.oldest is not None and scanner.oldest < since:
+                    break
+            if scanner.oldest is not None and scanner.oldest < since:
+                break
+            if budget <= 0:
+                result.truncated = True
+                break
     except OSError as exc:
         result.readable = False
         result.error = str(exc)
         return result
+    result.last_entry_at = scanner.newest
+    if result.truncated:
+        result.covered_since = max(scanner.oldest, since) if scanner.oldest else None
+    events = sorted(scanner.events, key=lambda event: event.occurred_at)
+    result.events = events
+    result.requests = scanner.requests
+    result.request_count = scanner.request_count
     if events:
-        result.last_event_at = max(event.occurred_at for event in events)
-    result.events = [event for event in events if since <= event.occurred_at <= now + timedelta(minutes=5)]
+        result.last_event_at = events[-1].occurred_at
     return result
 
 
@@ -611,27 +765,32 @@ def _canonical_ip(value: str) -> str:
     return str(address)
 
 
-def build_connections(events: list[LogEvent], banned_ips: set[str]) -> list[dict[str, Any]]:
+def build_connections(
+    events: list[LogEvent],
+    banned_ips: set[str],
+    requests: dict[str, AddressRequests] | None = None,
+) -> list[dict[str, Any]]:
     """One row per address seen in the log window, newest first."""
 
     rows: dict[str, dict[str, Any]] = {}
-    for event in events:
-        ip = _canonical_ip(event.ip)
+
+    def note(ip: str, kind: str, count: int, first: datetime, last: datetime) -> None:
         row = rows.get(ip)
         if row is None:
-            row = rows[ip] = {
-                "ip": ip,
-                "first_seen": event.occurred_at,
-                "last_seen": event.occurred_at,
-                "kinds": Counter(),
-                "last_event": event,
-            }
-        row["kinds"][event.kind] += 1
-        if event.occurred_at < row["first_seen"]:
-            row["first_seen"] = event.occurred_at
-        if event.occurred_at >= row["last_seen"]:
-            row["last_seen"] = event.occurred_at
-            row["last_event"] = event
+            row = rows[ip] = {"ip": ip, "first_seen": first, "last_seen": last, "kinds": Counter(), "latest": None}
+        row["kinds"][kind] += count
+        row["first_seen"] = min(row["first_seen"], first)
+        row["last_seen"] = max(row["last_seen"], last)
+        # Requests are timed to the second, so on a tie the sign-in or
+        # security event logged during that request names the last event.
+        rank = (last, kind != EVENT_REQUEST)
+        if row["latest"] is None or rank >= row["latest"][0]:
+            row["latest"] = (rank, EVENT_LABELS[kind])
+
+    for ip, seen in (requests or {}).items():
+        note(ip, EVENT_REQUEST, seen.count, seen.first_seen, seen.last_seen)
+    for event in events:
+        note(_canonical_ip(event.ip), event.kind, 1, event.occurred_at, event.occurred_at)
     banned = {_canonical_ip(ip) for ip in banned_ips}
     ordered = sorted(rows.values(), key=lambda row: (row["last_seen"], row["ip"]), reverse=True)
     return [
@@ -640,16 +799,24 @@ def build_connections(events: list[LogEvent], banned_ips: set[str]) -> list[dict
             "first_seen": row["first_seen"].isoformat(),
             "last_seen": row["last_seen"].isoformat(),
             "total": sum(row["kinds"].values()),
-            "breakdown": ", ".join(
-                f"{row['kinds'][kind]} {EVENT_LABELS[kind].lower()}"
-                for kind in (EVENT_LOGIN_SUCCESS, EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE)
-                if row["kinds"].get(kind)
-            ),
-            "last_event": row["last_event"].label,
+            "breakdown": _breakdown(row["kinds"]),
+            "last_event": row["latest"][1],
             "blocked": row["ip"] in banned,
         }
         for row in ordered[:MAX_CONNECTIONS]
     ]
+
+
+def _breakdown(kinds: Counter) -> str:
+    parts = [
+        f"{kinds[kind]} {EVENT_LABELS[kind].lower()}"
+        for kind in (EVENT_LOGIN_SUCCESS, EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE)
+        if kinds.get(kind)
+    ]
+    requests = kinds.get(EVENT_REQUEST)
+    if requests:
+        parts.append(f"{requests} request{'' if requests == 1 else 's'}")
+    return ", ".join(parts)
 
 
 def build_overview(log_path: Path | None, status_path: Path | None, now: datetime | None = None) -> dict[str, Any]:
@@ -659,7 +826,12 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
     jails = build_jails(snapshot) if snapshot.state == "ok" else []
     events = log.events or []
     bans = build_bans(snapshot, jails, events) if snapshot.state == "ok" else []
+    banned_ips = {row["ip"] for row in bans}
     fail2ban = (snapshot.data or {}).get("fail2ban") or {}
+    connections = build_connections(events, banned_ips, log.requests)
+    activity = build_activity(events, banned_ips)
+    activity["addresses"] = len({_canonical_ip(event.ip) for event in events} | set(log.requests or {}))
+    activity["requests"] = log.request_count
     return {
         "health": build_health(log, snapshot, jails, now),
         "snapshot": {
@@ -672,7 +844,9 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
         },
         "jails": jails,
         "bans": bans,
-        "activity": build_activity(events, {row["ip"] for row in bans}),
-        "connections": build_connections(events, {row["ip"] for row in bans}),
+        "activity": activity,
+        "connections": connections,
         "log_path": log.path,
+        "log_truncated": log.truncated,
+        "log_covered_since": log.covered_since.isoformat() if log.covered_since else None,
     }

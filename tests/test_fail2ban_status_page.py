@@ -121,7 +121,7 @@ def test_healthy_overview(files):
     assert bans[1]["reason"] == "Failed sign-in: invalid credentials"
     counts = {item["kind"]: item["count"] for item in overview["activity"]["counts"]}
     assert counts == {"login_fail": 1, "trap": 1, "probe": 1, "login_success": 1}
-    assert overview["activity"]["addresses"] == 3
+    assert overview["activity"]["addresses"] == 4
     top = {row["ip"]: row for row in overview["activity"]["top_addresses"]}
     assert top["203.0.113.10"]["blocked"] is True
     assert top["192.0.2.4"]["blocked"] is False
@@ -239,11 +239,98 @@ def test_reads_the_rotated_log_when_the_current_file_is_new(files):
     assert [event.kind for event in result.events] == ["trap", "probe"]
 
 
-def test_tail_reads_only_the_end_of_large_logs(files):
-    files.log.write_text("".join(probe(NOW - timedelta(minutes=1), f"192.0.2.{i % 250}") for i in range(200)))
-    lines = service._tail_lines(files.log, max_bytes=2000)
-    assert 0 < len(lines) < 200
-    assert all(service.parse_log_line(item) for item in lines)
+def request(at, ip, route="/api/rmm/agent/checks/report", status=200, level="INFO"):
+    stamp = at.astimezone(timezone(timedelta(hours=10))).strftime("%Y-%m-%dT%H:%M:%S.000+10:00")
+    return (
+        f"{stamp} | {level} | 12cb65f3-976c-4406-b55e-afbbc655ceac | - | - | Request completed | "
+        f"client_ip={ip} duration_ms=55.28 method=POST request_id=12cb65f3-976c-4406-b55e-afbbc655ceac "
+        f"route={route} status_code={status}\n"
+    )
+
+
+def test_request_completed_lines_are_counted_per_address(files):
+    files.log.write_text(
+        "2026-11-26T21:12:54.975+10:00 | INFO | 1aa3c5cb-ffce-498e-b5de-5149566d3fa8 | - | - | Request completed"
+        " | client_ip=192.168.3.164 duration_ms=892.24 method=POST request_id=1aa3c5cb-ffce-498e-b5de-5149566d3fa8"
+        " route=/api/rmm/agent/event-logs status_code=200\n"
+        + request(NOW - timedelta(hours=3), "58.171.213.60")
+        + request(NOW - timedelta(minutes=30), "58.171.213.60")
+        + request(NOW - timedelta(minutes=1), "::ffff:220.253.96.24", status=500, level="ERROR").replace(
+            "Request completed", "Request completed with server error")
+        + request(NOW - timedelta(minutes=1), "unknown")
+    )
+    result = service.read_recent_events(files.log, NOW)
+
+    assert result.events == []
+    assert result.request_count == 4
+    assert {ip: seen.count for ip, seen in result.requests.items()} == {
+        "192.168.3.164": 1, "58.171.213.60": 2, "220.253.96.24": 1,
+    }
+    assert result.requests["58.171.213.60"].first_seen == NOW - timedelta(hours=3)
+
+
+def test_request_address_cannot_be_spoofed_by_the_route(files):
+    files.log.write_text(
+        request(NOW - timedelta(minutes=1), "203.0.113.5", route="/x client_ip=10.0.0.1")
+        + line(NOW - timedelta(minutes=1), "INFO", "-", "Something else | note=a | Request completed | client_ip=10.0.0.2")
+    )
+    result = service.read_recent_events(files.log, NOW)
+    assert set(result.requests) == {"203.0.113.5"}
+
+
+def test_requests_do_not_change_security_counts(files):
+    files.log.write_text(
+        success(NOW - timedelta(minutes=10), "203.0.113.5")
+        + request(NOW - timedelta(minutes=5), "203.0.113.5")
+        + request(NOW - timedelta(minutes=4), "198.51.100.20")
+    )
+    overview = service.build_overview(files.log, None, NOW)
+    counts = {item["kind"]: item["count"] for item in overview["activity"]["counts"]}
+    assert counts == {"login_fail": 0, "trap": 0, "probe": 0, "login_success": 1}
+    assert overview["activity"]["addresses"] == 2
+    assert overview["activity"]["top_addresses"] == []
+    assert [event["label"] for event in overview["activity"]["latest"]] == ["Signed in"]
+    rows = {row["ip"]: row for row in overview["connections"]}
+    assert rows["203.0.113.5"]["breakdown"] == "1 signed in, 1 request"
+    assert rows["203.0.113.5"]["last_event"] == "Request"
+    assert rows["198.51.100.20"]["breakdown"] == "1 request"
+    assert rows["198.51.100.20"]["total"] == 1
+
+
+def test_reads_the_whole_window_across_chunks_and_rotated_files(files, monkeypatch):
+    monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 512)
+    older = files.log.parent / "auth.2026-11-25_00-00-00_000000.log.gz"
+    with gzip.open(older, "wt") as handle:
+        handle.write(success(NOW - timedelta(hours=30), "192.0.2.1") + success(NOW - timedelta(hours=23), "192.0.2.2"))
+    os.utime(older, (NOW.timestamp() - 3600 * 20, NOW.timestamp() - 3600 * 20))
+    oldest = files.log.parent / "auth.2026-11-24_00-00-00_000000.log"
+    oldest.write_text(success(NOW - timedelta(hours=50), "192.0.2.3"))
+    os.utime(oldest, (NOW.timestamp() - 3600 * 48, NOW.timestamp() - 3600 * 48))
+    files.log.write_text(
+        success(NOW - timedelta(hours=12), "203.0.113.9")
+        + "".join(request(NOW - timedelta(minutes=600 - i), f"198.51.100.{i % 200}") for i in range(500))
+    )
+
+    result = service.read_recent_events(files.log, NOW)
+
+    assert [event.ip for event in result.events] == ["192.0.2.2", "203.0.113.9"]
+    assert result.request_count == 500
+    assert len(result.requests) == 200
+    assert result.truncated is False
+    assert result.last_entry_at == NOW - timedelta(minutes=101)
+
+
+def test_stops_at_the_byte_cap_and_says_how_far_it_read(files, monkeypatch):
+    monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 1024)
+    files.log.write_text(
+        success(NOW - timedelta(hours=20), "203.0.113.9")
+        + "".join(request(NOW - timedelta(minutes=500 - i), "198.51.100.1") for i in range(400))
+    )
+    result = service.read_recent_events(files.log, NOW, max_bytes=8192)
+    assert result.truncated is True
+    assert result.events == []
+    assert result.covered_since is not None and result.covered_since > NOW - timedelta(hours=20)
+    assert 0 < result.request_count < 400
 
 
 @pytest.mark.parametrize(
@@ -436,3 +523,28 @@ async def test_page_renders_when_known_lookup_fails(page_env, monkeypatch):
     assert response.status_code == 200
     assert "couldn&#39;t look up the addresses" in body or "couldn't look up the addresses" in body
     assert '<span class="status status--neutral">Unknown</span>' in body
+
+
+@pytest.mark.asyncio
+async def test_page_counts_requests_and_explains_caps(page_env, monkeypatch):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        success(now - timedelta(minutes=5), "203.0.113.5")
+        + request(now - timedelta(minutes=2), "58.171.213.60")
+        + request(now - timedelta(minutes=1), "220.253.96.24")
+    )
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    connections = body.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
+    assert "<code>58.171.213.60</code>" in connections and "<code>220.253.96.24</code>" in connections
+    assert '<dt class="stat__label">Addresses</dt><dd class="stat__value">3</dd>' in body
+    assert '<dt class="stat__label">Signed in</dt><dd class="stat__value">1</dd>' in body
+    assert "most recent of" not in body and "too large to read" not in body
+
+    monkeypatch.setattr(service, "MAX_CONNECTIONS", 1)
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "Showing the 1 most recent of 3 addresses." in body
+
+    monkeypatch.setattr(service, "MAX_SCAN_BYTES", 100)
+    monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 100)
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "too large to read all 24 hours" in body

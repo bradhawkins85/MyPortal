@@ -143,6 +143,9 @@
         </div>
       </header>
       <div class="card__body">
+        {% if f2b.log_truncated %}
+        <p class="f2b-note" role="status">The log is too large to read all 24 hours, so this page covers activity since {{ utc(f2b.log_covered_since) }}.</p>
+        {% endif %}
         <dl class="stats-grid f2b-activity__counts">
           {% for item in activity.counts %}
           <div class="stat"><dt class="stat__label">{{ item.label }}</dt><dd class="stat__value">{{ item.count }}</dd></div>
@@ -201,12 +204,15 @@
       <header class="card__header">
         <div>
           <h2 class="card__title" id="f2b-connections-title">Recent connections</h2>
-          <p class="card__subtitle">Every address in the last 24 hours of the log, listed once. Known addresses are the public IPs your tray agents report now; historical ones were reported before.</p>
+          <p class="card__subtitle">Every address in the last 24 hours of the log, listed once, including sign-ins, bot scans and ordinary page and agent requests. Known addresses are the public IPs your tray agents report now; historical ones were reported before.</p>
         </div>
       </header>
       <div class="card__body">
         {% if not f2b_known_lookup_ok %}
         <p class="f2b-note" role="status">MyPortal couldn't look up the addresses tray agents report, so every address shows as Unknown.</p>
+        {% endif %}
+        {% if f2b.activity.addresses > f2b.connections | length %}
+        <p class="muted">Showing the {{ "{:,}".format(f2b.connections | length) }} most recent of {{ "{:,}".format(f2b.activity.addresses) }} addresses.</p>
         {% endif %}
         {% set connection_columns = [
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
