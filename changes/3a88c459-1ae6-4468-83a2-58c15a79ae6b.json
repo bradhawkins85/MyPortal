@@ -1,0 +1,7 @@
+{
+  "guid": "3a88c459-1ae6-4468-83a2-58c15a79ae6b",
+  "occurred_at": "2026-12-02T23:48Z",
+  "change_type": "Feature",
+  "summary": "The Fail2ban page now lists every address that connected in the last 24 hours, once each, in a sortable, filterable table that shows whether the address is one your tray agents report now, reported before, or unknown.",
+  "content_hash": "63e7aac9768d64b9cbe6d2bcbc3f46b3bd29b52888ae8d50b07cfebdb275dc86"
+}

@@ -1,0 +1,7 @@
+{
+  "guid": "c7d3e1ff-b07a-4524-ae20-13b571942725",
+  "occurred_at": "2026-12-03T00:19Z",
+  "change_type": "Fix",
+  "summary": "The Fail2ban page now reads the whole last 24 hours of a busy log, so sign-in counts and addresses are no longer missing, and Recent connections includes ordinary page and agent requests.",
+  "content_hash": "53e35127a5fc58406e60a93011c1378f09e07648b9808545d3685f00323cfc5e"
+}
