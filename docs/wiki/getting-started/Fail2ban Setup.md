@@ -66,9 +66,14 @@ to see, without signing in to the server:
 - **Blocked now**: every blocked address, when it was blocked, when it is
   unblocked and the last event MyPortal logged for it.
 - **Recent activity**: failed sign-ins, scanner traps and unknown pages from
-  the last 24 hours, and the busiest addresses.
+  the last 24 hours, and the busiest addresses. **Addresses** counts every
+  address seen in that time. The page reads the whole 24 hours from the log
+  and its rotated files; if that is more than 512 MB it says how far back it
+  could read.
 - **Recent connections**: every address in the last 24 hours of the log,
-  listed once, with a sortable, filterable table. The **Known** column says
+  listed once, with a sortable, filterable table. It includes ordinary page
+  and agent requests (the `Request completed` lines and their `client_ip`),
+  not just sign-ins and bot scans. The **Known** column says
   whether the address is one your tray agents report as their public (WAN)
   IP now (**Known**), one they reported before (**Historical**), or neither
   (**Unknown**). **Reported by** names the devices. MyPortal keeps every WAN
