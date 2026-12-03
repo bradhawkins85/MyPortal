@@ -126,6 +126,10 @@ Examples:
 * **Either device population**: put those two AND groups inside an OR group.
 * **Devices exposed through Chrome**: installed app with vulnerabilities containing
   `Chrome`. Combine it with a Chrome patch policy or a remediation task.
+* **Only patch what can be patched**: **Vulnerable app has available update** is
+  `Yes`, so a patch policy skips devices whose vulnerable apps have no newer
+  version to apply. Use **Installed app has available update** containing `Chrome`
+  to narrow it to one application.
 * **Large customer Windows fleet**: company active agent count at least `25`, a
   company variable `ServiceTier` equal to `Premium`, RAM at least `16` GB, and
   recorded asset IP in `10.50.0.0/16`, all joined with AND.
@@ -134,9 +138,15 @@ Fields cover company identity, VIP status, tags and variables; asset identity,
 catalogue type, tags and custom fields; hardware manufacturer/model, CPU and core
 counts, RAM and storage; OS name/version/build; agent architecture/version and
 check-in IP; recorded device IPs; and installed software names, versions and
-publishers; and vulnerabilities: **Device has vulnerable software** and
-**Installed app with vulnerabilities** (the installed app name of each open
-vulnerability finding). Software version/publisher conditions specify the software name so
+publishers; **Installed app has available update** (installed apps on Windows
+devices whose matched Chocolatey package has a newer version, judged as the
+one-off *Upgrade* action on the asset page does: one machine-wide installation, a
+single package match and a higher numeric version); and vulnerabilities:
+**Device has vulnerable software**, **Installed app with vulnerabilities** (the
+installed app name of each open vulnerability finding) and **Vulnerable app has
+available update** (one of those apps also has an available update). Devices
+other than Windows have no available updates; if the Chocolatey catalogue cannot
+be read, update availability is unknown and matches neither yes nor no. Software version/publisher conditions specify the software name so
 they compare the same installed package. Vulnerability conditions use open findings
 from [RMM Vulnerabilities](RMM%20Vulnerabilities.md): accepted findings
 (exceptions) and resolved ones do not count, and a device whose software inventory

@@ -105,8 +105,11 @@ _FIELD_ROWS = (
     ("software.name", "Installed software name", "Software", "list"),
     ("software.version", "Installed software version", "Software", "version"),
     ("software.publisher", "Installed software publisher", "Software", "text"),
+    ("software.update_available", "Installed app has available update", "Software", "list"),
     ("vulnerability.has_vulnerable_software", "Device has vulnerable software", "Vulnerabilities", "boolean"),
     ("vulnerability.software", "Installed app with vulnerabilities", "Vulnerabilities", "list"),
+    ("vulnerability.has_updatable_vulnerable_software", "Vulnerable app has available update",
+     "Vulnerabilities", "boolean"),
     ("asset.tags", "Asset tag (including automatic tags)", "Tags", "list"),
     ("company.tags", "Company tag", "Tags", "list"),
     ("asset.custom", "Asset custom field", "Custom fields", "dynamic"),
@@ -367,7 +370,8 @@ def _normalize_key(field: str, key: str) -> str:
 
 def _resolve(condition: dict[str, Any], context: Mapping[str, Any]) -> Any:
     field = condition["field"]
-    collections = {"software.name": "software", "vulnerability.software": "vulnerable_software",
+    collections = {"software.name": "software", "software.update_available": "updatable_software",
+                   "vulnerability.software": "vulnerable_software",
                    "asset.tags": "asset_tags", "company.tags": "company_tags"}
     if field in collections:
         value = context.get(collections[field], _MISSING)
@@ -546,8 +550,10 @@ def matches_rules(rules: Any, context: Any) -> bool:
     """Evaluate rules against scoped inventory, failing closed on bad rules.
 
     Context contains asset/agent/company/vulnerability mappings, software/
-    vulnerable_software/asset_tags/company_tags lists (None means unavailable;
-    vulnerable_software names installed apps with open findings), and asset_custom/
+    vulnerable_software/updatable_software/asset_tags/company_tags lists (None
+    means unavailable; vulnerable_software names installed apps with open
+    findings, updatable_software installed apps with a newer catalogue version
+    MyPortal can apply), and asset_custom/
     company_variables mappings keyed by definition ID or name. Optional
     software_versions/software_publishers map package names to value lists;
     package-name lookup is case insensitive. No lookup,

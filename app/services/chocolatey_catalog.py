@@ -307,6 +307,22 @@ def version_key(value: str) -> tuple[int, ...] | None:
     return tuple(parts)
 
 
+async def latest_versions(names) -> dict[str, str]:
+    """Catalogue version of each name :func:`match` maps to exactly one package.
+
+    Keys are case-folded application names; names without a single stored
+    package match are left out, so no upgrade is inferred for them.
+    """
+    wanted = {str(name).casefold(): str(name) for name in names if name}
+    packages: dict[str, dict[str, str]] = {key: {} for key in wanted}
+    for row in await catalog_repo.find_exact_many(list(wanted.values())):
+        aliases = {str(row.get('title') or '').casefold(), str(row.get('package_id') or '').casefold(),
+                   str(row.get('display_name') or '').casefold()}
+        for key in aliases & packages.keys():
+            packages[key][row['package_id']] = row['version']
+    return {key: next(iter(found.values())) for key, found in packages.items() if len(found) == 1}
+
+
 async def match(name: str) -> dict | None:
     # Only saved aliases or literal titles/IDs may authorize an upgrade. Runtime
     # lookups must not invent matches from a different application's search hits.
