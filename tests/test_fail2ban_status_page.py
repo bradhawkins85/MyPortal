@@ -45,11 +45,11 @@ def success(at, ip):
 
 
 def snapshot(generated_at=NOW - timedelta(seconds=30), *, jails=None, fail2ban=None, log_path="/var/log/myportal/auth.log"):
-    def jail(name, bans=()):
+    def jail(name, bans=(), bantime=3600):
         return {
             "name": name, "running": True, "currently_failed": 1, "total_failed": 9,
             "currently_banned": len(bans), "total_banned": 4, "files": [log_path],
-            "settings": {"bantime": 3600, "findtime": 300, "maxretry": 5,
+            "settings": {"bantime": bantime, "findtime": 300, "maxretry": 5,
                          "bantime_increment": False, "bantime_maxtime": None},
             "bans": list(bans), "bans_truncated": False,
         }
@@ -64,6 +64,7 @@ def snapshot(generated_at=NOW - timedelta(seconds=30), *, jails=None, fail2ban=N
             jail("myportal-honeypot", [{"ip": "198.51.100.7", "banned_at": "2026-11-26T11:30:00+00:00",
                                         "ban_seconds": -1, "unbans_at": None}]),
             jail("myportal-probe"),
+            jail("myportal-manual", bantime=-1),
         ],
     }
 
@@ -112,7 +113,12 @@ def test_healthy_overview(files):
         "1 failed sign-in in the last 24 hours": "info",
         "The ban snapshot is current": "success",
     }
-    assert [jail["label"] for jail in overview["jails"]] == ["Sign-in failures", "Scanner traps", "Unknown pages"]
+    assert [jail["label"] for jail in overview["jails"]] == [
+        "Sign-in failures", "Scanner traps", "Unknown pages", "Manual blocks",
+    ]
+    assert overview["jails"][3]["rules"] == (
+        "Never blocks anyone by itself. Every manual block is permanent until you remove it."
+    )
     assert overview["jails"][0]["rules"] == "Blocks an address after 5 failed sign-ins within 5 minutes, for 1 hour."
     bans = overview["bans"]
     assert [ban["ip"] for ban in bans] == ["198.51.100.7", "203.0.113.10"]
@@ -548,3 +554,160 @@ async def test_page_counts_requests_and_explains_caps(page_env, monkeypatch):
     monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 100)
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
     assert "too large to read all 24 hours" in body
+
+
+# --- per-address log lines and block commands -------------------------------
+
+def test_read_address_lines_returns_only_that_address_newest_first(files):
+    files.log.write_text(
+        success(NOW - timedelta(hours=30), "203.0.113.5")
+        + fail(NOW - timedelta(minutes=50), "203.0.113.5")
+        + request(NOW - timedelta(minutes=40), "203.0.113.50", route="/203.0.113.5")
+        + request(NOW - timedelta(minutes=30), "203.0.113.5", route="/api/rmm/agent/event-logs")
+        + request(NOW - timedelta(minutes=20), "::ffff:203.0.113.5", status=500, level="ERROR").replace(
+            "Request completed", "Request completed with server error")
+        + probe(NOW - timedelta(minutes=10), "203.0.113.5", path="/<b>x</b>")
+    )
+    result = service.read_address_lines(files.log, " 203.0.113.5 ", NOW)
+
+    assert result["ip"] == "203.0.113.5"
+    assert [entry["label"] for entry in result["entries"]] == [
+        "Unknown page", "Server error", "Request", "Failed sign-in",
+    ]
+    assert result["entries"][0]["detail"] == "GET /<b>x</b>"
+    assert result["entries"][1]["status"] == "500"
+    assert result["entries"][2]["detail"] == "POST /api/rmm/agent/event-logs"
+    assert result["limited"] is False and result["truncated"] is False
+
+
+def test_read_address_lines_stops_at_the_limit(files, monkeypatch):
+    monkeypatch.setattr(service, "SCAN_CHUNK_BYTES", 512)
+    files.log.write_text("".join(request(NOW - timedelta(minutes=300 - i), "198.51.100.1") for i in range(300)))
+    result = service.read_address_lines(files.log, "198.51.100.1", NOW, limit=20)
+    assert result["limited"] is True
+    assert len(result["entries"]) == 20
+    assert result["entries"][0]["occurred_at"] == (NOW - timedelta(minutes=1)).isoformat()
+
+
+@pytest.mark.parametrize("value", ["", "not-an-ip", "1.2.3.4; rm -rf /", "203.0.113.5/24"])
+def test_read_address_lines_rejects_anything_but_an_address(files, value):
+    with pytest.raises(ValueError):
+        service.read_address_lines(files.log, value, NOW)
+
+
+def test_connections_flag_which_addresses_can_be_blocked(files):
+    files.log.write_text(
+        request(NOW - timedelta(minutes=3), "8.8.8.8")
+        + request(NOW - timedelta(minutes=2), "192.168.3.164")
+        + request(NOW - timedelta(minutes=1), "127.0.0.1")
+    )
+    rows = {row["ip"]: row for row in service.build_overview(files.log, None, NOW)["connections"]}
+    assert (rows["8.8.8.8"]["blockable"], rows["8.8.8.8"]["private"]) == (True, False)
+    assert (rows["192.168.3.164"]["blockable"], rows["192.168.3.164"]["private"]) == (True, True)
+    assert rows["127.0.0.1"]["blockable"] is False
+
+
+def address_request(query: bytes):
+    import app.main as main
+
+    return Request({
+        "type": "http", "method": "GET", "scheme": "https", "path": "/admin/fail2ban/address", "root_path": "",
+        "query_string": query, "headers": [], "server": ("portal.test", 443),
+        "app": main.app, "router": main.app.router,
+    })
+
+
+@pytest.mark.asyncio
+async def test_address_endpoint_returns_json_for_super_admins(page_env):
+    page_env.log.write_text(request(datetime.now(timezone.utc) - timedelta(minutes=1), "203.0.113.5"))
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=203.0.113.5"))
+    data = json.loads(response.body)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert data["ip"] == "203.0.113.5" and len(data["entries"]) == 1
+
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=1.2.3.4%3Becho"))
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_address_endpoint_rejects_anyone_else(monkeypatch):
+    import app.main as main
+
+    async def anonymous(request):
+        return None, RedirectResponse("/login", status_code=303)
+
+    monkeypatch.setattr(main, "_require_super_admin_page", anonymous)
+    response = await handlers.admin_fail2ban_address(address_request(b"ip=203.0.113.5"))
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_page_offers_row_actions_and_modals(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        request(now - timedelta(minutes=2), "203.0.113.5") + request(now - timedelta(minutes=1), "127.0.0.1")
+    )
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert 'id="f2b-lines-modal"' in body and 'id="f2b-block-modal"' in body
+    assert body.count('data-f2b-lines-open') == 2
+    assert body.count('data-f2b-block-open') == 1
+    assert 'data-f2b-block-open\n                          data-ip="203.0.113.5"' in body
+    assert "myportal-manual" in body
+    assert "data-f2b-manual-setup" in body  # no ban snapshot, so the setup steps show
+    assert "/static/js/fail2ban.js" in body
+
+
+# --- manual blocks jail -------------------------------------------------------
+
+def test_missing_manual_jail_asks_for_setup(files):
+    data = snapshot(log_path=str(files.log))
+    data["jails"] = [jail for jail in data["jails"] if jail["name"] != "myportal-manual"]
+    write_status(files, data)
+    result = checks(service.build_overview(files.log, files.status, NOW))
+    assert result["The Manual blocks jail isn't loaded"] == "warning"
+
+
+def test_manual_jail_that_is_not_permanent_is_flagged(files):
+    data = snapshot(log_path=str(files.log))
+    for jail in data["jails"]:
+        if jail["name"] == "myportal-manual":
+            jail["settings"]["bantime"] = 86400
+    write_status(files, data)
+    overview = service.build_overview(files.log, files.status, NOW)
+    assert checks(overview)["Manual blocks aren't permanent"] == "warning"
+    manual = next(jail for jail in overview["jails"] if jail["name"] == "myportal-manual")
+    assert manual["rules"] == "Never blocks anyone by itself. Manual blocks last 1 day."
+
+
+@pytest.mark.asyncio
+async def test_block_modal_hides_setup_steps_once_the_manual_jail_runs(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(request(now - timedelta(minutes=1), "8.8.8.8"))
+    write_status(page_env, snapshot(now - timedelta(seconds=10), log_path=str(page_env.log)))
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "data-f2b-manual-setup" not in body
+    assert "isn&#39;t set to block permanently" not in body and "isn't set to block permanently" not in body
+    assert "Goes into the <strong>Manual blocks</strong> jail" in body
+
+
+def test_bundled_manual_jail_is_permanent_and_its_filter_never_matches():
+    import configparser
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "deploy" / "fail2ban"
+    jail = configparser.ConfigParser(interpolation=None)
+    jail.read(root / "myportal-manual.local")
+    assert jail["myportal-manual"]["bantime"] == "-1"
+    assert jail["myportal-manual"]["filter"] == "myportal-manual"
+
+    filt = configparser.ConfigParser(interpolation=None)
+    filt.read(root / "myportal-manual.conf")
+    regex = re.compile(filt["Definition"]["failregex"].replace("<ADDR>", r"(?P<addr>\S+)"))
+    for sample in (
+        fail(NOW, "203.0.113.10"), trap(NOW, "203.0.113.10"), probe(NOW, "203.0.113.10"),
+        success(NOW, "203.0.113.10"), request(NOW, "203.0.113.10"),
+    ):
+        # Fail2ban matches what follows the timestamp.
+        assert not regex.search(sample.split(" ", 1)[1].rstrip("\n"))

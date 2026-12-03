@@ -223,7 +223,8 @@
           {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
           {"key": "breakdown", "label": "Breakdown"},
           {"key": "last_event", "label": "Last event", "filter_options": "multiple", "width": "13%"},
-          {"key": "blocked", "label": "Fail2ban", "filter_options": "multiple", "width": "11%"}
+          {"key": "blocked", "label": "Fail2ban", "filter_options": "multiple", "width": "11%"},
+          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
         {% set known_options = [("", "Any address")] %}
         {% for value, label in f2b_known_labels.items() %}{% set _ = known_options.append((value, label)) %}{% endfor %}
@@ -248,9 +249,24 @@
             <td data-column-key="breakdown">{{ row.breakdown }}</td>
             <td data-column-key="last_event">{{ row.last_event }}</td>
             <td data-column-key="blocked">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
+            <td data-column-key="actions" class="table__actions">
+              <details class="f2b-menu" data-floating-menu>
+                <summary class="button button--ghost button--small f2b-menu__toggle" aria-label="Actions for {{ row.ip }}">Actions <span aria-hidden="true">▾</span></summary>
+                <div class="f2b-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ row.ip }}">
+                  <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-lines-open
+                          data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-lines-modal">View log lines</button>
+                  {% if row.blockable %}
+                  <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-block-open
+                          data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-private="{{ 'true' if row.private else 'false' }}"
+                          data-blocked="{{ 'true' if row.blocked else 'false' }}"
+                          aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+                  {% endif %}
+                </div>
+              </details>
+            </td>
           </tr>
           {% else %}
-          <tr><td colspan="9" class="table__empty">
+          <tr><td colspan="10" class="table__empty">
             {%- if f2b_connection_search or f2b_known_filter -%}No addresses match this search.
             {%- else -%}No connections in the last 24 hours. Addresses appear here as soon as MyPortal logs a sign-in or a bot scan.{%- endif -%}
           </td></tr>
@@ -262,8 +278,97 @@
 
   </section>
 </div>
+
+{% set manual = namespace(jail=none) %}
+{% for jail in f2b.jails if jail.name == "myportal-manual" %}{% set manual.jail = jail %}{% endfor %}
+
+<div class="modal" id="f2b-lines-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-lines-title" hidden
+     data-f2b-lines-url="/admin/fail2ban/address">
+  <div class="modal__panel modal__panel--wide">
+    <header class="modal__header">
+      <div>
+        <p class="f2b-modal__eyebrow muted">Log lines</p>
+        <h2 class="modal__title" id="f2b-lines-title" data-f2b-lines-title>Address</h2>
+        <p class="text-muted">What this address did in the last 24 hours, newest first.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close log lines"></button>
+    </header>
+    <div class="modal__body">
+      <p class="f2b-modal__status muted" role="status" aria-live="polite" data-f2b-lines-status>Loading…</p>
+      <div class="table-wrapper" data-f2b-lines-wrapper hidden>
+        <table class="table f2b-lines">
+          <caption class="visually-hidden">Log entries for the selected address</caption>
+          <thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Request</th><th scope="col">Status</th></tr></thead>
+          <tbody data-f2b-lines-body></tbody>
+        </table>
+      </div>
+    </div>
+    <footer class="modal__footer f2b-modal__footer">
+      <button type="button" class="button button--secondary" data-f2b-lines-block hidden
+              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+      <span class="f2b-modal__spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+    </footer>
+  </div>
+</div>
+
+<div class="modal" id="f2b-block-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-block-title" hidden>
+  <div class="modal__panel">
+    <header class="modal__header">
+      <div>
+        <p class="f2b-modal__eyebrow muted">Block an address</p>
+        <h2 class="modal__title" id="f2b-block-title" data-f2b-block-title>Block address</h2>
+        <p class="text-muted">MyPortal can't block addresses itself. Copy this command and run it on the MyPortal server.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close block command"></button>
+    </header>
+    <div class="modal__body">
+      <p class="f2b-note f2b-note--danger" data-f2b-block-warning hidden></p>
+      {% if manual.jail and manual.jail.loaded and manual.jail.running %}
+        {% if not manual.jail.permanent %}
+        <p class="f2b-note f2b-note--danger">The Manual blocks jail isn't set to block permanently (its ban time is {{ manual.jail.bantime }} seconds). Set <code>bantime = -1</code> in <code>/etc/fail2ban/jail.d/myportal-manual.local</code> and reload Fail2ban.</p>
+        {% endif %}
+      {% else %}
+      <div class="f2b-note f2b-note--danger" data-f2b-manual-setup>
+        <p class="f2b-setup__intro">
+          {%- if f2b.snapshot.state == "ok" -%}
+          The Manual blocks jail isn't set up on this server yet, so the command below will fail. Install it once from the MyPortal folder:
+          {%- else -%}
+          MyPortal can't see Fail2ban right now. If you haven't installed the Manual blocks jail yet, do it once from the MyPortal folder:
+          {%- endif -%}
+        </p>
+        <pre class="f2b-setup__commands"><code>sudo cp deploy/fail2ban/myportal-manual.conf /etc/fail2ban/filter.d/
+sudo cp deploy/fail2ban/myportal-manual.local /etc/fail2ban/jail.d/
+sudo fail2ban-client reload</code></pre>
+      </div>
+      {% endif %}
+      <p class="f2b-command__jail">Goes into the <strong>Manual blocks</strong> jail (<code>myportal-manual</code>), which only holds addresses blocked by hand. The block is permanent until you run the undo command.</p>
+      <div class="f2b-command">
+        <p class="form-label" id="f2b-block-command-label">Block</p>
+        <div class="f2b-command__row">
+          <code class="f2b-command__text" id="f2b-block-command" aria-labelledby="f2b-block-command-label" data-f2b-block-command></code>
+          <button type="button" class="button button--secondary button--small" data-f2b-copy="f2b-block-command">Copy<span class="visually-hidden"> block command</span></button>
+        </div>
+      </div>
+      <div class="f2b-command">
+        <p class="form-label" id="f2b-unblock-command-label">Undo later <span class="f2b-optional-tag muted">optional</span></p>
+        <div class="f2b-command__row">
+          <code class="f2b-command__text" id="f2b-unblock-command" aria-labelledby="f2b-unblock-command-label" data-f2b-unblock-command></code>
+          <button type="button" class="button button--ghost button--small" data-f2b-copy="f2b-unblock-command">Copy<span class="visually-hidden"> undo command</span></button>
+        </div>
+      </div>
+      <p class="muted f2b-command__help">Fail2ban blocks the address on the web ports and keeps the block after restarts. It shows under <strong>Blocked now</strong> as <em>Manual blocks</em> after the next ban snapshot, about a minute later.</p>
+      <p class="visually-hidden" role="status" aria-live="polite" data-f2b-copy-status></p>
+    </div>
+    <footer class="modal__footer f2b-modal__footer">
+      <span class="f2b-modal__spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+    </footer>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/fail2ban.js') }}" defer></script>
 {% endblock %}

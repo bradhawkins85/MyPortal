@@ -31,12 +31,24 @@ host (usually `/etc/fail2ban`). Adjust the `logpath` to match the value set in
 ```bash
 sudo cp deploy/fail2ban/myportal-auth.conf /etc/fail2ban/filter.d/
 sudo cp deploy/fail2ban/myportal-auth.local /etc/fail2ban/jail.d/
+sudo cp deploy/fail2ban/myportal-manual.conf /etc/fail2ban/filter.d/
+sudo cp deploy/fail2ban/myportal-manual.local /etc/fail2ban/jail.d/
 ```
 
-The filter matches the `AUTH LOGIN FAIL` lines written by the application, while
-the jail applies a five-attempt limit over five minutes and bans the offending
-IP for one hour by default. Tweak `maxretry`, `findtime`, and `bantime` to suit
-your policy.
+The `myportal-auth` filter matches the `AUTH LOGIN FAIL` lines written by the
+application, while the jail applies a five-attempt limit over five minutes and
+bans the offending IP for one hour by default. Tweak `maxretry`, `findtime`,
+and `bantime` to suit your policy.
+
+The `myportal-manual` jail is the **Manual blocks** list. Its filter never
+matches anything, so it only ever holds addresses an admin blocks by hand
+(see **Block command** below), and every block in it is permanent
+(`bantime = -1`) until someone removes it. Keeping manual blocks in their own
+jail means you always know which jail to unblock from. Fail2ban 0.11 or later
+keeps permanent bans in its database, so they come back after Fail2ban or the
+server restarts. Like the other MyPortal jails it blocks the web ports
+(`port = http,https`); change `banaction` to `iptables-allports` in
+`myportal-manual.local` if you want manual blocks to cover every port.
 
 ## 3. Restart Fail2ban and verify
 
@@ -45,6 +57,7 @@ Reload Fail2ban so it picks up the new configuration:
 ```bash
 sudo systemctl restart fail2ban
 sudo fail2ban-client status myportal-auth
+sudo fail2ban-client status myportal-manual
 ```
 
 Trigger a test failure (for example by attempting a login with an invalid
@@ -78,7 +91,17 @@ to see, without signing in to the server:
   IP now (**Known**), one they reported before (**Historical**), or neither
   (**Unknown**). **Reported by** names the devices. MyPortal keeps every WAN
   IP a tray agent reports, so historical matches survive an address change.
-  IPv6 addresses must match exactly.
+  IPv6 addresses must match exactly. Each row's **Actions** menu offers:
+  - **View log lines**: everything that address did in the last 24 hours
+    (up to the newest 200 entries): sign-ins, failures, bot scans and each
+    request with its method, path and status.
+  - **Block command**: a `sudo fail2ban-client set myportal-manual banip <address>`
+    command to copy and run on the server, plus the matching `unbanip`
+    command. The block goes into the **Manual blocks** jail and is permanent
+    until you run the `unbanip` command. MyPortal never blocks anyone itself.
+    The page warns before you block an address your tray agents report, or a
+    private address, and shows the install commands if the Manual blocks jail
+    isn't set up yet.
 
 The page is view only. MyPortal runs without root access, so it can't talk to
 Fail2ban directly. Instead, a small root job,
