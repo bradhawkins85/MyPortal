@@ -1,0 +1,7 @@
+{
+  "guid": "69bee649-4c65-4dce-acdb-810bcf9ba278",
+  "occurred_at": "2026-12-04T12:55Z",
+  "change_type": "Improvement",
+  "summary": "After booking a time, customers now see their confirmation in the same tidy card as their current booking, with the technician, day, time and time zone laid out clearly.",
+  "content_hash": "13765b19f0e4ebc02fc3c76e6611ec7b657e99c58760ba9fe03d64586efabb16"
+}
