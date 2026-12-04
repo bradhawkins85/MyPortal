@@ -61,13 +61,28 @@
     {% if booked or s.current_booking or cancelled or s.other_appointments or (not booked and not s.kinds) %}
     <div class="pb-card__notices">
     {% if booked %}
-    <div class="pb-confirmed pb-confirmed--success" role="status" aria-live="polite">
-      <h2 class="pb-section__title">You're booked</h2>
-      <p><strong>{{ booked.kind_label }}</strong> with {{ booked.technician }}</p>
-      <p>{{ booked.date_label }}, {{ booked.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
-      <p><a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a></p>
-      <p class="pb-muted">Keep this page's link: you can come back to it to move or cancel your booking.</p>
-    </div>
+    <section class="pb-current pb-current--confirmed" role="status" aria-live="polite" aria-labelledby="pb-booked-title">
+      <h2 class="pb-summary__eyebrow" id="pb-booked-title">You're booked</h2>
+      <div class="pb-current__card">
+        <div class="pb-current__identity">
+          <span class="pb-summary__avatar" aria-hidden="true">{{ (booked.technician or "?")[:1] | upper }}</span>
+          <div class="pb-current__what">
+            <p class="pb-summary__name">{{ booked.kind_label }} with {{ booked.technician }}</p>
+            <p class="pb-muted pb-summary__role">Your technician</p>
+          </div>
+          <span class="status status--success pb-current__status">Confirmed</span>
+        </div>
+        <dl class="pb-summary__facts pb-current__facts">
+          <div><dt>Day</dt><dd>{{ booked.date_label }}</dd></div>
+          <div><dt>Time</dt><dd>{{ booked.time_label }}</dd></div>
+          <div><dt>Time zone</dt><dd>{{ s.timezone }}</dd></div>
+        </dl>
+        <div class="pb-current__actions">
+          <a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a>
+        </div>
+        <p class="pb-muted pb-current__hint">Keep this page's link: you can come back to it to move or cancel your booking.</p>
+      </div>
+    </section>
     {% elif s.current_booking %}
     <section class="pb-current" data-pb-current aria-labelledby="pb-current-title">
       <p class="pb-summary__eyebrow" id="pb-current-title">Current booking</p>

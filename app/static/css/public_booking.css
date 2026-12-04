@@ -639,11 +639,6 @@
   display: none;
 }
 
-.pb-confirmed--success {
-  border-color: color-mix(in srgb, var(--hf-success) 45%, transparent);
-  background: color-mix(in srgb, var(--hf-success) 10%, transparent);
-}
-
 .pb-confirmed,
 .pb-other {
   display: grid;
