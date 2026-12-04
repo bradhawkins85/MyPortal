@@ -93,22 +93,22 @@ async def test_lookup_staff_by_phone_fallback_to_normalized():
 
 @pytest.mark.asyncio
 async def test_lookup_staff_by_phone_fallback_to_partial():
-    """Test that lookup falls back to partial match (last 10 digits)."""
+    """Numbers saved in another format are found by comparing digits alone."""
     from app.repositories import call_recordings as repo
-    
-    with patch.object(repo.db, "fetch_one", new_callable=AsyncMock) as mock_fetch_one:
-        # All exact matches return None, partial match returns result
-        # Need 4 Nones: E.164, original, normalized, then partial match succeeds
-        mock_fetch_one.side_effect = [None, None, None, {"id": 42}]
-        
-        # Use a number with spaces so normalized differs from original
+
+    rows = [{"id": 42, "company_id": 1, "mobile_phone": "0412\u00a0345\u00a0678"}]
+    with patch.object(repo.db, "fetch_one", new_callable=AsyncMock) as mock_fetch_one, \
+         patch.object(repo.db, "fetch_all", new_callable=AsyncMock) as mock_fetch_all:
+        mock_fetch_one.return_value = None
+        mock_fetch_all.return_value = rows
+
         result = await repo.lookup_staff_by_phone("+61 412 345 678")
-        
+
         assert result == 42
-        assert mock_fetch_one.call_count == 4
-        # Last call should use LIKE with last 10 digits
-        last_call_args = mock_fetch_one.call_args_list[-1]
-        assert "LIKE" in str(last_call_args)
+        assert mock_fetch_one.call_count == 3
+        sql, params = mock_fetch_all.call_args.args
+        assert "LIKE" in sql
+        assert params == ("%4%1%2%3%4%5%6%7%8",)
 
 
 @pytest.mark.asyncio
@@ -135,6 +135,7 @@ async def test_lookup_staff_by_phone_no_match():
     with patch.object(repo.db, "fetch_one", new_callable=AsyncMock) as mock_fetch_one:
         mock_fetch_one.return_value = None
         
-        result = await repo.lookup_staff_by_phone("+9999999999")
+        with patch.object(repo.db, "fetch_all", new_callable=AsyncMock, return_value=[]):
+            result = await repo.lookup_staff_by_phone("+9999999999")
         
         assert result is None

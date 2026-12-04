@@ -6,6 +6,7 @@ from typing import Any
 
 from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
+from app.repositories import phone_contacts
 
 
 async def _get_default_labour_type_id() -> int | None:
@@ -637,16 +638,11 @@ async def lookup_staff_by_phone(phone_number: str) -> int | None:
         if row:
             return int(row["id"])
     
-    # Try partial match (last 10 digits)
-    if len(normalized) >= 10:
-        last_digits = normalized[-10:]
-        row = await db.fetch_one(
-            "SELECT id FROM staff WHERE mobile_phone LIKE %s LIMIT 1",
-            (f"%{last_digits}",)
-        )
-        if row:
-            return int(row["id"])
-    
+    # Compare on digits alone so +61400000000 matches 0400 000 000.
+    staff = await phone_contacts.find_staff_by_phone(phone_number, include_landline=False)
+    if staff:
+        return int(staff["id"])
+
     return None
 
 
@@ -654,15 +650,12 @@ async def lookup_staff_by_phone(phone_number: str) -> int | None:
 _lookup_staff_by_phone = lookup_staff_by_phone
 
 
-_NATIONAL_NUMBER_DIGITS = 9
-
-
 async def lookup_staff_contact_by_phone(phone_number: str) -> int | None:
     """Find the staff contact for a caller's number on mobile or landline.
 
     Tries :func:`lookup_staff_by_phone` first, then exact landline matches,
-    then compares the last nine digits (the national number) so that
-    ``61407638672``, ``+61 407 638 672`` and ``0407 638 672`` all match.
+    then compares digits alone so that ``61407638672``,
+    ``+61 407 638 672`` and ``0407 638 672`` all match.
     """
     staff_id = await lookup_staff_by_phone(phone_number)
     if staff_id:
@@ -677,31 +670,8 @@ async def lookup_staff_contact_by_phone(phone_number: str) -> int | None:
         if row:
             return int(row["id"])
 
-    digits = "".join(c for c in phone_number if c.isdigit())
-    if len(digits) < _NATIONAL_NUMBER_DIGITS:
-        return None
-    pattern = f"%{digits[-_NATIONAL_NUMBER_DIGITS:]}"
-    row = await db.fetch_one(
-        """
-        SELECT id FROM staff
-        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
-        ORDER BY id ASC LIMIT 1
-        """,
-        (pattern,),
-    )
-    if row:
-        return int(row["id"])
-    row = await db.fetch_one(
-        """
-        SELECT id FROM staff
-        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(landline_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', '') LIKE %s
-        ORDER BY id ASC LIMIT 1
-        """,
-        (pattern,),
-    )
-    if row:
-        return int(row["id"])
-    return None
+    staff = await phone_contacts.find_staff_by_phone(phone_number, include_landline=True)
+    return int(staff["id"]) if staff else None
 
 
 async def set_ai_match_result(

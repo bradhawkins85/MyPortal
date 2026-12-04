@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.features.receive_sms import routes as receive_sms_routes
+from app.repositories import phone_contacts
 from app.services import ai_ticket_matching
 from app.services import call_recordings as call_recordings_service
 
@@ -535,29 +536,20 @@ def test_phone_match_variants_cover_international_and_national_forms():
 
 
 def test_call_contact_matches_user_stored_in_national_format(monkeypatch):
-    from app.repositories import users as users_repo
-
-    looked_up: list[str] = []
-
-    async def get_user_by_phone(phone):
-        looked_up.append(phone)
-        return {"id": 5, "company_id": 4} if phone == "0400000000" else None
-
     async def no_staff(_phone):
         return None
 
-    monkeypatch.setattr(users_repo, "get_user_by_phone", get_user_by_phone)
+    monkeypatch.setattr(
+        phone_contacts, "db", _PhoneDB(users=[{"id": 5, "company_id": 4, "mobile_phone": "0400\u00a0000\u00a0000"}])
+    )
     monkeypatch.setattr(call_recordings_service.call_recordings_repo, "lookup_staff_contact_by_phone", no_staff)
 
     contact = asyncio.run(call_recordings_service._call_contact({"phone_number": "+61400000000"}))
 
     assert contact == {"requester_id": 5, "requester_staff_id": None, "company_id": 4}
-    assert looked_up == ["61400000000", "0400000000"]
 
 
 def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
-    from app.repositories import users as users_repo
-
     async def no_user(_phone):
         return None
 
@@ -569,7 +561,7 @@ def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
         assert staff_id == 8
         return 4
 
-    monkeypatch.setattr(users_repo, "get_user_by_phone", no_user)
+    monkeypatch.setattr(phone_contacts, "find_user_by_phone", no_user)
     monkeypatch.setattr(call_recordings_service.call_recordings_repo, "lookup_staff_contact_by_phone", staff_lookup)
     monkeypatch.setattr(call_recordings_service.call_recordings_repo, "get_staff_company_id", staff_company)
 
@@ -617,7 +609,7 @@ class _PhoneDB:
     ],
 )
 def test_sms_contact_matches_user_mobile_in_any_format(monkeypatch, stored):
-    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": stored}]))
+    monkeypatch.setattr(phone_contacts, "db", _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": stored}]))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
@@ -627,7 +619,7 @@ def test_sms_contact_matches_user_mobile_in_any_format(monkeypatch, stored):
 @pytest.mark.parametrize("column", ["mobile_phone", "landline_phone"])
 def test_sms_contact_matches_staff_mobile_or_landline_with_company(monkeypatch, column):
     row = {"id": 3, "company_id": 6, "mobile_phone": None, "landline_phone": None, column: "0400\u00a0000\u00a0000"}
-    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(staff=[row]))
+    monkeypatch.setattr(phone_contacts, "db", _PhoneDB(staff=[row]))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
@@ -639,7 +631,7 @@ def test_sms_contact_prefers_full_number_over_national_suffix(monkeypatch):
         {"id": 1, "company_id": 1, "mobile_phone": "+44 7400 000 000", "landline_phone": None},
         {"id": 2, "company_id": 2, "mobile_phone": "0400 000 000", "landline_phone": None},
     ]
-    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(staff=staff))
+    monkeypatch.setattr(phone_contacts, "db", _PhoneDB(staff=staff))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
@@ -651,7 +643,7 @@ def test_sms_contact_unknown_number_has_no_requester(monkeypatch):
         users=[{"id": 2, "company_id": 1, "mobile_phone": "0411 111 111"}],
         staff=[{"id": 5, "company_id": 1, "mobile_phone": "0400 000 001", "landline_phone": None}],
     )
-    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+    monkeypatch.setattr(phone_contacts, "db", fake_db)
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
@@ -661,7 +653,7 @@ def test_sms_contact_unknown_number_has_no_requester(monkeypatch):
 
 def test_sms_contact_short_sender_skips_lookup(monkeypatch):
     fake_db = _PhoneDB()
-    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+    monkeypatch.setattr(phone_contacts, "db", fake_db)
 
     contact = asyncio.run(receive_sms_routes._find_contact("12345"))
 
