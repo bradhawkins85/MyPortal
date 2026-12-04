@@ -1,0 +1,7 @@
+{
+  "guid": "f66c65d8-e379-4216-9d05-fb945e0e4f71",
+  "occurred_at": "2026-12-04T12:10Z",
+  "change_type": "Fix",
+  "summary": "The customer booking page now shows a month calendar beside the day's free times, so customers can go back to an earlier day after choosing a later one and switch times between 12-hour and 24-hour display.",
+  "content_hash": "2039807b8dff56dd2bcfbf975bcfc9565f7d3fc62af0663812f2883081b6d5d9"
+}
