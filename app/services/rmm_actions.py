@@ -103,7 +103,7 @@ async def raise_ticket(
         company_id=company_id,
         assigned_user_id=None,
         priority=priority,
-        status="open",
+        status=None,
         category=None,
         module_slug="rmm",
         external_reference=reference,

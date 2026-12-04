@@ -59,7 +59,7 @@ async def _create_change_ticket(
         company_id=int(subscription["customer_id"]),
         assigned_user_id=None,
         priority="normal",
-        status="open",
+        status=None,
         category="subscription",
         module_slug="subscriptions",
         external_reference=f"subscription-change:{subscription['id']}:{change_type}",

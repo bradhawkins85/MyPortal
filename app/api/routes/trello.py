@@ -716,7 +716,7 @@ async def _handle_create_card(
             company_id=company_id,
             assigned_user_id=None,
             priority="normal",
-            status="open",
+            status=None,
             category=None,
             module_slug=trello_service.TRELLO_MODULE_SLUG,
             external_reference=trello_service.card_external_reference(card_id),

@@ -239,7 +239,7 @@ async def ensure_device_setup_ticket(device: dict[str, Any]) -> None:
                             f"Console user: {current.get('console_user') or 'Not reported'}\n"
                         ),
                         requester_id=None, company_id=int(company_id),
-                        assigned_user_id=None, priority="normal", status="open",
+                        assigned_user_id=None, priority="normal", status=None,
                         category=None, module_slug="tray",
                         external_reference=reference, trigger_automations=True,
                     )

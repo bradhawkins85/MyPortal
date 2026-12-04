@@ -510,7 +510,7 @@ async def _maybe_create_alert_ticket(
             company_id=company_id,
             assigned_user_id=None,
             priority="normal",
-            status="open",
+            status=None,
             category=None,
             module_slug=_ALERT_MODULE_SLUG,
             external_reference=external_reference,

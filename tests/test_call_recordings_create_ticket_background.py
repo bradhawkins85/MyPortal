@@ -7,6 +7,7 @@ import pytest
 
 from app.repositories import tickets as tickets_repo
 from app.services import call_recordings as service
+from app.services import tickets as tickets_service
 
 RECORDING = {
     "id": 5,
@@ -33,6 +34,9 @@ def env(monkeypatch):
         state["tickets"][77] = ticket
         return dict(ticket)
 
+    async def resolve_status(value):
+        return value or "new"
+
     async def get_ticket(tid):
         return dict(state["tickets"][tid]) if tid in state["tickets"] else None
 
@@ -57,6 +61,7 @@ def env(monkeypatch):
     monkeypatch.setattr(service.call_recordings_repo, "get_call_recording_by_id", get_recording)
     monkeypatch.setattr(service.call_recordings_repo, "link_recording_to_ticket", link)
     monkeypatch.setattr(tickets_repo, "create_ticket", create_ticket)
+    monkeypatch.setattr(tickets_service, "resolve_status_or_default", resolve_status)
     monkeypatch.setattr(tickets_repo, "get_ticket", get_ticket)
     monkeypatch.setattr(tickets_repo, "update_ticket", update_ticket)
     monkeypatch.setattr(tickets_repo, "create_reply", create_reply)
@@ -126,3 +131,10 @@ async def test_background_summary_failure_leaves_ticket_intact(env, monkeypatch)
 
     assert env["updates"] == []
     assert env["tickets"][77]["id"] == 77
+
+
+@pytest.mark.asyncio
+async def test_recording_ticket_uses_configured_default_status(env):
+    env["allowed"] = False
+    await service.create_ticket_from_recording(5, company_id=3, user_id=1)
+    assert env["tickets"][77]["status"] == "new"

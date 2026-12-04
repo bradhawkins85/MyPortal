@@ -73,7 +73,7 @@ async def handle_attempt_result(
         ticket = await tickets_service.create_ticket(
             subject=f"Voice Monitor failure: {_safe(endpoint.get('display_label'), 120)}",
             description=_description(endpoint, attempt), requester_id=None,
-            company_id=company_id, assigned_user_id=None, priority="high", status="open",
+            company_id=company_id, assigned_user_id=None, priority="high", status=None,
             category="Voice Monitor", module_slug="voice-monitor",
             external_reference=incident_key(company_id, endpoint_id),
             send_creation_notification=False,
