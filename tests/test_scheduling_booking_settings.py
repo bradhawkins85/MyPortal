@@ -14,7 +14,8 @@ from app.repositories import appointments as repo
 from app.services import scheduling
 
 MIGRATIONS = (Path("migrations/582_technician_scheduling.sql"), Path("migrations/614_scheduling_booking_settings.sql"),
-              Path("migrations/620_scheduling_booking_ticket_status.sql"))
+              Path("migrations/620_scheduling_booking_ticket_status.sql"),
+              Path("migrations/621_scheduling_booking_notify_technician.sql"))
 
 
 def test_defaults_keep_the_external_link():
@@ -28,7 +29,7 @@ def test_parse_booking_settings():
     values = scheduling.parse_booking_settings_form({"booking_mode": "native", "booking_min_notice_minutes": "60",
                                                      "booking_horizon_days": "90", "booking_emails": "1"})
     assert values == {"booking_mode": "native", "booking_min_notice_minutes": 60, "booking_horizon_days": 60,
-                      "booking_emails": True, "booking_ticket_status": None}
+                      "booking_emails": True, "booking_ticket_status": None, "booking_notify_technician": False}
     assert scheduling.parse_booking_settings_form({"booking_mode": "external"})["booking_emails"] is False
 
 
@@ -89,7 +90,8 @@ def test_migration_runs_on_sqlite():
         for statement in db._split_sql_statements(db._adapt_sql_for_sqlite(migration.read_text(encoding="utf-8"))):
             connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
     assert connection.execute("SELECT booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails, "
-                              "booking_ticket_status FROM scheduling_settings").fetchone() == ("external", 120, 30, 1, None)
+                              "booking_ticket_status, booking_notify_technician FROM scheduling_settings").fetchone() == (
+        "external", 120, 30, 1, None, 0)
 
 
 @pytest.mark.asyncio
@@ -172,7 +174,7 @@ async def test_save_booking_settings_binds_ticket_status(monkeypatch):
                                       "booking_ticket_status": "booked"})
     sql, params = calls[-1]
     assert sql.startswith("UPDATE") and "booking_ticket_status = %s" in sql
-    assert sql.count("%s") == len(params) and params[-1] == "booked"
+    assert sql.count("%s") == len(params) and params[4] == "booked"
 
 
 @pytest.mark.asyncio
@@ -208,3 +210,37 @@ async def test_booking_ticket_statuses_leave_out_closed_ones(monkeypatch):
         {"tech_status": "closed", "tech_label": "Closed"}]))
     monkeypatch.setattr(booking_links, "is_closed_status", AsyncMock(side_effect=lambda s: s == "closed"))
     assert [item["tech_status"] for item in await routes._booking_ticket_statuses()] == ["open", "booked"]
+
+
+def test_parse_booking_notify_technician():
+    assert scheduling.parse_booking_settings_form({"booking_mode": "native", "booking_notify_technician": "1"})[
+        "booking_notify_technician"] is True
+    assert scheduling.parse_booking_settings_form({"booking_mode": "native"})["booking_notify_technician"] is False
+
+
+@pytest.mark.asyncio
+async def test_load_settings_reads_booking_notify_technician(monkeypatch):
+    monkeypatch.setattr(repo, "get_settings", AsyncMock(return_value={"booking_notify_technician": 1}))
+    assert (await scheduling.load_settings()).booking_notify_technician is True
+    monkeypatch.setattr(repo, "get_settings", AsyncMock(return_value={}))
+    assert (await scheduling.load_settings()).booking_notify_technician is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exists", [True, False])
+async def test_save_booking_settings_binds_notify_technician(monkeypatch, exists):
+    calls = []
+
+    async def fetch_one(sql, params=None):
+        return {"id": 1} if exists else None
+
+    async def execute(sql, params=None):
+        calls.append((sql, tuple(params or ())))
+
+    monkeypatch.setattr(db, "fetch_one", fetch_one)
+    monkeypatch.setattr(db, "execute", execute)
+    await repo.save_booking_settings({"booking_mode": "native", "booking_min_notice_minutes": 60,
+                                      "booking_horizon_days": 30, "booking_emails": True,
+                                      "booking_notify_technician": True})
+    sql, params = calls[-1]
+    assert "booking_notify_technician" in sql and sql.count("%s") == len(params) and params[-1] == 1

@@ -26,6 +26,13 @@ The same card sets:
   run. Moving or cancelling a booking leaves the status alone. Only open
   statuses are offered, so the booking link keeps working. External booking
   links can't report bookings back, so this applies to MyPortal booking only.
+- **Email the assigned technician when a customer books** – optional, off by
+  default. When a customer books a new time through the ticket's booking
+  link, the ticket's technician is emailed the kind, time, customer and
+  company, the phone number or address given, any notes, and a link to the
+  ticket. Moving or cancelling a booking doesn't send it. Nothing is sent if
+  the technician has no email address, and a failed email never undoes the
+  booking.
 
 ## What customers can book
 

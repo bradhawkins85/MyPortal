@@ -1,0 +1,11 @@
+{#- Sent to the assigned technician when a customer books through the ticket's booking link (app/services/booking_emails.py). -#}
+<p>Hi{% if technician_name %} {{ technician_name }}{% endif %},</p>
+<p>{{ customer_name or "A customer" }}{% if company_name %} ({{ company_name }}){% endif %} booked a time with you through their booking link.</p>
+<table role="presentation" cellpadding="4" cellspacing="0">
+  <tr><th align="left">What</th><td>{{ kind }}</td></tr>
+  <tr><th align="left">When</th><td>{{ when.date }}, {{ when.start_time }}–{{ when.end_time }} ({{ when.timezone }})</td></tr>
+  {% if where %}<tr><th align="left">{{ "Call on" if is_phone else "Where" }}</th><td>{{ where }}</td></tr>{% endif %}
+  <tr><th align="left">Ticket</th><td>#{{ ticket_number }}{% if ticket_subject %} — {{ ticket_subject }}{% endif %}</td></tr>
+  {% if notes %}<tr><th align="left">Notes</th><td>{{ notes }}</td></tr>{% endif %}
+</table>
+{% if ticket_url %}<p>Open the ticket: <a href="{{ ticket_url }}">{{ ticket_url }}</a></p>{% endif %}

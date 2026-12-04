@@ -1,0 +1,7 @@
+{
+  "guid": "842858ad-4fe5-4fbb-a974-0d7b02b1b733",
+  "occurred_at": "2026-12-04T12:51Z",
+  "change_type": "Feature",
+  "summary": "Super admins can choose to email a ticket's assigned technician whenever a customer books a new time through the ticket's booking link.",
+  "content_hash": "93ecc94dcf41cf1d698dabeaa9c5c8c794c6f5f674ff3f2e0a0579c3af974db2"
+}

@@ -213,3 +213,35 @@ async def test_reinstated_booking_gets_a_newer_sequence_than_its_cancellation(ma
     await booking_emails.send("confirmed", {**APPOINTMENT, "ics_sequence": 2}, settings=SETTINGS)
     assert b"SEQUENCE:3" in mail[0]["attachments"][0]["content"]
     repo.next_ics_sequence.assert_awaited_once_with(42)
+
+
+NOTIFY = scheduling.Settings(timezone="Australia/Brisbane", booking_mode="native", booking_notify_technician=True)
+
+
+@pytest.mark.asyncio
+async def test_technician_is_told_about_a_new_booking(mail):
+    phone = {**APPOINTMENT, "kind": "phone", "location": None, "contact_phone": "0400 111 222",
+             "notes": "Call after <lunch>"}
+    assert await booking_emails.notify_technician(phone, settings=NOTIFY, customer_name="Jo Bloggs",
+                                                  company_name="Acme") is True
+    [message] = mail
+    assert message["recipients"] == ["alex@msp.example"]
+    assert message["subject"] == "New booking: Phone call on Tuesday 08 December 2026 at 09:00 (ticket #1234)"
+    for body in (message["html_body"], message["text_body"]):
+        assert "Hi Alex" in body and "Jo Bloggs (Acme)" in body and "0400 111 222" in body
+        assert "https://portal.example.com/admin/tickets/7" in body and "/public/book/" not in body
+    assert "Call after &lt;lunch&gt;" in message["html_body"] and "Call after <lunch>" in message["text_body"]
+    assert not message.get("attachments")
+
+
+@pytest.mark.asyncio
+async def test_no_technician_email_when_switched_off_or_no_address(mail):
+    assert await booking_emails.notify_technician(APPOINTMENT, settings=SETTINGS) is False
+    assert await booking_emails.notify_technician({**APPOINTMENT, "technician_email": " "}, settings=NOTIFY) is False
+    assert mail == []
+
+
+@pytest.mark.asyncio
+async def test_technician_email_failure_is_logged_not_raised(mail, monkeypatch):
+    monkeypatch.setattr(booking_emails, "_send_email", AsyncMock(side_effect=RuntimeError("smtp down")))
+    assert await booking_emails.notify_technician(APPOINTMENT, settings=NOTIFY) is False

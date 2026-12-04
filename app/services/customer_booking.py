@@ -350,6 +350,18 @@ async def _email(action: str, appointment: Mapping[str, Any], context: Context) 
         logger.warning("Booking email for appointment {} failed: {}", appointment.get("id"), exc)
 
 
+async def _notify_technician(appointment: Mapping[str, Any], context: Context) -> None:
+    """Email the assigned technician about a new booking; a failure never undoes the booking."""
+
+    person = context.requester or context.requester_staff or {}
+    name = " ".join(str(person.get(key) or "").strip() for key in ("first_name", "last_name")).strip()
+    try:
+        await booking_emails.notify_technician(appointment, settings=context.settings, customer_name=name,
+                                               company_name=str((context.company or {}).get("name") or ""))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Technician email for appointment {} failed: {}", appointment.get("id"), exc)
+
+
 async def _audit(action: str, appointment: Mapping[str, Any]) -> None:
     from app.services import audit as audit_service
 
@@ -541,6 +553,8 @@ async def _after(action: str, context: Context, saved: dict[str, Any], entered_p
     await _remember_phone(context, entered_phone)
     await _audit(audit, saved)
     await _email(action, saved, context)
+    if action == "confirmed":
+        await _notify_technician(saved, context)
     return saved
 
 

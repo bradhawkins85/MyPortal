@@ -791,3 +791,57 @@ def test_ticket_status_failure_keeps_the_booking(client, world, monkeypatch):
     statuses.update.side_effect = RuntimeError("db down")
     response = _post(client)
     assert response.status_code == 200 and "You're booked" in response.text and len(world.saved) == 1
+
+
+class TechnicianMail:
+    def __init__(self, monkeypatch, *, on=True):
+        monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings(
+            timezone="UTC", booking_mode="native", booking_min_notice_minutes=0, booking_notify_technician=on)))
+        self.sent: list[dict] = []
+        monkeypatch.setattr(booking_emails, "_send_email", self.send_email)
+        monkeypatch.setattr(booking_emails, "_portal_url", lambda: "https://portal.example.com")
+
+    async def send_email(self, **kwargs):
+        self.sent.append(kwargs)
+        return True, None
+
+
+def _with_technician_email(world):
+    original = world.save
+
+    async def save(values, **kwargs):
+        return {**await original(values, **kwargs), "technician_email": "alex@msp.example", "ticket_number": "1234"}
+
+    return save
+
+
+def test_new_booking_emails_the_assigned_technician(client, world, monkeypatch):
+    mail = TechnicianMail(monkeypatch)
+    monkeypatch.setattr(scheduling, "save", _with_technician_email(world))
+    assert _post(client).status_code == 200
+    [message] = mail.sent
+    assert message["recipients"] == ["alex@msp.example"] and "Jo" in message["text_body"]
+    assert "Acme" in message["text_body"] and PHONE in message["text_body"]
+
+
+def test_technician_email_off_by_default(client, world, monkeypatch):
+    mail = TechnicianMail(monkeypatch, on=False)
+    monkeypatch.setattr(scheduling, "save", _with_technician_email(world))
+    assert _post(client).status_code == 200
+    assert mail.sent == []
+
+
+def test_moving_or_cancelling_does_not_email_the_technician(client, world, monkeypatch):
+    monkeypatch.setattr(scheduling, "save", _with_technician_email(world))
+    assert _post(client).status_code == 200
+    mail = TechnicianMail(monkeypatch)
+    assert _post(client, start="2026-12-07T11:00:00Z").status_code == 200
+    assert mail.sent == []
+
+
+def test_technician_email_failure_keeps_the_booking(client, world, monkeypatch):
+    TechnicianMail(monkeypatch)
+    monkeypatch.setattr(booking_emails, "_send_email", AsyncMock(side_effect=RuntimeError("smtp down")))
+    monkeypatch.setattr(scheduling, "save", _with_technician_email(world))
+    response = _post(client)
+    assert response.status_code == 200 and "You're booked" in response.text and len(world.saved) == 1
