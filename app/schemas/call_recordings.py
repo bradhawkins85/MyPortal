@@ -42,6 +42,14 @@ class CallSummary(BaseModel):
     responsibilities: list[CallSummaryResponsibility] = Field(default_factory=list)
 
 
+class CallParticipant(BaseModel):
+    """A person named at the start of a call."""
+
+    name: str
+    role: str = Field(default="unknown", description="caller, callee or unknown.")
+    organisation: str = ""
+
+
 class CallRecordingResponse(BaseModel):
     id: int
     file_path: str
@@ -65,6 +73,18 @@ class CallRecordingResponse(BaseModel):
     ai_summary: Optional[CallSummary] = None
     ai_summary_status: Optional[str] = None
     ai_summary_updated_at: Optional[datetime] = None
+    ai_participant_names: Optional[list[CallParticipant]] = Field(
+        default=None,
+        description="People named in the first 30 seconds of the call; null when not read yet.",
+    )
+    ai_participant_names_status: Optional[str] = None
+    ai_participant_names_at: Optional[datetime] = None
+    ai_should_create_ticket: Optional[bool] = Field(
+        default=None,
+        description="AI view of whether this unlinked call should become a ticket; null when not assessed.",
+    )
+    ai_should_create_ticket_reason: Optional[str] = None
+    ai_should_create_ticket_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     
@@ -75,7 +95,7 @@ class CallRecordingResponse(BaseModel):
     callee_first_name: Optional[str] = None
     callee_last_name: Optional[str] = None
     callee_email: Optional[str] = None
-    linked_ticket_number: Optional[int] = None
+    linked_ticket_number: Optional[int | str] = None
     linked_ticket_subject: Optional[str] = None
     labour_type_name: Optional[str] = None
     labour_type_code: Optional[str] = None
@@ -133,3 +153,23 @@ class AiTicketMatchResponse(BaseModel):
     reason: str = ""
     ticket_id: Optional[int] = None
     tasks_added: list[str] = Field(default_factory=list)
+
+
+class TicketNeedRequest(BaseModel):
+    """Options for checking whether a call should become a ticket."""
+
+    force: bool = Field(default=True, description="Re-check even if the call was already assessed.")
+
+
+class CreateTicketFromRecordingResponse(BaseModel):
+    """The ticket created from a call recording."""
+
+    ticket_id: int
+    ticket_number: int | str = Field(description="The ticket's display number (its id when it has no separate number).")
+    ai_summary_pending: bool = False
+
+
+class ParticipantNamesRequest(BaseModel):
+    """Options for reading the names spoken at the start of a call."""
+
+    force: bool = Field(default=True, description="Read the call again even if names were already found.")

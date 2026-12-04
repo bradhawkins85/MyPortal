@@ -1407,11 +1407,24 @@ async def process_queued_transcriptions() -> dict[str, Any]:
         except Exception as exc:
             logger.error(f"Failed to backfill call summaries: {exc}")
             summaries = {"summarised": 0, "failed": 0, "error": "backfill failed"}
+        # ...and to flag older unfiled calls that may have needed a ticket.
+        try:
+            ticket_needs = await assess_unassessed_recordings()
+        except Exception as exc:
+            logger.error(f"Failed to backfill ticket-need assessments: {exc}")
+            ticket_needs = {"assessed": 0, "error": "backfill failed"}
+        try:
+            participant_names = await name_unnamed_recordings()
+        except Exception as exc:
+            logger.error(f"Failed to backfill call participant names: {exc}")
+            participant_names = {"named": 0, "error": "backfill failed"}
         return {
             "status": "ok",
             "processed": 0,
             "details": "No recordings to process",
             "ai_summaries": summaries,
+            "ticket_needs": ticket_needs,
+            "participant_names": participant_names,
         }
     
     recording = queued_recordings[0]
@@ -1799,7 +1812,8 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
             )
 
             logger.info(f"Successfully transcribed recording {recording_id}")
-            return await _summarise_new_transcription(recording_id, updated)
+            summarised = await _summarise_new_transcription(recording_id, updated)
+            return await _name_participants_after_transcription(recording_id, summarised)
 
     except ValueError:
         # ValueError is raised for known errors (file not found, invalid JSON)
@@ -2190,6 +2204,83 @@ async def _summarise_new_transcription(recording_id: int, fallback: dict[str, An
     return fallback
 
 
+class ParticipantNamesUnavailable(Exception):
+    """The AI could not read the names spoken at the start of a call."""
+
+
+async def identify_call_participants(recording_id: int, *, force: bool = False) -> dict[str, Any]:
+    """Store the names people give in the first 30 seconds of a call.
+
+    Returns the updated recording. Raises ``ValueError`` when the recording is
+    missing or untranscribed, and :class:`ParticipantNamesUnavailable` when the
+    AI gave no usable answer (nothing is stored then, so it is retried).
+    """
+    from app.services import call_participants
+
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not recording:
+        raise ValueError(f"Recording {recording_id} not found")
+    transcription = str(recording.get("transcription") or "").strip()
+    if not transcription:
+        raise ValueError("Recording has no transcription. Please transcribe it first.")
+    if not force and recording.get("ai_participant_names_status"):
+        return recording
+    if not await ai_consent.is_ai_allowed_for_call(recording):
+        await call_recordings_repo.set_participant_names(recording_id, status="skipped")
+    else:
+        people = await call_participants.extract_participant_names(
+            call_participants.transcript_opening(transcription)
+        )
+        if people is None:
+            raise ParticipantNamesUnavailable("The AI could not read the names in this call.")
+        await call_recordings_repo.set_participant_names(recording_id, status="completed", people=people)
+    return await call_recordings_repo.get_call_recording_by_id(recording_id) or recording
+
+
+async def _name_participants_after_transcription(recording_id: int, fallback: dict[str, Any]) -> dict[str, Any]:
+    """Best-effort names right after a (re-)transcription; never fails the transcription."""
+
+    try:
+        named = await identify_call_participants(recording_id, force=True)
+        if named and named.get("transcription"):
+            return named
+    except ParticipantNamesUnavailable:
+        # Clear names read from an earlier transcription so the backfill
+        # reads the new one once the AI is available.
+        try:
+            await call_recordings_repo.set_participant_names(recording_id, status=None)
+        except Exception:  # pragma: no cover - defensive
+            logger.exception(f"Failed to reset participant names for recording {recording_id}")
+    except Exception:
+        logger.exception(f"Failed to read participant names for recording {recording_id}")
+    return fallback
+
+
+_PARTICIPANT_NAMES_BACKFILL_BATCH = 3
+
+
+async def name_unnamed_recordings(*, batch: int = _PARTICIPANT_NAMES_BACKFILL_BATCH) -> dict[str, Any]:
+    """Read names from a few transcribed calls that have not been read yet, newest first.
+
+    Stops at the first call the AI cannot answer for, so nothing is marked
+    while the AI provider is down or not set up.
+    """
+    module = await modules_service.get_module("ollama")
+    if not module or not module.get("enabled"):
+        return {"named": 0, "stopped": "not_configured"}
+    named = 0
+    for candidate in await call_recordings_repo.list_recordings_needing_participant_names(limit=batch):
+        try:
+            await identify_call_participants(candidate["id"])
+        except ParticipantNamesUnavailable:
+            return {"named": named, "stopped": "unusable"}
+        except Exception:
+            logger.exception(f"Failed to read participant names for recording {candidate['id']}")
+            return {"named": named, "stopped": "error"}
+        named += 1
+    return {"named": named}
+
+
 async def summarise_unsummarised_recordings(
     *,
     batch: int = _CALL_SUMMARY_BACKFILL_BATCH,
@@ -2491,6 +2582,118 @@ def _call_minutes_spent(recording: Mapping[str, Any]) -> int | None:
     return _coerce_positive_int(recording.get("minutes_spent"))
 
 
+def _call_ai_context(recording: Mapping[str, Any]) -> dict[str, Any]:
+    call_date = recording.get("call_date")
+    return {
+        "date": call_date.isoformat() if isinstance(call_date, datetime) else None,
+        "contact": _call_party_name(recording),
+        "duration_seconds": recording.get("duration_seconds"),
+    }
+
+
+async def _record_ticket_need(
+    recording_id: int,
+    transcription: str,
+    recording: Mapping[str, Any],
+    *,
+    decision: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Decide and store whether an unfiled call should become a new ticket.
+
+    Uses the answer the matching step already gave when there is one, and
+    otherwise asks the AI. Never raises: the call stays unassessed on failure
+    so the backfill can try again.
+    """
+    from app.services import ai_ticket_matching
+
+    try:
+        needed = (decision or {}).get("needs_ticket")
+        reason = str((decision or {}).get("needs_ticket_reason") or "")
+        if needed is None:
+            assessment = await ai_ticket_matching.assess_call_needs_ticket(
+                transcription, call_context=_call_ai_context(recording)
+            )
+            if assessment is None:
+                return {}
+            needed, reason = assessment["needs_ticket"], assessment.get("reason") or ""
+        await call_recordings_repo.set_should_create_ticket(
+            recording_id, should_create=bool(needed), reason=reason
+        )
+        return {"should_create_ticket": bool(needed), "should_create_ticket_reason": reason}
+    except Exception:
+        logger.exception(f"Could not assess whether recording {recording_id} needs a ticket")
+        return {}
+
+
+class TicketNeedUnavailable(Exception):
+    """The AI could not say whether a call needs a ticket."""
+
+
+async def assess_recording_ticket_need(recording_id: int, *, force: bool = False) -> dict[str, Any]:
+    """Assess whether an unlinked, transcribed call should have become a ticket.
+
+    Returns the updated recording. Raises ``ValueError`` when the recording is
+    missing or untranscribed, and :class:`TicketNeedUnavailable` when the AI
+    gave no usable answer (nothing is stored then).
+    """
+    from app.services import ai_ticket_matching
+
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not recording:
+        raise ValueError(f"Recording {recording_id} not found")
+    transcription = str(recording.get("transcription") or "").strip()
+    if not transcription:
+        raise ValueError("Recording has no transcription. Please transcribe it first.")
+    if recording.get("linked_ticket_id"):
+        return recording
+    if not force and recording.get("ai_should_create_ticket_at"):
+        return recording
+    if not await ai_consent.is_ai_allowed_for_call(recording):
+        await call_recordings_repo.set_should_create_ticket(
+            recording_id, should_create=None, reason="A party to the call opted out of AI processing"
+        )
+    else:
+        assessment = await ai_ticket_matching.assess_call_needs_ticket(
+            transcription, call_context=_call_ai_context(recording)
+        )
+        if assessment is None:
+            raise TicketNeedUnavailable("The AI could not decide whether this call needs a ticket.")
+        await call_recordings_repo.set_should_create_ticket(
+            recording_id,
+            should_create=assessment["needs_ticket"],
+            reason=assessment.get("reason") or "",
+        )
+    return await call_recordings_repo.get_call_recording_by_id(recording_id) or recording
+
+
+_TICKET_NEED_BACKFILL_BATCH = 3
+
+
+async def assess_unassessed_recordings(*, batch: int = _TICKET_NEED_BACKFILL_BATCH) -> dict[str, Any]:
+    """Assess a few calls the AI filed nowhere and never assessed, newest first.
+
+    Lets calls processed before this assessment existed be flagged gradually
+    by the transcription job. Stops at the first call the AI cannot answer for,
+    so nothing is marked while the AI provider is down or not set up.
+    """
+    if not ai_ticket_matching_enabled():
+        return {"assessed": 0, "stopped": "disabled"}
+    module = await modules_service.get_module("ollama")
+    if not module or not module.get("enabled"):
+        return {"assessed": 0, "stopped": "not_configured"}
+    assessed = 0
+    for candidate in await call_recordings_repo.list_recordings_needing_ticket_assessment(limit=batch):
+        try:
+            await assess_recording_ticket_need(candidate["id"])
+        except TicketNeedUnavailable:
+            return {"assessed": assessed, "stopped": "unusable"}
+        except Exception:
+            logger.exception(f"Failed to assess whether recording {candidate['id']} needs a ticket")
+            return {"assessed": assessed, "stopped": "error"}
+        assessed += 1
+    return {"assessed": assessed}
+
+
 async def file_recording_to_open_ticket(recording_id: int, *, force: bool = False) -> dict[str, Any]:
     """Append a transcribed call's notes and follow-up tasks to a related open ticket.
 
@@ -2529,23 +2732,20 @@ async def file_recording_to_open_ticket(recording_id: int, *, force: bool = Fals
     contact = await _call_contact(recording)
     candidates = await ai_ticket_matching.find_open_ticket_candidates(**contact)
     if not candidates:
-        return await _finish("no_candidates", "No open tickets found for the caller or their company")
+        result = await _finish("no_candidates", "No open tickets found for the caller or their company")
+        return {**result, **await _record_ticket_need(recording_id, transcription, recording)}
 
-    call_date = recording.get("call_date")
     decision = await ai_ticket_matching.analyse_call_for_ticket(
         transcription,
         candidates,
-        call_context={
-            "date": call_date.isoformat() if isinstance(call_date, datetime) else None,
-            "contact": _call_party_name(recording),
-            "duration_seconds": recording.get("duration_seconds"),
-        },
+        call_context=_call_ai_context(recording),
     )
     if decision is None:
         return await _finish("failed", "The AI provider gave no usable answer")
     ticket_id = decision.get("ticket_id")
     if not ticket_id:
-        return await _finish("no_match", decision.get("reason") or "Call did not match an open ticket")
+        result = await _finish("no_match", decision.get("reason") or "Call did not match an open ticket")
+        return {**result, **await _record_ticket_need(recording_id, transcription, recording, decision=decision)}
 
     notes = decision.get("notes") or _summary_fallback(transcription)
     reply = await tickets_repo.create_reply(

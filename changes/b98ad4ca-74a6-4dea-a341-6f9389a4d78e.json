@@ -1,0 +1,7 @@
+{
+  "guid": "b98ad4ca-74a6-4dea-a341-6f9389a4d78e",
+  "occurred_at": "2026-12-04T03:58Z",
+  "change_type": "Feature",
+  "summary": "Call Recordings now flags unlinked calls the AI thinks should have become a ticket, shows the names people gave in the first 30 seconds of each call, and lets you choose which columns to show.",
+  "content_hash": "61010bec7026414c828e2612e37fafdf8422ddb6e7d94905dde86db74f8baba1"
+}

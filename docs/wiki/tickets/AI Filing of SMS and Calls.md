@@ -58,6 +58,66 @@ Content-Type: application/json
 { "force": true }
 ```
 
+### Calls that should have become a ticket
+
+When a call is not filed into an open ticket (`no_match` or `no_candidates`),
+the AI also decides whether the call should have become a ticket: a reported
+problem, a request for help, a change, an order or access, or follow-up work
+somebody agreed to. Wrong numbers, sales calls, personal calls, messages
+passed on with no work involved and questions fully answered on the call need
+no ticket.
+
+The **Should Create Ticket** column on **Call Recordings** shows the answer:
+
+- **Yes**: create a ticket or link the call to one. Hover for the reason.
+- **No**: the call needs no ticket.
+- **Has ticket**: the call is already linked to a ticket.
+- **Not assessed**: a party to the call opted out of AI processing.
+
+Choose **Should create ticket** in the recordings filter to list only the
+unlinked calls flagged *Yes*. Calls transcribed before this check existed are
+assessed a few at a time while the transcription queue is idle. To check a
+call again, choose *Check if ticket needed* in its *Actions* menu, or call:
+
+```bash
+POST /api/call-recordings/{recording_id}/assess-ticket-need
+Content-Type: application/json
+
+{ "force": true }
+```
+
+The answer is stored in `ai_should_create_ticket` (`true`, `false` or `null`)
+with `ai_should_create_ticket_reason`.
+
+### People on the call
+
+After a call is transcribed, MyPortal sends only the **first 30 seconds** of
+the transcript to the AI and keeps the names people give there ("Hi, it's
+Sarah from Acme"). They appear in the **People on Call** column, with the
+organisation when one was given, so calls from numbers that are not in
+MyPortal can still be recognised. The recordings search also matches these
+names.
+
+Names are kept only when they were actually spoken in that opening. Calls
+transcribed earlier are read a few at a time while the transcription queue is
+idle. To read a call again, choose *Find names in call* in its *Actions* menu,
+or call:
+
+```bash
+POST /api/call-recordings/{recording_id}/identify-participants
+Content-Type: application/json
+
+{ "force": true }
+```
+
+The names are stored in `ai_participant_names` as a list of `name`, `role`
+(`caller`, `callee` or `unknown`) and `organisation`.
+
+### Choosing columns
+
+Use **Columns** in the page header to hide columns you don't need. Your choice
+is saved to your account.
+
 ## Settings
 
 Both behaviours are on by default and can be turned off in `.env`:
@@ -65,7 +125,7 @@ Both behaviours are on by default and can be turned off in `.env`:
 | Variable | Effect |
 | --- | --- |
 | `RECEIVE_SMS_AI_TICKET_MATCHING` | `false` keeps the original per-number SMS threading. |
-| `CALL_RECORDINGS_AI_TICKET_MATCHING` | `false` stops transcribed calls being filed automatically. The API endpoint still works. |
+| `CALL_RECORDINGS_AI_TICKET_MATCHING` | `false` stops transcribed calls being filed automatically, and stops older calls being checked for whether they need a ticket. The API endpoints still work. |
 
 ## Privacy and safety
 

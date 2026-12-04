@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/tables.html" import table_column_picker %}
 
 {% block header_title %}
   <div class="header-title-menu page-header-bar">
@@ -9,7 +10,7 @@
         type="search"
         id="recording-search"
         class="form-input page-header-toolbar__search"
-        placeholder="Search recordings"
+        placeholder="Search numbers or names"
       />
       <label class="visually-hidden" for="status-filter">Status</label>
       <select id="status-filter" class="form-input page-header-toolbar__select">
@@ -23,7 +24,19 @@
       <select id="linked-filter" class="form-input page-header-toolbar__select">
         <option value="">All Recordings</option>
         <option value="0">Unlinked Only</option>
+        <option value="needs_ticket">Should create ticket</option>
       </select>
+      {{ table_column_picker("recordings", [
+        {"key": "datetime", "label": "Date/Time"},
+        {"key": "phone_number", "label": "Phone Number"},
+        {"key": "participants", "label": "People on Call"},
+        {"key": "duration", "label": "Duration"},
+        {"key": "transcription_status", "label": "Transcription Status"},
+        {"key": "linked_ticket", "label": "Linked Ticket"},
+        {"key": "should_create_ticket", "label": "Should Create Ticket"},
+        {"key": "ai_ticket_match", "label": "AI Ticket Match"},
+        {"key": "actions", "label": "Actions"},
+      ]) }}
     </div>
     <details class="header-title-menu__dropdown" data-header-menu>
       <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
@@ -102,16 +115,18 @@
               <tr>
                 <th data-sort="date" data-column-key="datetime">Date/Time</th>
                 <th data-sort="string" data-column-key="phone_number">Phone Number</th>
+                <th data-sort="string" data-column-key="participants">People on Call</th>
                 <th data-sort="number" data-column-key="duration">Duration</th>
                 <th data-sort="string" data-column-key="transcription_status">Transcription Status</th>
                 <th data-sort="string" data-column-key="linked_ticket">Linked Ticket</th>
+                <th data-sort="string" data-column-key="should_create_ticket">Should Create Ticket</th>
                 <th data-sort="string" data-column-key="ai_ticket_match">AI Ticket Match</th>
                 <th data-column-key="actions">Actions</th>
               </tr>
             </thead>
             <tbody id="recordings-tbody">
               <tr>
-                <td colspan="7" class="data-table__loading">Loading recordings...</td>
+                <td colspan="9" class="data-table__loading">Loading recordings...</td>
               </tr>
             </tbody>
           </table>
@@ -231,6 +246,20 @@
     let currentLinkedFilter = '';
     let statusSummaryRequestId = 0;
 
+    // "needs_ticket" lists unlinked calls the AI says should have become a
+    // ticket; the status summary counts all unlinked calls for it.
+    function appendLinkedFilter(params, { summary = false } = {}) {
+      if (currentLinkedFilter === 'needs_ticket') {
+        if (summary) {
+          params.append('linkedTicketId', '0');
+        } else {
+          params.append('shouldCreateTicket', 'true');
+        }
+      } else if (currentLinkedFilter) {
+        params.append('linkedTicketId', currentLinkedFilter);
+      }
+    }
+
     const STATUS_SUMMARY_KEYS = ['total', 'completed', 'pending', 'processing', 'failed', 'unknown'];
 
     function renderStatusSummary(summary, { loading = false } = {}) {
@@ -268,7 +297,7 @@
       try {
         const params = new URLSearchParams();
         if (currentSearch) params.append('search', currentSearch);
-        if (currentLinkedFilter) params.append('linkedTicketId', currentLinkedFilter);
+        appendLinkedFilter(params, { summary: true });
 
         const queryString = params.toString();
         const response = await fetch(queryString ? `/api/call-recordings/status-summary?${queryString}` : '/api/call-recordings/status-summary');
@@ -324,7 +353,7 @@
     // Load recordings
     async function loadRecordings() {
       const tbody = document.getElementById('recordings-tbody');
-      tbody.innerHTML = '<tr><td colspan="7" class="data-table__loading">Loading...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="data-table__loading">Loading...</td></tr>';
 
       loadStatusSummary();
 
@@ -336,7 +365,7 @@
         
         if (currentSearch) params.append('search', currentSearch);
         if (currentStatusFilter) params.append('transcriptionStatus', currentStatusFilter);
-        if (currentLinkedFilter) params.append('linkedTicketId', currentLinkedFilter);
+        appendLinkedFilter(params);
 
         const response = await fetch(`/api/call-recordings?${params}`);
         if (!response.ok) {
@@ -348,7 +377,7 @@
         console.log('Loaded recordings:', recordings.length);
         
         if (recordings.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No recordings found</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No recordings found</td></tr>';
           return;
         }
 
@@ -376,21 +405,22 @@
               : (rec.duration_seconds ? `${Math.floor(rec.duration_seconds / 60)}:${String(rec.duration_seconds % 60).padStart(2, '0')}` : 'N/A');
             const durationValue = transcriptDur ? transcriptDur.seconds : (rec.duration_seconds || 0);
             const statusBadge = getStatusBadge(rec.transcription_status);
-            const linkedTicket = rec.linked_ticket_number 
-              ? `<a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="cr-ticket-link">#${escapeHtml(rec.linked_ticket_number)}</a>` 
-              : '<span class="text-muted">—</span>';
-            const linkedTicketValue = rec.linked_ticket_number || '';
+            const linkedTicket = getLinkedTicketCell(rec);
+            const shouldCreate = getShouldCreateTicketCell(rec);
+            const participants = getParticipantsCell(rec);
             const aiMatch = getAiMatchCell(rec);
 
             return `
               <tr>
-                <td data-value="${dateValue}">${date}</td>
-                <td data-value="${displayName}">${displayName}</td>
-                <td data-value="${durationValue}">${duration}</td>
-                <td data-value="${rec.transcription_status || ''}">${statusBadge}</td>
-                <td data-value="${linkedTicketValue}">${linkedTicket}</td>
-                <td data-value="${aiMatch.value}">${aiMatch.html}</td>
-                <td>
+                <td data-column-key="datetime" data-value="${escapeHtml(dateValue)}">${date}</td>
+                <td data-column-key="phone_number" data-value="${escapeHtml(displayName)}">${escapeHtml(displayName)}</td>
+                <td data-column-key="participants" data-value="${escapeHtml(participants.value)}">${participants.html}</td>
+                <td data-column-key="duration" data-value="${durationValue}">${duration}</td>
+                <td data-column-key="transcription_status" data-value="${escapeHtml(rec.transcription_status || '')}">${statusBadge}</td>
+                <td data-column-key="linked_ticket" data-value="${escapeHtml(linkedTicket.value)}">${linkedTicket.html}</td>
+                <td data-column-key="should_create_ticket" data-value="${escapeHtml(shouldCreate.value)}">${shouldCreate.html}</td>
+                <td data-column-key="ai_ticket_match" data-value="${escapeHtml(aiMatch.value)}">${aiMatch.html}</td>
+                <td data-column-key="actions">
                   <div class="header-menu" data-header-menu>
                     <button type="button"
                             class="button button--ghost button--small header-menu__button"
@@ -411,6 +441,8 @@
                       ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="viewTranscript(${rec.id})">View Transcript</button>` : ''}
                       ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="createTicket(${rec.id})">Create Ticket</button>` : ''}
                       ${!rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="linkToTicket(${rec.id})">Link to Ticket</button>` : ''}
+                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="assessTicketNeed(${rec.id})">Check if ticket needed</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="identifyParticipants(${rec.id})">Find names in call</button>` : ''}
                       ${rec.transcription_status !== 'completed' ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, false)">Transcribe</button>` : ''}
                       ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, true)">Re-transcribe</button>` : ''}
                     </div>
@@ -420,7 +452,7 @@
             `;
           } catch (err) {
             console.error('Error rendering recording row:', rec, err);
-            return `<tr><td colspan="7" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
+            return `<tr><td colspan="9" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
           }
         }).join('');
         
@@ -441,7 +473,7 @@
         }
       } catch (error) {
         console.error('Error loading recordings:', error);
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger">Error loading recordings</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-danger">Error loading recordings</td></tr>';
       }
     }
 
@@ -449,6 +481,66 @@
       return String(value ?? '').replace(/[&<>"']/g, ch => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
       }[ch]));
+    }
+
+    // Tickets raised in MyPortal have no separate number, so fall back to the id.
+    function getLinkedTicketCell(rec) {
+      if (!rec.linked_ticket_id) {
+        return { value: '', html: '<span class="text-muted">—</span>' };
+      }
+      const number = rec.linked_ticket_number || rec.linked_ticket_id;
+      return {
+        value: String(number),
+        html: `<a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="cr-ticket-link">#${escapeHtml(number)}</a>`,
+      };
+    }
+
+    // Names people gave in the first 30 seconds of the call.
+    const PARTICIPANT_ROLES = { caller: 'caller', callee: 'answered' };
+
+    function getParticipantsCell(rec) {
+      const people = Array.isArray(rec.ai_participant_names) ? rec.ai_participant_names : null;
+      if (rec.ai_participant_names_status === 'skipped') {
+        return { value: '', html: '<span class="text-muted" title="A party to the call opted out of AI processing">AI opted out</span>' };
+      }
+      if (!people) {
+        return { value: '', html: '<span class="text-muted">—</span>' };
+      }
+      if (people.length === 0) {
+        return { value: '', html: '<span class="text-muted" title="Nobody gave a name in the first 30 seconds">No names given</span>' };
+      }
+      const items = people.map((person) => {
+        const details = [PARTICIPANT_ROLES[person.role], person.organisation].filter(Boolean);
+        const detailText = details.length ? ` (${details.join(', ')})` : '';
+        return `<li class="cr-participants__item" title="${escapeHtml(person.name + detailText)}">${escapeHtml(person.name)}${person.organisation ? ` <span class="text-muted">${escapeHtml(person.organisation)}</span>` : ''}</li>`;
+      });
+      return {
+        value: people.map((person) => person.name).join(', '),
+        html: `<ul class="cr-participants">${items.join('')}</ul>`,
+      };
+    }
+
+    // AI view of whether a call no ticket covers should have become one.
+    function getShouldCreateTicketCell(rec) {
+      const reason = rec.ai_should_create_ticket_reason
+        ? ` title="${escapeHtml(rec.ai_should_create_ticket_reason)}"`
+        : '';
+      if (rec.linked_ticket_id) {
+        return { value: 'linked', html: '<span class="text-muted" title="Already linked to a ticket">Has ticket</span>' };
+      }
+      if (rec.ai_should_create_ticket === true) {
+        return {
+          value: 'yes',
+          html: `<span class="status status--warning"${reason}>Yes<span class="visually-hidden">, create a ticket${rec.ai_should_create_ticket_reason ? `: ${escapeHtml(rec.ai_should_create_ticket_reason)}` : ''}</span></span>`,
+        };
+      }
+      if (rec.ai_should_create_ticket === false) {
+        return { value: 'no', html: `<span class="status status--neutral"${reason}>No</span>` };
+      }
+      if (rec.ai_should_create_ticket_at) {
+        return { value: 'unknown', html: `<span class="text-muted"${reason}>Not assessed</span>` };
+      }
+      return { value: '', html: '<span class="text-muted">—</span>' };
     }
 
     // Outcome of the automatic "file this call into a related open ticket" step.
@@ -618,6 +710,72 @@
       }
     }
 
+    async function identifyParticipants(recordingId) {
+      showGlobalToast('Looking for names in the first 30 seconds of the call…', 'info');
+      try {
+        const response = await fetch(`/api/call-recordings/${recordingId}/identify-participants`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
+          },
+          body: JSON.stringify({ force: true }),
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || 'Names could not be read');
+        }
+        const recording = await response.json();
+        const names = (recording.ai_participant_names || []).map((person) => person.name);
+        let message = names.length ? `Names found: ${names.join(', ')}.` : 'Nobody gave a name in the first 30 seconds.';
+        if (recording.ai_participant_names_status === 'skipped') {
+          message = 'A party to this call opted out of AI processing.';
+        }
+        showGlobalToast(message, 'success');
+        loadRecordings();
+      } catch (error) {
+        console.error('Error finding names:', error);
+        showGlobalToast(`Could not find names: ${error.message}`, 'error');
+      }
+    }
+
+    async function assessTicketNeed(recordingId) {
+      showGlobalToast('Checking whether this call needs a ticket…', 'info');
+      try {
+        const response = await fetch(`/api/call-recordings/${recordingId}/assess-ticket-need`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
+          },
+          body: JSON.stringify({ force: true }),
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || 'The check could not be completed');
+        }
+        const recording = await response.json();
+        let message = 'This call is already linked to a ticket.';
+        if (!recording.linked_ticket_id) {
+          if (recording.ai_should_create_ticket === true) {
+            message = 'A ticket should be created for this call.';
+          } else if (recording.ai_should_create_ticket === false) {
+            message = 'This call does not need a ticket.';
+          } else {
+            message = 'This call could not be assessed.';
+          }
+          if (recording.ai_should_create_ticket_reason) {
+            message += ` ${recording.ai_should_create_ticket_reason}`;
+          }
+        }
+        showGlobalToast(message, recording.ai_should_create_ticket === true ? 'warning' : 'success');
+        loadRecordings();
+      } catch (error) {
+        console.error('Error checking ticket need:', error);
+        showGlobalToast(`Could not check this call: ${error.message}`, 'error');
+      }
+    }
+
     async function transcribe(recordingId, force = false) {
       const confirmMsg = force
         ? 'Re-transcribe this recording? Any existing transcription will be replaced.'
@@ -779,7 +937,7 @@
         if (!response.ok) throw new Error('Failed to create ticket');
         
         const result = await response.json();
-        const ticketLabel = result.ticket_number || result.ticket_id;
+        const ticketLabel = result.ticket_number || result.ticket_id || '';
         const note = result.ai_summary_pending ? ' The AI summary will be added shortly.' : '';
         showGlobalToast(`Ticket #${ticketLabel} created.${note}`, 'success');
         document.getElementById('create-ticket-modal').close();
@@ -828,6 +986,19 @@
       color: var(--color-accent);
       border-color: var(--color-accent);
       text-decoration: underline;
+    }
+
+    .cr-participants {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-compact);
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .cr-participants__item {
+      white-space: nowrap;
     }
 
     .cr-ticket-badge,
@@ -1126,10 +1297,10 @@
 
     /* Portrait mobile - hide less critical columns */
     @media (max-width: 720px) and (orientation: portrait) {
-      .data-table th:nth-child(3),
-      .data-table td:nth-child(3),
       .data-table th:nth-child(4),
-      .data-table td:nth-child(4) {
+      .data-table td:nth-child(4),
+      .data-table th:nth-child(5),
+      .data-table td:nth-child(5) {
         display: none;
       }
     }

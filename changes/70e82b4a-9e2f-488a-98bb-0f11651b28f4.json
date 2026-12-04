@@ -1,0 +1,7 @@
+{
+  "guid": "70e82b4a-9e2f-488a-98bb-0f11651b28f4",
+  "occurred_at": "2026-12-04T03:58Z",
+  "change_type": "Fix",
+  "summary": "Creating a ticket from a call recording now shows the new ticket's number in the Linked Ticket column and in the confirmation message.",
+  "content_hash": "1997706a30ef97adf5be81b85e63e05354dd5b8632492828960c50724b2b024a"
+}
