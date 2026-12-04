@@ -239,7 +239,8 @@ async def page_state(context: Context, *, token: str, kind_key: str | None = Non
     """Everything the page renders. Holds no contact details."""
 
     settings = context.settings
-    kind = context.kind(kind_key) or (context.kinds[0] if context.kinds else None)
+    kind = (context.kind(kind_key) or next((item for item in context.kinds if item.get("is_default")), None)
+            or (context.kinds[0] if context.kinds else None))
     chosen_duration = choose_duration(kind, duration) if kind else None
     chosen_day = _clamp_day(day, settings)
     current = context.current_booking
