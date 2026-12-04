@@ -156,7 +156,9 @@ merge.
 - Token: `itsdangerous.URLSafeTimedSerializer(secret_key, salt="ticket-booking")`
   over `{"t": ticket_id, "u": assigned_technician_id, "n": nonce}`, max age
   `booking_link_ttl_days`. Pattern as `ticket_attachments`.
-- The token is valid only while: the ticket exists and is not closed/resolved,
+- The token is valid only while: the ticket exists and its status is not a
+  closed-type status (any status the ticket status model treats as closed, not
+  just the names "resolved"/"closed") *(builder's call, noted)*,
   its assigned technician still matches `u`, and the ticket has **no upcoming
   scheduled appointment created through this booking flow** (so one link =
   one booking; once used it shows the confirmation instead).
@@ -274,6 +276,12 @@ the selected calendars over the same window, and replaces that technician's
 profile and summarised on the settings card). Google sync runs whether or not
 M365 calendar sync is enabled; M365 replace is changed to touch only
 `source='m365'`.
+
+`busy_conflicts` (used by `check_available`) currently returns early unless
+M365 calendar sync is configured; that gate is removed so stored busy time
+from either source is always honoured — for customer bookings, staff bookings
+and the dispatch board alike *(builder's call, noted: slightly changes staff
+booking when only Google is connected)*.
 
 Google blocks show on the dispatch board as *Unavailable* like M365 blocks
 (`show_as='busy'`).
