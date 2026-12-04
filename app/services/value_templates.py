@@ -139,6 +139,7 @@ async def build_async_base_token_map(
 
     _add(tokens)
     if include_templates:
+        await message_templates.ensure_cache_current()
         for template in message_templates.iter_templates():
             _add(_collect_tokens(str(template.get("content") or "")))
     if required_tokens:

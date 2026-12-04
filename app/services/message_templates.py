@@ -40,6 +40,7 @@ _CONTENT_TYPE_MAP = {
 _CACHE_LOCK = RLock()
 _TEMPLATE_CACHE: dict[str, MessageTemplate] = {}
 _REDIS_CACHE_KEY = "message-templates:records"
+_CACHE_FINGERPRINT: tuple[Any, ...] | None = None
 
 
 
@@ -266,7 +267,14 @@ async def preload_cache() -> None:
 async def refresh_cache() -> None:
     """Reload the in-memory template cache from the database."""
 
+    global _CACHE_FINGERPRINT
+
     logger.debug("Refreshing message template cache")
+    try:
+        fingerprint: tuple[Any, ...] | None = await template_repo.get_templates_fingerprint()
+    except Exception as exc:  # pragma: no cover - database unavailable
+        logger.warning("Failed to read message template fingerprint", error=str(exc))
+        fingerprint = None
     templates: list[MessageTemplate] = []
     offset = 0
     batch_size = 200
@@ -279,7 +287,32 @@ async def refresh_cache() -> None:
             break
         offset += batch_size
     _set_cache(templates)
+    with _CACHE_LOCK:
+        _CACHE_FINGERPRINT = fingerprint
     await _persist_cache_to_redis(templates)
+
+
+async def ensure_cache_current() -> None:
+    """Reload the cache when templates changed in the database.
+
+    Each worker process keeps its own cache, and only the worker that saved a
+    change refreshes it directly. Comparing a cheap database fingerprint lets
+    every other worker (and the scheduler) pick up the latest templates the
+    next time they render, without a service restart.
+    """
+
+    try:
+        fingerprint = await template_repo.get_templates_fingerprint()
+    except Exception as exc:
+        logger.warning("Failed to check message templates for changes", error=str(exc))
+        return
+    with _CACHE_LOCK:
+        if fingerprint == _CACHE_FINGERPRINT:
+            return
+    try:
+        await refresh_cache()
+    except Exception as exc:
+        logger.warning("Failed to refresh message template cache", error=str(exc))
 
 
 def iter_templates() -> list[dict[str, Any]]:

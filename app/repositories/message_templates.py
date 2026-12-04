@@ -150,12 +150,43 @@ async def update_template(template_id: int, **fields: Any) -> MessageTemplateRec
         params.append(value)
     if not assignments:
         return await get_template(template_id)
+    assignments.append("updated_at = %s")
+    params.append(datetime.now(timezone.utc).replace(tzinfo=None))
     params.append(template_id)
     await db.execute(  # nosec B608
         f"UPDATE message_templates SET {', '.join(assignments)} WHERE id = %s",  # nosec B608
         tuple(params),
     )
     return await get_template(template_id)
+
+
+async def get_templates_fingerprint() -> tuple[Any, ...]:
+    """Return a cheap summary that changes whenever any template is created, edited or removed."""
+
+    await _ensure_connection()
+    row = await db.fetch_one(
+        """
+        SELECT
+            COUNT(*) AS total,
+            MAX(id) AS max_id,
+            MAX(updated_at) AS latest_update,
+            COALESCE(SUM(LENGTH(slug) + LENGTH(content) + LENGTH(content_type)), 0) AS content_size
+        FROM message_templates
+        """
+    )
+    if not row:
+        return (0, None, None, 0)
+    latest = row.get("latest_update")
+    if isinstance(latest, datetime):
+        latest = latest.replace(tzinfo=None).isoformat()
+    elif latest is not None:
+        latest = str(latest)
+    return (
+        int(row.get("total") or 0),
+        int(row.get("max_id") or 0),
+        latest,
+        int(row.get("content_size") or 0),
+    )
 
 
 async def delete_template(template_id: int) -> None:
