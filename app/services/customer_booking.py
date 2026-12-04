@@ -289,8 +289,10 @@ async def validate(context: Context, form: Mapping[str, Any], *,
     kind = context.kind(str(form.get("kind") or ""))
     if not kind:
         raise scheduling.AppointmentError({"kind": "Choose what you need."})
-    duration = choose_duration(kind, form.get("duration"))
     errors: dict[str, str] = {}
+    duration = choose_duration(kind, form.get("duration"))
+    if str(form.get("duration") or "").strip() and str(form.get("duration")).strip() != str(duration):
+        errors["duration"] = "Choose one of the lengths shown."
     phone = _clean(form.get("phone"), MAX_PHONE)
     address = _clean(form.get("address"), MAX_ADDRESS)
     if context.needs_phone(kind) and len("".join(ch for ch in phone if ch.isdigit())) < 6:
@@ -323,11 +325,20 @@ async def validate(context: Context, form: Mapping[str, Any], *,
     }
 
 
-async def _refresh_busy(context: Context) -> None:
-    """Re-read the technician's calendars (slow, so before taking the booking lock)."""
+REFRESH_BEFORE = timedelta(days=1)
+REFRESH_AFTER = timedelta(days=2)
 
-    if context.technician:
-        await scheduling.refresh_technician_busy(int(context.technician["id"]))
+
+async def _refresh_busy(context: Context, form: Mapping[str, Any]) -> None:
+    """Re-read the technician's calendars around the chosen time (slow, so before taking the booking lock)."""
+
+    if not context.technician:
+        return
+    start = _parse_start(form.get("start"))
+    if start is None:
+        return  # validation refuses it; nothing to check against
+    await scheduling.refresh_technician_busy(int(context.technician["id"]), start=start - REFRESH_BEFORE,
+                                             end=start + REFRESH_AFTER)
 
 
 @asynccontextmanager
@@ -393,7 +404,7 @@ async def _after(action: str, context: Context, saved: dict[str, Any], entered_p
 async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
     """Book a new time, or move the customer's booking. Submitting the same booking again returns it unchanged."""
 
-    await _refresh_busy(context)
+    await _refresh_busy(context, form)
     async with _booking_lock(context):
         current = context.current_booking
         if current and _same_booking(current, form):
@@ -413,7 +424,7 @@ async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
 async def reschedule(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
     """Move the ticket's upcoming customer booking to a new kind, length or time with the current technician."""
 
-    await _refresh_busy(context)
+    await _refresh_busy(context, form)
     async with _booking_lock(context):
         current = context.current_booking
         if not current:
