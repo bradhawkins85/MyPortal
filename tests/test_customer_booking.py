@@ -739,3 +739,55 @@ async def test_read_google_busy_reads_now_and_reports_failure(monkeypatch):
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=SETTINGS))
     sync_user.reset_mock()
     assert await scheduling.read_google_busy(5, now=NOW) is False and sync_user.await_count == 0
+
+
+class StatusWorld:
+    def __init__(self, monkeypatch, world, *, status="booked", current="open", closed=()):
+        from app.repositories import ticket_statuses as status_repo
+        from app.repositories import tickets as tickets_repo
+        from app.services import tickets as tickets_service
+
+        monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings(
+            timezone="UTC", booking_mode="native", booking_min_notice_minutes=0, booking_ticket_status=status)))
+        monkeypatch.setattr(tickets_repo, "get_ticket", AsyncMock(return_value={**world.ticket, "status": current}))
+        self.update = AsyncMock()
+        monkeypatch.setattr(tickets_repo, "update_ticket", self.update)
+        monkeypatch.setattr(status_repo, "status_exists", AsyncMock(side_effect=lambda slug: slug != "gone"))
+        monkeypatch.setattr(booking_links, "is_closed_status", AsyncMock(side_effect=lambda slug: slug in closed))
+        self.emit = AsyncMock()
+        monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", self.emit)
+        monkeypatch.setattr(tickets_service, "broadcast_ticket_event", AsyncMock())
+
+
+def test_new_booking_sets_the_chosen_ticket_status(client, world, monkeypatch):
+    statuses = StatusWorld(monkeypatch, world)
+    assert _post(client).status_code == 200
+    statuses.update.assert_awaited_once_with(7, status="booked")
+    assert statuses.emit.await_args.kwargs["actor_type"] == "requester"
+
+
+def test_rescheduling_leaves_the_ticket_status_alone(client, world, monkeypatch):
+    assert _post(client).status_code == 200
+    statuses = StatusWorld(monkeypatch, world)
+    assert _post(client, start="2026-12-07T11:00:00Z").status_code == 200
+    assert len(world.saved) == 2 and world.saved[1][1] is not None  # moved, not a new booking
+    statuses.update.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status, current, closed", [
+    (None, "open", ()),             # no status chosen
+    ("booked", "booked", ()),       # already there
+    ("gone", "open", ()),           # status since deleted
+    ("booked", "open", ("booked",)),  # status now counts as closed
+])
+def test_ticket_status_left_alone(client, world, monkeypatch, status, current, closed):
+    statuses = StatusWorld(monkeypatch, world, status=status, current=current, closed=closed)
+    assert _post(client).status_code == 200
+    statuses.update.assert_not_awaited()
+
+
+def test_ticket_status_failure_keeps_the_booking(client, world, monkeypatch):
+    statuses = StatusWorld(monkeypatch, world)
+    statuses.update.side_effect = RuntimeError("db down")
+    response = _post(client)
+    assert response.status_code == 200 and "You're booked" in response.text and len(world.saved) == 1

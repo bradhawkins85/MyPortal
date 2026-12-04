@@ -106,6 +106,17 @@ async def _google_settings_context(request: Request) -> dict[str, Any]:
     return {"google_redirect_uri": _redirect_uri(request), "google_summary": summary}
 
 
+async def _booking_ticket_statuses() -> list[dict[str, Any]]:
+    """Statuses a new customer booking can move a ticket to: open ones only, so the booking link keeps working."""
+
+    from app.repositories import ticket_statuses as status_repo
+    from app.services import booking_links
+
+    return [{"tech_status": item["tech_status"], "tech_label": item["tech_label"]}
+            for item in await status_repo.list_statuses()
+            if not await booking_links.is_closed_status(item["tech_status"])]
+
+
 async def _render_board(request: Request, user: dict[str, Any], *, day: date, editing: dict[str, Any] | None = None,
                         errors: dict[str, str] | None = None, status_code: int = status.HTTP_200_OK,
                         kinds_open: bool = False, kind_editing: dict[str, Any] | None = None,
@@ -142,6 +153,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "tones": scheduling.TONES,
             "kinds_open": kinds_open,
             "booking_modes": scheduling.BOOKING_MODES,
+            "booking_ticket_statuses": await _booking_ticket_statuses() if user.get("is_super_admin") else [],
             "labour_types": await _labour_types() if user.get("is_super_admin") else [],
             **(await _google_settings_context(request) if user.get("is_super_admin") else {}),
             "kind_editing": kind_editing,
@@ -536,8 +548,9 @@ KINDS_PATH = PAGE_PATH + "?kinds=1"
 
 
 @router.post(PAGE_PATH + "/booking-settings", response_class=HTMLResponse, summary="Customer booking settings",
-             description="Choose the booking system customers use (an external booking link or MyPortal booking) "
-                         "and the limits of MyPortal booking. Super admins only.")
+             description="Choose the booking system customers use (an external booking link or MyPortal booking), "
+                         "the limits of MyPortal booking, and the open ticket status a ticket moves to when a "
+                         "customer books a new time through its booking link. Super admins only.")
 async def save_booking_settings(request: Request):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
@@ -545,6 +558,9 @@ async def save_booking_settings(request: Request):
     form = await request.form()
     try:
         values = scheduling.parse_booking_settings_form(form)
+        status_choice = values.get("booking_ticket_status")
+        if status_choice and status_choice not in {item["tech_status"] for item in await _booking_ticket_statuses()}:
+            raise scheduling.AppointmentError({"booking_ticket_status": "Choose an open ticket status from the list."})
     except scheduling.AppointmentError as exc:
         return flash_redirect(PAGE_PATH + "#booking-settings", " ".join(exc.errors.values()), "error")
     await repo.save_booking_settings(values)

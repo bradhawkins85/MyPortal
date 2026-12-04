@@ -34,7 +34,7 @@ from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.repositories import staff as staff_repo
 from app.repositories import users as user_repo
-from app.services import booking_emails, booking_slots, scheduling
+from app.services import booking_emails, booking_links, booking_slots, scheduling
 
 NONCE_MAX_AGE = timedelta(hours=2)
 MAX_PHONE = 40
@@ -507,9 +507,37 @@ async def _move(context: Context, form: Mapping[str, Any], current: Mapping[str,
     return saved, entered_phone
 
 
+async def _set_ticket_status(context: Context) -> None:
+    """Move the ticket to the status admins chose for new customer bookings. The booking stands if this fails."""
+
+    from app.repositories import ticket_statuses as status_repo
+    from app.repositories import tickets as tickets_repo
+    from app.services import tickets as tickets_service
+
+    status = context.settings.booking_ticket_status
+    if not status:
+        return
+    ticket_id = int(context.ticket["id"])
+    try:
+        ticket = await tickets_repo.get_ticket(ticket_id)
+        if not ticket or ticket.get("status") == status:
+            return
+        if not await status_repo.status_exists(status) or await booking_links.is_closed_status(status):
+            logger.warning("Booking ticket status {} is no longer an open status; ticket {} left as it is",
+                           status, ticket_id)
+            return
+        await tickets_repo.update_ticket(ticket_id, status=status)
+        await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
+        await tickets_service.emit_ticket_updated_event(ticket_id, actor_type="requester")
+    except Exception as exc:  # noqa: BLE001 - the booking stands
+        logger.warning("Could not set ticket {} to {} after a customer booking: {}", ticket_id, status, exc)
+
+
 async def _after(action: str, context: Context, saved: dict[str, Any], entered_phone: str = "") -> dict[str, Any]:
     audit = {"confirmed": "appointment.customer_booked", "updated": "appointment.customer_rescheduled",
              "cancelled": "appointment.customer_cancelled"}[action]
+    if action == "confirmed":
+        await _set_ticket_status(context)
     await _remember_phone(context, entered_phone)
     await _audit(audit, saved)
     await _email(action, saved, context)

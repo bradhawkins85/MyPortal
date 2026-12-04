@@ -104,6 +104,7 @@ class Settings:
     booking_min_notice_minutes: int = 120
     booking_horizon_days: int = 30
     booking_emails: bool = True
+    booking_ticket_status: str | None = None
     google_client_id: str | None = None
     google_client_secret: str | None = field(default=None, repr=False)
 
@@ -196,6 +197,7 @@ async def load_settings() -> Settings:
         booking_min_notice_minutes=_int(row.get("booking_min_notice_minutes"), 120, 0, MAX_BOOKING_NOTICE_MINUTES),
         booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
         booking_emails=bool(row.get("booking_emails", True)),
+        booking_ticket_status=str(row.get("booking_ticket_status") or "").strip() or None,
         # The Google OAuth client comes from .env (GOOGLE_CALENDAR_CLIENT_ID / _SECRET), never the database.
         google_client_id=str(get_settings().google_calendar_client_id or "").strip() or None,
         google_client_secret=str(get_settings().google_calendar_client_secret or "").strip() or None,
@@ -357,10 +359,14 @@ def parse_booking_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
     horizon = _int(form.get("booking_horizon_days"), 30, 0, 10_000)
     if horizon < 1:
         errors["booking_horizon_days"] = "Let customers book at least 1 day ahead."
+    ticket_status = str(form.get("booking_ticket_status") or "").strip()
+    if len(ticket_status) > 64:
+        errors["booking_ticket_status"] = "Choose a ticket status from the list."
     if errors:
         raise AppointmentError(errors)
     return {"booking_mode": mode, "booking_min_notice_minutes": notice,
-            "booking_horizon_days": min(horizon, BUSY_LOOKAHEAD_DAYS), "booking_emails": bool(form.get("booking_emails"))}
+            "booking_horizon_days": min(horizon, BUSY_LOOKAHEAD_DAYS), "booking_emails": bool(form.get("booking_emails")),
+            "booking_ticket_status": ticket_status or None}
 
 
 # --------------------------------------------------------------------------- #
