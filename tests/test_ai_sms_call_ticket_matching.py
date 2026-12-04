@@ -74,7 +74,40 @@ def test_match_sms_to_ticket_rejects_unoffered_ticket(monkeypatch, no_reply_look
 
     decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", CANDIDATES))
 
-    assert decision["ticket_id"] is None
+    assert decision is None
+
+
+@pytest.mark.parametrize("answer", ["ticket-20", "Ticket 20", "#20", "1020", "#1020", 20])
+def test_validated_ticket_id_accepts_label_and_ticket_number(answer):
+    assert ai_ticket_matching._validated_ticket_id(answer, CANDIDATES) == 20
+
+
+def test_validated_ticket_id_prefers_id_over_colliding_ticket_number():
+    candidates = [{"id": 20, "ticket_number": 5}, {"id": 30, "ticket_number": 20}]
+    assert ai_ticket_matching._validated_ticket_id("20", candidates) == 20
+
+
+@pytest.mark.parametrize("answer", [None, "null", "none", ""])
+def test_match_sms_to_ticket_null_answer_starts_new_ticket(monkeypatch, no_reply_lookup, answer):
+    async def fake_trigger(*_args, **_kwargs):
+        return _ai_result({"ticket_id": answer, "reason": "Different issue"})
+
+    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
+
+    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", CANDIDATES))
+
+    assert decision == {"ticket_id": None, "reason": "Different issue"}
+
+
+def test_match_sms_to_ticket_accepts_record_label(monkeypatch, no_reply_lookup):
+    async def fake_trigger(*_args, **_kwargs):
+        return _ai_result({"ticket_id": "ticket-10", "reason": "Same printer"})
+
+    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
+
+    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("Still jammed", CANDIDATES))
+
+    assert decision["ticket_id"] == 10
 
 
 def test_match_sms_to_ticket_returns_none_when_ai_unusable(monkeypatch, no_reply_lookup):
@@ -170,6 +203,12 @@ def sms_route(monkeypatch):
     monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", fake_legacy)
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", fake_link)
     monkeypatch.setattr(receive_sms_routes.tickets_repo, "create_reply", fake_reply)
+
+    async def fake_update(ticket_id, **fields):
+        calls.setdefault("updates", []).append((ticket_id, fields))
+        return {"id": ticket_id, "status": "open", **fields}
+
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fake_update)
     monkeypatch.setattr(receive_sms_routes.tickets_service, "create_ticket", fake_create)
     monkeypatch.setattr(receive_sms_routes.tickets_service, "resolve_status_or_default", fake_status)
     monkeypatch.setattr(receive_sms_routes.tickets_service, "schedule_ticket_ai_refresh", lambda *_a, **_k: None)
@@ -540,54 +579,106 @@ def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
 
 
 class _PhoneDB:
-    """Fake DB holding stored mobiles, compared the way the SQL strips formatting."""
+    """Fake DB of user mobiles, compared the way the SQL strips formatting."""
 
-    def __init__(self, users=(), staff=()):
-        self.tables = {"users": list(users), "staff": list(staff)}
+    def __init__(self, users=()):
+        self.users = list(users)
         self.params: list = []
 
     async def fetch_one(self, sql, params):
         self.params.append(params)
-        table = "users" if "FROM users" in sql else "staff"
-        for row in self.tables[table]:
+        assert "FROM users" in sql
+        value = params[0]
+        for row in self.users:
             stored = "".join(ch for ch in row["mobile_phone"] if ch not in " -()+.")
-            if stored == params[0]:
+            if value.startswith("%") and stored.endswith(value[1:]):
+                return row
+            if stored == value:
                 return row
         return None
 
 
-def test_sms_contact_matches_international_sender_to_national_user_mobile(monkeypatch):
-    fake_db = _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": "0400 000 000"}])
-    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+@pytest.fixture
+def no_staff(monkeypatch):
+    async def none(_phone):
+        return None
+
+    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "lookup_staff_contact_by_phone", none)
+
+
+@pytest.mark.parametrize("stored", ["0400 000 000", "+61 400 000 000", "+61 (0) 400 000 000", "61400000000"])
+def test_sms_contact_matches_international_sender_to_user_mobile(monkeypatch, no_staff, stored):
+    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": stored}]))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
     assert contact == {"requester_id": 9, "requester_staff_id": None, "company_id": 4}
 
 
-def test_sms_contact_matches_international_sender_to_national_staff_mobile(monkeypatch):
-    fake_db = _PhoneDB(staff=[{"id": 3, "company_id": 6, "mobile_phone": "0400-000-000"}])
-    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+def test_sms_contact_falls_back_to_staff_lookup_with_company(monkeypatch):
+    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB())
+    seen = []
+
+    async def fake_staff(phone):
+        seen.append(phone)
+        return 3
+
+    async def fake_company(staff_id):
+        return 6 if staff_id == 3 else None
+
+    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "lookup_staff_contact_by_phone", fake_staff)
+    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "get_staff_company_id", fake_company)
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
     assert contact == {"requester_id": None, "requester_staff_id": 3, "company_id": 6}
-    assert all(len(params) == 1 for params in fake_db.params)
+    assert seen == ["+61400000000"]
 
 
-def test_sms_contact_matches_stored_international_mobile(monkeypatch):
-    fake_db = _PhoneDB(users=[{"id": 2, "company_id": 1, "mobile_phone": "+61 400 000 000"}])
-    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
-
-    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
-
-    assert contact["requester_id"] == 2
-
-
-def test_sms_contact_unknown_number_has_no_requester(monkeypatch):
+def test_sms_contact_unknown_number_has_no_requester(monkeypatch, no_staff):
     fake_db = _PhoneDB(users=[{"id": 2, "company_id": 1, "mobile_phone": "0411 111 111"}])
     monkeypatch.setattr(receive_sms_routes, "db", fake_db)
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
     assert contact == {"requester_id": None, "requester_staff_id": None, "company_id": None}
+    assert all(len(params) == 1 for params in fake_db.params)
+
+
+def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
+    async def fake_select(*_args, **_kwargs):
+        return None
+
+    async def fake_legacy(*_args, **_kwargs):
+        return {"id": 31, "requester_id": None, "requester_staff_id": None, "company_id": None, "status": "open"}
+
+    updates = []
+
+    async def fake_update(ticket_id, **fields):
+        updates.append((ticket_id, fields))
+        return {"id": ticket_id, "status": "open", **fields}
+
+    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
+    monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", fake_legacy)
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fake_update)
+
+    result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
+
+    assert result == {"status": "appended", "ticket_id": 31, "sms_date": "2026-06-16"}
+    assert updates == [(31, {"requester_id": 5, "company_id": 7})]
+    assert sms_route["replies"][0]["author_id"] == 5
+
+
+def test_sms_appended_to_linked_ticket_keeps_requester(monkeypatch, sms_route):
+    async def fake_select(*_args, **_kwargs):
+        return {"ticket": {"id": 20, "requester_id": 8, "company_id": 2, "status": "open"}, "reason": "Same issue"}
+
+    async def fail_update(*_args, **_kwargs):
+        raise AssertionError("ticket already linked")
+
+    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fail_update)
+
+    result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
+
+    assert result["ticket_id"] == 20

@@ -234,14 +234,33 @@ async def _ask_ai(instructions: str, records: list[UntrustedRecord]) -> Mapping[
 
 
 def _validated_ticket_id(value: Any, candidates: Iterable[Mapping[str, Any]]) -> int | None:
+    """Map the AI's answer to a candidate id.
+
+    Accepts the bare id, the ``ticket-<id>`` record label, ``#<id>`` or the
+    candidate's ticket number. Anything else returns ``None``.
+    """
     if value is None or isinstance(value, bool):
         return None
-    try:
-        ticket_id = int(str(value).strip().lstrip("#"))
-    except (TypeError, ValueError):
+    text = str(value).strip()
+    if not text:
         return None
+    candidates = list(candidates)
     allowed = {int(ticket["id"]) for ticket in candidates}
-    return ticket_id if ticket_id in allowed else None
+    match = re.fullmatch(r"(?:ticket[-_\s]*)?#?\s*(\d+)", text, flags=re.IGNORECASE)
+    if match and int(match.group(1)) in allowed:
+        return int(match.group(1))
+    for ticket in candidates:
+        number = str(ticket.get("ticket_number") or "").strip()
+        if number and text.lstrip("#").strip().lower() == number.lower():
+            return int(ticket["id"])
+    return None
+
+
+def _named_a_ticket(value: Any) -> bool:
+    """Whether the AI's ``ticket_id`` field is something other than "no ticket"."""
+    if value is None or isinstance(value, bool):
+        return False
+    return str(value).strip().lower() not in {"", "null", "none", "new"}
 
 
 def _validated_tasks(value: Any) -> list[str]:
@@ -290,10 +309,12 @@ async def match_sms_to_ticket(
     parsed = await _ask_ai(_SMS_INSTRUCTIONS, records)
     if parsed is None:
         return None
-    return {
-        "ticket_id": _validated_ticket_id(parsed.get("ticket_id"), candidates),
-        "reason": _reason(parsed),
-    }
+    raw_ticket_id = parsed.get("ticket_id")
+    ticket_id = _validated_ticket_id(raw_ticket_id, candidates)
+    if ticket_id is None and _named_a_ticket(raw_ticket_id):
+        logger.warning("AI named a ticket that was not offered for SMS matching", answer=str(raw_ticket_id)[:64])
+        return None
+    return {"ticket_id": ticket_id, "reason": _reason(parsed)}
 
 
 async def analyse_call_for_ticket(
