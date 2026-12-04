@@ -27,7 +27,7 @@ from loguru import logger
 from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.repositories import users as user_repo
-from app.services import booking_slots, scheduling
+from app.services import booking_emails, booking_slots, scheduling
 
 NONCE_MAX_AGE = timedelta(hours=2)
 MAX_PHONE = 40
@@ -244,6 +244,15 @@ async def page_state(context: Context, *, token: str, kind_key: str | None = Non
     return state
 
 
+async def _email(action: str, appointment: Mapping[str, Any], context: Context) -> None:
+    """Email the requester; a failure never undoes the booking."""
+
+    try:
+        await booking_emails.send(action, appointment, settings=context.settings)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Booking email for appointment {} failed: {}", appointment.get("id"), exc)
+
+
 async def _audit(action: str, appointment: Mapping[str, Any]) -> None:
     from app.services import audit as audit_service
 
@@ -340,6 +349,7 @@ async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
     saved = await scheduling.save(values, appointment_id=None, user=None, settings=context.settings)
     await _remember_phone(context, entered_phone)
     await _audit("appointment.customer_booked", saved)
+    await _email("confirmed", saved, context)
     return saved
 
 
@@ -357,6 +367,7 @@ async def reschedule(context: Context, form: Mapping[str, Any]) -> dict[str, Any
     saved = await scheduling.save(values, appointment_id=int(current["id"]), user=None, settings=context.settings)
     await _remember_phone(context, entered_phone)
     await _audit("appointment.customer_rescheduled", saved)
+    await _email("updated", saved, context)
     return saved
 
 
@@ -369,4 +380,5 @@ async def cancel(context: Context) -> dict[str, Any]:
     saved = await scheduling.set_status(int(current["id"]), "cancelled", user=None, settings=context.settings)
     saved = saved or {**current, "status": "cancelled"}
     await _audit("appointment.customer_cancelled", saved)
+    await _email("cancelled", saved, context)
     return saved

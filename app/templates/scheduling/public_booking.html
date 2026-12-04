@@ -38,6 +38,7 @@
       <h2 class="pb-step__title">You're booked</h2>
       <p><strong>{{ booked.kind_label }}</strong> with {{ booked.technician }}</p>
       <p>{{ booked.date_label }}, {{ booked.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
+      <p><a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a></p>
       <p class="pb-muted">Keep this page's link: you can come back to it to move or cancel your booking.</p>
     </div>
     {% elif s.current_booking %}
@@ -45,6 +46,7 @@
       <h2 class="pb-step__title">Your booking</h2>
       <p><strong>{{ s.current_booking.kind_label }}</strong> with {{ s.current_booking.technician }}</p>
       <p>{{ s.current_booking.date_label }}, {{ s.current_booking.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
+      <p><a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a></p>
       <p class="pb-muted">To move it, choose a new time below. To call it off, cancel it.</p>
       <form method="post" action="/public/book/{{ s.token }}/cancel" class="pb-cancel" data-pb-cancel>
         <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">

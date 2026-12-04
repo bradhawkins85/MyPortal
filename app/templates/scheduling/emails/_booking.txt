@@ -1,0 +1,12 @@
+Hi{% if requester_name %} {{ requester_name }}{% endif %},
+
+{{ lead }}
+
+What: {{ kind }}
+When: {{ when.date }}{% if action != "cancelled" %}, {{ when.start_time }}–{{ when.end_time }}{% endif %} ({{ when.timezone }})
+With: {{ technician }}
+{% if where and action != "cancelled" %}{{ "We'll call" if is_phone else "Where" }}: {{ where }}
+{% endif %}Ticket: #{{ ticket_number }}{% if ticket_subject %} — {{ ticket_subject }}{% endif %}
+{% if booking_url %}
+{{ link_text }} {{ booking_url }}{% endif %}{% if ticket_url %}
+View your ticket: {{ ticket_url }}{% endif %}

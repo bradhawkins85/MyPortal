@@ -1,0 +1,12 @@
+{#- Shared body for booking emails (app/services/booking_emails.py). Never includes the requester's own contact details beyond what they gave for this booking. -#}
+<p>Hi{% if requester_name %} {{ requester_name }}{% endif %},</p>
+<p>{{ lead }}</p>
+<table role="presentation" cellpadding="4" cellspacing="0">
+  <tr><th align="left">What</th><td>{{ kind }}</td></tr>
+  <tr><th align="left">When</th><td>{{ when.date }}{% if action != "cancelled" %}, {{ when.start_time }}–{{ when.end_time }}{% endif %} ({{ when.timezone }})</td></tr>
+  <tr><th align="left">With</th><td>{{ technician }}</td></tr>
+  {% if where and action != "cancelled" %}<tr><th align="left">{{ "We'll call" if is_phone else "Where" }}</th><td>{{ where }}</td></tr>{% endif %}
+  <tr><th align="left">Ticket</th><td>#{{ ticket_number }}{% if ticket_subject %} — {{ ticket_subject }}{% endif %}</td></tr>
+</table>
+{% if booking_url %}<p>{{ link_text }} <a href="{{ booking_url }}">{{ booking_url }}</a></p>{% endif %}
+{% if ticket_url %}<p>View your ticket: <a href="{{ ticket_url }}">{{ ticket_url }}</a></p>{% endif %}

@@ -4,6 +4,7 @@
   ``day`` query parameters choose what it shows without JavaScript)
 * ``GET /public/book/{token}/slots`` free start times as JSON
 * ``POST /public/book/{token}`` book a time (moves the customer's booking if they have one)
+* ``GET /public/book/{token}/appointment.ics`` the customer's upcoming booking as a calendar file
 * ``POST /public/book/{token}/reschedule`` and ``/cancel`` move or cancel the
   customer's own upcoming booking; bookings staff made are shown read-only
 
@@ -17,9 +18,11 @@ from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Query, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse
+from urllib.parse import urlsplit
 
-from app.services import booking_links, customer_booking, scheduling
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from app.services import booking_emails, booking_links, customer_booking, scheduling
 
 router = APIRouter(tags=["Customer booking"])
 
@@ -99,6 +102,24 @@ async def booking_slots(token: str, kind: str = Query(..., max_length=16), durat
                                               exclude_appointment_id=current.get("id") if current else None)
     return JSONResponse({"timezone": context.settings.timezone, "kind": chosen["kind_key"], "duration": minutes,
                          "days": result}, headers={"Cache-Control": "no-store"})
+
+
+@router.get(PATH + "/appointment.ics", summary="Calendar file for the booking",
+            description="The customer's upcoming booking on the ticket as an iCalendar file. Leaves out the "
+                        "address and phone number, as the booking page does.")
+async def booking_calendar_file(request: Request, token: str):
+    context = await _context(token)
+    current = context.current_booking if context else None
+    if not current:
+        return JSONResponse({"detail": NOT_AVAILABLE}, status_code=status.HTTP_404_NOT_FOUND,
+                            headers={"Cache-Control": "no-store"})
+    public = {**current, "location": None, "contact_phone": None}
+    host = urlsplit(booking_links._portal_url() or str(request.base_url)).hostname or "myportal"
+    body = booking_emails.build_ics(public, method="REQUEST", sequence=int(current.get("ics_sequence") or 0),
+                                    portal_host=host, settings=context.settings)
+    return Response(body, media_type="text/calendar; charset=utf-8", headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
+        "Content-Disposition": 'attachment; filename="appointment.ics"'})
 
 
 def _posted(form: Any) -> dict[str, Any]:

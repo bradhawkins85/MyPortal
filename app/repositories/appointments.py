@@ -12,7 +12,7 @@ from app.core.database import db
 _SELECT = (
     "SELECT a.id, a.ticket_id, a.company_id, a.technician_user_id, a.kind, a.starts_at, a.ends_at, a.location, "
     "a.notes, a.status, a.m365_event_id, a.m365_mailbox, a.sync_status, a.sync_error, a.sync_attempts, "
-    "a.created_by_user_id, a.created_at, a.updated_at, a.booking_source, a.contact_phone, "
+    "a.created_by_user_id, a.created_at, a.updated_at, a.booking_source, a.contact_phone, a.ics_sequence, "
     "t.ticket_number, t.subject AS ticket_subject, t.status AS ticket_status, c.name AS company_name, "
     "u.first_name AS technician_first_name, u.last_name AS technician_last_name, u.email AS technician_email, "
     "lt.name AS labour_type_name "
@@ -103,6 +103,14 @@ async def update(appointment_id: int, values: dict[str, Any], *, sync_status: st
         "contact_phone = COALESCE(%s, contact_phone) WHERE id = %s",
         params,
     )
+
+
+async def next_ics_sequence(appointment_id: int) -> int:
+    """Count one more revision of the appointment's calendar entry and return it."""
+
+    await db.execute("UPDATE appointments SET ics_sequence = ics_sequence + 1 WHERE id = %s", (appointment_id,))
+    row = await db.fetch_one("SELECT ics_sequence FROM appointments WHERE id = %s", (appointment_id,))
+    return int((row or {}).get("ics_sequence") or 0)
 
 
 async def set_status(appointment_id: int, status: str, *, sync_status: str) -> None:

@@ -16,7 +16,7 @@ from app.core.database import db
 from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.repositories import users as user_repo
-from app.services import booking_links, booking_slots, customer_booking, scheduling
+from app.services import booking_emails, booking_links, booking_slots, customer_booking, scheduling
 
 SETTINGS = scheduling.Settings(timezone="UTC", booking_mode="native", booking_min_notice_minutes=0)
 NOW = datetime(2026, 12, 7, 0, 0)
@@ -49,6 +49,7 @@ class World:
         self.busy = [(T(10), T(10, 30))]
         self.saved: list[tuple[dict, int | None]] = []
         self.phone_updates: list[tuple[int, str]] = []
+        self.emails: list[tuple[str, int]] = []
         monkeypatch.setattr(booking_links, "resolve", self.resolve)
         monkeypatch.setattr(user_repo, "get_user_by_id", self.get_user)
         monkeypatch.setattr(user_repo, "update_user", self.update_user)
@@ -65,6 +66,11 @@ class World:
         monkeypatch.setattr(booking_slots, "open_intervals", AsyncMock(return_value=[(T(9), T(17))]))
         monkeypatch.setattr(customer_booking, "_utcnow", lambda: NOW)
         monkeypatch.setattr(customer_booking, "_audit", AsyncMock())
+        monkeypatch.setattr(booking_emails, "send", self.send_email)
+
+    async def send_email(self, action, appointment, *, settings):
+        self.emails.append((action, appointment["id"]))
+        return True
 
     async def resolve(self, token):
         return dict(self.ticket) if token == TOKEN and self.ticket["status"] == "open" else None
@@ -438,3 +444,48 @@ def test_cancel_needs_a_valid_nonce(client, world, monkeypatch):
     monkeypatch.setattr(scheduling, "set_status", set_status)
     assert client.post(f"/public/book/{TOKEN}/cancel", data={"form_nonce": "x"}).status_code == 400
     set_status.assert_not_awaited()
+
+
+def _cancel_status(world):
+    async def set_status(appointment_id, status_value, *, user, settings):
+        for item in world.appointments:
+            if item["id"] == appointment_id:
+                item["status"] = status_value
+        return next(item for item in world.appointments if item["id"] == appointment_id)
+
+    return set_status
+
+
+def test_customer_actions_email_the_requester(client, world, monkeypatch):
+    booked = _book(client, world)
+    assert world.emails == [("confirmed", booked["id"])]
+    _post(client, start="2026-12-07T09:00:00Z")  # the same booking again: no second email
+    assert world.emails == [("confirmed", booked["id"])]
+    client.post(f"/public/book/{TOKEN}/reschedule", data={
+        "form_nonce": _nonce(client), "technician_user_id": "3", "kind": "phone", "duration": "15",
+        "start": "2026-12-07T11:00:00Z"})
+    assert world.emails[-1] == ("updated", booked["id"])
+    monkeypatch.setattr(scheduling, "set_status", _cancel_status(world))
+    client.post(f"/public/book/{TOKEN}/cancel", data={"form_nonce": _nonce(client)})
+    assert world.emails[-1] == ("cancelled", booked["id"])
+
+
+def test_email_failure_keeps_the_booking(client, world, monkeypatch):
+    monkeypatch.setattr(booking_emails, "send", AsyncMock(side_effect=RuntimeError("boom")))
+    response = _post(client)
+    assert response.status_code == 200 and "You're booked" in html.unescape(response.text)
+
+
+def test_calendar_file_for_the_customer_booking(client, world, monkeypatch):
+    assert client.get(f"/public/book/{TOKEN}/appointment.ics").status_code == 404
+    booked = _book(client, world)
+    page = client.get(f"/public/book/{TOKEN}")
+    assert f'href="/public/book/{TOKEN}/appointment.ics"' in page.text
+    response = client.get(f"/public/book/{TOKEN}/appointment.ics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/calendar")
+    assert response.headers["cache-control"] == "no-store"
+    body = response.text
+    assert f"UID:appointment-{booked['id']}@" in body and "DTSTART:20261207T090000Z" in body
+    assert PHONE not in body and ADDRESS not in body  # held contact details never leave through the link
+    assert client.get("/public/book/nope/appointment.ics").status_code == 404
