@@ -236,29 +236,39 @@ async def delete_kind(kind_id: int) -> None:
 
 
 async def replace_busy_times(technician_user_id: int, start: datetime, end: datetime,
-                             blocks: list[tuple[datetime, datetime, str]], *, synced_at: datetime) -> None:
-    """Replace a technician's imported busy time overlapping ``start``–``end``."""
+                             blocks: list[tuple[datetime, datetime, str]], *, synced_at: datetime,
+                             source: str = "m365") -> None:
+    """Replace a technician's busy time from ``source`` overlapping ``start``–``end``."""
 
     await db.execute(
-        "DELETE FROM technician_busy_times WHERE technician_user_id = %s AND starts_at < %s AND ends_at > %s",
-        (technician_user_id, end, start),
+        "DELETE FROM technician_busy_times WHERE technician_user_id = %s AND source = %s "
+        "AND starts_at < %s AND ends_at > %s",
+        (technician_user_id, source, end, start),
     )
     if blocks:
         await db.execute_many(
-            "INSERT INTO technician_busy_times (technician_user_id, starts_at, ends_at, show_as, synced_at) "
-            "VALUES (%s, %s, %s, %s, %s)",
-            [(technician_user_id, block_start, block_end, show_as, synced_at)
+            "INSERT INTO technician_busy_times (technician_user_id, starts_at, ends_at, show_as, synced_at, source) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            [(technician_user_id, block_start, block_end, show_as, synced_at, source)
              for block_start, block_end, show_as in blocks],
         )
 
 
-async def clear_busy_times() -> None:
-    await db.execute("DELETE FROM technician_busy_times")
+async def clear_busy_times(*, source: str | None = None, technician_user_id: int | None = None) -> None:
+    sql = "DELETE FROM technician_busy_times WHERE 1 = 1"
+    params: list[Any] = []
+    if source is not None:
+        sql += " AND source = %s"
+        params.append(source)
+    if technician_user_id is not None:
+        sql += " AND technician_user_id = %s"
+        params.append(technician_user_id)
+    await db.execute(sql, tuple(params))
 
 
 async def list_busy_between(start: datetime, end: datetime, *,
                             technician_user_id: int | None = None) -> list[dict[str, Any]]:
-    sql = ("SELECT id, technician_user_id, starts_at, ends_at, show_as FROM technician_busy_times "
+    sql = ("SELECT id, technician_user_id, starts_at, ends_at, show_as, source FROM technician_busy_times "
            "WHERE starts_at < %s AND ends_at > %s")
     params: list[Any] = [end, start]
     if technician_user_id is not None:

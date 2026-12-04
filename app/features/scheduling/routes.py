@@ -325,7 +325,7 @@ async def save_settings(request: Request):
         return flash_redirect(PAGE_PATH + "#schedule-settings", "Choose a company from the list.", "error")
     await repo.save_settings(values)
     if not values["m365_company_id"]:
-        await repo.clear_busy_times()  # stale once calendars are no longer read
+        await repo.clear_busy_times(source="m365")  # stale once Microsoft 365 calendars are no longer read
     await audit_service.log_action(action="scheduling.settings", user_id=user.get("id"), entity_type="scheduling_settings",
                                    entity_id=1, new_value=values, request=request)
     message = ("Saved. New and changed appointments will be written to technicians' calendars."

@@ -610,6 +610,7 @@ async def test_save_returns_to_the_ticket(monkeypatch):
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=BRISBANE))
     monkeypatch.setattr(routes, "_technicians", AsyncMock(return_value=[{"id": 3, "first_name": "Sam"}]))
     monkeypatch.setattr(scheduling, "conflicts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(scheduling, "busy_conflicts", AsyncMock(return_value=[]))
     monkeypatch.setattr(scheduling, "save", AsyncMock(return_value=_appointment()))
     monkeypatch.setattr(routes.audit_service, "log_action", AsyncMock())
     response = await routes.create_appointment(request)

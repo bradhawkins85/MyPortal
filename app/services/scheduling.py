@@ -67,6 +67,7 @@ BUSY_LOOKBACK_DAYS = 1
 # Graph ``showAs`` values that make a technician unavailable; "free" and
 # "workingElsewhere" leave them bookable.
 BUSY_SHOW_AS = ("oof", "busy", "tentative")
+BUSY_SOURCES = ("m365", "google")
 BUSY_LABELS = {"busy": "Busy", "tentative": "Tentative", "oof": "Away"}
 # The role "Technician" switch (``menu.admin.technician``) grants this
 # permission. ``helpdesk.technician`` is not used: any role with ticket access
@@ -350,7 +351,7 @@ async def conflicts(values: Mapping[str, Any], *, exclude_id: int | None = None)
 async def busy_conflicts(values: Mapping[str, Any], settings: Settings) -> list[dict[str, Any]]:
     """Time the technician's own calendar shows them unavailable during the booking."""
 
-    if values.get("status") != "scheduled" or not settings.calendar_sync:
+    if values.get("status") != "scheduled":
         return []
     return await repo.list_busy_between(values["starts_at"], values["ends_at"],
                                         technician_user_id=int(values["technician_user_id"]))
@@ -719,6 +720,47 @@ async def _calendar_events(m365_service: Any, token: str, url: str) -> list[dict
     return items
 
 
+async def _import_m365_busy(m365_service: Any, token: str, technician_id: int, mailbox: str,
+                            start: datetime, end: datetime, now: datetime) -> None:
+    events = await _calendar_events(m365_service, token, calendar_view_url(mailbox, start, end))
+    own = [item.get("m365_event_id") for item in await repo.list_between(
+        start, end, technician_user_id=technician_id, include_cancelled=True)]
+    await repo.replace_busy_times(technician_id, start, end, busy_blocks(events, own_event_ids=own),
+                                  synced_at=now, source="m365")
+
+
+async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8.0,
+                                  now: datetime | None = None) -> None:
+    """Re-import one technician's busy time from every connected calendar, best effort.
+
+    Called just before a customer booking is confirmed so time that became busy
+    since the last background import is honoured. Failures are logged and the
+    stored busy time is used as it is.
+    """
+
+    settings = await load_settings()
+    now = now or _utcnow()
+    start = now - timedelta(days=BUSY_LOOKBACK_DAYS)
+    end = now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
+
+    async def _m365() -> None:
+        from app.services import m365 as m365_service
+
+        technician = next((item for item in await list_technicians()
+                           if int(item["id"]) == int(technician_user_id)), None)
+        mailbox = str((technician or {}).get("email") or "").strip()
+        if not mailbox:
+            return
+        token = await m365_service.acquire_access_token(int(settings.m365_company_id), force_client_credentials=True)
+        await _import_m365_busy(m365_service, token, int(technician_user_id), mailbox, start, end, now)
+
+    if settings.calendar_sync:
+        try:
+            await asyncio.wait_for(_m365(), timeout)
+        except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
+            logger.warning("Could not refresh Microsoft 365 busy time for technician {}: {}", technician_user_id, exc)
+
+
 async def sync_busy_times(*, now: datetime | None = None) -> int:
     """Import every technician's busy time. Returns how many technicians were updated."""
 
@@ -745,11 +787,7 @@ async def sync_busy_times(*, now: datetime | None = None) -> int:
             continue
         technician_id = int(technician["id"])
         try:
-            events = await _calendar_events(m365_service, token, calendar_view_url(mailbox, start, end))
-            own = [item.get("m365_event_id") for item in await repo.list_between(
-                start, end, technician_user_id=technician_id, include_cancelled=True)]
-            await repo.replace_busy_times(technician_id, start, end, busy_blocks(events, own_event_ids=own),
-                                          synced_at=now)
+            await _import_m365_busy(m365_service, token, technician_id, mailbox, start, end, now)
             updated += 1
         except Exception as exc:  # noqa: BLE001 - one mailbox must not stop the others
             message = str(exc) or type(exc).__name__

@@ -14,7 +14,8 @@ from app.core.database import db
 from app.repositories import appointments as repo
 from app.services import scheduling
 
-MIGRATIONS = (Path("migrations/582_technician_scheduling.sql"), Path("migrations/584_technician_busy_times.sql"))
+MIGRATIONS = (Path("migrations/582_technician_scheduling.sql"), Path("migrations/584_technician_busy_times.sql"),
+              Path("migrations/612_technician_busy_time_source.sql"))
 BRISBANE = scheduling.Settings(m365_company_id=1, timezone="Australia/Brisbane", day_start_hour=8, day_end_hour=18)
 
 
@@ -33,7 +34,7 @@ def test_migration_runs_on_sqlite():
             connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
     connection.execute("INSERT INTO technician_busy_times (technician_user_id, starts_at, ends_at) "
                        "VALUES (1, '2026-01-01 00:00:00', '2026-01-01 01:00:00')")
-    assert connection.execute("SELECT show_as FROM technician_busy_times").fetchone() == ("busy",)
+    assert connection.execute("SELECT show_as, source FROM technician_busy_times").fetchone() == ("busy", "m365")
     assert connection.execute("SELECT busy_synced_at, busy_sync_error FROM scheduling_settings").fetchone() == (None, None)
     header = MIGRATIONS[1].read_text(encoding="utf-8").splitlines()[0]
     assert header == "-- phase: expand"
@@ -198,15 +199,13 @@ async def test_booking_over_another_appointment_is_refused(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_free_time_unmoved_edits_and_sync_off_are_allowed(monkeypatch):
+async def test_free_time_and_unmoved_edits_are_allowed(monkeypatch):
     overlapping = AsyncMock(return_value=[])
-    busy = AsyncMock(return_value=[{"starts_at": datetime(2026, 12, 1), "ends_at": datetime(2026, 12, 1, 1)}])
+    busy = AsyncMock(return_value=[])
     monkeypatch.setattr(repo, "list_overlapping", overlapping)
     monkeypatch.setattr(repo, "list_busy_between", busy)
-    # Calendar sync off: imported busy time is not consulted.
     await scheduling.check_available(_values(), scheduling.Settings(timezone="UTC"))
-    busy.assert_not_awaited()
-    overlapping.assert_awaited_once()  # other appointments are still checked
+    overlapping.assert_awaited_once()
     overlapping.reset_mock()
     # Saving an appointment without moving it isn't re-checked.
     previous = {**_values(), "id": 7}
@@ -215,6 +214,19 @@ async def test_free_time_unmoved_edits_and_sync_off_are_allowed(monkeypatch):
     # Cancelled or completed bookings don't take time.
     await scheduling.check_available(_values(status="cancelled"), BRISBANE)
     overlapping.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_busy_time_blocks_bookings_even_without_m365_sync(monkeypatch):
+    """Google busy time is stored whether or not Microsoft 365 calendar sync is on."""
+
+    monkeypatch.setattr(repo, "list_overlapping", AsyncMock(return_value=[]))
+    busy = AsyncMock(return_value=[{"starts_at": datetime(2026, 12, 1), "ends_at": datetime(2026, 12, 1, 1),
+                                    "show_as": "busy"}])
+    monkeypatch.setattr(repo, "list_busy_between", busy)
+    with pytest.raises(scheduling.AppointmentError):
+        await scheduling.check_available(_values(), scheduling.Settings(timezone="UTC"))
+    busy.assert_awaited_once()
 
 
 def test_board_shades_unavailable_time():
@@ -270,9 +282,11 @@ async def test_busy_time_queries_bind_every_value(monkeypatch):
     await repo.list_busy_between(start, end, technician_user_id=3)
     await repo.list_busy_between(start, end)
     await repo.clear_busy_times()
+    await repo.clear_busy_times(source="m365")
+    await repo.clear_busy_times(source="google", technician_user_id=3)
     await repo.get_busy_sync_state()
     await repo.record_busy_sync(synced_at=start, error="x" * 900)
-    assert len(calls) == 7
+    assert len(calls) == 9
     for sql, param_sets in calls:
         for params in param_sets:
             assert sql.count("%s") == len(params), sql
@@ -317,3 +331,83 @@ async def test_putting_a_cancelled_booking_back_over_busy_time_is_refused(monkey
     assert await routes.appointment_status(7, SimpleNamespace(form=form)) == "r"
     set_status.assert_not_awaited()
     assert flashed[0][2] == "error" and "unavailable" in flashed[0][1]
+
+
+@pytest.mark.asyncio
+async def test_replace_busy_times_touches_only_its_own_source(monkeypatch):
+    calls = []
+
+    async def capture(sql, params=None):
+        calls.append((sql, tuple(params or ())))
+
+    async def capture_many(sql, params_seq):
+        calls.extend((sql, tuple(params)) for params in params_seq)
+
+    monkeypatch.setattr(db, "execute", capture)
+    monkeypatch.setattr(db, "execute_many", capture_many)
+    start, end = datetime(2026, 12, 1), datetime(2026, 12, 2)
+    await repo.replace_busy_times(3, start, end, [(start, end, "busy")], synced_at=start, source="google")
+    delete_sql, delete_params = calls[0]
+    assert "source = %s" in delete_sql and "google" in delete_params
+    insert_sql, insert_params = calls[1]
+    assert "source" in insert_sql and "google" in insert_params
+
+
+@pytest.mark.asyncio
+async def test_replace_busy_times_defaults_to_m365(monkeypatch):
+    calls = []
+
+    async def capture(sql, params=None):
+        calls.append(tuple(params or ()))
+
+    monkeypatch.setattr(db, "execute", capture)
+    start, end = datetime(2026, 12, 1), datetime(2026, 12, 2)
+    await repo.replace_busy_times(3, start, end, [], synced_at=start)
+    assert "m365" in calls[0]
+
+
+def test_busy_sources_are_named():
+    assert scheduling.BUSY_SOURCES == ("m365", "google")
+
+
+@pytest.mark.asyncio
+async def test_refresh_technician_busy_reimports_one_technician(monkeypatch):
+    import app.services.m365 as real
+
+    fake = _FakeM365({"sam@msp.example": {"value": [_event("2026-12-01T00:00:00", "2026-12-01T01:00:00")]},
+                      "kim@msp.example": {"value": []}})
+    monkeypatch.setattr(real, "acquire_access_token", fake.acquire_access_token)
+    monkeypatch.setattr(real, "_graph_get", fake._graph_get)
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=BRISBANE))
+    monkeypatch.setattr(scheduling, "list_technicians", AsyncMock(return_value=[
+        {"id": 3, "email": "sam@msp.example"}, {"id": 4, "email": "kim@msp.example"}]))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[]))
+    replace = AsyncMock()
+    monkeypatch.setattr(repo, "replace_busy_times", replace)
+
+    await scheduling.refresh_technician_busy(3, now=datetime(2026, 11, 30, 12, 0))
+    replace.assert_awaited_once()
+    assert replace.await_args.args[0] == 3 and replace.await_args.kwargs["source"] == "m365"
+    assert all("sam@msp.example" in url for url, _ in fake.requests)
+
+
+@pytest.mark.asyncio
+async def test_refresh_technician_busy_swallows_errors(monkeypatch):
+    import app.services.m365 as real
+
+    monkeypatch.setattr(real, "acquire_access_token", AsyncMock(side_effect=RuntimeError("down")))
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=BRISBANE))
+    monkeypatch.setattr(scheduling, "list_technicians", AsyncMock(return_value=[{"id": 3, "email": "sam@msp.example"}]))
+    replace = AsyncMock()
+    monkeypatch.setattr(repo, "replace_busy_times", replace)
+    await scheduling.refresh_technician_busy(3)
+    replace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_refresh_technician_busy_skips_m365_when_sync_off(monkeypatch):
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings()))
+    replace = AsyncMock()
+    monkeypatch.setattr(repo, "replace_busy_times", replace)
+    await scheduling.refresh_technician_busy(3)
+    replace.assert_not_awaited()
