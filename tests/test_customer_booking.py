@@ -526,7 +526,9 @@ def _nonce(client):
 def test_existing_booking_shows_move_and_cancel(client, world):
     _book(client, world)
     page = client.get(f"/public/book/{TOKEN}")
-    assert "Your booking" in page.text
+    assert "Current booking" in page.text
+    footer = page.text.split('<footer class="pb-card__footer pb-checkout"')[1].split("</footer>")[0]
+    assert "Your new time" in footer and 'data-pb-summary="time"' in footer and "Move booking" in footer
     assert f'action="/public/book/{TOKEN}/reschedule"' in page.text
     assert f'action="/public/book/{TOKEN}/cancel"' in page.text
     assert "Cancel this booking?" in page.text
