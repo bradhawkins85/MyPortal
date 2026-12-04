@@ -21,7 +21,7 @@ from app.services import google_calendar, scheduling
 NOW = datetime(2026, 12, 7, 0, 0)
 START, END = NOW - timedelta(days=1), NOW + timedelta(days=60)
 GOOGLE_ONLY = scheduling.Settings(timezone="UTC", google_client_id="cid",
-                                  google_client_secret_enc=encrypt_secret("secret"))
+                                  google_client_secret="secret")
 
 
 def _row(user_id, *, selected=("primary@gmail.com",), status="connected", token="rt"):
@@ -176,8 +176,11 @@ async def test_sync_does_nothing_when_neither_calendar_is_set_up(monkeypatch):
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings()))
     listed = AsyncMock(return_value=[])
     monkeypatch.setattr(google_repo, "list_all", listed)
+    cleared = AsyncMock()
+    monkeypatch.setattr(repo, "clear_busy_times", cleared)
     assert await scheduling.sync_busy_times(now=NOW) == 0
     listed.assert_not_awaited()
+    cleared.assert_awaited_once_with(source="google")  # Google is off: no stale Google busy time stays
 
 
 def test_only_busy_times_are_stored():

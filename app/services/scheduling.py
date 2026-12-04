@@ -105,11 +105,11 @@ class Settings:
     booking_horizon_days: int = 30
     booking_emails: bool = True
     google_client_id: str | None = None
-    google_client_secret_enc: str | None = field(default=None, repr=False)
+    google_client_secret: str | None = field(default=None, repr=False)
 
     @property
     def google_configured(self) -> bool:
-        return bool(self.google_client_id and self.google_client_secret_enc)
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def zone(self) -> ZoneInfo:
@@ -177,6 +177,7 @@ def technician_name(user: Mapping[str, Any]) -> str:
 
 
 async def load_settings() -> Settings:
+    from app.core.config import get_settings
     from app.services import business_hours as business_hours_service
 
     await refresh_kinds()
@@ -195,8 +196,9 @@ async def load_settings() -> Settings:
         booking_min_notice_minutes=_int(row.get("booking_min_notice_minutes"), 120, 0, MAX_BOOKING_NOTICE_MINUTES),
         booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
         booking_emails=bool(row.get("booking_emails", True)),
-        google_client_id=str(row.get("google_client_id") or "").strip() or None,
-        google_client_secret_enc=row.get("google_client_secret") or None,
+        # The Google OAuth client comes from .env (GOOGLE_CALENDAR_CLIENT_ID / _SECRET), never the database.
+        google_client_id=str(get_settings().google_calendar_client_id or "").strip() or None,
+        google_client_secret=str(get_settings().google_calendar_client_secret or "").strip() or None,
     )
 
 

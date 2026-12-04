@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import google_calendar, scheduling
 
 SETTINGS = scheduling.Settings(timezone="UTC", google_client_id="client-1.apps.googleusercontent.com",
-                               google_client_secret_enc=encrypt_secret("shh-secret"))
+                               google_client_secret="shh-secret")
 TECH = {"id": 3, "first_name": "Alex", "email": "alex@msp.example", "is_super_admin": False}
 CALENDARS = {"items": [
     {"id": "alex@gmail.com", "summary": "Alex", "primary": True, "accessRole": "owner"},
@@ -224,34 +225,44 @@ async def test_access_token_refreshes(store):
     assert sent["grant_type"] == ["refresh_token"] and sent["refresh_token"] == ["rt-secret"]
 
 
-def test_google_settings_store_secret_encrypted(client, monkeypatch):
-    from app.features.scheduling import routes
-
-    saved = {}
-    monkeypatch.setattr(routes, "_main", lambda: SimpleNamespace(
-        _require_super_admin_page=AsyncMock(return_value=({"id": 1, "is_super_admin": True}, None))))
-    monkeypatch.setattr(repo, "save_google_settings", AsyncMock(side_effect=lambda values: saved.update(values)))
-    response = client.post("/admin/schedule/google-settings",
-                           data={"google_client_id": " cid.apps.googleusercontent.com ", "google_client_secret": "new"})
-    assert response.status_code == 303
-    assert saved["google_client_id"] == "cid.apps.googleusercontent.com"
-    assert saved["google_client_secret"] != "new" and decrypt_secret(saved["google_client_secret"]) == "new"
-    saved.clear()
-    client.post("/admin/schedule/google-settings", data={"google_client_id": "cid", "google_client_secret": ""})
-    assert "google_client_secret" not in saved  # blank keeps the stored secret
+def test_google_settings_page_no_longer_accepts_the_client(client):
+    assert not any(getattr(route, "path", "") == "/admin/schedule/google-settings" for route in client.app.routes)
 
 
-def test_settings_card_shows_saved_placeholder_not_secret():
+@pytest.mark.asyncio
+async def test_google_client_comes_from_env(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(scheduling, "refresh_kinds", AsyncMock(return_value=[]))
+    monkeypatch.setattr(repo, "get_settings", AsyncMock(return_value={
+        "google_client_id": "db-client", "google_client_secret": "db-secret"}))
+    monkeypatch.setattr(get_settings(), "google_calendar_client_id", " env-client.apps.googleusercontent.com ")
+    monkeypatch.setattr(get_settings(), "google_calendar_client_secret", "env-secret")
+    settings = await scheduling.load_settings()
+    assert settings.google_client_id == "env-client.apps.googleusercontent.com"
+    assert settings.google_client_secret == "env-secret" and settings.google_configured
+    assert "env-secret" not in repr(settings)
+    monkeypatch.setattr(get_settings(), "google_calendar_client_secret", "")
+    assert not (await scheduling.load_settings()).google_configured
+
+
+def _render_settings_card(settings):
     from jinja2 import Environment, FileSystemLoader
 
     env = Environment(loader=FileSystemLoader("app/templates"))
-    html = env.get_template("scheduling/_google_settings.html").render(
-        settings=SETTINGS, google_redirect_uri="https://portal.example.com/admin/profile/google-calendar/callback",
+    return env.get_template("scheduling/_google_settings.html").render(
+        settings=settings, google_redirect_uri="https://portal.example.com/admin/profile/google-calendar/callback",
         google_summary={"connected": 2, "needs_reconnect": 1}, csrf_token=lambda: "t",
         request=SimpleNamespace(state=SimpleNamespace(csrf_token="t")))
-    assert "shh-secret" not in html and SETTINGS.google_client_secret_enc not in html
-    assert 'placeholder="Saved' in html
+
+
+def test_settings_card_points_to_env_not_a_form():
+    html = _render_settings_card(SETTINGS)
+    assert "shh-secret" not in html and "<form" not in html and 'name="google_client' not in html
+    assert "GOOGLE_CALENDAR_CLIENT_ID" in html and "GOOGLE_CALENDAR_CLIENT_SECRET" in html
+    assert "2 technicians connected; 1 needs to reconnect" in html
     assert "https://portal.example.com/admin/profile/google-calendar/callback" in html
+    assert "Off. Google Calendar isn't set up." in _render_settings_card(scheduling.Settings())
 
 
 def test_profile_card_lists_calendars_and_reconnect_state():
@@ -289,8 +300,6 @@ async def test_repository_queries_bind_every_value(monkeypatch):
     await google_repo.set_selected(3, ["a"])
     await google_repo.set_status(3, "connected", error=None)
     await google_repo.delete(3)
-    await repo.save_google_settings({"google_client_id": "c", "google_client_secret": "s"})
-    await repo.save_google_settings({"google_client_id": None})
     for sql, params in calls:
         assert sql.count("%s") == len(params), sql
 
@@ -329,15 +338,19 @@ async def test_profile_card_only_for_technicians_once_set_up(monkeypatch, store)
     assert await main._profile_google_calendar(TECH) is None
 
 
-def test_turning_google_off_clears_its_busy_time(client, monkeypatch):
-    from app.features.scheduling import routes
-
-    monkeypatch.setattr(routes, "_main", lambda: SimpleNamespace(
-        _require_super_admin_page=AsyncMock(return_value=({"id": 1, "is_super_admin": True}, None))))
-    monkeypatch.setattr(repo, "save_google_settings", AsyncMock())
+@pytest.mark.asyncio
+async def test_turning_google_off_clears_its_busy_time(monkeypatch):
     clear = AsyncMock()
     monkeypatch.setattr(repo, "clear_busy_times", clear)
-    client.post("/admin/schedule/google-settings", data={"google_client_id": "cid", "google_client_secret": ""})
+    monkeypatch.setattr(google_repo, "list_all", AsyncMock(return_value=[]))
+    now = datetime(2026, 12, 1)
+    await google_calendar.sync_all(SETTINGS, start=now, end=now, now=now)
     clear.assert_not_awaited()  # still on: the busy time stays
-    client.post("/admin/schedule/google-settings", data={"google_client_id": "", "google_client_secret": ""})
+    await google_calendar.sync_all(scheduling.Settings(), start=now, end=now, now=now)
     clear.assert_awaited_once_with(source="google")
+
+
+def test_migration_clears_the_stored_google_client():
+    sql = Path("migrations", "619_clear_google_client_from_scheduling_settings.sql").read_text("utf-8")
+    assert "-- phase: data" in sql
+    assert "SET google_client_id = NULL, google_client_secret = NULL" in sql
