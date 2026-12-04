@@ -1,0 +1,7 @@
+{
+  "guid": "e271c319-391a-406d-acf2-4d9d44a5b47d",
+  "occurred_at": "2026-12-04T01:29Z",
+  "change_type": "Fix",
+  "summary": "After a power cut or database restart, MyPortal now waits for the database to finish starting and connects on its own, instead of staying offline until someone restarts it.",
+  "content_hash": "bc88fc6f98d9ed938d59cdb489c8ff4c760b72d219179fb64fa985993d757c67"
+}

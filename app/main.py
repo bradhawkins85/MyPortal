@@ -3433,7 +3433,7 @@ async def on_startup() -> None:
     # startup and causes systemd's Type=notify unit to remain "activating".
     # Both operations remain available through their scheduled/admin actions.
     log_info("Application startup phase", phase="database_connect")
-    await db.connect()
+    await db.connect_when_available()
     log_info("Application startup phase complete", phase="database_connect")
     # The RMM event log database is optional and separate; connect() creates
     # missing tables and never raises, so a bad EVENT_LOG_DB_* setting only
