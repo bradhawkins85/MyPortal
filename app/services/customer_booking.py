@@ -16,6 +16,7 @@ shown back.
 from __future__ import annotations
 
 import asyncio
+import time
 import hashlib
 import weakref
 import hmac
@@ -42,6 +43,10 @@ SLOT_DAYS = 7
 TAKEN_MESSAGE = "That time was just taken — please pick another."
 CHANGED_MESSAGE = "Your booking was just changed. Please check it below."
 LOCK_TIMEOUT_SECONDS = 15
+# Re-read a technician's calendars when the page lists times, at most this often, waiting at most this long.
+PAGE_REFRESH_INTERVAL_SECONDS = 120
+PAGE_REFRESH_TIMEOUT_SECONDS = 4.0
+_PAGE_REFRESHED: dict[int, float] = {}
 # In-process locks per event loop (an asyncio.Lock belongs to the loop it first waits on).
 _LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Lock]]" = weakref.WeakKeyDictionary()
 
@@ -339,6 +344,23 @@ async def validate(context: Context, form: Mapping[str, Any], *,
         "contact_phone": (phone or context.held_phone or None) if kind.get("requires_phone") else None,
         "_entered_phone": phone if context.needs_phone(kind) else "",
     }
+
+
+async def refresh_busy_for_page(context: Context) -> None:
+    """Re-read the technician's calendars before times are listed, so entries made since the last
+    background import are left out. Throttled per technician; a slow calendar is skipped (best effort)."""
+
+    if not context.technician:
+        return
+    technician_id = int(context.technician["id"])
+    clock = time.monotonic()
+    if clock - _PAGE_REFRESHED.get(technician_id, float("-inf")) < PAGE_REFRESH_INTERVAL_SECONDS:
+        return
+    _PAGE_REFRESHED[technician_id] = clock
+    now = _utcnow()
+    await scheduling.refresh_technician_busy(technician_id, timeout=PAGE_REFRESH_TIMEOUT_SECONDS,
+                                             start=now - REFRESH_BEFORE,
+                                             end=now + timedelta(days=context.settings.booking_horizon_days + 1))
 
 
 REFRESH_BEFORE = timedelta(days=1)

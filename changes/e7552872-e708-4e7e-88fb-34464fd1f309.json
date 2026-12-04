@@ -1,0 +1,7 @@
+{
+  "guid": "e7552872-e708-4e7e-88fb-34464fd1f309",
+  "occurred_at": "2026-12-04T11:18Z",
+  "change_type": "Fix",
+  "summary": "The customer booking page now checks the technician's Google and Microsoft 365 calendars before offering times, and connecting Google Calendar or changing the ticked calendars reads busy time straight away instead of waiting for the next background sync",
+  "content_hash": "70624bd344a0509e9495bf8dd39820b86f4fd69f6298001a9d8de9f1e4ffb216"
+}

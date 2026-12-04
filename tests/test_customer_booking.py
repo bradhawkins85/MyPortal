@@ -62,7 +62,9 @@ class World:
         monkeypatch.setattr(company_repo, "get_company_by_id", AsyncMock(side_effect=lambda _id: self.company))
         monkeypatch.setattr(scheduling, "customer_kinds", AsyncMock(return_value=KINDS))
         monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=SETTINGS))
-        monkeypatch.setattr(scheduling, "refresh_technician_busy", AsyncMock())
+        self.refresh = AsyncMock()
+        monkeypatch.setattr(scheduling, "refresh_technician_busy", self.refresh)
+        monkeypatch.setattr(customer_booking, "_PAGE_REFRESHED", {})
         monkeypatch.setattr(scheduling, "save", self.save)
         monkeypatch.setattr(repo, "list_for_ticket", AsyncMock(side_effect=lambda _id: list(self.appointments)))
         monkeypatch.setattr(repo, "list_between", AsyncMock(side_effect=self.list_between))
@@ -185,6 +187,25 @@ def test_phone_required_when_none_held(client, world):
     assert response.status_code == 200
     assert world.saved[0][0]["contact_phone"] == "07 3000 1234"
     assert world.phone_updates == [(11, "07 3000 1234")]
+
+
+def test_page_rereads_calendars_before_listing_times_throttled(client, world):
+    client.get(f"/public/book/{TOKEN}")
+    assert world.refresh.await_count == 1
+    call = world.refresh.await_args
+    assert call.args == (3,) and call.kwargs["timeout"] == customer_booking.PAGE_REFRESH_TIMEOUT_SECONDS
+    assert call.kwargs["start"] < NOW < call.kwargs["end"]
+    client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15"})
+    client.get(f"/public/book/{TOKEN}")
+    assert world.refresh.await_count == 1
+
+
+def test_slots_reread_calendars_once_the_interval_passes(client, world, monkeypatch):
+    client.get(f"/public/book/{TOKEN}")
+    monkeypatch.setitem(customer_booking._PAGE_REFRESHED, 3,
+                        customer_booking._PAGE_REFRESHED[3] - customer_booking.PAGE_REFRESH_INTERVAL_SECONDS - 1)
+    client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15"})
+    assert world.refresh.await_count == 2
 
 
 def test_refused_booking_keeps_the_chosen_day_and_time(client, world, monkeypatch):
@@ -615,3 +636,21 @@ def test_confirm_refreshes_busy_time_only_around_the_chosen_time(client, world):
     assert call.args == (3,)
     assert call.kwargs["start"] <= T(9) and call.kwargs["end"] >= T(9, 15)
     assert call.kwargs["end"] - call.kwargs["start"] <= timedelta(days=3)
+
+
+@pytest.mark.asyncio
+async def test_read_google_busy_reads_now_and_reports_failure(monkeypatch):
+    from app.services import google_calendar
+
+    configured = scheduling.Settings(timezone="UTC", google_client_id="id", google_client_secret="secret")
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=configured))
+    sync_user = AsyncMock()
+    monkeypatch.setattr(google_calendar, "sync_user", sync_user)
+    assert await scheduling.read_google_busy(5, now=NOW) is True
+    args, kwargs = sync_user.await_args
+    assert args == (5, configured) and kwargs["start"] < NOW < kwargs["end"] and kwargs["now"] == NOW
+    sync_user.side_effect = google_calendar.GoogleError("nope")
+    assert await scheduling.read_google_busy(5, now=NOW) is False
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=SETTINGS))
+    sync_user.reset_mock()
+    assert await scheduling.read_google_busy(5, now=NOW) is False and sync_user.await_count == 0

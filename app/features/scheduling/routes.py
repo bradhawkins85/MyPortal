@@ -486,6 +486,7 @@ async def google_callback(request: Request, state: str | None = Query(default=No
     await audit_service.log_action(action="google_calendar.connect", user_id=user.get("id"), entity_type="user",
                                    entity_id=int(user["id"]), new_value={"google_email": result["google_email"]},
                                    request=request)
+    await scheduling.read_google_busy(int(user["id"]))
     return flash_redirect(PROFILE_GOOGLE, "Google Calendar connected. Choose which calendars count as busy.",
                           "success")
 
@@ -507,6 +508,7 @@ async def google_calendars(request: Request):
     if any(value not in known for value in chosen):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose calendars from the list.")
     await google_repo.set_selected(int(user["id"]), chosen)
+    await scheduling.read_google_busy(int(user["id"]))
     message = "Saved. Busy time is read from the calendars you ticked." if chosen else \
         "Saved. No Google calendars count as busy."
     return flash_redirect(PROFILE_GOOGLE, message, "success")

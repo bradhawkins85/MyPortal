@@ -86,6 +86,7 @@ async def booking_page(request: Request, token: str, kind: str | None = Query(de
     context = await _context(token)
     if context is None:
         return _unavailable(request)
+    await customer_booking.refresh_busy_for_page(context)
     return await _page(request, context, token, kind=kind, duration=duration, day=day)
 
 
@@ -98,6 +99,7 @@ async def booking_slots(token: str, kind: str = Query(..., max_length=16), durat
     context = await _context(token)
     if context is None or not context.technician:
         return JSONResponse({"detail": NOT_AVAILABLE}, status_code=status.HTTP_404_NOT_FOUND)
+    await customer_booking.refresh_busy_for_page(context)
     chosen = context.kind(kind)
     if not chosen:
         return JSONResponse({"detail": "Choose what you need."}, status_code=status.HTTP_400_BAD_REQUEST)

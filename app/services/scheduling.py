@@ -871,6 +871,30 @@ async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8
             logger.warning("Could not refresh Google busy time for technician {}: {}", technician_user_id, exc)
 
 
+async def read_google_busy(user_id: int, *, timeout: float = 15.0, now: datetime | None = None) -> bool:
+    """Read one technician's Google busy time now (after connecting or choosing calendars), best effort.
+
+    Returns whether it was read. A failure is recorded on the connection by
+    :func:`google_calendar.sync_user`, so the profile card shows it.
+    """
+
+    from app.services import google_calendar
+
+    settings = await load_settings()
+    if not settings.google_configured:
+        return False
+    now = now or _utcnow()
+    try:
+        await asyncio.wait_for(google_calendar.sync_user(int(user_id), settings,
+                                                         start=now - timedelta(days=BUSY_LOOKBACK_DAYS),
+                                                         end=now + timedelta(days=BUSY_LOOKAHEAD_DAYS), now=now),
+                               timeout)
+    except Exception as exc:  # noqa: BLE001 - the background job tries again
+        logger.warning("Could not read Google busy time for technician {}: {}", user_id, exc)
+        return False
+    return True
+
+
 async def sync_busy_times(*, now: datetime | None = None) -> int:
     """Import every technician's busy time from Microsoft 365 and Google, each when set up.
 
