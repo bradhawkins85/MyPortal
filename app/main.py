@@ -7464,9 +7464,30 @@ async def admin_profile_page(request: Request):
             "profile_sales_opt_out": await _profile_sales_opt_out_status(user),
             "profile_anonymisation_request": await _profile_anonymisation_request(user),
             "profile_booking_native": await booking_links_service.native_enabled(),
+            "profile_google_calendar": await _profile_google_calendar(user) if show_technician_tools else None,
         },
     )
     return templates.TemplateResponse(context["request"], "admin/profile.html", context)
+
+
+async def _profile_google_calendar(user: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The Google Calendar card for technicians, once Google is set up (or they're still connected)."""
+    from app.repositories import google_calendars as google_calendar_repo
+    from app.services import google_calendar as google_calendar_service
+    from app.services import scheduling as scheduling_service
+
+    try:
+        row = await google_calendar_repo.get(int(user["id"]))
+        settings = await scheduling_service.load_settings()
+        if not row and not settings.google_configured:
+            return None
+        technician_ids = {int(tech["id"]) for tech in await scheduling_service.list_technicians()}
+        if int(user["id"]) not in technician_ids:
+            return None
+        return google_calendar_service.profile_state(row)
+    except Exception as exc:  # noqa: BLE001 - the profile still renders
+        log_error("Could not load Google Calendar status for the profile", error=str(exc))
+        return None
 
 
 async def _profile_sales_opt_out_status(user: Mapping[str, Any]) -> bool:

@@ -8,7 +8,7 @@ from datetime import date as DateType
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import ImmutableMultiDict
 
@@ -97,6 +97,15 @@ def _kind_rules(values: dict[str, Any]) -> dict[str, Any]:
     return {key: values.get(key) for key in KIND_RULES}
 
 
+async def _google_settings_context(request: Request) -> dict[str, Any]:
+    from app.repositories import google_calendars as google_repo
+
+    summary = {"connected": 0, "needs_reconnect": 0}
+    for row in await google_repo.list_all():
+        summary["needs_reconnect" if row.get("status") == "needs_reconnect" else "connected"] += 1
+    return {"google_redirect_uri": _redirect_uri(request), "google_summary": summary}
+
+
 async def _render_board(request: Request, user: dict[str, Any], *, day: date, editing: dict[str, Any] | None = None,
                         errors: dict[str, str] | None = None, status_code: int = status.HTTP_200_OK,
                         kinds_open: bool = False, kind_editing: dict[str, Any] | None = None,
@@ -134,6 +143,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "kinds_open": kinds_open,
             "booking_modes": scheduling.BOOKING_MODES,
             "labour_types": await _labour_types() if user.get("is_super_admin") else [],
+            **(await _google_settings_context(request) if user.get("is_super_admin") else {}),
             "kind_editing": kind_editing,
             "kind_errors": kind_errors or {},
             "statuses": scheduling.STATUSES,
@@ -386,6 +396,162 @@ async def save_settings(request: Request):
     message = ("Saved. New and changed appointments will be written to technicians' calendars."
                if values["m365_company_id"] else "Saved. Calendar sync is off.")
     return flash_redirect(PAGE_PATH + "#schedule-settings", message, "success")
+
+
+# --------------------------------------------------------------------------- #
+# Google Calendar (free/busy)
+# --------------------------------------------------------------------------- #
+
+GOOGLE_PATH = "/admin/profile/google-calendar"
+PROFILE_GOOGLE = "/admin/profile#integrations"
+MAX_GOOGLE_CLIENT_ID = 255
+
+
+def _portal_url() -> str | None:
+    from app.services import booking_links
+
+    return booking_links._portal_url()
+
+
+async def _session_id(request: Request) -> int | None:
+    from app.security.session import session_manager
+
+    session = await session_manager.load_session(request)
+    return int(session.id) if session else None
+
+
+async def _google_technician(request: Request) -> tuple[dict[str, Any] | None, Any]:
+    """The signed-in technician; only technicians can connect Google calendars."""
+
+    user, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        return None, redirect
+    if int(user["id"]) not in {int(tech["id"]) for tech in await scheduling.list_technicians()}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only technicians can connect a calendar.")
+    return user, None
+
+
+def _redirect_uri(request: Request) -> str:
+    from app.services import google_calendar
+
+    return google_calendar.redirect_uri(_portal_url() or str(request.base_url))
+
+
+@router.post(PAGE_PATH + "/google-settings", response_class=HTMLResponse, summary="Google Calendar settings",
+             description="Set the Google OAuth client technicians connect their calendars through. A blank secret "
+                         "keeps the saved one; a blank client ID turns Google Calendar off. Super admins only.")
+async def save_google_settings(request: Request):
+    from app.security.encryption import encrypt_secret
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    client_id = str(form.get("google_client_id") or "").strip()
+    secret = str(form.get("google_client_secret") or "").strip()
+    if len(client_id) > MAX_GOOGLE_CLIENT_ID:
+        return flash_redirect(PAGE_PATH + "#google-settings", "That client ID is too long.", "error")
+    values: dict[str, Any] = {"google_client_id": client_id or None}
+    if not client_id:
+        values["google_client_secret"] = None
+    elif secret:
+        values["google_client_secret"] = encrypt_secret(secret)
+    await repo.save_google_settings(values)
+    await audit_service.log_action(action="scheduling.google_settings", user_id=user.get("id"),
+                                   entity_type="scheduling_settings", entity_id=1,
+                                   new_value={"google_client_id": values["google_client_id"],
+                                              "secret_changed": "google_client_secret" in values},
+                                   request=request)
+    message = "Saved. Technicians can connect Google Calendar from their profile." if client_id else \
+        "Saved. Google Calendar is off."
+    return flash_redirect(PAGE_PATH + "#google-settings", message, "success")
+
+
+@router.get(GOOGLE_PATH + "/connect", summary="Connect Google Calendar",
+            description="Sends the technician to Google to allow reading their calendars' free/busy.")
+async def google_connect(request: Request):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    settings = await scheduling.load_settings()
+    if not settings.google_configured:
+        return flash_redirect(PROFILE_GOOGLE, "Google Calendar isn't set up yet. Ask an administrator.", "error")
+    session_id = await _session_id(request)
+    if session_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in again.")
+    state, challenge = await google_calendar.start(user_id=int(user["id"]), session_id=session_id)
+    url = google_calendar.authorization_url(client_id=str(settings.google_client_id),
+                                            redirect_uri=_redirect_uri(request), state=state, code_challenge=challenge)
+    return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get(GOOGLE_PATH + "/callback", summary="Google Calendar sign-in callback",
+            description="Where Google returns the technician. Stores the connection when the sign-in matches.")
+async def google_callback(request: Request, state: str | None = Query(default=None, max_length=200),
+                          code: str | None = Query(default=None, max_length=2048),
+                          error: str | None = Query(default=None, max_length=200)):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    session_id = await _session_id(request)
+    verifier = await google_calendar.finish(state, user_id=int(user["id"]), session_id=session_id or 0) \
+        if session_id is not None else None
+    if not verifier:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="This Google sign-in has expired or wasn't started here. Connect again.")
+    if error or not code:
+        return flash_redirect(PROFILE_GOOGLE, "Google Calendar wasn't connected.", "warning")
+    settings = await scheduling.load_settings()
+    try:
+        result = await google_calendar.connect(int(user["id"]), code, verifier=verifier,
+                                               redirect_uri=_redirect_uri(request), settings=settings)
+    except google_calendar.GoogleError as exc:
+        return flash_redirect(PROFILE_GOOGLE, str(exc), "error")
+    await audit_service.log_action(action="google_calendar.connect", user_id=user.get("id"), entity_type="user",
+                                   entity_id=int(user["id"]), new_value={"google_email": result["google_email"]},
+                                   request=request)
+    return flash_redirect(PROFILE_GOOGLE, "Google Calendar connected. Choose which calendars count as busy.",
+                          "success")
+
+
+@router.post(GOOGLE_PATH + "/calendars", response_class=HTMLResponse, summary="Choose busy calendars",
+             description="Which of the technician's Google calendars count as busy time.")
+async def google_calendars(request: Request):
+    from app.repositories import google_calendars as google_repo
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    row = await google_repo.get(int(user["id"]))
+    if not row:
+        return flash_redirect(PROFILE_GOOGLE, "Connect Google Calendar first.", "error")
+    form = await request.form()
+    chosen = list(dict.fromkeys(str(value) for value in form.getlist("calendar_id")))
+    known = {str(item.get("id")) for item in row["calendars"]}
+    if any(value not in known for value in chosen):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose calendars from the list.")
+    await google_repo.set_selected(int(user["id"]), chosen)
+    message = "Saved. Busy time is read from the calendars you ticked." if chosen else \
+        "Saved. No Google calendars count as busy."
+    return flash_redirect(PROFILE_GOOGLE, message, "success")
+
+
+@router.post(GOOGLE_PATH + "/disconnect", response_class=HTMLResponse, summary="Disconnect Google Calendar",
+             description="Revokes MyPortal's access at Google and forgets the technician's Google busy time.")
+async def google_disconnect(request: Request):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    if await google_calendar.disconnect(int(user["id"])):
+        await audit_service.log_action(action="google_calendar.disconnect", user_id=user.get("id"),
+                                       entity_type="user", entity_id=int(user["id"]), request=request)
+    return flash_redirect(PROFILE_GOOGLE, "Google Calendar disconnected.", "success")
 
 
 # --------------------------------------------------------------------------- #

@@ -1,0 +1,53 @@
+{#- Google Calendar on a technician's profile. Shows only the account and calendar names: no tokens, no events. -#}
+<section class="card card--panel" aria-labelledby="profile-google-title">
+  <header class="card__header profile-card__header">
+    <div class="profile-card__heading">
+      <h2 class="card__title" id="profile-google-title">Google Calendar</h2>
+      <p class="card__subtitle">Times you're busy in the Google calendars you tick can't be booked. MyPortal only sees that you're busy, never what the event is.</p>
+    </div>
+    {% if google.connected and google.needs_reconnect %}
+      <span class="status status--warning">Needs reconnecting</span>
+    {% elif google.connected %}
+      <span class="scf-chip sif-chip--optional">Connected</span>
+    {% else %}
+      <span class="scf-chip">Not connected</span>
+    {% endif %}
+  </header>
+  <div class="card__body">
+    {% if google.connected %}
+      {% if google.needs_reconnect %}
+      <div class="alert alert--warning" role="alert">
+        <p>Google stopped accepting this connection{% if google.sync_error %}: {{ google.sync_error }}{% endif %}. Your Google busy time isn't being read until you reconnect.</p>
+        <p><a class="button button--primary button--small" href="/admin/profile/google-calendar/connect">Reconnect Google Calendar</a></p>
+      </div>
+      {% endif %}
+      <p class="form-help">Connected{% if google.google_email %} as <strong>{{ google.google_email }}</strong>{% endif %}.
+        {% if google.synced_at %}Busy time last read <span data-utc="{{ google.synced_at }}">{{ google.synced_at }}</span>.{% else %}Busy time will be read shortly.{% endif %}
+        {% if google.sync_error and not google.needs_reconnect %}<br>Last problem: {{ google.sync_error }}{% endif %}
+      </p>
+      <form method="post" action="/admin/profile/google-calendar/calendars" class="profile-form">
+        {% include "partials/csrf.html" %}
+        <fieldset class="form-field">
+          <legend class="form-label">Count as busy</legend>
+          {% for calendar in google.calendars %}
+          <label class="form-checkbox"><input type="checkbox" name="calendar_id" value="{{ calendar.id }}"{% if calendar.selected %} checked{% endif %}> {{ calendar.summary }}{% if calendar.primary %} <span class="scf-chip">Main calendar</span>{% endif %}</label>
+          {% else %}
+          <p class="form-help">Google didn't list any calendars you can share free/busy from.</p>
+          {% endfor %}
+        </fieldset>
+        <div class="form-actions profile-form__actions">
+          <button type="submit" class="button button--primary">Save calendars</button>
+        </div>
+      </form>
+      <form method="post" action="/admin/profile/google-calendar/disconnect" class="form-actions profile-form__actions">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="button button--ghost">Disconnect</button>
+      </form>
+    {% else %}
+      <p class="form-help">Connect your Google account and choose which calendars count as busy. You can disconnect at any time.</p>
+      <div class="form-actions profile-form__actions">
+        <a class="button button--ghost" href="/admin/profile/google-calendar/connect">Connect Google Calendar</a>
+      </div>
+    {% endif %}
+  </div>
+</section>

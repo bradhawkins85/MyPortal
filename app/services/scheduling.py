@@ -32,7 +32,7 @@ import asyncio
 import html
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -104,6 +104,12 @@ class Settings:
     booking_min_notice_minutes: int = 120
     booking_horizon_days: int = 30
     booking_emails: bool = True
+    google_client_id: str | None = None
+    google_client_secret_enc: str | None = field(default=None, repr=False)
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret_enc)
 
     @property
     def zone(self) -> ZoneInfo:
@@ -189,6 +195,8 @@ async def load_settings() -> Settings:
         booking_min_notice_minutes=_int(row.get("booking_min_notice_minutes"), 120, 0, MAX_BOOKING_NOTICE_MINUTES),
         booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
         booking_emails=bool(row.get("booking_emails", True)),
+        google_client_id=str(row.get("google_client_id") or "").strip() or None,
+        google_client_secret_enc=row.get("google_client_secret") or None,
     )
 
 

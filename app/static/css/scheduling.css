@@ -559,3 +559,15 @@
   outline: 2px solid var(--hf-focus);
   outline-offset: 1px;
 }
+
+/* A read-only value with a Copy button (Google redirect URI). */
+.sch-copy {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.sch-copy .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}

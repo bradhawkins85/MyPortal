@@ -14,6 +14,22 @@
     input.addEventListener('change', () => { if (input.form) input.form.requestSubmit(); });
   });
 
+  // Copy buttons (the Google redirect URI on the settings card).
+  document.querySelectorAll('[data-sch-copy]').forEach((button) => {
+    const source = document.getElementById(button.getAttribute('data-sch-copy'));
+    const statusEl = button.closest('.form-field') && button.closest('.form-field').querySelector('[data-sch-copy-status]');
+    button.addEventListener('click', async () => {
+      if (!source) return;
+      try {
+        await navigator.clipboard.writeText(source.value);
+        if (statusEl) statusEl.textContent = 'Copied.';
+      } catch (error) {
+        source.select();
+        if (statusEl) statusEl.textContent = 'Press Ctrl+C to copy.';
+      }
+    });
+  });
+
   const modal = document.querySelector('[data-sch-modal]');
   if (!modal) return;
   const form = modal.querySelector('[data-sch-form]');
