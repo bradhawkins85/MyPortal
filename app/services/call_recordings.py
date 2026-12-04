@@ -2214,7 +2214,7 @@ class ParticipantNamesUnavailable(Exception):
 
 
 async def identify_call_participants(recording_id: int, *, force: bool = False) -> dict[str, Any]:
-    """Store the names people give in the first 30 seconds of a call.
+    """Store the names people give at the start of a call (``CALL_NAME_DETECTION_SECONDS``).
 
     Returns the updated recording. Raises ``ValueError`` when the recording is
     missing or untranscribed, and :class:`ParticipantNamesUnavailable` when the

@@ -13,7 +13,7 @@ from .routes import router as call_recordings_router
 
 PACK = FeaturePack(
     slug="call_recordings",
-    version="1.0.0",
+    version="1.0.1",
     routers=(call_recordings_router,),
 )
 

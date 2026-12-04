@@ -75,7 +75,7 @@ class CallRecordingResponse(BaseModel):
     ai_summary_updated_at: Optional[datetime] = None
     ai_participant_names: Optional[list[CallParticipant]] = Field(
         default=None,
-        description="People named in the first 30 seconds of the call; null when not read yet.",
+        description="People named at the start of the call (first 60 seconds by default); null when not read yet.",
     )
     ai_participant_names_status: Optional[str] = None
     ai_participant_names_at: Optional[datetime] = None

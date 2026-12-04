@@ -1,4 +1,4 @@
-"""Names spoken in the first 30 seconds of a call are shown on call recordings."""
+"""Names spoken at the start of a call are shown on call recordings."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ TIMED = "\n".join([
     "[00:04] **Caller:** Hi Tom, it's Sarah Lee from Acme.",
     "[00:29] **Caller:** The printer is jammed.",
     "[00:30] **Callee:** Let me put you through to Priya.",
+    "[00:59] **Caller:** Is Ben there?",
+    "[01:00] **Callee:** Hold on, Graham.",
     "[01:10] **Caller:** Thanks Graham.",
 ])
 
@@ -34,13 +36,38 @@ def _ai_result(payload: dict) -> dict:
 # --- opening of the transcript -----------------------------------------------
 
 
-def test_opening_keeps_only_first_30_seconds_of_timed_transcript():
+@pytest.fixture(autouse=True)
+def _default_name_window(monkeypatch):
+    monkeypatch.delenv("CALL_NAME_DETECTION_SECONDS", raising=False)
+
+
+def test_opening_keeps_only_first_60_seconds_of_timed_transcript():
     opening = call_participants.transcript_opening(TIMED)
 
     assert "Sarah Lee" in opening
+    assert "Priya" in opening
+    assert "Ben" in opening
+    assert "Graham" not in opening
+
+
+def test_opening_window_follows_env_override(monkeypatch):
+    monkeypatch.setenv("CALL_NAME_DETECTION_SECONDS", "30")
+    opening = call_participants.transcript_opening(TIMED)
+
     assert "printer is jammed" in opening
     assert "Priya" not in opening
-    assert "Graham" not in opening
+
+    monkeypatch.setenv("CALL_NAME_DETECTION_SECONDS", "120")
+    assert "Graham" in call_participants.transcript_opening(TIMED)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("", 60), ("  ", 60), ("abc", 60), ("45", 45), ("90.0", 90), ("1", 10), ("100000", 600)],
+)
+def test_opening_seconds_reads_and_clamps_env(monkeypatch, raw, expected):
+    monkeypatch.setenv("CALL_NAME_DETECTION_SECONDS", raw)
+    assert call_participants.opening_seconds() == expected
 
 
 def test_opening_of_untimed_transcript_is_cut_per_speaker():
@@ -50,9 +77,9 @@ def test_opening_of_untimed_transcript_is_cut_per_speaker():
 
     caller_line, callee_line = opening.splitlines()
     assert caller_line.startswith("**Caller:** c0 ")
-    assert caller_line.endswith(" c74")
+    assert caller_line.endswith(" c149")
     assert callee_line.startswith("**Callee:** e0 ")
-    assert callee_line.endswith(" e74")
+    assert callee_line.endswith(" e149")
 
 
 def test_opening_of_empty_transcript_is_empty():
@@ -70,7 +97,7 @@ def test_validated_people_drops_unspoken_names_and_normalises():
             {"name": "Sarah Lee", "role": "Caller", "organisation": "Acme"},
             {"name": "Tom", "role": "callee"},
             {"name": "tom", "role": "callee"},
-            {"name": "Priya", "role": "unknown"},
+            {"name": "Graham", "role": "unknown"},
             {"name": "Bob", "role": "caller"},
             {"name": "12345"},
             "SARAH LEE",
@@ -101,7 +128,8 @@ def test_extract_sends_only_the_opening(monkeypatch):
     people = asyncio.run(call_participants.extract_participant_names(call_participants.transcript_opening(TIMED)))
 
     assert people == [{"name": "Sarah Lee", "role": "caller", "organisation": "Acme"}]
-    assert "Priya" not in captured["prompt"]
+    assert "Graham" not in captured["prompt"]
+    assert "first 60 seconds" in captured["prompt"]
     assert "BEGIN_UNTRUSTED_RECORDS" in captured["prompt"]
 
 
@@ -273,5 +301,6 @@ def test_participants_cell_escapes_and_labels(tmp_path: Path) -> None:
     assert "<b>Sarah" not in named["html"] and "&lt;b&gt;Sarah&lt;/b&gt;" in named["html"]
     assert "(caller, Acme)" in named["html"] and "(answered)" in named["html"]
     assert "No names given" in empty["html"]
+    assert "first minute" in empty["html"]
     assert "AI opted out" in skipped["html"]
     assert unread["value"] == ""
