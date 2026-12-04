@@ -1,0 +1,7 @@
+{
+  "guid": "14bcadc4-6d0c-40e6-89b7-ad377b0078f1",
+  "occurred_at": "2026-12-04T03:10Z",
+  "change_type": "Fix",
+  "summary": "Creating a ticket from a call recording no longer freezes MyPortal while the AI summary is written: the ticket is created straight away and the summary is added to it moments later.",
+  "content_hash": "a2f8788afc329c0bbe5dd60f7a5e3581705e5115ea71aaea9cfb8d0311de203a"
+}
