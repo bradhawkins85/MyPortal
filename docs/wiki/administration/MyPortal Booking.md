@@ -42,7 +42,8 @@ for that technician just before a booking is confirmed.
 ## Booking links
 
 Each ticket has one booking link. It appears as `{{ticket.booking_url}}` in
-email templates and as the *Book a time* button on the ticket. The link:
+email templates and as the *Book a time* button on the ticket; it is made the
+first time either needs it and is never sent in webhook ticket data. The link:
 
 - works without signing in while the ticket is open, and stops working once
   it is resolved or closed;

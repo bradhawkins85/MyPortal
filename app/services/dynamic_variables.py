@@ -16,6 +16,7 @@ from app.services import reporting as reporting_service
 TRAY_DEPLOYMENT_URL_VARIABLES = frozenset(
     {"tray.deploymenturl", "tray.deployment_url", "tray_deployment_url"}
 )
+TICKET_BOOKING_URL_VARIABLES = frozenset({"ticket.booking_url", "ticket_booking_url"})
 
 
 def _utcnow() -> datetime:
@@ -234,6 +235,9 @@ async def build_dynamic_token_map(
     tray_deployment_url_requests = {
         token for token in tokens if token.lower() in TRAY_DEPLOYMENT_URL_VARIABLES
     }
+    booking_url_requests = {
+        token for token in tokens if token.lower() in TICKET_BOOKING_URL_VARIABLES
+    }
 
     all_requests = [
         active_asset_requests,
@@ -244,6 +248,7 @@ async def build_dynamic_token_map(
         report_requests,
         huntress_sat_count_requests,
         tray_deployment_url_requests,
+        booking_url_requests,
     ]
     if not any(all_requests):
         return {}
@@ -332,6 +337,16 @@ async def build_dynamic_token_map(
 
         url = await tray_deployment.company_deployment_url(company_id)
         for token in tray_deployment_url_requests:
+            result[token] = url
+
+    if booking_url_requests:
+        ticket = context.get("ticket") if isinstance(context, Mapping) else None
+        url = ""
+        if isinstance(ticket, Mapping) and ticket.get("id") is not None:
+            from app.services import tickets as tickets_service
+
+            url = await tickets_service.booking_url(ticket)
+        for token in booking_url_requests:
             result[token] = url
 
     # Handle saved reporting query variables

@@ -622,8 +622,12 @@ def _is_workflow_technician_reply(reply: Mapping[str, Any]) -> bool:
     )
 
 
-async def _booking_url(ticket: Mapping[str, Any]) -> str:
-    """``{{ticket.booking_url}}``: MyPortal's booking link or the technician's external link."""
+async def booking_url(ticket: Mapping[str, Any]) -> str:
+    """``{{ticket.booking_url}}``: MyPortal's booking link or the technician's external link.
+
+    Worked out only when a template uses the variable (see :mod:`app.services.dynamic_variables`), so
+    the link isn't part of the ticket data automations and webhooks pass around.
+    """
 
     from app.services import booking_links
 
@@ -676,9 +680,6 @@ async def _enrich_ticket_context(ticket: Mapping[str, Any]) -> TicketRecord:
     else:
         enriched.setdefault("company", None)
         enriched.setdefault("company_name", None)
-
-    if "booking_url" not in enriched:
-        enriched["booking_url"] = await _booking_url(enriched)
 
     assigned_value = enriched.get("assigned_user") if isinstance(enriched.get("assigned_user"), Mapping) else None
     assigned_user_id = enriched.get("assigned_user_id")

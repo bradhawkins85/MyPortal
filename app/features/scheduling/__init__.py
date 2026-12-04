@@ -44,7 +44,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="scheduling",
-    version="1.4.0",
+    version="1.4.1",
     routers=(router, booking_router),
     background_jobs=(scheduling.sync_job,),
 )
