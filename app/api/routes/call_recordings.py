@@ -13,7 +13,10 @@ from app.schemas.call_recordings import (
     CallRecordingStatusSummary,
     CallRecordingUpdate,
     CallSummaryRequest,
+    CreateTicketFromRecordingResponse,
     LinkRecordingRequest,
+    ParticipantNamesRequest,
+    TicketNeedRequest,
     TranscriptionRequest,
 )
 from app.services import call_recordings as call_recordings_service
@@ -29,6 +32,11 @@ async def list_call_recordings(
     search: str | None = None,
     transcription_status: str | None = Query(default=None, alias="transcriptionStatus"),
     linked_ticket_id: int | None = Query(default=None, alias="linkedTicketId"),
+    should_create_ticket: bool | None = Query(
+        default=None,
+        alias="shouldCreateTicket",
+        description="true: unlinked calls the AI says should become a ticket; false: calls it says need none.",
+    ),
     _: None = Depends(require_database),
     __: dict = Depends(require_super_admin),
 ):
@@ -39,6 +47,7 @@ async def list_call_recordings(
         search=search,
         transcription_status=transcription_status,
         linked_ticket_id=linked_ticket_id,
+        should_create_ticket=should_create_ticket,
     )
     return [CallRecordingResponse.model_validate(record) for record in records]
 
@@ -48,6 +57,7 @@ async def count_call_recordings(
     search: str | None = None,
     transcription_status: str | None = Query(default=None, alias="transcriptionStatus"),
     linked_ticket_id: int | None = Query(default=None, alias="linkedTicketId"),
+    should_create_ticket: bool | None = Query(default=None, alias="shouldCreateTicket"),
     _: None = Depends(require_database),
     __: dict = Depends(require_super_admin),
 ):
@@ -56,6 +66,7 @@ async def count_call_recordings(
         search=search,
         transcription_status=transcription_status,
         linked_ticket_id=linked_ticket_id,
+        should_create_ticket=should_create_ticket,
     )
     return {"count": count}
 
@@ -349,7 +360,54 @@ async def match_recording_to_ticket(
     return AiTicketMatchResponse.model_validate(result)
 
 
-@router.post("/{recording_id}/create-ticket")
+@router.post("/{recording_id}/assess-ticket-need", response_model=CallRecordingResponse)
+async def assess_recording_ticket_need(
+    recording_id: int,
+    payload: TicketNeedRequest | None = None,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Ask the AI whether an unlinked call should have become a ticket (super admin only).
+
+    Stores the answer in ``ai_should_create_ticket`` with a short reason.
+    Calls already linked to a ticket are returned unchanged. Returns 400 when
+    the recording has no transcription and 503 when the AI gave no usable
+    answer.
+    """
+    force = payload.force if payload is not None else True
+    try:
+        updated = await call_recordings_service.assess_recording_ticket_need(recording_id, force=force)
+    except call_recordings_service.TicketNeedUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return CallRecordingResponse.model_validate(updated)
+
+
+@router.post("/{recording_id}/identify-participants", response_model=CallRecordingResponse)
+async def identify_recording_participants(
+    recording_id: int,
+    payload: ParticipantNamesRequest | None = None,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Read the names people give in the first 30 seconds of a call (super admin only).
+
+    Only the opening of the transcription is sent to the AI. The names are
+    stored in ``ai_participant_names``. Returns 400 when the recording has no
+    transcription and 503 when the AI gave no usable answer.
+    """
+    force = payload.force if payload is not None else True
+    try:
+        updated = await call_recordings_service.identify_call_participants(recording_id, force=force)
+    except call_recordings_service.ParticipantNamesUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return CallRecordingResponse.model_validate(updated)
+
+
+@router.post("/{recording_id}/create-ticket", response_model=CreateTicketFromRecordingResponse)
 async def create_ticket_from_recording(
     recording_id: int,
     company_id: int = Query(..., alias="companyId"),
@@ -367,11 +425,12 @@ async def create_ticket_from_recording(
             company_id=company_id,
             user_id=current_user["id"],
         )
-        return {
-            "ticket_id": ticket["id"],
-            "ticket_number": ticket.get("ticket_number"),
-            "ai_summary_pending": bool(ticket.get("ai_summary_pending")),
-        }
+        # Tickets raised in MyPortal have no separate number; they are known by id.
+        return CreateTicketFromRecordingResponse(
+            ticket_id=int(ticket["id"]),
+            ticket_number=ticket.get("ticket_number") or int(ticket["id"]),
+            ai_summary_pending=bool(ticket.get("ai_summary_pending")),
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

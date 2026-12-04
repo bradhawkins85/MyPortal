@@ -71,6 +71,30 @@ def _parse_ai_summary(value: Any) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _parse_participant_names(value: Any) -> list[dict[str, str]] | None:
+    """Decode the stored participant names JSON; anything unreadable is treated as missing."""
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if not isinstance(value, list):
+        return None
+    return [
+        {
+            "name": str(item.get("name") or ""),
+            "role": str(item.get("role") or "unknown"),
+            "organisation": str(item.get("organisation") or ""),
+        }
+        for item in value
+        if isinstance(item, dict) and item.get("name")
+    ]
+
+
 def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
     """Map database row to recording dict with proper type conversions."""
     mapped = dict(row)
@@ -86,6 +110,14 @@ def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
         mapped["ai_matched_at"] = _coerce_datetime(mapped["ai_matched_at"])
     if mapped.get("ai_summary_updated_at"):
         mapped["ai_summary_updated_at"] = _coerce_datetime(mapped["ai_summary_updated_at"])
+    if mapped.get("ai_should_create_ticket_at"):
+        mapped["ai_should_create_ticket_at"] = _coerce_datetime(mapped["ai_should_create_ticket_at"])
+    if mapped.get("ai_participant_names_at"):
+        mapped["ai_participant_names_at"] = _coerce_datetime(mapped["ai_participant_names_at"])
+    if "ai_participant_names" in mapped:
+        mapped["ai_participant_names"] = _parse_participant_names(mapped["ai_participant_names"])
+    if mapped.get("ai_should_create_ticket") is not None:
+        mapped["ai_should_create_ticket"] = bool(int(mapped["ai_should_create_ticket"]))
     if "ai_summary" in mapped:
         mapped["ai_summary"] = _parse_ai_summary(mapped["ai_summary"])
     
@@ -108,6 +140,7 @@ async def list_call_recordings(
     search: str | None = None,
     transcription_status: str | None = None,
     linked_ticket_id: int | None = None,
+    should_create_ticket: bool | None = None,
 ) -> list[dict[str, Any]]:
     """List call recordings with optional filtering."""
     conditions: list[str] = []
@@ -117,10 +150,11 @@ async def list_call_recordings(
         conditions.append(
             "(cr.file_name LIKE %s OR cr.phone_number LIKE %s "
             "OR cs.first_name LIKE %s OR cs.last_name LIKE %s "
-            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s)"
+            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s "
+            "OR cr.ai_participant_names LIKE %s)"
         )
         search_pattern = f"%{search}%"
-        params.extend([search_pattern] * 6)
+        params.extend([search_pattern] * 7)
     
     if transcription_status:
         conditions.append("cr.transcription_status = %s")
@@ -132,6 +166,12 @@ async def list_call_recordings(
         else:
             conditions.append("cr.linked_ticket_id = %s")
             params.append(linked_ticket_id)
+
+    if should_create_ticket is not None:
+        if should_create_ticket:
+            conditions.append("cr.linked_ticket_id IS NULL AND cr.ai_should_create_ticket = 1")
+        else:
+            conditions.append("cr.ai_should_create_ticket = 0")
     
     where_clause = " AND ".join(conditions) if conditions else "1=1"
     
@@ -144,9 +184,9 @@ async def list_call_recordings(
             ce.first_name AS callee_first_name,
             ce.last_name AS callee_last_name,
             ce.email AS callee_email,
-            t.ticket_number AS linked_ticket_number,
+            COALESCE(t.ticket_number, t.id) AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
-            amt.ticket_number AS ai_matched_ticket_number,
+            COALESCE(amt.ticket_number, amt.id) AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
@@ -170,6 +210,7 @@ async def count_call_recordings(
     search: str | None = None,
     transcription_status: str | None = None,
     linked_ticket_id: int | None = None,
+    should_create_ticket: bool | None = None,
 ) -> int:
     """Count call recordings with optional filtering."""
     conditions: list[str] = []
@@ -179,10 +220,11 @@ async def count_call_recordings(
         conditions.append(
             "(cr.file_name LIKE %s OR cr.phone_number LIKE %s "
             "OR cs.first_name LIKE %s OR cs.last_name LIKE %s "
-            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s)"
+            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s "
+            "OR cr.ai_participant_names LIKE %s)"
         )
         search_pattern = f"%{search}%"
-        params.extend([search_pattern] * 6)
+        params.extend([search_pattern] * 7)
     
     if transcription_status:
         conditions.append("cr.transcription_status = %s")
@@ -194,6 +236,12 @@ async def count_call_recordings(
         else:
             conditions.append("cr.linked_ticket_id = %s")
             params.append(linked_ticket_id)
+
+    if should_create_ticket is not None:
+        if should_create_ticket:
+            conditions.append("cr.linked_ticket_id IS NULL AND cr.ai_should_create_ticket = 1")
+        else:
+            conditions.append("cr.ai_should_create_ticket = 0")
     
     where_clause = " AND ".join(conditions) if conditions else "1=1"
     
@@ -223,10 +271,11 @@ async def summarize_transcription_statuses(
         conditions.append(
             "(cr.file_name LIKE %s OR cr.phone_number LIKE %s "
             "OR cs.first_name LIKE %s OR cs.last_name LIKE %s "
-            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s)"
+            "OR ce.first_name LIKE %s OR ce.last_name LIKE %s "
+            "OR cr.ai_participant_names LIKE %s)"
         )
         search_pattern = f"%{search}%"
-        params.extend([search_pattern] * 6)
+        params.extend([search_pattern] * 7)
 
     if linked_ticket_id is not None:
         if linked_ticket_id == 0:
@@ -280,9 +329,9 @@ async def get_call_recording_by_id(recording_id: int) -> dict[str, Any] | None:
             ce.first_name AS callee_first_name,
             ce.last_name AS callee_last_name,
             ce.email AS callee_email,
-            t.ticket_number AS linked_ticket_number,
+            COALESCE(t.ticket_number, t.id) AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
-            amt.ticket_number AS ai_matched_ticket_number,
+            COALESCE(amt.ticket_number, amt.id) AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
@@ -308,9 +357,9 @@ async def get_call_recording_by_file_path(file_path: str) -> dict[str, Any] | No
             ce.first_name AS callee_first_name,
             ce.last_name AS callee_last_name,
             ce.email AS callee_email,
-            t.ticket_number AS linked_ticket_number,
+            COALESCE(t.ticket_number, t.id) AS linked_ticket_number,
             t.subject AS linked_ticket_subject,
-            amt.ticket_number AS ai_matched_ticket_number,
+            COALESCE(amt.ticket_number, amt.id) AS ai_matched_ticket_number,
             lt.name AS labour_type_name,
             lt.code AS labour_type_code
         FROM call_recordings cr
@@ -697,6 +746,73 @@ async def list_recordings_needing_ai_summary(limit: int = 1) -> list[dict[str, A
     rows = await db.fetch_all(
         "SELECT id FROM call_recordings "
         "WHERE transcription_status = 'completed' AND ai_summary_status IS NULL "
+        "AND transcription IS NOT NULL AND transcription <> '' "
+        "ORDER BY call_date DESC LIMIT %s",
+        (limit,),
+    )
+    return [{"id": int(row["id"])} for row in rows]
+
+
+async def set_should_create_ticket(
+    recording_id: int,
+    *,
+    should_create: bool | None,
+    reason: str | None = None,
+) -> None:
+    """Record whether the AI thinks an unlinked call should become a ticket.
+
+    ``None`` records that the call was looked at but no answer could be given
+    (for example a party opted out of AI processing), so it is not retried.
+    """
+    await db.execute(
+        "UPDATE call_recordings SET ai_should_create_ticket = %s, "
+        "ai_should_create_ticket_reason = %s, ai_should_create_ticket_at = UTC_TIMESTAMP() "
+        "WHERE id = %s",
+        (
+            None if should_create is None else int(bool(should_create)),
+            (reason or "")[:500] or None,
+            recording_id,
+        ),
+    )
+
+
+async def list_recordings_needing_ticket_assessment(limit: int = 1) -> list[dict[str, Any]]:
+    """Unlinked transcribed calls the AI could not file and has not assessed, newest first."""
+    rows = await db.fetch_all(
+        "SELECT id FROM call_recordings "
+        "WHERE transcription_status = 'completed' AND linked_ticket_id IS NULL "
+        "AND ai_match_status IN ('no_match', 'no_candidates') "
+        "AND ai_should_create_ticket_at IS NULL "
+        "AND transcription IS NOT NULL AND transcription <> '' "
+        "ORDER BY call_date DESC LIMIT %s",
+        (limit,),
+    )
+    return [{"id": int(row["id"])} for row in rows]
+
+
+async def set_participant_names(
+    recording_id: int,
+    *,
+    status: str | None,
+    people: list[dict[str, str]] | None = None,
+) -> None:
+    """Store the names spoken at the start of a call.
+
+    ``status`` is "completed" or "skipped"; ``None`` clears the names so the
+    backfill reads the call again.
+    """
+    await db.execute(
+        "UPDATE call_recordings SET ai_participant_names = %s, ai_participant_names_status = %s, "
+        "ai_participant_names_at = UTC_TIMESTAMP() WHERE id = %s",
+        (json.dumps(people) if people is not None else None, status, recording_id),
+    )
+
+
+async def list_recordings_needing_participant_names(limit: int = 1) -> list[dict[str, Any]]:
+    """Transcribed calls whose opening has not been read for names, newest first."""
+    rows = await db.fetch_all(
+        "SELECT id FROM call_recordings "
+        "WHERE transcription_status = 'completed' AND ai_participant_names_status IS NULL "
         "AND transcription IS NOT NULL AND transcription <> '' "
         "ORDER BY call_date DESC LIMIT %s",
         (limit,),

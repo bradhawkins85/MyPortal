@@ -84,6 +84,7 @@
 
   function render(table, panel, prefs) {
     var hiddenSet = hiddenSetFrom(prefs);
+    table.__hiddenColumns = hiddenSet;
     applyVisibility(table, hiddenSet);
     syncCheckboxes(panel, hiddenSet);
   }
@@ -107,7 +108,8 @@
       var input = event.target.closest('[data-table-column-toggle]');
       if (!input) return;
       var prefs = { hidden: collectHidden(panel) };
-      applyVisibility(table, hiddenSetFrom(prefs));
+      table.__hiddenColumns = hiddenSetFrom(prefs);
+      applyVisibility(table, table.__hiddenColumns);
       pref.save(prefs);
     });
 
@@ -151,6 +153,11 @@
 
     render(table, panel, pref.initial);
     bindPanel(table, panel, pref);
+
+    // Rows rendered later by page scripts pick up the saved layout too.
+    table.addEventListener('table:rows-updated', function () {
+      applyVisibility(table, table.__hiddenColumns || {});
+    });
   }
 
   function init() {
