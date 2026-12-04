@@ -13,7 +13,8 @@ from app.core.database import db
 from app.repositories import appointments as repo
 from app.services import scheduling
 
-MIGRATIONS = (Path("migrations/582_technician_scheduling.sql"), Path("migrations/614_scheduling_booking_settings.sql"))
+MIGRATIONS = (Path("migrations/582_technician_scheduling.sql"), Path("migrations/614_scheduling_booking_settings.sql"),
+              Path("migrations/620_scheduling_booking_ticket_status.sql"))
 
 
 def test_defaults_keep_the_external_link():
@@ -27,7 +28,7 @@ def test_parse_booking_settings():
     values = scheduling.parse_booking_settings_form({"booking_mode": "native", "booking_min_notice_minutes": "60",
                                                      "booking_horizon_days": "90", "booking_emails": "1"})
     assert values == {"booking_mode": "native", "booking_min_notice_minutes": 60, "booking_horizon_days": 60,
-                      "booking_emails": True}
+                      "booking_emails": True, "booking_ticket_status": None}
     assert scheduling.parse_booking_settings_form({"booking_mode": "external"})["booking_emails"] is False
 
 
@@ -87,8 +88,8 @@ def test_migration_runs_on_sqlite():
     for migration in MIGRATIONS:
         for statement in db._split_sql_statements(db._adapt_sql_for_sqlite(migration.read_text(encoding="utf-8"))):
             connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
-    assert connection.execute("SELECT booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails "
-                              "FROM scheduling_settings").fetchone() == ("external", 120, 30, 1)
+    assert connection.execute("SELECT booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails, "
+                              "booking_ticket_status FROM scheduling_settings").fetchone() == ("external", 120, 30, 1, None)
 
 
 @pytest.mark.asyncio
@@ -138,3 +139,72 @@ async def test_resaving_unchanged_settings_updates_not_inserts(monkeypatch):
     await _repo.save_settings({"m365_company_id": None, "timezone": "UTC", "day_start_hour": 7, "day_end_hour": 19,
                                "default_duration_minutes": 60})
     assert statements and not any(sql.lstrip().upper().startswith("INSERT") for sql in statements)
+
+
+def test_parse_booking_ticket_status():
+    values = scheduling.parse_booking_settings_form({"booking_mode": "native", "booking_ticket_status": " booked "})
+    assert values["booking_ticket_status"] == "booked"
+    assert scheduling.parse_booking_settings_form({"booking_mode": "native",
+                                                   "booking_ticket_status": ""})["booking_ticket_status"] is None
+
+
+@pytest.mark.asyncio
+async def test_load_settings_reads_booking_ticket_status(monkeypatch):
+    monkeypatch.setattr(scheduling, "refresh_kinds", AsyncMock())
+    monkeypatch.setattr(repo, "get_settings", AsyncMock(return_value={"booking_ticket_status": "booked"}))
+    assert (await scheduling.load_settings()).booking_ticket_status == "booked"
+    monkeypatch.setattr(repo, "get_settings", AsyncMock(return_value={}))
+    assert (await scheduling.load_settings()).booking_ticket_status is None
+
+
+@pytest.mark.asyncio
+async def test_save_booking_settings_binds_ticket_status(monkeypatch):
+    calls = []
+
+    async def capture(sql, params=None):
+        calls.append((sql, tuple(params or ())))
+        return {"id": 1}
+
+    monkeypatch.setattr(db, "fetch_one", capture)
+    monkeypatch.setattr(db, "execute", capture)
+    await repo.save_booking_settings({"booking_mode": "native", "booking_min_notice_minutes": 60,
+                                      "booking_horizon_days": 30, "booking_emails": True,
+                                      "booking_ticket_status": "booked"})
+    sql, params = calls[-1]
+    assert sql.startswith("UPDATE") and "booking_ticket_status = %s" in sql
+    assert sql.count("%s") == len(params) and params[-1] == "booked"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice, saved", [("booked", True), ("closed", False), ("made_up", False)])
+async def test_booking_settings_route_only_accepts_open_statuses(monkeypatch, choice, saved):
+    from app.features.scheduling import routes
+
+    form = {"booking_mode": "native", "booking_min_notice_minutes": "120", "booking_horizon_days": "30",
+            "booking_ticket_status": choice}
+    request = SimpleNamespace(form=AsyncMock(return_value=form))
+    monkeypatch.setattr(routes, "_main", lambda: SimpleNamespace(
+        _require_super_admin_page=AsyncMock(return_value=({"id": 1}, None))))
+    monkeypatch.setattr(routes, "_booking_ticket_statuses", AsyncMock(return_value=[
+        {"tech_status": "open", "tech_label": "Open"}, {"tech_status": "booked", "tech_label": "Booked"}]))
+    save = AsyncMock()
+    monkeypatch.setattr(repo, "save_booking_settings", save)
+    monkeypatch.setattr(routes.audit_service, "log_action", AsyncMock())
+    flashed = []
+    monkeypatch.setattr(routes, "flash_redirect", lambda url, message, kind: flashed.append((url, message, kind)) or "r")
+    await routes.save_booking_settings(request)
+    assert save.await_count == (1 if saved else 0)
+    assert flashed[0][2] == ("success" if saved else "error")
+
+
+@pytest.mark.asyncio
+async def test_booking_ticket_statuses_leave_out_closed_ones(monkeypatch):
+    from app.features.scheduling import routes
+    from app.repositories import ticket_statuses as status_repo
+    from app.services import booking_links
+
+    monkeypatch.setattr(status_repo, "list_statuses", AsyncMock(return_value=[
+        {"tech_status": "open", "tech_label": "Open"}, {"tech_status": "booked", "tech_label": "Booked"},
+        {"tech_status": "closed", "tech_label": "Closed"}]))
+    monkeypatch.setattr(booking_links, "is_closed_status", AsyncMock(side_effect=lambda s: s == "closed"))
+    assert [item["tech_status"] for item in await routes._booking_ticket_statuses()] == ["open", "booked"]

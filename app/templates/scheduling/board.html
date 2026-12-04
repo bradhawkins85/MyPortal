@@ -186,6 +186,16 @@
           {% endfor %}
         </select>
       </div>
+      <div class="form-field">
+        <label class="form-label" for="sch-booking-status">Ticket status after a customer books <span class="form-label__optional">optional</span></label>
+        <select class="form-input" id="sch-booking-status" name="booking_ticket_status">
+          <option value="" {% if not settings.booking_ticket_status %}selected{% endif %}>Leave the status as it is</option>
+          {% for item in booking_ticket_statuses %}
+          <option value="{{ item.tech_status }}" {% if item.tech_status == settings.booking_ticket_status %}selected{% endif %}>{{ item.tech_label }}</option>
+          {% endfor %}
+        </select>
+        <p class="form-help">When a customer books a new time through the ticket's booking link, the ticket moves to this status. MyPortal booking only: external booking links don't tell MyPortal when a time is booked.</p>
+      </div>
       <label class="sch-kind-default">
         <input type="checkbox" name="booking_emails" value="1" {% if settings.booking_emails %}checked{% endif %}>
         Email customers about their bookings

@@ -20,6 +20,12 @@ The same card sets:
 - **How far ahead** – how many days of times are offered (default 30).
 - **Email customers about their bookings** – a confirmation with a calendar
   entry when a booking is made, moved or cancelled.
+- **Ticket status after a customer books** – optional. When a customer books
+  a new time through the ticket's booking link (`{{ticket.booking_url}}`),
+  the ticket moves to this status and the usual *ticket updated* automations
+  run. Moving or cancelling a booking leaves the status alone. Only open
+  statuses are offered, so the booking link keeps working. External booking
+  links can't report bookings back, so this applies to MyPortal booking only.
 
 ## What customers can book
 
