@@ -24,6 +24,12 @@ else:
     _AIOMYSQL_IMPORT_ERROR = None
 
 
+# MySQL client and server error codes that mean the server is not accepting
+# connections yet: 2002/2003 cannot connect (socket or TCP), 2006 server gone
+# away, 2013 lost connection during handshake, 1053 server shutdown in progress.
+_MYSQL_SERVER_UNAVAILABLE_CODES = frozenset({1053, 2002, 2003, 2006, 2013})
+
+
 class DatabaseTimeoutError(TimeoutError):
     """A bounded database operation could not complete in time."""
 
@@ -147,6 +153,66 @@ class Database:
         if remaining:
             statements.append(remaining)
         return statements
+
+    async def connect_when_available(self) -> None:
+        """Connect at startup, waiting while MySQL is not accepting connections.
+
+        After a power loss MariaDB can spend minutes in crash recovery before it
+        listens. Waiting here keeps the slot up and retrying instead of failing
+        lifespan startup, which makes Uvicorn stop the whole slot. Errors that
+        retrying cannot fix, such as wrong credentials, still raise at once.
+        """
+        wait = self._settings.db_startup_wait_seconds
+        deadline = time.monotonic() + wait
+        delay = 1.0
+        attempt = 1
+        while True:
+            try:
+                await self.connect()
+                await self._check_mysql_reachable()
+                if attempt > 1:
+                    logger.info("Database is available after {attempts} attempts", attempts=attempt)
+                return
+            except Exception as exc:
+                if not self._is_server_unavailable(exc):
+                    raise
+                await self.disconnect()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logger.error(
+                        "Database still unavailable after waiting {wait}s; giving up",
+                        wait=wait,
+                    )
+                    raise
+                pause = min(delay, remaining)
+                logger.warning(
+                    "Database not accepting connections yet ({error}); retrying in {pause:.0f}s",
+                    error=exc,
+                    pause=pause,
+                )
+                await asyncio.sleep(pause)
+                delay = min(delay * 2, 10.0)
+                attempt += 1
+
+    async def _check_mysql_reachable(self) -> None:
+        # With DB_POOL_MIN_SIZE=0 creating the pool opens no connection, so
+        # prove the server answers before startup carries on.
+        if self._use_sqlite or self._pool is None:
+            return
+        async with self._pool.acquire() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute("SELECT 1")
+
+    def _is_server_unavailable(self, exc: BaseException) -> bool:
+        """True when the MySQL server is down, starting or restarting."""
+        if self._use_sqlite:
+            return False
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            return True
+        if aiomysql is None or not isinstance(exc, aiomysql.OperationalError):
+            return False
+        code = exc.args[0] if exc.args else None
+        return code in _MYSQL_SERVER_UNAVAILABLE_CODES
 
     async def connect(self) -> None:
         # Lazy connection checks can race across requests. Publish only one

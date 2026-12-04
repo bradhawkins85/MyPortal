@@ -37,6 +37,11 @@ Wants=network-online.target
 # A slot has no release until the deployment coordinator first assigns one.
 # Skip it rather than letting Restart=always retry a missing release forever.
 ConditionPathExists=/opt/myportal/instances/%i
+# The application waits up to DB_STARTUP_WAIT_SECONDS for the database (for
+# example while MariaDB runs crash recovery after a power loss) and then exits.
+# Never stop restarting it: a slot left "failed" stays down until someone logs
+# in, even once the database is back.
+StartLimitIntervalSec=0
 
 [Service]
 # Uvicorn does not send sd_notify(3) readiness messages. The deployment

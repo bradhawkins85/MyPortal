@@ -169,6 +169,14 @@ class Settings(BaseSettings):
         default=10.0, ge=0.5, le=600, validation_alias="DB_CONNECT_TIMEOUT",
         description="Seconds for MySQL TCP connection setup (excludes authentication).",
     )
+    db_startup_wait_seconds: float = Field(
+        default=600.0, ge=0, le=86400, validation_alias="DB_STARTUP_WAIT_SECONDS",
+        description=(
+            "Seconds a starting instance keeps retrying while MySQL is down or "
+            "still recovering (for example after a power loss) before it gives up "
+            "and lets systemd restart it. Default: 600."
+        ),
+    )
     db_query_timeout: float = Field(
         default=60.0, ge=0.5, le=3600, validation_alias="DB_QUERY_TIMEOUT",
         description=(
