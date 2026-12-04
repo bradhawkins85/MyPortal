@@ -2428,7 +2428,8 @@ async def create_ticket_from_recording(
     Args:
         recording_id: ID of the call recording
         company_id: Company ID for the ticket
-        user_id: User ID creating the ticket
+        user_id: User ID creating the ticket; authors the transcription note
+            but is not the requester
 
     Returns:
         Created ticket dict
@@ -2445,6 +2446,17 @@ async def create_ticket_from_recording(
         raise ValueError("Recording has no transcription. Please transcribe it first.")
 
     context = _recording_ticket_context(recording)
+    # The requester is whoever was on the call, matched by phone number,
+    # never the technician raising the ticket. A contact from another
+    # company is not attached to this company's ticket.
+    contact = await _call_contact(recording)
+    contact_company = contact.get("company_id")
+    if contact_company is not None and int(contact_company) != int(company_id):
+        requester_id = None
+        requester_staff_id = None
+    else:
+        requester_id = contact.get("requester_id")
+        requester_staff_id = contact.get("requester_staff_id")
     # Only summarise with AI when no party asked not to have their calls
     # processed by AI.
     use_ai = await ai_consent.is_ai_allowed_for_call(recording)
@@ -2459,7 +2471,8 @@ async def create_ticket_from_recording(
         company_id=company_id,
         subject=subject,
         description=_recording_ticket_description(recording_id, context, summary),
-        requester_id=user_id,
+        requester_id=requester_id,
+        requester_staff_id=requester_staff_id,
         assigned_user_id=None,
         priority="normal",
         status=await tickets_service.resolve_status_or_default(None),

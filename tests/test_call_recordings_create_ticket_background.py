@@ -67,6 +67,13 @@ def env(monkeypatch):
     monkeypatch.setattr(tickets_repo, "create_reply", create_reply)
     monkeypatch.setattr(service, "summarize_transcription", summary)
     monkeypatch.setattr(service.ai_consent, "is_ai_allowed_for_call", allowed)
+
+    async def call_contact(_recording):
+        return state.get(
+            "contact", {"requester_id": None, "requester_staff_id": None, "company_id": None}
+        )
+
+    monkeypatch.setattr(service, "_call_contact", call_contact)
     return state
 
 
@@ -138,3 +145,45 @@ async def test_recording_ticket_uses_configured_default_status(env):
     env["allowed"] = False
     await service.create_ticket_from_recording(5, company_id=3, user_id=1)
     assert env["tickets"][77]["status"] == "new"
+
+
+@pytest.mark.asyncio
+async def test_requester_is_the_caller_matched_by_phone_not_the_technician(env):
+    env["contact"] = {"requester_id": 42, "requester_staff_id": 9, "company_id": 3}
+
+    await service.create_ticket_from_recording(5, company_id=3, user_id=1)
+    await _drain_after_release(env)
+
+    ticket = env["tickets"][77]
+    assert ticket["requester_id"] == 42
+    assert ticket["requester_staff_id"] == 9
+    assert ticket["company_id"] == 3
+    assert env["replies"][0]["author_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_unmatched_caller_leaves_requester_empty(env):
+    await service.create_ticket_from_recording(5, company_id=3, user_id=1)
+    await _drain_after_release(env)
+
+    ticket = env["tickets"][77]
+    assert ticket["requester_id"] is None
+    assert ticket["requester_staff_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_caller_from_another_company_is_not_used_as_requester(env):
+    env["contact"] = {"requester_id": 42, "requester_staff_id": 9, "company_id": 8}
+
+    await service.create_ticket_from_recording(5, company_id=3, user_id=1)
+    await _drain_after_release(env)
+
+    ticket = env["tickets"][77]
+    assert ticket["company_id"] == 3
+    assert ticket["requester_id"] is None
+    assert ticket["requester_staff_id"] is None
+
+
+async def _drain_after_release(env):
+    env["gate"].set()
+    await _drain()
