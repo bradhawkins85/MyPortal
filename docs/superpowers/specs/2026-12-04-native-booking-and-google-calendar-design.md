@@ -36,9 +36,9 @@ offered times they are genuinely free.
   while the ticket stays open, and book again after a cancellation.
 - The customer receives a **confirmation email with a calendar entry**
   (`.ics`) on booking, and an update on reschedule or cancellation.
-- **Phone calls** require a contact number: prefilled from the requester,
-  and asked for when we have none. **Onsite visits** prefill the location
-  from the company's address, editable by the customer.
+- **Phone calls** need a contact number and **onsite visits** an address.
+  The customer is asked only when we have none on record, and the booking
+  page never shows details we already hold.
 - A confirmed booking becomes a normal scheduling appointment on the ticket,
   so the dispatch board, M365 calendar write, ticket note and the
   `appointments.scheduled` automation event all work as they do today.
