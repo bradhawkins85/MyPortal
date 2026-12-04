@@ -107,6 +107,15 @@
     return escapeHtml(source).replace(/\n/g, '<br>');
   }
 
+  // The rich editor used to prefix link values it did not see as URLs, such
+  // as {{ticket.booking_url}}, with the editor page's own address. Drop that
+  // prefix so the token stands alone again.
+  const EDITOR_URL_PREFIX = /(\b(?:href|src)\s*=\s*["'])[^"'{}]*?\/admin\/message-templates\/[^"'{}]*?\/(?=\{\{)/gi;
+
+  function stripEditorUrlPrefix(html) {
+    return String(html || '').replace(EDITOR_URL_PREFIX, '$1');
+  }
+
   function tokensIn(content) {
     const found = [];
     String(content || '').replace(TOKEN_PATTERN, (match, path) => {
@@ -457,7 +466,7 @@
 
     function getContent() {
       if (sunEditor) {
-        const html = sunEditor.getContents(true);
+        const html = stripEditorUrlPrefix(sunEditor.getContents(true));
         // An emptied editor leaves a lone empty paragraph behind.
         return /^<p>(<br>)?<\/p>$/.test(html.trim()) ? '' : html;
       }
@@ -467,7 +476,7 @@
     function startRichEditor(html) {
       if (typeof window.SUNEDITOR === 'undefined') {
         // Fall back to editing the HTML source directly.
-        textArea.value = html;
+        textArea.value = stripEditorUrlPrefix(html);
         textArea.hidden = false;
         richHost.hidden = true;
         return;
@@ -484,6 +493,9 @@
         height: '320',
         minHeight: '220',
         resizingBar: true,
+        // Keep link values as typed so {{tokens}} are not turned into
+        // addresses relative to this page.
+        linkNoPrefix: true,
         buttonList: [
           ['undo', 'redo'],
           ['formatBlock', 'bold', 'underline', 'italic', 'strike'],
@@ -493,7 +505,7 @@
           ['removeFormat', 'codeView'],
         ],
       });
-      sunEditor.setContents(html || '');
+      sunEditor.setContents(stripEditorUrlPrefix(html));
       sunEditor.onChange = refresh;
       sunEditor.onInput = refresh;
       sunEditor.onKeyUp = refresh;
