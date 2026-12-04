@@ -248,10 +248,13 @@ async def setup_ticket_db(asset_db, monkeypatch):
     await asset_db.execute("INSERT INTO companies (id,name) VALUES (1,'ACME'),(2,'Other')")
 
     async def create_ticket(**kwargs):
+        # Like the real service, no status means the default status, which is
+        # "open" when no ticket statuses are configured.
+        values = {**kwargs, "status": kwargs.get("status") or "open"}
         ticket_id = await asset_db.execute_returning_lastrowid(
             "INSERT INTO tickets (company_id,subject,description,external_reference,status,priority) "
             "VALUES (?,?,?,?,?,?)",
-            tuple(kwargs[key] for key in (
+            tuple(values[key] for key in (
                 "company_id", "subject", "description", "external_reference", "status", "priority"
             )),
         )
@@ -284,6 +287,8 @@ async def test_setup_ticket_is_company_owned_and_asset_linked_once(setup_ticket_
     assert association["asset_id"] == linked["asset_id"]
     assert linked["setup_ticket_processed"] == 1
     assert create.call_args.kwargs["trigger_automations"] is True
+    # The configured default status is applied by the ticket service.
+    assert create.call_args.kwargs["status"] is None
 
 
 @pytest.mark.anyio
