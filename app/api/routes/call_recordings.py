@@ -391,7 +391,7 @@ async def identify_recording_participants(
     _: None = Depends(require_database),
     __: dict = Depends(require_super_admin),
 ):
-    """Read the names people give in the first 30 seconds of a call (super admin only).
+    """Read the names people give at the start of a call (super admin only).
 
     Only the opening of the transcription is sent to the AI. The names are
     stored in ``ai_participant_names``. Returns 400 when the recording has no

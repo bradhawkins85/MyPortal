@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from app.services import call_participants
+
 
 router = APIRouter(tags=["Call Recordings"])
 
@@ -29,6 +31,7 @@ async def admin_call_recordings_page(request: Request):
         current_user,
         extra={
             "title": "Call Recordings & Transcriptions",
+            "name_detection_seconds": call_participants.opening_seconds(),
         },
     )
 

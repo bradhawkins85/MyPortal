@@ -76,7 +76,7 @@
 {% endblock %}
 
 {% block content %}
-  <div class="management management--single" data-layout>
+  <div class="management management--single" data-layout data-name-detection-seconds="{{ name_detection_seconds|default(60) }}">
     <section class="management__content">
       <div class="management__body">
         <!-- Transcription Status Summary -->
@@ -495,7 +495,11 @@
       };
     }
 
-    // Names people gave in the first 30 seconds of the call.
+    // Names people gave at the start of the call (CALL_NAME_DETECTION_SECONDS).
+    const NAME_DETECTION_SECONDS = Number(globalThis.document?.querySelector('[data-name-detection-seconds]')?.dataset.nameDetectionSeconds) || 60;
+    const NAME_DETECTION_WINDOW = NAME_DETECTION_SECONDS % 60 === 0
+      ? (NAME_DETECTION_SECONDS === 60 ? 'first minute' : `first ${NAME_DETECTION_SECONDS / 60} minutes`)
+      : `first ${NAME_DETECTION_SECONDS} seconds`;
     const PARTICIPANT_ROLES = { caller: 'caller', callee: 'answered' };
 
     function getParticipantsCell(rec) {
@@ -507,7 +511,7 @@
         return { value: '', html: '<span class="text-muted">—</span>' };
       }
       if (people.length === 0) {
-        return { value: '', html: '<span class="text-muted" title="Nobody gave a name in the first 30 seconds">No names given</span>' };
+        return { value: '', html: `<span class="text-muted" title="Nobody gave a name in the ${NAME_DETECTION_WINDOW}">No names given</span>` };
       }
       const items = people.map((person) => {
         const details = [PARTICIPANT_ROLES[person.role], person.organisation].filter(Boolean);
@@ -711,7 +715,7 @@
     }
 
     async function identifyParticipants(recordingId) {
-      showGlobalToast('Looking for names in the first 30 seconds of the call…', 'info');
+      showGlobalToast(`Looking for names in the ${NAME_DETECTION_WINDOW} of the call…`, 'info');
       try {
         const response = await fetch(`/api/call-recordings/${recordingId}/identify-participants`, {
           method: 'POST',
@@ -727,7 +731,7 @@
         }
         const recording = await response.json();
         const names = (recording.ai_participant_names || []).map((person) => person.name);
-        let message = names.length ? `Names found: ${names.join(', ')}.` : 'Nobody gave a name in the first 30 seconds.';
+        let message = names.length ? `Names found: ${names.join(', ')}.` : `Nobody gave a name in the ${NAME_DETECTION_WINDOW}.`;
         if (recording.ai_participant_names_status === 'skipped') {
           message = 'A party to this call opted out of AI processing.';
         }

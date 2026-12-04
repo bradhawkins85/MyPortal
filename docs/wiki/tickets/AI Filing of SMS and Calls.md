@@ -91,8 +91,9 @@ with `ai_should_create_ticket_reason`.
 
 ### People on the call
 
-After a call is transcribed, MyPortal sends only the **first 30 seconds** of
-the transcript to the AI and keeps the names people give there ("Hi, it's
+After a call is transcribed, MyPortal sends only the **first 60 seconds** of
+the transcript to the AI (change this with `CALL_NAME_DETECTION_SECONDS` in
+`.env`, from 10 to 600 seconds) and keeps the names people give there ("Hi, it's
 Sarah from Acme"). They appear in the **People on Call** column, with the
 organisation when one was given, so calls from numbers that are not in
 MyPortal can still be recognised. The recordings search also matches these
