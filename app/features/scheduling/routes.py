@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from datetime import date as DateType
 from typing import Any
@@ -58,6 +59,16 @@ def _audit(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value.isoformat() if isinstance(value, (datetime, date)) else value for key, value in values.items()}
 
 
+async def _labour_types() -> list[dict[str, Any]]:
+    from app.services import labour_types as labour_types_service
+
+    try:
+        return [{"id": item["id"], "name": item.get("name") or item.get("code") or ""}
+                for item in await labour_types_service.list_labour_types()]
+    except Exception:  # noqa: BLE001 - the editor works without the list
+        return []
+
+
 def _editor_kinds(editing: dict[str, Any] | None) -> dict[str, str]:
     """Kinds offered in the booking editor, plus an archived kind the appointment already uses."""
 
@@ -71,7 +82,19 @@ def _editor_kinds(editing: dict[str, Any] | None) -> dict[str, str]:
 def _kind_json(kind: dict[str, Any]) -> dict[str, Any]:
     return {"id": kind.get("id"), "key": kind["kind_key"], "label": kind["label"], "tone": kind.get("tone") or "accent",
             "is_default": bool(kind.get("is_default")), "is_archived": bool(kind.get("is_archived")),
-            "appointment_count": int(kind.get("appointment_count") or 0)}
+            "appointment_count": int(kind.get("appointment_count") or 0),
+            "customer_bookable": bool(kind.get("customer_bookable")),
+            "duration_options": list(kind.get("duration_options") or []),
+            "default_duration_minutes": kind.get("default_duration_minutes"),
+            "default_labour_type_id": kind.get("default_labour_type_id"),
+            "requires_phone": bool(kind.get("requires_phone")), "requires_address": bool(kind.get("requires_address"))}
+
+
+KIND_RULES = ("customer_bookable", "duration_options", "default_duration_minutes", "default_labour_type_id", "requires_phone", "requires_address")
+
+
+def _kind_rules(values: dict[str, Any]) -> dict[str, Any]:
+    return {key: values.get(key) for key in KIND_RULES}
 
 
 async def _render_board(request: Request, user: dict[str, Any], *, day: date, editing: dict[str, Any] | None = None,
@@ -83,7 +106,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
     technicians = await _technicians()
     start, end = scheduling.day_window(day, settings)
     appointments = await repo.list_between(start, end)
-    busy = await repo.list_busy_between(start, end) if settings.calendar_sync else []
+    busy = await repo.list_busy_between(start, end)
     board = scheduling.board(day, technicians, appointments, settings, busy)
     busy_sync = await repo.get_busy_sync_state() if settings.calendar_sync else {}
     unscheduled = await repo.list_unscheduled_tickets(datetime.now(timezone.utc).replace(tzinfo=None))
@@ -109,6 +132,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "booking_kinds": booking_kinds,
             "tones": scheduling.TONES,
             "kinds_open": kinds_open,
+            "labour_types": await _labour_types() if user.get("is_super_admin") else [],
             "kind_editing": kind_editing,
             "kind_errors": kind_errors or {},
             "statuses": scheduling.STATUSES,
@@ -353,7 +377,13 @@ async def _save_kind(request: Request, kind_id: int | None):
     except scheduling.AppointmentError as exc:
         posted = {"id": kind_id, "label": str(form.get("label") or ""), "tone": str(form.get("tone") or "accent"),
                   "is_default": bool(form.get("is_default")),
-                  "appointment_count": (existing or {}).get("appointment_count", 0)}
+                  "appointment_count": (existing or {}).get("appointment_count", 0),
+                  "customer_bookable": bool(form.get("customer_bookable")),
+                  "duration_options": _posted_durations(form.get("duration_options_json")),
+                  "default_duration_minutes": form.get("default_duration_minutes"),
+                  "default_labour_type_id": form.get("default_labour_type_id"),
+                  "requires_phone": bool(form.get("requires_phone")),
+                  "requires_address": bool(form.get("requires_address"))}
         settings = await scheduling.load_settings()
         return await _render_board(request, user, day=datetime.now(settings.zone).date(), kind_editing=posted,
                                    kind_errors=exc.errors, status_code=status.HTTP_400_BAD_REQUEST)
@@ -363,13 +393,21 @@ async def _save_kind(request: Request, kind_id: int | None):
     return flash_redirect(KINDS_PATH, f"Saved “{values['label']}”.", "success")
 
 
+def _posted_durations(raw: Any) -> list[int]:
+    try:
+        return [int(value) for value in json.loads(str(raw or "[]"))][:scheduling.MAX_DURATION_OPTIONS]
+    except (TypeError, ValueError):
+        return []
+
+
 async def _store_kind(values: dict[str, Any], kind_id: int | None, existing: dict[str, Any] | None) -> int:
     if kind_id is None:
         taken = [kind["kind_key"] for kind in await repo.list_kinds()]
         kind_id = await repo.create_kind(kind_key=scheduling.kind_key_for(values["label"], taken), label=values["label"],
-                                         tone=values["tone"], is_default=values["is_default"])
+                                         tone=values["tone"], is_default=values["is_default"],
+                                         rules=_kind_rules(values))
     else:
-        await repo.update_kind(kind_id, label=values["label"], tone=values["tone"])
+        await repo.update_kind(kind_id, label=values["label"], tone=values["tone"], rules=_kind_rules(values))
         if values["is_default"] and not (existing or {}).get("is_default"):
             await repo.set_default_kind(kind_id)
     await scheduling.refresh_kinds()

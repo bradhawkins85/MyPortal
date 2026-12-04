@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -241,9 +242,61 @@ def parse_kind_form(form: Mapping[str, Any]) -> dict[str, Any]:
     tone = str(form.get("tone") or "accent")
     if tone not in TONES:
         errors["tone"] = "Choose a colour."
+    raw_durations = form.get("duration_options_json")
+    if raw_durations is None and hasattr(form, "getlist"):
+        # Without JavaScript the editor posts one duration_option field per row.
+        raw_durations = json.dumps([value for value in form.getlist("duration_option") if str(value).strip()])
+    durations = _parse_duration_options(raw_durations, errors)
+    bookable = bool(form.get("customer_bookable"))
+    if bookable and not durations and "duration_options" not in errors:
+        errors["duration_options"] = "Add at least one length customers can choose."
+    default_duration = _optional_positive_int(form.get("default_duration_minutes"))
+    if default_duration is None and durations:
+        default_duration = durations[0]
+    elif default_duration is not None and durations and default_duration not in durations:
+        errors["default_duration_minutes"] = "Choose a default from the lengths offered."
     if errors:
         raise AppointmentError(errors)
-    return {"label": label, "tone": tone, "is_default": bool(form.get("is_default"))}
+    return {"label": label, "tone": tone, "is_default": bool(form.get("is_default")),
+            "customer_bookable": bookable, "duration_options": durations,
+            "default_duration_minutes": default_duration if durations else None,
+            "default_labour_type_id": _optional_positive_int(form.get("default_labour_type_id")),
+            "requires_phone": bool(form.get("requires_phone")), "requires_address": bool(form.get("requires_address"))}
+
+
+MIN_BOOKING_MINUTES = 5
+MAX_DURATION_OPTIONS = 12
+
+
+def _optional_positive_int(value: Any) -> int | None:
+    try:
+        number = int(str(value or "").strip())
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _parse_duration_options(raw: Any, errors: dict[str, str]) -> list[int]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    try:
+        values = sorted({int(value) for value in json.loads(text)})
+    except (TypeError, ValueError):
+        errors["duration_options"] = "Enter each length as a number of minutes."
+        return []
+    if any(value < MIN_BOOKING_MINUTES or value > MAX_DURATION_MINUTES for value in values):
+        errors["duration_options"] = "Lengths must be between 5 minutes and 24 hours."
+    elif len(values) > MAX_DURATION_OPTIONS:
+        errors["duration_options"] = f"Offer at most {MAX_DURATION_OPTIONS} lengths."
+    return values
+
+
+async def customer_kinds() -> list[dict[str, Any]]:
+    """Active kinds customers can book, with at least one length, in display order."""
+
+    return [kind for kind in await repo.list_kinds()
+            if not kind.get("is_archived") and kind.get("customer_bookable") and kind.get("duration_options")]
 
 
 def parse_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
@@ -409,6 +462,8 @@ def _note(action: str, appointment: Mapping[str, Any], technician: str, zone: Zo
     parts = [f"<p><strong>{html.escape(kind)} {action}</strong> with {html.escape(technician)}: {when} ({zone.key}).</p>"]
     if appointment.get("location"):
         parts.append(f"<p><strong>Where:</strong> {html.escape(str(appointment['location']))}</p>")
+    if appointment.get("labour_type_name"):
+        parts.append(f"<p><strong>Labour type:</strong> {html.escape(str(appointment['labour_type_name']))}</p>")
     if appointment.get("notes") and action != "cancelled":
         parts.append(f"<p>{html.escape(str(appointment['notes']))}</p>")
     return "".join(parts)
@@ -466,6 +521,7 @@ def appointment_context(appointment: Mapping[str, Any], settings: Settings) -> d
         "starts_at_utc": _naive_utc(appointment["starts_at"]).isoformat() + "Z",
         "location": appointment.get("location") or "",
         "notes": appointment.get("notes") or "",
+        "labour_type": appointment.get("labour_type_name") or "",
     }
 
 

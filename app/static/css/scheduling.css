@@ -488,3 +488,34 @@
   padding: 0;
   list-style: none;
 }
+
+.sch-kind-booking {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.sch-durations {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sch-durations__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sch-durations__input {
+  width: 7rem;
+}
+
+.sch-durations__unit,
+.sch-durations__hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}

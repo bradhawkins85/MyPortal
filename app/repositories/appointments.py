@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from datetime import datetime
 from typing import Any
 
@@ -12,11 +14,14 @@ _SELECT = (
     "a.notes, a.status, a.m365_event_id, a.m365_mailbox, a.sync_status, a.sync_error, a.sync_attempts, "
     "a.created_by_user_id, a.created_at, a.updated_at, "
     "t.ticket_number, t.subject AS ticket_subject, t.status AS ticket_status, c.name AS company_name, "
-    "u.first_name AS technician_first_name, u.last_name AS technician_last_name, u.email AS technician_email "
+    "u.first_name AS technician_first_name, u.last_name AS technician_last_name, u.email AS technician_email, "
+    "lt.name AS labour_type_name "
     "FROM appointments a "
     "LEFT JOIN tickets t ON t.id = a.ticket_id "
     "LEFT JOIN companies c ON c.id = a.company_id "
-    "LEFT JOIN users u ON u.id = a.technician_user_id"
+    "LEFT JOIN users u ON u.id = a.technician_user_id "
+    "LEFT JOIN booking_kinds bk ON bk.kind_key = a.kind "
+    "LEFT JOIN ticket_labour_types lt ON lt.id = bk.default_labour_type_id"
 )
 _COLUMNS = ("ticket_id", "company_id", "technician_user_id", "kind", "starts_at", "ends_at", "location", "notes",
             "status")
@@ -172,6 +177,8 @@ async def list_unscheduled_tickets(now: datetime, limit: int = 100) -> list[dict
 
 _KIND_SELECT = (
     "SELECT k.id, k.kind_key, k.label, k.tone, k.sort_order, k.is_default, k.is_archived, "
+    "k.customer_bookable, k.duration_options, k.default_duration_minutes, k.default_labour_type_id, "
+    "k.requires_phone, k.requires_address, "
     "(SELECT COUNT(*) FROM appointments a WHERE a.kind = k.kind_key) AS appointment_count "
     "FROM booking_kinds k"
 )
@@ -183,9 +190,27 @@ def _kind(row: Any) -> dict[str, Any] | None:
     record = dict(row)
     for key in ("id", "sort_order", "appointment_count"):
         record[key] = int(record.get(key) or 0)
-    record["is_default"] = bool(record.get("is_default"))
-    record["is_archived"] = bool(record.get("is_archived"))
+    for key in ("is_default", "is_archived", "customer_bookable", "requires_phone", "requires_address"):
+        record[key] = bool(record.get(key))
+    record["duration_options"] = _duration_options(record.get("duration_options"))
+    for key in ("default_duration_minutes", "default_labour_type_id"):
+        record[key] = int(record[key]) if record.get(key) else None
     return record
+
+
+def _duration_options(raw: Any) -> list[int]:
+    try:
+        values = json.loads(raw) if isinstance(raw, str) else list(raw or [])
+        return sorted({int(value) for value in values})
+    except (TypeError, ValueError):
+        return []
+
+
+def _rule_params(rules: dict[str, Any] | None) -> tuple[Any, ...]:
+    rules = rules or {}
+    return (1 if rules.get("customer_bookable") else 0, json.dumps(list(rules.get("duration_options") or [])),
+            rules.get("default_duration_minutes"), rules.get("default_labour_type_id"),
+            1 if rules.get("requires_phone") else 0, 1 if rules.get("requires_address") else 0)
 
 
 async def list_kinds() -> list[dict[str, Any]]:
@@ -199,22 +224,28 @@ async def get_kind(kind_id: int) -> dict[str, Any] | None:
     return _kind(await db.fetch_one(_KIND_SELECT + " WHERE k.id = %s", (kind_id,)))
 
 
-async def create_kind(*, kind_key: str, label: str, tone: str, is_default: bool) -> int:
+async def create_kind(*, kind_key: str, label: str, tone: str, is_default: bool,
+                      rules: dict[str, Any] | None = None) -> int:
     row = await db.fetch_one("SELECT COALESCE(MAX(sort_order), 0) AS top FROM booking_kinds")
     sort_order = int((row or {}).get("top") or 0) + 10
     kind_id = int(await db.execute_returning_lastrowid(
-        "INSERT INTO booking_kinds (kind_key, label, tone, sort_order, is_default, is_archived) "
-        "VALUES (%s, %s, %s, %s, 0, 0)",
-        (kind_key, label, tone, sort_order),
+        "INSERT INTO booking_kinds (kind_key, label, tone, sort_order, is_default, is_archived, customer_bookable, "
+        "duration_options, default_duration_minutes, default_labour_type_id, requires_phone, requires_address) "
+        "VALUES (%s, %s, %s, %s, 0, 0, %s, %s, %s, %s, %s, %s)",
+        (kind_key, label, tone, sort_order, *_rule_params(rules)),
     ))
     if is_default:
         await set_default_kind(kind_id)
     return kind_id
 
 
-async def update_kind(kind_id: int, *, label: str, tone: str) -> None:
-    await db.execute("UPDATE booking_kinds SET label = %s, tone = %s, is_archived = 0 WHERE id = %s",
-                     (label, tone, kind_id))
+async def update_kind(kind_id: int, *, label: str, tone: str, rules: dict[str, Any] | None = None) -> None:
+    await db.execute(
+        "UPDATE booking_kinds SET label = %s, tone = %s, is_archived = 0, customer_bookable = %s, duration_options = %s, "
+        "default_duration_minutes = %s, default_labour_type_id = %s, requires_phone = %s, requires_address = %s "
+        "WHERE id = %s",
+        (label, tone, *_rule_params(rules), kind_id),
+    )
 
 
 async def set_default_kind(kind_id: int) -> None:

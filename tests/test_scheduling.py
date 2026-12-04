@@ -495,8 +495,10 @@ def test_kind_key_and_form():
     assert scheduling.kind_key_for("Onsite", ["onsite", "onsite-2"]) == "onsite-3"
     assert scheduling.kind_key_for("???", []) == "kind"
     assert len(scheduling.kind_key_for("A very long booking kind name", [])) <= 16
-    assert scheduling.parse_kind_form({"label": "  Bench   test ", "tone": "danger", "is_default": "1"}) == {
+    parsed = scheduling.parse_kind_form({"label": "  Bench   test ", "tone": "danger", "is_default": "1"})
+    assert {key: parsed[key] for key in ("label", "tone", "is_default")} == {
         "label": "Bench test", "tone": "danger", "is_default": True}
+    assert parsed["customer_bookable"] is False and parsed["duration_options"] == []
     with pytest.raises(scheduling.AppointmentError) as error:
         scheduling.parse_kind_form({"label": " ", "tone": "pink"})
     assert set(error.value.errors) == {"label", "tone"}
@@ -569,8 +571,8 @@ async def test_kind_queries_bind_every_value(monkeypatch):
     await repo.delete_kind(1)
     for sql, params in calls:
         assert sql.count("%s") == len(params), sql
-    assert ("INSERT INTO booking_kinds (kind_key, label, tone, sort_order, is_default, is_archived) "
-            "VALUES (%s, %s, %s, %s, 0, 0)", ("bench", "Bench", "danger", 50)) in calls
+    insert = next(call for call in calls if call[0].startswith("INSERT INTO booking_kinds"))
+    assert insert[1][:4] == ("bench", "Bench", "danger", 50)
     assert ("UPDATE booking_kinds SET is_default = 1, is_archived = 0 WHERE id = %s", (5,)) in calls
 
 
