@@ -110,7 +110,7 @@
     {% endif %}
 
     {% if not booked and s.kinds %}
-    <form class="pb-form" method="post" action="/public/book/{{ s.token }}{% if s.current_booking %}/reschedule{% endif %}" data-pb-form novalidate>
+    <form class="pb-form" data-pb-clock="12" method="post" action="/public/book/{{ s.token }}{% if s.current_booking %}/reschedule{% endif %}" data-pb-form novalidate>
       <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
       <input type="hidden" name="technician_user_id" value="{{ s.technician_user_id }}">
       <input type="hidden" name="day" value="{{ s.day }}" data-pb-day-input>
@@ -177,25 +177,66 @@
 
           <fieldset class="pb-section">
             <legend class="pb-section__legend"><span class="pb-step__number" aria-hidden="true" data-pb-time-step>{{ 4 if s.needs_phone or s.needs_address else 3 }}</span> Pick a time</legend>
-            <p class="form-help">Times shown in {{ s.timezone }}.</p>
-            <nav class="pb-days" aria-label="Days">
-              {% for day in s.days %}
-              <a class="pb-day{% if day.date == s.day %} pb-day--active{% endif %}" href="/public/book/{{ s.token }}?kind={{ s.kind }}&amp;duration={{ s.duration }}&amp;day={{ day.date }}" {% if day.date == s.day %}aria-current="date"{% endif %} data-pb-day="{{ day.date }}">
-                <span>{{ day.label }}</span><span class="pb-day__count">{{ day.starts | length }} free</span>
-              </a>
-              {% endfor %}
-            </nav>
-            <div class="pb-times" role="radiogroup" aria-label="Start time" data-pb-times>
-              {% if chosen_day and chosen_day.starts %}
-                {% for start in chosen_day.starts %}
-                <label class="pb-time"><input type="radio" name="start" value="{{ start.utc }}" {% if posted.start == start.utc %}checked{% endif %}><span>{{ start.label }}</span></label>
-                {% endfor %}
-              {% elif s.days %}
-                <p class="pb-muted" data-pb-times-empty>No free times on this day. Try another day.</p>
-              {% else %}
-                <p class="pb-muted" data-pb-times-empty>No free times in the 7 days from {{ s.day_label }}.
-                  {% if s.later_day %}<a href="/public/book/{{ s.token }}?kind={{ s.kind }}&amp;duration={{ s.duration }}&amp;day={{ s.later_day }}">Show later dates</a>{% endif %}</p>
-              {% endif %}
+            <p class="form-help">Times shown in {{ s.timezone }}. Days you can book are highlighted.</p>
+            {% set cal = s.calendar %}
+            {% set query = "kind=" ~ (s.kind | urlencode) ~ "&duration=" ~ s.duration %}
+            <div class="pb-cal" data-pb-calendar>
+              <div class="pb-cal__month">
+                <div class="pb-cal__head">
+                  <h3 class="pb-cal__title" data-pb-month-title><strong>{{ cal.month_name }}</strong> <span>{{ cal.year }}</span></h3>
+                  <div class="pb-cal__nav">
+                    {% if cal.prev_month %}
+                    <a class="pb-cal__arrow" href="/public/book/{{ s.token }}?{{ query }}&amp;month={{ cal.prev_month }}" data-pb-month="{{ cal.prev_month }}" aria-label="Previous month">&lsaquo;</a>
+                    {% else %}
+                    <span class="pb-cal__arrow is-disabled" aria-hidden="true">&lsaquo;</span>
+                    {% endif %}
+                    {% if cal.next_month %}
+                    <a class="pb-cal__arrow" href="/public/book/{{ s.token }}?{{ query }}&amp;month={{ cal.next_month }}" data-pb-month="{{ cal.next_month }}" aria-label="Next month">&rsaquo;</a>
+                    {% else %}
+                    <span class="pb-cal__arrow is-disabled" aria-hidden="true">&rsaquo;</span>
+                    {% endif %}
+                  </div>
+                </div>
+                <table class="pb-cal__grid">
+                  <caption class="sr-only">Days in {{ cal.month_name }} {{ cal.year }}</caption>
+                  <thead><tr>{% for name in cal.weekdays %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+                  <tbody data-pb-weeks>
+                    {% for week in cal.weeks %}
+                    <tr>
+                      {% for cell in week %}
+                      <td>
+                        {% if cell and cell.available %}
+                        <a class="pb-cal__day pb-cal__day--free{% if cell.selected %} pb-cal__day--active{% endif %}{% if cell.today %} pb-cal__day--today{% endif %}" href="/public/book/{{ s.token }}?{{ query }}&amp;month={{ cal.month }}&amp;day={{ cell.date }}" data-pb-day="{{ cell.date }}" aria-label="{{ cell.label }}, free times"{% if cell.selected %} aria-current="date"{% endif %}>{{ cell.number }}</a>
+                        {% elif cell %}
+                        <span class="pb-cal__day{% if cell.today %} pb-cal__day--today{% endif %}" aria-label="{{ cell.label }}, no free times">{{ cell.number }}</span>
+                        {% endif %}
+                      </td>
+                      {% endfor %}
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="pb-cal__slots">
+                <div class="pb-cal__slots-head">
+                  <p class="pb-cal__day-heading" data-pb-day-heading>{% if chosen_day %}{% set parts = chosen_day.heading.split(" ", 1) %}<strong>{{ parts[0] }}</strong> {{ parts[1] }}{% else %}<strong>No day chosen</strong>{% endif %}</p>
+                  <div class="pb-clock" role="group" aria-label="Time format" data-pb-clock-toggle hidden>
+                    <button type="button" class="pb-clock__option" data-pb-clock-option="12" aria-pressed="true">12h</button>
+                    <button type="button" class="pb-clock__option" data-pb-clock-option="24" aria-pressed="false">24h</button>
+                  </div>
+                </div>
+                <div class="pb-times" role="radiogroup" aria-label="Start time" data-pb-times>
+                  {% if chosen_day and chosen_day.starts %}
+                    {% for start in chosen_day.starts %}
+                    <label class="pb-time"><input type="radio" name="start" value="{{ start.utc }}" {% if posted.start == start.utc %}checked{% endif %}><span class="pb-time__body"><span class="pb-time__dot" aria-hidden="true"></span><span class="pb-time__12">{{ start.label_12 }}</span><span class="pb-time__24">{{ start.label }}</span></span></label>
+                    {% endfor %}
+                  {% else %}
+                    <p class="pb-muted" data-pb-times-empty>No free times in {{ cal.month_name }}.
+                      {% if cal.next_month %}<a href="/public/book/{{ s.token }}?{{ query }}&amp;month={{ cal.next_month }}" data-pb-month="{{ cal.next_month }}">Show next month</a>{% endif %}</p>
+                  {% endif %}
+                </div>
+              </div>
             </div>
             {% if errors.start %}<p class="pb-error">{{ errors.start }}</p>{% endif %}
           </fieldset>
@@ -223,8 +264,8 @@
             <dl class="pb-summary__facts">
               <div><dt>What</dt><dd data-pb-summary="kind">{{ chosen_kind.label if chosen_kind else "Not chosen yet" }}</dd></div>
               <div><dt>How long</dt><dd data-pb-summary="duration">{{ chosen_duration.label if chosen_duration else "Not chosen yet" }}</dd></div>
-              <div><dt>Day</dt><dd data-pb-summary="day">{{ chosen_day.label if chosen_day else "Not chosen yet" }}</dd></div>
-              <div><dt>Time</dt><dd data-pb-summary="time" {% if not chosen_start %}class="is-placeholder"{% endif %}>{{ chosen_start.label if chosen_start else "Pick a time" }}</dd></div>
+              <div><dt>Day</dt><dd data-pb-summary="day" {% if not chosen_day %}class="is-placeholder"{% endif %}>{{ chosen_day.label if chosen_day else "Not chosen yet" }}</dd></div>
+              <div><dt>Time</dt><dd data-pb-summary="time" {% if not chosen_start %}class="is-placeholder"{% endif %}>{{ chosen_start.label_12 if chosen_start else "Pick a time" }}</dd></div>
             </dl>
             <p class="pb-muted pb-summary__zone">Times in {{ s.timezone }}</p>
           </div>
@@ -238,6 +279,7 @@
       </footer>
     </form>
     <script id="pb-data" type="application/json">{{ {"token": s.token, "kinds": s.kinds, "timezone": s.timezone} | tojson }}</script>
+    <script id="pb-calendar-data" type="application/json">{{ s.calendar | tojson }}</script>
     {% endif %}
   </section>
 {% endif %}

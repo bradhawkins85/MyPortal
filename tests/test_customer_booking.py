@@ -167,11 +167,60 @@ def test_days_without_free_times_are_hidden(client, world, monkeypatch):
     assert 'name="day" value="2026-12-09"' in text and "09:00" in text
 
 
-def test_week_without_free_times_offers_later_dates(client, world, monkeypatch):
+def test_month_without_free_times_offers_next_month(client, world, monkeypatch):
     monkeypatch.setattr(booking_slots, "open_intervals", AsyncMock(return_value=[]))
     text = client.get(f"/public/book/{TOKEN}").text
     assert "data-pb-day=" not in text
-    assert "No free times in the 7 days from" in text and "day=2026-12-14" in text
+    assert "No free times in December" in text and "month=2027-01" in text
+
+
+async def _weekdays(start, end, settings):
+    """Open 9-17 on every weekday between ``start`` and ``end``."""
+
+    result, day = [], start.date()
+    while datetime.combine(day, datetime.min.time()) < end:
+        if day.weekday() < 5:
+            result.append((datetime.combine(day, datetime.min.time()) + timedelta(hours=9),
+                           datetime.combine(day, datetime.min.time()) + timedelta(hours=17)))
+        day += timedelta(days=1)
+    return result
+
+
+def test_choosing_a_later_day_keeps_earlier_days_bookable(client, world, monkeypatch):
+    # Regression: choosing 10 Dec showed only the 7 days from 10 Dec, so 7-9 Dec could not be chosen again.
+    monkeypatch.setattr(booking_slots, "open_intervals", _weekdays)
+    text = client.get(f"/public/book/{TOKEN}", params={"kind": "phone", "duration": "15", "day": "2026-12-10"}).text
+    for earlier in ("2026-12-07", "2026-12-08", "2026-12-09"):
+        assert f'data-pb-day="{earlier}"' in text
+    assert 'name="day" value="2026-12-10"' in text
+    assert 'data-pb-day="2026-12-10" aria-label="Thursday 10 December 2026, free times" aria-current="date"' in text
+    assert 'data-pb-day="2026-12-31"' in text and 'data-pb-day="2026-12-12"' not in text
+    assert "<strong>Thu</strong> 10th" in text and "9:00am" in text and "09:00" in text
+
+
+def test_month_json_lists_the_whole_month(client, world, monkeypatch):
+    monkeypatch.setattr(booking_slots, "open_intervals", _weekdays)
+    data = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15",
+                                                             "month": "2026-12", "day": "2026-12-22"}).json()
+    view = data["calendar"]
+    assert view["month"] == "2026-12" and view["day"] == "2026-12-22"
+    assert view["prev_month"] is None and view["next_month"] == "2027-01"
+    assert data["days"][0]["date"] == "2026-12-07" and data["days"][-1]["date"] == "2026-12-31"
+    cells = [cell for week in view["weeks"] for cell in week if cell]
+    assert len(cells) == 31 and not next(c for c in cells if c["date"] == "2026-12-04")["available"]
+    assert view["weeks"][0][0] is None  # 1 Dec 2026 is a Tuesday; weeks start on Sunday
+    assert data["days"][0]["starts"][0]["label_12"] == "9:00am"
+    assert data["days"][0]["heading"] == "Mon 7th"
+
+
+def test_month_outside_the_booking_window_is_kept_inside_it(client, world, monkeypatch):
+    monkeypatch.setattr(booking_slots, "open_intervals", _weekdays)
+    early = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "month": "2020-01"}).json()
+    assert early["calendar"]["month"] == "2026-12"
+    late = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "month": "2030-01"}).json()
+    assert late["calendar"]["month"] == "2027-01" and late["calendar"]["next_month"] is None
+    assert all(day["date"] <= "2027-01-06" for day in late["days"])
+    assert client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "month": "bad"}).status_code == 422
 
 
 def test_slots_json_has_no_contact_details(client, world):
