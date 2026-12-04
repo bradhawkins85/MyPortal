@@ -29,12 +29,13 @@ from __future__ import annotations
 from app.core.features import FeaturePack
 from app.services import scheduling
 
+from .booking_routes import router as booking_router
 from .routes import router
 
 PACK = FeaturePack(
     slug="scheduling",
     version="1.3.1",
-    routers=(router,),
+    routers=(router, booking_router),
     background_jobs=(scheduling.sync_job,),
 )
 

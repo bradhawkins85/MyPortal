@@ -1,0 +1,162 @@
+<!doctype html>
+{#- Customer booking page (app/features/scheduling/booking_routes.py). Reached by a ticket's booking link
+    without signing in, so it never shows the requester's or company's contact details. Works without
+    JavaScript: the kind, length and day choices reload the page with query parameters and the form
+    posts normally; static/js/public_booking.js loads times in place. -#}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/scheduling.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/public_booking.css') }}">
+</head>
+<body class="theme-default">
+<main class="pb-shell" aria-labelledby="pb-title">
+{% if unavailable %}
+  <section class="pb-card">
+    <h1 id="pb-title" class="pb-title">Booking link unavailable</h1>
+    <p class="pb-lead">{{ unavailable }}</p>
+  </section>
+{% elif unassigned %}
+  <section class="pb-card">
+    <h1 id="pb-title" class="pb-title">Book a time</h1>
+    <p class="pb-meta">Ticket #{{ ticket_number }} — {{ ticket_subject }}</p>
+    <p class="pb-lead">No technician is assigned yet, so there are no times to choose from. Reply to your ticket email and we'll arrange a time, or come back to this link once someone is assigned.</p>
+  </section>
+{% else %}
+  {% set s = state %}
+  <section class="pb-card">
+    <h1 id="pb-title" class="pb-title">Book time with {{ s.technician_name }}</h1>
+    <p class="pb-meta">Ticket #{{ s.ticket_number }} — {{ s.ticket_subject }}</p>
+
+    {% if booked %}
+    <div class="pb-confirmed" role="status" aria-live="polite">
+      <h2 class="pb-step__title">You're booked</h2>
+      <p><strong>{{ booked.kind_label }}</strong> with {{ booked.technician }}</p>
+      <p>{{ booked.date_label }}, {{ booked.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
+      <p class="pb-muted">Keep this page's link: you can come back to it to move or cancel your booking.</p>
+    </div>
+    {% elif s.current_booking %}
+    <div class="pb-confirmed" data-pb-current>
+      <h2 class="pb-step__title">Your booking</h2>
+      <p><strong>{{ s.current_booking.kind_label }}</strong> with {{ s.current_booking.technician }}</p>
+      <p>{{ s.current_booking.date_label }}, {{ s.current_booking.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
+    </div>
+    {% endif %}
+
+    {% if s.other_appointments %}
+    <div class="pb-other">
+      <h2 class="pb-step__title">Also booked for this ticket</h2>
+      <ul class="pb-other__list">
+        {% for item in s.other_appointments %}
+        <li>{{ item.kind_label }} with {{ item.technician }}: {{ item.date_label }}, {{ item.time_label }}</li>
+        {% endfor %}
+      </ul>
+      <p class="pb-muted">These were arranged by our team. Reply to your ticket email if you need to change them.</p>
+    </div>
+    {% endif %}
+
+    {% if not booked and not s.current_booking %}
+    {% if not s.kinds %}
+    <p class="pb-lead">Online booking isn't available right now. Reply to your ticket email and we'll arrange a time.</p>
+    {% else %}
+    {% if errors %}
+    <div class="alert alert--error" role="alert">
+      {% for message in errors.values() %}<p>{{ message }}</p>{% endfor %}
+    </div>
+    {% endif %}
+    <form class="pb-form" method="post" action="/public/book/{{ s.token }}" data-pb-form novalidate>
+      <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
+      <input type="hidden" name="technician_user_id" value="{{ s.technician_user_id }}">
+      <input type="hidden" name="day" value="{{ s.day }}" data-pb-day-input>
+
+      <fieldset class="pb-step">
+        <legend class="pb-step__title"><span class="pb-step__number" aria-hidden="true">1</span> What do you need?</legend>
+        <div class="pb-choices">
+          {% for kind in s.kinds %}
+          <label class="pb-choice">
+            <input type="radio" name="kind" value="{{ kind.key }}" {% if kind.key == s.kind %}checked{% endif %} data-pb-kind>
+            <span class="pb-choice__body"><span class="pb-choice__swatch sch-block--tone-{{ kind.tone }}" aria-hidden="true"></span>{{ kind.label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <fieldset class="pb-step">
+        <legend class="pb-step__title"><span class="pb-step__number" aria-hidden="true">2</span> How long?</legend>
+        {% for kind in s.kinds %}
+        <div class="pb-segmented" data-pb-durations="{{ kind.key }}" {% if kind.key != s.kind %}hidden{% endif %}>
+          {% for option in kind.durations %}
+          <label class="pb-segmented__option">
+            <input type="radio" name="duration" value="{{ option.minutes }}" {% if kind.key == s.kind and option.minutes == s.duration %}checked{% endif %} {% if kind.key != s.kind %}disabled{% endif %}>
+            <span>{{ option.label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        {% endfor %}
+        <button type="submit" class="button button--ghost button--small pb-refresh" formmethod="get" formaction="/public/book/{{ s.token }}" formnovalidate data-pb-refresh>Show times</button>
+      </fieldset>
+
+      <fieldset class="pb-step" data-pb-contact {% if not s.needs_phone and not s.needs_address %}hidden{% endif %}>
+        <legend class="pb-step__title"><span class="pb-step__number" aria-hidden="true">3</span> How do we reach you?</legend>
+        {% if s.kinds | selectattr("needs_phone") | list %}
+        <div class="form-field" data-pb-phone {% if not s.needs_phone %}hidden{% endif %}>
+          <label class="form-label" for="pb-phone">What number should we call?</label>
+          <input class="form-input" id="pb-phone" type="tel" name="phone" autocomplete="tel" maxlength="40" value="{{ posted.phone }}" {% if not s.needs_phone %}disabled{% endif %}>
+          {% if errors.phone %}<p class="form-help form-help--error">{{ errors.phone }}</p>{% endif %}
+        </div>
+        {% endif %}
+        {% if s.kinds | selectattr("needs_address") | list %}
+        <div class="form-field" data-pb-address {% if not s.needs_address %}hidden{% endif %}>
+          <label class="form-label" for="pb-address">Where should we visit?</label>
+          <input class="form-input" id="pb-address" type="text" name="address" autocomplete="street-address" maxlength="500" value="{{ posted.address }}" {% if not s.needs_address %}disabled{% endif %}>
+          {% if errors.address %}<p class="form-help form-help--error">{{ errors.address }}</p>{% endif %}
+        </div>
+        {% endif %}
+      </fieldset>
+
+      <fieldset class="pb-step">
+        <legend class="pb-step__title"><span class="pb-step__number" aria-hidden="true">{{ 4 if s.needs_phone or s.needs_address else 3 }}</span> Pick a time</legend>
+        <p class="pb-muted">Times shown in {{ s.timezone }}.</p>
+        <nav class="pb-days" aria-label="Days">
+          {% for day in s.days %}
+          <a class="pb-day{% if day.date == s.day %} pb-day--active{% endif %}" href="/public/book/{{ s.token }}?kind={{ s.kind }}&amp;duration={{ s.duration }}&amp;day={{ day.date }}" {% if day.date == s.day %}aria-current="date"{% endif %} data-pb-day="{{ day.date }}">
+            <span>{{ day.label }}</span><span class="pb-day__count">{{ day.starts | length }} free</span>
+          </a>
+          {% endfor %}
+        </nav>
+        <div class="pb-times" role="radiogroup" aria-label="Start time" data-pb-times>
+          {% set chosen = (s.days | selectattr("date", "equalto", s.day) | list | first) if s.days else none %}
+          {% if chosen and chosen.starts %}
+            {% for start in chosen.starts %}
+            <label class="pb-time"><input type="radio" name="start" value="{{ start.utc }}" {% if posted.start == start.utc %}checked{% endif %}><span>{{ start.label }}</span></label>
+            {% endfor %}
+          {% else %}
+            <p class="pb-muted" data-pb-times-empty>No free times on this day. Try another day.</p>
+          {% endif %}
+        </div>
+        {% if errors.start %}<p class="form-help form-help--error">{{ errors.start }}</p>{% endif %}
+        <p class="pb-status" role="status" aria-live="polite" data-pb-status></p>
+      </fieldset>
+
+      <div class="form-field">
+        <label class="form-label" for="pb-notes">Anything we should know? <span class="form-label__optional">optional</span></label>
+        <textarea class="form-input" id="pb-notes" name="notes" rows="3" maxlength="2000">{{ posted.notes }}</textarea>
+        <p class="form-help">Need us to call a different number or visit a different address? Tell us here.</p>
+      </div>
+
+      <div class="pb-actions"><button type="submit" class="button button--primary">Confirm booking</button></div>
+    </form>
+    <script id="pb-data" type="application/json">{{ {"token": s.token, "kinds": s.kinds, "timezone": s.timezone} | tojson }}</script>
+    {% endif %}
+    {% endif %}
+  </section>
+{% endif %}
+</main>
+{% if state %}<script src="{{ static_url('/static/js/public_booking.js') }}" defer></script>{% endif %}
+</body>
+</html>

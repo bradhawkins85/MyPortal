@@ -29,6 +29,7 @@ DEFAULT_EXEMPT_PREFIXES = (
     "/auth/microsoft/",  # Sign-in start/discover/TOTP: no session yet; binding cookies protect them.
     "/api/knowledge-base/search",
     "/public/forms/",  # Bearer link only; these endpoints never use a session identity.
+    "/public/book/",  # Ticket booking link; a signed per-render form nonce stands in for session CSRF.
 )
 
 

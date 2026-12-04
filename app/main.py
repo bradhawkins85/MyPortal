@@ -843,6 +843,8 @@ endpoint_limiter.add_limit(
 endpoint_limiter.add_limit(
     "/api/outlook-addin/signature", "GET", limit=300, window_seconds=60
 )
+endpoint_limiter.add_limit("/public/book/", "GET", limit=120, window_seconds=600, prefix=True)
+endpoint_limiter.add_limit("/public/book/", "POST", limit=20, window_seconds=3600, prefix=True)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=5, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)

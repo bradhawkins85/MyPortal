@@ -1,0 +1,351 @@
+"""The public booking page: customers book a time with their ticket's technician from the ticket's link."""
+
+from __future__ import annotations
+
+import html
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.core.database import db
+from app.repositories import appointments as repo
+from app.repositories import companies as company_repo
+from app.repositories import users as user_repo
+from app.services import booking_links, booking_slots, customer_booking, scheduling
+
+SETTINGS = scheduling.Settings(timezone="UTC", booking_mode="native", booking_min_notice_minutes=0)
+NOW = datetime(2026, 12, 7, 0, 0)
+DAY = date(2026, 12, 7)
+TOKEN = "tok-" + "x" * 40
+PHONE = "0400 111 222"
+ADDRESS = "1 Main St, Springfield"
+KINDS = [
+    {"id": 1, "kind_key": "phone", "label": "Phone call", "tone": "success", "customer_bookable": True,
+     "duration_options": [15, 30, 60], "default_duration_minutes": 15, "requires_phone": True,
+     "requires_address": False, "is_archived": False},
+    {"id": 2, "kind_key": "onsite", "label": "Onsite visit", "tone": "warning", "customer_bookable": True,
+     "duration_options": [60, 120], "default_duration_minutes": 60, "requires_phone": False,
+     "requires_address": True, "is_archived": False},
+]
+
+
+def T(hour, minute=0):
+    return datetime(2026, 12, 7, hour, minute)
+
+
+class World:
+    def __init__(self, monkeypatch):
+        self.ticket = {"id": 7, "ticket_number": "1234", "subject": "Printer offline in reception", "status": "open",
+                       "company_id": 1, "requester_id": 11, "assigned_user_id": 3}
+        self.users = {3: {"id": 3, "first_name": "Alex", "last_name": "Smith", "email": "alex@msp.example"},
+                      11: {"id": 11, "first_name": "Jo", "email": "jo@customer.example", "mobile_phone": PHONE}}
+        self.company = {"id": 1, "name": "Acme", "address": ADDRESS}
+        self.appointments: list[dict] = []
+        self.busy = [(T(10), T(10, 30))]
+        self.saved: list[tuple[dict, int | None]] = []
+        self.phone_updates: list[tuple[int, str]] = []
+        monkeypatch.setattr(booking_links, "resolve", self.resolve)
+        monkeypatch.setattr(user_repo, "get_user_by_id", self.get_user)
+        monkeypatch.setattr(user_repo, "update_user", self.update_user)
+        monkeypatch.setattr(company_repo, "get_company_by_id", AsyncMock(side_effect=lambda _id: self.company))
+        monkeypatch.setattr(scheduling, "customer_kinds", AsyncMock(return_value=KINDS))
+        monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=SETTINGS))
+        monkeypatch.setattr(scheduling, "refresh_technician_busy", AsyncMock())
+        monkeypatch.setattr(scheduling, "save", self.save)
+        monkeypatch.setattr(repo, "list_for_ticket", AsyncMock(side_effect=lambda _id: list(self.appointments)))
+        monkeypatch.setattr(repo, "list_between", AsyncMock(side_effect=self.list_between))
+        monkeypatch.setattr(repo, "list_busy_between", AsyncMock(side_effect=lambda start, end, **k: [
+            {"starts_at": s, "ends_at": e} for s, e in self.busy if s < end and e > start]))
+        monkeypatch.setattr(repo, "list_overlapping", AsyncMock(side_effect=self.overlapping))
+        monkeypatch.setattr(booking_slots, "open_intervals", AsyncMock(return_value=[(T(9), T(17))]))
+        monkeypatch.setattr(customer_booking, "_utcnow", lambda: NOW)
+        monkeypatch.setattr(customer_booking, "_audit", AsyncMock())
+
+    async def resolve(self, token):
+        return dict(self.ticket) if token == TOKEN and self.ticket["status"] == "open" else None
+
+    async def get_user(self, user_id):
+        return self.users.get(int(user_id))
+
+    async def update_user(self, user_id, **fields):
+        self.phone_updates.append((user_id, fields.get("mobile_phone")))
+        return self.users[user_id]
+
+    async def list_between(self, start, end, *, technician_user_id=None, include_cancelled=False):
+        return [a for a in self.appointments if a["starts_at"] < end and a["ends_at"] > start
+                and (include_cancelled or a["status"] != "cancelled")]
+
+    async def overlapping(self, technician_user_id, start, end, exclude_id):
+        return [a for a in self.appointments if a["status"] == "scheduled" and a["starts_at"] < end
+                and a["ends_at"] > start and a["id"] != exclude_id]
+
+    async def save(self, values, *, appointment_id, user, settings):
+        self.saved.append((values, appointment_id))
+        record = {**values, "id": appointment_id or 100 + len(self.appointments),
+                  "technician_first_name": "Alex", "technician_last_name": "Smith"}
+        self.appointments = [a for a in self.appointments if a["id"] != record["id"]] + [record]
+        return record
+
+
+@pytest.fixture
+def world(monkeypatch):
+    return World(monkeypatch)
+
+
+@pytest.fixture
+def client(world):
+    from app.features.scheduling import booking_routes
+
+    app = FastAPI()
+    app.include_router(booking_routes.router)
+    return TestClient(app)
+
+
+def _post(client, **fields):
+    page = client.get(f"/public/book/{TOKEN}")
+    nonce = page.text.split('name="form_nonce" value="')[1].split('"')[0]
+    data = {"form_nonce": nonce, "technician_user_id": "3", "kind": "phone", "duration": "15",
+            "start": "2026-12-07T09:00:00Z", **fields}
+    return client.post(f"/public/book/{TOKEN}", data=data)
+
+
+def test_page_renders_kinds_and_no_contact_details(client, world):
+    response = client.get(f"/public/book/{TOKEN}")
+    assert response.status_code == 200
+    text = response.text
+    assert "Book time with Alex Smith" in text and "Ticket #1234" in text and "Printer offline in reception" in text
+    assert "Phone call" in text and "Onsite visit" in text
+    for secret in (PHONE, "0400", ADDRESS, "Main St", "jo@customer.example", "alex@msp.example"):
+        assert secret not in text
+    assert 'name="phone"' not in text and 'name="address"' not in text
+    assert 'name="robots" content="noindex' in text
+
+
+def test_slots_json_has_no_contact_details(client, world):
+    response = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15", "from": "2026-12-07",
+                                                                 "days": "1"})
+    body = response.text
+    assert response.status_code == 200 and PHONE not in body and ADDRESS not in body
+    data = response.json()
+    assert data["timezone"] == "UTC"
+    labels = [s["label"] for s in data["days"][0]["starts"]]
+    assert "09:45" in labels and "10:00" not in labels and "10:30" in labels
+
+
+def test_slots_json_respects_duration(client, world):
+    data = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "60", "from": "2026-12-07",
+                                                             "days": "1"}).json()
+    labels = [s["label"] for s in data["days"][0]["starts"]]
+    assert "09:00" in labels and "09:30" not in labels
+
+
+def test_slots_reject_a_length_the_kind_does_not_offer(client, world):
+    data = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "45", "from": "2026-12-07",
+                                                             "days": "1"}).json()
+    assert data["duration"] == 15
+
+
+def test_phone_used_silently_when_held(client, world):
+    response = _post(client)
+    assert response.status_code == 200, response.text
+    values, appointment_id = world.saved[0]
+    assert appointment_id is None
+    assert values["booking_source"] == "customer" and values["contact_phone"] == PHONE
+    assert values["kind"] == "phone" and values["technician_user_id"] == 3 and values["ticket_id"] == 7
+    assert values["starts_at"] == T(9) and values["ends_at"] == T(9, 15)
+    assert PHONE not in response.text and "You're booked" in response.text
+    assert world.phone_updates == []
+
+
+def test_phone_required_when_none_held(client, world):
+    world.users[11]["mobile_phone"] = ""
+    page = client.get(f"/public/book/{TOKEN}", params={"kind": "phone"})
+    assert 'name="phone"' in page.text
+    response = _post(client)
+    assert response.status_code == 400 and "What number should we call?" in response.text
+    assert world.saved == []
+    response = _post(client, phone="07 3000 1234")
+    assert response.status_code == 200
+    assert world.saved[0][0]["contact_phone"] == "07 3000 1234"
+    assert world.phone_updates == [(11, "07 3000 1234")]
+
+
+def test_company_address_used_silently(client, world):
+    response = _post(client, kind="onsite", duration="60", start="2026-12-07T11:00:00Z")
+    assert response.status_code == 200
+    assert world.saved[0][0]["location"] == ADDRESS
+    assert ADDRESS not in response.text
+
+
+def test_address_required_when_company_has_none(client, world):
+    world.company["address"] = ""
+    response = _post(client, kind="onsite", duration="60", start="2026-12-07T11:00:00Z")
+    assert response.status_code == 400 and "Where should we visit?" in response.text
+    response = _post(client, kind="onsite", duration="60", start="2026-12-07T11:00:00Z", address="9 Side Rd")
+    assert response.status_code == 200 and world.saved[0][0]["location"] == "9 Side Rd"
+
+
+def test_notes_are_kept(client, world):
+    _post(client, notes="Please call my mobile 0411 000 000 instead")
+    assert world.saved[0][0]["notes"] == "Please call my mobile 0411 000 000 instead"
+
+
+def test_start_off_the_grid_or_busy_is_refused(client, world):
+    assert _post(client, start="2026-12-07T09:05:00Z").status_code == 409
+    assert _post(client, start="2026-12-07T10:00:00Z").status_code == 409
+    assert world.saved == []
+
+
+def test_taken_slot_rejected(client, world):
+    world.appointments.append({"id": 50, "status": "scheduled", "starts_at": T(9), "ends_at": T(9, 30),
+                               "booking_source": "staff", "kind": "onsite", "ticket_id": 99})
+    response = _post(client)
+    assert response.status_code == 409 and "That time was just taken" in response.text
+    assert world.saved == []
+
+
+def test_double_submit_creates_one_booking(client, world):
+    page = client.get(f"/public/book/{TOKEN}")
+    nonce = page.text.split('name="form_nonce" value="')[1].split('"')[0]
+    data = {"form_nonce": nonce, "technician_user_id": "3", "kind": "phone", "duration": "15",
+            "start": "2026-12-07T09:00:00Z"}
+    assert client.post(f"/public/book/{TOKEN}", data=data).status_code == 200
+    second = client.post(f"/public/book/{TOKEN}", data=data)
+    assert second.status_code == 200 and "You're booked" in second.text
+    assert len(world.saved) == 1
+
+
+def test_reassigned_ticket_asks_to_pick_again(client, world):
+    world.users[9] = {"id": 9, "first_name": "Kim", "last_name": "Ng"}
+    page = client.get(f"/public/book/{TOKEN}")
+    nonce = page.text.split('name="form_nonce" value="')[1].split('"')[0]
+    world.ticket["assigned_user_id"] = 9
+    response = client.post(f"/public/book/{TOKEN}", data={"form_nonce": nonce, "technician_user_id": "3",
+                                                          "kind": "phone", "duration": "15",
+                                                          "start": "2026-12-07T09:00:00Z"})
+    assert response.status_code == 409 and "Kim Ng" in response.text and world.saved == []
+
+
+def test_unknown_token_404(client, world):
+    response = client.get("/public/book/nope")
+    assert response.status_code == 404 and "This booking link isn't available" in html.unescape(response.text)
+
+
+def test_closed_ticket_link_404(client, world):
+    world.ticket["status"] = "closed"
+    assert client.get(f"/public/book/{TOKEN}").status_code == 404
+
+
+def test_unassigned_ticket_explains(client, world):
+    world.ticket["assigned_user_id"] = None
+    response = client.get(f"/public/book/{TOKEN}")
+    assert response.status_code == 200 and "No technician is assigned yet" in response.text
+    assert 'name="form_nonce"' not in response.text
+
+
+def test_bad_form_nonce_rejected(client, world):
+    response = client.post(f"/public/book/{TOKEN}", data={"form_nonce": "forged", "technician_user_id": "3",
+                                                          "kind": "phone", "duration": "15",
+                                                          "start": "2026-12-07T09:00:00Z"})
+    assert response.status_code == 400 and world.saved == []
+
+
+def test_form_nonce_bound_to_token_and_expires():
+    nonce = customer_booking.form_nonce(TOKEN, NOW)
+    assert customer_booking.check_form_nonce(TOKEN, nonce, now=NOW)
+    assert not customer_booking.check_form_nonce("other", nonce, now=NOW)
+    assert not customer_booking.check_form_nonce(TOKEN, nonce, now=datetime(2026, 12, 7, 2, 1))
+
+
+def test_booking_page_without_javascript_shows_times(client, world):
+    page = client.get(f"/public/book/{TOKEN}", params={"kind": "phone", "duration": "15", "day": "2026-12-07"})
+    assert 'value="2026-12-07T09:00:00Z"' in page.text
+    assert 'value="2026-12-07T10:00:00Z"' not in page.text
+
+
+def test_appointment_columns_bind_every_value(monkeypatch):
+    calls = []
+
+    async def capture(sql, params=None):
+        calls.append((sql, tuple(params or ())))
+        return 1
+
+    monkeypatch.setattr(db, "execute", capture)
+    monkeypatch.setattr(db, "execute_returning_lastrowid", capture)
+    values = {"ticket_id": 7, "company_id": 1, "technician_user_id": 3, "kind": "phone", "starts_at": T(9),
+              "ends_at": T(9, 15), "location": None, "notes": None, "status": "scheduled",
+              "booking_source": "customer", "contact_phone": PHONE}
+    asyncio_run = __import__("asyncio").run
+    asyncio_run(repo.create(values, user_id=None, sync_status="off"))
+    asyncio_run(repo.update(100, {**values, "contact_phone": None}, sync_status="off"))
+    for sql, params in calls:
+        assert sql.count("%s") == len(params), sql
+    assert "customer" in calls[0][1] and PHONE in calls[0][1]
+    assert "COALESCE" in calls[1][0]
+
+
+def test_migration_runs_on_sqlite():
+    connection = sqlite3.connect(":memory:")
+    for table in ("tickets", "companies", "users"):
+        connection.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)")
+    for name in ("582_technician_scheduling.sql", "616_appointment_booking_source.sql"):
+        text = Path("migrations", name).read_text(encoding="utf-8")
+        for statement in db._split_sql_statements(db._adapt_sql_for_sqlite(text)):
+            connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
+    connection.execute("INSERT INTO appointments (ticket_id, technician_user_id, kind, starts_at, ends_at) "
+                       "VALUES (1, 1, 'phone', '2026-01-01', '2026-01-01')")
+    assert connection.execute("SELECT booking_source, contact_phone FROM appointments").fetchone() == ("staff", None)
+
+
+@pytest.mark.asyncio
+async def test_booking_saves_through_scheduling_and_fires_event(monkeypatch):
+    from app.repositories import tickets as tickets_repo
+    from app.services import automations as automations_service
+    from app.services import tickets as tickets_service
+
+    created = {}
+
+    async def create(values, *, user_id, sync_status):
+        created.update(values, user_id=user_id)
+        return 100
+
+    monkeypatch.setattr(repo, "create", create)
+    monkeypatch.setattr(repo, "get", AsyncMock(return_value={
+        "id": 100, "ticket_id": 7, "kind": "phone", "starts_at": T(9), "ends_at": T(9, 15), "status": "scheduled",
+        "booking_source": "customer", "technician_first_name": "Alex"}))
+    monkeypatch.setattr(tickets_repo, "get_ticket", AsyncMock(return_value={"id": 7, "company_id": 1}))
+    monkeypatch.setattr(tickets_repo, "create_reply", AsyncMock())
+    monkeypatch.setattr(tickets_service, "broadcast_ticket_event", AsyncMock())
+    monkeypatch.setattr(tickets_service, "_enrich_ticket_context", AsyncMock(return_value={"id": 7}))
+    handle = AsyncMock()
+    monkeypatch.setattr(automations_service, "handle_event", handle)
+    values = {"ticket_id": 7, "technician_user_id": 3, "kind": "phone", "starts_at": T(9), "ends_at": T(9, 15),
+              "location": None, "notes": None, "status": "scheduled", "booking_source": "customer",
+              "contact_phone": PHONE}
+    await scheduling.save(values, appointment_id=None, user=None, settings=SETTINGS)
+    assert created["booking_source"] == "customer" and created["user_id"] is None
+    assert handle.await_args.args[0] == "appointments.scheduled"
+
+
+def test_csrf_exempts_public_booking():
+    from app.security.csrf import DEFAULT_EXEMPT_PREFIXES
+
+    assert "/public/book/" in DEFAULT_EXEMPT_PREFIXES
+
+
+def test_router_registered_in_pack():
+    from app.features.scheduling import PACK, booking_routes
+
+    assert booking_routes.router in PACK.routers
+
+
+def test_public_booking_rate_limits_registered():
+    import app.main as main
+
+    configs = {(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs}
+    assert ("/public/book/", "POST", True) in configs and ("/public/book/", "GET", True) in configs

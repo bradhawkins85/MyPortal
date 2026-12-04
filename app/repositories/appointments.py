@@ -12,7 +12,7 @@ from app.core.database import db
 _SELECT = (
     "SELECT a.id, a.ticket_id, a.company_id, a.technician_user_id, a.kind, a.starts_at, a.ends_at, a.location, "
     "a.notes, a.status, a.m365_event_id, a.m365_mailbox, a.sync_status, a.sync_error, a.sync_attempts, "
-    "a.created_by_user_id, a.created_at, a.updated_at, "
+    "a.created_by_user_id, a.created_at, a.updated_at, a.booking_source, a.contact_phone, "
     "t.ticket_number, t.subject AS ticket_subject, t.status AS ticket_status, c.name AS company_name, "
     "u.first_name AS technician_first_name, u.last_name AS technician_last_name, u.email AS technician_email, "
     "lt.name AS labour_type_name "
@@ -83,20 +83,24 @@ async def list_sync_due(limit: int = 50) -> list[dict[str, Any]]:
 
 
 async def create(values: dict[str, Any], *, user_id: int | None, sync_status: str) -> int:
-    params = tuple(values.get(column) for column in _COLUMNS) + (sync_status, user_id)
+    params = tuple(values.get(column) for column in _COLUMNS) + (
+        sync_status, user_id, values.get("booking_source") or "staff", values.get("contact_phone"))
     return int(await db.execute_returning_lastrowid(
         "INSERT INTO appointments (ticket_id, company_id, technician_user_id, kind, starts_at, ends_at, location, "
-        "notes, status, sync_status, created_by_user_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "notes, status, sync_status, created_by_user_id, booking_source, contact_phone) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         params,
     ))
 
 
 async def update(appointment_id: int, values: dict[str, Any], *, sync_status: str) -> None:
-    params = tuple(values.get(column) for column in _COLUMNS) + (sync_status, appointment_id)
+    # booking_source never changes after creation; contact_phone is kept unless a new one is given.
+    params = tuple(values.get(column) for column in _COLUMNS) + (sync_status, values.get("contact_phone"),
+                                                                 appointment_id)
     await db.execute(
         "UPDATE appointments SET ticket_id = %s, company_id = %s, technician_user_id = %s, kind = %s, starts_at = %s, "
-        "ends_at = %s, location = %s, notes = %s, status = %s, sync_status = %s, sync_attempts = 0, sync_error = NULL "
-        "WHERE id = %s",
+        "ends_at = %s, location = %s, notes = %s, status = %s, sync_status = %s, sync_attempts = 0, sync_error = NULL, "
+        "contact_phone = COALESCE(%s, contact_phone) WHERE id = %s",
         params,
     )
 
