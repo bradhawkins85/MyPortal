@@ -1,6 +1,7 @@
 """Technicians' Google calendars as free/busy time (OAuth connection).
 
-A super admin sets up a Google OAuth client once (scheduling settings). Each
+The Google OAuth client is set once in .env (``GOOGLE_CALENDAR_CLIENT_ID`` and
+``GOOGLE_CALENDAR_CLIENT_SECRET``). Each
 technician then connects their own Google account from their profile and
 chooses which of its calendars count as busy. The scopes only allow listing
 calendars and reading free/busy: Google never gives MyPortal event titles,
@@ -35,7 +36,7 @@ class Settings(Protocol):
     """The Google fields of :class:`app.services.scheduling.Settings` (not imported: scheduling imports this module)."""
 
     google_client_id: str | None
-    google_client_secret_enc: str | None
+    google_client_secret: str | None
 
     @property
     def google_configured(self) -> bool:
@@ -118,7 +119,7 @@ async def finish(state: str | None, *, user_id: int, session_id: int) -> str | N
 def _client_secret(settings: Settings) -> str:
     if not settings.google_configured:
         raise GoogleError("Google Calendar isn't set up.")
-    return decrypt_secret(settings.google_client_secret_enc or "")
+    return settings.google_client_secret or ""
 
 
 def _error(response: httpx.Response) -> tuple[str, str]:
@@ -368,6 +369,10 @@ async def sync_all(settings: Settings, *, start: datetime, end: datetime, now: d
     """Import Google busy time for every connection that works. Returns how many were updated."""
 
     if not settings.google_configured:
+        from app.repositories import appointments as appointments_repo
+
+        # Google is off (no client in .env): the busy time read from it no longer counts.
+        await appointments_repo.clear_busy_times(source="google")
         return 0
     updated = 0
     for row in await google_repo.list_all():

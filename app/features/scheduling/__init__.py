@@ -21,9 +21,10 @@
 * ``/public/book/{token}`` (``/slots``, ``/appointment.ics``, ``/reschedule``,
   ``/cancel``) MyPortal booking: customers book, move or cancel a time with
   their ticket's technician from the ticket's link, without signing in
-* ``POST /admin/schedule/google-settings`` (super admins) the Google OAuth
-  client; ``/admin/profile/google-calendar/`` (``connect``, ``callback``,
-  ``calendars``, ``disconnect``) technicians connect Google calendars
+* ``/admin/profile/google-calendar/`` (``connect``, ``callback``,
+  ``calendars``, ``disconnect``) technicians connect Google calendars, through
+  the OAuth client set in .env (``GOOGLE_CALENDAR_CLIENT_ID`` and
+  ``GOOGLE_CALENDAR_CLIENT_SECRET``)
 
 A background job retries Microsoft 365 calendar writes that failed and imports
 technicians' busy time (only when, never what) from their Microsoft 365 and
@@ -44,7 +45,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="scheduling",
-    version="1.4.1",
+    version="1.5.0",
     routers=(router, booking_router),
     background_jobs=(scheduling.sync_job,),
 )

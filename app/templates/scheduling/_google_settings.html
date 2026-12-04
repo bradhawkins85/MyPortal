@@ -1,23 +1,17 @@
-{#- Google Calendar setup on the schedule page (super admins). The client secret is never sent back to the page. -#}
+{#- Google Calendar setup on the schedule page (super admins). The OAuth client is set in .env, never on this page. -#}
 <section class="card card--panel admin-grid__full" id="google-settings" aria-labelledby="sch-google-heading">
   <div class="card__header"><div>
     <h2 class="card__title" id="sch-google-heading">Google Calendar</h2>
     <p class="card__subtitle">Lets technicians connect their own Google calendars so the times they're busy there can't be booked. MyPortal only sees free/busy, never event details.</p>
   </div></div>
-  {% if settings.google_configured %}
-  <p class="sch-sync sch-sync--synced" role="status">{{ google_summary.connected or 0 }} technician{{ "" if (google_summary.connected or 0) == 1 else "s" }} connected{% if google_summary.needs_reconnect %}; {{ google_summary.needs_reconnect }} need{{ "s" if google_summary.needs_reconnect == 1 else "" }} to reconnect{% endif %}.</p>
-  {% endif %}
-  <form method="post" action="/admin/schedule/google-settings" class="sch-settings">
-    {% include "partials/csrf.html" %}
-    <div class="form-field">
-      <label class="form-label" for="sch-google-client">OAuth client ID</label>
-      <input class="form-input" id="sch-google-client" name="google_client_id" maxlength="255" autocomplete="off" spellcheck="false" value="{{ settings.google_client_id or '' }}" placeholder="1234-abc.apps.googleusercontent.com">
-      <p class="form-help">Leave blank to turn Google Calendar off.</p>
-    </div>
-    <div class="form-field">
-      <label class="form-label" for="sch-google-secret">Client secret</label>
-      <input class="form-input" id="sch-google-secret" name="google_client_secret" type="password" autocomplete="new-password" placeholder="{{ 'Saved — leave blank to keep it' if settings.google_client_secret_enc else 'Paste the client secret' }}">
-    </div>
+  <div class="sch-settings">
+    {% if settings.google_configured %}
+    <p class="sch-sync sch-sync--synced" role="status">On. {{ google_summary.connected or 0 }} technician{{ "" if (google_summary.connected or 0) == 1 else "s" }} connected{% if google_summary.needs_reconnect %}; {{ google_summary.needs_reconnect }} need{{ "s" if google_summary.needs_reconnect == 1 else "" }} to reconnect{% endif %}.</p>
+    <p class="form-help">The Google OAuth client is set in the server's <code>.env</code> file (<code>GOOGLE_CALENDAR_CLIENT_ID</code> and <code>GOOGLE_CALENDAR_CLIENT_SECRET</code>). Clear both and restart MyPortal to turn Google Calendar off.</p>
+    {% else %}
+    <p class="sch-sync" role="status">Off. Google Calendar isn't set up.</p>
+    <p class="form-help">To turn it on, set <code>GOOGLE_CALENDAR_CLIENT_ID</code> and <code>GOOGLE_CALENDAR_CLIENT_SECRET</code> in the server's <code>.env</code> file and restart MyPortal.</p>
+    {% endif %}
     <div class="form-field">
       <label class="form-label" for="sch-google-redirect">Authorised redirect URI</label>
       <div class="sch-copy">
@@ -27,6 +21,5 @@
       <p class="form-help" id="sch-google-copied" role="status" aria-live="polite" data-sch-copy-status></p>
     </div>
     <p class="form-help">In Google Cloud Console, create an OAuth client of type <em>Web application</em>, add the redirect URI above, and enable the Google Calendar API. <a href="/help/integrations/google-calendar">How to set up Google Calendar</a></p>
-    <div class="form-actions"><button type="submit" class="button button--primary">Save Google Calendar</button></div>
-  </form>
+  </div>
 </section>
