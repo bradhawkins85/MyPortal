@@ -231,17 +231,23 @@ public pages; builder to pick the closest existing public template):
                                          [ Confirm booking ]
 ```
 
-- After choosing a kind, a **contact** step appears when needed:
-  - Phone-call kinds (mark kinds with a `requires_phone` flag in the kind
-    editor; on by default for *Phone call*): a phone number field prefilled
-    from the requester's phone (user record / ticket requester). If none is
-    known the field is empty and required, with "We'll call you on this
-    number". The number is stored on the appointment (in its location/notes
-    field, builder's choice of column) *and* saved to the requester's
-    profile **only if their profile has no number** *(my call)*.
-  - Onsite kinds (`requires_address` flag; on by default for *Onsite
-    visit*): an address field prefilled from the ticket's company address,
-    editable, stored as the appointment location.
+- After choosing a kind, a **contact** step appears **only when we are
+  missing the detail that kind needs**. Privacy rule: the booking page never
+  displays, prefills or hints at contact details we already hold (no masked
+  numbers, no "we'll call you on …", no address), so a leaked link exposes
+  none of them.
+  - Phone-call kinds (`requires_phone`, on by default for *Phone call*): if
+    the requester has a phone number on record, no field is shown and that
+    number is used. If not, an empty, required phone field is shown. A number
+    entered is stored on the appointment and saved to the requester's profile
+    (which had none) *(my call)*.
+  - Onsite kinds (`requires_address`, on by default for *Onsite visit*): if
+    the ticket's company has an address, no field is shown and it becomes the
+    appointment location. If not, an empty, required address field is shown,
+    stored on the appointment only.
+  - The notes box hint reads "Need us to call a different number or visit a
+    different address? Tell us here." so customers can still redirect us
+    without us revealing what we hold *(my call)*.
   - All kinds: an optional "Anything we should know?" notes box, added to
     the appointment and the ticket note.
 - Kinds are choice cards; durations a segmented control defaulting to the
@@ -250,7 +256,8 @@ public pages; builder to pick the closest existing public template):
   browser's zone may be shown as a secondary hint.
 - Works without JavaScript: the server renders slots for the selected
   kind/duration/day via query parameters and a plain form post.
-- After confirming: a confirmation view with the time, technician and kind,
+- After confirming: a confirmation view with the time, technician and kind
+  (never the phone number or address — same privacy rule),
   an *Add to calendar* `.ics` download, and *Reschedule* / *Cancel booking*.
 
 **Emails.** On book, reschedule and cancel, send the ticket requester an email
@@ -355,6 +362,9 @@ New dependency: none required — use `httpx` for OAuth and the API.
 
 ### 7. Security
 
+- The booking page and its JSON endpoints never return the requester's or
+  company's phone number, email or address (tested). Emails, which go to the
+  requester's own address, may include them.
 - Booking token is 256 bits of randomness, stored hashed for lookup (and
   encrypted for re-rendering); it carries no data itself. Pages disclose only: technician display name, ticket
   number and subject, and free start times — never busy block details or
@@ -375,8 +385,9 @@ New dependency: none required — use `httpx` for OAuth and the API.
   ticket; follows reassignment;
   reusable after cancel; confirm with an existing booking reschedules.
 - Unit: `.ics` REQUEST/CANCEL with stable UID and SEQUENCE.
-- Route tests: phone kind with no known number requires one; onsite prefills
-  company address; reschedule/cancel cannot touch staff-created appointments.
+- Route tests: phone kind with a known number shows no phone field and the
+  number appears nowhere in the response; with none, a required empty field;
+  same for onsite address; reschedule/cancel cannot touch staff-created appointments.
 - Unit: Google free/busy response → busy blocks; source-scoped replace does
   not touch the other source.
 - Route tests: booking page renders per mode; confirm success; confirm on a
