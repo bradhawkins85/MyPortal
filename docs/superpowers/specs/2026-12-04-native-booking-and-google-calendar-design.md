@@ -124,9 +124,6 @@ Add to `scheduling_settings`:
 - `booking_mode` — `external` (default, preserves today) or `native`.
 - `booking_min_notice_minutes` — default 120.
 - `booking_horizon_days` — default 30, capped at `BUSY_LOOKAHEAD_DAYS` (60).
-- `booking_link_ttl_days` — how long an issued link stays valid, default 30
-  (the link is reusable while the ticket is open, so this only bounds very old
-  emails; reissued on each email).
 - `booking_emails` — email customers about their bookings, default on.
 
 Shown on the scheduling settings card (super admins) as a segmented control
@@ -163,15 +160,23 @@ toggle. Staff appointment booking keeps the existing `DURATIONS` list; the 5
 minute option is customer-booking only unless the builder finds it trivial to
 merge.
 
-### 3. Signed booking links
+### 3. Per-ticket booking links
 
-- Token: `itsdangerous.URLSafeTimedSerializer(secret_key, salt="ticket-booking")`
-  over `{"t": ticket_id, "u": assigned_technician_id, "n": nonce}`, max age
-  `booking_link_ttl_days`. Pattern as `ticket_attachments`.
-- The token is valid only while: the ticket exists and its status is not a
+- **Each ticket has one unique, stable booking link**, the same in every
+  email and on the ticket page. Token: a random value
+  (`secrets.token_urlsafe(32)`) generated the first time it is needed and
+  stored on the ticket as `booking_token_hash` (SHA-256; lookup by hash, so a
+  database read does not reveal working links) plus the token itself
+  encrypted with `encrypt_secret` so the same link can be re-rendered into
+  later emails. No time-based expiry.
+- The link is valid while the ticket exists and its status is not a
   closed-type status (any status the ticket status model treats as closed, not
-  just the names "resolved"/"closed") *(builder's call, noted)*, and its
-  assigned technician still matches `u`.
+  just the names "resolved"/"closed") *(builder's call, noted)*. Reopening the
+  ticket makes it work again.
+- The link is not tied to a technician: it always books the ticket's
+  **current** assigned technician, so reassigning the ticket needs no new
+  link. An existing customer booking stays with the technician it was made
+  with until rescheduled; rescheduling uses the current assigned technician.
 - The link is **reusable while the ticket is open**. Opening it shows:
   - no upcoming customer booking → the booking flow;
   - an upcoming customer booking (`source='customer_booking'`, status
@@ -184,9 +189,9 @@ merge.
     double-submit).
   - Staff-created appointments on the ticket are shown read-only ("You also
     have …") and cannot be moved or cancelled from the link.
-- The `n` nonce lets staff invalidate links: store `booking_nonce` on the
-  ticket (new nullable column); regenerating it (on reassignment, or a staff
-  *Reset booking link* action) invalidates older links.
+- Staff can **Reset booking link** from the ticket's Actions menu (e.g. if a
+  link was forwarded to the wrong person); this replaces the token, and the
+  old link stops working. Audited.
 - Exposed as:
   - ticket pages (customer and admin): the *Book* button href in native mode;
   - a template/automation variable `ticket.booking_url` (empty when the ticket
@@ -255,9 +260,18 @@ phone number, the ticket link and the booking link. Book and reschedule
 attach an `.ics` (`METHOD:REQUEST`, stable `UID` per appointment, incremented
 `SEQUENCE` on reschedule); cancel attaches `METHOD:CANCEL` with the same UID
 so calendar apps update or remove the entry. Default on; a setting
-*Email customers about their bookings* turns it off. Staff-made changes to a
-customer booking from the board also send the update/cancel email
-*(my call: otherwise the customer's calendar entry goes stale)*.
+*Email customers about their bookings* turns it off.
+
+**Staff-made bookings.** When a technician books, moves or cancels an
+appointment on a ticket (ticket Appointments card or dispatch board editor,
+including drag-to-move where practical), the editor shows a checkbox
+*Send confirmation to <requester name>* (hidden when the ticket's requester
+has no email or `booking_emails` is off). Ticked → the same book/update/
+cancel email with `.ics` and the ticket's booking link is sent. Default:
+ticked for appointments the customer booked, unticked for staff-created ones
+*(my call)*. Drag-to-move on the board, which has no editor, asks in its
+confirmation prompt when the appointment is a customer booking, otherwise
+sends nothing *(my call)*.
 
 ### 5. Slot calculation
 
@@ -341,8 +355,8 @@ New dependency: none required — use `httpx` for OAuth and the API.
 
 ### 7. Security
 
-- Token signed with the app secret and a dedicated salt; never contains data
-  beyond ids and nonce. Pages disclose only: technician display name, ticket
+- Booking token is 256 bits of randomness, stored hashed for lookup (and
+  encrypted for re-rendering); it carries no data itself. Pages disclose only: technician display name, ticket
   number and subject, and free start times — never busy block details or
   other tickets.
 - Public endpoints rate-limited; confirm is idempotent per token (a second
@@ -357,7 +371,8 @@ New dependency: none required — use `httpx` for OAuth and the API.
 
 - Unit: `available_starts` (grid, duration fit, overlaps, back-to-back,
   min notice, horizon, DST day in the scheduling zone).
-- Unit: token valid/expired/wrong technician/rotated nonce/closed ticket;
+- Unit: token stable across calls; valid/unknown/reset/closed/reopened
+  ticket; follows reassignment;
   reusable after cancel; confirm with an existing booking reschedules.
 - Unit: `.ics` REQUEST/CANCEL with stable UID and SEQUENCE.
 - Route tests: phone kind with no known number requires one; onsite prefills
