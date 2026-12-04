@@ -579,35 +579,44 @@ def test_call_contact_falls_back_to_staff_lookup_by_phone(monkeypatch):
 
 
 class _PhoneDB:
-    """Fake DB of user mobiles, compared the way the SQL strips formatting."""
+    """Fake DB applying the lookup's LIKE pattern the way MySQL would."""
 
-    def __init__(self, users=()):
-        self.users = list(users)
-        self.params: list = []
+    def __init__(self, users=(), staff=()):
+        self.tables = {"users": list(users), "staff": list(staff)}
+        self.calls: list = []
 
-    async def fetch_one(self, sql, params):
-        self.params.append(params)
-        assert "FROM users" in sql
-        value = params[0]
-        for row in self.users:
-            stored = "".join(ch for ch in row["mobile_phone"] if ch not in " -()+.")
-            if value.startswith("%") and stored.endswith(value[1:]):
-                return row
-            if stored == value:
-                return row
-        return None
+    @staticmethod
+    def _like(value, pattern):
+        import re as _re
 
+        regex = "".join(".*" if ch == "%" else _re.escape(ch) for ch in pattern)
+        return value is not None and _re.fullmatch(regex, value, flags=_re.DOTALL) is not None
 
-@pytest.fixture
-def no_staff(monkeypatch):
-    async def none(_phone):
-        return None
-
-    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "lookup_staff_contact_by_phone", none)
+    async def fetch_all(self, sql, params):
+        self.calls.append((sql, params))
+        table = "users" if "FROM users" in sql else "staff"
+        assert sql.count("%s") == len(params)
+        columns = ("mobile_phone",) if table == "users" else ("mobile_phone", "landline_phone")
+        return [
+            row for row in self.tables[table]
+            if any(self._like(row.get(column), params[0]) for column in columns)
+        ]
 
 
-@pytest.mark.parametrize("stored", ["0400 000 000", "+61 400 000 000", "+61 (0) 400 000 000", "61400000000"])
-def test_sms_contact_matches_international_sender_to_user_mobile(monkeypatch, no_staff, stored):
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "0400 000 000",
+        "0400\u00a0000\u00a0000",
+        "0400\u2009000\u2009000",
+        "\u200b0400-000-000",
+        "+61 400 000 000",
+        "+61 (0) 400 000 000",
+        "+61400000000",
+        "61400000000",
+    ],
+)
+def test_sms_contact_matches_user_mobile_in_any_format(monkeypatch, stored):
     monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(users=[{"id": 9, "company_id": 4, "mobile_phone": stored}]))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
@@ -615,34 +624,49 @@ def test_sms_contact_matches_international_sender_to_user_mobile(monkeypatch, no
     assert contact == {"requester_id": 9, "requester_staff_id": None, "company_id": 4}
 
 
-def test_sms_contact_falls_back_to_staff_lookup_with_company(monkeypatch):
-    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB())
-    seen = []
-
-    async def fake_staff(phone):
-        seen.append(phone)
-        return 3
-
-    async def fake_company(staff_id):
-        return 6 if staff_id == 3 else None
-
-    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "lookup_staff_contact_by_phone", fake_staff)
-    monkeypatch.setattr(receive_sms_routes.call_recordings_repo, "get_staff_company_id", fake_company)
+@pytest.mark.parametrize("column", ["mobile_phone", "landline_phone"])
+def test_sms_contact_matches_staff_mobile_or_landline_with_company(monkeypatch, column):
+    row = {"id": 3, "company_id": 6, "mobile_phone": None, "landline_phone": None, column: "0400\u00a0000\u00a0000"}
+    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(staff=[row]))
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
     assert contact == {"requester_id": None, "requester_staff_id": 3, "company_id": 6}
-    assert seen == ["+61400000000"]
 
 
-def test_sms_contact_unknown_number_has_no_requester(monkeypatch, no_staff):
-    fake_db = _PhoneDB(users=[{"id": 2, "company_id": 1, "mobile_phone": "0411 111 111"}])
+def test_sms_contact_prefers_full_number_over_national_suffix(monkeypatch):
+    staff = [
+        {"id": 1, "company_id": 1, "mobile_phone": "+44 7400 000 000", "landline_phone": None},
+        {"id": 2, "company_id": 2, "mobile_phone": "0400 000 000", "landline_phone": None},
+    ]
+    monkeypatch.setattr(receive_sms_routes, "db", _PhoneDB(staff=staff))
+
+    contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
+
+    assert contact["requester_staff_id"] == 2
+
+
+def test_sms_contact_unknown_number_has_no_requester(monkeypatch):
+    fake_db = _PhoneDB(
+        users=[{"id": 2, "company_id": 1, "mobile_phone": "0411 111 111"}],
+        staff=[{"id": 5, "company_id": 1, "mobile_phone": "0400 000 001", "landline_phone": None}],
+    )
     monkeypatch.setattr(receive_sms_routes, "db", fake_db)
 
     contact = asyncio.run(receive_sms_routes._find_contact("+61400000000"))
 
     assert contact == {"requester_id": None, "requester_staff_id": None, "company_id": None}
-    assert all(len(params) == 1 for params in fake_db.params)
+    assert [params for _sql, params in fake_db.calls] == [("%4%0%0%0%0%0%0%0%0",), ("%4%0%0%0%0%0%0%0%0", "%4%0%0%0%0%0%0%0%0")]
+
+
+def test_sms_contact_short_sender_skips_lookup(monkeypatch):
+    fake_db = _PhoneDB()
+    monkeypatch.setattr(receive_sms_routes, "db", fake_db)
+
+    contact = asyncio.run(receive_sms_routes._find_contact("12345"))
+
+    assert contact == {"requester_id": None, "requester_staff_id": None, "company_id": None}
+    assert fake_db.calls == []
 
 
 def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
