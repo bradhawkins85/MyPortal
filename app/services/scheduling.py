@@ -505,6 +505,8 @@ def _note(action: str, appointment: Mapping[str, Any], technician: str, zone: Zo
     parts = [f"<p><strong>{html.escape(kind)} {action}</strong> with {html.escape(technician)}: {when} ({zone.key}).</p>"]
     if appointment.get("location"):
         parts.append(f"<p><strong>Where:</strong> {html.escape(str(appointment['location']))}</p>")
+    if appointment.get("contact_phone") and action != "cancelled":
+        parts.append(f"<p><strong>Call:</strong> {html.escape(str(appointment['contact_phone']))}</p>")
     if appointment.get("labour_type_name"):
         parts.append(f"<p><strong>Labour type:</strong> {html.escape(str(appointment['labour_type_name']))}</p>")
     if appointment.get("notes") and action != "cancelled":
@@ -867,6 +869,30 @@ async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8
                                                              now=now), timeout)
         except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
             logger.warning("Could not refresh Google busy time for technician {}: {}", technician_user_id, exc)
+
+
+async def read_google_busy(user_id: int, *, timeout: float = 15.0, now: datetime | None = None) -> bool:
+    """Read one technician's Google busy time now (after connecting or choosing calendars), best effort.
+
+    Returns whether it was read. A failure is recorded on the connection by
+    :func:`google_calendar.sync_user`, so the profile card shows it.
+    """
+
+    from app.services import google_calendar
+
+    settings = await load_settings()
+    if not settings.google_configured:
+        return False
+    now = now or _utcnow()
+    try:
+        await asyncio.wait_for(google_calendar.sync_user(int(user_id), settings,
+                                                         start=now - timedelta(days=BUSY_LOOKBACK_DAYS),
+                                                         end=now + timedelta(days=BUSY_LOOKAHEAD_DAYS), now=now),
+                               timeout)
+    except Exception as exc:  # noqa: BLE001 - the background job tries again
+        logger.warning("Could not read Google busy time for technician {}: {}", user_id, exc)
+        return False
+    return True
 
 
 async def sync_busy_times(*, now: datetime | None = None) -> int:

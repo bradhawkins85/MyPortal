@@ -16,6 +16,7 @@ shown back.
 from __future__ import annotations
 
 import asyncio
+import time
 import hashlib
 import weakref
 import hmac
@@ -30,6 +31,7 @@ from loguru import logger
 from app.core.database import db
 from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
+from app.repositories import staff as staff_repo
 from app.repositories import users as user_repo
 from app.services import booking_emails, booking_slots, scheduling
 
@@ -41,6 +43,10 @@ SLOT_DAYS = 7
 TAKEN_MESSAGE = "That time was just taken — please pick another."
 CHANGED_MESSAGE = "Your booking was just changed. Please check it below."
 LOCK_TIMEOUT_SECONDS = 15
+# Re-read a technician's calendars when the page lists times, at most this often, waiting at most this long.
+PAGE_REFRESH_INTERVAL_SECONDS = 120
+PAGE_REFRESH_TIMEOUT_SECONDS = 4.0
+_PAGE_REFRESHED: dict[int, float] = {}
 # In-process locks per event loop (an asyncio.Lock belongs to the loop it first waits on).
 _LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Lock]]" = weakref.WeakKeyDictionary()
 
@@ -84,12 +90,17 @@ class Context:
     technician: dict[str, Any] | None
     kinds: list[dict[str, Any]]
     requester: dict[str, Any] | None = None
+    requester_staff: dict[str, Any] | None = None
     company: dict[str, Any] | None = None
     appointments: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def held_phone(self) -> str:
-        return str((self.requester or {}).get("mobile_phone") or "").strip()
+        for record in (self.requester, self.requester_staff):
+            phone = str((record or {}).get("mobile_phone") or "").strip()
+            if phone:
+                return phone
+        return ""
 
     @property
     def held_address(self) -> str:
@@ -125,9 +136,12 @@ async def load(ticket: Mapping[str, Any], settings: scheduling.Settings) -> Cont
     technician_id = ticket.get("assigned_user_id")
     technician = await user_repo.get_user_by_id(int(technician_id)) if technician_id else None
     requester = await user_repo.get_user_by_id(int(ticket["requester_id"])) if ticket.get("requester_id") else None
+    staff_id = ticket.get("requester_staff_id")
+    requester_staff = await staff_repo.get_staff_by_id(int(staff_id)) if staff_id else None
     company = await company_repo.get_company_by_id(int(ticket["company_id"])) if ticket.get("company_id") else None
     return Context(ticket=dict(ticket), settings=settings, technician=technician,
-                   kinds=await scheduling.customer_kinds(), requester=requester, company=company,
+                   kinds=await scheduling.customer_kinds(), requester=requester,
+                   requester_staff=requester_staff, company=company,
                    appointments=await repo.list_for_ticket(int(ticket["id"])))
 
 
@@ -167,6 +181,13 @@ def _parse_start(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+
+
+def local_day(start: Any, settings: scheduling.Settings) -> str:
+    """The scheduling-zone day (ISO) of a posted start time, or ``""``: keeps a re-shown form on that day."""
+
+    parsed = _parse_start(start)
+    return scheduling.to_local(parsed, settings.zone).date().isoformat() if parsed else ""
 
 
 def public_booking(appointment: Mapping[str, Any] | None, settings: scheduling.Settings) -> dict[str, Any] | None:
@@ -325,6 +346,23 @@ async def validate(context: Context, form: Mapping[str, Any], *,
     }
 
 
+async def refresh_busy_for_page(context: Context) -> None:
+    """Re-read the technician's calendars before times are listed, so entries made since the last
+    background import are left out. Throttled per technician; a slow calendar is skipped (best effort)."""
+
+    if not context.technician:
+        return
+    technician_id = int(context.technician["id"])
+    clock = time.monotonic()
+    if clock - _PAGE_REFRESHED.get(technician_id, float("-inf")) < PAGE_REFRESH_INTERVAL_SECONDS:
+        return
+    _PAGE_REFRESHED[technician_id] = clock
+    now = _utcnow()
+    await scheduling.refresh_technician_busy(technician_id, timeout=PAGE_REFRESH_TIMEOUT_SECONDS,
+                                             start=now - REFRESH_BEFORE,
+                                             end=now + timedelta(days=context.settings.booking_horizon_days + 1))
+
+
 REFRESH_BEFORE = timedelta(days=1)
 REFRESH_AFTER = timedelta(days=2)
 
@@ -368,13 +406,22 @@ async def _check_free(values: Mapping[str, Any], context: Context, *, appointmen
 
 
 async def _remember_phone(context: Context, phone: str) -> None:
-    requester = context.requester
-    if not phone or not requester or requester.get("mobile_phone"):
+    """Keep a number the customer typed on their user account and staff contact, where either has none."""
+
+    if not phone:
         return
-    try:
-        await user_repo.update_user(int(requester["id"]), mobile_phone=phone)
-    except Exception as exc:  # noqa: BLE001 - the booking stands; the number is on the appointment
-        logger.warning("Could not save the phone number for user {}: {}", requester.get("id"), exc)
+    requester = context.requester
+    if requester and not str(requester.get("mobile_phone") or "").strip():
+        try:
+            await user_repo.update_user(int(requester["id"]), mobile_phone=phone)
+        except Exception as exc:  # noqa: BLE001 - the booking stands; the number is on the appointment
+            logger.warning("Could not save the phone number for user {}: {}", requester.get("id"), exc)
+    staff = context.requester_staff
+    if staff and not str(staff.get("mobile_phone") or "").strip():
+        try:
+            await staff_repo.update_mobile_phone(int(staff["id"]), phone)
+        except Exception as exc:  # noqa: BLE001 - the booking stands; the number is on the appointment
+            logger.warning("Could not save the phone number for staff {}: {}", staff.get("id"), exc)
 
 
 def _same_booking(current: Mapping[str, Any], form: Mapping[str, Any]) -> bool:

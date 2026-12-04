@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from app.core.config import get_settings
 from app.services import booking_emails, booking_links, customer_booking, scheduling
 
 router = APIRouter(tags=["Customer booking"])
@@ -38,7 +39,8 @@ def _templates():
 
 def _render(request: Request, context: dict[str, Any], *, status_code: int = status.HTTP_200_OK) -> HTMLResponse:
     response = _templates().TemplateResponse(request, "scheduling/public_booking.html",
-                                             {"title": "Book a time", **context}, status_code=status_code)
+                                             {"title": "Book a time",
+                                              "app_name": get_settings().app_name, **context}, status_code=status_code)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -84,6 +86,7 @@ async def booking_page(request: Request, token: str, kind: str | None = Query(de
     context = await _context(token)
     if context is None:
         return _unavailable(request)
+    await customer_booking.refresh_busy_for_page(context)
     return await _page(request, context, token, kind=kind, duration=duration, day=day)
 
 
@@ -96,6 +99,7 @@ async def booking_slots(token: str, kind: str = Query(..., max_length=16), durat
     context = await _context(token)
     if context is None or not context.technician:
         return JSONResponse({"detail": NOT_AVAILABLE}, status_code=status.HTTP_404_NOT_FOUND)
+    await customer_booking.refresh_busy_for_page(context)
     chosen = context.kind(kind)
     if not chosen:
         return JSONResponse({"detail": "Choose what you need."}, status_code=status.HTTP_400_BAD_REQUEST)
@@ -126,8 +130,13 @@ async def booking_calendar_file(request: Request, token: str):
         "Content-Disposition": 'attachment; filename="appointment.ics"'})
 
 
-def _posted(form: Any) -> dict[str, Any]:
-    return {key: str(form.get(key) or "") for key in ("kind", "duration", "start", "notes", "phone", "address")}
+def _posted(form: Any, settings: scheduling.Settings) -> dict[str, Any]:
+    """What the customer sent, to show again if the booking is refused (chosen day included)."""
+
+    posted = {key: str(form.get(key) or "") for key in ("kind", "duration", "day", "start", "notes", "phone",
+                                                         "address")}
+    posted["day"] = customer_booking.local_day(posted["start"], settings) or posted["day"]
+    return posted
 
 
 async def _submit(request: Request, token: str, action: str):
@@ -135,10 +144,10 @@ async def _submit(request: Request, token: str, action: str):
     if context is None:
         return _unavailable(request)
     form = await request.form()
-    posted = _posted(form)
+    posted = _posted(form, context.settings)
     if not customer_booking.check_form_nonce(token, str(form.get("form_nonce") or "")):
         return await _page(request, context, token, kind=posted["kind"], duration=posted["duration"],
-                           errors={"form": "This page has expired. Please choose your time again."}, posted=posted,
+                           day=posted["day"], errors={"form": "This page has expired. Please choose your time again."}, posted=posted,
                            status_code=status.HTTP_400_BAD_REQUEST)
     if action in {"reschedule", "cancel"} and not context.current_booking:
         return _render(request, {"unavailable": "There's no booking of yours on this ticket to change."},
@@ -154,7 +163,7 @@ async def _submit(request: Request, token: str, action: str):
         conflict = bool({"conflict", "technician_changed"} & set(exc.errors))
         context = await _context(token) or context
         return await _page(request, context, token, kind=posted["kind"], duration=posted["duration"],
-                           errors=exc.errors, posted=posted,
+                           day=posted["day"], errors=exc.errors, posted=posted,
                            status_code=status.HTTP_409_CONFLICT if conflict else status.HTTP_400_BAD_REQUEST)
     context = await _context(token) or context
     return await _page(request, context, token, booked=saved)

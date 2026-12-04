@@ -1,0 +1,7 @@
+{
+  "guid": "2b48fe0d-35a9-4835-8c23-f72126d3a01a",
+  "occurred_at": "2026-12-04T11:07Z",
+  "change_type": "Improvement",
+  "summary": "The customer booking page has a cleaner look with the portal logo and icon, only shows the lengths offered for the kind of booking chosen, and keeps everything the customer entered if a booking is refused",
+  "content_hash": "e6b1fe6e00978df57ef92d1194615f0d89b0c6c094c1a935395d356272a3fbc8"
+}
