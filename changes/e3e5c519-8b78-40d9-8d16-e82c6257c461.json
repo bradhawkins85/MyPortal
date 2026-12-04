@@ -1,0 +1,7 @@
+{
+  "guid": "e3e5c519-8b78-40d9-8d16-e82c6257c461",
+  "occurred_at": "2026-12-04T06:46Z",
+  "change_type": "Feature",
+  "summary": "The Unifi Talk module can now sign in to your UniFi console with a local account and show the phone system's contact directory, read-only, from the Read Talk contacts action on the Modules page.",
+  "content_hash": "9847474edd62d6ed32dc2b538f3592da83a53d9341e24fc0e65322bc6bac9df2"
+}
