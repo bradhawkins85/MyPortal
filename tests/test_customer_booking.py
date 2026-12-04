@@ -353,8 +353,9 @@ def test_router_registered_in_pack():
 def test_public_booking_rate_limits_registered():
     import app.main as main
 
-    configs = {(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs}
-    assert ("/public/book/", "POST", True) in configs and ("/public/book/", "GET", True) in configs
+    configs = [(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs]
+    # each method twice: once per address, once per booking link
+    assert configs.count(("/public/book/", "POST", True)) == 2 and configs.count(("/public/book/", "GET", True)) == 2
 
 
 def _book(client, world, **fields):

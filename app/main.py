@@ -205,6 +205,7 @@ from app.security.rate_limiter import (
     EndpointRateLimiterMiddleware,
     RateLimiterMiddleware,
     SimpleRateLimiter,
+    path_segment_key,
 )
 from app.security.session import ensure_datetime
 from app.security.request_logger import RequestLoggingMiddleware
@@ -846,6 +847,11 @@ endpoint_limiter.add_limit(
 )
 endpoint_limiter.add_limit("/public/book/", "GET", limit=120, window_seconds=600, prefix=True)
 endpoint_limiter.add_limit("/public/book/", "POST", limit=20, window_seconds=3600, prefix=True)
+# And per booking link, however many addresses use it (each booking change can email the customer).
+endpoint_limiter.add_limit("/public/book/", "GET", limit=240, window_seconds=600, prefix=True,
+                           key_func=path_segment_key("/public/book/"))
+endpoint_limiter.add_limit("/public/book/", "POST", limit=20, window_seconds=3600, prefix=True,
+                           key_func=path_segment_key("/public/book/"))
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=5, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import inspect
 
 import asyncio
@@ -92,6 +93,8 @@ class EndpointRateLimiter:
             key_func: Function to generate rate limit key from request (defaults to IP-based)
         """
         config_key = f"{method}:{path}"
+        if config_key in self._limiters:  # a second limit on the same endpoint (e.g. per link as well as per IP)
+            config_key = f"{config_key}#{len(self._path_configs)}"
         limiter = SimpleRateLimiter(
             limit=limit,
             window_seconds=window_seconds,
@@ -111,7 +114,7 @@ class EndpointRateLimiter:
         return get_client_ip(request, default="anonymous") or "anonymous"
 
     async def check(self, request: Request) -> tuple[bool, float | None, str | None]:
-        """Check if request is allowed.
+        """Check if request is allowed by every limit configured for it.
 
         Returns:
             Tuple of (allowed, retry_after, reason)
@@ -122,13 +125,21 @@ class EndpointRateLimiter:
         for config_path, config_method, limiter, key_func, prefix in self._path_configs:
             matches = path.startswith(config_path) if prefix else path == config_path
             if matches and method == config_method:
-                key = key_func(request)
-                allowed, retry_after = await limiter.check(key)
-                reason = f"{method} {path}" if not allowed else None
-                return allowed, retry_after, reason
+                allowed, retry_after = await limiter.check(key_func(request))
+                if not allowed:
+                    return False, retry_after, f"{method} {path}"
 
-        # No specific limit configured for this endpoint
         return True, None, None
+
+
+def path_segment_key(prefix: str) -> Callable[[Request], str]:
+    """A key for the path segment after ``prefix`` (e.g. a booking link's token), hashed so it isn't stored."""
+
+    def key_func(request: Request) -> str:
+        segment = request.url.path[len(prefix):].split("/", 1)[0]
+        return "segment:" + hashlib.sha256(segment.encode("utf-8")).hexdigest()
+
+    return key_func
 
 
 class RateLimiterMiddleware:
