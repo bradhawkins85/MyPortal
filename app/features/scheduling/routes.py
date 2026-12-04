@@ -442,7 +442,8 @@ def _redirect_uri(request: Request) -> str:
 
 @router.post(PAGE_PATH + "/google-settings", response_class=HTMLResponse, summary="Google Calendar settings",
              description="Set the Google OAuth client technicians connect their calendars through. A blank secret "
-                         "keeps the saved one; a blank client ID turns Google Calendar off. Super admins only.")
+                         "keeps the saved one; a blank client ID turns Google Calendar off and clears the busy time "
+                         "imported from it. Super admins only.")
 async def save_google_settings(request: Request):
     from app.security.encryption import encrypt_secret
 
@@ -460,6 +461,8 @@ async def save_google_settings(request: Request):
     elif secret:
         values["google_client_secret"] = encrypt_secret(secret)
     await repo.save_google_settings(values)
+    if not client_id:
+        await repo.clear_busy_times(source="google")  # Google is off: its busy time no longer counts
     await audit_service.log_action(action="scheduling.google_settings", user_id=user.get("id"),
                                    entity_type="scheduling_settings", entity_id=1,
                                    new_value={"google_client_id": values["google_client_id"],
