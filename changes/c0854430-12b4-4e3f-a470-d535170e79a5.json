@@ -1,0 +1,7 @@
+{
+  "guid": "c0854430-12b4-4e3f-a470-d535170e79a5",
+  "occurred_at": "2026-12-04T04:39Z",
+  "change_type": "Fix",
+  "summary": "Tickets on a SQLite database no longer fail to list their linked assets, so tray device setup tickets are linked to their device again.",
+  "content_hash": "0fb6dc90bdf01fb9df7845e8aea27493743588d08787f60d2747aa14b0a0f0c1"
+}
