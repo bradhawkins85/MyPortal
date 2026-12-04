@@ -36,6 +36,7 @@ from app.services.transcription import (
     clean_segments,
     engine_label,
     record_transcription_usage,
+    transcription_timeout,
 )
 
 # Kept as a compatibility seam for deployments/tests which inject module
@@ -1595,8 +1596,12 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                 )
 
         await require_module_enabled("whisperx")
+        duration_seconds = recording.get("duration_seconds")
+        if not duration_seconds:
+            duration_seconds = _audio_duration_seconds(Path(file_path))
+        request_timeout = transcription_timeout(duration_seconds)
         usage_started = time.monotonic()
-        async with httpx.AsyncClient(timeout=300.0) as client:
+        async with httpx.AsyncClient(timeout=request_timeout) as client:
             try:
                 # Options are placed where each engine reads them (WhisperX:
                 # query parameters; whisper.cpp: form fields) so the response
