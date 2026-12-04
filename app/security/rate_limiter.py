@@ -70,7 +70,7 @@ class EndpointRateLimiter:
 
     def __init__(self, *, redis_client: Redis | None = None) -> None:
         self._limiters: Dict[str, SimpleRateLimiter] = {}
-        self._path_configs: list[tuple[str, str, SimpleRateLimiter, Callable[[Request], str]]] = []
+        self._path_configs: list[tuple[str, str, SimpleRateLimiter, Callable[[Request], str], bool]] = []
         self._redis = redis_client
 
     def add_limit(
@@ -80,8 +80,9 @@ class EndpointRateLimiter:
         limit: int,
         window_seconds: int,
         key_func: Callable[[Request], str] | None = None,
+        prefix: bool = False,
     ) -> None:
-        """Add a rate limit for a specific endpoint.
+        """Add a rate limit for a specific endpoint, or every path under ``path`` when ``prefix``.
 
         Args:
             path: URL path to rate limit (e.g., "/auth/login")
@@ -102,7 +103,7 @@ class EndpointRateLimiter:
         if key_func is None:
             key_func = self._default_key_func
 
-        self._path_configs.append((path, method.upper(), limiter, key_func))
+        self._path_configs.append((path, method.upper(), limiter, key_func, prefix))
 
     @staticmethod
     def _default_key_func(request: Request) -> str:
@@ -118,8 +119,9 @@ class EndpointRateLimiter:
         path = request.url.path
         method = request.method.upper()
 
-        for config_path, config_method, limiter, key_func in self._path_configs:
-            if path == config_path and method == config_method:
+        for config_path, config_method, limiter, key_func, prefix in self._path_configs:
+            matches = path.startswith(config_path) if prefix else path == config_path
+            if matches and method == config_method:
                 key = key_func(request)
                 allowed, retry_after = await limiter.check(key)
                 reason = f"{method} {path}" if not allowed else None

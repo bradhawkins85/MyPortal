@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from datetime import date as DateType
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import ImmutableMultiDict
 
@@ -16,7 +17,7 @@ from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
-from app.services import scheduling
+from app.services import booking_emails, scheduling
 
 router = APIRouter(tags=["Scheduling"])
 
@@ -58,6 +59,16 @@ def _audit(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value.isoformat() if isinstance(value, (datetime, date)) else value for key, value in values.items()}
 
 
+async def _labour_types() -> list[dict[str, Any]]:
+    from app.services import labour_types as labour_types_service
+
+    try:
+        return [{"id": item["id"], "name": item.get("name") or item.get("code") or ""}
+                for item in await labour_types_service.list_labour_types()]
+    except Exception:  # noqa: BLE001 - the editor works without the list
+        return []
+
+
 def _editor_kinds(editing: dict[str, Any] | None) -> dict[str, str]:
     """Kinds offered in the booking editor, plus an archived kind the appointment already uses."""
 
@@ -71,7 +82,28 @@ def _editor_kinds(editing: dict[str, Any] | None) -> dict[str, str]:
 def _kind_json(kind: dict[str, Any]) -> dict[str, Any]:
     return {"id": kind.get("id"), "key": kind["kind_key"], "label": kind["label"], "tone": kind.get("tone") or "accent",
             "is_default": bool(kind.get("is_default")), "is_archived": bool(kind.get("is_archived")),
-            "appointment_count": int(kind.get("appointment_count") or 0)}
+            "appointment_count": int(kind.get("appointment_count") or 0),
+            "customer_bookable": bool(kind.get("customer_bookable")),
+            "duration_options": list(kind.get("duration_options") or []),
+            "default_duration_minutes": kind.get("default_duration_minutes"),
+            "default_labour_type_id": kind.get("default_labour_type_id"),
+            "requires_phone": bool(kind.get("requires_phone")), "requires_address": bool(kind.get("requires_address"))}
+
+
+KIND_RULES = ("customer_bookable", "duration_options", "default_duration_minutes", "default_labour_type_id", "requires_phone", "requires_address")
+
+
+def _kind_rules(values: dict[str, Any]) -> dict[str, Any]:
+    return {key: values.get(key) for key in KIND_RULES}
+
+
+async def _google_settings_context(request: Request) -> dict[str, Any]:
+    from app.repositories import google_calendars as google_repo
+
+    summary = {"connected": 0, "needs_reconnect": 0}
+    for row in await google_repo.list_all():
+        summary["needs_reconnect" if row.get("status") == "needs_reconnect" else "connected"] += 1
+    return {"google_redirect_uri": _redirect_uri(request), "google_summary": summary}
 
 
 async def _render_board(request: Request, user: dict[str, Any], *, day: date, editing: dict[str, Any] | None = None,
@@ -83,7 +115,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
     technicians = await _technicians()
     start, end = scheduling.day_window(day, settings)
     appointments = await repo.list_between(start, end)
-    busy = await repo.list_busy_between(start, end) if settings.calendar_sync else []
+    busy = await repo.list_busy_between(start, end)
     board = scheduling.board(day, technicians, appointments, settings, busy)
     busy_sync = await repo.get_busy_sync_state() if settings.calendar_sync else {}
     unscheduled = await repo.list_unscheduled_tickets(datetime.now(timezone.utc).replace(tzinfo=None))
@@ -109,6 +141,9 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "booking_kinds": booking_kinds,
             "tones": scheduling.TONES,
             "kinds_open": kinds_open,
+            "booking_modes": scheduling.BOOKING_MODES,
+            "labour_types": await _labour_types() if user.get("is_super_admin") else [],
+            **(await _google_settings_context(request) if user.get("is_super_admin") else {}),
             "kind_editing": kind_editing,
             "kind_errors": kind_errors or {},
             "statuses": scheduling.STATUSES,
@@ -174,6 +209,9 @@ async def board_page(
 
             ticket = await tickets_repo.get_ticket(ticket_id)
             if ticket:
+                requester = await _requester(ticket)
+                editing.update({key: value for key, value in scheduling.editor_state(
+                    None, settings, requester=requester or {}).items() if key.startswith(("notify_", "requester_"))})
                 editing["ticket_label"] = f"#{ticket.get('ticket_number') or ticket_id} {ticket.get('subject') or ''}"
         editing["return_to"] = _back({"return_to": return_to}, "") or None
     return await _render_board(request, user, day=selected, editing=editing)
@@ -216,6 +254,28 @@ async def my_schedule(request: Request, technician_id: int | None = Query(defaul
     )
 
 
+def _wants_notify(form: Any) -> bool:
+    return str(form.get("notify_customer") or "") == "1"
+
+
+async def _notify_customer(wanted: bool, previous: dict[str, Any] | None, saved: dict[str, Any] | None,
+                           settings: scheduling.Settings) -> None:
+    """Email the customer about a staff change when staff asked for it and the change calls for one."""
+
+    if not wanted or not saved:
+        return
+    action = scheduling.notify_action(previous, saved)
+    if action:
+        await booking_emails.send(action, saved, settings=settings)
+
+
+async def _requester(ticket: dict[str, Any] | None) -> dict[str, Any] | None:
+    from app.repositories import users as user_repo
+
+    requester_id = _optional_int((ticket or {}).get("requester_id"))
+    return await user_repo.get_user_by_id(requester_id) if requester_id else None
+
+
 async def _check_available(values: dict[str, Any], settings: scheduling.Settings, appointment_id: int | None,
                            technicians: list[dict[str, Any]]) -> None:
     previous = await repo.get(appointment_id) if appointment_id is not None else None
@@ -229,7 +289,8 @@ async def _save(request: Request, appointment_id: int | None):
     if redirect:
         return redirect
     settings = await scheduling.load_settings()
-    if appointment_id is not None and not await repo.get(appointment_id):
+    previous = await repo.get(appointment_id) if appointment_id is not None else None
+    if appointment_id is not None and not previous:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
     form = await request.form()
     technicians = await _technicians()
@@ -237,7 +298,9 @@ async def _save(request: Request, appointment_id: int | None):
                                               "duration_minutes", "location", "notes", "status")}
     posted.update(id=appointment_id, ticket_id=_optional_int(posted["ticket_id"]),
                   technician_user_id=_optional_int(posted["technician_user_id"]),
-                  duration_minutes=_optional_int(posted["duration_minutes"]), return_to=_back(form, ""))
+                  duration_minutes=_optional_int(posted["duration_minutes"]), return_to=_back(form, ""),
+                  notify_customer_default=_wants_notify(form),
+                  requester_name=scheduling.requester_name(previous) if previous else "")
     day = _parse_day(str(form.get("date") or ""), settings)
     try:
         values = scheduling.parse_form(form, settings, technician_ids=[int(tech["id"]) for tech in technicians])
@@ -248,24 +311,28 @@ async def _save(request: Request, appointment_id: int | None):
                                    status_code=status.HTTP_400_BAD_REQUEST)
     await audit_service.log_action(action="appointment.save", user_id=user.get("id"), entity_type="appointment",
                                    entity_id=int(saved["id"]), new_value=_audit(values), request=request)
+    await _notify_customer(_wants_notify(form), previous, saved, settings)
     when = scheduling.describe_when(saved, settings.zone)
     message = f"Booked {scheduling.technician_name(saved)} for {when}." if appointment_id is None else f"Saved: {when}."
     return flash_redirect(_back(form, f"{PAGE_PATH}?date={day.isoformat()}"), message, "success")
 
 
-@router.post(PAGE_PATH + "/appointments", response_class=HTMLResponse, summary="Book an appointment")
+@router.post(PAGE_PATH + "/appointments", response_class=HTMLResponse, summary="Book an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry.")
 async def create_appointment(request: Request):
     return await _save(request, None)
 
 
 @router.post(PAGE_PATH + "/appointments/{appointment_id:int}", response_class=HTMLResponse,
-             summary="Update an appointment")
+             summary="Update an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry. It is sent when the time, technician, kind or place changes.")
 async def update_appointment(appointment_id: int, request: Request):
     return await _save(request, appointment_id)
 
 
 @router.post(PAGE_PATH + "/appointments/{appointment_id:int}/status", response_class=HTMLResponse,
-             summary="Complete or cancel an appointment")
+             summary="Complete or cancel an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry. It is sent for a cancellation, not for marking as done.")
 async def appointment_status(appointment_id: int, request: Request):
     user, redirect = await _main()._require_helpdesk_page(request)
     if redirect:
@@ -284,9 +351,10 @@ async def appointment_status(appointment_id: int, request: Request):
             return flash_redirect(_back(form, f"{PAGE_PATH}?appointment={appointment_id}"),
                                   exc.errors["conflict"], "error")
     try:
-        await scheduling.set_status(appointment_id, new_status, user=user, settings=settings)
+        saved = await scheduling.set_status(appointment_id, new_status, user=user, settings=settings)
     except scheduling.AppointmentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    await _notify_customer(_wants_notify(form), record, saved or {**record, "status": new_status}, settings)
     await audit_service.log_action(action=f"appointment.{new_status}", user_id=user.get("id"),
                                    entity_type="appointment", entity_id=appointment_id, request=request)
     day = scheduling.to_local(record["starts_at"], settings.zone).date().isoformat()
@@ -325,7 +393,7 @@ async def save_settings(request: Request):
         return flash_redirect(PAGE_PATH + "#schedule-settings", "Choose a company from the list.", "error")
     await repo.save_settings(values)
     if not values["m365_company_id"]:
-        await repo.clear_busy_times()  # stale once calendars are no longer read
+        await repo.clear_busy_times(source="m365")  # stale once Microsoft 365 calendars are no longer read
     await audit_service.log_action(action="scheduling.settings", user_id=user.get("id"), entity_type="scheduling_settings",
                                    entity_id=1, new_value=values, request=request)
     message = ("Saved. New and changed appointments will be written to technicians' calendars."
@@ -334,10 +402,204 @@ async def save_settings(request: Request):
 
 
 # --------------------------------------------------------------------------- #
+# Google Calendar (free/busy)
+# --------------------------------------------------------------------------- #
+
+GOOGLE_PATH = "/admin/profile/google-calendar"
+PROFILE_GOOGLE = "/admin/profile#integrations"
+MAX_GOOGLE_CLIENT_ID = 255
+
+
+def _portal_url() -> str | None:
+    from app.services import booking_links
+
+    return booking_links._portal_url()
+
+
+async def _session_id(request: Request) -> int | None:
+    from app.security.session import session_manager
+
+    session = await session_manager.load_session(request)
+    return int(session.id) if session else None
+
+
+async def _google_technician(request: Request) -> tuple[dict[str, Any] | None, Any]:
+    """The signed-in technician; only technicians can connect Google calendars."""
+
+    user, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        return None, redirect
+    if int(user["id"]) not in {int(tech["id"]) for tech in await scheduling.list_technicians()}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only technicians can connect a calendar.")
+    return user, None
+
+
+def _redirect_uri(request: Request) -> str:
+    from app.services import google_calendar
+
+    return google_calendar.redirect_uri(_portal_url() or str(request.base_url))
+
+
+@router.post(PAGE_PATH + "/google-settings", response_class=HTMLResponse, summary="Google Calendar settings",
+             description="Set the Google OAuth client technicians connect their calendars through. A blank secret "
+                         "keeps the saved one; a blank client ID turns Google Calendar off. Super admins only.")
+async def save_google_settings(request: Request):
+    from app.security.encryption import encrypt_secret
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    client_id = str(form.get("google_client_id") or "").strip()
+    secret = str(form.get("google_client_secret") or "").strip()
+    if len(client_id) > MAX_GOOGLE_CLIENT_ID:
+        return flash_redirect(PAGE_PATH + "#google-settings", "That client ID is too long.", "error")
+    values: dict[str, Any] = {"google_client_id": client_id or None}
+    if not client_id:
+        values["google_client_secret"] = None
+    elif secret:
+        values["google_client_secret"] = encrypt_secret(secret)
+    await repo.save_google_settings(values)
+    await audit_service.log_action(action="scheduling.google_settings", user_id=user.get("id"),
+                                   entity_type="scheduling_settings", entity_id=1,
+                                   new_value={"google_client_id": values["google_client_id"],
+                                              "secret_changed": "google_client_secret" in values},
+                                   request=request)
+    message = "Saved. Technicians can connect Google Calendar from their profile." if client_id else \
+        "Saved. Google Calendar is off."
+    return flash_redirect(PAGE_PATH + "#google-settings", message, "success")
+
+
+@router.get(GOOGLE_PATH + "/connect", summary="Connect Google Calendar",
+            description="Sends the technician to Google to allow reading their calendars' free/busy.")
+async def google_connect(request: Request):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    settings = await scheduling.load_settings()
+    if not settings.google_configured:
+        return flash_redirect(PROFILE_GOOGLE, "Google Calendar isn't set up yet. Ask an administrator.", "error")
+    session_id = await _session_id(request)
+    if session_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in again.")
+    state, challenge = await google_calendar.start(user_id=int(user["id"]), session_id=session_id)
+    url = google_calendar.authorization_url(client_id=str(settings.google_client_id),
+                                            redirect_uri=_redirect_uri(request), state=state, code_challenge=challenge)
+    return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get(GOOGLE_PATH + "/callback", summary="Google Calendar sign-in callback",
+            description="Where Google returns the technician. Stores the connection when the sign-in matches.")
+async def google_callback(request: Request, state: str | None = Query(default=None, max_length=200),
+                          code: str | None = Query(default=None, max_length=2048),
+                          error: str | None = Query(default=None, max_length=200)):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    session_id = await _session_id(request)
+    verifier = await google_calendar.finish(state, user_id=int(user["id"]), session_id=session_id or 0) \
+        if session_id is not None else None
+    if not verifier:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="This Google sign-in has expired or wasn't started here. Connect again.")
+    if error or not code:
+        return flash_redirect(PROFILE_GOOGLE, "Google Calendar wasn't connected.", "warning")
+    settings = await scheduling.load_settings()
+    try:
+        result = await google_calendar.connect(int(user["id"]), code, verifier=verifier,
+                                               redirect_uri=_redirect_uri(request), settings=settings)
+    except google_calendar.GoogleError as exc:
+        return flash_redirect(PROFILE_GOOGLE, str(exc), "error")
+    await audit_service.log_action(action="google_calendar.connect", user_id=user.get("id"), entity_type="user",
+                                   entity_id=int(user["id"]), new_value={"google_email": result["google_email"]},
+                                   request=request)
+    return flash_redirect(PROFILE_GOOGLE, "Google Calendar connected. Choose which calendars count as busy.",
+                          "success")
+
+
+@router.post(GOOGLE_PATH + "/calendars", response_class=HTMLResponse, summary="Choose busy calendars",
+             description="Which of the technician's Google calendars count as busy time.")
+async def google_calendars(request: Request):
+    from app.repositories import google_calendars as google_repo
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    row = await google_repo.get(int(user["id"]))
+    if not row:
+        return flash_redirect(PROFILE_GOOGLE, "Connect Google Calendar first.", "error")
+    form = await request.form()
+    chosen = list(dict.fromkeys(str(value) for value in form.getlist("calendar_id")))
+    known = {str(item.get("id")) for item in row["calendars"]}
+    if any(value not in known for value in chosen):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose calendars from the list.")
+    await google_repo.set_selected(int(user["id"]), chosen)
+    message = "Saved. Busy time is read from the calendars you ticked." if chosen else \
+        "Saved. No Google calendars count as busy."
+    return flash_redirect(PROFILE_GOOGLE, message, "success")
+
+
+@router.post(GOOGLE_PATH + "/disconnect", response_class=HTMLResponse, summary="Disconnect Google Calendar",
+             description="Revokes MyPortal's access at Google and forgets the technician's Google busy time.")
+async def google_disconnect(request: Request):
+    from app.services import google_calendar
+
+    user, redirect = await _google_technician(request)
+    if redirect:
+        return redirect
+    if await google_calendar.disconnect(int(user["id"])):
+        await audit_service.log_action(action="google_calendar.disconnect", user_id=user.get("id"),
+                                       entity_type="user", entity_id=int(user["id"]), request=request)
+    return flash_redirect(PROFILE_GOOGLE, "Google Calendar disconnected.", "success")
+
+
+# --------------------------------------------------------------------------- #
 # Booking kinds (super admins)
 # --------------------------------------------------------------------------- #
 
 KINDS_PATH = PAGE_PATH + "?kinds=1"
+
+
+@router.post(PAGE_PATH + "/booking-settings", response_class=HTMLResponse, summary="Customer booking settings",
+             description="Choose the booking system customers use (an external booking link or MyPortal booking) "
+                         "and the limits of MyPortal booking. Super admins only.")
+async def save_booking_settings(request: Request):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    try:
+        values = scheduling.parse_booking_settings_form(form)
+    except scheduling.AppointmentError as exc:
+        return flash_redirect(PAGE_PATH + "#booking-settings", " ".join(exc.errors.values()), "error")
+    await repo.save_booking_settings(values)
+    await audit_service.log_action(action="scheduling.booking_settings", user_id=user.get("id"),
+                                   entity_type="scheduling_settings", entity_id=1, new_value=values, request=request)
+    message = ("Saved. Customers book through MyPortal booking." if values["booking_mode"] == "native"
+               else "Saved. Customers book through each technician's Booking link.")
+    return flash_redirect(PAGE_PATH + "#booking-settings", message, "success")
+
+
+@router.post("/admin/tickets/{ticket_id:int}/booking-link/reset", response_class=HTMLResponse,
+             summary="Reset a ticket's booking link",
+             description="Replace the ticket's MyPortal booking link. The old link stops working at once.")
+async def reset_booking_link(ticket_id: int, request: Request):
+    from app.repositories import tickets as tickets_repo
+    from app.services import booking_links
+
+    user, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        return redirect
+    if not await tickets_repo.get_ticket(ticket_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    await booking_links.reset(ticket_id)
+    await audit_service.log_action(action="ticket.booking_link_reset", user_id=user.get("id"), entity_type="ticket",
+                                   entity_id=ticket_id, request=request)
+    return flash_redirect(f"/admin/tickets/{ticket_id}", "Booking link reset. The old link no longer works.", "success")
 
 
 async def _save_kind(request: Request, kind_id: int | None):
@@ -353,7 +615,13 @@ async def _save_kind(request: Request, kind_id: int | None):
     except scheduling.AppointmentError as exc:
         posted = {"id": kind_id, "label": str(form.get("label") or ""), "tone": str(form.get("tone") or "accent"),
                   "is_default": bool(form.get("is_default")),
-                  "appointment_count": (existing or {}).get("appointment_count", 0)}
+                  "appointment_count": (existing or {}).get("appointment_count", 0),
+                  "customer_bookable": bool(form.get("customer_bookable")),
+                  "duration_options": _posted_durations(form.get("duration_options_json")),
+                  "default_duration_minutes": form.get("default_duration_minutes"),
+                  "default_labour_type_id": form.get("default_labour_type_id"),
+                  "requires_phone": bool(form.get("requires_phone")),
+                  "requires_address": bool(form.get("requires_address"))}
         settings = await scheduling.load_settings()
         return await _render_board(request, user, day=datetime.now(settings.zone).date(), kind_editing=posted,
                                    kind_errors=exc.errors, status_code=status.HTTP_400_BAD_REQUEST)
@@ -363,13 +631,21 @@ async def _save_kind(request: Request, kind_id: int | None):
     return flash_redirect(KINDS_PATH, f"Saved “{values['label']}”.", "success")
 
 
+def _posted_durations(raw: Any) -> list[int]:
+    try:
+        return [int(value) for value in json.loads(str(raw or "[]"))][:scheduling.MAX_DURATION_OPTIONS]
+    except (TypeError, ValueError):
+        return []
+
+
 async def _store_kind(values: dict[str, Any], kind_id: int | None, existing: dict[str, Any] | None) -> int:
     if kind_id is None:
         taken = [kind["kind_key"] for kind in await repo.list_kinds()]
         kind_id = await repo.create_kind(kind_key=scheduling.kind_key_for(values["label"], taken), label=values["label"],
-                                         tone=values["tone"], is_default=values["is_default"])
+                                         tone=values["tone"], is_default=values["is_default"],
+                                         rules=_kind_rules(values))
     else:
-        await repo.update_kind(kind_id, label=values["label"], tone=values["tone"])
+        await repo.update_kind(kind_id, label=values["label"], tone=values["tone"], rules=_kind_rules(values))
         if values["is_default"] and not (existing or {}).get("is_default"):
             await repo.set_default_kind(kind_id)
     await scheduling.refresh_kinds()
@@ -458,6 +734,7 @@ async def ticket_appointments_context(ticket_id: int) -> dict[str, Any]:
     technicians = await _technicians()
     technician_ids = {int(tech["id"]) for tech in technicians}
     assigned = _optional_int(ticket.get("assigned_user_id"))
+    requester = await _requester(ticket) or {}
     return {"items": items, "upcoming": len(upcoming), "timezone": settings.timezone,
             "sync_labels": scheduling.SYNC_LABELS, "statuses": scheduling.STATUSES,
             # The booking editor, opened in place on the ticket page.
@@ -467,7 +744,9 @@ async def ticket_appointments_context(ticket_id: int) -> dict[str, Any]:
             "durations": scheduling.DURATIONS,
             "ticket": {"id": ticket_id,
                        "label": f"#{ticket.get('ticket_number') or ticket_id} {ticket.get('subject') or ''}".strip(),
-                       "technician_id": assigned if assigned in technician_ids else None},
+                       "technician_id": assigned if assigned in technician_ids else None,
+                       "requester_name": scheduling.requester_name(requester),
+                       "notify_available": scheduling.notify_available(settings, requester.get("email"))},
             "return_to": f"/admin/tickets/{ticket_id}"}
 
 
@@ -570,6 +849,8 @@ class AppointmentMoveIn(BaseModel):
     technician_user_id: int = Field(description="Technician to move the appointment to")
     date: DateType = Field(description="New local date in the scheduling time zone")
     start_time: str = Field(description="New local start time, HH:MM", pattern=r"^\d{2}:\d{2}$")
+    notify_customer: bool = Field(default=False, description="Email the ticket's requester the new time with a "
+                                                             "calendar entry")
 
 
 @router.post("/api/appointments/{appointment_id}/move", summary="Move an appointment to another time or technician")
@@ -597,6 +878,7 @@ async def api_move(appointment_id: int, payload: AppointmentMoveIn, request: Req
                                    entity_id=appointment_id, previous_value=_audit(
                                        {key: record.get(key) for key in ("technician_user_id", "starts_at", "ends_at")}),
                                    new_value=_audit(values), request=request)
+    await _notify_customer(payload.notify_customer, record, saved, settings)
     return _api_appointment(saved, settings)
 
 

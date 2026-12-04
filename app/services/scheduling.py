@@ -30,8 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -67,6 +68,7 @@ BUSY_LOOKBACK_DAYS = 1
 # Graph ``showAs`` values that make a technician unavailable; "free" and
 # "workingElsewhere" leave them bookable.
 BUSY_SHOW_AS = ("oof", "busy", "tentative")
+BUSY_SOURCES = ("m365", "google")
 BUSY_LABELS = {"busy": "Busy", "tentative": "Tentative", "oof": "Away"}
 # The role "Technician" switch (``menu.admin.technician``) grants this
 # permission. ``helpdesk.technician`` is not used: any role with ticket access
@@ -98,10 +100,24 @@ class Settings:
     day_start_hour: int = 7
     day_end_hour: int = 19
     default_duration_minutes: int = 60
+    booking_mode: str = "external"
+    booking_min_notice_minutes: int = 120
+    booking_horizon_days: int = 30
+    booking_emails: bool = True
+    google_client_id: str | None = None
+    google_client_secret_enc: str | None = field(default=None, repr=False)
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret_enc)
 
     @property
     def zone(self) -> ZoneInfo:
         return _zone(self.timezone)
+
+    @property
+    def native_booking(self) -> bool:
+        return self.booking_mode == "native"
 
     @property
     def calendar_sync(self) -> bool:
@@ -175,6 +191,12 @@ async def load_settings() -> Settings:
         day_start_hour=start,
         day_end_hour=end,
         default_duration_minutes=_int(row.get("default_duration_minutes"), 60, 5, MAX_DURATION_MINUTES),
+        booking_mode=str(row.get("booking_mode")) if row.get("booking_mode") in BOOKING_MODES else "external",
+        booking_min_notice_minutes=_int(row.get("booking_min_notice_minutes"), 120, 0, MAX_BOOKING_NOTICE_MINUTES),
+        booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
+        booking_emails=bool(row.get("booking_emails", True)),
+        google_client_id=str(row.get("google_client_id") or "").strip() or None,
+        google_client_secret_enc=row.get("google_client_secret") or None,
     )
 
 
@@ -240,9 +262,61 @@ def parse_kind_form(form: Mapping[str, Any]) -> dict[str, Any]:
     tone = str(form.get("tone") or "accent")
     if tone not in TONES:
         errors["tone"] = "Choose a colour."
+    raw_durations = form.get("duration_options_json")
+    if raw_durations is None and hasattr(form, "getlist"):
+        # Without JavaScript the editor posts one duration_option field per row.
+        raw_durations = json.dumps([value for value in form.getlist("duration_option") if str(value).strip()])
+    durations = _parse_duration_options(raw_durations, errors)
+    bookable = bool(form.get("customer_bookable"))
+    if bookable and not durations and "duration_options" not in errors:
+        errors["duration_options"] = "Add at least one length customers can choose."
+    default_duration = _optional_positive_int(form.get("default_duration_minutes"))
+    if default_duration is None and durations:
+        default_duration = durations[0]
+    elif default_duration is not None and durations and default_duration not in durations:
+        errors["default_duration_minutes"] = "Choose a default from the lengths offered."
     if errors:
         raise AppointmentError(errors)
-    return {"label": label, "tone": tone, "is_default": bool(form.get("is_default"))}
+    return {"label": label, "tone": tone, "is_default": bool(form.get("is_default")),
+            "customer_bookable": bookable, "duration_options": durations,
+            "default_duration_minutes": default_duration if durations else None,
+            "default_labour_type_id": _optional_positive_int(form.get("default_labour_type_id")),
+            "requires_phone": bool(form.get("requires_phone")), "requires_address": bool(form.get("requires_address"))}
+
+
+MIN_BOOKING_MINUTES = 5
+MAX_DURATION_OPTIONS = 12
+
+
+def _optional_positive_int(value: Any) -> int | None:
+    try:
+        number = int(str(value or "").strip())
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _parse_duration_options(raw: Any, errors: dict[str, str]) -> list[int]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    try:
+        values = sorted({int(value) for value in json.loads(text)})
+    except (TypeError, ValueError):
+        errors["duration_options"] = "Enter each length as a number of minutes."
+        return []
+    if any(value < MIN_BOOKING_MINUTES or value > MAX_DURATION_MINUTES for value in values):
+        errors["duration_options"] = "Lengths must be between 5 minutes and 24 hours."
+    elif len(values) > MAX_DURATION_OPTIONS:
+        errors["duration_options"] = f"Offer at most {MAX_DURATION_OPTIONS} lengths."
+    return values
+
+
+async def customer_kinds() -> list[dict[str, Any]]:
+    """Active kinds customers can book, with at least one length, in display order."""
+
+    return [kind for kind in await repo.list_kinds()
+            if not kind.get("is_archived") and kind.get("customer_bookable") and kind.get("duration_options")]
 
 
 def parse_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
@@ -264,6 +338,27 @@ def parse_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
         raise AppointmentError(errors)
     return {"m365_company_id": int(company) if company.isdigit() else None, "timezone": tz_name,
             "day_start_hour": start, "day_end_hour": end, "default_duration_minutes": duration}
+
+
+BOOKING_MODES = {"external": "External booking link", "native": "MyPortal booking"}
+MAX_BOOKING_NOTICE_MINUTES = 7 * 24 * 60
+
+
+def parse_booking_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
+    errors: dict[str, str] = {}
+    mode = str(form.get("booking_mode") or "").strip()
+    if mode not in BOOKING_MODES:
+        errors["booking_mode"] = "Choose a booking system."
+    notice = _int(form.get("booking_min_notice_minutes"), 120, -1, MAX_BOOKING_NOTICE_MINUTES + 1)
+    if not 0 <= notice <= MAX_BOOKING_NOTICE_MINUTES:
+        errors["booking_min_notice_minutes"] = "Minimum notice must be between none and 7 days."
+    horizon = _int(form.get("booking_horizon_days"), 30, 0, 10_000)
+    if horizon < 1:
+        errors["booking_horizon_days"] = "Let customers book at least 1 day ahead."
+    if errors:
+        raise AppointmentError(errors)
+    return {"booking_mode": mode, "booking_min_notice_minutes": notice,
+            "booking_horizon_days": min(horizon, BUSY_LOOKAHEAD_DAYS), "booking_emails": bool(form.get("booking_emails"))}
 
 
 # --------------------------------------------------------------------------- #
@@ -350,7 +445,7 @@ async def conflicts(values: Mapping[str, Any], *, exclude_id: int | None = None)
 async def busy_conflicts(values: Mapping[str, Any], settings: Settings) -> list[dict[str, Any]]:
     """Time the technician's own calendar shows them unavailable during the booking."""
 
-    if values.get("status") != "scheduled" or not settings.calendar_sync:
+    if values.get("status") != "scheduled":
         return []
     return await repo.list_busy_between(values["starts_at"], values["ends_at"],
                                         technician_user_id=int(values["technician_user_id"]))
@@ -408,6 +503,8 @@ def _note(action: str, appointment: Mapping[str, Any], technician: str, zone: Zo
     parts = [f"<p><strong>{html.escape(kind)} {action}</strong> with {html.escape(technician)}: {when} ({zone.key}).</p>"]
     if appointment.get("location"):
         parts.append(f"<p><strong>Where:</strong> {html.escape(str(appointment['location']))}</p>")
+    if appointment.get("labour_type_name"):
+        parts.append(f"<p><strong>Labour type:</strong> {html.escape(str(appointment['labour_type_name']))}</p>")
     if appointment.get("notes") and action != "cancelled":
         parts.append(f"<p>{html.escape(str(appointment['notes']))}</p>")
     return "".join(parts)
@@ -465,6 +562,7 @@ def appointment_context(appointment: Mapping[str, Any], settings: Settings) -> d
         "starts_at_utc": _naive_utc(appointment["starts_at"]).isoformat() + "Z",
         "location": appointment.get("location") or "",
         "notes": appointment.get("notes") or "",
+        "labour_type": appointment.get("labour_type_name") or "",
     }
 
 
@@ -719,17 +817,74 @@ async def _calendar_events(m365_service: Any, token: str, url: str) -> list[dict
     return items
 
 
-async def sync_busy_times(*, now: datetime | None = None) -> int:
-    """Import every technician's busy time. Returns how many technicians were updated."""
+async def _import_m365_busy(m365_service: Any, token: str, technician_id: int, mailbox: str,
+                            start: datetime, end: datetime, now: datetime) -> None:
+    events = await _calendar_events(m365_service, token, calendar_view_url(mailbox, start, end))
+    own = [item.get("m365_event_id") for item in await repo.list_between(
+        start, end, technician_user_id=technician_id, include_cancelled=True)]
+    await repo.replace_busy_times(technician_id, start, end, busy_blocks(events, own_event_ids=own),
+                                  synced_at=now, source="m365")
 
-    from app.services import m365 as m365_service
+
+async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8.0,
+                                  now: datetime | None = None) -> None:
+    """Re-import one technician's busy time from every connected calendar, best effort.
+
+    Called just before a customer booking is confirmed so time that became busy
+    since the last background import is honoured. Failures are logged and the
+    stored busy time is used as it is.
+    """
 
     settings = await load_settings()
-    if not settings.calendar_sync:
-        return 0
     now = now or _utcnow()
     start = now - timedelta(days=BUSY_LOOKBACK_DAYS)
     end = now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
+
+    async def _m365() -> None:
+        from app.services import m365 as m365_service
+
+        technician = next((item for item in await list_technicians()
+                           if int(item["id"]) == int(technician_user_id)), None)
+        mailbox = str((technician or {}).get("email") or "").strip()
+        if not mailbox:
+            return
+        token = await m365_service.acquire_access_token(int(settings.m365_company_id), force_client_credentials=True)
+        await _import_m365_busy(m365_service, token, int(technician_user_id), mailbox, start, end, now)
+
+    if settings.calendar_sync:
+        try:
+            await asyncio.wait_for(_m365(), timeout)
+        except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
+            logger.warning("Could not refresh Microsoft 365 busy time for technician {}: {}", technician_user_id, exc)
+    if settings.google_configured:
+        from app.services import google_calendar
+
+        try:
+            await asyncio.wait_for(google_calendar.sync_user(int(technician_user_id), settings, start=start, end=end,
+                                                             now=now), timeout)
+        except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
+            logger.warning("Could not refresh Google busy time for technician {}: {}", technician_user_id, exc)
+
+
+async def sync_busy_times(*, now: datetime | None = None) -> int:
+    """Import every technician's busy time from Microsoft 365 and Google, each when set up.
+
+    Returns how many calendar imports succeeded.
+    """
+
+    from app.services import google_calendar
+
+    settings = await load_settings()
+    now = now or _utcnow()
+    start = now - timedelta(days=BUSY_LOOKBACK_DAYS)
+    end = now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
+    updated = await _sync_m365_busy(settings, start, end, now) if settings.calendar_sync else 0
+    return updated + await google_calendar.sync_all(settings, start=start, end=end, now=now)
+
+
+async def _sync_m365_busy(settings: Settings, start: datetime, end: datetime, now: datetime) -> int:
+    from app.services import m365 as m365_service
+
     errors: list[str] = []
     updated = 0
     try:
@@ -745,11 +900,7 @@ async def sync_busy_times(*, now: datetime | None = None) -> int:
             continue
         technician_id = int(technician["id"])
         try:
-            events = await _calendar_events(m365_service, token, calendar_view_url(mailbox, start, end))
-            own = [item.get("m365_event_id") for item in await repo.list_between(
-                start, end, technician_user_id=technician_id, include_cancelled=True)]
-            await repo.replace_busy_times(technician_id, start, end, busy_blocks(events, own_event_ids=own),
-                                          synced_at=now)
+            await _import_m365_busy(m365_service, token, technician_id, mailbox, start, end, now)
             updated += 1
         except Exception as exc:  # noqa: BLE001 - one mailbox must not stop the others
             message = str(exc) or type(exc).__name__
@@ -816,7 +967,10 @@ def board(day: date, technicians: Sequence[Mapping[str, Any]], appointments: Seq
         start, end = to_local(appointment["starts_at"], zone), to_local(appointment["ends_at"], zone)
         if end <= day_start or start >= day_end:
             continue
-        by_tech.setdefault(int(appointment["technician_user_id"]), []).append(_block(appointment, day_start, day_end, zone))
+        block = _block(appointment, day_start, day_end, zone)
+        block.update(notify_customer_available=notify_available(settings, appointment.get("requester_email")),
+                     requester_name=requester_name(appointment))
+        by_tech.setdefault(int(appointment["technician_user_id"]), []).append(block)
     busy_by_tech: dict[int, list[dict[str, Any]]] = {}
     for block in busy:
         start, end = to_local(block["starts_at"], zone), to_local(block["ends_at"], zone)
@@ -892,8 +1046,49 @@ def day_unavailable(day: date, appointments: Sequence[Mapping[str, Any]], busy: 
     return sorted(ranges, key=lambda item: (item["start"], item["end"]))
 
 
+def requester_name(record: Mapping[str, Any] | None) -> str:
+    """The ticket requester's name, from an appointment's ``requester_*`` columns or a user record."""
+
+    record = record or {}
+    first = record.get("requester_first_name") or record.get("first_name")
+    last = record.get("requester_last_name") or record.get("last_name")
+    return " ".join(part for part in (first, last) if part).strip()
+
+
+def notify_available(settings: Settings, email: Any) -> bool:
+    """Whether staff can email the customer about a booking: emails on and the requester has an address."""
+
+    return bool(settings.booking_emails and str(email or "").strip())
+
+
+_NOTIFY_FIELDS = ("technician_user_id", "kind", "location")
+
+
+def notify_action(previous: Mapping[str, Any] | None, saved: Mapping[str, Any]) -> str | None:
+    """Which customer email a staff change calls for: confirmed, updated, cancelled, or none.
+
+    A new or reinstated booking is ``confirmed``; a new time, technician, kind or place is ``updated``; a
+    cancellation is ``cancelled``. Notes-only edits and marking as done send nothing.
+    """
+
+    status = saved.get("status")
+    was = (previous or {}).get("status")
+    if status == "cancelled":
+        return None if was == "cancelled" else "cancelled"
+    if status != "scheduled":
+        return None
+    if previous is None or was != "scheduled":
+        return "confirmed"
+    moved = any(_naive_utc(previous.get(key)) != _naive_utc(saved.get(key)) for key in ("starts_at", "ends_at"))
+    changed = any(str(previous.get(key) or "") != str(saved.get(key) or "") for key in _NOTIFY_FIELDS)
+    return "updated" if moved or changed else None
+
+
 def editor_state(appointment: Mapping[str, Any] | None, settings: Settings, *, ticket_id: int | None = None,
-                 technician_id: int | None = None, day: date | None = None, start: str | None = None) -> dict[str, Any]:
+                 technician_id: int | None = None, day: date | None = None, start: str | None = None,
+                 requester: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The appointment editor's values. ``requester`` is the ticket's requester for a new booking."""
+
     if appointment:
         local_start = to_local(appointment["starts_at"], settings.zone)
         minutes = int((_naive_utc(appointment["ends_at"]) - _naive_utc(appointment["starts_at"])).total_seconds() // 60)
@@ -904,7 +1099,14 @@ def editor_state(appointment: Mapping[str, Any] | None, settings: Settings, *, t
             "date": local_start.date().isoformat(), "start_time": f"{local_start:%H:%M}", "duration_minutes": minutes,
             "location": appointment.get("location") or "", "notes": appointment.get("notes") or "",
             "status": appointment["status"],
+            "notify_customer_available": notify_available(settings, appointment.get("requester_email")),
+            "notify_customer_default": appointment.get("booking_source") == "customer",
+            "requester_name": requester_name(appointment),
         }
     return {"id": None, "ticket_id": ticket_id, "technician_user_id": technician_id, "kind": default_kind(),
             "date": (day or datetime.now(settings.zone).date()).isoformat(), "start_time": start or "09:00",
-            "duration_minutes": settings.default_duration_minutes, "location": "", "notes": "", "status": "scheduled"}
+            "duration_minutes": settings.default_duration_minutes, "location": "", "notes": "", "status": "scheduled",
+            # Without a known requester the server checks for an address when it sends.
+            "notify_customer_available": notify_available(settings, (requester or {}).get("email"))
+            if requester is not None else bool(settings.booking_emails),
+            "notify_customer_default": False, "requester_name": requester_name(requester)}

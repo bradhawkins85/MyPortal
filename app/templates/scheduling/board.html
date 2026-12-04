@@ -72,7 +72,7 @@
           {% for band in row.busy %}<span class="sch-busy" style="left: {{ band.left }}%; width: {{ band.width }}%" data-sch-busy title="Unavailable · {{ band.when }}"><span class="visually-hidden">{{ row.name }} unavailable {{ band.start_label }}–{{ band.end_label }}</span><span class="sch-busy__label" aria-hidden="true">Unavailable</span></span>{% endfor %}
           {% if board.now_left is not none %}<span class="sch-row__now" style="left: {{ board.now_left }}%" aria-hidden="true"></span>{% endif %}
           {% for item in row["items"] %}
-          <a class="sch-block sch-block--tone-{{ item.kind_tone }} sch-block--{{ item.status }}{% if item.sync_status == 'failed' %} sch-block--sync-failed{% endif %}" style="left: {{ item.left }}%; width: {{ item.width }}%; --sch-lane: {{ item.lane }}" href="/admin/schedule?date={{ day.isoformat() }}&amp;appointment={{ item.id }}"{% if item.status == "scheduled" and not item.starts_before and not item.ends_after %} data-sch-move="{{ item.id }}" data-start="{{ item.start_label }}" data-duration="{{ item.duration_minutes }}" aria-describedby="sch-move-help"{% endif %} title="{{ item.kind_label }} · {{ item.when }} · {{ item.company_name or '' }} · #{{ item.ticket_number or item.ticket_id }} {{ item.ticket_subject or '' }}">
+          <a class="sch-block sch-block--tone-{{ item.kind_tone }} sch-block--{{ item.status }}{% if item.sync_status == 'failed' %} sch-block--sync-failed{% endif %}" style="left: {{ item.left }}%; width: {{ item.width }}%; --sch-lane: {{ item.lane }}" href="/admin/schedule?date={{ day.isoformat() }}&amp;appointment={{ item.id }}"{% if item.status == "scheduled" and not item.starts_before and not item.ends_after %} data-sch-move="{{ item.id }}" data-start="{{ item.start_label }}" data-booking-source="{{ item.booking_source or 'staff' }}"{% if item.notify_customer_available %} data-notify-available data-requester="{{ item.requester_name }}"{% endif %} data-duration="{{ item.duration_minutes }}" aria-describedby="sch-move-help"{% endif %} title="{{ item.kind_label }} · {{ item.when }} · {{ item.company_name or '' }} · #{{ item.ticket_number or item.ticket_id }} {{ item.ticket_subject or '' }}">
             <span class="sch-block__time">{{ item.start_label }}–{{ item.end_label }}</span>
             <span class="sch-block__title">#{{ item.ticket_number or item.ticket_id }} {{ item.company_name or item.ticket_subject or '' }}</span>
           </a>
@@ -153,6 +153,48 @@
       <div class="form-actions"><button type="submit" class="button button--primary">Save settings</button></div>
     </form>
   </section>
+  <section class="card card--panel admin-grid__full" id="booking-settings" aria-labelledby="sch-booking-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="sch-booking-heading">Customer booking</h2>
+      <p class="card__subtitle">How customers book time with the technician assigned to their ticket. Only one booking system is active at a time.</p>
+    </div></div>
+    <form method="post" action="/admin/schedule/booking-settings" class="sch-settings">
+      {% include "partials/csrf.html" %}
+      <fieldset class="sch-fieldset">
+        <legend class="form-label">Booking system</legend>
+        <div class="sch-segmented" role="radiogroup">
+          {% for key, label in booking_modes.items() %}
+          <label class="sch-segmented__option"><input type="radio" name="booking_mode" value="{{ key }}" {% if settings.booking_mode == key %}checked{% endif %}><span>{{ label }}</span></label>
+          {% endfor %}
+        </div>
+        <p class="form-help">External uses each technician's Booking link from their profile, such as cal.com. MyPortal booking shows customers their technician's free times and books them straight onto this schedule.</p>
+      </fieldset>
+      <div class="form-field">
+        <label class="form-label" for="sch-notice">Minimum notice</label>
+        <select class="form-input" id="sch-notice" name="booking_min_notice_minutes">
+          {% for minutes, label in [(0, "None"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (240, "4 hours"), (1440, "1 day"), (2880, "2 days")] %}
+          <option value="{{ minutes }}" {% if minutes == settings.booking_min_notice_minutes %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <p class="form-help">Customers can't book sooner than this.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="sch-horizon">How far ahead</label>
+        <select class="form-input" id="sch-horizon" name="booking_horizon_days">
+          {% for days in [7, 14, 30, 45, 60] %}
+          <option value="{{ days }}" {% if days == settings.booking_horizon_days %}selected{% endif %}>{{ days }} days</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label class="sch-kind-default">
+        <input type="checkbox" name="booking_emails" value="1" {% if settings.booking_emails %}checked{% endif %}>
+        Email customers about their bookings
+      </label>
+      <p class="form-help">Sends a confirmation with a calendar entry when a booking is made, moved or cancelled.</p>
+      <div class="form-actions"><button type="submit" class="button button--primary">Save customer booking</button></div>
+    </form>
+  </section>
+  {% include "scheduling/_google_settings.html" %}
   {% endif %}
 </div>
 {% include "scheduling/_appointment_editor.html" %}

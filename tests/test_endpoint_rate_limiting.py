@@ -232,3 +232,22 @@ def test_general_rate_limiter_uses_custom_key_func():
     assert (
         client.get("/api/data", cookies={"myportal_session": "two"}).status_code == 200
     )
+
+
+@pytest.mark.asyncio
+async def test_prefix_limit_matches_paths_under_it():
+    from starlette.requests import Request as StarletteRequest
+
+    limiter = EndpointRateLimiter()
+    limiter.add_limit("/public/book/", "POST", limit=2, window_seconds=60, prefix=True)
+
+    def request(path, method="POST"):
+        return StarletteRequest({"type": "http", "method": method, "path": path, "headers": [],
+                                 "client": ("203.0.113.9", 1234), "query_string": b""})
+
+    assert (await limiter.check(request("/public/book/abc")))[0]
+    assert (await limiter.check(request("/public/book/def/cancel")))[0]
+    allowed, _retry, reason = await limiter.check(request("/public/book/ghi"))
+    assert not allowed and reason == "POST /public/book/ghi"
+    assert (await limiter.check(request("/public/book/abc", "GET")))[0]
+    assert (await limiter.check(request("/public/books")))[0]

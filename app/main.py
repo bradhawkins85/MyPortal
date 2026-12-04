@@ -240,6 +240,7 @@ from app.services import passkeys as passkeys_service
 from app.services import message_templates as message_templates_service
 from app.services import labour_types as labour_types_service
 from app.services import tickets as tickets_service
+from app.services import booking_links as booking_links_service
 from app.services import rag_index as rag_index_service
 from app.services.rag_permissions import can_access_candidate
 from app.services.rag_urls import canonical_source_url
@@ -843,6 +844,8 @@ endpoint_limiter.add_limit(
 endpoint_limiter.add_limit(
     "/api/outlook-addin/signature", "GET", limit=300, window_seconds=60
 )
+endpoint_limiter.add_limit("/public/book/", "GET", limit=120, window_seconds=600, prefix=True)
+endpoint_limiter.add_limit("/public/book/", "POST", limit=20, window_seconds=3600, prefix=True)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=5, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)
@@ -7462,9 +7465,31 @@ async def admin_profile_page(request: Request):
             and await sso_admin.must_stay_linked(user),
             "profile_sales_opt_out": await _profile_sales_opt_out_status(user),
             "profile_anonymisation_request": await _profile_anonymisation_request(user),
+            "profile_booking_native": await booking_links_service.native_enabled(),
+            "profile_google_calendar": await _profile_google_calendar(user) if show_technician_tools else None,
         },
     )
     return templates.TemplateResponse(context["request"], "admin/profile.html", context)
+
+
+async def _profile_google_calendar(user: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The Google Calendar card for technicians, once Google is set up (or they're still connected)."""
+    from app.repositories import google_calendars as google_calendar_repo
+    from app.services import google_calendar as google_calendar_service
+    from app.services import scheduling as scheduling_service
+
+    try:
+        row = await google_calendar_repo.get(int(user["id"]))
+        settings = await scheduling_service.load_settings()
+        if not row and not settings.google_configured:
+            return None
+        technician_ids = {int(tech["id"]) for tech in await scheduling_service.list_technicians()}
+        if int(user["id"]) not in technician_ids:
+            return None
+        return google_calendar_service.profile_state(row)
+    except Exception as exc:  # noqa: BLE001 - the profile still renders
+        log_error("Could not load Google Calendar status for the profile", error=str(exc))
+        return None
 
 
 async def _profile_sales_opt_out_status(user: Mapping[str, Any]) -> bool:
@@ -11574,6 +11599,9 @@ async def _render_portal_ticket_detail(
         user_phone=str(user.get("mobile_phone") or ""),
         ticket_url=str(request.url),
     )
+    booking_link_url, booking_native = await booking_links_service.page_booking_url(
+        ticket, external_url=booking_link_url
+    )
 
     timeline_entries: list[dict[str, Any]] = []
     for reply in ordered_replies:
@@ -11780,6 +11808,7 @@ async def _render_portal_ticket_detail(
         },
         "assigned_user": assigned_record,
         "ticket_booking_link_url": booking_link_url,
+        "ticket_booking_native": booking_native,
         "ticket_replies": timeline_entries,
         "ticket_watchers": watchers,
         "ticket_mention_staff_options": ticket_mention_staff_options,
@@ -12507,6 +12536,9 @@ async def _render_ticket_detail(
         user_phone=str(user.get("mobile_phone") or ""),
         ticket_url=str(request.url),
     )
+    ticket_booking_link_url, ticket_booking_native = await booking_links_service.page_booking_url(
+        ticket, external_url=ticket_booking_link_url
+    )
 
     from app.services import tray as tray_service
 
@@ -12835,6 +12867,7 @@ async def _render_ticket_detail(
         "ticket_module": module_info,
         "ticket_assigned_user": assigned_user,
         "ticket_booking_link_url": ticket_booking_link_url,
+        "ticket_booking_native": ticket_booking_native,
         "ticket_requester": user_lookup.get(ticket.get("requester_id")),
         "ticket_replies": enriched_replies,
         "ticket_call_recordings": enriched_recordings,

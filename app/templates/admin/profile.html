@@ -15,7 +15,7 @@
 {% set show_technician_profile_fields = profile_show_technician_tools | default(false) %}
 {% set show_outlook_contacts = show_technician_profile_fields and feature_pack_available('outlook_contacts') %}
 {% set show_click_to_call = show_technician_profile_fields and feature_pack_available('click_to_call') %}
-{% set show_integrations = show_outlook_contacts or show_click_to_call %}
+{% set show_integrations = show_outlook_contacts or show_click_to_call or profile_google_calendar %}
 {% set totp_count = (profile_totp_devices or []) | length %}
 {% set passkey_count = (profile_passkeys or []) | length %}
 {% set m365_contacts = profile_m365_contacts or {} %}
@@ -160,7 +160,7 @@
               <input class="form-input" type="url" id="booking-link-url" name="bookingLinkUrl" value="{{ current_user.booking_link_url or '' }}" placeholder="https://calendly.com/your-link" autocomplete="url" aria-describedby="booking-link-help" />
               <a class="button button--ghost button--small" href="{{ current_user.booking_link_url or '#' }}" target="_blank" rel="noopener noreferrer" data-booking-link-test{% if not current_user.booking_link_url %} hidden{% endif %}>Open</a>
             </div>
-            <p class="form-help" id="booking-link-help">Shown to customers on tickets assigned to you.</p>
+            <p class="form-help" id="booking-link-help">{% if profile_booking_native %}Not used while MyPortal booking is on. Customers book from their ticket's own booking link instead.{% else %}Shown to customers on tickets assigned to you.{% endif %}</p>
           </div>
           {% if matrix_chat_enabled %}
           <div class="form-field" data-profile-contact-field="matrix_user_id">
@@ -263,6 +263,10 @@
           {% endif %}
         </div>
       </section>
+      {% endif %}
+
+      {% if profile_google_calendar %}
+      {% with google=profile_google_calendar %}{% include "scheduling/_google_profile.html" %}{% endwith %}
       {% endif %}
 
       {% if show_click_to_call %}

@@ -1,0 +1,150 @@
+"""Start times customers can book: every 15 minutes inside business hours, clear of busy time."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.repositories import appointments as repo
+from app.services import booking_slots, business_hours, scheduling
+from app.services.booking_slots import available_starts
+
+
+def T(hour, minute=0, day=1):
+    return datetime(2026, 12, day, hour, minute)
+
+
+def M(minutes):
+    return timedelta(minutes=minutes)
+
+
+def test_starts_every_15_minutes_within_hours():
+    starts = available_starts([(T(9), T(10))], [], duration=M(30), earliest=T(0), latest=T(23))
+    assert starts == [T(9), T(9, 15), T(9, 30)]
+
+
+def test_duration_must_fit_before_close():
+    assert available_starts([(T(9), T(10))], [], duration=M(60), earliest=T(0), latest=T(23)) == [T(9)]
+    assert available_starts([(T(9), T(10))], [], duration=M(90), earliest=T(0), latest=T(23)) == []
+
+
+def test_busy_block_excludes_overlaps():
+    starts = available_starts([(T(9), T(12))], [(T(10), T(10, 30))], duration=M(30), earliest=T(0), latest=T(23))
+    assert T(9, 30) in starts and T(9, 45) not in starts and T(10) not in starts
+    assert T(10, 15) not in starts and T(10, 30) in starts
+
+
+def test_longer_duration_offers_fewer_starts_before_busy_time():
+    short = available_starts([(T(9), T(12))], [(T(10), T(10, 30))], duration=M(15), earliest=T(0), latest=T(23))
+    long = available_starts([(T(9), T(12))], [(T(10), T(10, 30))], duration=M(60), earliest=T(0), latest=T(23))
+    assert T(9, 45) in short and T(9, 30) not in long and long[0] == T(9)
+
+
+def test_back_to_back_allowed():
+    starts = available_starts([(T(9), T(11))], [(T(9), T(10))], duration=M(60), earliest=T(0), latest=T(23))
+    assert starts == [T(10)]
+
+
+def test_min_notice_and_horizon():
+    starts = available_starts([(T(9), T(17))], [], duration=M(60), earliest=T(13, 5), latest=T(14))
+    assert starts == [T(13, 15), T(13, 30), T(13, 45), T(14)]
+
+
+def test_never_spans_lunch_break():
+    starts = available_starts([(T(9), T(12)), (T(13), T(17))], [], duration=M(120), earliest=T(0), latest=T(23))
+    assert T(10) in starts and T(10, 15) not in starts and T(11) not in starts and T(13) in starts
+
+
+def test_odd_interval_start_rounds_up():
+    assert available_starts([(T(8, 40), T(9, 30))], [], duration=M(30), earliest=T(0),
+                            latest=T(23))[0] == T(8, 45)
+
+
+def test_sorted_and_unique_across_touching_intervals():
+    starts = available_starts([(T(9), T(10)), (T(9, 30), T(10, 30))], [], duration=M(15), earliest=T(0), latest=T(23))
+    assert starts == sorted(set(starts))
+
+
+WEEKDAYS_9_TO_5 = {"weekly_hours": {key: ([{"start": "09:00", "end": "17:00"}] if index < 5 else [])
+                                    for index, key in enumerate(business_hours.WEEKDAY_KEYS)}}
+
+
+@pytest.mark.asyncio
+async def test_open_intervals_use_global_business_hours(monkeypatch):
+    schedule = business_hours.build_schedule({**WEEKDAYS_9_TO_5, "timezone": "UTC"})
+    get_schedule = AsyncMock(return_value=schedule)
+    monkeypatch.setattr(business_hours, "get_schedule", get_schedule)
+    # Fri 4 Dec 2026 to Mon 7 Dec 2026
+    intervals = await booking_slots.open_intervals(T(0, day=4), T(0, day=8), scheduling.Settings(timezone="UTC"))
+    assert get_schedule.await_args.args == (None,)
+    assert intervals == [(T(9, day=4), T(17, day=4)), (T(9, day=7), T(17, day=7))]
+
+
+@pytest.mark.asyncio
+async def test_open_intervals_exclude_global_closure(monkeypatch):
+    schedule = business_hours.build_schedule({**WEEKDAYS_9_TO_5, "timezone": "UTC"}, {date(2026, 12, 4)})
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=schedule))
+    intervals = await booking_slots.open_intervals(T(0, day=4), T(0, day=8), scheduling.Settings(timezone="UTC"))
+    assert intervals == [(T(9, day=7), T(17, day=7))]
+
+
+@pytest.mark.asyncio
+async def test_open_intervals_fall_back_to_settings_hours_on_weekdays(monkeypatch):
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=None))
+    settings = scheduling.Settings(timezone="Australia/Brisbane", day_start_hour=8, day_end_hour=18)
+    intervals = await booking_slots.open_intervals(T(0, day=4), T(0, day=8), settings)
+    # Brisbane is UTC+10. Weekdays 08:00-18:00 local, clipped to the UTC window 4 Dec 00:00 - 8 Dec 00:00:
+    # Fri 4 (Thu 22:00 - Fri 08:00 UTC), Mon 7 (Sun 22:00 - Mon 08:00), Tue 8 (Mon 22:00 - ...).
+    assert intervals == [(T(0, day=4), T(8, day=4)), (T(22, day=6), T(8, day=7)), (T(22, day=7), T(0, day=8))]
+
+
+@pytest.mark.asyncio
+async def test_open_intervals_clipped_to_window(monkeypatch):
+    schedule = business_hours.build_schedule({**WEEKDAYS_9_TO_5, "timezone": "UTC"})
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=schedule))
+    intervals = await booking_slots.open_intervals(T(12, day=4), T(10, day=7), scheduling.Settings(timezone="UTC"))
+    assert intervals == [(T(12, day=4), T(17, day=4)), (T(9, day=7), T(10, day=7))]
+
+
+def test_dst_day_has_no_duplicate_or_missing_starts():
+    # Sydney clocks go forward on Sun 4 Oct 2026 at 02:00 -> 03:00. Business hours 08:00-10:00 local
+    # are 21:00-23:00 UTC on Sat 3 Oct.
+    schedule = business_hours.build_schedule({"weekly_hours": {key: [{"start": "08:00", "end": "10:00"}]
+                                                               for key in business_hours.WEEKDAY_KEYS},
+                                              "timezone": "Australia/Sydney"})
+    intervals = [(start.replace(tzinfo=None), end.replace(tzinfo=None)) for start, end in
+                 business_hours.iter_open_intervals(schedule, datetime(2026, 10, 3, 12, 0), max_days=1)][:1]
+    starts = available_starts(intervals, [], duration=M(60), earliest=datetime(2026, 10, 1), latest=datetime(2026, 11, 1))
+    assert len(starts) == len(set(starts)) == 5
+
+
+@pytest.mark.asyncio
+async def test_technician_slots_group_by_local_day_and_exclude_busy(monkeypatch):
+    schedule = business_hours.build_schedule({**WEEKDAYS_9_TO_5, "timezone": "UTC"})
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=schedule))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[
+        {"id": 5, "status": "scheduled", "starts_at": T(9, day=7), "ends_at": T(16, day=7)},
+        {"id": 6, "status": "cancelled", "starts_at": T(16, day=7), "ends_at": T(17, day=7)}]))
+    monkeypatch.setattr(repo, "list_busy_between", AsyncMock(return_value=[
+        {"starts_at": T(9, day=8), "ends_at": T(17, day=8)}]))
+    settings = scheduling.Settings(timezone="UTC", booking_min_notice_minutes=0, booking_horizon_days=30)
+    slots = await booking_slots.technician_slots(3, date(2026, 12, 7), 3, 60, settings, now=T(0, day=7))
+    assert slots[date(2026, 12, 7)] == [T(16, day=7)]
+    assert slots[date(2026, 12, 8)] == []
+    assert slots[date(2026, 12, 9)][0] == T(9, day=9) and len(slots[date(2026, 12, 9)]) == 29
+    again = await booking_slots.technician_slots(3, date(2026, 12, 7), 1, 60, settings, now=T(0, day=7),
+                                                 exclude_appointment_id=5)
+    assert again[date(2026, 12, 7)][0] == T(9, day=7)
+
+
+@pytest.mark.asyncio
+async def test_technician_slots_respect_min_notice(monkeypatch):
+    schedule = business_hours.build_schedule({**WEEKDAYS_9_TO_5, "timezone": "UTC"})
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=schedule))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[]))
+    monkeypatch.setattr(repo, "list_busy_between", AsyncMock(return_value=[]))
+    settings = scheduling.Settings(timezone="UTC", booking_min_notice_minutes=120, booking_horizon_days=30)
+    slots = await booking_slots.technician_slots(3, date(2026, 12, 7), 1, 30, settings, now=T(10, 5, day=7))
+    assert slots[date(2026, 12, 7)][0] == T(12, 15, day=7)

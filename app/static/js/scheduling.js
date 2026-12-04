@@ -14,9 +14,33 @@
     input.addEventListener('change', () => { if (input.form) input.form.requestSubmit(); });
   });
 
+  // Copy buttons (the Google redirect URI on the settings card).
+  document.querySelectorAll('[data-sch-copy]').forEach((button) => {
+    const source = document.getElementById(button.getAttribute('data-sch-copy'));
+    const statusEl = button.closest('.form-field') && button.closest('.form-field').querySelector('[data-sch-copy-status]');
+    button.addEventListener('click', async () => {
+      if (!source) return;
+      try {
+        await navigator.clipboard.writeText(source.value);
+        if (statusEl) statusEl.textContent = 'Copied.';
+      } catch (error) {
+        source.select();
+        if (statusEl) statusEl.textContent = 'Press Ctrl+C to copy.';
+      }
+    });
+  });
+
   const modal = document.querySelector('[data-sch-modal]');
   if (!modal) return;
   const form = modal.querySelector('[data-sch-form]');
+  // The cancel form sends the same "Send confirmation" choice as the editor.
+  const notifyBox = form.querySelector('[data-sch-notify]');
+  const notifyMirror = document.querySelector('[data-sch-notify-mirror]');
+  if (notifyBox && notifyMirror) {
+    const mirror = () => { notifyMirror.value = notifyBox.checked ? '1' : ''; };
+    notifyBox.addEventListener('change', mirror);
+    mirror();
+  }
   const preview = form.querySelector('[data-sch-preview]');
   const field = (name) => form.querySelector(`[name="${name}"]`);
 
@@ -200,6 +224,11 @@
   }
 
   async function commitMove(block, body) {
+    // A booking the customer made: ask whether to email them the new time.
+    if (block.getAttribute('data-booking-source') === 'customer' && block.hasAttribute('data-notify-available')) {
+      const who = block.getAttribute('data-requester') || 'the customer';
+      body.notify_customer = window.confirm('Email ' + who + ' the new time?');
+    }
     block.classList.add('sch-block--saving');
     say('Moving appointment…');
     try {

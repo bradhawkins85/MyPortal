@@ -6,6 +6,10 @@
 {% set close_href = sch_close_href if sch_close_href is defined and sch_close_href else "/admin/schedule?date=" ~ day.isoformat() %}
 {% set e = editing or {"kind": default_kind, "date": day.isoformat(), "start_time": "09:00", "duration_minutes": settings.default_duration_minutes, "status": "scheduled", "ticket_id": sch_ticket.id if sch_ticket else none, "ticket_label": sch_ticket.label if sch_ticket else none, "technician_user_id": sch_ticket.technician_id if sch_ticket else none} %}
 {% set err = errors or {} %}
+{#- Emailing the customer: from the editor state, else (the ticket page's empty editor) from the ticket. -#}
+{% set notify_available = e.notify_customer_available if e.notify_customer_available is defined else (settings.booking_emails and (sch_ticket.notify_available if sch_ticket else true)) %}
+{% set notify_name = e.requester_name or (sch_ticket.requester_name if sch_ticket else "") or "the requester" %}
+{% set notify_default = e.notify_customer_default if e.notify_customer_default is defined else false %}
 {% set back = (editing.return_to if editing and editing.return_to else none) or (sch_return_to if sch_return_to is defined and sch_return_to else "/admin/schedule?date=" ~ (e.date or day.isoformat())) %}
 <div class="modal scf-modal" id="sch-modal" role="dialog" aria-modal="true" aria-labelledby="sch-modal-title" {% if not editing %}hidden{% endif %} data-sch-modal {% if editing %}data-sch-open-on-load{% endif %}>
   <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/schedule/appointments{% if e.id %}/{{ e.id }}{% endif %}" data-sch-form novalidate>
@@ -92,6 +96,12 @@
           <textarea class="form-input" id="sch-notes" name="notes" rows="3" maxlength="4000">{{ e.notes or '' }}</textarea>
           <p class="form-help">Added to the ticket's internal note and the calendar event.</p>
         </div>
+        {% if notify_available %}
+        <div class="form-field">
+          <label class="form-checkbox"><input type="checkbox" name="notify_customer" value="1" {% if notify_default %}checked{% endif %} data-sch-notify> Send confirmation to {{ notify_name }}</label>
+          <p class="form-help">Emails the time and a calendar entry.</p>
+        </div>
+        {% endif %}
         {% if e.id %}<input type="hidden" name="status" value="{{ e.status or 'scheduled' }}">{% endif %}
         {% if e.id and e.sync_status %}
         <p class="sch-sync sch-sync--{{ e.sync_status }}" role="status">Calendar: {{ sync_labels.get(e.sync_status, e.sync_status) }}{% if e.sync_error %} — {{ e.sync_error }}{% endif %}</p>
@@ -121,7 +131,7 @@
     </footer>
   </form>
   {% if e.id %}
-  <form id="sch-cancel-form" method="post" action="/admin/schedule/appointments/{{ e.id }}/status" data-confirm="Cancel this appointment? The technician's calendar event is removed.">{% include "partials/csrf.html" %}<input type="hidden" name="status" value="cancelled"></form>
+  <form id="sch-cancel-form" method="post" action="/admin/schedule/appointments/{{ e.id }}/status" data-confirm="Cancel this appointment? The technician's calendar event is removed.">{% include "partials/csrf.html" %}<input type="hidden" name="status" value="cancelled">{% if notify_available %}<input type="hidden" name="notify_customer" value="{{ '1' if notify_default else '' }}" data-sch-notify-mirror>{% endif %}</form>
   <form id="sch-done-form" method="post" action="/admin/schedule/appointments/{{ e.id }}/status">{% include "partials/csrf.html" %}<input type="hidden" name="status" value="completed"></form>
   <form id="sch-sync-form" method="post" action="/admin/schedule/appointments/{{ e.id }}/sync">{% include "partials/csrf.html" %}<input type="hidden" name="return_to" value="/admin/schedule?date={{ e.date }}&amp;appointment={{ e.id }}"></form>
   {% endif %}

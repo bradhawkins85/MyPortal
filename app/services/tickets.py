@@ -622,6 +622,28 @@ def _is_workflow_technician_reply(reply: Mapping[str, Any]) -> bool:
     )
 
 
+async def _booking_url(ticket: Mapping[str, Any]) -> str:
+    """``{{ticket.booking_url}}``: MyPortal's booking link or the technician's external link."""
+
+    from app.services import booking_links
+
+    external: str | None = None
+    assigned_id = ticket.get("assigned_user_id")
+    try:
+        assigned = await user_repo.get_user_by_id(int(assigned_id)) if assigned_id else None
+    except Exception:  # noqa: BLE001 - no external link then
+        assigned = None
+    if assigned and assigned.get("booking_link_url"):
+        external = build_booking_link_url(
+            assigned.get("booking_link_url"),
+            ticket_id=ticket.get("id"),
+            ticket_number=ticket.get("ticket_number") or ticket.get("id"),
+            ticket_subject=ticket.get("subject"),
+        )
+    url, _native = await booking_links.page_booking_url(ticket, external_url=external)
+    return url or ""
+
+
 async def _enrich_ticket_context(ticket: Mapping[str, Any]) -> TicketRecord:
     enriched: TicketRecord = dict(ticket)
 
@@ -654,6 +676,9 @@ async def _enrich_ticket_context(ticket: Mapping[str, Any]) -> TicketRecord:
     else:
         enriched.setdefault("company", None)
         enriched.setdefault("company_name", None)
+
+    if "booking_url" not in enriched:
+        enriched["booking_url"] = await _booking_url(enriched)
 
     assigned_value = enriched.get("assigned_user") if isinstance(enriched.get("assigned_user"), Mapping) else None
     assigned_user_id = enriched.get("assigned_user_id")

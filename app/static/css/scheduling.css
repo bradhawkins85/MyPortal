@@ -488,3 +488,86 @@
   padding: 0;
   list-style: none;
 }
+
+.sch-kind-booking {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.sch-durations {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sch-durations__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.sch-durations__input {
+  width: 7rem;
+}
+
+.sch-durations__unit,
+.sch-durations__hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.sch-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 0.2rem;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+}
+
+.sch-segmented__option {
+  position: relative;
+  cursor: pointer;
+}
+
+.sch-segmented__option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sch-segmented__option span {
+  display: block;
+  padding: 0.35rem 0.8rem;
+  border-radius: var(--hf-radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--hf-muted);
+}
+
+.sch-segmented__option input:checked + span {
+  color: var(--hf-accent-strong);
+  background: var(--hf-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--hf-accent-ring);
+}
+
+.sch-segmented__option input:focus-visible + span {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+
+/* A read-only value with a Copy button (Google redirect URI). */
+.sch-copy {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.sch-copy .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}

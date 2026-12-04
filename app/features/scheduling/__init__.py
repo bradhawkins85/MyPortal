@@ -14,11 +14,21 @@
   ``/api/scheduling/kinds``
 * ``GET /api/scheduling/availability`` a technician's taken time on a day
 * each ticket page's Appointments card, which books in place and returns to
-  the ticket
+  the ticket; staff can email the requester a confirmation
+* ``POST /admin/schedule/booking-settings`` (super admins) the booking system
+  customers use (an external booking link or MyPortal booking) and its limits
+* ``POST /admin/tickets/{id}/booking-link/reset`` replace a ticket's booking link
+* ``/public/book/{token}`` (``/slots``, ``/appointment.ics``, ``/reschedule``,
+  ``/cancel``) MyPortal booking: customers book, move or cancel a time with
+  their ticket's technician from the ticket's link, without signing in
+* ``POST /admin/schedule/google-settings`` (super admins) the Google OAuth
+  client; ``/admin/profile/google-calendar/`` (``connect``, ``callback``,
+  ``calendars``, ``disconnect``) technicians connect Google calendars
 
 A background job retries Microsoft 365 calendar writes that failed and imports
-technicians' busy time (only when, never what) from their calendars, on one
-instance at a time (see :mod:`app.services.singleton_jobs`).
+technicians' busy time (only when, never what) from their Microsoft 365 and
+Google calendars, on one instance at a time (see
+:mod:`app.services.singleton_jobs`).
 
 Disable it with ``DISABLED_FEATURE_PACKS=scheduling``. Appointments stay in
 the database and in technicians' calendars.
@@ -29,12 +39,13 @@ from __future__ import annotations
 from app.core.features import FeaturePack
 from app.services import scheduling
 
+from .booking_routes import router as booking_router
 from .routes import router
 
 PACK = FeaturePack(
     slug="scheduling",
-    version="1.3.1",
-    routers=(router,),
+    version="1.4.0",
+    routers=(router, booking_router),
     background_jobs=(scheduling.sync_job,),
 )
 
