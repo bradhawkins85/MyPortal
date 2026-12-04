@@ -195,9 +195,10 @@ class Database:
                 attempt += 1
 
     async def _check_mysql_reachable(self) -> None:
-        # With DB_POOL_MIN_SIZE=0 creating the pool opens no connection, so
-        # prove the server answers before startup carries on.
-        if self._use_sqlite or self._pool is None:
+        # Creating a pool with a minimum size already opened a connection.
+        # With DB_POOL_MIN_SIZE=0 it opened none, so prove the server answers
+        # before startup carries on.
+        if self._use_sqlite or self._pool is None or self._settings.db_pool_min_size > 0:
             return
         async with self._pool.acquire() as conn:
             async with conn.cursor() as cursor:

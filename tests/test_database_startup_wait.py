@@ -176,3 +176,16 @@ async def test_real_pool_creation_recovers_after_refused_connections(no_sleep):
             assert no_sleep == [1.0, 2.0]
         finally:
             await database.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_existing_pool_is_not_probed_when_pool_creation_already_connected():
+    # Creating a pool with a minimum size already proved the server answers;
+    # startup must not borrow a connection from a pool it did not create.
+    database = _mysql_database()
+    database._settings = Settings(_env_file=None, DB_POOL_MIN_SIZE=1)
+    database._pool = object()
+
+    await database.connect_when_available()
+
+    assert database._pool is not None
