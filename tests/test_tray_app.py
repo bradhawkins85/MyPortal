@@ -72,6 +72,29 @@ def run(tray_event_loop):
     return _run
 
 
+@pytest.fixture()
+def fresh_menu_configs(tray_db, run, monkeypatch):
+    """Start a menu-config test with no configs left by earlier tests.
+
+    The database is shared by the whole module, so a global config created
+    by one test would otherwise be chosen for devices in the next. The
+    device platform and company lookups use MySQL placeholders, which the
+    SQLite test database cannot run, so they are stubbed; a test that needs
+    a company sets its own ``get_company_by_id``.
+    """
+    from app.services import tray as svc
+
+    async def no_platform(_device):
+        return ""
+
+    async def no_company(_company_id):
+        return None
+
+    run(tray_db.execute("DELETE FROM tray_menu_configs"))
+    monkeypatch.setattr(svc, "_device_platform", no_platform)
+    monkeypatch.setattr(svc.companies_repo, "get_company_by_id", no_company)
+
+
 # ---------------------------------------------------------------------------
 # Migration & schema
 # ---------------------------------------------------------------------------
@@ -492,7 +515,7 @@ def test_delete_revoked_install_tokens(tray_db, run):
     assert run(repo.delete_revoked_install_tokens()) == 0
 
 
-def test_resolve_config_default_when_no_configs(tray_db, run):
+def test_resolve_config_default_when_no_configs(tray_db, run, fresh_menu_configs):
     from app.services import tray as svc
 
     cfg = run(
@@ -502,7 +525,7 @@ def test_resolve_config_default_when_no_configs(tray_db, run):
     assert any(node.get("type") == "open_chat" for node in cfg["menu"])
 
 
-def test_resolve_config_precedence(tray_db, run):
+def test_resolve_config_precedence(tray_db, run, fresh_menu_configs):
     import json
     from app.repositories import tray as repo
     from app.services import tray as svc
@@ -546,10 +569,18 @@ def test_resolve_config_precedence(tray_db, run):
     assert cfg_company["menu"][0]["label"] == "company-99"
 
 
-def test_resolve_config_filters_menu_nodes_by_company(tray_db, run):
+def test_resolve_config_filters_menu_nodes_by_company(tray_db, run, fresh_menu_configs, monkeypatch):
     import json
     from app.repositories import tray as repo
+    from app.services import asset_presence
     from app.services import tray as svc
+
+    async def integrations_enabled(_slug):
+        return True
+
+    # Script items are dropped while Tactical RMM is off; keep it on so this
+    # test only sees the company filtering.
+    monkeypatch.setattr(asset_presence, "module_enabled", integrations_enabled)
 
     run(
         repo.create_menu_config(
@@ -608,7 +639,7 @@ def test_resolve_config_filters_menu_nodes_by_company(tray_db, run):
 
 
 def test_resolve_config_expands_service_status_link_for_device_company(
-    tray_db, run, monkeypatch
+    tray_db, run, monkeypatch, fresh_menu_configs
 ):
     import json
     from app.repositories import tray as repo
@@ -671,7 +702,7 @@ def test_resolve_config_expands_service_status_link_for_device_company(
 
 
 def test_resolve_config_omits_service_status_link_without_company(
-    tray_db, run, monkeypatch
+    tray_db, run, monkeypatch, fresh_menu_configs
 ):
     import json
     from app.repositories import tray as repo
@@ -712,7 +743,7 @@ def test_resolve_config_omits_service_status_link_without_company(
 
 
 def test_resolve_config_omits_service_status_link_without_portal_url(
-    tray_db, run, monkeypatch
+    tray_db, run, monkeypatch, fresh_menu_configs
 ):
     import json
     from app.repositories import tray as repo
@@ -1040,7 +1071,7 @@ def test_get_version_staged_rollout_enrolled_device(http_client, tray_db, run):
     )
     resp = http_client.get(
         "/api/tray/version",
-        headers={"Authorization": f"******"},
+        headers={"Authorization": f"Bearer {auth_token}"},
     )
     assert resp.status_code == 200
     assert resp.json()["version"] == "4.1.0", "device inside rollout should get new version"
@@ -1101,7 +1132,7 @@ def test_get_version_staged_rollout_excluded_device(http_client, tray_db, run):
     )
     resp = http_client.get(
         "/api/tray/version",
-        headers={"Authorization": f"******"},
+        headers={"Authorization": f"Bearer {auth_token}"},
     )
     assert resp.status_code == 200
     assert resp.json()["version"] == "5.0.0", "device outside rollout should get stable version"

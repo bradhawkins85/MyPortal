@@ -14,6 +14,11 @@ TRAY_SQLITE_DDL = [
        )""",
     """INSERT OR IGNORE INTO migrations (name)
            VALUES ('235_tray_app.sql')""",
+    """CREATE TABLE IF NOT EXISTS site_settings (
+           id INTEGER PRIMARY KEY,
+           tray_icon_path TEXT NULL,
+           tray_icon_tooltip_name TEXT NULL
+       )""",
     """CREATE TABLE IF NOT EXISTS chat_rooms (
            id INTEGER PRIMARY KEY AUTOINCREMENT,
            tray_device_id INTEGER NULL
