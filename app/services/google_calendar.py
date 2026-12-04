@@ -38,7 +38,8 @@ class Settings(Protocol):
     google_client_secret_enc: str | None
 
     @property
-    def google_configured(self) -> bool: ...
+    def google_configured(self) -> bool:
+        """Whether a Google OAuth client ID and secret are both set."""
 
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
