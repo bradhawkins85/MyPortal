@@ -550,7 +550,8 @@ KINDS_PATH = PAGE_PATH + "?kinds=1"
 @router.post(PAGE_PATH + "/booking-settings", response_class=HTMLResponse, summary="Customer booking settings",
              description="Choose the booking system customers use (an external booking link or MyPortal booking), "
                          "the limits of MyPortal booking, and the open ticket status a ticket moves to when a "
-                         "customer books a new time through its booking link. Super admins only.")
+                         "customer books a new time through its booking link, and whether the assigned technician "
+                         "is emailed about that booking. Super admins only.")
 async def save_booking_settings(request: Request):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:

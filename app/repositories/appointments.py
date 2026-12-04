@@ -180,17 +180,19 @@ async def save_settings(values: dict[str, Any]) -> None:
 
 async def save_booking_settings(values: dict[str, Any]) -> None:
     params = (values["booking_mode"], values["booking_min_notice_minutes"], values["booking_horizon_days"],
-              1 if values.get("booking_emails") else 0, values.get("booking_ticket_status") or None)
+              1 if values.get("booking_emails") else 0, values.get("booking_ticket_status") or None,
+              1 if values.get("booking_notify_technician") else 0)
     if await _settings_row_exists():
         await db.execute(
             "UPDATE scheduling_settings SET booking_mode = %s, booking_min_notice_minutes = %s, "
-            "booking_horizon_days = %s, booking_emails = %s, booking_ticket_status = %s WHERE id = 1",
+            "booking_horizon_days = %s, booking_emails = %s, booking_ticket_status = %s, "
+            "booking_notify_technician = %s WHERE id = 1",
             params,
         )
         return
     await db.execute(
         "INSERT INTO scheduling_settings (id, booking_mode, booking_min_notice_minutes, booking_horizon_days, "
-        "booking_emails, booking_ticket_status) VALUES (1, %s, %s, %s, %s, %s)",
+        "booking_emails, booking_ticket_status, booking_notify_technician) VALUES (1, %s, %s, %s, %s, %s, %s)",
         params,
     )
 

@@ -105,6 +105,7 @@ class Settings:
     booking_horizon_days: int = 30
     booking_emails: bool = True
     booking_ticket_status: str | None = None
+    booking_notify_technician: bool = False
     google_client_id: str | None = None
     google_client_secret: str | None = field(default=None, repr=False)
 
@@ -198,6 +199,7 @@ async def load_settings() -> Settings:
         booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
         booking_emails=bool(row.get("booking_emails", True)),
         booking_ticket_status=str(row.get("booking_ticket_status") or "").strip() or None,
+        booking_notify_technician=bool(row.get("booking_notify_technician", False)),
         # The Google OAuth client comes from .env (GOOGLE_CALENDAR_CLIENT_ID / _SECRET), never the database.
         google_client_id=str(get_settings().google_calendar_client_id or "").strip() or None,
         google_client_secret=str(get_settings().google_calendar_client_secret or "").strip() or None,
@@ -366,7 +368,8 @@ def parse_booking_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
         raise AppointmentError(errors)
     return {"booking_mode": mode, "booking_min_notice_minutes": notice,
             "booking_horizon_days": min(horizon, BUSY_LOOKAHEAD_DAYS), "booking_emails": bool(form.get("booking_emails")),
-            "booking_ticket_status": ticket_status or None}
+            "booking_ticket_status": ticket_status or None,
+            "booking_notify_technician": bool(form.get("booking_notify_technician"))}
 
 
 # --------------------------------------------------------------------------- #

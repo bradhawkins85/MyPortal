@@ -183,3 +183,43 @@ async def send(action: str, appointment: Mapping[str, Any], *, settings: schedul
     except Exception as exc:  # noqa: BLE001 - the booking stands without the email
         logger.warning("Could not email the customer about appointment {}: {}", appointment.get("id"), exc)
         return False
+
+
+async def notify_technician(appointment: Mapping[str, Any], *, settings: scheduling.Settings,
+                            customer_name: str = "", company_name: str = "") -> bool:
+    """Email the assigned technician about a new customer booking. Returns whether an email went out.
+
+    Sent only when *Email the assigned technician when a customer books* is on and the technician has an
+    email address. Unlike the customer's email it carries the phone number or address they gave, since
+    the technician needs them, and links to the staff view of the ticket. Never undoes the booking.
+    """
+
+    if not settings.booking_notify_technician:
+        return False
+    try:
+        address = str(appointment.get("technician_email") or "").strip()
+        if not address:
+            return False
+        portal = _portal_url() or ""
+        local = scheduling.appointment_context(appointment, settings)
+        number = appointment.get("ticket_number") or appointment.get("ticket_id")
+        context = {
+            "technician_name": str(appointment.get("technician_first_name") or "").strip(),
+            "customer_name": customer_name.strip(), "company_name": company_name.strip()
+            or str(appointment.get("company_name") or "").strip(),
+            "kind": local["kind_label"], "when": local, "where": where(appointment),
+            "is_phone": bool(appointment.get("contact_phone")) and not appointment.get("location"),
+            "notes": str(appointment.get("notes") or "").strip(),
+            "ticket_number": number, "ticket_subject": appointment.get("ticket_subject") or "",
+            "ticket_url": f"{portal}/admin/tickets/{int(appointment['ticket_id'])}" if portal else "",
+        }
+        subject = f"New booking: {local['kind_label']} on {local['date']} at {local['start_time']} (ticket #{number})"
+        sent, _meta = await _send_email(
+            subject=subject, recipients=[address],
+            html_body=_render("booking_technician.html", context),
+            text_body=_render("booking_technician.txt", context),
+        )
+        return bool(sent)
+    except Exception as exc:  # noqa: BLE001 - the booking stands without the email
+        logger.warning("Could not email the technician about appointment {}: {}", appointment.get("id"), exc)
+        return False

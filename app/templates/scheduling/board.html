@@ -201,6 +201,11 @@
         Email customers about their bookings
       </label>
       <p class="form-help">Sends a confirmation with a calendar entry when a booking is made, moved or cancelled.</p>
+      <label class="sch-kind-default">
+        <input type="checkbox" name="booking_notify_technician" value="1" {% if settings.booking_notify_technician %}checked{% endif %}>
+        Email the assigned technician when a customer books
+      </label>
+      <p class="form-help">Tells the ticket's technician the time, kind and ticket as soon as a customer books a new time through the booking link. MyPortal booking only.</p>
       <div class="form-actions"><button type="submit" class="button button--primary">Save customer booking</button></div>
     </form>
   </section>

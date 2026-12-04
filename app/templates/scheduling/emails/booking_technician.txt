@@ -1,0 +1,11 @@
+Hi{% if technician_name %} {{ technician_name }}{% endif %},
+
+{{ customer_name or "A customer" }}{% if company_name %} ({{ company_name }}){% endif %} booked a time with you through their booking link.
+
+What: {{ kind }}
+When: {{ when.date }}, {{ when.start_time }}–{{ when.end_time }} ({{ when.timezone }})
+{% if where %}{{ "Call on" if is_phone else "Where" }}: {{ where }}
+{% endif %}Ticket: #{{ ticket_number }}{% if ticket_subject %} — {{ ticket_subject }}{% endif %}
+{% if notes %}Notes: {{ notes }}
+{% endif %}{% if ticket_url %}
+Open the ticket: {{ ticket_url }}{% endif %}
