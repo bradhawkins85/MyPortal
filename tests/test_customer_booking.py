@@ -488,6 +488,7 @@ def test_calendar_file_for_the_customer_booking(client, world, monkeypatch):
     body = response.text
     assert f"UID:appointment-{booked['id']}@" in body and "DTSTART:20261207T090000Z" in body
     assert PHONE not in body and ADDRESS not in body  # held contact details never leave through the link
+    assert "METHOD:PUBLISH" in body and "ATTENDEE" not in body and "jo@customer.example" not in body
     assert client.get("/public/book/nope/appointment.ics").status_code == 404
 
 

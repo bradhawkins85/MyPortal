@@ -176,3 +176,40 @@ async def test_no_booking_link_in_external_mode(mail):
     assert await booking_emails.send("confirmed", APPOINTMENT, settings=external) is True
     assert "/public/book/" not in mail[0]["html_body"] and "/public/book/" not in mail[0]["text_body"]
     booking_links.link_for_ticket.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_emailed_entry_names_the_customer_as_attendee(mail):
+    await booking_emails.send("confirmed", APPOINTMENT, settings=SETTINGS)
+    text = _unfold(_ics_text(mail[0]["attachments"][0]["content"]))
+    assert 'ORGANIZER;CN="Alex Smith":mailto:alex@msp.example\r\n' in text
+    assert ('ATTENDEE;CN="Jo";ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:mailto:jo@customer.example\r\n'
+            in text)
+    await booking_emails.send("cancelled", {**APPOINTMENT, "status": "cancelled"}, settings=SETTINGS)
+    assert "ATTENDEE;" in _unfold(_ics_text(mail[1]["attachments"][0]["content"]))
+
+
+def test_names_are_quoted_and_cannot_add_parameters():
+    odd = {**APPOINTMENT, "technician_first_name": 'Alex "AJ"', "technician_last_name": "Smith; Jr:\r\nX-EVIL:1"}
+    text = _unfold(_ics_text(booking_emails.build_ics(odd, method="REQUEST", sequence=0, portal_host="p",
+                                                      settings=SETTINGS, attendee_email="jo@customer.example",
+                                                      attendee_name='Jo "Boss"')))
+    assert 'ORGANIZER;CN="Alex AJ Smith; Jr: X-EVIL:1":mailto:alex@msp.example\r\n' in text
+    assert 'ATTENDEE;CN="Jo Boss";' in text
+    assert "\r\nX-EVIL" not in text
+
+
+def test_published_entry_has_no_attendee():
+    text = _ics_text(booking_emails.build_ics(APPOINTMENT, method="PUBLISH", sequence=3, portal_host="p",
+                                              settings=SETTINGS))
+    assert "METHOD:PUBLISH\r\n" in text and "STATUS:CONFIRMED" in text and "ATTENDEE" not in text
+
+
+@pytest.mark.asyncio
+async def test_reinstated_booking_gets_a_newer_sequence_than_its_cancellation(mail):
+    """A booking cancelled (SEQUENCE 2 sent) and then booked again must not reuse 2, or calendars ignore it."""
+
+    repo.next_ics_sequence.return_value = 3
+    await booking_emails.send("confirmed", {**APPOINTMENT, "ics_sequence": 2}, settings=SETTINGS)
+    assert b"SEQUENCE:3" in mail[0]["attachments"][0]["content"]
+    repo.next_ics_sequence.assert_awaited_once_with(42)
