@@ -2224,6 +2224,97 @@ async def summarise_unsummarised_recordings(
     return {"summarised": summarised, "failed": failed}
 
 
+_TICKET_SUMMARY_PENDING = "_AI summary is being generated and will appear here shortly._"
+_BACKGROUND_TICKET_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _recording_ticket_context(recording: Mapping[str, Any]) -> dict[str, str]:
+    from app.core.phone_utils import normalize_to_e164
+
+    staff_name = "Unknown"
+    if recording.get("caller_first_name") and recording.get("caller_last_name"):
+        staff_name = f"{recording['caller_first_name']} {recording['caller_last_name']}"
+    elif recording.get("callee_first_name") and recording.get("callee_last_name"):
+        staff_name = f"{recording['callee_first_name']} {recording['callee_last_name']}"
+    elif recording.get("phone_number"):
+        staff_name = recording["phone_number"]
+
+    call_date = recording.get("call_date")
+    call_date_str = call_date.strftime("%Y-%m-%d %H:%M:%S") if isinstance(call_date, datetime) else "Unknown"
+
+    # Use E.164 format for phone number in ticket description
+    phone_number = recording.get("phone_number") or "Unknown"
+    if phone_number != "Unknown":
+        phone_number = normalize_to_e164(phone_number) or phone_number
+
+    return {
+        "staff_name": str(staff_name),
+        "call_date": call_date_str,
+        "phone_number": str(phone_number),
+        "duration": str(recording.get("duration_seconds") or 0),
+    }
+
+
+def _recording_ticket_description(recording_id: int, context: Mapping[str, str], summary: str) -> str:
+    return f"""**Call Recording Summary**
+
+**Date:** {context['call_date']}
+**Phone Number:** {context['phone_number']}
+**Staff:** {context['staff_name']}
+**Duration:** {context['duration']} seconds
+
+**Summary:**
+{summary}
+
+[View Full Transcript](#transcript-{recording_id})
+"""
+
+
+def _subject_from_summary(summary: str) -> str:
+    subject_lines = summary.split("\n")
+    return subject_lines[0][:100] if subject_lines and subject_lines[0].strip() else "Call Recording"
+
+
+def _spawn_ticket_task(coro: Any, *, name: str) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro, name=name)
+    _BACKGROUND_TICKET_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TICKET_TASKS.discard)
+    return task
+
+
+async def _complete_recording_ticket(
+    recording_id: int,
+    ticket_id: int,
+    *,
+    transcription: str,
+    placeholder_subject: str,
+    context: Mapping[str, str],
+) -> None:
+    """Summarise the call and fill in the ticket created from it.
+
+    Runs after the ticket has been returned to the user. The subject is only
+    replaced while it still holds the placeholder, so a technician's edit is
+    never overwritten.
+    """
+
+    from app.repositories import tickets as tickets_repo
+
+    try:
+        summary = await summarize_transcription(transcription)
+        ticket = await tickets_repo.get_ticket(ticket_id)
+        if not ticket:
+            return
+        fields: dict[str, Any] = {
+            "description": _recording_ticket_description(recording_id, context, summary)
+        }
+        if ticket.get("subject") == placeholder_subject:
+            fields["subject"] = _subject_from_summary(summary)
+        await tickets_repo.update_ticket(ticket_id, **fields)
+        logger.info(f"Added AI summary to ticket {ticket_id} from recording {recording_id}")
+    except Exception:
+        logger.exception(f"Failed to add AI summary to ticket {ticket_id} from recording {recording_id}")
+
+
 async def create_ticket_from_recording(
     recording_id: int,
     *,
@@ -2231,7 +2322,12 @@ async def create_ticket_from_recording(
     user_id: int,
 ) -> dict[str, Any]:
     """
-    Create a ticket from a call recording with summarized transcription.
+    Create a ticket from a call recording.
+
+    The ticket, its link to the recording and the transcription reply are
+    written straight away so the request returns quickly; the AI summary that
+    becomes the ticket's subject and description is generated in the
+    background and filled in once it is ready.
 
     Args:
         recording_id: ID of the call recording
@@ -2251,55 +2347,21 @@ async def create_ticket_from_recording(
     if not transcription:
         raise ValueError("Recording has no transcription. Please transcribe it first.")
 
-    # Generate summary for ticket subject and description, unless the caller
-    # asked not to have their requests processed by AI.
-    if await ai_consent.is_ai_allowed_for_call(recording):
-        summary = await summarize_transcription(transcription)
+    context = _recording_ticket_context(recording)
+    # Only summarise with AI when no party asked not to have their calls
+    # processed by AI.
+    use_ai = await ai_consent.is_ai_allowed_for_call(recording)
+    if use_ai:
+        subject = f"Call recording: {context['staff_name']}"[:100]
+        summary = _TICKET_SUMMARY_PENDING
     else:
         summary = _summary_fallback(transcription)
+        subject = _subject_from_summary(summary)
 
-    # Create subject from summary (first line or first 100 chars)
-    subject_lines = summary.split("\n")
-    subject = subject_lines[0][:100] if subject_lines else "Call Recording"
-
-    # Determine staff names and phone number
-    staff_name = "Unknown"
-    if recording.get("caller_first_name") and recording.get("caller_last_name"):
-        staff_name = f"{recording['caller_first_name']} {recording['caller_last_name']}"
-    elif recording.get("callee_first_name") and recording.get("callee_last_name"):
-        staff_name = f"{recording['callee_first_name']} {recording['callee_last_name']}"
-    elif recording.get("phone_number"):
-        staff_name = recording["phone_number"]
-
-    # Build full description with summary and link to transcript
-    call_date = recording.get("call_date")
-    call_date_str = call_date.strftime("%Y-%m-%d %H:%M:%S") if isinstance(call_date, datetime) else "Unknown"
-    
-    # Use E.164 format for phone number in ticket description
-    from app.core.phone_utils import normalize_to_e164
-    phone_number = recording.get("phone_number", "Unknown")
-    if phone_number != "Unknown":
-        e164_number = normalize_to_e164(phone_number)
-        phone_number = e164_number if e164_number else phone_number
-    
-    description = f"""**Call Recording Summary**
-
-**Date:** {call_date_str}
-**Phone Number:** {phone_number}
-**Staff:** {staff_name}
-**Duration:** {recording.get('duration_seconds', 0)} seconds
-
-**Summary:**
-{summary}
-
-[View Full Transcript](#transcript-{recording_id})
-"""
-
-    # Create the ticket
     ticket = await tickets_repo.create_ticket(
         company_id=company_id,
         subject=subject,
-        description=description,
+        description=_recording_ticket_description(recording_id, context, summary),
         requester_id=user_id,
         assigned_user_id=None,
         priority="normal",
@@ -2309,10 +2371,8 @@ async def create_ticket_from_recording(
         external_reference=None,
     )
 
-    # Link the recording to the ticket
     await call_recordings_repo.link_recording_to_ticket(recording_id, ticket["id"])
 
-    # Add initial reply with full transcription
     await tickets_repo.create_reply(
         ticket_id=ticket["id"],
         author_id=user_id,
@@ -2321,7 +2381,19 @@ async def create_ticket_from_recording(
     )
 
     logger.info(f"Created ticket {ticket['id']} from recording {recording_id}")
-    return ticket
+
+    if use_ai:
+        _spawn_ticket_task(
+            _complete_recording_ticket(
+                recording_id,
+                int(ticket["id"]),
+                transcription=transcription,
+                placeholder_subject=subject,
+                context=context,
+            ),
+            name=f"call-recording-ticket-summary:{ticket['id']}",
+        )
+    return {**ticket, "ai_summary_pending": use_ai}
 
 
 AI_MATCH_STATUSES_FINAL = frozenset(
