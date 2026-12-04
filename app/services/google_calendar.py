@@ -20,7 +20,7 @@ import hashlib
 import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 import httpx
@@ -29,7 +29,9 @@ from loguru import logger
 from app.repositories import google_calendars as google_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import m365_oauth_transactions as oauth_transactions
-from app.services.scheduling import Settings
+
+if TYPE_CHECKING:  # pragma: no cover - for type hints only; scheduling imports this module
+    from app.services.scheduling import Settings
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"

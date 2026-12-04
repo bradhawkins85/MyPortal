@@ -22,7 +22,7 @@ from app.repositories import booking_links as repo
 from app.repositories import ticket_statuses as status_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 
-if TYPE_CHECKING:  # pragma: no cover
+if TYPE_CHECKING:  # pragma: no cover - for type hints only
     from app.services.scheduling import Settings
 
 PATH = "/public/book/"
@@ -101,7 +101,7 @@ async def resolve(token: str) -> dict[str, Any] | None:
     return ticket
 
 
-async def booking_url_for_ticket(ticket: Mapping[str, Any], *, portal_url: str | None, settings: "Settings",
+async def booking_url_for_ticket(ticket: Mapping[str, Any], *, portal_url: str | None, settings: Settings,
                                  external_url: str | None = None) -> str | None:
     """Where the ticket's Book button and ``{{ticket.booking_url}}`` point.
 
