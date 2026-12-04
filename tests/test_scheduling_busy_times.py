@@ -118,6 +118,7 @@ async def test_sync_busy_times_replaces_each_technicians_windows(monkeypatch):
     monkeypatch.setattr(repo, "replace_busy_times", replace)
     record = AsyncMock()
     monkeypatch.setattr(repo, "record_busy_sync", record)
+    monkeypatch.setattr(repo, "clear_busy_times", AsyncMock())  # Google is off here
 
     assert await scheduling.sync_busy_times(now=datetime(2026, 11, 30, 12, 0)) == 1
     technician_id, start, end, blocks = replace.await_args.args
@@ -150,6 +151,7 @@ async def test_sync_busy_times_reads_only_technicians_calendars(monkeypatch):
     monkeypatch.setattr(repo, "replace_busy_times", AsyncMock())
     record = AsyncMock()
     monkeypatch.setattr(repo, "record_busy_sync", record)
+    monkeypatch.setattr(repo, "clear_busy_times", AsyncMock())  # Google is off here
 
     assert await scheduling.sync_busy_times(now=datetime(2026, 11, 30, 12, 0)) == 2
     mailboxes = {urlsplit(url).path.split("/")[3] for url, _ in fake.requests}
@@ -162,6 +164,7 @@ async def test_sync_busy_times_does_nothing_when_sync_is_off(monkeypatch):
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings()))
     record = AsyncMock()
     monkeypatch.setattr(repo, "record_busy_sync", record)
+    monkeypatch.setattr(repo, "clear_busy_times", AsyncMock())  # Google is off here
     assert await scheduling.sync_busy_times() == 0
     record.assert_not_awaited()
 

@@ -407,7 +407,6 @@ async def save_settings(request: Request):
 
 GOOGLE_PATH = "/admin/profile/google-calendar"
 PROFILE_GOOGLE = "/admin/profile#integrations"
-MAX_GOOGLE_CLIENT_ID = 255
 
 
 def _portal_url() -> str | None:
@@ -438,39 +437,6 @@ def _redirect_uri(request: Request) -> str:
     from app.services import google_calendar
 
     return google_calendar.redirect_uri(_portal_url() or str(request.base_url))
-
-
-@router.post(PAGE_PATH + "/google-settings", response_class=HTMLResponse, summary="Google Calendar settings",
-             description="Set the Google OAuth client technicians connect their calendars through. A blank secret "
-                         "keeps the saved one; a blank client ID turns Google Calendar off and clears the busy time "
-                         "imported from it. Super admins only.")
-async def save_google_settings(request: Request):
-    from app.security.encryption import encrypt_secret
-
-    user, redirect = await _main()._require_super_admin_page(request)
-    if redirect:
-        return redirect
-    form = await request.form()
-    client_id = str(form.get("google_client_id") or "").strip()
-    secret = str(form.get("google_client_secret") or "").strip()
-    if len(client_id) > MAX_GOOGLE_CLIENT_ID:
-        return flash_redirect(PAGE_PATH + "#google-settings", "That client ID is too long.", "error")
-    values: dict[str, Any] = {"google_client_id": client_id or None}
-    if not client_id:
-        values["google_client_secret"] = None
-    elif secret:
-        values["google_client_secret"] = encrypt_secret(secret)
-    await repo.save_google_settings(values)
-    if not client_id:
-        await repo.clear_busy_times(source="google")  # Google is off: its busy time no longer counts
-    await audit_service.log_action(action="scheduling.google_settings", user_id=user.get("id"),
-                                   entity_type="scheduling_settings", entity_id=1,
-                                   new_value={"google_client_id": values["google_client_id"],
-                                              "secret_changed": "google_client_secret" in values},
-                                   request=request)
-    message = "Saved. Technicians can connect Google Calendar from their profile." if client_id else \
-        "Saved. Google Calendar is off."
-    return flash_redirect(PAGE_PATH + "#google-settings", message, "success")
 
 
 @router.get(GOOGLE_PATH + "/connect", summary="Connect Google Calendar",

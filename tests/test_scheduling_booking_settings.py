@@ -135,8 +135,6 @@ async def test_resaving_unchanged_settings_updates_not_inserts(monkeypatch):
     monkeypatch.setattr(_db, "fetch_one", _AsyncMock(return_value={"id": 1}))
     await _repo.save_booking_settings({"booking_mode": "native", "booking_min_notice_minutes": 120,
                                        "booking_horizon_days": 30, "booking_emails": True})
-    await _repo.save_google_settings({"google_client_id": "cid"})
-    await _repo.save_google_settings({"google_client_id": "cid", "google_client_secret": "enc"})
     await _repo.save_settings({"m365_company_id": None, "timezone": "UTC", "day_start_hour": 7, "day_end_hour": 19,
                                "default_duration_minutes": 60})
     assert statements and not any(sql.lstrip().upper().startswith("INSERT") for sql in statements)

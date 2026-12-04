@@ -451,6 +451,12 @@ class Settings(BaseSettings):
     trello_webhook_secret: str | None = Field(
         default=None, validation_alias="TRELLO_WEBHOOK_SECRET"
     )
+    google_calendar_client_id: str | None = Field(
+        default=None, validation_alias="GOOGLE_CALENDAR_CLIENT_ID"
+    )
+    google_calendar_client_secret: str | None = Field(
+        default=None, validation_alias="GOOGLE_CALENDAR_CLIENT_SECRET", repr=False
+    )
     m365_admin_client_id: str | None = Field(
         default=None, validation_alias="M365_ADMIN_CLIENT_ID"
     )
