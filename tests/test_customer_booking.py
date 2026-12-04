@@ -140,6 +140,19 @@ def test_page_renders_kinds_and_no_contact_details(client, world):
     assert 'name="robots" content="noindex' in text
 
 
+def test_page_preselects_the_default_kind(client, world, monkeypatch):
+    kinds = [dict(KINDS[0], is_default=False), dict(KINDS[1], is_default=True)]
+    monkeypatch.setattr(scheduling, "customer_kinds", AsyncMock(return_value=kinds))
+    text = client.get(f"/public/book/{TOKEN}").text
+    assert 'value="onsite" checked' in text and 'value="phone" checked' not in text
+    assert 'value="60" checked' in text
+
+
+def test_page_falls_back_to_first_kind_when_default_is_not_bookable(client, world):
+    text = client.get(f"/public/book/{TOKEN}").text
+    assert 'value="phone" checked' in text
+
+
 def test_slots_json_has_no_contact_details(client, world):
     response = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15", "from": "2026-12-07",
                                                                  "days": "1"})
