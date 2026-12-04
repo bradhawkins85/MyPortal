@@ -123,7 +123,8 @@ async def delete(appointment_id: int) -> None:
 
 async def get_settings() -> dict[str, Any]:
     row = await db.fetch_one(
-        "SELECT m365_company_id, timezone, day_start_hour, day_end_hour, default_duration_minutes "
+        "SELECT m365_company_id, timezone, day_start_hour, day_end_hour, default_duration_minutes, "
+        "booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails "
         "FROM scheduling_settings WHERE id = 1"
     )
     return dict(row) if row else {}
@@ -153,6 +154,22 @@ async def save_settings(values: dict[str, Any]) -> None:
         await db.execute(
             "INSERT INTO scheduling_settings (id, m365_company_id, timezone, day_start_hour, day_end_hour, "
             "default_duration_minutes) VALUES (1, %s, %s, %s, %s, %s)",
+            params,
+        )
+
+
+async def save_booking_settings(values: dict[str, Any]) -> None:
+    params = (values["booking_mode"], values["booking_min_notice_minutes"], values["booking_horizon_days"],
+              1 if values.get("booking_emails") else 0)
+    updated = await db.execute_rowcount(
+        "UPDATE scheduling_settings SET booking_mode = %s, booking_min_notice_minutes = %s, booking_horizon_days = %s, "
+        "booking_emails = %s WHERE id = 1",
+        params,
+    )
+    if not updated:
+        await db.execute(
+            "INSERT INTO scheduling_settings (id, booking_mode, booking_min_notice_minutes, booking_horizon_days, "
+            "booking_emails) VALUES (1, %s, %s, %s, %s)",
             params,
         )
 

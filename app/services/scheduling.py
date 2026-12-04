@@ -100,10 +100,18 @@ class Settings:
     day_start_hour: int = 7
     day_end_hour: int = 19
     default_duration_minutes: int = 60
+    booking_mode: str = "external"
+    booking_min_notice_minutes: int = 120
+    booking_horizon_days: int = 30
+    booking_emails: bool = True
 
     @property
     def zone(self) -> ZoneInfo:
         return _zone(self.timezone)
+
+    @property
+    def native_booking(self) -> bool:
+        return self.booking_mode == "native"
 
     @property
     def calendar_sync(self) -> bool:
@@ -177,6 +185,10 @@ async def load_settings() -> Settings:
         day_start_hour=start,
         day_end_hour=end,
         default_duration_minutes=_int(row.get("default_duration_minutes"), 60, 5, MAX_DURATION_MINUTES),
+        booking_mode=str(row.get("booking_mode")) if row.get("booking_mode") in BOOKING_MODES else "external",
+        booking_min_notice_minutes=_int(row.get("booking_min_notice_minutes"), 120, 0, MAX_BOOKING_NOTICE_MINUTES),
+        booking_horizon_days=_int(row.get("booking_horizon_days"), 30, 1, BUSY_LOOKAHEAD_DAYS),
+        booking_emails=bool(row.get("booking_emails", True)),
     )
 
 
@@ -318,6 +330,27 @@ def parse_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
         raise AppointmentError(errors)
     return {"m365_company_id": int(company) if company.isdigit() else None, "timezone": tz_name,
             "day_start_hour": start, "day_end_hour": end, "default_duration_minutes": duration}
+
+
+BOOKING_MODES = {"external": "External booking link", "native": "MyPortal booking"}
+MAX_BOOKING_NOTICE_MINUTES = 7 * 24 * 60
+
+
+def parse_booking_settings_form(form: Mapping[str, Any]) -> dict[str, Any]:
+    errors: dict[str, str] = {}
+    mode = str(form.get("booking_mode") or "").strip()
+    if mode not in BOOKING_MODES:
+        errors["booking_mode"] = "Choose a booking system."
+    notice = _int(form.get("booking_min_notice_minutes"), 120, -1, MAX_BOOKING_NOTICE_MINUTES + 1)
+    if not 0 <= notice <= MAX_BOOKING_NOTICE_MINUTES:
+        errors["booking_min_notice_minutes"] = "Minimum notice must be between none and 7 days."
+    horizon = _int(form.get("booking_horizon_days"), 30, 0, 10_000)
+    if horizon < 1:
+        errors["booking_horizon_days"] = "Let customers book at least 1 day ahead."
+    if errors:
+        raise AppointmentError(errors)
+    return {"booking_mode": mode, "booking_min_notice_minutes": notice,
+            "booking_horizon_days": min(horizon, BUSY_LOOKAHEAD_DAYS), "booking_emails": bool(form.get("booking_emails"))}
 
 
 # --------------------------------------------------------------------------- #

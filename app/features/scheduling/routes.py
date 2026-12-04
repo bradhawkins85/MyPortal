@@ -132,6 +132,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "booking_kinds": booking_kinds,
             "tones": scheduling.TONES,
             "kinds_open": kinds_open,
+            "booking_modes": scheduling.BOOKING_MODES,
             "labour_types": await _labour_types() if user.get("is_super_admin") else [],
             "kind_editing": kind_editing,
             "kind_errors": kind_errors or {},
@@ -362,6 +363,26 @@ async def save_settings(request: Request):
 # --------------------------------------------------------------------------- #
 
 KINDS_PATH = PAGE_PATH + "?kinds=1"
+
+
+@router.post(PAGE_PATH + "/booking-settings", response_class=HTMLResponse, summary="Customer booking settings",
+             description="Choose the booking system customers use (an external booking link or MyPortal booking) "
+                         "and the limits of MyPortal booking. Super admins only.")
+async def save_booking_settings(request: Request):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    try:
+        values = scheduling.parse_booking_settings_form(form)
+    except scheduling.AppointmentError as exc:
+        return flash_redirect(PAGE_PATH + "#booking-settings", " ".join(exc.errors.values()), "error")
+    await repo.save_booking_settings(values)
+    await audit_service.log_action(action="scheduling.booking_settings", user_id=user.get("id"),
+                                   entity_type="scheduling_settings", entity_id=1, new_value=values, request=request)
+    message = ("Saved. Customers book through MyPortal booking." if values["booking_mode"] == "native"
+               else "Saved. Customers book through each technician's Booking link.")
+    return flash_redirect(PAGE_PATH + "#booking-settings", message, "success")
 
 
 async def _save_kind(request: Request, kind_id: int | None):
