@@ -138,14 +138,24 @@ def test_recording_removal_is_scoped_and_preserves_recording(monkeypatch):
     assert params == (11, 7)
 
 
+def _render_control(kind, super_admin):
+    env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
+    if kind == "call_recording":
+        return env.get_template("tickets/_call_recording_menu.html").render(
+            is_super_admin=super_admin, ticket={"id": 7}, recording={"id": 11}, csrf_token="test-csrf-token",
+        )
+    return env.get_template("tickets/_history_entry_menu.html").render(
+        is_super_admin=super_admin, ticket={"id": 7}, history_view="admin", show_time_actions=True,
+        show_resolution_actions=False, reply={"id": 11, "is_billable": False}, csrf_token="test-csrf-token",
+    )
+
+
 @pytest.mark.parametrize("super_admin", [False, True])
 @pytest.mark.parametrize("kind", ["reply", "call_recording"])
 def test_history_control_visibility(super_admin, kind):
-    env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
-    rendered = env.get_template("tickets/_history_delete.html").render(
-        is_super_admin=super_admin, ticket={"id": 7}, history_entry_type=kind, history_entry_id=11, csrf_token="test-csrf-token",
-    )
+    rendered = _render_control(kind, super_admin)
     assert ('data-history-delete' in rendered) is super_admin
+    assert f'/admin/tickets/7/history/{kind}/11/delete' in rendered or not super_admin
 
 
 def test_browser_confirm_cancel_and_submit():
@@ -153,10 +163,7 @@ def test_browser_confirm_cancel_and_submit():
     if not chromium:
         pytest.skip("System Chromium required")
     from playwright.sync_api import sync_playwright
-    env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
-    control = env.get_template("tickets/_history_delete.html").render(
-        is_super_admin=True, ticket={"id": 7}, history_entry_type="reply", history_entry_id=11, csrf_token="test-csrf-token",
-    )
+    control = _render_control("call_recording", True)
     script = Path("app/static/js/ticket_detail.js").read_text()
     # Mount the actual confirmation initializer without unrelated ticket widgets.
     initializer = script[:script.index('  const aiAgentName')] + '\n})();'
@@ -166,15 +173,16 @@ def test_browser_confirm_cancel_and_submit():
         page.set_content(control)
         page.add_script_tag(content=initializer)
         page.evaluate("window.submissions = []; document.querySelector('form').addEventListener('submit', e => { if (!e.defaultPrevented) window.submissions.push(Object.fromEntries(new FormData(e.target))); e.preventDefault(); window.wasDisabled = e.target.querySelector('button').disabled; })")
+        page.click("summary")
         page.once("dialog", lambda dialog: dialog.dismiss())
-        page.get_by_role("button", name="Delete entry").click()
-        assert page.get_by_role("button").is_enabled()
+        page.get_by_role("menuitem", name="Remove from history").click()
+        assert page.get_by_role("menuitem", name="Remove from history").is_enabled()
         assert page.evaluate("window.wasDisabled") is False
         assert page.evaluate("window.submissions") == []
         page.once("dialog", lambda dialog: dialog.accept())
-        page.get_by_role("button").focus()
+        page.get_by_role("menuitem", name="Remove from history").focus()
         page.keyboard.press("Enter")
-        assert page.get_by_role("button").is_disabled()
+        assert page.get_by_role("menuitem", name="Remove from history").is_disabled()
         assert page.evaluate("window.wasDisabled") is True
         assert page.evaluate("window.submissions") == [{"_csrf": "test-csrf-token", "view": "admin"}]
         browser.close()
