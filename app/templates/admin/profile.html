@@ -160,7 +160,7 @@
               <input class="form-input" type="url" id="booking-link-url" name="bookingLinkUrl" value="{{ current_user.booking_link_url or '' }}" placeholder="https://calendly.com/your-link" autocomplete="url" aria-describedby="booking-link-help" />
               <a class="button button--ghost button--small" href="{{ current_user.booking_link_url or '#' }}" target="_blank" rel="noopener noreferrer" data-booking-link-test{% if not current_user.booking_link_url %} hidden{% endif %}>Open</a>
             </div>
-            <p class="form-help" id="booking-link-help">Shown to customers on tickets assigned to you.</p>
+            <p class="form-help" id="booking-link-help">{% if profile_booking_native %}Not used while MyPortal booking is on. Customers book from their ticket's own booking link instead.{% else %}Shown to customers on tickets assigned to you.{% endif %}</p>
           </div>
           {% if matrix_chat_enabled %}
           <div class="form-field" data-profile-contact-field="matrix_user_id">

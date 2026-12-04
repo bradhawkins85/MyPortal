@@ -40,6 +40,14 @@
       "attrs": {"data-confirm": "Send this ticket's description and replies to the configured language model to draft an unpublished article?"}
     }) %}
   {% endif %}
+  {% if ticket_booking_native and ticket_booking_link_url %}
+    {% set _ = ticket_header_actions.append({
+      "label": "Reset booking link",
+      "type": "form",
+      "action": "/admin/tickets/" ~ ticket.id ~ "/booking-link/reset",
+      "attrs": {"data-confirm": "Reset this ticket's booking link? The old link stops working, including in emails already sent."}
+    }) %}
+  {% endif %}
   {% if can_delete_ticket %}
     {% set _ = ticket_header_actions.append({
       "label": "Delete ticket",
@@ -675,23 +683,28 @@
 
           {{ custom_details_card(ticket_custom_fields, action='/admin/tickets/' ~ ticket.id ~ '/custom-fields', show_visibility=True) }}
 
-          {% if ticket_assigned_user and ticket_assigned_user.booking_link_url %}
+          {% if ticket_booking_link_url %}
             <article class="card card--panel">
               <header class="card__header">
-                <h2 class="card__title">Book a Call</h2>
+                <h2 class="card__title">{{ "Customer booking link" if ticket_booking_native else "Book a Call" }}</h2>
               </header>
               <div class="card__body">
+                {% if ticket_booking_native %}
+                <p class="text-muted">The requester books, moves or cancels a time with the assigned technician here. The same link goes in every email about this ticket.</p>
+                <a href="{{ ticket_booking_link_url }}" target="_blank" rel="noreferrer noopener" class="button button--primary">Open booking page</a>
+                {% else %}
                 <p class="text-muted" style="margin-bottom: 1rem;">
                   Schedule a call with {{ ticket_assigned_user.email }} to discuss this ticket.
                 </p>
                 <a
-                  href="{{ ticket_booking_link_url or ticket_assigned_user.booking_link_url }}"
+                  href="{{ ticket_booking_link_url }}"
                   target="_blank"
                   rel="noreferrer noopener"
                   class="button button--primary"
                 >
                   Book a Call
                 </a>
+                {% endif %}
               </div>
             </article>
           {% endif %}

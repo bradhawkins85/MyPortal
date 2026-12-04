@@ -109,21 +109,26 @@
 
           {{ custom_details_card(ticket_custom_fields | default([]), show_visibility=has_helpdesk_access) }}
 
-          {% if assigned_user and assigned_user.booking_link_url %}
+          {% if ticket_booking_link_url %}
             <article class="card card--panel">
               <header class="card__header">
-                <h2 class="card__title">Schedule a call</h2>
+                <h2 class="card__title">{{ "Book a time" if ticket_booking_native else "Schedule a call" }}</h2>
               </header>
               <div class="card__body">
+                {% if ticket_booking_native %}
+                <p class="text-muted">Choose a time for a call or visit with {{ ticket.assigned_label }}. You can also move or cancel it from the same page.</p>
+                <a href="{{ ticket_booking_link_url }}" class="button">Book a time</a>
+                {% else %}
                 <p class="text-muted">Book a call with {{ ticket.assigned_label }} to discuss this ticket.</p>
                 <a
-                  href="{{ ticket_booking_link_url or assigned_user.booking_link_url }}"
+                  href="{{ ticket_booking_link_url }}"
                   target="_blank"
                   rel="noreferrer noopener"
                   class="button"
                 >
                   Book a call
                 </a>
+                {% endif %}
               </div>
             </article>
           {% endif %}

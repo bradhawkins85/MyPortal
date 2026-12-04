@@ -239,6 +239,7 @@ from app.services import passkeys as passkeys_service
 from app.services import message_templates as message_templates_service
 from app.services import labour_types as labour_types_service
 from app.services import tickets as tickets_service
+from app.services import booking_links as booking_links_service
 from app.services import rag_index as rag_index_service
 from app.services.rag_permissions import can_access_candidate
 from app.services.rag_urls import canonical_source_url
@@ -7460,6 +7461,7 @@ async def admin_profile_page(request: Request):
             and await sso_admin.must_stay_linked(user),
             "profile_sales_opt_out": await _profile_sales_opt_out_status(user),
             "profile_anonymisation_request": await _profile_anonymisation_request(user),
+            "profile_booking_native": await booking_links_service.native_enabled(),
         },
     )
     return templates.TemplateResponse(context["request"], "admin/profile.html", context)
@@ -11572,6 +11574,9 @@ async def _render_portal_ticket_detail(
         user_phone=str(user.get("mobile_phone") or ""),
         ticket_url=str(request.url),
     )
+    booking_link_url, booking_native = await booking_links_service.page_booking_url(
+        ticket, external_url=booking_link_url
+    )
 
     timeline_entries: list[dict[str, Any]] = []
     for reply in ordered_replies:
@@ -11778,6 +11783,7 @@ async def _render_portal_ticket_detail(
         },
         "assigned_user": assigned_record,
         "ticket_booking_link_url": booking_link_url,
+        "ticket_booking_native": booking_native,
         "ticket_replies": timeline_entries,
         "ticket_watchers": watchers,
         "ticket_mention_staff_options": ticket_mention_staff_options,
@@ -12505,6 +12511,9 @@ async def _render_ticket_detail(
         user_phone=str(user.get("mobile_phone") or ""),
         ticket_url=str(request.url),
     )
+    ticket_booking_link_url, ticket_booking_native = await booking_links_service.page_booking_url(
+        ticket, external_url=ticket_booking_link_url
+    )
 
     from app.services import tray as tray_service
 
@@ -12833,6 +12842,7 @@ async def _render_ticket_detail(
         "ticket_module": module_info,
         "ticket_assigned_user": assigned_user,
         "ticket_booking_link_url": ticket_booking_link_url,
+        "ticket_booking_native": ticket_booking_native,
         "ticket_requester": user_lookup.get(ticket.get("requester_id")),
         "ticket_replies": enriched_replies,
         "ticket_call_recordings": enriched_recordings,

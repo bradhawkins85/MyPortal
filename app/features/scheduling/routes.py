@@ -385,6 +385,24 @@ async def save_booking_settings(request: Request):
     return flash_redirect(PAGE_PATH + "#booking-settings", message, "success")
 
 
+@router.post("/admin/tickets/{ticket_id:int}/booking-link/reset", response_class=HTMLResponse,
+             summary="Reset a ticket's booking link",
+             description="Replace the ticket's MyPortal booking link. The old link stops working at once.")
+async def reset_booking_link(ticket_id: int, request: Request):
+    from app.repositories import tickets as tickets_repo
+    from app.services import booking_links
+
+    user, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        return redirect
+    if not await tickets_repo.get_ticket(ticket_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    await booking_links.reset(ticket_id)
+    await audit_service.log_action(action="ticket.booking_link_reset", user_id=user.get("id"), entity_type="ticket",
+                                   entity_id=ticket_id, request=request)
+    return flash_redirect(f"/admin/tickets/{ticket_id}", "Booking link reset. The old link no longer works.", "success")
+
+
 async def _save_kind(request: Request, kind_id: int | None):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
