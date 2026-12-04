@@ -2111,6 +2111,48 @@ async def admin_toggle_reply_resolution_step(ticket_id: int, reply_id: int, requ
     return flash_redirect(f"/admin/tickets/{ticket_id}#conversation", message, "success")
 
 
+@router.post("/admin/tickets/{ticket_id:int}/replies/{reply_id:int}/billable", response_class=HTMLResponse)
+async def admin_set_reply_billable(ticket_id: int, reply_id: int, request: Request):
+    """Mark a conversation entry's recorded time as billable or non-billable."""
+    main_module = _main()
+    current_user, redirect = await main_module._require_helpdesk_page(request)
+    if redirect:
+        return redirect
+    form = await parse_csrf_form(request)
+    requested_state = str(form.get("state") or "").casefold()
+    if requested_state not in {"billable", "nonbillable"}:
+        raise HTTPException(status_code=400, detail="Choose billable or non-billable.")
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    destination = f"/admin/tickets/{ticket_id}#conversation"
+    if ticket.get("xero_invoice_number"):
+        return flash_redirect(
+            destination,
+            "This ticket has been invoiced, so its time entries can no longer be changed.",
+            "error",
+        )
+    reply = await tickets_repo.get_reply_by_id(reply_id)
+    if not reply or reply.get("ticket_id") != ticket_id:
+        raise HTTPException(status_code=404, detail="Ticket reply not found")
+    is_billable = requested_state == "billable"
+    if not await tickets_repo.update_reply(reply_id, is_billable=is_billable):
+        raise HTTPException(status_code=404, detail="Ticket reply not found")
+    await tickets_service.emit_ticket_updated_event(
+        ticket_id,
+        actor_type="technician",
+        actor=current_user,
+    )
+    try:
+        from app.services import solidtime as solidtime_service
+
+        solidtime_service.schedule_reply_sync(int(reply_id))
+    except Exception as exc:  # pragma: no cover - defensive logging
+        log_debug("Solidtime reply sync scheduling failed", reply_id=reply_id, error=str(exc))
+    message = "Entry marked as billable." if is_billable else "Entry marked as non-billable."
+    return flash_redirect(destination, message, "success")
+
+
 @router.post("/admin/tickets/{ticket_id:int}/history/{entry_type}/{entry_id:int}/delete", response_class=HTMLResponse)
 async def admin_delete_history_entry(ticket_id: int, entry_type: str, entry_id: int, request: Request):
     """Only super admins may remove entries from a ticket's conversation."""

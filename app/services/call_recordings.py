@@ -2403,6 +2403,22 @@ def _call_notes_html(recording: Mapping[str, Any], notes: str, reason: str) -> s
     return sanitize_rich_text(body).html
 
 
+def _coerce_positive_int(value: Any) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _call_minutes_spent(recording: Mapping[str, Any]) -> int | None:
+    """Time to record for a call: its length rounded up to the next whole minute."""
+    seconds = _coerce_positive_int(recording.get("duration_seconds"))
+    if seconds is not None:
+        return -(-seconds // 60)
+    return _coerce_positive_int(recording.get("minutes_spent"))
+
+
 async def file_recording_to_open_ticket(recording_id: int, *, force: bool = False) -> dict[str, Any]:
     """Append a transcribed call's notes and follow-up tasks to a related open ticket.
 
@@ -2468,6 +2484,8 @@ async def file_recording_to_open_ticket(recording_id: int, *, force: bool = Fals
         external_reference=f"call-recording:{recording_id}",
         author_display_name="Call recording AI",
         is_not_resolution_step=True,
+        minutes_spent=_call_minutes_spent(recording),
+        labour_type_id=_coerce_positive_int(recording.get("labour_type_id")),
     )
     await call_recordings_repo.link_recording_to_ticket(recording_id, int(ticket_id))
 

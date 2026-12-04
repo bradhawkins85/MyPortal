@@ -1,0 +1,49 @@
+{#- Actions menu for one conversation entry.
+    Expects: ticket, reply, history_view ('admin' or 'portal'),
+    show_time_actions (Edit entry and billable toggles), show_resolution_actions. -#}
+{%- set _show_billable = show_time_actions and not reply.is_split_hidden and not ticket.xero_invoice_number -%}
+{%- set _show_edit = show_time_actions and not reply.is_split_hidden -%}
+{%- if _show_edit or _show_billable or show_resolution_actions or is_super_admin -%}
+<details class="timeline-menu" data-floating-menu data-history-menu>
+  <summary class="button button--ghost button--icon timeline-menu__toggle" aria-label="Actions for this entry" title="Actions">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+      <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" />
+    </svg>
+  </summary>
+  <div class="dropdown__menu timeline-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for this entry">
+    {% if _show_edit %}
+      <button
+        type="button"
+        class="dropdown__item"
+        role="menuitem"
+        data-reply-edit
+        aria-controls="reply-time-modal"
+        aria-haspopup="dialog"
+      >Edit entry</button>
+    {% endif %}
+    {% if _show_billable %}
+      <form action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/billable" method="post" class="timeline-menu__form">
+        {% include "partials/csrf.html" %}
+        <button type="submit" name="state" value="{{ 'nonbillable' if reply.is_billable else 'billable' }}" class="dropdown__item" role="menuitem" data-reply-billable-toggle>{{ 'Un-mark billable' if reply.is_billable else 'Mark billable' }}</button>
+      </form>
+    {% endif %}
+    {% if show_resolution_actions %}
+      <form action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/resolution-step" method="post" class="timeline-menu__form">
+        {% include "partials/csrf.html" %}
+        <button type="submit" name="state" value="resolution" class="dropdown__item" role="menuitem"{% if reply.is_resolution_step %} disabled aria-pressed="true"{% endif %}>Mark as resolution step</button>
+        <button type="submit" name="state" value="excluded" class="dropdown__item" role="menuitem"{% if reply.is_not_resolution_step %} disabled aria-pressed="true"{% endif %}>Not a resolution step</button>
+        {% if reply.is_resolution_step or reply.is_not_resolution_step %}
+          <button type="submit" name="state" value="neutral" class="dropdown__item" role="menuitem">Clear selection</button>
+        {% endif %}
+      </form>
+    {% endif %}
+    {% if is_super_admin %}
+      <form action="/admin/tickets/{{ ticket.id }}/history/reply/{{ reply.id }}/delete" method="post" class="timeline-menu__form" data-history-delete data-history-delete-confirm="Permanently delete this conversation entry and its recorded time? This cannot be undone.">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="view" value="{{ history_view | default('admin') }}">
+        <button type="submit" class="dropdown__item dropdown__item--danger" role="menuitem">Delete entry</button>
+      </form>
+    {% endif %}
+  </div>
+</details>
+{%- endif -%}

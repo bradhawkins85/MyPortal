@@ -13,6 +13,37 @@
     });
   });
 
+  const historyMenus = Array.from(document.querySelectorAll('[data-history-menu]'));
+  const closeHistoryMenus = (except) => {
+    historyMenus.forEach((menu) => {
+      if (menu !== except && menu.open) menu.open = false;
+    });
+  };
+  historyMenus.forEach((menu) => {
+    menu.addEventListener('toggle', () => {
+      if (menu.open) closeHistoryMenus(menu);
+    });
+    const panel = menu.querySelector('[data-floating-menu-panel]');
+    if (panel) {
+      panel.addEventListener('click', (event) => {
+        if (event.target.closest('[data-reply-edit]')) menu.open = false;
+      });
+    }
+  });
+  if (historyMenus.length) {
+    document.addEventListener('click', (event) => {
+      if (!event.target.closest('[data-history-menu]')) closeHistoryMenus(null);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const open = historyMenus.find((menu) => menu.open);
+      if (open) {
+        open.open = false;
+        open.querySelector('summary')?.focus();
+      }
+    });
+  }
+
   const aiAgentName = document.querySelector("[data-ai-agent-name]")?.dataset.aiAgentName || "Sophia";
 
   document.querySelectorAll('[data-resolution-classification]').forEach((checkbox) => {
@@ -2240,6 +2271,11 @@
       }
       replyArticle.dataset.replyMinutes = typeof minutes === 'number' ? String(minutes) : '';
       replyArticle.dataset.replyBillable = billable ? 'true' : 'false';
+      const billableToggle = replyArticle.querySelector('[data-reply-billable-toggle]');
+      if (billableToggle) {
+        billableToggle.value = billable ? 'nonbillable' : 'billable';
+        billableToggle.textContent = billable ? 'Un-mark billable' : 'Mark billable';
+      }
       replyArticle.dataset.replyLabour =
         typeof labourTypeId === 'number' && !Number.isNaN(labourTypeId) && labourTypeId > 0
           ? String(labourTypeId)
@@ -2268,7 +2304,7 @@
         billableCheckbox.checked = billableValue;
         labourSelect.value = labourValue;
         setError('');
-        openModal(button, replyArticle);
+        openModal(button.closest('[data-history-menu]')?.querySelector('summary') || button, replyArticle);
       });
     });
 
