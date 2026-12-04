@@ -65,6 +65,14 @@ async def migration_maintenance_required(args: argparse.Namespace) -> None:
         await db.disconnect()
 
 
+async def migrations_pending(args: argparse.Namespace) -> None:
+    """Print whether this release has database migrations still to apply."""
+    try:
+        print("true" if await db.pending_migrations() else "false")
+    finally:
+        await db.disconnect()
+
+
 async def migrate(args: argparse.Namespace) -> None:
     """Run the deployment's single, locked schema phase."""
     await db.connect()
@@ -190,6 +198,7 @@ def main() -> None:
     migrate_parser.add_argument("--target-release", required=True)
     migrate_parser.add_argument("--maintenance", action="store_true")
     sub.add_parser("migration-maintenance-required", help="check pending migrations for maintenance requirements")
+    sub.add_parser("migrations-pending", help="print true when the release has migrations to apply")
     rebuild_parser = sub.add_parser("rebuild-rag-relationships")
     rebuild_parser.add_argument("--all", action="store_true")
     rebuild_parser.add_argument("--tickets", action="store_true")
@@ -237,6 +246,8 @@ def main() -> None:
         asyncio.run(migrate(args))
     elif args.command == "migration-maintenance-required":
         asyncio.run(migration_maintenance_required(args))
+    elif args.command == "migrations-pending":
+        asyncio.run(migrations_pending(args))
     elif args.command == "rebuild-rag-relationships":
         asyncio.run(rebuild(args))
     elif args.command == "migrate-legacy-ticket-attachments":
