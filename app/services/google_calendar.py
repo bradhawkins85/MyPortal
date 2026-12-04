@@ -45,6 +45,8 @@ FLOW = "google_calendar"
 TIMEOUT = 15.0
 MAX_CALENDARS = 50
 FREEBUSY_WINDOW = timedelta(days=30)
+# A calendar that no longer exists or is no longer shared has no busy time to keep.
+PERMANENT_CALENDAR_ERRORS = frozenset({"notFound"})
 
 
 class GoogleError(Exception):
@@ -341,8 +343,12 @@ async def sync_user(user_id: int, settings: Settings, *, start: datetime, end: d
         message = str(exc) or type(exc).__name__
         await google_repo.record_sync(user_id, synced_at=row.get("synced_at"), error=message)
         raise
-    await appointments_repo.replace_busy_times(user_id, start, end, blocks, synced_at=now, source="google")
     problem = "; ".join(f"{known.get(calendar_id, calendar_id)}: {reason}" for calendar_id, reason in errors.items())
+    if any(reason not in PERMANENT_CALENDAR_ERRORS for reason in errors.values()):
+        # A calendar Google couldn't read just now: replacing would drop its busy time, so keep what's stored.
+        await google_repo.record_sync(user_id, synced_at=row.get("synced_at"), error=problem)
+        raise GoogleError(f"Google couldn't read every calendar: {problem}")
+    await appointments_repo.replace_busy_times(user_id, start, end, blocks, synced_at=now, source="google")
     await google_repo.record_sync(user_id, synced_at=now, error=problem or None)
 
 

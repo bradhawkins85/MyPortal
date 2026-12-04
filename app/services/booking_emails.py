@@ -144,8 +144,9 @@ async def send(action: str, appointment: Mapping[str, Any], *, settings: schedul
             "ticket_number": appointment.get("ticket_number") or appointment.get("ticket_id"),
             "ticket_subject": appointment.get("ticket_subject") or "",
             "ticket_url": f"{portal}/tickets/{appointment['ticket_id']}" if portal else "",
+            # Only while MyPortal booking is on: in external mode the link would not work.
             "booking_url": await booking_links.link_for_ticket(int(appointment["ticket_id"]), portal_url=portal)
-            if portal else "",
+            if portal and settings.native_booking else "",
         }
         ics = build_ics(appointment, method=method, sequence=sequence,
                         portal_host=urlsplit(portal).hostname or "myportal", settings=settings)

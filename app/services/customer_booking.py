@@ -15,15 +15,19 @@ shown back.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import weakref
 import hmac
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from loguru import logger
 
+from app.core.database import db
 from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.repositories import users as user_repo
@@ -35,6 +39,10 @@ MAX_ADDRESS = 500
 MAX_NOTES = 2000
 SLOT_DAYS = 7
 TAKEN_MESSAGE = "That time was just taken — please pick another."
+CHANGED_MESSAGE = "Your booking was just changed. Please check it below."
+LOCK_TIMEOUT_SECONDS = 15
+# In-process locks per event loop (an asyncio.Lock belongs to the loop it first waits on).
+_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Lock]]" = weakref.WeakKeyDictionary()
 
 
 def _utcnow() -> datetime:
@@ -315,8 +323,33 @@ async def validate(context: Context, form: Mapping[str, Any], *,
     }
 
 
-async def _confirm_free(values: Mapping[str, Any], context: Context, *, appointment_id: int | None) -> None:
-    await scheduling.refresh_technician_busy(int(values["technician_user_id"]))
+async def _refresh_busy(context: Context) -> None:
+    """Re-read the technician's calendars (slow, so before taking the booking lock)."""
+
+    if context.technician:
+        await scheduling.refresh_technician_busy(int(context.technician["id"]))
+
+
+@asynccontextmanager
+async def _booking_lock(context: Context) -> AsyncIterator[None]:
+    """One booking change at a time per technician, in this worker and across workers.
+
+    Checking a time and saving it happen inside, after re-reading the ticket's bookings, so two
+    confirms for the same time (or a double-click) can't both succeed.
+    """
+
+    technician_id = int((context.technician or {}).get("id") or 0)
+    local = _LOCKS.setdefault(asyncio.get_running_loop(), {}).setdefault(technician_id, asyncio.Lock())
+    async with local:
+        async with db.acquire_lock(f"customer_booking:technician:{technician_id}",
+                                   timeout=LOCK_TIMEOUT_SECONDS) as acquired:
+            if not acquired:
+                raise scheduling.AppointmentError({"conflict": TAKEN_MESSAGE})
+            context.appointments = await repo.list_for_ticket(int(context.ticket["id"]))
+            yield
+
+
+async def _check_free(values: Mapping[str, Any], context: Context, *, appointment_id: int | None) -> None:
     try:
         await scheduling.check_available(values, context.settings, appointment_id=appointment_id)
     except scheduling.AppointmentError as exc:
@@ -333,52 +366,72 @@ async def _remember_phone(context: Context, phone: str) -> None:
         logger.warning("Could not save the phone number for user {}: {}", requester.get("id"), exc)
 
 
-async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
-    """Book a new time. Submitting the same booking again returns it unchanged."""
+def _same_booking(current: Mapping[str, Any], form: Mapping[str, Any]) -> bool:
+    return (str(form.get("kind") or "") == current.get("kind")
+            and _parse_start(form.get("start")) == current["starts_at"])
 
-    current = context.current_booking
-    if current:
-        same = (str(form.get("kind") or "") == current.get("kind")
-                and _parse_start(form.get("start")) == current["starts_at"])
-        if same:
-            return current
-        return await reschedule(context, form)
-    values = await validate(context, form)
+
+async def _move(context: Context, form: Mapping[str, Any], current: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    values = await validate(context, form, exclude_appointment_id=int(current["id"]))
     entered_phone = values.pop("_entered_phone")
-    await _confirm_free(values, context, appointment_id=None)
-    saved = await scheduling.save(values, appointment_id=None, user=None, settings=context.settings)
+    if not values.get("contact_phone") and current.get("contact_phone") and values["kind"] == current.get("kind"):
+        values["contact_phone"] = current["contact_phone"]
+    await _check_free(values, context, appointment_id=int(current["id"]))
+    saved = await scheduling.save(values, appointment_id=int(current["id"]), user=None, settings=context.settings)
+    return saved, entered_phone
+
+
+async def _after(action: str, context: Context, saved: dict[str, Any], entered_phone: str = "") -> dict[str, Any]:
+    audit = {"confirmed": "appointment.customer_booked", "updated": "appointment.customer_rescheduled",
+             "cancelled": "appointment.customer_cancelled"}[action]
     await _remember_phone(context, entered_phone)
-    await _audit("appointment.customer_booked", saved)
-    await _email("confirmed", saved, context)
+    await _audit(audit, saved)
+    await _email(action, saved, context)
     return saved
+
+
+async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
+    """Book a new time, or move the customer's booking. Submitting the same booking again returns it unchanged."""
+
+    await _refresh_busy(context)
+    async with _booking_lock(context):
+        current = context.current_booking
+        if current and _same_booking(current, form):
+            return current
+        if current:
+            saved, entered_phone = await _move(context, form, current)
+            action = "updated"
+        else:
+            values = await validate(context, form)
+            entered_phone = values.pop("_entered_phone")
+            await _check_free(values, context, appointment_id=None)
+            saved = await scheduling.save(values, appointment_id=None, user=None, settings=context.settings)
+            action = "confirmed"
+    return await _after(action, context, saved, entered_phone)
 
 
 async def reschedule(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
     """Move the ticket's upcoming customer booking to a new kind, length or time with the current technician."""
 
-    current = context.current_booking
-    if not current:
-        raise LookupError("no customer booking to move")
-    values = await validate(context, form, exclude_appointment_id=int(current["id"]))
-    entered_phone = values.pop("_entered_phone")
-    if not values.get("contact_phone") and current.get("contact_phone") and values["kind"] == current.get("kind"):
-        values["contact_phone"] = current["contact_phone"]
-    await _confirm_free(values, context, appointment_id=int(current["id"]))
-    saved = await scheduling.save(values, appointment_id=int(current["id"]), user=None, settings=context.settings)
-    await _remember_phone(context, entered_phone)
-    await _audit("appointment.customer_rescheduled", saved)
-    await _email("updated", saved, context)
-    return saved
+    await _refresh_busy(context)
+    async with _booking_lock(context):
+        current = context.current_booking
+        if not current:
+            raise scheduling.AppointmentError({"conflict": CHANGED_MESSAGE})
+        if _same_booking(current, form) and str(form.get("duration") or "") == str(
+                int((current["ends_at"] - current["starts_at"]).total_seconds() // 60)):
+            return current
+        saved, entered_phone = await _move(context, form, current)
+    return await _after("updated", context, saved, entered_phone)
 
 
 async def cancel(context: Context) -> dict[str, Any]:
     """Cancel the ticket's upcoming customer booking."""
 
-    current = context.current_booking
-    if not current:
-        raise LookupError("no customer booking to cancel")
-    saved = await scheduling.set_status(int(current["id"]), "cancelled", user=None, settings=context.settings)
-    saved = saved or {**current, "status": "cancelled"}
-    await _audit("appointment.customer_cancelled", saved)
-    await _email("cancelled", saved, context)
-    return saved
+    async with _booking_lock(context):
+        current = context.current_booking
+        if not current:
+            raise scheduling.AppointmentError({"conflict": CHANGED_MESSAGE})
+        saved = await scheduling.set_status(int(current["id"]), "cancelled", user=None, settings=context.settings)
+        saved = saved or {**current, "status": "cancelled"}
+    return await _after("cancelled", context, saved)

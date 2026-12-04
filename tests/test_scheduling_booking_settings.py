@@ -70,14 +70,14 @@ async def test_save_booking_settings_binds_values(monkeypatch):
         calls.append((sql, tuple(params or ())))
         return 0
 
-    monkeypatch.setattr(db, "execute_rowcount", capture)
+    monkeypatch.setattr(db, "fetch_one", capture)
     monkeypatch.setattr(db, "execute", capture)
     await repo.save_booking_settings({"booking_mode": "native", "booking_min_notice_minutes": 60,
                                       "booking_horizon_days": 30, "booking_emails": True})
-    assert len(calls) == 2
+    assert len(calls) == 2 and calls[1][0].startswith("INSERT")  # no row yet
     for sql, params in calls:
         assert sql.count("%s") == len(params), sql
-    assert "native" in calls[0][1]
+    assert "native" in calls[1][1]
 
 
 def test_migration_runs_on_sqlite():
@@ -110,3 +110,33 @@ async def test_booking_settings_route_saves_and_audits(monkeypatch):
     save.assert_awaited_once()
     assert audit.await_args.kwargs["action"] == "scheduling.booking_settings"
     assert flashed[0][2] == "success" and "MyPortal booking" in flashed[0][1]
+
+
+@pytest.mark.asyncio
+async def test_resaving_unchanged_settings_updates_not_inserts(monkeypatch):
+    """MySQL reports 0 changed rows for an UPDATE that changes nothing; that must not lead to an INSERT."""
+
+    from unittest.mock import AsyncMock as _AsyncMock
+
+    from app.core.database import db as _db
+    from app.repositories import appointments as _repo
+
+    statements = []
+
+    async def execute(sql, params=None):
+        statements.append(sql)
+
+    async def rowcount(sql, params=None):
+        statements.append(sql)
+        return 0
+
+    monkeypatch.setattr(_db, "execute", execute)
+    monkeypatch.setattr(_db, "execute_rowcount", rowcount)
+    monkeypatch.setattr(_db, "fetch_one", _AsyncMock(return_value={"id": 1}))
+    await _repo.save_booking_settings({"booking_mode": "native", "booking_min_notice_minutes": 120,
+                                       "booking_horizon_days": 30, "booking_emails": True})
+    await _repo.save_google_settings({"google_client_id": "cid"})
+    await _repo.save_google_settings({"google_client_id": "cid", "google_client_secret": "enc"})
+    await _repo.save_settings({"m365_company_id": None, "timezone": "UTC", "day_start_hour": 7, "day_end_hour": 19,
+                               "default_duration_minutes": 60})
+    assert statements and not any(sql.lstrip().upper().startswith("INSERT") for sql in statements)

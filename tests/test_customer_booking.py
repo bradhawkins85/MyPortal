@@ -489,3 +489,62 @@ def test_calendar_file_for_the_customer_booking(client, world, monkeypatch):
     assert f"UID:appointment-{booked['id']}@" in body and "DTSTART:20261207T090000Z" in body
     assert PHONE not in body and ADDRESS not in body  # held contact details never leave through the link
     assert client.get("/public/book/nope/appointment.ics").status_code == 404
+
+
+async def _slow_world(world, monkeypatch):
+    """Let other requests run between checking a time and saving it, as real I/O does."""
+
+    import asyncio
+
+    async def refresh(*args, **kwargs):
+        await asyncio.sleep(0)
+
+    plain_save = world.save
+
+    async def save(values, **kwargs):
+        await asyncio.sleep(0)
+        return await plain_save(values, **kwargs)
+
+    monkeypatch.setattr(scheduling, "refresh_technician_busy", refresh)
+    monkeypatch.setattr(scheduling, "save", save)
+    monkeypatch.setattr(repo, "list_for_ticket", AsyncMock(side_effect=lambda ticket_id: [
+        a for a in world.appointments if int(a.get("ticket_id") or 7) == int(ticket_id)]))
+
+
+FORM = {"technician_user_id": "3", "kind": "phone", "duration": "15", "start": "2026-12-07T09:00:00Z"}
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_confirms_on_one_ticket_make_one_booking(world, monkeypatch):
+    import asyncio
+
+    await _slow_world(world, monkeypatch)
+    first = await customer_booking.load(world.ticket, SETTINGS)
+    second = await customer_booking.load(world.ticket, SETTINGS)
+    await asyncio.gather(customer_booking.book(first, FORM), customer_booking.book(second, FORM))
+    assert len([a for a in world.appointments if a["status"] == "scheduled"]) == 1
+    assert [action for action, _ in world.emails] == ["confirmed"]
+
+
+@pytest.mark.asyncio
+async def test_two_customers_racing_for_one_slot_get_one_booking(world, monkeypatch):
+    import asyncio
+
+    await _slow_world(world, monkeypatch)
+    other = {**world.ticket, "id": 8, "ticket_number": "1235"}
+    first = await customer_booking.load(world.ticket, SETTINGS)
+    second = await customer_booking.load(other, SETTINGS)
+    results = await asyncio.gather(customer_booking.book(first, FORM), customer_booking.book(second, FORM),
+                                   return_exceptions=True)
+    assert len(world.appointments) == 1
+    [refused] = [r for r in results if isinstance(r, scheduling.AppointmentError)]
+    assert refused.errors == {"conflict": customer_booking.TAKEN_MESSAGE}
+
+
+def test_booking_page_is_off_in_external_mode(client, world, monkeypatch):
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings(
+        timezone="UTC", booking_mode="external")))
+    assert client.get(f"/public/book/{TOKEN}").status_code == 404
+    assert client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone"}).status_code == 404
+    assert client.post(f"/public/book/{TOKEN}", data=FORM).status_code == 404
+    assert world.saved == []

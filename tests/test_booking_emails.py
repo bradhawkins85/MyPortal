@@ -168,3 +168,11 @@ def test_migration_runs_on_sqlite():
     connection.execute("INSERT INTO appointments (ticket_id, technician_user_id, kind, starts_at, ends_at) "
                        "VALUES (1, 1, 'phone', '2026-01-01', '2026-01-01')")
     assert connection.execute("SELECT ics_sequence FROM appointments").fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_no_booking_link_in_external_mode(mail):
+    external = scheduling.Settings(timezone="Australia/Brisbane", booking_mode="external")
+    assert await booking_emails.send("confirmed", APPOINTMENT, settings=external) is True
+    assert "/public/book/" not in mail[0]["html_body"] and "/public/book/" not in mail[0]["text_body"]
+    booking_links.link_for_ticket.assert_not_awaited()

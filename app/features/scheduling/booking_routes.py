@@ -46,10 +46,14 @@ def _render(request: Request, context: dict[str, Any], *, status_code: int = sta
 
 
 async def _context(token: str) -> customer_booking.Context | None:
+    """The ticket behind a link, or ``None``: an unknown or closed ticket, or MyPortal booking switched off."""
+
+    settings = await scheduling.load_settings()
+    if not settings.native_booking:
+        return None
     ticket = await booking_links.resolve(token)
     if not ticket:
         return None
-    settings = await scheduling.load_settings()
     return await customer_booking.load(ticket, settings)
 
 

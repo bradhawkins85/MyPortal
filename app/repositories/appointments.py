@@ -156,52 +156,62 @@ async def record_busy_sync(*, synced_at: datetime, error: str | None) -> None:
     )
 
 
+async def _settings_row_exists() -> bool:
+    # An UPDATE's row count can't tell "missing" from "unchanged": MySQL counts changed rows only.
+    return bool(await db.fetch_one("SELECT id FROM scheduling_settings WHERE id = 1"))
+
+
 async def save_settings(values: dict[str, Any]) -> None:
     params = (values.get("m365_company_id"), values.get("timezone"), values["day_start_hour"],
               values["day_end_hour"], values["default_duration_minutes"])
-    updated = await db.execute_rowcount(
-        "UPDATE scheduling_settings SET m365_company_id = %s, timezone = %s, day_start_hour = %s, day_end_hour = %s, "
-        "default_duration_minutes = %s WHERE id = 1",
-        params,
-    )
-    if not updated:
+    if await _settings_row_exists():
         await db.execute(
-            "INSERT INTO scheduling_settings (id, m365_company_id, timezone, day_start_hour, day_end_hour, "
-            "default_duration_minutes) VALUES (1, %s, %s, %s, %s, %s)",
+            "UPDATE scheduling_settings SET m365_company_id = %s, timezone = %s, day_start_hour = %s, "
+            "day_end_hour = %s, default_duration_minutes = %s WHERE id = 1",
             params,
         )
+        return
+    await db.execute(
+        "INSERT INTO scheduling_settings (id, m365_company_id, timezone, day_start_hour, day_end_hour, "
+        "default_duration_minutes) VALUES (1, %s, %s, %s, %s, %s)",
+        params,
+    )
 
 
 async def save_booking_settings(values: dict[str, Any]) -> None:
     params = (values["booking_mode"], values["booking_min_notice_minutes"], values["booking_horizon_days"],
               1 if values.get("booking_emails") else 0)
-    updated = await db.execute_rowcount(
-        "UPDATE scheduling_settings SET booking_mode = %s, booking_min_notice_minutes = %s, booking_horizon_days = %s, "
-        "booking_emails = %s WHERE id = 1",
-        params,
-    )
-    if not updated:
+    if await _settings_row_exists():
         await db.execute(
-            "INSERT INTO scheduling_settings (id, booking_mode, booking_min_notice_minutes, booking_horizon_days, "
-            "booking_emails) VALUES (1, %s, %s, %s, %s)",
+            "UPDATE scheduling_settings SET booking_mode = %s, booking_min_notice_minutes = %s, "
+            "booking_horizon_days = %s, booking_emails = %s WHERE id = 1",
             params,
         )
+        return
+    await db.execute(
+        "INSERT INTO scheduling_settings (id, booking_mode, booking_min_notice_minutes, booking_horizon_days, "
+        "booking_emails) VALUES (1, %s, %s, %s, %s)",
+        params,
+    )
 
 
 async def save_google_settings(values: dict[str, Any]) -> None:
     """Save the Google OAuth client. ``google_client_secret`` (already encrypted) is kept when left out."""
 
+    exists = await _settings_row_exists()
     if "google_client_secret" in values:
         params: tuple[Any, ...] = (values.get("google_client_id"), values.get("google_client_secret"))
-        updated = await db.execute_rowcount(
-            "UPDATE scheduling_settings SET google_client_id = %s, google_client_secret = %s WHERE id = 1", params)
-        if not updated:
+        if exists:
+            await db.execute(
+                "UPDATE scheduling_settings SET google_client_id = %s, google_client_secret = %s WHERE id = 1", params)
+        else:
             await db.execute("INSERT INTO scheduling_settings (id, google_client_id, google_client_secret) "
                              "VALUES (1, %s, %s)", params)
         return
     params = (values.get("google_client_id"),)
-    updated = await db.execute_rowcount("UPDATE scheduling_settings SET google_client_id = %s WHERE id = 1", params)
-    if not updated:
+    if exists:
+        await db.execute("UPDATE scheduling_settings SET google_client_id = %s WHERE id = 1", params)
+    else:
         await db.execute("INSERT INTO scheduling_settings (id, google_client_id) VALUES (1, %s)", params)
 
 

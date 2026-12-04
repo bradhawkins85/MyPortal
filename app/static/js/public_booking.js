@@ -158,7 +158,12 @@
       event.preventDefault();
       if (status) status.textContent = 'Pick a time first.';
       times.scrollIntoView({ block: 'nearest' });
+      return;
     }
+    // One confirm per click: the server also refuses a second booking.
+    form.querySelectorAll('button[type="submit"]:not([formmethod])').forEach((button) => {
+      button.disabled = true;
+    });
   });
 
   const kind = selectedKind();

@@ -192,3 +192,18 @@ def test_only_busy_times_are_stored():
     columns = {row[1] for row in connection.execute("PRAGMA table_info(technician_busy_times)")}
     assert columns <= {"id", "technician_user_id", "starts_at", "ends_at", "show_as", "synced_at", "source",
                        "created_at", "updated_at"}
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_a_temporary_calendar_error_keeps_stored_busy_time(google):
+    google["rows"][3]["selected_calendar_ids"] = ["primary@gmail.com", "fam@group.calendar.google.com"]
+    respx.post(google_calendar.TOKEN_URL).mock(return_value=httpx.Response(200, json={"access_token": "at"}))
+    respx.post(google_calendar.FREEBUSY_URL).mock(return_value=_freebusy(
+        {"primary@gmail.com": [("2026-12-07T01:00:00Z", "2026-12-07T02:00:00Z")]},
+        errors={"fam@group.calendar.google.com": "backendError"}))
+    with pytest.raises(google_calendar.GoogleError):
+        await google_calendar.sync_user(3, GOOGLE_ONLY, start=START, end=END, now=NOW)
+    assert google["replaced"] == []
+    synced_at, error = google["synced"][3]
+    assert synced_at is None and "Family" in error and "backendError" in error
