@@ -308,3 +308,23 @@ async def test_native_enabled(monkeypatch):
 def test_profile_explains_booking_link_unused_in_native_mode():
     profile = Path("app/templates/admin/profile.html").read_text(encoding="utf-8")
     assert "{% if profile_booking_native %}Not used while MyPortal booking is on." in profile
+
+
+@pytest.mark.asyncio
+async def test_ticket_for_hash_returns_the_requester_contact(monkeypatch):
+    """The booking page reads and saves the phone number on the ticket's staff contact."""
+
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("CREATE TABLE tickets (id INTEGER PRIMARY KEY, ticket_number TEXT, subject TEXT, status TEXT, "
+                       "company_id INTEGER, requester_id INTEGER, requester_staff_id INTEGER, "
+                       "assigned_user_id INTEGER, booking_token_hash TEXT)")
+    connection.execute("INSERT INTO tickets VALUES (7, '1234', 'Printer', 'open', 1, NULL, 42, 3, 'h')")
+
+    async def fetch_one(sql, params=None):
+        row = connection.execute(sql.replace("%s", "?"), params or ()).fetchone()
+        return dict(row) if row else None
+
+    monkeypatch.setattr(db, "fetch_one", fetch_one)
+    ticket = await links_repo.ticket_for_hash("h")
+    assert ticket["requester_staff_id"] == 42 and ticket["requester_id"] is None

@@ -33,7 +33,7 @@ async def set_token_if_missing(ticket_id: int, token_hash: str, token_enc: str) 
 
 async def ticket_for_hash(token_hash: str) -> dict[str, Any] | None:
     row = await db.fetch_one(
-        "SELECT id, ticket_number, subject, status, company_id, requester_id, assigned_user_id "
+        "SELECT id, ticket_number, subject, status, company_id, requester_id, requester_staff_id, assigned_user_id "
         "FROM tickets WHERE booking_token_hash = %s",
         (token_hash,),
     )

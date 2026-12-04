@@ -153,6 +153,27 @@ def test_page_falls_back_to_first_kind_when_default_is_not_bookable(client, worl
     assert 'value="phone" checked' in text
 
 
+def test_days_without_free_times_are_hidden(client, world, monkeypatch):
+    async def only_wednesday(start, end, settings):
+        wednesday = datetime(2026, 12, 9, 9)
+        return [(wednesday, wednesday + timedelta(hours=2))] if start <= wednesday < end else []
+
+    monkeypatch.setattr(booking_slots, "open_intervals", only_wednesday)
+    data = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15",
+                                                             "from": "2026-12-07"}).json()
+    assert [day["date"] for day in data["days"]] == ["2026-12-09"]
+    text = client.get(f"/public/book/{TOKEN}").text
+    assert 'data-pb-day="2026-12-09"' in text and 'data-pb-day="2026-12-07"' not in text
+    assert 'name="day" value="2026-12-09"' in text and "09:00" in text
+
+
+def test_week_without_free_times_offers_later_dates(client, world, monkeypatch):
+    monkeypatch.setattr(booking_slots, "open_intervals", AsyncMock(return_value=[]))
+    text = client.get(f"/public/book/{TOKEN}").text
+    assert "data-pb-day=" not in text
+    assert "No free times in the 7 days from" in text and "day=2026-12-14" in text
+
+
 def test_slots_json_has_no_contact_details(client, world):
     response = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15", "from": "2026-12-07",
                                                                  "days": "1"})
