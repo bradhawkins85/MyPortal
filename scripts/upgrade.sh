@@ -1312,8 +1312,19 @@ install_fail2ban_snapshot_timer() {
 
 run_pre_upgrade_backup() {
   # Take a pre-upgrade database backup before migrations run. Aborts the
-  # upgrade on failure unless SKIP_PRE_UPGRADE_BACKUP=true.
+  # upgrade on failure unless SKIP_PRE_UPGRADE_BACKUP=true. Releases with no
+  # pending migrations (UI or code-only changes) leave the database untouched,
+  # so the backup is skipped; if the check itself fails the backup still runs.
+  local release="${1:-}" pending=""
   if [[ "${SKIP_PRE_UPGRADE_BACKUP:-false}" == "true" ]]; then
+    return 0
+  fi
+  if [[ -n "$release" ]]; then
+    pending=$(run_release_manage "$release" migrations-pending 2>/dev/null | tail -n 1) || pending=""
+  fi
+  if [[ "$pending" == false ]]; then
+    echo "No database migrations pending for revision ${TARGET_REVISION:0:12}; skipping pre-upgrade backup." >&2
+    record_step pre_upgrade_backup skipped "no_pending_migrations" 0
     return 0
   fi
   local backup_script="${SCRIPT_DIR}/backup.sh"
@@ -1580,7 +1591,7 @@ fi
 # can start or roll back either one; otherwise an old worker loops while trying
 # to create private_uploads inside its read-only release directory.
 repair_assigned_release_uploads
-run_pre_upgrade_backup || exit 1
+run_pre_upgrade_backup "$RELEASE_DIR" || exit 1
 run_migration_phase "$RELEASE_DIR" "${PREVIOUS_RELEASE##*/}" "$TARGET_REVISION"
 if [[ "$MIGRATION_MAINTENANCE_ACTIVE" != true && "$redis_env_before" == "$redis_env_after" ]] && is_additive_migration_only_release "${PREVIOUS_RELEASE##*/}" "$TARGET_REVISION"; then
   # Schema-only expands need no worker signal: the serving revision was

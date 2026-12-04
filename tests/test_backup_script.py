@@ -315,11 +315,67 @@ def test_upgrade_script_has_pre_upgrade_backup():
     assert "run_pre_upgrade_backup" in script
     assert "SKIP_PRE_UPGRADE_BACKUP" in script
     # The backup must be called before the migration phase.
-    backup_idx = script.index("run_pre_upgrade_backup || exit 1")
+    backup_idx = script.index('run_pre_upgrade_backup "$RELEASE_DIR" || exit 1')
     migration_idx = script.index('run_migration_phase "$RELEASE_DIR"')
     assert backup_idx < migration_idx, (
         "Pre-upgrade backup must run before migrations."
     )
+
+
+def _run_pre_upgrade_backup(tmp_path, pending_output: str, pending_status: int = 0):
+    script = UPGRADE_SCRIPT.read_text()
+    function = script[script.index("run_pre_upgrade_backup() {"):script.index("\nmigrate_update_cron_log()")]
+    (tmp_path / "backup.sh").write_text('echo "backup $*" >> "$EVENTS"\n')
+    harness = r'''
+set -Eeuo pipefail
+STEP_REPORT=""
+record_step() { echo "step $*" >> "$EVENTS"; }
+write_upgrade_status() { :; }
+run_release_manage() {
+  echo "manage $*" >> "$EVENTS"
+  printf '%s\n' "$PENDING_OUTPUT"
+  return "$PENDING_STATUS"
+}
+'''
+    env = {
+        **os.environ,
+        "EVENTS": str(tmp_path / "events"),
+        "PENDING_OUTPUT": pending_output,
+        "PENDING_STATUS": str(pending_status),
+        "SCRIPT_DIR": str(tmp_path),
+        "SHARED_ROOT": str(tmp_path),
+        "ENV_FILE": str(tmp_path / ".env"),
+        "TARGET_REVISION": "abcdef1234567890",
+    }
+    env.pop("SKIP_PRE_UPGRADE_BACKUP", None)
+    result = subprocess.run(
+        ["bash", "-c", harness + function + '\nrun_pre_upgrade_backup /release\n'],
+        capture_output=True, text=True, env=env,
+    )
+    events = (tmp_path / "events").read_text() if (tmp_path / "events").exists() else ""
+    return result, events
+
+
+def test_pre_upgrade_backup_skipped_without_pending_migrations(tmp_path):
+    """A UI or code-only release leaves the database alone, so no backup."""
+    result, events = _run_pre_upgrade_backup(tmp_path, "false")
+    assert result.returncode == 0, result.stderr
+    assert "manage /release migrations-pending" in events
+    assert "backup --" not in events
+    assert "step pre_upgrade_backup skipped no_pending_migrations" in events
+
+
+def test_pre_upgrade_backup_runs_with_pending_migrations(tmp_path):
+    result, events = _run_pre_upgrade_backup(tmp_path, "true")
+    assert result.returncode == 0, result.stderr
+    assert "backup --db-only --label before-abcdef123456" in events
+
+
+def test_pre_upgrade_backup_runs_when_pending_check_fails(tmp_path):
+    """If the migration check cannot answer, keep the safe default."""
+    result, events = _run_pre_upgrade_backup(tmp_path, "false", pending_status=1)
+    assert result.returncode == 0, result.stderr
+    assert "backup --db-only" in events
 
 
 def test_upgrade_script_installs_backup_timer():

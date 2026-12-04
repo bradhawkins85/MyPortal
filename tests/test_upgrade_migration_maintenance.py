@@ -43,6 +43,35 @@ async def test_preflight_checks_pending_configured_migrations(tmp_path, monkeypa
     assert await database.migrations_require_maintenance() is expected
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,configured,expected", [
+    (None, True, True), ("failed", True, True),
+    ("completed", True, False), (None, False, False),
+])
+async def test_pending_migrations_lists_only_runnable_files(tmp_path, monkeypatch, state, configured, expected):
+    """Drives the upgrade's decision to skip the pre-upgrade backup."""
+    name = "528_rmm_event_log_repeats_index.sql"
+    (tmp_path / name).write_bytes((ROOT / "migrations" / name).read_bytes())
+    rows = [] if state is None else [(name, state)]
+    cursor = SimpleNamespace(fetchall=AsyncMock(return_value=rows))
+    connection = SimpleNamespace(execute=AsyncMock(return_value=cursor))
+
+    @asynccontextmanager
+    async def acquire():
+        yield connection
+
+    database = Database()
+    database._use_sqlite = True
+    monkeypatch.setattr(database, "connect", AsyncMock())
+    monkeypatch.setattr(database, "acquire", acquire)
+    monkeypatch.setattr(database, "_ensure_migrations_table", AsyncMock())
+    monkeypatch.setattr(database, "_get_migrations_dir", lambda: tmp_path)
+    monkeypatch.setattr(event_log_db, "is_configured", lambda: configured)
+    pending = await database.pending_migrations()
+    assert [path.name for path in pending] == ([name] if expected else [])
+
+
 def _run_phase(tmp_path, *, required="true", migrate_status="0", stop_status="0", retry=False):
     functions = SCRIPT[SCRIPT.index("write_migration_maintenance_state() {"):
                        SCRIPT.index("\nis_additive_migration_only_release()")]

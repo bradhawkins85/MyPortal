@@ -55,8 +55,12 @@ shorter one. Copy it off the server with the environment file.
 
 ### Pre-upgrade backup
 
-Every `upgrade.sh` run takes a database-only backup before migrations execute.
-The backup is labelled `before-<first 12 chars of the target git SHA>`.
+When an update has database migrations to apply, `upgrade.sh` takes a
+database-only backup before they run. The backup is labelled
+`before-<first 12 chars of the target git SHA>`. Updates that don't change
+the database, such as a typo fix or a page redesign, skip this backup so
+they finish faster. If the check for pending migrations fails, the backup
+is taken anyway.
 If the backup fails, the upgrade is **aborted** and the previous release
 continues serving. Set `SKIP_PRE_UPGRADE_BACKUP=true` in the environment
 file to disable this safety net (not recommended).
