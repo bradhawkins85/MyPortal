@@ -102,7 +102,8 @@ async def test_lookup_staff_by_phone_no_match():
     with patch.object(repo.db, "fetch_one", new_callable=AsyncMock) as mock_fetch_one:
         mock_fetch_one.return_value = None
         
-        result = await repo._lookup_staff_by_phone("+9999999999")
+        with patch.object(repo.db, "fetch_all", new_callable=AsyncMock, return_value=[]):
+            result = await repo._lookup_staff_by_phone("+9999999999")
         
         assert result is None
 

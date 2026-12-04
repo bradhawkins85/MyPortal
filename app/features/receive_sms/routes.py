@@ -13,7 +13,7 @@ from app.api.dependencies.api_keys import require_api_key
 from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
 from app.core.logging import log_error, log_info
-from app.core.phone_utils import phone_match_variants
+from app.repositories import phone_contacts
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent
 from app.services import ai_ticket_matching
@@ -90,67 +90,20 @@ def _decode_message(value: str) -> str:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Message must be valid base64 encoded UTF-8") from exc
 
 
-_NATIONAL_NUMBER_DIGITS = 9
-
-
-def _phone_digits(value: Any) -> str:
-    """ASCII digits only, so any spacing, punctuation or invisible characters are ignored."""
-    return re.sub(r"[^0-9]", "", str(value or ""))
-
-
-def _digits_like_pattern(digits: str) -> str:
-    """LIKE pattern matching ``digits`` in order with anything between them."""
-    return "%" + "%".join(digits)
-
-
-def _pick_phone_match(rows: list[dict[str, Any]], columns: tuple[str, ...], phone: str) -> dict[str, Any] | None:
-    """Choose the row whose number is the sender's, preferring a full-number match."""
-    sender = _phone_digits(phone)
-    variants = set(phone_match_variants(phone)) | {sender}
-    national = sender[-_NATIONAL_NUMBER_DIGITS:]
-    suffix_match = None
-    for column in columns:
-        for row in rows:
-            stored = _phone_digits(row.get(column))
-            if len(stored) < _NATIONAL_NUMBER_DIGITS:
-                continue
-            if stored in variants:
-                return row
-            if suffix_match is None and stored[-_NATIONAL_NUMBER_DIGITS:] == national:
-                suffix_match = row
-    return suffix_match
-
-
 async def _find_contact(phone: str) -> dict[str, Any]:
     """Find the user or staff contact whose phone number matches the SMS sender.
 
-    Senders arrive as ``+61400000000`` while numbers may be stored as
-    ``0400 000 000`` (sometimes with non-breaking spaces from imports), so
-    numbers are compared on their digits alone: the database narrows the
-    rows to those containing the sender's last nine digits in order, and the
-    match is confirmed here.
+    Numbers are compared on their digits alone (see
+    :mod:`app.repositories.phone_contacts`), so ``+61400000000`` matches a
+    contact saved as ``0400 000 000``. Users are checked before staff.
     """
-    empty = {"requester_id": None, "requester_staff_id": None, "company_id": None}
-    sender = _phone_digits(phone)
-    if len(sender) < _NATIONAL_NUMBER_DIGITS:
-        return empty
-    pattern = _digits_like_pattern(sender[-_NATIONAL_NUMBER_DIGITS:])
-    users = await db.fetch_all(
-        "SELECT id, company_id, mobile_phone FROM users WHERE mobile_phone LIKE %s ORDER BY id ASC LIMIT 50",
-        (pattern,),
-    )
-    user = _pick_phone_match(list(users or []), ("mobile_phone",), phone)
+    user = await phone_contacts.find_user_by_phone(phone)
     if user:
         return {"requester_id": int(user["id"]), "requester_staff_id": None, "company_id": user.get("company_id")}
-    staff_rows = await db.fetch_all(
-        "SELECT id, company_id, mobile_phone, landline_phone FROM staff "
-        "WHERE mobile_phone LIKE %s OR landline_phone LIKE %s ORDER BY id ASC LIMIT 50",
-        (pattern, pattern),
-    )
-    staff = _pick_phone_match(list(staff_rows or []), ("mobile_phone", "landline_phone"), phone)
+    staff = await phone_contacts.find_staff_by_phone(phone)
     if staff:
         return {"requester_id": None, "requester_staff_id": int(staff["id"]), "company_id": staff.get("company_id")}
-    return empty
+    return {"requester_id": None, "requester_staff_id": None, "company_id": None}
 
 
 async def _link_ticket_to_contact(ticket: dict[str, Any], contact: dict[str, Any]) -> dict[str, Any]:

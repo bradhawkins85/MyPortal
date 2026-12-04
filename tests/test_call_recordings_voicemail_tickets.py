@@ -76,7 +76,7 @@ def voicemail_env(monkeypatch):
     async def allowed(_recording):
         return True
 
-    from app.repositories import users as users_repo
+    from app.repositories import phone_contacts
     from app.services import tickets as tickets_service
 
     monkeypatch.setattr(service.call_recordings_repo, "get_call_recording_by_id", get_recording)
@@ -85,7 +85,7 @@ def voicemail_env(monkeypatch):
     monkeypatch.setattr(service.call_recordings_repo, "link_recording_to_ticket", link)
     monkeypatch.setattr(service.call_recordings_repo, "set_ai_match_result", set_result)
     monkeypatch.setattr(service.call_recordings_repo, "get_staff_company_id", staff_company)
-    monkeypatch.setattr(users_repo, "get_user_by_phone", no_user)
+    monkeypatch.setattr(phone_contacts, "find_user_by_phone", no_user)
     monkeypatch.setattr(tickets_service, "create_ticket", create_ticket)
     monkeypatch.setattr(tickets_service, "resolve_status_or_default", default_status)
     monkeypatch.setattr(service, "summarize_transcription", summary)
@@ -175,6 +175,8 @@ async def test_already_linked_voicemail_is_not_ticketed_twice(voicemail_env):
 
 @pytest.mark.asyncio
 async def test_staff_contact_lookup_matches_landline_by_national_number(monkeypatch):
+    from app.repositories import phone_contacts
+
     queries = []
 
     async def no_mobile(_phone):
@@ -182,14 +184,17 @@ async def test_staff_contact_lookup_matches_landline_by_national_number(monkeypa
 
     async def fetch_one(sql, params):
         queries.append((sql, params))
-        if "landline_phone, ''" in sql and params == ("%407638672",):
-            return {"id": 21}
         return None
+
+    async def fetch_all(sql, params):
+        queries.append((sql, params))
+        return [{"id": 21, "company_id": 3, "mobile_phone": None, "landline_phone": "(07)\u00a03763 8672"}]
 
     monkeypatch.setattr(repo, "lookup_staff_by_phone", no_mobile)
     monkeypatch.setattr(repo.db, "fetch_one", fetch_one)
+    monkeypatch.setattr(phone_contacts.db, "fetch_all", fetch_all)
 
-    assert await repo.lookup_staff_contact_by_phone("61407638672") == 21
+    assert await repo.lookup_staff_contact_by_phone("61737638672") == 21
     for sql, params in queries:
-        assert "%s" in sql and "61407638672" not in sql
-        assert len(params) == 1
+        assert "%s" in sql and "61737638672" not in sql
+        assert sql.count("%s") == len(params)
