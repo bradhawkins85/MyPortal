@@ -1,7 +1,7 @@
 # Native customer booking and Google Calendar free/busy — design
 
 Date: 2026-12-04
-Status: approved in conversation, pending written-doc approval
+Status: decisions agreed in conversation; pending written-doc approval
 
 ## Intent
 
@@ -28,10 +28,17 @@ offered times they are genuinely free.
 - The customer books the ticket's **assigned technician** only.
 - The customer chooses a **booking kind** (e.g. Phone call, Onsite visit),
   then a **duration** from that kind's list, then a **start time**.
-- Start times are on a **15-minute grid** within the working hours in the
-  scheduling settings. A start is offered only when the whole duration is free
+- Start times are on a **15-minute grid** within MyPortal's own (global)
+  **business hours**, excluding closure days. A start is offered only when the whole duration is free
   of the technician's appointments, Microsoft 365 busy time and Google busy
   time.
+- The same link lets the customer **reschedule or cancel** their booking
+  while the ticket stays open, and book again after a cancellation.
+- The customer receives a **confirmation email with a calendar entry**
+  (`.ics`) on booking, and an update on reschedule or cancellation.
+- **Phone calls** require a contact number: prefilled from the requester,
+  and asked for when we have none. **Onsite visits** prefill the location
+  from the company's address, editable by the customer.
 - A confirmed booking becomes a normal scheduling appointment on the ticket,
   so the dispatch board, M365 calendar write, ticket note and the
   `appointments.scheduled` automation event all work as they do today.
@@ -42,8 +49,6 @@ offered times they are genuinely free.
 
 - Booking with a technician other than the assigned one, round-robin or team
   pools.
-- Customer-facing rescheduling or cancellation (staff do this from the board
-  or ticket as today). A later follow-up.
 - Writing appointments into Google calendars (M365 write-back stays as is).
 - Payments, intake questionnaires, multiple event types per technician,
   embeddable widgets, or the rest of cal.com's feature set.
@@ -53,8 +58,9 @@ offered times they are genuinely free.
 
 - Reading or storing any Google event detail (title, attendees, location).
   The OAuth scopes must make this impossible, not just our code.
-- A booking link that lets someone see or book on a ticket other than the one
-  it was issued for, or that keeps working after the ticket's booking is made.
+- A booking link that lets someone see, book, move or cancel anything on a
+  ticket other than the one it was issued for, or that keeps working after
+  the ticket is closed.
 - Double-booking a technician because busy data was stale.
 - Showing billing codes (labour types) to the customer.
 - A separate design system for the booking page.
@@ -118,7 +124,10 @@ Add to `scheduling_settings`:
 - `booking_mode` — `external` (default, preserves today) or `native`.
 - `booking_min_notice_minutes` — default 120.
 - `booking_horizon_days` — default 30, capped at `BUSY_LOOKAHEAD_DAYS` (60).
-- `booking_link_ttl_days` — how long an issued link stays valid, default 14.
+- `booking_link_ttl_days` — how long an issued link stays valid, default 30
+  (the link is reusable while the ticket is open, so this only bounds very old
+  emails; reissued on each email).
+- `booking_emails` — email customers about their bookings, default on.
 
 Shown on the scheduling settings card (super admins) as a segmented control
 *External booking link* / *MyPortal booking*, with plain help text.
@@ -139,6 +148,9 @@ Add to `booking_kinds`:
 - `duration_options` — JSON list of minutes, e.g. `[5, 15, 30, 60]` for calls,
   `[60, 120, 240, 480]` for onsite.
 - `default_duration_minutes` — must be one of the options.
+- `requires_phone` / `requires_address` — which contact detail the booking
+  page asks for (§4). Defaults: phone on *Phone call*, address on *Onsite
+  visit*.
 - `default_labour_type_id` — nullable FK to labour types; applied to time
   logged against appointments of this kind where the existing time-entry flow
   supports a default (builder to wire to the existing appointment/time
@@ -158,10 +170,20 @@ merge.
   `booking_link_ttl_days`. Pattern as `ticket_attachments`.
 - The token is valid only while: the ticket exists and its status is not a
   closed-type status (any status the ticket status model treats as closed, not
-  just the names "resolved"/"closed") *(builder's call, noted)*,
-  its assigned technician still matches `u`, and the ticket has **no upcoming
-  scheduled appointment created through this booking flow** (so one link =
-  one booking; once used it shows the confirmation instead).
+  just the names "resolved"/"closed") *(builder's call, noted)*, and its
+  assigned technician still matches `u`.
+- The link is **reusable while the ticket is open**. Opening it shows:
+  - no upcoming customer booking → the booking flow;
+  - an upcoming customer booking (`source='customer_booking'`, status
+    scheduled) → that booking with *Reschedule* and *Cancel booking*.
+    Reschedule reuses the slot picker and moves the same appointment;
+    cancel sets it cancelled via the existing `set_status`. After a cancel
+    the link offers booking again.
+  - At most one upcoming customer booking per ticket at a time; a confirm
+    while one exists is treated as a reschedule of it (idempotent on
+    double-submit).
+  - Staff-created appointments on the ticket are shown read-only ("You also
+    have …") and cannot be moved or cancelled from the link.
 - The `n` nonce lets staff invalidate links: store `booking_nonce` on the
   ticket (new nullable column); regenerating it (on reassignment, or a staff
   *Reset booking link* action) invalidates older links.
@@ -181,7 +203,10 @@ Public routes (no session required, token in path), in the scheduling pack:
 - `GET /book/{token}` — the page.
 - `GET /book/{token}/slots?kind=…&duration=…&from=YYYY-MM-DD` — JSON of
   available start times for a window of days.
-- `POST /book/{token}` — confirm. No session, so no session CSRF; the signed
+- `POST /book/{token}` — confirm a new booking.
+- `POST /book/{token}/reschedule` and `POST /book/{token}/cancel` — act on the
+  ticket's upcoming customer booking only.
+- For all three: No session, so no session CSRF; the signed
   token plus a per-render form nonce bound to the token serves as the CSRF
   equivalent. Rate-limited per token and per IP.
 
@@ -201,6 +226,19 @@ public pages; builder to pick the closest existing public template):
                                          [ Confirm booking ]
 ```
 
+- After choosing a kind, a **contact** step appears when needed:
+  - Phone-call kinds (mark kinds with a `requires_phone` flag in the kind
+    editor; on by default for *Phone call*): a phone number field prefilled
+    from the requester's phone (user record / ticket requester). If none is
+    known the field is empty and required, with "We'll call you on this
+    number". The number is stored on the appointment (in its location/notes
+    field, builder's choice of column) *and* saved to the requester's
+    profile **only if their profile has no number** *(my call)*.
+  - Onsite kinds (`requires_address` flag; on by default for *Onsite
+    visit*): an address field prefilled from the ticket's company address,
+    editable, stored as the appointment location.
+  - All kinds: an optional "Anything we should know?" notes box, added to
+    the appointment and the ticket note.
 - Kinds are choice cards; durations a segmented control defaulting to the
   kind's default; days a horizontal strip; times a grid of buttons.
 - Times are displayed in the scheduling time zone (stated on the page); the
@@ -208,7 +246,18 @@ public pages; builder to pick the closest existing public template):
 - Works without JavaScript: the server renders slots for the selected
   kind/duration/day via query parameters and a plain form post.
 - After confirming: a confirmation view with the time, technician and kind,
-  and an *Add to calendar* `.ics` download.
+  an *Add to calendar* `.ics` download, and *Reschedule* / *Cancel booking*.
+
+**Emails.** On book, reschedule and cancel, send the ticket requester an email
+(through the existing outbound mail path and message-template conventions)
+with the time in the scheduling time zone, technician, kind, location or
+phone number, the ticket link and the booking link. Book and reschedule
+attach an `.ics` (`METHOD:REQUEST`, stable `UID` per appointment, incremented
+`SEQUENCE` on reschedule); cancel attaches `METHOD:CANCEL` with the same UID
+so calendar apps update or remove the entry. Default on; a setting
+*Email customers about their bookings* turns it off. Staff-made changes to a
+customer booking from the board also send the update/cancel email
+*(my call: otherwise the customer's calendar entry goes stale)*.
 
 ### 5. Slot calculation
 
@@ -218,17 +267,19 @@ Pure function in `app/services/scheduling.py`, unit-testable:
 available_starts(day_window, duration, busy_intervals, now, min_notice, step=15)
 ```
 
-- Candidates: every 15 minutes from the working-day start (scheduling time
-  zone) such that `start + duration <= working-day end`.
+- Open time comes from MyPortal's **global business-hours schedule**
+  (`business_hours.get_schedule(None)` — the primary company's hours, with
+  global closures such as public holidays), via `iter_open_intervals`. If no
+  global schedule is configured, fall back to the scheduling settings'
+  `day_start_hour`–`day_end_hour`, Monday to Friday *(my call)*.
+- Candidates: every 15 minutes from each open interval's start (aligned to the
+  quarter hour in the schedule's time zone) such that the whole duration fits
+  inside that open interval. A booking never spans a break or closing time.
 - Excluded when `start < now + min_notice`, beyond the horizon, or when
   `[start, start+duration)` overlaps any busy interval (half-open, so
   back-to-back is allowed).
 - Busy intervals = the technician's scheduled appointments + all
   `technician_busy_times` rows (both sources).
-- Working days: use whatever the scheduling settings already define; if only
-  hours exist, weekends are excluded by default (builder: confirm what
-  `Settings` holds and use it; add a working-days setting only if absent,
-  defaulting Mon–Fri).
 
 On confirm:
 
@@ -306,7 +357,11 @@ New dependency: none required — use `httpx` for OAuth and the API.
 
 - Unit: `available_starts` (grid, duration fit, overlaps, back-to-back,
   min notice, horizon, DST day in the scheduling zone).
-- Unit: token valid/expired/wrong technician/rotated nonce/used.
+- Unit: token valid/expired/wrong technician/rotated nonce/closed ticket;
+  reusable after cancel; confirm with an existing booking reschedules.
+- Unit: `.ics` REQUEST/CANCEL with stable UID and SEQUENCE.
+- Route tests: phone kind with no known number requires one; onsite prefills
+  company address; reschedule/cancel cannot touch staff-created appointments.
 - Unit: Google free/busy response → busy blocks; source-scoped replace does
   not touch the other source.
 - Route tests: booking page renders per mode; confirm success; confirm on a
@@ -326,8 +381,7 @@ New dependency: none required — use `httpx` for OAuth and the API.
 
 - Exact public page template/layout to extend.
 - How `default_labour_type_id` reaches time entries (see §2).
-- Whether working days already exist in settings (see §5).
 - Splitting the work into independently shippable steps — suggested order:
   (1) busy-time `source` column + source-scoped replace; (2) booking-kind
   rules; (3) booking mode + signed links + booking page; (4) Google
-  connection and sync.
+  connection and sync; (5) reschedule/cancel and booking emails.
