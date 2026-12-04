@@ -1,0 +1,7 @@
+{
+  "guid": "74cfe8ba-e95f-41bd-8d82-d23551f1a84a",
+  "occurred_at": "2026-12-04T11:07Z",
+  "change_type": "Fix",
+  "summary": "A phone number a customer gives when booking is now saved on their staff contact and shown in the booking note on the ticket",
+  "content_hash": "33beaffbfca3933e7e2b2d9ba2aca5e764f382a9cc89782490d8007833ed58be"
+}
