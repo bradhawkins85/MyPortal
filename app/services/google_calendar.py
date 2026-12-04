@@ -19,6 +19,7 @@ import base64
 import hashlib
 import secrets
 from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -43,6 +44,7 @@ CALLBACK_PATH = "/admin/profile/google-calendar/callback"
 FLOW = "google_calendar"
 TIMEOUT = 15.0
 MAX_CALENDARS = 50
+FREEBUSY_WINDOW = timedelta(days=30)
 
 
 class GoogleError(Exception):
@@ -247,3 +249,115 @@ def profile_state(row: Mapping[str, Any] | None) -> dict[str, Any]:
         "sync_error": row.get("sync_error") or "",
         "calendars": [{**item, "selected": item.get("id") in selected} for item in row.get("calendars") or []],
     }
+
+
+def _rfc3339(value: datetime) -> str:
+    if value.tzinfo:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+
+
+def _merge(spans: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime, str]]:
+    merged: list[list[datetime]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(start, end, "busy") for start, end in merged]
+
+
+async def _free_busy(token: str, calendar_ids: list[str], start: datetime,
+                     end: datetime) -> tuple[list[tuple[datetime, datetime, str]], dict[str, str]]:
+    """Busy blocks across the calendars (naive UTC, merged) and any per-calendar errors."""
+
+    spans: list[tuple[datetime, datetime]] = []
+    errors: dict[str, str] = {}
+    window_start = start
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        while window_start < end:
+            window_end = min(end, window_start + FREEBUSY_WINDOW)
+            response = await client.post(FREEBUSY_URL, headers={"Authorization": f"Bearer {token}"}, json={
+                "timeMin": _rfc3339(window_start), "timeMax": _rfc3339(window_end),
+                "items": [{"id": calendar_id} for calendar_id in calendar_ids],
+            })
+            if response.status_code != 200:
+                error, description = _error(response)
+                raise GoogleError(f"Google wouldn't share free/busy: {description or error or response.status_code}")
+            for calendar_id, result in (response.json().get("calendars") or {}).items():
+                if not isinstance(result, Mapping):
+                    continue
+                for problem in result.get("errors") or []:
+                    errors[str(calendar_id)] = str((problem or {}).get("reason") or "error")
+                for busy in result.get("busy") or []:
+                    busy_start, busy_end = _utc((busy or {}).get("start")), _utc((busy or {}).get("end"))
+                    if busy_start and busy_end and busy_end > busy_start:
+                        spans.append((max(busy_start, start), min(busy_end, end)))
+            window_start = window_end
+    return _merge([span for span in spans if span[1] > span[0]]), errors
+
+
+async def free_busy(token: str, calendar_ids: list[str], start: datetime,
+                    end: datetime) -> list[tuple[datetime, datetime, str]]:
+    """Busy blocks ``(start, end, "busy")`` in naive UTC across the calendars, overlaps merged."""
+
+    blocks, _errors = await _free_busy(token, calendar_ids, start, end)
+    return blocks
+
+
+async def sync_user(user_id: int, settings: Settings, *, start: datetime, end: datetime, now: datetime) -> None:
+    """Replace the technician's Google busy time over ``start``–``end``.
+
+    Raises on failure (after recording it on the connection); the stored busy time is then left as it was.
+    """
+
+    from app.repositories import appointments as appointments_repo
+
+    row = await google_repo.get(user_id)
+    if not row:
+        return
+    known = {str(item.get("id")): str(item.get("summary") or item.get("id")) for item in row["calendars"]}
+    selected = [calendar_id for calendar_id in row["selected_calendar_ids"] if calendar_id in known]
+    if not selected:
+        await appointments_repo.replace_busy_times(user_id, start, end, [], synced_at=now, source="google")
+        await google_repo.record_sync(user_id, synced_at=now, error=None)
+        return
+    try:
+        token = await access_token(user_id, settings)
+        blocks, errors = await _free_busy(token, selected, start, end)
+    except GoogleReconnectRequired:
+        raise
+    except Exception as exc:
+        message = str(exc) or type(exc).__name__
+        await google_repo.record_sync(user_id, synced_at=row.get("synced_at"), error=message)
+        raise
+    await appointments_repo.replace_busy_times(user_id, start, end, blocks, synced_at=now, source="google")
+    problem = "; ".join(f"{known.get(calendar_id, calendar_id)}: {reason}" for calendar_id, reason in errors.items())
+    await google_repo.record_sync(user_id, synced_at=now, error=problem or None)
+
+
+async def sync_all(settings: Settings, *, start: datetime, end: datetime, now: datetime) -> int:
+    """Import Google busy time for every connection that works. Returns how many were updated."""
+
+    if not settings.google_configured:
+        return 0
+    updated = 0
+    for row in await google_repo.list_all():
+        if row.get("status") == "needs_reconnect":
+            continue
+        try:
+            await sync_user(int(row["user_id"]), settings, start=start, end=end, now=now)
+            updated += 1
+        except Exception as exc:  # noqa: BLE001 - one technician must not stop the others
+            logger.warning("Could not read Google free/busy for user {}: {}", row.get("user_id"), exc)
+    return updated

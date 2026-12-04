@@ -856,19 +856,35 @@ async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8
             await asyncio.wait_for(_m365(), timeout)
         except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
             logger.warning("Could not refresh Microsoft 365 busy time for technician {}: {}", technician_user_id, exc)
+    if settings.google_configured:
+        from app.services import google_calendar
+
+        try:
+            await asyncio.wait_for(google_calendar.sync_user(int(technician_user_id), settings, start=start, end=end,
+                                                             now=now), timeout)
+        except Exception as exc:  # noqa: BLE001 - stored busy time is used instead
+            logger.warning("Could not refresh Google busy time for technician {}: {}", technician_user_id, exc)
 
 
 async def sync_busy_times(*, now: datetime | None = None) -> int:
-    """Import every technician's busy time. Returns how many technicians were updated."""
+    """Import every technician's busy time from Microsoft 365 and Google, each when set up.
 
-    from app.services import m365 as m365_service
+    Returns how many calendar imports succeeded.
+    """
+
+    from app.services import google_calendar
 
     settings = await load_settings()
-    if not settings.calendar_sync:
-        return 0
     now = now or _utcnow()
     start = now - timedelta(days=BUSY_LOOKBACK_DAYS)
     end = now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
+    updated = await _sync_m365_busy(settings, start, end, now) if settings.calendar_sync else 0
+    return updated + await google_calendar.sync_all(settings, start=start, end=end, now=now)
+
+
+async def _sync_m365_busy(settings: Settings, start: datetime, end: datetime, now: datetime) -> int:
+    from app.services import m365 as m365_service
+
     errors: list[str] = []
     updated = 0
     try:
