@@ -107,6 +107,7 @@ from app.api.routes import (
     tickets as tickets_api,
     tray as tray_api,
     tray_deployment as tray_deployment_api,
+    unifi_talk as unifi_talk_api,
     users,
     vault as vault_api,
     wol as wol_api,
@@ -1688,6 +1689,7 @@ app.include_router(email_tracking_api.router)
 app.include_router(email_blocklist_api.router)
 app.include_router(automations_api.router)
 app.include_router(modules_api.router)
+app.include_router(unifi_talk_api.router)
 app.include_router(system.router)
 app.include_router(service_status_api.router)
 app.include_router(backup_jobs_api.router)
