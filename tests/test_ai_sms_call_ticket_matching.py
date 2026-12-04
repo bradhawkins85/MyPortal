@@ -365,6 +365,36 @@ def test_call_recording_filed_into_matching_ticket_with_tasks(monkeypatch, call_
     assert call_env["results"][-1][1] == "matched"
     assert call_env["matched_ticket_ids"][-1] == 10
     assert call_env["events"] == 1
+    assert reply["minutes_spent"] == 3
+    assert reply["labour_type_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("recording", "expected"),
+    [
+        ({"duration_seconds": 1}, 1),
+        ({"duration_seconds": 60}, 1),
+        ({"duration_seconds": 61}, 2),
+        ({"duration_seconds": 125, "minutes_spent": 1}, 3),
+        ({"duration_seconds": None, "minutes_spent": 4}, 4),
+        ({"duration_seconds": 0}, None),
+        ({}, None),
+    ],
+)
+def test_call_minutes_spent_rounds_up_to_whole_minute(recording, expected):
+    assert call_recordings_service._call_minutes_spent(recording) == expected
+
+
+def test_call_recording_entry_uses_recording_labour_type(monkeypatch, call_env):
+    async def analyse(_transcript, _candidates, call_context=None):
+        return {"ticket_id": 10, "reason": "Follow-up", "notes": "Notes", "tasks": []}
+
+    monkeypatch.setattr(ai_ticket_matching, "analyse_call_for_ticket", analyse)
+    call_env["recording"]["labour_type_id"] = 6
+
+    asyncio.run(call_recordings_service.file_recording_to_open_ticket(3))
+
+    assert call_env["replies"][0]["labour_type_id"] == 6
 
 
 def test_call_recording_without_match_writes_nothing(monkeypatch, call_env):

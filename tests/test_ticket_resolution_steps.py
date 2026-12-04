@@ -70,11 +70,13 @@ def test_admin_ticket_template_exposes_resolution_controls():
 
     assert 'name="isResolutionStep"' in template
     assert 'name="isNotResolutionStep"' in template
-    assert 'value="excluded"' in template
     assert 'data-ticket-resolution-panel' in template
     assert 'name="resolutionSteps"' in template
     assert 'data-resolution-reprocess' in template
-    assert 'replies/{{ reply.id }}/resolution-step' in template
+    assert 'tickets/_history_entry_menu.html' in template
+    entry_menu = Path("app/templates/tickets/_history_entry_menu.html").read_text(encoding="utf-8")
+    assert 'replies/{{ reply.id }}/resolution-step' in entry_menu
+    assert 'value="excluded"' in entry_menu
     assert "Resolution step" in template
     assert template.index("AI Summary") < template.index("data-ticket-resolution-panel")
     assert template.index("data-ticket-resolution-panel") < template.index("data-ticket-tasks-card")

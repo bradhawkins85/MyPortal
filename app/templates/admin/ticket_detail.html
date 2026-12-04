@@ -1990,7 +1990,7 @@
                                   ⏱️ {{ reply.minutes_spent }} minute{{ 's' if reply.minutes_spent != 1 else '' }}
                                 </span>
                               {% endif %}
-                              {% if not reply.external_reference %}
+                              {% if not reply.external_reference or reply.minutes_spent is not none %}
                                 <span class="timeline__chip {{ 'timeline__chip--billable' if reply.is_billable else 'timeline__chip--nonbillable' }}">
                                   {{ 'Billable' if reply.is_billable else 'Non-billable' }}
                                 </span>
@@ -2001,25 +2001,6 @@
                             </span>
                           </div>
                           <div class="timeline__header-controls">
-                            {% with history_entry_type='reply', history_entry_id=reply.id %}
-                              {% include "tickets/_history_delete.html" %}
-                            {% endwith %}
-                            <button
-                              type="button"
-                              class="button button--ghost button--icon timeline__edit-button"
-                              {% if reply.is_split_hidden %}hidden disabled{% endif %}
-                              data-reply-edit
-                              aria-label="Edit time entry"
-                              aria-controls="reply-time-modal"
-                              aria-haspopup="dialog"
-                              title="Edit time entry"
-                            >
-                              <span class="visually-hidden">Edit time entry</span>
-                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                                <path d="M20.71 7.04a1 1 0 0 0 0-1.41L18.37 3.3a1 1 0 0 0-1.41 0L6 14.25V18h3.75l10.96-10.96Z" />
-                                <path d="M5 20h14a1 1 0 1 0 0-2H5a1 1 0 1 0 0 2Z" />
-                              </svg>
-                            </button>
                             {% if reply.is_ai and not reply.is_split_hidden %}
                             <button
                               type="button"
@@ -2032,6 +2013,9 @@
                               {% if ticket_ai_opted_out %}disabled aria-disabled="true"{% endif %}
                             ><span aria-hidden="true">🤖</span></button>
                             {% endif %}
+                            {% with history_view='admin', show_time_actions=True, show_resolution_actions=True %}
+                              {% include "tickets/_history_entry_menu.html" %}
+                            {% endwith %}
                           </div>
                         </header>
                         <div class="timeline__body">
@@ -2057,12 +2041,6 @@
                           >
                             Expand message
                           </button>
-                          <form action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/resolution-step" method="post" class="form-actions">
-                            {% include "partials/csrf.html" %}
-                            <button type="submit" name="state" value="resolution" class="button button--ghost button--small"{% if reply.is_resolution_step %} disabled aria-pressed="true"{% endif %}>Mark as resolution step</button>
-                            <button type="submit" name="state" value="excluded" class="button button--ghost button--small"{% if reply.is_not_resolution_step %} disabled aria-pressed="true"{% endif %}>Not a resolution step</button>
-                            {% if reply.is_resolution_step or reply.is_not_resolution_step %}<button type="submit" name="state" value="neutral" class="button button--ghost button--small">Clear selection</button>{% endif %}
-                          </form>
                         </div>
                       </article>
                     {% endif %}

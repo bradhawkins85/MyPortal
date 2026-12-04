@@ -599,8 +599,8 @@
                             {% endif %}
                           </span>
                         </div>
-                        {% with history_entry_type="reply", history_entry_id=reply.id, history_view='portal' %}
-                          {% include "tickets/_history_delete.html" %}
+                        {% with history_view='portal', show_time_actions=False, show_resolution_actions=(has_helpdesk_access or is_super_admin) %}
+                          {% include "tickets/_history_entry_menu.html" %}
                         {% endwith %}
                       </header>
                       <div class="timeline__body">
@@ -623,14 +623,6 @@
                           </button>
                         {% else %}
                           <p class="text-muted">No content provided.</p>
-                        {% endif %}
-                        {% if has_helpdesk_access or is_super_admin %}
-                        <form action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/resolution-step" method="post" class="form-actions">
-                          {% include "partials/csrf.html" %}
-                          <button type="submit" name="state" value="resolution" class="button button--ghost button--small"{% if reply.is_resolution_step %} disabled aria-pressed="true"{% endif %}>Mark as resolution step</button>
-                          <button type="submit" name="state" value="excluded" class="button button--ghost button--small"{% if reply.is_not_resolution_step %} disabled aria-pressed="true"{% endif %}>Not a resolution step</button>
-                          {% if reply.is_resolution_step or reply.is_not_resolution_step %}<button type="submit" name="state" value="neutral" class="button button--ghost button--small">Clear selection</button>{% endif %}
-                        </form>
                         {% endif %}
                       </div>
                     </article>

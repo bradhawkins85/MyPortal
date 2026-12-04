@@ -4680,6 +4680,43 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   margin-left: auto;
 }
 
+/* Per-entry actions menu in the conversation history (tickets/_history_entry_menu.html). */
+.timeline-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.timeline-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.timeline-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.timeline-menu[open] > .timeline-menu__panel {
+  display: block;
+}
+
+.timeline-menu__form {
+  margin: 0;
+}
+
+.timeline-menu .dropdown__item {
+  display: block;
+  white-space: nowrap;
+}
+
+.timeline-menu .dropdown__item[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.timeline-menu .dropdown__item--danger {
+  color: var(--color-danger);
+}
+
 .timeline__timestamp {
   font-weight: 600;
   color: rgba(226, 232, 240, 0.85);
