@@ -137,6 +137,39 @@ def _whispercpp_beam_size() -> int:
     return min(max(value, 1), 10)
 
 
+# Whisper returns nothing until the whole file is transcribed, so a long call
+# needs a much longer wait than a short one: on CPU a 57-minute recording can
+# easily take more than the old fixed five minutes. The wait is the minimum
+# (``TRANSCRIPTION_TIMEOUT_SECONDS``) plus twice the audio length, capped.
+DEFAULT_TRANSCRIPTION_TIMEOUT_SECONDS = 300.0
+MAX_TRANSCRIPTION_TIMEOUT_SECONDS = 4 * 3600.0
+UNKNOWN_DURATION_TIMEOUT_SECONDS = 3600.0
+_TIMEOUT_PER_AUDIO_SECOND = 2.0
+_CONNECT_TIMEOUT_SECONDS = 30.0
+
+
+def _minimum_timeout_seconds() -> float:
+    raw = os.getenv("TRANSCRIPTION_TIMEOUT_SECONDS", "").strip()
+    try:
+        value = float(raw) if raw else DEFAULT_TRANSCRIPTION_TIMEOUT_SECONDS
+    except ValueError:
+        return DEFAULT_TRANSCRIPTION_TIMEOUT_SECONDS
+    return min(max(value, 30.0), MAX_TRANSCRIPTION_TIMEOUT_SECONDS)
+
+
+def transcription_timeout(duration_seconds: float | None) -> httpx.Timeout:
+    """Return the HTTP timeout for transcribing audio *duration_seconds* long."""
+
+    minimum = _minimum_timeout_seconds()
+    duration = _as_float(duration_seconds)
+    if duration is None or duration <= 0:
+        wait = max(minimum, UNKNOWN_DURATION_TIMEOUT_SECONDS)
+    else:
+        wait = minimum + duration * _TIMEOUT_PER_AUDIO_SECOND
+    wait = min(wait, MAX_TRANSCRIPTION_TIMEOUT_SECONDS)
+    return httpx.Timeout(wait, connect=_CONNECT_TIMEOUT_SECONDS)
+
+
 def build_asr_request(
     engine: str,
     base_url: str,
