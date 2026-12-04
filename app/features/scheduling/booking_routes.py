@@ -28,6 +28,7 @@ from app.services import booking_emails, booking_links, customer_booking, schedu
 router = APIRouter(tags=["Customer booking"])
 
 PATH = "/public/book/{token}"
+MONTH_PATTERN = r"^\d{4}-\d{2}$"
 NOT_AVAILABLE = "This booking link isn't available. Reply to your ticket email and we'll sort out a time."
 
 
@@ -64,13 +65,14 @@ def _unavailable(request: Request) -> HTMLResponse:
 
 
 async def _page(request: Request, context: customer_booking.Context, token: str, *, kind: Any = None,
-                duration: Any = None, day: Any = None, errors: dict[str, str] | None = None,
+                duration: Any = None, day: Any = None, month: Any = None, errors: dict[str, str] | None = None,
                 posted: dict[str, Any] | None = None, booked: dict[str, Any] | None = None,
                 cancelled: bool = False, status_code: int = status.HTTP_200_OK) -> HTMLResponse:
     if not context.technician:
         return _render(request, {"unassigned": True, "ticket_number": context.ticket.get("ticket_number")
                                  or context.ticket.get("id"), "ticket_subject": context.ticket.get("subject") or ""})
-    state = await customer_booking.page_state(context, token=token, kind_key=kind, duration=duration, day=day)
+    state = await customer_booking.page_state(context, token=token, kind_key=kind, duration=duration, day=day,
+                                               month=month)
     return _render(request, {"state": state, "errors": errors or {}, "posted": posted or {},
                              "booked": customer_booking.public_booking(booked, context.settings),
                              "cancelled": cancelled},
@@ -82,20 +84,25 @@ async def _page(request: Request, context: customer_booking.Context, token: str,
                         "booking link; no sign-in. Never shows the customer's contact details.")
 async def booking_page(request: Request, token: str, kind: str | None = Query(default=None, max_length=16),
                        duration: int | None = Query(default=None, ge=1, le=1440),
-                       day: date | None = Query(default=None)):
+                       day: date | None = Query(default=None),
+                       month: str | None = Query(default=None, pattern=MONTH_PATTERN)):
     context = await _context(token)
     if context is None:
         return _unavailable(request)
     await customer_booking.refresh_busy_for_page(context)
-    return await _page(request, context, token, kind=kind, duration=duration, day=day)
+    return await _page(request, context, token, kind=kind, duration=duration, day=day, month=month)
 
 
 @router.get(PATH + "/slots", summary="Free start times for a booking",
-            description="Start times (UTC, with local labels) the customer can book for a kind and length, "
-                        "grouped by day in the scheduling time zone.")
+            description="Start times (UTC, with 24- and 12-hour local labels) the customer can book for a kind "
+                        "and length, grouped by day in the scheduling time zone. With ``month`` (YYYY-MM) the "
+                        "answer covers that whole calendar month and adds a ``calendar`` of its weeks; "
+                        "otherwise ``days`` days from ``from``.")
 async def booking_slots(token: str, kind: str = Query(..., max_length=16), duration: int | None = Query(default=None),
                         start_day: date | None = Query(default=None, alias="from"),
-                        days: int = Query(default=customer_booking.SLOT_DAYS, ge=1, le=14)):
+                        days: int = Query(default=customer_booking.SLOT_DAYS, ge=1, le=14),
+                        month: str | None = Query(default=None, pattern=MONTH_PATTERN),
+                        day: date | None = Query(default=None)):
     context = await _context(token)
     if context is None or not context.technician:
         return JSONResponse({"detail": NOT_AVAILABLE}, status_code=status.HTTP_404_NOT_FOUND)
@@ -104,6 +111,10 @@ async def booking_slots(token: str, kind: str = Query(..., max_length=16), durat
     if not chosen:
         return JSONResponse({"detail": "Choose what you need."}, status_code=status.HTTP_400_BAD_REQUEST)
     minutes = customer_booking.choose_duration(chosen, duration)
+    if month or day:
+        view = await customer_booking.month_view(context, chosen, minutes, month=month, day=day)
+        return JSONResponse({"timezone": context.settings.timezone, "kind": chosen["kind_key"], "duration": minutes,
+                             "days": view["days"], "calendar": view}, headers={"Cache-Control": "no-store"})
     current = context.current_booking
     day_from = customer_booking._clamp_day(start_day, context.settings)
     result = await customer_booking.slot_days(context, chosen, minutes, day_from, days,

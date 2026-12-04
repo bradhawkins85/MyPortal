@@ -16,6 +16,7 @@ shown back.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import time
 import hashlib
 import weakref
@@ -218,9 +219,71 @@ async def slot_days(context: Context, kind: Mapping[str, Any], duration: int, da
         if not starts:
             continue
         result.append({"date": day.isoformat(), "label": f"{day:%a} {day.day} {day:%b}",
-                       "starts": [{"utc": _iso(start),
-                                   "label": f"{scheduling.to_local(start, zone):%H:%M}"} for start in starts]})
+                       "heading": f"{day:%a} {_ordinal(day.day)}",
+                       "starts": [_start_entry(start, zone) for start in starts]})
     return result
+
+
+def _ordinal(number: int) -> str:
+    suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def _start_entry(start: datetime, zone: Any) -> dict[str, str]:
+    local = scheduling.to_local(start, zone)
+    hour = local.hour % 12 or 12
+    return {"utc": _iso(start), "label": f"{local:%H:%M}",
+            "label_12": f"{hour}:{local:%M}{'am' if local.hour < 12 else 'pm'}"}
+
+
+def _month_start(value: Any) -> date | None:
+    try:
+        year, month = (int(part) for part in str(value or "").split("-"))
+        return date(year, month, 1)
+    except ValueError:
+        return None
+
+
+def _shift_month(month: date, step: int) -> date:
+    index = month.year * 12 + month.month - 1 + step
+    return date(index // 12, index % 12 + 1, 1)
+
+
+async def month_view(context: Context, kind: Mapping[str, Any], duration: int, *, month: Any = None,
+                     day: Any = None) -> dict[str, Any]:
+    """One calendar month of bookable days, as the page and its JSON show it.
+
+    The month is ``month`` (``YYYY-MM``), else the month holding ``day``, kept between today and the
+    booking horizon. Every bookable day of the month is listed whichever day is chosen, so a customer
+    can always go back to an earlier day. The chosen day falls back to the month's first free day.
+    """
+
+    settings = context.settings
+    today = first_day(settings)
+    last = today + timedelta(days=settings.booking_horizon_days)
+    chosen = _clamp_day(day, settings) if day else None
+    shown = _month_start(month) or (chosen or today).replace(day=1)
+    shown = min(max(shown, today.replace(day=1)), last.replace(day=1))
+    month_end = _shift_month(shown, 1) - timedelta(days=1)
+    window_start, window_end = max(shown, today), min(month_end, last)
+    current = context.current_booking
+    free = await slot_days(context, kind, duration, window_start, (window_end - window_start).days + 1,
+                           exclude_appointment_id=current.get("id") if current else None)
+    free_dates = {item["date"] for item in free}
+    selected = chosen.isoformat() if chosen and chosen.isoformat() in free_dates else (
+        free[0]["date"] if free else "")
+    weeks = []
+    for week in calendar.Calendar(firstweekday=calendar.SUNDAY).monthdatescalendar(shown.year, shown.month):
+        weeks.append([{"date": cell.isoformat(), "number": cell.day, "available": cell.isoformat() in free_dates,
+                       "selected": cell.isoformat() == selected, "today": cell == today,
+                       "label": f"{cell:%A} {cell.day} {cell:%B} {cell.year}"}
+                      if cell.month == shown.month else None for cell in week])
+    previous, following = _shift_month(shown, -1), _shift_month(shown, 1)
+    return {"month": f"{shown:%Y-%m}", "month_name": f"{shown:%B}", "year": shown.year,
+            "prev_month": f"{previous:%Y-%m}" if previous >= today.replace(day=1) else None,
+            "next_month": f"{following:%Y-%m}" if following <= last else None,
+            "weekdays": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            "weeks": weeks, "days": free, "day": selected}
 
 
 def first_day(settings: scheduling.Settings) -> date:
@@ -237,7 +300,7 @@ def _clamp_day(value: Any, settings: scheduling.Settings) -> date:
 
 
 async def page_state(context: Context, *, token: str, kind_key: str | None = None, duration: Any = None,
-                     day: Any = None) -> dict[str, Any]:
+                     day: Any = None, month: Any = None) -> dict[str, Any]:
     """Everything the page renders. Holds no contact details."""
 
     settings = context.settings
@@ -268,18 +331,13 @@ async def page_state(context: Context, *, token: str, kind_key: str | None = Non
         "other_appointments": [public_booking(item, settings) for item in context.other_appointments],
         "form_nonce": form_nonce(token, _utcnow()),
         "days": [],
-        "later_day": None,
-        "day_label": f"{chosen_day:%a} {chosen_day.day} {chosen_day:%b}",
+        "calendar": None,
     }
     if kind and context.technician:
-        week = await slot_days(context, kind, chosen_duration, chosen_day,
-                               exclude_appointment_id=current.get("id") if current else None)
-        state["days"] = week
-        if week and not any(item["date"] == state["day"] for item in week):
-            state["day"] = week[0]["date"]
-        later = chosen_day + timedelta(days=SLOT_DAYS)
-        if not week and later <= first_day(settings) + timedelta(days=settings.booking_horizon_days):
-            state["later_day"] = later.isoformat()
+        view = await month_view(context, kind, chosen_duration, month=month, day=day)
+        state["calendar"] = view
+        state["days"] = view["days"]
+        state["day"] = view["day"]
     return state
 
 
