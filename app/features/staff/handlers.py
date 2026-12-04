@@ -1036,6 +1036,15 @@ _ONBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "description": "Creates the staff user account in Microsoft 365 / Entra ID.",
     },
     {
+        "type": "check_available_licenses",
+        "name": "Check available licenses",
+        "description": (
+            "Checks that one or more licenses have a free seat before they are assigned. "
+            "If none is free, the workflow can pause until a seat becomes available, "
+            "carry on, or stop."
+        ),
+    },
+    {
         "type": "assign_licenses",
         "name": "Assign licenses",
         "description": "Assigns one or more M365 licenses to the new starter.",
@@ -1356,6 +1365,68 @@ _WORKFLOW_STEP_FORM_SCHEMA: dict[str, dict[str, Any]] = {
             {
                 "name": "account_enabled",
                 "label": "Enable account immediately",
+                "type": "checkbox",
+                "default": True,
+            },
+        ],
+    },
+    "check_available_licenses": {
+        "fields": [
+            {
+                "name": "licenses_csv",
+                "label": "Licenses to check",
+                "type": "text",
+                "default": "",
+                "description": (
+                    "License SKU part numbers or license names, as shown on the company's "
+                    "Licenses page."
+                ),
+                "example": "SPB,O365_BUSINESS_PREMIUM",
+            },
+            {
+                "name": "match",
+                "label": "A seat is needed in",
+                "type": "select",
+                "default": "all",
+                "options": [
+                    {"value": "all", "label": "Every license listed"},
+                    {"value": "any", "label": "At least one license listed"},
+                ],
+            },
+            {
+                "name": "seats_required",
+                "label": "Free seats needed per license",
+                "type": "number",
+                "min": 1,
+                "default": 1,
+            },
+            {
+                "name": "when_unavailable",
+                "label": "If no license is available",
+                "type": "select",
+                "default": "pause",
+                "options": [
+                    {
+                        "value": "pause",
+                        "label": "Pause the workflow until a seat is free",
+                    },
+                    {"value": "continue", "label": "Carry on with the next step"},
+                    {"value": "fail", "label": "Stop the workflow as failed"},
+                ],
+                "description": (
+                    "A paused workflow re-checks automatically when license counts change, "
+                    "and can be resumed from the workflow history."
+                ),
+            },
+            {
+                "name": "create_ticket_when_paused",
+                "label": "Raise a helpdesk ticket when paused",
+                "type": "checkbox",
+                "default": False,
+            },
+            {
+                "name": "refresh_m365",
+                "label": "Refresh Microsoft 365 license counts first",
                 "type": "checkbox",
                 "default": True,
             },
@@ -2247,6 +2318,15 @@ _WORKFLOW_STEP_DESIGNER_META: dict[str, dict[str, Any]] = {
             _out("m365_user_id", "Microsoft 365 user ID"),
             _out("user_principal_name", "Sign-in name (UPN)"),
             _out("generated_password", "Initial password", secret=True),
+        ],
+    },
+    "check_available_licenses": {
+        "category": "m365",
+        "outputs": [
+            _out("licenses_available", "A license is available"),
+            _out("available_licenses", "Licenses with a free seat"),
+            _out("unavailable_licenses", "Licenses with no free seat"),
+            _out("license_availability", "Seat counts per license"),
         ],
     },
     "assign_licenses": {
