@@ -234,7 +234,7 @@ async def create_detection_ticket(detection_id: int, request: Request):
     ticket = await tickets_service.create_ticket(subject=f"Defender detection: {row['threat_name']}",
         description=f"Windows Defender reported **{row['threat_name']}** ({row['severity']}) on device **{row.get('hostname') or row['tray_device_id']}**.\n\nDetection reference: {row['detection_uid']}",
         requester_id=user["id"], company_id=company_id, assigned_user_id=None, priority="high" if row["severity"] in ("high","critical") else "normal",
-        status="open", category="Windows Defender", module_slug=None, external_reference=f"defender:{row['id']}")
+        status=None, category="Windows Defender", module_slug=None, external_reference=f"defender:{row['id']}")
     await repo.link_ticket(detection_id, ticket["id"])
     if row.get("asset_id"):
         await tickets_repo.replace_ticket_assets(ticket["id"], [row["asset_id"]])
@@ -257,7 +257,7 @@ async def create_device_ticket(device_id: int, request: Request):
         f"real-time protection: {'on' if row.get('realtime_protection_enabled') else 'off'}; active detections: {row.get('threat_count') or 0}.")
     ticket = await tickets_service.create_ticket(subject=f"Defender issue: {hostname}", description=description,
         requester_id=user["id"], company_id=company_id, assigned_user_id=None, priority="normal",
-        status="open", category="Windows Defender", module_slug=None, external_reference=f"defender-device:{device_id}")
+        status=None, category="Windows Defender", module_slug=None, external_reference=f"defender-device:{device_id}")
     if row.get("asset_id"):
         await tickets_repo.replace_ticket_assets(ticket["id"], [row["asset_id"]])
     return {"ticket_id": ticket["id"], "url": f"/tickets/{ticket['id']}"}
@@ -333,7 +333,7 @@ async def tray_status(payload: DefenderStatusReport, request: Request):
             description=(f"Windows Defender automatically reported that **{issue}** on **{hostname}**.\n\n"
                          "This ticket was created automatically for investigation."),
             requester_id=None, company_id=company_id, assigned_user_id=None, priority="high",
-            status="open", category="Windows Defender", module_slug=None,
+            status=None, category="Windows Defender", module_slug=None,
             external_reference=f"defender-alert:{device_id}:{alert_type}", send_creation_notification=False)
         await repo.link_alert_ticket(company_id, device_id, alert_type, ticket["id"])
         if device.get("asset_id"):
@@ -353,7 +353,7 @@ async def tray_detection(payload: DefenderDetectionReport, request: Request):
         ticket = await tickets_service.create_ticket(subject=f"Defender detection: {payload.threat_name}",
             description=f"Windows Defender automatically reported **{payload.threat_name}** ({payload.severity}) on tray device #{device['id']}.",
             requester_id=None, company_id=int(device["company_id"]), assigned_user_id=None,
-            priority="high" if payload.severity in {"high", "critical"} else "normal", status="open",
+            priority="high" if payload.severity in {"high", "critical"} else "normal", status=None,
             category="Windows Defender", module_slug=None, external_reference=f"defender:{detection['id']}", send_creation_notification=False)
         await repo.link_ticket(detection["id"], ticket["id"])
         if device.get("asset_id"):

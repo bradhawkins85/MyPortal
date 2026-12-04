@@ -580,7 +580,7 @@ async def request_subscription_change(request: Request, subscription_id: str):
             company_id=company_id,
             assigned_user_id=None,
             priority="normal",
-            status="open",
+            status=None,
             category="subscription",
             module_slug=None,
             external_reference=f"subscription:{subscription_id}",

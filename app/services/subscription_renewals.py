@@ -630,7 +630,7 @@ async def _process_reminder(
             company_id=company_id,
             assigned_user_id=None,
             priority="Medium",
-            status="open",
+            status=None,
             category="Billing",
             module_slug="subscriptions",
             external_reference=ticket_reference,

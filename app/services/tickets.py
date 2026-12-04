@@ -1953,7 +1953,7 @@ async def create_ticket(
     requester_staff_id: int | None = None,
     assigned_user_id: int | None,
     priority: str,
-    status: str,
+    status: str | None,
     category: str | None,
     module_slug: str | None,
     external_reference: str | None,
@@ -2981,7 +2981,7 @@ async def create_linked_ticket_for_task(
         company_id=main_ticket.get("company_id"),
         assigned_user_id=None,  # separate assignment
         priority=str(main_ticket.get("priority") or "normal"),
-        status="open",
+        status=None,
         category=main_ticket.get("category"),
         module_slug=main_ticket.get("module_slug"),
         external_reference=None,

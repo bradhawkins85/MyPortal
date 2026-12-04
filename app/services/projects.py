@@ -293,7 +293,7 @@ async def create_task_ticket(project: Mapping[str, Any], *, subject: str, descri
         company_id=int(project["company_id"]),
         assigned_user_id=assigned_user_id,
         priority="normal",
-        status="open",
+        status=None,
         category=None,
         module_slug="projects",
         external_reference=None,

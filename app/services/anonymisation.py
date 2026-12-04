@@ -484,7 +484,7 @@ async def _create_support_ticket(user: Mapping[str, Any], request_id: int, *, so
             company_id=int(company_id) if company_id is not None else None,
             assigned_user_id=None,
             priority="normal",
-            status="open",
+            status=None,
             category="Account Anonymisation",
             module_slug=None,
             external_reference="anonymisation:" + str(request_id),

@@ -620,7 +620,7 @@ async def upload_network_scan(
                     company_id=int(device["company_id"]),
                     assigned_user_id=None,
                     priority="normal",
-                    status="open",
+                    status=None,
                     category=None,
                     module_slug="network-discovery",
                     external_reference=f"network-device:{discovered['id']}",

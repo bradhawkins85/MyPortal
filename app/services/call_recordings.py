@@ -2338,6 +2338,7 @@ async def create_ticket_from_recording(
         Created ticket dict
     """
     from app.repositories import tickets as tickets_repo
+    from app.services import tickets as tickets_service
 
     recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
     if not recording:
@@ -2365,7 +2366,7 @@ async def create_ticket_from_recording(
         requester_id=user_id,
         assigned_user_id=None,
         priority="normal",
-        status="open",
+        status=await tickets_service.resolve_status_or_default(None),
         category=None,
         module_slug="call-recordings",
         external_reference=None,
