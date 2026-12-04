@@ -20,7 +20,7 @@ import hashlib
 import secrets
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 from urllib.parse import urlencode
 
 import httpx
@@ -30,8 +30,16 @@ from app.repositories import google_calendars as google_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import m365_oauth_transactions as oauth_transactions
 
-if TYPE_CHECKING:  # pragma: no cover - for type hints only; scheduling imports this module
-    from app.services.scheduling import Settings
+
+class Settings(Protocol):
+    """The Google fields of :class:`app.services.scheduling.Settings` (not imported: scheduling imports this module)."""
+
+    google_client_id: str | None
+    google_client_secret_enc: str | None
+
+    @property
+    def google_configured(self) -> bool: ...
+
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
