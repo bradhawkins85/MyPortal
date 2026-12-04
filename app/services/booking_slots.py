@@ -104,15 +104,19 @@ async def technician_slots(
     zone = settings.zone
     window_start = _naive(datetime.combine(day_from, time.min, tzinfo=zone))
     window_end = _naive(datetime.combine(day_from + timedelta(days=days), time.min, tzinfo=zone))
+    duration = timedelta(minutes=duration_minutes)
+    # A start late on the last day may run past midnight: look that far ahead for open and busy
+    # time, so one day checked on its own offers exactly what the same day shows in a week.
+    reach_end = window_end + duration
     earliest = now + timedelta(minutes=settings.booking_min_notice_minutes)
     latest = now + timedelta(days=settings.booking_horizon_days)
-    appointments = await repo.list_between(window_start, window_end, technician_user_id=technician_user_id)
+    appointments = await repo.list_between(window_start, reach_end, technician_user_id=technician_user_id)
     busy = [(item["starts_at"], item["ends_at"]) for item in appointments
             if item.get("status") == "scheduled" and item.get("id") != exclude_appointment_id]
     busy += [(item["starts_at"], item["ends_at"]) for item in
-             await repo.list_busy_between(window_start, window_end, technician_user_id=technician_user_id)]
-    starts = available_starts(await open_intervals(window_start, window_end, settings), busy,
-                              duration=timedelta(minutes=duration_minutes), earliest=earliest, latest=latest)
+             await repo.list_busy_between(window_start, reach_end, technician_user_id=technician_user_id)]
+    starts = available_starts(await open_intervals(window_start, reach_end, settings), busy,
+                              duration=duration, earliest=earliest, latest=latest)
     grouped: dict[date, list[datetime]] = {day_from + timedelta(days=offset): [] for offset in range(days)}
     for start in starts:
         local_day = start.replace(tzinfo=timezone.utc).astimezone(zone).date()
