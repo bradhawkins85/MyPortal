@@ -14,6 +14,7 @@ from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
 from app.core.logging import log_error, log_info
 from app.core.phone_utils import phone_match_variants
+from app.repositories import call_recordings as call_recordings_repo
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent
 from app.services import ai_ticket_matching
@@ -90,15 +91,11 @@ def _decode_message(value: str) -> str:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Message must be valid base64 encoded UTF-8") from exc
 
 
-async def _find_contact(phone: str) -> dict[str, Any]:
-    """Find the user or staff member whose mobile number matches the SMS sender.
+_NATIONAL_NUMBER_DIGITS = 9
 
-    Senders arrive in international form (``+61400000000``) while mobiles are
-    often stored nationally (``0400 000 000``), so every spelling from
-    :func:`phone_match_variants` is tried against the stored digits.
-    """
-    variants = phone_match_variants(phone)
-    for variant in variants:
+
+async def _find_user_by_phone(phone: str) -> dict[str, Any] | None:
+    for variant in phone_match_variants(phone):
         user = await db.fetch_one(
             """
             SELECT id, company_id FROM users
@@ -108,19 +105,56 @@ async def _find_contact(phone: str) -> dict[str, Any]:
             (variant,),
         )
         if user:
-            return {"requester_id": int(user["id"]), "requester_staff_id": None, "company_id": user.get("company_id")}
-    for variant in variants:
-        staff = await db.fetch_one(
-            """
-            SELECT id, company_id FROM staff
-            WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '') = %s
-            ORDER BY id ASC LIMIT 1
-            """,
-            (variant,),
-        )
-        if staff:
-            return {"requester_id": None, "requester_staff_id": int(staff["id"]), "company_id": staff.get("company_id")}
+            return user
+    digits = _normalise_phone(phone)
+    if len(digits) < _NATIONAL_NUMBER_DIGITS:
+        return None
+    return await db.fetch_one(
+        """
+        SELECT id, company_id FROM users
+        WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(mobile_phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '+', ''), '.', '') LIKE %s
+        ORDER BY id ASC LIMIT 1
+        """,
+        (f"%{digits[-_NATIONAL_NUMBER_DIGITS:]}",),
+    )
+
+
+async def _find_contact(phone: str) -> dict[str, Any]:
+    """Find the user or staff contact whose phone number matches the SMS sender.
+
+    Senders arrive in international form (``+61400000000``) while numbers are
+    often stored nationally (``0400 000 000``), so users are matched on every
+    spelling and then on the last nine digits, and staff use the same
+    mobile/landline lookup as call recordings.
+    """
+    if not _normalise_phone(phone):
+        return {"requester_id": None, "requester_staff_id": None, "company_id": None}
+    user = await _find_user_by_phone(phone)
+    if user:
+        return {"requester_id": int(user["id"]), "requester_staff_id": None, "company_id": user.get("company_id")}
+    staff_id = await call_recordings_repo.lookup_staff_contact_by_phone(phone)
+    if staff_id:
+        return {
+            "requester_id": None,
+            "requester_staff_id": int(staff_id),
+            "company_id": await call_recordings_repo.get_staff_company_id(int(staff_id)),
+        }
     return {"requester_id": None, "requester_staff_id": None, "company_id": None}
+
+
+async def _link_ticket_to_contact(ticket: dict[str, Any], contact: dict[str, Any]) -> dict[str, Any]:
+    """Fill in a ticket's missing requester and company from the SMS sender."""
+    fields: dict[str, Any] = {}
+    if not ticket.get("requester_id") and not ticket.get("requester_staff_id"):
+        if contact.get("requester_id"):
+            fields["requester_id"] = contact["requester_id"]
+        elif contact.get("requester_staff_id"):
+            fields["requester_staff_id"] = contact["requester_staff_id"]
+    if not ticket.get("company_id") and contact.get("company_id"):
+        fields["company_id"] = contact["company_id"]
+    if not fields:
+        return ticket
+    return await tickets_repo.update_ticket(int(ticket["id"]), **fields) or ticket
 
 
 async def _find_sms_ticket(normalised_phone: str, sms_day: date) -> dict[str, Any] | None:
@@ -262,6 +296,7 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
                 action = "reopened"
             else:
                 action = "appended"
+            ticket = await _link_ticket_to_contact(ticket, contact)
             author_id = ticket.get("requester_id")
             if author_id is None:
                 author_id = contact.get("requester_id")

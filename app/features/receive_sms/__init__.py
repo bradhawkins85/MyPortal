@@ -9,7 +9,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="receive_sms",
-    version="1.1.1",
+    version="1.1.2",
     routers=(router,),
     description="Receives authenticated Android SMS webhooks and files them into the sender's related open ticket or a new ticket.",
 )
