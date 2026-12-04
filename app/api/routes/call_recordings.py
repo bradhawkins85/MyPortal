@@ -356,14 +356,22 @@ async def create_ticket_from_recording(
     _: None = Depends(require_database),
     current_user: dict = Depends(require_super_admin),
 ):
-    """Create a ticket from a call recording with AI summary (super admin only)."""
+    """Create a ticket from a call recording (super admin only).
+
+    The ticket is created straight away; its AI summary is added in the
+    background (``ai_summary_pending``).
+    """
     try:
         ticket = await call_recordings_service.create_ticket_from_recording(
             recording_id,
             company_id=company_id,
             user_id=current_user["id"],
         )
-        return {"ticket_id": ticket["id"], "ticket_number": ticket.get("ticket_number")}
+        return {
+            "ticket_id": ticket["id"],
+            "ticket_number": ticket.get("ticket_number"),
+            "ai_summary_pending": bool(ticket.get("ai_summary_pending")),
+        }
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

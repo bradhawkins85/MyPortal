@@ -755,13 +755,19 @@
       }
     });
 
-    document.getElementById('create-ticket-btn').addEventListener('click', async () => {
+    document.getElementById('create-ticket-btn').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      if (button.disabled) return;
       const companyId = document.getElementById('company-select').value;
       if (!companyId) {
         showGlobalToast('Please select a company', 'error');
         return;
       }
-      
+
+      const originalLabel = button.textContent;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Creating…';
       try {
         const response = await fetch(`/api/call-recordings/${currentRecordingId}/create-ticket?companyId=${companyId}`, {
           method: 'POST',
@@ -773,12 +779,18 @@
         if (!response.ok) throw new Error('Failed to create ticket');
         
         const result = await response.json();
-        showGlobalToast(`Ticket #${result.ticket_number} created successfully!`, 'success');
+        const ticketLabel = result.ticket_number || result.ticket_id;
+        const note = result.ai_summary_pending ? ' The AI summary will be added shortly.' : '';
+        showGlobalToast(`Ticket #${ticketLabel} created.${note}`, 'success');
         document.getElementById('create-ticket-modal').close();
         loadRecordings();
       } catch (error) {
         console.error('Error creating ticket:', error);
         showGlobalToast('Failed to create ticket', 'error');
+      } finally {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        button.textContent = originalLabel;
       }
     });
 
