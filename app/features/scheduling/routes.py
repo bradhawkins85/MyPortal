@@ -317,19 +317,22 @@ async def _save(request: Request, appointment_id: int | None):
     return flash_redirect(_back(form, f"{PAGE_PATH}?date={day.isoformat()}"), message, "success")
 
 
-@router.post(PAGE_PATH + "/appointments", response_class=HTMLResponse, summary="Book an appointment")
+@router.post(PAGE_PATH + "/appointments", response_class=HTMLResponse, summary="Book an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry.")
 async def create_appointment(request: Request):
     return await _save(request, None)
 
 
 @router.post(PAGE_PATH + "/appointments/{appointment_id:int}", response_class=HTMLResponse,
-             summary="Update an appointment")
+             summary="Update an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry. It is sent when the time, technician, kind or place changes.")
 async def update_appointment(appointment_id: int, request: Request):
     return await _save(request, appointment_id)
 
 
 @router.post(PAGE_PATH + "/appointments/{appointment_id:int}/status", response_class=HTMLResponse,
-             summary="Complete or cancel an appointment")
+             summary="Complete or cancel an appointment",
+             description="Send notify_customer=1 to email the ticket's requester a confirmation with a calendar entry. It is sent for a cancellation, not for marking as done.")
 async def appointment_status(appointment_id: int, request: Request):
     user, redirect = await _main()._require_helpdesk_page(request)
     if redirect:
