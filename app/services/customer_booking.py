@@ -207,7 +207,7 @@ def public_booking(appointment: Mapping[str, Any] | None, settings: scheduling.S
 
 async def slot_days(context: Context, kind: Mapping[str, Any], duration: int, day_from: date, days: int = SLOT_DAYS,
                     *, exclude_appointment_id: int | None = None) -> list[dict[str, Any]]:
-    """Bookable starts per local day, ready for the page and its JSON."""
+    """Bookable starts per local day, ready for the page and its JSON. Days with no free time are left out."""
 
     zone = context.settings.zone
     grouped = await booking_slots.technician_slots(int(context.ticket["assigned_user_id"]), day_from, days, duration,
@@ -215,6 +215,8 @@ async def slot_days(context: Context, kind: Mapping[str, Any], duration: int, da
                                                    exclude_appointment_id=exclude_appointment_id)
     result = []
     for day, starts in grouped.items():
+        if not starts:
+            continue
         result.append({"date": day.isoformat(), "label": f"{day:%a} {day.day} {day:%b}",
                        "starts": [{"utc": _iso(start),
                                    "label": f"{scheduling.to_local(start, zone):%H:%M}"} for start in starts]})
@@ -266,11 +268,18 @@ async def page_state(context: Context, *, token: str, kind_key: str | None = Non
         "other_appointments": [public_booking(item, settings) for item in context.other_appointments],
         "form_nonce": form_nonce(token, _utcnow()),
         "days": [],
+        "later_day": None,
+        "day_label": f"{chosen_day:%a} {chosen_day.day} {chosen_day:%b}",
     }
     if kind and context.technician:
         week = await slot_days(context, kind, chosen_duration, chosen_day,
                                exclude_appointment_id=current.get("id") if current else None)
         state["days"] = week
+        if week and not any(item["date"] == state["day"] for item in week):
+            state["day"] = week[0]["date"]
+        later = chosen_day + timedelta(days=SLOT_DAYS)
+        if not week and later <= first_day(settings) + timedelta(days=settings.booking_horizon_days):
+            state["later_day"] = later.isoformat()
     return state
 
 

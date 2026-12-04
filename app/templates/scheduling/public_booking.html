@@ -190,8 +190,11 @@
                 {% for start in chosen_day.starts %}
                 <label class="pb-time"><input type="radio" name="start" value="{{ start.utc }}" {% if posted.start == start.utc %}checked{% endif %}><span>{{ start.label }}</span></label>
                 {% endfor %}
-              {% else %}
+              {% elif s.days %}
                 <p class="pb-muted" data-pb-times-empty>No free times on this day. Try another day.</p>
+              {% else %}
+                <p class="pb-muted" data-pb-times-empty>No free times in the 7 days from {{ s.day_label }}.
+                  {% if s.later_day %}<a href="/public/book/{{ s.token }}?kind={{ s.kind }}&amp;duration={{ s.duration }}&amp;day={{ s.later_day }}">Show later dates</a>{% endif %}</p>
               {% endif %}
             </div>
             {% if errors.start %}<p class="pb-error">{{ errors.start }}</p>{% endif %}

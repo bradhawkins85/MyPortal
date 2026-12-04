@@ -104,12 +104,30 @@
     }));
   }
 
-  function renderTimes(day) {
+  function laterDay(startDay) {
+    const date = new Date(`${startDay}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return '';
+    date.setUTCDate(date.getUTCDate() + 7);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function renderTimes(day, startDay) {
     const starts = day ? day.starts : [];
     if (!starts.length) {
       const empty = document.createElement('p');
       empty.className = 'pb-muted';
-      empty.textContent = 'No free times on this day. Try another day.';
+      const later = !day && startDay ? laterDay(startDay) : '';
+      if (later) {
+        empty.textContent = 'No free times in the next 7 days. ';
+        const kind = selectedKind();
+        const params = new URLSearchParams({ kind: kind ? kind.key : '', duration: selectedDuration(), day: later });
+        const link = document.createElement('a');
+        link.href = `/public/book/${encodeURIComponent(token)}?${params}`;
+        link.textContent = 'Show later dates';
+        empty.append(link);
+      } else {
+        empty.textContent = 'No free times on this day. Try another day.';
+      }
       times.replaceChildren(empty);
       return;
     }
@@ -144,7 +162,7 @@
       const list = Array.isArray(result.days) ? result.days : [];
       if (!list.some((day) => day.date === dayInput.value) && list.length) dayInput.value = list[0].date;
       renderDays(list);
-      renderTimes(list.find((day) => day.date === dayInput.value));
+      renderTimes(list.find((day) => day.date === dayInput.value), list.length ? '' : startDay);
       if (status) status.textContent = '';
       updateSummary();
       cache = { from: startDay, days: list };
