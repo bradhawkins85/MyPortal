@@ -1254,6 +1254,10 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
             "password": "",
             "local_path": "/var/lib/myportal/call_recordings",
             "port": 22,
+            "console_url": "",
+            "console_username": "",
+            "console_password": "",
+            "console_verify_ssl": False,
         },
     },
     {
@@ -1662,6 +1666,10 @@ _ENV_BACKED_MODULE_FIELDS: dict[str, tuple[str, ...]] = {
         "password",
         "local_path",
         "port",
+        "console_url",
+        "console_username",
+        "console_password",
+        "console_verify_ssl",
     ),
     "uptimekuma": ("shared_secret_hash", "sync_service_status"),
     "whisperx": ("engine", "base_url", "api_key", "language", "stereo_split"),
@@ -2392,6 +2400,39 @@ def _coerce_settings(
         _env = os.getenv("UNIFI_TALK_LOCAL_PATH", "").strip()
         if _env:
             merged["local_path"] = _env
+        console_password_override = overrides.get("console_password")
+        if console_password_override is None:
+            console_password = str(merged.get("console_password") or "").strip()
+        else:
+            candidate = str(console_password_override or "").strip()
+            if (
+                not candidate
+                and existing_settings
+                and existing_settings.get("console_password")
+            ):
+                console_password = str(existing_settings.get("console_password") or "").strip()
+            else:
+                console_password = candidate
+        merged.update(
+            {
+                "console_url": str(merged.get("console_url") or "").strip(),
+                "console_username": str(merged.get("console_username") or "").strip(),
+                "console_password": console_password,
+                "console_verify_ssl": _ensure_bool(merged.get("console_verify_ssl"), False),
+            }
+        )
+        _env = os.getenv("UNIFI_TALK_CONSOLE_URL", "").strip()
+        if _env:
+            merged["console_url"] = _env
+        _env = os.getenv("UNIFI_TALK_CONSOLE_USERNAME", "").strip()
+        if _env:
+            merged["console_username"] = _env
+        _env = os.getenv("UNIFI_TALK_CONSOLE_PASSWORD", "").strip()
+        if _env:
+            merged["console_password"] = _env
+        _env = os.getenv("UNIFI_TALK_CONSOLE_VERIFY_SSL", "").strip()
+        if _env:
+            merged["console_verify_ssl"] = _env.lower() not in ("false", "0", "no", "off")
     elif slug == "password-pusher":
         overrides = payload or {}
         api_key_override = overrides.get("api_key")
@@ -2680,7 +2721,7 @@ def _redact_module_settings(module: dict[str, Any]) -> dict[str, Any]:
         "ntfy": ("auth_token",),
         "xero": ("client_secret", "refresh_token", "access_token", "webhook_key"),
         "sms-gateway": ("authorization",),
-        "unifi-talk": ("password",),
+        "unifi-talk": ("password", "console_password"),
         "smtp2go": ("api_key", "webhook_secret"),
         "m365-admin": ("client_secret",),
         "password-pusher": ("api_key",),
