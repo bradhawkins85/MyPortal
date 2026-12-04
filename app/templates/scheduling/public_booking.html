@@ -3,8 +3,8 @@
     without signing in, so it never shows the requester's or company's contact details. Works without
     JavaScript: the kind, length and day choices reload the page with query parameters and the form
     posts normally; static/js/public_booking.js loads times in place and keeps the summary current.
-    Styled after the Add staff member editor (stf-editor): eyebrow, title, subtitle, sections, a live
-    summary aside and a footer holding the primary action. -#}
+    Styled after the Add staff member editor (stf-editor): eyebrow, title, subtitle, sections, then a footer
+    holding the live summary of the chosen time beside the primary action. -#}
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -69,21 +69,36 @@
       <p class="pb-muted">Keep this page's link: you can come back to it to move or cancel your booking.</p>
     </div>
     {% elif s.current_booking %}
-    <div class="pb-confirmed" data-pb-current>
-      <h2 class="pb-section__title">Your booking</h2>
-      <p><strong>{{ s.current_booking.kind_label }}</strong> with {{ s.current_booking.technician }}</p>
-      <p>{{ s.current_booking.date_label }}, {{ s.current_booking.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
-      <p><a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a></p>
-      <p class="pb-muted">To move it, choose a new time below. To call it off, cancel it.</p>
-      <form method="post" action="/public/book/{{ s.token }}/cancel" class="pb-cancel" data-pb-cancel>
-        <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
-        <details class="pb-cancel__confirm">
-          <summary class="button button--ghost button--small">Cancel booking</summary>
-          <p>Cancel this booking? {{ s.current_booking.technician }} will be told, and you can book again from this page.</p>
-          <button type="submit" class="button button--danger button--small">Yes, cancel it</button>
-        </details>
-      </form>
-    </div>
+    <section class="pb-current" data-pb-current aria-labelledby="pb-current-title">
+      <p class="pb-summary__eyebrow" id="pb-current-title">Current booking</p>
+      <div class="pb-current__card">
+        <div class="pb-current__identity">
+          <span class="pb-summary__avatar" aria-hidden="true">{{ (s.current_booking.technician or "?")[:1] | upper }}</span>
+          <div class="pb-current__what">
+            <p class="pb-summary__name">{{ s.current_booking.kind_label }} with {{ s.current_booking.technician }}</p>
+            <p class="pb-muted pb-summary__role">Your technician</p>
+          </div>
+          <span class="status status--success pb-current__status">Booked</span>
+        </div>
+        <dl class="pb-summary__facts pb-current__facts">
+          <div><dt>Day</dt><dd>{{ s.current_booking.date_label }}</dd></div>
+          <div><dt>Time</dt><dd>{{ s.current_booking.time_label }}</dd></div>
+          <div><dt>Time zone</dt><dd>{{ s.timezone }}</dd></div>
+        </dl>
+        <div class="pb-current__actions">
+          <a class="button button--ghost button--small" href="/public/book/{{ s.token }}/appointment.ics" download>Add to calendar</a>
+          <form method="post" action="/public/book/{{ s.token }}/cancel" class="pb-cancel" data-pb-cancel>
+            <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
+            <details class="pb-cancel__confirm">
+              <summary class="button button--ghost button--small">Cancel booking</summary>
+              <p>Cancel this booking? {{ s.current_booking.technician }} will be told, and you can book again from this page.</p>
+              <button type="submit" class="button button--danger button--small">Yes, cancel it</button>
+            </details>
+          </form>
+        </div>
+        <p class="pb-muted pb-current__hint">To move it, choose a new time below.</p>
+      </div>
+    </section>
     {% elif cancelled %}
     <div class="pb-confirmed" role="status" aria-live="polite">
       <h2 class="pb-section__title">Your booking is cancelled</h2>
@@ -251,9 +266,12 @@
           </fieldset>
         </div>
 
-        <aside class="pb-summary" aria-labelledby="pb-summary-title">
-          <p class="pb-summary__eyebrow" id="pb-summary-title">Your booking</p>
-          <div class="pb-summary__card">
+      </div>
+
+      <footer class="pb-card__footer pb-checkout" aria-labelledby="pb-summary-title">
+        <div class="pb-checkout__summary">
+          <p class="pb-summary__eyebrow" id="pb-summary-title">{{ "Your new time" if s.current_booking else "Your booking" }}</p>
+          <div class="pb-checkout__row">
             <div class="pb-summary__identity">
               <span class="pb-summary__avatar" aria-hidden="true">{{ (s.technician_name or "?")[:1] | upper }}</span>
               <div>
@@ -261,21 +279,16 @@
                 <p class="pb-muted pb-summary__role">Your technician</p>
               </div>
             </div>
-            <dl class="pb-summary__facts">
+            <dl class="pb-summary__facts pb-checkout__facts">
               <div><dt>What</dt><dd data-pb-summary="kind">{{ chosen_kind.label if chosen_kind else "Not chosen yet" }}</dd></div>
               <div><dt>How long</dt><dd data-pb-summary="duration">{{ chosen_duration.label if chosen_duration else "Not chosen yet" }}</dd></div>
               <div><dt>Day</dt><dd data-pb-summary="day" {% if not chosen_day %}class="is-placeholder"{% endif %}>{{ chosen_day.label if chosen_day else "Not chosen yet" }}</dd></div>
-              <div><dt>Time</dt><dd data-pb-summary="time" {% if not chosen_start %}class="is-placeholder"{% endif %}>{{ chosen_start.label_12 if chosen_start else "Pick a time" }}</dd></div>
+              <div><dt>Time <span class="pb-muted pb-summary__zone">({{ s.timezone }})</span></dt><dd data-pb-summary="time" {% if not chosen_start %}class="is-placeholder"{% endif %}>{{ chosen_start.label_12 if chosen_start else "Pick a time" }}</dd></div>
             </dl>
-            <p class="pb-muted pb-summary__zone">Times in {{ s.timezone }}</p>
           </div>
-        </aside>
-      </div>
-
-      <footer class="pb-card__footer">
-        <p class="pb-status" role="status" aria-live="polite" data-pb-status></p>
-        <span class="pb-card__spacer"></span>
-        <button type="submit" class="button button--primary">{{ "Move booking" if s.current_booking else "Confirm booking" }}</button>
+          <p class="pb-status" role="status" aria-live="polite" data-pb-status></p>
+        </div>
+        <button type="submit" class="button button--primary pb-checkout__submit">{{ "Move booking" if s.current_booking else "Confirm booking" }}</button>
       </footer>
     </form>
     <script id="pb-data" type="application/json">{{ {"token": s.token, "kinds": s.kinds, "timezone": s.timezone} | tojson }}</script>

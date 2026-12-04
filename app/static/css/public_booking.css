@@ -150,10 +150,7 @@
 }
 
 .pb-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 18rem;
-  align-items: start;
-  gap: calc(var(--space-gap-roomy) * 2);
+  display: block;
 }
 
 .pb-main {
@@ -248,25 +245,6 @@
   margin: 0;
   color: var(--hf-danger);
   font-size: 0.85rem;
-}
-
-/* Live summary, like the staff editor's preview aside. */
-.pb-summary {
-  position: sticky;
-  top: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-gap-base);
-}
-
-.pb-summary__card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-gap-roomy);
-  padding: var(--space-gap-roomy);
-  border: 1px solid var(--hf-line);
-  border-radius: var(--hf-radius-md);
-  background: var(--hf-panel);
 }
 
 .pb-summary__identity {
@@ -686,13 +664,18 @@
 }
 
 @media (max-width: 56rem) {
-  .pb-layout {
-    grid-template-columns: minmax(0, 1fr);
+  .pb-checkout {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .pb-summary {
-    position: static;
-    order: -1;
+  .pb-checkout__summary,
+  .pb-checkout__submit {
+    width: 100%;
+  }
+
+  .pb-checkout__row {
+    align-items: flex-start;
   }
 }
 
@@ -742,4 +725,133 @@
 
 .pb-cancel__confirm p {
   margin: 0;
+}
+
+/* Current booking: the same eyebrow + card shape as the live summary aside. */
+.pb-current {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+}
+
+.pb-current__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-accent-ring);
+  border-radius: var(--hf-radius-md);
+  background: linear-gradient(160deg, var(--hf-accent-soft), var(--hf-panel) 70%);
+}
+
+.pb-current__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-base);
+  min-width: 0;
+}
+
+.pb-current__what {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pb-current__status {
+  flex: 0 0 auto;
+}
+
+.pb-current__facts {
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-base) 0;
+  border-block: 1px solid var(--hf-line-soft);
+}
+
+.pb-current__facts div {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.15rem;
+}
+
+.pb-current__facts dt {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pb-current__facts dd {
+  text-align: left;
+  color: var(--hf-copy-strong);
+}
+
+.pb-current__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.pb-current__actions .pb-cancel {
+  margin: 0;
+}
+
+.pb-current__hint {
+  font-size: 0.85rem;
+}
+
+/* Checkout footer: the live summary of the chosen time sits beside the button that books it. */
+.pb-checkout {
+  align-items: flex-end;
+  gap: var(--space-gap-roomy);
+}
+
+.pb-checkout__summary {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pb-checkout__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-roomy);
+}
+
+.pb-checkout__facts {
+  flex: 1 1 24rem;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--space-gap-base);
+}
+
+.pb-checkout__facts div {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.15rem;
+}
+
+.pb-checkout__facts dt {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pb-checkout__facts dt .pb-summary__zone {
+  font-size: inherit;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pb-checkout__facts dd {
+  text-align: left;
+  color: var(--hf-copy-strong);
+}
+
+.pb-checkout__submit {
+  flex: 0 0 auto;
 }
