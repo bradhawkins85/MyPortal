@@ -1,0 +1,7 @@
+{
+  "guid": "248ccca8-6e93-424a-8128-5003c6d2abd0",
+  "occurred_at": "2026-12-04T06:53Z",
+  "change_type": "Feature",
+  "summary": "Customers can now book, move or cancel a call or onsite visit with their ticket's technician from the ticket's own booking link, choosing a time that fits around the technician's appointments and Microsoft 365 or Google busy time, and get a confirmation email with a calendar entry; MyPortal booking replaces the external booking link when switched on, staff can email customers a confirmation, and technicians can connect their Google calendars.",
+  "content_hash": "bfe0da90d0fe6f7e4bc11382bfd953b9bd8c0aac6e4ac309cbc3b7ae17aa2b14"
+}
