@@ -3,7 +3,9 @@
 * ``GET /public/book/{token}`` the booking page (``kind``, ``duration`` and
   ``day`` query parameters choose what it shows without JavaScript)
 * ``GET /public/book/{token}/slots`` free start times as JSON
-* ``POST /public/book/{token}`` book a time
+* ``POST /public/book/{token}`` book a time (moves the customer's booking if they have one)
+* ``POST /public/book/{token}/reschedule`` and ``/cancel`` move or cancel the
+  customer's own upcoming booking; bookings staff made are shown read-only
 
 The token is the ticket's booking link secret. A per-render ``form_nonce``
 bound to it stands in for session CSRF on the POST.
@@ -55,13 +57,14 @@ def _unavailable(request: Request) -> HTMLResponse:
 async def _page(request: Request, context: customer_booking.Context, token: str, *, kind: Any = None,
                 duration: Any = None, day: Any = None, errors: dict[str, str] | None = None,
                 posted: dict[str, Any] | None = None, booked: dict[str, Any] | None = None,
-                status_code: int = status.HTTP_200_OK) -> HTMLResponse:
+                cancelled: bool = False, status_code: int = status.HTTP_200_OK) -> HTMLResponse:
     if not context.technician:
         return _render(request, {"unassigned": True, "ticket_number": context.ticket.get("ticket_number")
                                  or context.ticket.get("id"), "ticket_subject": context.ticket.get("subject") or ""})
     state = await customer_booking.page_state(context, token=token, kind_key=kind, duration=duration, day=day)
     return _render(request, {"state": state, "errors": errors or {}, "posted": posted or {},
-                             "booked": customer_booking.public_booking(booked, context.settings)},
+                             "booked": customer_booking.public_booking(booked, context.settings),
+                             "cancelled": cancelled},
                    status_code=status_code)
 
 
@@ -102,9 +105,7 @@ def _posted(form: Any) -> dict[str, Any]:
     return {key: str(form.get(key) or "") for key in ("kind", "duration", "start", "notes", "phone", "address")}
 
 
-@router.post(PATH, response_class=HTMLResponse, summary="Book a time",
-             description="Book the chosen time with the ticket's assigned technician.")
-async def book_time(request: Request, token: str):
+async def _submit(request: Request, token: str, action: str):
     context = await _context(token)
     if context is None:
         return _unavailable(request)
@@ -114,8 +115,16 @@ async def book_time(request: Request, token: str):
         return await _page(request, context, token, kind=posted["kind"], duration=posted["duration"],
                            errors={"form": "This page has expired. Please choose your time again."}, posted=posted,
                            status_code=status.HTTP_400_BAD_REQUEST)
+    if action in {"reschedule", "cancel"} and not context.current_booking:
+        return _render(request, {"unavailable": "There's no booking of yours on this ticket to change."},
+                       status_code=status.HTTP_404_NOT_FOUND)
     try:
-        saved = await customer_booking.book(context, form)
+        if action == "cancel":
+            await customer_booking.cancel(context)
+            context = await _context(token) or context
+            return await _page(request, context, token, cancelled=True)
+        handler = customer_booking.reschedule if action == "reschedule" else customer_booking.book
+        saved = await handler(context, form)
     except scheduling.AppointmentError as exc:
         conflict = bool({"conflict", "technician_changed"} & set(exc.errors))
         context = await _context(token) or context
@@ -124,3 +133,23 @@ async def book_time(request: Request, token: str):
                            status_code=status.HTTP_409_CONFLICT if conflict else status.HTTP_400_BAD_REQUEST)
     context = await _context(token) or context
     return await _page(request, context, token, booked=saved)
+
+
+@router.post(PATH, response_class=HTMLResponse, summary="Book a time",
+             description="Book the chosen time with the ticket's assigned technician. If the customer already has "
+                         "a booking on the ticket, it is moved instead.")
+async def book_time(request: Request, token: str):
+    return await _submit(request, token, "book")
+
+
+@router.post(PATH + "/reschedule", response_class=HTMLResponse, summary="Move a booking",
+             description="Move the customer's own upcoming booking on the ticket. Bookings staff made can't be "
+                         "changed here.")
+async def reschedule_time(request: Request, token: str):
+    return await _submit(request, token, "reschedule")
+
+
+@router.post(PATH + "/cancel", response_class=HTMLResponse, summary="Cancel a booking",
+             description="Cancel the customer's own upcoming booking on the ticket.")
+async def cancel_time(request: Request, token: str):
+    return await _submit(request, token, "cancel")

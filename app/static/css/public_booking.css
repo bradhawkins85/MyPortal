@@ -241,3 +241,17 @@
     scroll-behavior: auto;
   }
 }
+
+.pb-cancel__confirm {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.pb-cancel__confirm summary {
+  width: fit-content;
+  list-style: none;
+}
+
+.pb-cancel__confirm p {
+  margin: 0;
+}

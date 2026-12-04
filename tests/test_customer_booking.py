@@ -349,3 +349,92 @@ def test_public_booking_rate_limits_registered():
 
     configs = {(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs}
     assert ("/public/book/", "POST", True) in configs and ("/public/book/", "GET", True) in configs
+
+
+def _book(client, world, **fields):
+    response = _post(client, **fields)
+    assert response.status_code == 200, response.text
+    return world.appointments[-1]
+
+
+def _nonce(client):
+    page = client.get(f"/public/book/{TOKEN}")
+    return page.text.split('name="form_nonce" value="')[1].split('"')[0]
+
+
+def test_existing_booking_shows_move_and_cancel(client, world):
+    _book(client, world)
+    page = client.get(f"/public/book/{TOKEN}")
+    assert "Your booking" in page.text
+    assert f'action="/public/book/{TOKEN}/reschedule"' in page.text
+    assert f'action="/public/book/{TOKEN}/cancel"' in page.text
+    assert "Cancel this booking?" in page.text
+
+
+def test_reschedule_moves_the_same_appointment(client, world):
+    booked = _book(client, world)
+    response = client.post(f"/public/book/{TOKEN}/reschedule", data={
+        "form_nonce": _nonce(client), "technician_user_id": "3", "kind": "phone", "duration": "30",
+        "start": "2026-12-07T11:00:00Z"})
+    assert response.status_code == 200, response.text
+    values, appointment_id = world.saved[-1]
+    assert appointment_id == booked["id"] and values["starts_at"] == T(11) and values["ends_at"] == T(11, 30)
+    assert values["booking_source"] == "customer"
+    # its old time is free again
+    data = client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone", "duration": "15",
+                                                             "from": "2026-12-07", "days": "1"}).json()
+    assert "09:00" in [s["label"] for s in data["days"][0]["starts"]]
+
+
+def test_book_with_a_different_time_reschedules(client, world):
+    booked = _book(client, world)
+    response = client.post(f"/public/book/{TOKEN}", data={
+        "form_nonce": _nonce(client), "technician_user_id": "3", "kind": "phone", "duration": "15",
+        "start": "2026-12-07T12:00:00Z"})
+    assert response.status_code == 200
+    assert world.saved[-1][1] == booked["id"] and len([a for a in world.appointments if a["status"] == "scheduled"]) == 1
+
+
+def test_cancel_then_book_again(client, world, monkeypatch):
+    booked = _book(client, world)
+    cancelled = []
+
+    async def set_status(appointment_id, status_value, *, user, settings):
+        cancelled.append((appointment_id, status_value, user))
+        for item in world.appointments:
+            if item["id"] == appointment_id:
+                item["status"] = status_value
+        return next(item for item in world.appointments if item["id"] == appointment_id)
+
+    monkeypatch.setattr(scheduling, "set_status", set_status)
+    response = client.post(f"/public/book/{TOKEN}/cancel", data={"form_nonce": _nonce(client)})
+    assert response.status_code == 200 and "Your booking is cancelled" in response.text
+    assert cancelled == [(booked["id"], "cancelled", None)]
+    page = client.get(f"/public/book/{TOKEN}")
+    assert "Confirm booking" in page.text
+
+
+def test_staff_appointment_cannot_be_moved_or_cancelled(client, world, monkeypatch):
+    world.appointments.append({"id": 60, "status": "scheduled", "starts_at": T(14), "ends_at": T(15),
+                               "booking_source": "staff", "kind": "onsite", "ticket_id": 7,
+                               "technician_first_name": "Alex", "technician_last_name": "Smith"})
+    set_status = AsyncMock()
+    monkeypatch.setattr(scheduling, "set_status", set_status)
+    page = client.get(f"/public/book/{TOKEN}")
+    assert "Also booked for this ticket" in page.text
+    response = client.post(f"/public/book/{TOKEN}/cancel", data={"form_nonce": _nonce(client)})
+    assert response.status_code == 404
+    response = client.post(f"/public/book/{TOKEN}/reschedule", data={
+        "form_nonce": _nonce(client), "technician_user_id": "3", "kind": "phone", "duration": "15",
+        "start": "2026-12-07T11:00:00Z"})
+    assert response.status_code == 404
+    set_status.assert_not_awaited()
+    assert world.saved == []
+
+
+def test_cancel_needs_a_valid_nonce(client, world, monkeypatch):
+    _book(client, world)
+    set_status = AsyncMock()
+    monkeypatch.setattr(scheduling, "set_status", set_status)
+    assert client.post(f"/public/book/{TOKEN}/cancel", data={"form_nonce": "x"}).status_code == 400
+    set_status.assert_not_awaited()

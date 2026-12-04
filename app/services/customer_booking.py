@@ -333,12 +333,40 @@ async def book(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
                 and _parse_start(form.get("start")) == current["starts_at"])
         if same:
             return current
-        raise scheduling.AppointmentError({"start": "You already have a booking for this ticket. "
-                                                    "Move or cancel it instead."})
+        return await reschedule(context, form)
     values = await validate(context, form)
     entered_phone = values.pop("_entered_phone")
     await _confirm_free(values, context, appointment_id=None)
     saved = await scheduling.save(values, appointment_id=None, user=None, settings=context.settings)
     await _remember_phone(context, entered_phone)
     await _audit("appointment.customer_booked", saved)
+    return saved
+
+
+async def reschedule(context: Context, form: Mapping[str, Any]) -> dict[str, Any]:
+    """Move the ticket's upcoming customer booking to a new kind, length or time with the current technician."""
+
+    current = context.current_booking
+    if not current:
+        raise LookupError("no customer booking to move")
+    values = await validate(context, form, exclude_appointment_id=int(current["id"]))
+    entered_phone = values.pop("_entered_phone")
+    if not values.get("contact_phone") and current.get("contact_phone") and values["kind"] == current.get("kind"):
+        values["contact_phone"] = current["contact_phone"]
+    await _confirm_free(values, context, appointment_id=int(current["id"]))
+    saved = await scheduling.save(values, appointment_id=int(current["id"]), user=None, settings=context.settings)
+    await _remember_phone(context, entered_phone)
+    await _audit("appointment.customer_rescheduled", saved)
+    return saved
+
+
+async def cancel(context: Context) -> dict[str, Any]:
+    """Cancel the ticket's upcoming customer booking."""
+
+    current = context.current_booking
+    if not current:
+        raise LookupError("no customer booking to cancel")
+    saved = await scheduling.set_status(int(current["id"]), "cancelled", user=None, settings=context.settings)
+    saved = saved or {**current, "status": "cancelled"}
+    await _audit("appointment.customer_cancelled", saved)
     return saved

@@ -45,6 +45,20 @@
       <h2 class="pb-step__title">Your booking</h2>
       <p><strong>{{ s.current_booking.kind_label }}</strong> with {{ s.current_booking.technician }}</p>
       <p>{{ s.current_booking.date_label }}, {{ s.current_booking.time_label }} <span class="pb-muted">({{ s.timezone }})</span></p>
+      <p class="pb-muted">To move it, choose a new time below. To call it off, cancel it.</p>
+      <form method="post" action="/public/book/{{ s.token }}/cancel" class="pb-cancel" data-pb-cancel>
+        <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
+        <details class="pb-cancel__confirm">
+          <summary class="button button--ghost button--small">Cancel booking</summary>
+          <p>Cancel this booking? {{ s.current_booking.technician }} will be told, and you can book again from this page.</p>
+          <button type="submit" class="button button--danger button--small">Yes, cancel it</button>
+        </details>
+      </form>
+    </div>
+    {% elif cancelled %}
+    <div class="pb-confirmed" role="status" aria-live="polite">
+      <h2 class="pb-step__title">Your booking is cancelled</h2>
+      <p class="pb-muted">You can book a new time below whenever you're ready.</p>
     </div>
     {% endif %}
 
@@ -60,7 +74,7 @@
     </div>
     {% endif %}
 
-    {% if not booked and not s.current_booking %}
+    {% if not booked %}
     {% if not s.kinds %}
     <p class="pb-lead">Online booking isn't available right now. Reply to your ticket email and we'll arrange a time.</p>
     {% else %}
@@ -69,7 +83,8 @@
       {% for message in errors.values() %}<p>{{ message }}</p>{% endfor %}
     </div>
     {% endif %}
-    <form class="pb-form" method="post" action="/public/book/{{ s.token }}" data-pb-form novalidate>
+    {% if s.current_booking %}<h2 class="pb-step__title">Move your booking</h2>{% endif %}
+    <form class="pb-form" method="post" action="/public/book/{{ s.token }}{% if s.current_booking %}/reschedule{% endif %}" data-pb-form novalidate>
       <input type="hidden" name="form_nonce" value="{{ s.form_nonce }}">
       <input type="hidden" name="technician_user_id" value="{{ s.technician_user_id }}">
       <input type="hidden" name="day" value="{{ s.day }}" data-pb-day-input>
@@ -149,7 +164,7 @@
         <p class="form-help">Need us to call a different number or visit a different address? Tell us here.</p>
       </div>
 
-      <div class="pb-actions"><button type="submit" class="button button--primary">Confirm booking</button></div>
+      <div class="pb-actions"><button type="submit" class="button button--primary">{{ "Move booking" if s.current_booking else "Confirm booking" }}</button></div>
     </form>
     <script id="pb-data" type="application/json">{{ {"token": s.token, "kinds": s.kinds, "timezone": s.timezone} | tojson }}</script>
     {% endif %}
