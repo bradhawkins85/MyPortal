@@ -943,7 +943,10 @@ def board(day: date, technicians: Sequence[Mapping[str, Any]], appointments: Seq
         start, end = to_local(appointment["starts_at"], zone), to_local(appointment["ends_at"], zone)
         if end <= day_start or start >= day_end:
             continue
-        by_tech.setdefault(int(appointment["technician_user_id"]), []).append(_block(appointment, day_start, day_end, zone))
+        block = _block(appointment, day_start, day_end, zone)
+        block.update(notify_customer_available=notify_available(settings, appointment.get("requester_email")),
+                     requester_name=requester_name(appointment))
+        by_tech.setdefault(int(appointment["technician_user_id"]), []).append(block)
     busy_by_tech: dict[int, list[dict[str, Any]]] = {}
     for block in busy:
         start, end = to_local(block["starts_at"], zone), to_local(block["ends_at"], zone)
@@ -1019,8 +1022,49 @@ def day_unavailable(day: date, appointments: Sequence[Mapping[str, Any]], busy: 
     return sorted(ranges, key=lambda item: (item["start"], item["end"]))
 
 
+def requester_name(record: Mapping[str, Any] | None) -> str:
+    """The ticket requester's name, from an appointment's ``requester_*`` columns or a user record."""
+
+    record = record or {}
+    first = record.get("requester_first_name") or record.get("first_name")
+    last = record.get("requester_last_name") or record.get("last_name")
+    return " ".join(part for part in (first, last) if part).strip()
+
+
+def notify_available(settings: Settings, email: Any) -> bool:
+    """Whether staff can email the customer about a booking: emails on and the requester has an address."""
+
+    return bool(settings.booking_emails and str(email or "").strip())
+
+
+_NOTIFY_FIELDS = ("technician_user_id", "kind", "location")
+
+
+def notify_action(previous: Mapping[str, Any] | None, saved: Mapping[str, Any]) -> str | None:
+    """Which customer email a staff change calls for: confirmed, updated, cancelled, or none.
+
+    A new or reinstated booking is ``confirmed``; a new time, technician, kind or place is ``updated``; a
+    cancellation is ``cancelled``. Notes-only edits and marking as done send nothing.
+    """
+
+    status = saved.get("status")
+    was = (previous or {}).get("status")
+    if status == "cancelled":
+        return None if was == "cancelled" else "cancelled"
+    if status != "scheduled":
+        return None
+    if previous is None or was != "scheduled":
+        return "confirmed"
+    moved = any(_naive_utc(previous.get(key)) != _naive_utc(saved.get(key)) for key in ("starts_at", "ends_at"))
+    changed = any(str(previous.get(key) or "") != str(saved.get(key) or "") for key in _NOTIFY_FIELDS)
+    return "updated" if moved or changed else None
+
+
 def editor_state(appointment: Mapping[str, Any] | None, settings: Settings, *, ticket_id: int | None = None,
-                 technician_id: int | None = None, day: date | None = None, start: str | None = None) -> dict[str, Any]:
+                 technician_id: int | None = None, day: date | None = None, start: str | None = None,
+                 requester: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The appointment editor's values. ``requester`` is the ticket's requester for a new booking."""
+
     if appointment:
         local_start = to_local(appointment["starts_at"], settings.zone)
         minutes = int((_naive_utc(appointment["ends_at"]) - _naive_utc(appointment["starts_at"])).total_seconds() // 60)
@@ -1031,7 +1075,14 @@ def editor_state(appointment: Mapping[str, Any] | None, settings: Settings, *, t
             "date": local_start.date().isoformat(), "start_time": f"{local_start:%H:%M}", "duration_minutes": minutes,
             "location": appointment.get("location") or "", "notes": appointment.get("notes") or "",
             "status": appointment["status"],
+            "notify_customer_available": notify_available(settings, appointment.get("requester_email")),
+            "notify_customer_default": appointment.get("booking_source") == "customer",
+            "requester_name": requester_name(appointment),
         }
     return {"id": None, "ticket_id": ticket_id, "technician_user_id": technician_id, "kind": default_kind(),
             "date": (day or datetime.now(settings.zone).date()).isoformat(), "start_time": start or "09:00",
-            "duration_minutes": settings.default_duration_minutes, "location": "", "notes": "", "status": "scheduled"}
+            "duration_minutes": settings.default_duration_minutes, "location": "", "notes": "", "status": "scheduled",
+            # Without a known requester the server checks for an address when it sends.
+            "notify_customer_available": notify_available(settings, (requester or {}).get("email"))
+            if requester is not None else bool(settings.booking_emails),
+            "notify_customer_default": False, "requester_name": requester_name(requester)}

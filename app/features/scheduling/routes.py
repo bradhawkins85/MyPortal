@@ -17,7 +17,7 @@ from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
-from app.services import scheduling
+from app.services import booking_emails, scheduling
 
 router = APIRouter(tags=["Scheduling"])
 
@@ -199,6 +199,9 @@ async def board_page(
 
             ticket = await tickets_repo.get_ticket(ticket_id)
             if ticket:
+                requester = await _requester(ticket)
+                editing.update({key: value for key, value in scheduling.editor_state(
+                    None, settings, requester=requester or {}).items() if key.startswith(("notify_", "requester_"))})
                 editing["ticket_label"] = f"#{ticket.get('ticket_number') or ticket_id} {ticket.get('subject') or ''}"
         editing["return_to"] = _back({"return_to": return_to}, "") or None
     return await _render_board(request, user, day=selected, editing=editing)
@@ -241,6 +244,28 @@ async def my_schedule(request: Request, technician_id: int | None = Query(defaul
     )
 
 
+def _wants_notify(form: Any) -> bool:
+    return str(form.get("notify_customer") or "") == "1"
+
+
+async def _notify_customer(wanted: bool, previous: dict[str, Any] | None, saved: dict[str, Any] | None,
+                           settings: scheduling.Settings) -> None:
+    """Email the customer about a staff change when staff asked for it and the change calls for one."""
+
+    if not wanted or not saved:
+        return
+    action = scheduling.notify_action(previous, saved)
+    if action:
+        await booking_emails.send(action, saved, settings=settings)
+
+
+async def _requester(ticket: dict[str, Any] | None) -> dict[str, Any] | None:
+    from app.repositories import users as user_repo
+
+    requester_id = _optional_int((ticket or {}).get("requester_id"))
+    return await user_repo.get_user_by_id(requester_id) if requester_id else None
+
+
 async def _check_available(values: dict[str, Any], settings: scheduling.Settings, appointment_id: int | None,
                            technicians: list[dict[str, Any]]) -> None:
     previous = await repo.get(appointment_id) if appointment_id is not None else None
@@ -254,7 +279,8 @@ async def _save(request: Request, appointment_id: int | None):
     if redirect:
         return redirect
     settings = await scheduling.load_settings()
-    if appointment_id is not None and not await repo.get(appointment_id):
+    previous = await repo.get(appointment_id) if appointment_id is not None else None
+    if appointment_id is not None and not previous:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
     form = await request.form()
     technicians = await _technicians()
@@ -262,7 +288,9 @@ async def _save(request: Request, appointment_id: int | None):
                                               "duration_minutes", "location", "notes", "status")}
     posted.update(id=appointment_id, ticket_id=_optional_int(posted["ticket_id"]),
                   technician_user_id=_optional_int(posted["technician_user_id"]),
-                  duration_minutes=_optional_int(posted["duration_minutes"]), return_to=_back(form, ""))
+                  duration_minutes=_optional_int(posted["duration_minutes"]), return_to=_back(form, ""),
+                  notify_customer_default=_wants_notify(form),
+                  requester_name=scheduling.requester_name(previous) if previous else "")
     day = _parse_day(str(form.get("date") or ""), settings)
     try:
         values = scheduling.parse_form(form, settings, technician_ids=[int(tech["id"]) for tech in technicians])
@@ -273,6 +301,7 @@ async def _save(request: Request, appointment_id: int | None):
                                    status_code=status.HTTP_400_BAD_REQUEST)
     await audit_service.log_action(action="appointment.save", user_id=user.get("id"), entity_type="appointment",
                                    entity_id=int(saved["id"]), new_value=_audit(values), request=request)
+    await _notify_customer(_wants_notify(form), previous, saved, settings)
     when = scheduling.describe_when(saved, settings.zone)
     message = f"Booked {scheduling.technician_name(saved)} for {when}." if appointment_id is None else f"Saved: {when}."
     return flash_redirect(_back(form, f"{PAGE_PATH}?date={day.isoformat()}"), message, "success")
@@ -309,9 +338,10 @@ async def appointment_status(appointment_id: int, request: Request):
             return flash_redirect(_back(form, f"{PAGE_PATH}?appointment={appointment_id}"),
                                   exc.errors["conflict"], "error")
     try:
-        await scheduling.set_status(appointment_id, new_status, user=user, settings=settings)
+        saved = await scheduling.set_status(appointment_id, new_status, user=user, settings=settings)
     except scheduling.AppointmentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    await _notify_customer(_wants_notify(form), record, saved or {**record, "status": new_status}, settings)
     await audit_service.log_action(action=f"appointment.{new_status}", user_id=user.get("id"),
                                    entity_type="appointment", entity_id=appointment_id, request=request)
     day = scheduling.to_local(record["starts_at"], settings.zone).date().isoformat()
@@ -535,6 +565,7 @@ async def ticket_appointments_context(ticket_id: int) -> dict[str, Any]:
     technicians = await _technicians()
     technician_ids = {int(tech["id"]) for tech in technicians}
     assigned = _optional_int(ticket.get("assigned_user_id"))
+    requester = await _requester(ticket) or {}
     return {"items": items, "upcoming": len(upcoming), "timezone": settings.timezone,
             "sync_labels": scheduling.SYNC_LABELS, "statuses": scheduling.STATUSES,
             # The booking editor, opened in place on the ticket page.
@@ -544,7 +575,9 @@ async def ticket_appointments_context(ticket_id: int) -> dict[str, Any]:
             "durations": scheduling.DURATIONS,
             "ticket": {"id": ticket_id,
                        "label": f"#{ticket.get('ticket_number') or ticket_id} {ticket.get('subject') or ''}".strip(),
-                       "technician_id": assigned if assigned in technician_ids else None},
+                       "technician_id": assigned if assigned in technician_ids else None,
+                       "requester_name": scheduling.requester_name(requester),
+                       "notify_available": scheduling.notify_available(settings, requester.get("email"))},
             "return_to": f"/admin/tickets/{ticket_id}"}
 
 
@@ -647,6 +680,8 @@ class AppointmentMoveIn(BaseModel):
     technician_user_id: int = Field(description="Technician to move the appointment to")
     date: DateType = Field(description="New local date in the scheduling time zone")
     start_time: str = Field(description="New local start time, HH:MM", pattern=r"^\d{2}:\d{2}$")
+    notify_customer: bool = Field(default=False, description="Email the ticket's requester the new time with a "
+                                                             "calendar entry")
 
 
 @router.post("/api/appointments/{appointment_id}/move", summary="Move an appointment to another time or technician")
@@ -674,6 +709,7 @@ async def api_move(appointment_id: int, payload: AppointmentMoveIn, request: Req
                                    entity_id=appointment_id, previous_value=_audit(
                                        {key: record.get(key) for key in ("technician_user_id", "starts_at", "ends_at")}),
                                    new_value=_audit(values), request=request)
+    await _notify_customer(payload.notify_customer, record, saved, settings)
     return _api_appointment(saved, settings)
 
 
