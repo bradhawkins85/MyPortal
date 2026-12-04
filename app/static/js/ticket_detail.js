@@ -26,7 +26,7 @@
     const panel = menu.querySelector('[data-floating-menu-panel]');
     if (panel) {
       panel.addEventListener('click', (event) => {
-        if (event.target.closest('[data-reply-edit]')) menu.open = false;
+        if (event.target.closest('[data-reply-edit], [data-recording-edit]')) menu.open = false;
       });
     }
   });
@@ -2894,7 +2894,7 @@
         billableCheckbox.checked = billableValue;
         labourSelect.value = labourValue;
         setError('');
-        openModal(button, recordingArticle);
+        openModal(button.closest('[data-history-menu]')?.querySelector('summary') || button, recordingArticle);
       });
     });
 

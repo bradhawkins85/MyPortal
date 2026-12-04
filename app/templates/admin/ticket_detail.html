@@ -1841,24 +1841,7 @@
                             </span>
                           </div>
                           <div class="timeline__header-controls">
-                            {% with history_entry_type='call_recording', history_entry_id=recording.id %}
-                              {% include "tickets/_history_delete.html" %}
-                            {% endwith %}
-                            <button
-                              type="button"
-                              class="button button--ghost button--icon timeline__edit-button"
-                              data-recording-edit
-                              aria-label="Edit time entry"
-                              aria-controls="recording-time-modal"
-                              aria-haspopup="dialog"
-                              title="Edit time entry"
-                            >
-                              <span class="visually-hidden">Edit time entry</span>
-                              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                                <path d="M20.71 7.04a1 1 0 0 0 0-1.41L18.37 3.3a1 1 0 0 0-1.41 0L6 14.25V18h3.75l10.96-10.96Z" />
-                                <path d="M5 20h14a1 1 0 1 0 0-2H5a1 1 0 1 0 0 2Z" />
-                              </svg>
-                            </button>
+                            {% include "tickets/_call_recording_menu.html" %}
                           </div>
                         </header>
                         <div class="timeline__body">

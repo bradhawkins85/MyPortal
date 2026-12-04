@@ -121,3 +121,31 @@ def test_ticket_pages_use_the_menu():
     assert admin.count("tickets/_history_entry_menu.html") == 1
     assert portal.count("tickets/_history_entry_menu.html") == 1
     assert 'class="form-actions">' not in admin.split("data-ticket-reply", 1)[1].split("</article>", 1)[0]
+
+
+def _render_recording_menu(**context):
+    env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
+    base = {"ticket": {"id": 7}, "recording": {"id": 11}, "is_super_admin": True, "csrf_token": "test-csrf-token"}
+    base.update(context)
+    return env.get_template("tickets/_call_recording_menu.html").render(**base)
+
+
+def test_call_recording_menu_holds_edit_and_remove():
+    rendered = _render_recording_menu()
+    assert "data-floating-menu" in rendered and "data-history-menu" in rendered
+    assert "data-recording-edit" in rendered and "Edit time entry" in rendered
+    assert "/admin/tickets/7/history/call_recording/11/delete" in rendered
+    assert "Remove from history" in rendered
+
+
+def test_call_recording_menu_hides_remove_for_non_super_admin():
+    rendered = _render_recording_menu(is_super_admin=False)
+    assert "Edit time entry" in rendered
+    assert "Remove from history" not in rendered
+
+
+def test_call_recordings_use_the_menu_not_inline_buttons():
+    admin = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    recording = admin.split("data-call-recording", 1)[1].split("</header>", 1)[0]
+    assert "tickets/_call_recording_menu.html" in recording
+    assert "button--danger" not in recording and "timeline__edit-button" not in recording
