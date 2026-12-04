@@ -1,0 +1,7 @@
+{
+  "guid": "de6ad624-0412-4a3a-9af1-d62ff7754b6f",
+  "occurred_at": "2026-12-04T08:12Z",
+  "change_type": "Fix",
+  "summary": "Customer booking tidy-ups: booking links are rate-limited per link as well as per address and left out of webhook ticket data, calendar entries name the customer and update correctly after a cancelled booking is restored, late-evening times past midnight book reliably, an unoffered appointment length is refused, Google busy time is cleared when Google Calendar is turned off, and the check before confirming only re-reads the days around the chosen time.",
+  "content_hash": "082fcb7d2d4ded23999591cd56329b1cb9d509c3b4d9e4477b87bb61d600c760"
+}

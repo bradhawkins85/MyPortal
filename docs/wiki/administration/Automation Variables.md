@@ -236,6 +236,16 @@ one that stays valid longest is used (no expiry first, newest on a tie). It is
 empty when the company has no active link or `PORTAL_URL` is not configured.
 Create and revoke links under **Admin → Tray → Deployment URLs**.
 
+## Ticket booking link
+
+`{{ ticket.booking_url }}` (alias `{{ TICKET_BOOKING_URL }}`) is where the
+customer books time about the ticket: the ticket's own MyPortal booking link
+when MyPortal booking is on, or the assigned technician's external booking
+link otherwise. It is empty when the ticket has no assigned technician, or is
+resolved or closed under MyPortal booking. The link is worked out only where a
+template uses it, so it is not part of the ticket data that automations and
+webhooks send. See [MyPortal Booking](MyPortal%20Booking.md).
+
 ## Message templates
 
 Reusable snippets such as email bodies or webhook payloads can be defined as

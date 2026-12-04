@@ -207,3 +207,23 @@ async def test_a_temporary_calendar_error_keeps_stored_busy_time(google):
     assert google["replaced"] == []
     synced_at, error = google["synced"][3]
     assert synced_at is None and "Family" in error and "backendError" in error
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_refresh_before_booking_skips_a_connection_needing_reconnect(google):
+    google["rows"][3]["status"] = "needs_reconnect"
+    token = respx.post(google_calendar.TOKEN_URL).mock(return_value=httpx.Response(200, json={"access_token": "at"}))
+    await scheduling.refresh_technician_busy(3, now=NOW)
+    assert not token.called and google["replaced"] == []
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_refresh_before_booking_reads_only_the_window_asked_for(google):
+    respx.post(google_calendar.TOKEN_URL).mock(return_value=httpx.Response(200, json={"access_token": "at"}))
+    freebusy = respx.post(google_calendar.FREEBUSY_URL).mock(return_value=_freebusy({"primary@gmail.com": []}))
+    await scheduling.refresh_technician_busy(3, now=NOW, start=NOW + timedelta(days=2), end=NOW + timedelta(days=4))
+    assert len(freebusy.calls) == 1
+    body = json.loads(freebusy.calls[0].request.content)
+    assert (body["timeMin"], body["timeMax"]) == ("2026-12-09T00:00:00Z", "2026-12-11T00:00:00Z")

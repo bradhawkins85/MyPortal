@@ -826,19 +826,20 @@ async def _import_m365_busy(m365_service: Any, token: str, technician_id: int, m
                                   synced_at=now, source="m365")
 
 
-async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8.0,
-                                  now: datetime | None = None) -> None:
+async def refresh_technician_busy(technician_user_id: int, *, timeout: float = 8.0, now: datetime | None = None,
+                                  start: datetime | None = None, end: datetime | None = None) -> None:
     """Re-import one technician's busy time from every connected calendar, best effort.
 
     Called just before a customer booking is confirmed so time that became busy
-    since the last background import is honoured. Failures are logged and the
+    since the last background import is honoured; ``start``–``end`` (naive UTC)
+    narrows it to the days around the chosen time. Failures are logged and the
     stored busy time is used as it is.
     """
 
     settings = await load_settings()
     now = now or _utcnow()
-    start = now - timedelta(days=BUSY_LOOKBACK_DAYS)
-    end = now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
+    start = start or now - timedelta(days=BUSY_LOOKBACK_DAYS)
+    end = end or now + timedelta(days=BUSY_LOOKAHEAD_DAYS)
 
     async def _m365() -> None:
         from app.services import m365 as m365_service

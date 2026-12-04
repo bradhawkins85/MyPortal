@@ -327,3 +327,17 @@ async def test_profile_card_only_for_technicians_once_set_up(monkeypatch, store)
     monkeypatch.setattr(scheduling, "list_technicians", AsyncMock(return_value=[TECH]))
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=scheduling.Settings()))
     assert await main._profile_google_calendar(TECH) is None
+
+
+def test_turning_google_off_clears_its_busy_time(client, monkeypatch):
+    from app.features.scheduling import routes
+
+    monkeypatch.setattr(routes, "_main", lambda: SimpleNamespace(
+        _require_super_admin_page=AsyncMock(return_value=({"id": 1, "is_super_admin": True}, None))))
+    monkeypatch.setattr(repo, "save_google_settings", AsyncMock())
+    clear = AsyncMock()
+    monkeypatch.setattr(repo, "clear_busy_times", clear)
+    client.post("/admin/schedule/google-settings", data={"google_client_id": "cid", "google_client_secret": ""})
+    clear.assert_not_awaited()  # still on: the busy time stays
+    client.post("/admin/schedule/google-settings", data={"google_client_id": "", "google_client_secret": ""})
+    clear.assert_awaited_once_with(source="google")

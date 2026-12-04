@@ -201,14 +201,47 @@ async def test_page_booking_url_falls_back_to_external_when_settings_fail(monkey
 
 
 @pytest.mark.asyncio
-async def test_enriched_ticket_exposes_booking_url(monkeypatch, store):
+async def test_enriched_ticket_leaves_the_booking_link_out(monkeypatch, store):
+    """Ticket data goes to automations and webhooks: the link isn't in it, and no link is made for it."""
+
     from app.services import tickets as tickets_service
 
     monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=NATIVE))
     monkeypatch.setattr(booking_links, "_portal_url", lambda: PORTAL)
     monkeypatch.setattr(tickets_service, "_resolve_user_snapshot", AsyncMock(return_value=None))
     enriched = await tickets_service._enrich_ticket_context({"id": 7, "status": "open", "assigned_user_id": 3})
-    assert enriched["booking_url"].startswith(PORTAL + "/public/book/")
+    assert "booking_url" not in enriched
+    assert not store.tickets[7].get("booking_token_hash")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token", ["ticket.booking_url", "TICKET_BOOKING_URL"])
+async def test_booking_url_variable_is_worked_out_when_a_template_uses_it(monkeypatch, store, token):
+    from app.services import value_templates
+
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=NATIVE))
+    monkeypatch.setattr(booking_links, "_portal_url", lambda: PORTAL)
+    context = {"ticket": {"id": 7, "status": "open", "assigned_user_id": None}}
+    assert await value_templates.render_string_async("{{ticket.subject}}", context, include_templates=False) == ""
+    assert not store.tickets[7].get("booking_token_hash")  # not asked for: nothing made
+    context["ticket"]["assigned_user_id"] = 3
+    rendered = await value_templates.render_string_async("Book: {{" + token + "}}", context, include_templates=False)
+    assert rendered.startswith("Book: " + PORTAL + "/public/book/")
+    assert store.tickets[7].get("booking_token_hash")
+
+
+@pytest.mark.asyncio
+async def test_booking_url_variable_is_the_external_link_in_external_mode(monkeypatch, store):
+    from app.repositories import users as user_repo
+    from app.services import value_templates
+
+    monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=EXTERNAL))
+    monkeypatch.setattr(user_repo, "get_user_by_id", AsyncMock(return_value={"id": 3, "booking_link_url":
+                                                                              "https://cal.example/alex"}))
+    context = {"ticket": {"id": 7, "status": "open", "assigned_user_id": 3, "subject": "Printer"}}
+    rendered = await value_templates.render_string_async("{{ticket.booking_url}}", context, include_templates=False)
+    assert rendered.startswith("https://cal.example/alex")
+    assert not store.tickets[7].get("booking_token_hash")
 
 
 def _render(name, **context):

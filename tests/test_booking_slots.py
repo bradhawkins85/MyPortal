@@ -148,3 +148,59 @@ async def test_technician_slots_respect_min_notice(monkeypatch):
     settings = scheduling.Settings(timezone="UTC", booking_min_notice_minutes=120, booking_horizon_days=30)
     slots = await booking_slots.technician_slots(3, date(2026, 12, 7), 1, 30, settings, now=T(10, 5, day=7))
     assert slots[date(2026, 12, 7)][0] == T(12, 15, day=7)
+
+
+ALL_DAY = {"weekly_hours": {key: [{"start": "00:00", "end": "24:00"}] for key in business_hours.WEEKDAY_KEYS},
+           "timezone": "UTC"}
+
+
+@pytest.mark.asyncio
+async def test_a_start_late_in_the_day_is_offered_and_accepted_alike(monkeypatch):
+    """A start whose length runs past local midnight is offered in the week view and accepted when the
+    single day is checked again on confirm; busy time just after midnight blocks it in both."""
+
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=business_hours.build_schedule(ALL_DAY)))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[]))
+    busy = AsyncMock(return_value=[])
+    monkeypatch.setattr(repo, "list_busy_between", busy)
+    settings = scheduling.Settings(timezone="UTC", booking_min_notice_minutes=0, booking_horizon_days=30)
+    late = T(23, 30, day=7)
+    week = await booking_slots.technician_slots(3, date(2026, 12, 7), 7, 60, settings, now=T(0, day=7))
+    day = await booking_slots.technician_slots(3, date(2026, 12, 7), 1, 60, settings, now=T(0, day=7))
+    assert late in week[date(2026, 12, 7)] and late in day[date(2026, 12, 7)]
+
+    async def busy_after_midnight(start, end, **_):
+        block = {"starts_at": T(0, 15, day=8), "ends_at": T(1, day=8)}
+        return [block] if start < block["ends_at"] and end > block["starts_at"] else []
+
+    monkeypatch.setattr(repo, "list_busy_between", busy_after_midnight)
+    week = await booking_slots.technician_slots(3, date(2026, 12, 7), 7, 60, settings, now=T(0, day=7))
+    day = await booking_slots.technician_slots(3, date(2026, 12, 7), 1, 60, settings, now=T(0, day=7))
+    assert late not in week[date(2026, 12, 7)] and late not in day[date(2026, 12, 7)]
+
+
+SYDNEY_EARLY = {"weekly_hours": {key: [{"start": "00:00", "end": "06:00"}] for key in business_hours.WEEKDAY_KEYS},
+                "timezone": "Australia/Sydney"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("day, first_utc, last_utc, count", [
+    # Clocks go forward 02:00 -> 03:00: 00:00-06:00 local is five real hours.
+    (date(2026, 10, 4), datetime(2026, 10, 3, 14), datetime(2026, 10, 3, 18), 17),
+    # Clocks go back 03:00 -> 02:00: 00:00-06:00 local is seven real hours.
+    (date(2026, 4, 5), datetime(2026, 4, 4, 13), datetime(2026, 4, 4, 19), 25),
+])
+async def test_starts_across_a_daylight_saving_change(monkeypatch, day, first_utc, last_utc, count):
+    monkeypatch.setattr(business_hours, "get_schedule",
+                        AsyncMock(return_value=business_hours.build_schedule(SYDNEY_EARLY)))
+    monkeypatch.setattr(repo, "list_between", AsyncMock(return_value=[]))
+    monkeypatch.setattr(repo, "list_busy_between", AsyncMock(return_value=[]))
+    settings = scheduling.Settings(timezone="Australia/Sydney", booking_min_notice_minutes=0, booking_horizon_days=60)
+    slots = await booking_slots.technician_slots(3, day - timedelta(days=1), 3, 60, settings,
+                                                 now=datetime(day.year, day.month, 1) - timedelta(days=7))
+    starts = slots[day]
+    assert (starts[0], starts[-1], len(starts)) == (first_utc, last_utc, count)
+    assert len(set(starts)) == len(starts) and all(b - a == M(15) for a, b in zip(starts, starts[1:]))
+    # every start belongs to that local day, and none is listed under the days around it
+    assert all(scheduling.to_local(start, settings.zone).date() == day for start in starts)
+    assert not set(starts) & (set(slots[day - timedelta(days=1)]) | set(slots[day + timedelta(days=1)]))

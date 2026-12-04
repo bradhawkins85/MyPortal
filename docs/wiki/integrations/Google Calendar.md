@@ -24,7 +24,9 @@ count together.
    `https://<your portal>/admin/profile/google-calendar/callback`.
 5. Copy the client ID and secret into *Schedule → Google Calendar* and save.
    The secret is stored encrypted and never shown again; leave the field
-   blank to keep it. Clear the client ID to turn Google Calendar off.
+   blank to keep it. Clear the client ID to turn Google Calendar off; the
+   busy time already read from Google is removed, and technicians'
+   connections are kept for when it is turned back on.
 
 `PORTAL_URL` must be set so the redirect URI matches.
 
@@ -35,8 +37,9 @@ count together.
 1. **Connect Google Calendar** and allow access at Google.
 2. Tick the calendars that **count as busy**. The main calendar is ticked to
    begin with.
-3. Busy time is read every 10 minutes for the next 60 days, and again just
-   before a customer books that technician.
+3. Busy time is read every 10 minutes for the next 60 days, and again for
+   the days around the chosen time just before a customer books that
+   technician.
 
 If Google stops accepting the connection (access revoked, password changed),
 the card shows **Needs reconnecting** and that technician's Google busy time

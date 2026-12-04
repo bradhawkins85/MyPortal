@@ -52,6 +52,17 @@ def _escape(value: Any) -> str:
     return text
 
 
+def _param(value: Any) -> str:
+    """A quoted parameter value (RFC 5545 3.2): no double quotes or control characters, so it can't end early."""
+
+    text = "".join(" " if ord(char) < 32 or ord(char) == 127 else char for char in str(value or "").replace('"', ""))
+    return '"' + " ".join(text.split()) + '"'
+
+
+def _mailto(address: Any) -> str:
+    return "mailto:" + "".join(char for char in str(address or "") if ord(char) > 32 and char != '"')
+
+
 def _fold(line: str) -> str:
     """Fold a content line at 75 octets without splitting a UTF-8 character (RFC 5545 3.1)."""
 
@@ -80,8 +91,13 @@ def where(appointment: Mapping[str, Any]) -> str:
 
 
 def build_ics(appointment: Mapping[str, Any], *, method: str, sequence: int, portal_host: str,
-              settings: scheduling.Settings) -> bytes:
-    """An iCalendar file for the appointment. ``method`` is ``REQUEST`` or ``CANCEL``."""
+              settings: scheduling.Settings, attendee_email: str | None = None,
+              attendee_name: str | None = None) -> bytes:
+    """An iCalendar file for the appointment.
+
+    ``method`` is ``REQUEST`` or ``CANCEL`` for the entry emailed to the customer, who is named as
+    the attendee, or ``PUBLISH`` for a plain copy with no attendee (the booking page's download).
+    """
 
     kind = scheduling.kind_label(appointment.get("kind"))
     number = appointment.get("ticket_number") or appointment.get("ticket_id")
@@ -106,7 +122,10 @@ def build_ics(appointment: Mapping[str, Any], *, method: str, sequence: int, por
     if where(appointment):
         lines.append(f"LOCATION:{_escape(where(appointment))}")
     if appointment.get("technician_email"):
-        lines.append(f"ORGANIZER;CN={_escape(technician)}:mailto:{appointment['technician_email']}")
+        lines.append(f"ORGANIZER;CN={_param(technician)}:{_mailto(appointment['technician_email'])}")
+    if attendee_email:
+        lines.append(f"ATTENDEE;CN={_param(attendee_name)};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:"
+                     f"{_mailto(attendee_email)}")
     lines += [f"STATUS:{'CANCELLED' if method == 'CANCEL' else 'CONFIRMED'}", "TRANSP:OPAQUE", "END:VEVENT",
               "END:VCALENDAR"]
     return ("\r\n".join(_fold(line) for line in lines) + "\r\n").encode("utf-8")
@@ -129,7 +148,9 @@ async def send(action: str, appointment: Mapping[str, Any], *, settings: schedul
         if not address:
             return False
         sequence = int(appointment.get("ics_sequence") or 0)
-        if action != "confirmed":
+        if action != "confirmed" or sequence:
+            # A change, or a booking made again after an entry was already sent (reinstated after a
+            # cancellation): calendars only take an entry newer than the one they hold.
             sequence = await repo.next_ics_sequence(int(appointment["id"]))
         portal = _portal_url() or ""
         prefix, method = ACTIONS[action]
@@ -148,8 +169,10 @@ async def send(action: str, appointment: Mapping[str, Any], *, settings: schedul
             "booking_url": await booking_links.link_for_ticket(int(appointment["ticket_id"]), portal_url=portal)
             if portal and settings.native_booking else "",
         }
+        attendee = " ".join(str((requester or {}).get(key) or "").strip() for key in ("first_name", "last_name"))
         ics = build_ics(appointment, method=method, sequence=sequence,
-                        portal_host=urlsplit(portal).hostname or "myportal", settings=settings)
+                        portal_host=urlsplit(portal).hostname or "myportal", settings=settings,
+                        attendee_email=address, attendee_name=attendee.strip() or address)
         sent, _meta = await _send_email(
             subject=subject, recipients=[address],
             html_body=_render(TEMPLATES[action] + ".html", context),

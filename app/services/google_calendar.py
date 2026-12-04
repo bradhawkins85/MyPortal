@@ -331,14 +331,15 @@ async def free_busy(token: str, calendar_ids: list[str], start: datetime,
 async def sync_user(user_id: int, settings: Settings, *, start: datetime, end: datetime, now: datetime) -> None:
     """Replace the technician's Google busy time over ``start``–``end``.
 
-    Raises on failure (after recording it on the connection); the stored busy time is then left as it was.
+    Skips a connection waiting to be reconnected. Raises on failure (after recording it on the
+    connection); the stored busy time is then left as it was.
     """
 
     from app.repositories import appointments as appointments_repo
 
     row = await google_repo.get(user_id)
-    if not row:
-        return
+    if not row or row.get("status") == "needs_reconnect":
+        return  # Google already refused this connection; the technician has to reconnect first
     known = {str(item.get("id")): str(item.get("summary") or item.get("id")) for item in row["calendars"]}
     selected = [calendar_id for calendar_id in row["selected_calendar_ids"] if calendar_id in known]
     if not selected:

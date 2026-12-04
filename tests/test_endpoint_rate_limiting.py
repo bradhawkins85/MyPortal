@@ -251,3 +251,41 @@ async def test_prefix_limit_matches_paths_under_it():
     assert not allowed and reason == "POST /public/book/ghi"
     assert (await limiter.check(request("/public/book/abc", "GET")))[0]
     assert (await limiter.check(request("/public/books")))[0]
+
+
+@pytest.mark.asyncio
+async def test_every_matching_limit_applies_per_ip_and_per_link():
+    """One booking link is limited however many addresses use it; one address is limited across links."""
+
+    from starlette.requests import Request as StarletteRequest
+
+    from app.security.rate_limiter import path_segment_key
+
+    limiter = EndpointRateLimiter()
+    limiter.add_limit("/public/book/", "POST", limit=3, window_seconds=60, prefix=True)
+    limiter.add_limit("/public/book/", "POST", limit=2, window_seconds=60, prefix=True,
+                      key_func=path_segment_key("/public/book/"))
+
+    def request(path, ip):
+        return StarletteRequest({"type": "http", "method": "POST", "path": path, "headers": [],
+                                 "client": (ip, 1234), "query_string": b""})
+
+    assert (await limiter.check(request("/public/book/abc", "203.0.113.1")))[0]
+    assert (await limiter.check(request("/public/book/abc/cancel", "203.0.113.2")))[0]
+    assert not (await limiter.check(request("/public/book/abc", "203.0.113.3")))[0]  # the link's limit
+    assert (await limiter.check(request("/public/book/def", "203.0.113.1")))[0]
+    assert (await limiter.check(request("/public/book/ghi", "203.0.113.1")))[0]
+    assert not (await limiter.check(request("/public/book/jkl", "203.0.113.1")))[0]  # the address's limit
+
+
+def test_path_segment_key_does_not_keep_the_link():
+    from starlette.requests import Request as StarletteRequest
+
+    from app.security.rate_limiter import path_segment_key
+
+    key = path_segment_key("/public/book/")(StarletteRequest({
+        "type": "http", "method": "GET", "path": "/public/book/secret-token/slots", "headers": [],
+        "client": ("203.0.113.1", 1), "query_string": b""}))
+    assert "secret-token" not in key and key == path_segment_key("/public/book/")(StarletteRequest({
+        "type": "http", "method": "GET", "path": "/public/book/secret-token", "headers": [],
+        "client": ("203.0.113.9", 1), "query_string": b""}))

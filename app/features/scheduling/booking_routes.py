@@ -119,7 +119,7 @@ async def booking_calendar_file(request: Request, token: str):
                             headers={"Cache-Control": "no-store"})
     public = {**current, "location": None, "contact_phone": None}
     host = urlsplit(booking_links._portal_url() or str(request.base_url)).hostname or "myportal"
-    body = booking_emails.build_ics(public, method="REQUEST", sequence=int(current.get("ics_sequence") or 0),
+    body = booking_emails.build_ics(public, method="PUBLISH", sequence=int(current.get("ics_sequence") or 0),
                                     portal_host=host, settings=context.settings)
     return Response(body, media_type="text/calendar; charset=utf-8", headers={
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -353,8 +353,9 @@ def test_router_registered_in_pack():
 def test_public_booking_rate_limits_registered():
     import app.main as main
 
-    configs = {(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs}
-    assert ("/public/book/", "POST", True) in configs and ("/public/book/", "GET", True) in configs
+    configs = [(path, method, prefix) for path, method, _limiter, _key, prefix in main.endpoint_limiter._path_configs]
+    # each method twice: once per address, once per booking link
+    assert configs.count(("/public/book/", "POST", True)) == 2 and configs.count(("/public/book/", "GET", True)) == 2
 
 
 def _book(client, world, **fields):
@@ -488,6 +489,7 @@ def test_calendar_file_for_the_customer_booking(client, world, monkeypatch):
     body = response.text
     assert f"UID:appointment-{booked['id']}@" in body and "DTSTART:20261207T090000Z" in body
     assert PHONE not in body and ADDRESS not in body  # held contact details never leave through the link
+    assert "METHOD:PUBLISH" in body and "ATTENDEE" not in body and "jo@customer.example" not in body
     assert client.get("/public/book/nope/appointment.ics").status_code == 404
 
 
@@ -548,3 +550,18 @@ def test_booking_page_is_off_in_external_mode(client, world, monkeypatch):
     assert client.get(f"/public/book/{TOKEN}/slots", params={"kind": "phone"}).status_code == 404
     assert client.post(f"/public/book/{TOKEN}", data=FORM).status_code == 404
     assert world.saved == []
+
+
+def test_a_length_the_kind_does_not_offer_is_refused_not_changed(client, world):
+    response = _post(client, duration="45")
+    assert response.status_code == 400 and "Choose one of the lengths shown" in response.text
+    assert world.saved == []
+    assert _post(client, duration="30").status_code == 200 and world.saved[0][0]["ends_at"] == T(9, 30)
+
+
+def test_confirm_refreshes_busy_time_only_around_the_chosen_time(client, world):
+    _post(client)
+    call = scheduling.refresh_technician_busy.await_args
+    assert call.args == (3,)
+    assert call.kwargs["start"] <= T(9) and call.kwargs["end"] >= T(9, 15)
+    assert call.kwargs["end"] - call.kwargs["start"] <= timedelta(days=3)
