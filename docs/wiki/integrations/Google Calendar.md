@@ -20,7 +20,7 @@ count together.
    Publish the app, or add each technician's Google account as a test user.
 4. *APIs & Services → Credentials → Create credentials → OAuth client ID*:
    type **Web application**. Under *Authorised redirect URIs*, add the URI
-   shown on MyPortal's *Schedule → Google Calendar* card:
+   shown on MyPortal's *Scheduling settings → Google Calendar* section:
    `https://<your portal>/admin/profile/google-calendar/callback`.
 5. Copy the client ID and secret into the server's `.env` file and restart
    MyPortal:
@@ -30,7 +30,7 @@ count together.
    GOOGLE_CALENDAR_CLIENT_SECRET=...
    ```
 
-   They are never entered or shown on a page; *Schedule → Google Calendar*
+   They are never entered or shown on a page; *Scheduling settings → Google Calendar*
    only shows whether Google Calendar is on. Clear both and restart to turn
    Google Calendar off; the busy time already read from Google is removed at
    the next sync, and technicians' connections are kept for when it is
@@ -54,5 +54,5 @@ the card shows **Needs reconnecting** and that technician's Google busy time
 isn't read until they reconnect. *Disconnect* revokes MyPortal's access at
 Google and removes their Google busy time.
 
-The *Schedule → Google Calendar* card shows how many technicians are
+The *Scheduling settings → Google Calendar* section shows how many technicians are
 connected and how many need to reconnect.

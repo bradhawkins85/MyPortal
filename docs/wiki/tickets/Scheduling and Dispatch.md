@@ -62,7 +62,8 @@ Booking, changing, completing or cancelling an appointment:
 
 ## Microsoft 365 calendars
 
-Super admins choose, under **Scheduling settings**, the company whose Microsoft 365 connection holds
+Super admins choose, under **Scheduling settings → Microsoft 365** (*Actions → Scheduling settings*
+on the schedule page, `/admin/schedule/settings`), the company whose Microsoft 365 connection holds
 your technicians' mailboxes (usually your own business). Its app registration needs the
 **Calendars.ReadWrite** application permission (grant admin consent after adding it).
 
@@ -79,10 +80,11 @@ next 60 days and stores only **when** they're busy: the start and end of events 
 *Tentative* or *Away* (events shown as *Free* or *Working elsewhere*, cancelled events and
 MyPortal's own appointments are ignored). It never reads or stores an event's subject, body,
 location or attendees, and overlapping events are merged into one window, so the board and editor
-show only "Unavailable". The settings card shows when busy time was last read and any problem
+show only "Unavailable". The *Microsoft 365* settings section shows when busy time was last read and any problem
 reading a mailbox. Turning calendar sync off removes the stored busy time.
 
-Settings also set the board's hours, the time zone and the default appointment length.
+The *Working day* section sets the board's hours, the time zone and the default appointment length.
+All scheduling settings, including *Customer booking*, save together with **Save changes**.
 
 ## API
 

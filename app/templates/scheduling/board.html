@@ -31,6 +31,7 @@
       {% set _ = default_items.append({"label": ("✓ " if kind.is_default else "") ~ kind.label, "type": "form", "action": "/admin/schedule/kinds/" ~ kind.id ~ "/default", "attrs": {"aria-current": "true" if kind.is_default else none}}) %}
     {% endfor %}
     {% set _ = actions.extend([
+      {"label": "Scheduling settings", "type": "link", "href": "/admin/schedule/settings"},
       {"type": "section", "label": "Booking kinds"},
       {"label": "Manage booking kinds", "type": "link", "href": "/admin/schedule?kinds=1", "attrs": {"data-sch-kinds-open": "", "aria-haspopup": "dialog", "aria-controls": "sch-kinds-modal"}},
       {"label": "+ Add booking kind", "type": "link", "href": "/admin/schedule?kind=new", "attrs": {"data-sch-kind-new": "", "aria-haspopup": "dialog", "aria-controls": "sch-kind-modal"}},
@@ -113,104 +114,6 @@
     {% endif %}
   </section>
 
-  {% if can_manage %}
-  <section class="card card--panel admin-grid__full" id="schedule-settings" aria-labelledby="sch-settings-heading">
-    <div class="card__header"><div>
-      <h2 class="card__title" id="sch-settings-heading">Scheduling settings</h2>
-      <p class="card__subtitle">To write appointments to technicians' Outlook calendars, choose the company whose Microsoft 365 connection holds your technicians' mailboxes (usually your own business). Its app needs the <strong>Calendars.ReadWrite</strong> application permission.</p>
-    </div></div>
-    {% if settings.calendar_sync %}
-    <p class="sch-sync {{ 'sch-sync--failed' if busy_sync.busy_sync_error else 'sch-sync--synced' }}" role="status">
-      {% if busy_sync.busy_synced_at %}Technicians' busy time last read <span data-utc="{{ busy_sync.busy_synced_at }}">{{ busy_sync.busy_synced_at }}</span>; they're read every {{ sync_interval_minutes }} minutes.{% else %}Technicians' busy time will be read from their calendars within {{ sync_interval_minutes }} minutes.{% endif %}
-      {% if busy_sync.busy_sync_error %} Problem: {{ busy_sync.busy_sync_error }}{% endif %}
-    </p>
-    {% endif %}
-    <form method="post" action="/admin/schedule/settings" class="sch-settings">
-      {% include "partials/csrf.html" %}
-      <div class="form-field">
-        <label class="form-label" for="sch-m365">Microsoft 365 calendar sync</label>
-        <select class="form-input" id="sch-m365" name="m365_company_id">
-          <option value="">Off: keep appointments in MyPortal only</option>
-          {% for company in companies %}<option value="{{ company.id }}" {% if settings.m365_company_id == company.id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-tz">Time zone</label>
-        <select class="form-input" id="sch-tz" name="timezone">{% for zone in timezones %}<option value="{{ zone }}" {% if zone == settings.timezone %}selected{% endif %}>{{ zone }}</option>{% endfor %}</select>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-start">Board starts at</label>
-        <select class="form-input" id="sch-start" name="day_start_hour">{% for hour in range(0, 24) %}<option value="{{ hour }}" {% if hour == settings.day_start_hour %}selected{% endif %}>{{ "%02d:00" | format(hour) }}</option>{% endfor %}</select>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-end">and ends at</label>
-        <select class="form-input" id="sch-end" name="day_end_hour">{% for hour in range(1, 25) %}<option value="{{ hour }}" {% if hour == settings.day_end_hour %}selected{% endif %}>{{ "%02d:00" | format(hour % 24) }}{{ " (midnight)" if hour == 24 }}</option>{% endfor %}</select>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-default">Default length</label>
-        <select class="form-input" id="sch-default" name="default_duration_minutes">{% for minutes in durations %}<option value="{{ minutes }}" {% if minutes == settings.default_duration_minutes %}selected{% endif %}>{{ (minutes // 60 ~ " h " if minutes >= 60 else "") ~ (minutes % 60 ~ " min" if minutes % 60 else "") }}</option>{% endfor %}</select>
-      </div>
-      <div class="form-actions"><button type="submit" class="button button--primary">Save settings</button></div>
-    </form>
-  </section>
-  <section class="card card--panel admin-grid__full" id="booking-settings" aria-labelledby="sch-booking-heading">
-    <div class="card__header"><div>
-      <h2 class="card__title" id="sch-booking-heading">Customer booking</h2>
-      <p class="card__subtitle">How customers book time with the technician assigned to their ticket. Only one booking system is active at a time.</p>
-    </div></div>
-    <form method="post" action="/admin/schedule/booking-settings" class="sch-settings">
-      {% include "partials/csrf.html" %}
-      <fieldset class="sch-fieldset">
-        <legend class="form-label">Booking system</legend>
-        <div class="sch-segmented" role="radiogroup">
-          {% for key, label in booking_modes.items() %}
-          <label class="sch-segmented__option"><input type="radio" name="booking_mode" value="{{ key }}" {% if settings.booking_mode == key %}checked{% endif %}><span>{{ label }}</span></label>
-          {% endfor %}
-        </div>
-        <p class="form-help">External uses each technician's Booking link from their profile, such as cal.com. MyPortal booking shows customers their technician's free times and books them straight onto this schedule.</p>
-      </fieldset>
-      <div class="form-field">
-        <label class="form-label" for="sch-notice">Minimum notice</label>
-        <select class="form-input" id="sch-notice" name="booking_min_notice_minutes">
-          {% for minutes, label in [(0, "None"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (240, "4 hours"), (1440, "1 day"), (2880, "2 days")] %}
-          <option value="{{ minutes }}" {% if minutes == settings.booking_min_notice_minutes %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-        <p class="form-help">Customers can't book sooner than this.</p>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-horizon">How far ahead</label>
-        <select class="form-input" id="sch-horizon" name="booking_horizon_days">
-          {% for days in [7, 14, 30, 45, 60] %}
-          <option value="{{ days }}" {% if days == settings.booking_horizon_days %}selected{% endif %}>{{ days }} days</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="sch-booking-status">Ticket status after a customer books <span class="form-label__optional">optional</span></label>
-        <select class="form-input" id="sch-booking-status" name="booking_ticket_status">
-          <option value="" {% if not settings.booking_ticket_status %}selected{% endif %}>Leave the status as it is</option>
-          {% for item in booking_ticket_statuses %}
-          <option value="{{ item.tech_status }}" {% if item.tech_status == settings.booking_ticket_status %}selected{% endif %}>{{ item.tech_label }}</option>
-          {% endfor %}
-        </select>
-        <p class="form-help">When a customer books a new time through the ticket's booking link, the ticket moves to this status. MyPortal booking only: external booking links don't tell MyPortal when a time is booked.</p>
-      </div>
-      <label class="sch-kind-default">
-        <input type="checkbox" name="booking_emails" value="1" {% if settings.booking_emails %}checked{% endif %}>
-        Email customers about their bookings
-      </label>
-      <p class="form-help">Sends a confirmation with a calendar entry when a booking is made, moved or cancelled.</p>
-      <label class="sch-kind-default">
-        <input type="checkbox" name="booking_notify_technician" value="1" {% if settings.booking_notify_technician %}checked{% endif %}>
-        Email the assigned technician when a customer books
-      </label>
-      <p class="form-help">Tells the ticket's technician the time, kind and ticket as soon as a customer books a new time through the booking link. MyPortal booking only.</p>
-      <div class="form-actions"><button type="submit" class="button button--primary">Save customer booking</button></div>
-    </form>
-  </section>
-  {% include "scheduling/_google_settings.html" %}
-  {% endif %}
 </div>
 {% include "scheduling/_appointment_editor.html" %}
 {% if can_manage %}{% include "scheduling/_booking_kinds.html" %}{% endif %}

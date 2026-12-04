@@ -128,10 +128,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
     appointments = await repo.list_between(start, end)
     busy = await repo.list_busy_between(start, end)
     board = scheduling.board(day, technicians, appointments, settings, busy)
-    busy_sync = await repo.get_busy_sync_state() if settings.calendar_sync else {}
     unscheduled = await repo.list_unscheduled_tickets(datetime.now(timezone.utc).replace(tzinfo=None))
-    from app.services import business_hours as business_hours_service
-
     response = await _main()._render_template(
         "scheduling/board.html",
         request,
@@ -152,10 +149,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "booking_kinds": booking_kinds,
             "tones": scheduling.TONES,
             "kinds_open": kinds_open,
-            "booking_modes": scheduling.BOOKING_MODES,
-            "booking_ticket_statuses": await _booking_ticket_statuses() if user.get("is_super_admin") else [],
             "labour_types": await _labour_types() if user.get("is_super_admin") else [],
-            **(await _google_settings_context(request) if user.get("is_super_admin") else {}),
             "kind_editing": kind_editing,
             "kind_errors": kind_errors or {},
             "statuses": scheduling.STATUSES,
@@ -163,11 +157,7 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "sync_labels": scheduling.SYNC_LABELS,
             "editing": editing,
             "errors": errors or {},
-            "busy_sync": busy_sync,
-            "sync_interval_minutes": scheduling.SYNC_INTERVAL_SECONDS // 60,
             "can_manage": bool(user.get("is_super_admin")),
-            "companies": await company_repo.list_companies() if user.get("is_super_admin") else [],
-            "timezones": business_hours_service.timezone_options() if user.get("is_super_admin") else [],
         },
     )
     response.status_code = status_code
@@ -391,26 +381,92 @@ async def retry_sync(appointment_id: int, request: Request):
     return flash_redirect(_back(form, f"{PAGE_PATH}?appointment={appointment_id}"), message, kind)
 
 
-@router.post(PAGE_PATH + "/settings", response_class=HTMLResponse, summary="Scheduling settings")
+SETTINGS_PATH = PAGE_PATH + "/settings"
+BOOKING_ERROR_SECTIONS = {"booking_mode": "sch-booking-system", "booking_min_notice_minutes": "sch-booking-system",
+                          "booking_horizon_days": "sch-booking-system"}
+
+
+def _settings_section(errors: dict[str, str]) -> str:
+    """The settings page section that shows the first field with a problem."""
+
+    first = next(iter(errors), "")
+    if first == "m365_company_id":
+        return "sch-m365"
+    if first.startswith("booking_"):
+        return BOOKING_ERROR_SECTIONS.get(first, "sch-booking-follow-up")
+    return "sch-working-day"
+
+
+@router.get(SETTINGS_PATH, response_class=HTMLResponse, summary="Scheduling settings page",
+            description="The working day, calendar sync, Google Calendar and customer booking settings, laid out "
+                        "as a settings workspace. Super admins only.")
+async def settings_page(request: Request):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    from app.services import business_hours as business_hours_service
+
+    settings = await scheduling.load_settings()
+    booking_kinds = [_kind_json(kind) for kind in await scheduling.refresh_kinds()]
+    return await _main()._render_template(
+        "scheduling/settings.html",
+        request,
+        user,
+        extra={
+            "title": "Scheduling settings",
+            "settings": settings,
+            "busy_sync": await repo.get_busy_sync_state() if settings.calendar_sync else {},
+            "sync_interval_minutes": scheduling.SYNC_INTERVAL_SECONDS // 60,
+            "companies": await company_repo.list_companies(),
+            "timezones": business_hours_service.timezone_options(),
+            "durations": scheduling.DURATIONS,
+            "booking_modes": scheduling.BOOKING_MODES,
+            "booking_ticket_statuses": await _booking_ticket_statuses(),
+            "booking_kind_count": sum(1 for kind in booking_kinds if not kind["is_archived"]),
+            **(await _google_settings_context(request)),
+        },
+    )
+
+
+async def _parse_booking_settings(form: Any) -> dict[str, Any]:
+    values = scheduling.parse_booking_settings_form(form)
+    status_choice = values.get("booking_ticket_status")
+    if status_choice and status_choice not in {item["tech_status"] for item in await _booking_ticket_statuses()}:
+        raise scheduling.AppointmentError({"booking_ticket_status": "Choose an open ticket status from the list."})
+    return values
+
+
+@router.post(SETTINGS_PATH, response_class=HTMLResponse, summary="Scheduling settings",
+             description="Save the calendar sync company, time zone, working day and default length. When the form "
+                         "also carries the customer booking fields (``booking_mode`` and the rest, as the settings "
+                         "page sends them), those are validated and saved too, and nothing is saved unless both "
+                         "are valid. Super admins only.")
 async def save_settings(request: Request):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
     form = await request.form()
+    with_booking = "booking_mode" in form
     try:
         values = scheduling.parse_settings_form(form)
+        booking_values = await _parse_booking_settings(form) if with_booking else None
     except scheduling.AppointmentError as exc:
-        return flash_redirect(PAGE_PATH + "#schedule-settings", " ".join(exc.errors.values()), "error")
+        return flash_redirect(f"{SETTINGS_PATH}#{_settings_section(exc.errors)}", " ".join(exc.errors.values()), "error")
     if values["m365_company_id"] and not await company_repo.get_company_by_id(values["m365_company_id"]):
-        return flash_redirect(PAGE_PATH + "#schedule-settings", "Choose a company from the list.", "error")
+        return flash_redirect(SETTINGS_PATH + "#sch-m365", "Choose a company from the list.", "error")
     await repo.save_settings(values)
     if not values["m365_company_id"]:
         await repo.clear_busy_times(source="m365")  # stale once Microsoft 365 calendars are no longer read
     await audit_service.log_action(action="scheduling.settings", user_id=user.get("id"), entity_type="scheduling_settings",
                                    entity_id=1, new_value=values, request=request)
+    if booking_values is not None:
+        await repo.save_booking_settings(booking_values)
+        await audit_service.log_action(action="scheduling.booking_settings", user_id=user.get("id"),
+                                       entity_type="scheduling_settings", entity_id=1, new_value=booking_values,
+                                       request=request)
     message = ("Saved. New and changed appointments will be written to technicians' calendars."
                if values["m365_company_id"] else "Saved. Calendar sync is off.")
-    return flash_redirect(PAGE_PATH + "#schedule-settings", message, "success")
+    return flash_redirect(SETTINGS_PATH, message, "success")
 
 
 # --------------------------------------------------------------------------- #
@@ -558,18 +614,15 @@ async def save_booking_settings(request: Request):
         return redirect
     form = await request.form()
     try:
-        values = scheduling.parse_booking_settings_form(form)
-        status_choice = values.get("booking_ticket_status")
-        if status_choice and status_choice not in {item["tech_status"] for item in await _booking_ticket_statuses()}:
-            raise scheduling.AppointmentError({"booking_ticket_status": "Choose an open ticket status from the list."})
+        values = await _parse_booking_settings(form)
     except scheduling.AppointmentError as exc:
-        return flash_redirect(PAGE_PATH + "#booking-settings", " ".join(exc.errors.values()), "error")
+        return flash_redirect(f"{SETTINGS_PATH}#{_settings_section(exc.errors)}", " ".join(exc.errors.values()), "error")
     await repo.save_booking_settings(values)
     await audit_service.log_action(action="scheduling.booking_settings", user_id=user.get("id"),
                                    entity_type="scheduling_settings", entity_id=1, new_value=values, request=request)
     message = ("Saved. Customers book through MyPortal booking." if values["booking_mode"] == "native"
                else "Saved. Customers book through each technician's Booking link.")
-    return flash_redirect(PAGE_PATH + "#booking-settings", message, "success")
+    return flash_redirect(SETTINGS_PATH + "#sch-booking-system", message, "success")
 
 
 @router.post("/admin/tickets/{ticket_id:int}/booking-link/reset", response_class=HTMLResponse,

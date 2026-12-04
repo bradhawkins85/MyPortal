@@ -6,8 +6,8 @@ as cal.com, which stays available as the other option.
 
 ## Choose the booking system
 
-*Schedule → Customer booking* (`/admin/schedule#booking-settings`, super
-admins). Only one system is active at a time:
+*Schedule → Actions → Scheduling settings → Booking system*
+(`/admin/schedule/settings#sch-booking-system`, super admins). Only one system is active at a time:
 
 - **External booking link** – each technician's *Booking link* from their
   profile, as before.

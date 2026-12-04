@@ -546,7 +546,8 @@ configuration editor), **Patch management** (`/rmm/patching`),
 modules** (`/admin/modules`), **Notification settings**
 (`/notifications/settings`), **SMTP2Go** (`/admin/modules/smtp2go`),
 **Script automation** (`/rmm/automation`), **Event log rules**
-(`/rmm/event-logs/rules`), **Windows Defender** (`/defender`), the
+(`/rmm/event-logs/rules`), **Windows Defender** (`/defender`), **Scheduling settings**
+(`/admin/schedule/settings`), the
 **Business continuity plan overview** (`/bcp`), the **Shop** (`/shop`, one
 nav entry per category) and **Shop admin** (`/admin/shop` and its tool
 pages, which share the `shop_admin_workspace` macro in

@@ -5,8 +5,11 @@
 * ``GET /admin/schedule/me`` a technician's week
 * ``POST /admin/schedule/appointments`` (and ``/{id}``, ``/{id}/status``,
   ``/{id}/sync``) book, move, complete, cancel and re-sync appointments
+* ``GET /admin/schedule/settings`` (super admins) the scheduling settings
+  workspace: working day, Microsoft 365 and Google calendars, customer booking
 * ``POST /admin/schedule/settings`` (super admins) calendar sync, time zone,
-  working hours and default length
+  working hours and default length, and the customer booking settings when the
+  form carries them
 * ``POST /admin/schedule/kinds`` (and ``/{id}``, ``/{id}/default``,
   ``/{id}/delete``; super admins) add, rename, remove and choose the default
   booking kind, from the schedule page's Actions menu
@@ -45,7 +48,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="scheduling",
-    version="1.7.0",
+    version="1.8.0",
     routers=(router, booking_router),
     background_jobs=(scheduling.sync_job,),
 )
