@@ -1,58 +1,335 @@
 /* Customer booking page (templates/scheduling/public_booking.html). */
 .pb-shell {
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-md: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.35rem;
+  flex: 1 1 auto;
+  width: 100%;
   min-height: 100dvh;
-  display: grid;
-  justify-items: center;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
   padding: var(--space-5) var(--space-3);
-  background: var(--hf-bg-sunken);
+  background:
+    radial-gradient(60rem 30rem at 50% -10%, var(--hf-accent-soft), transparent 70%),
+    var(--hf-bg-sunken);
 }
 
-.pb-card {
-  width: min(100%, 44rem);
-  display: grid;
-  gap: var(--space-4);
-  padding: clamp(var(--space-4), 4vw, var(--space-5));
-  border: 1px solid var(--hf-line);
+.pb-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.pb-brand__logo {
+  width: 3.5rem;
+  height: 3.5rem;
   border-radius: var(--hf-radius-md);
-  background: var(--color-surface, var(--hf-bg));
+  box-shadow: var(--hf-shadow-md);
+}
+
+.pb-brand__name {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--hf-copy-strong);
+}
+
+/* The card follows the Add staff member editor: header, body (form + summary), footer. */
+.pb-card {
+  width: min(100%, 64rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--hf-line-strong);
+  border-radius: var(--hf-radius-lg);
+  background: linear-gradient(160deg, var(--hf-panel-raised), var(--hf-panel));
+  box-shadow: var(--hf-highlight), var(--hf-shadow-lg);
+}
+
+.pb-card__header {
+  padding: calc(var(--space-gap-roomy) * 1.25) calc(var(--space-gap-roomy) * 1.5) var(--space-gap-roomy);
+  border-bottom: 1px solid var(--hf-line);
+}
+
+.pb-eyebrow,
+.pb-summary__eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hf-accent-strong);
+}
+
+.pb-summary__eyebrow {
+  color: var(--hf-muted);
 }
 
 .pb-title {
   margin: 0;
-  font-size: var(--font-size-xl);
+  font-size: 1.35rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.pb-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
+.pb-card__notices,
+.pb-card__body {
+  padding: var(--space-gap-roomy) calc(var(--space-gap-roomy) * 1.5);
+}
+
+.pb-card__notices {
+  display: grid;
+  gap: var(--space-gap-base);
+}
+
+.pb-card__notices + .pb-form .pb-card__body {
+  padding-top: 0;
+}
+
+.pb-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-base) calc(var(--space-gap-roomy) * 1.5) calc(var(--space-gap-roomy) * 1.25);
+  border-top: 1px solid var(--hf-line);
+  background: color-mix(in srgb, var(--hf-bg-sunken) 60%, transparent);
+}
+
+.pb-card__spacer {
+  flex: 1 1 auto;
+}
+
+.pb-status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--hf-muted);
+}
+
+.pb-status:empty {
+  display: none;
+}
+
+.pb-notice {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--hf-accent);
+  border-radius: 0 var(--hf-radius-sm) var(--hf-radius-sm) 0;
+  background: var(--hf-accent-soft);
+  font-size: 0.9rem;
+  color: var(--hf-copy);
 }
 
 .pb-meta,
 .pb-muted {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--hf-muted);
 }
 
 .pb-lead {
   margin: 0;
 }
 
-.pb-form {
+.pb-layout {
   display: grid;
-  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  align-items: start;
+  gap: calc(var(--space-gap-roomy) * 2);
 }
 
-.pb-step {
-  display: grid;
-  gap: var(--space-2);
+.pb-main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-gap-roomy) * 1.5);
+  min-width: 0;
+}
+
+.pb-intro__title {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.pb-intro p {
+  font-size: 0.875rem;
+}
+
+.pb-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.pb-step__title {
+.pb-section__legend {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: 100%;
+  margin-bottom: var(--space-gap-base);
+  padding: 0 0 0.35rem;
+  border-bottom: 1px solid var(--hf-line-soft);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hf-muted);
+}
+
+.pb-section__title {
   margin: 0 0 var(--space-1);
   font-size: var(--font-size-md);
   font-weight: 600;
+}
+
+.pb-form .form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.pb-form .form-label {
+  display: block;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.pb-form .form-help {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--hf-muted);
+}
+
+.pb-form .form-input {
+  max-width: none;
+}
+
+.pb-form [aria-invalid="true"].form-input {
+  border-color: var(--hf-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-danger) 22%, transparent);
+}
+
+.pb-form [hidden] {
+  display: none !important;
+}
+
+.pb-optional {
+  margin-left: 0.25rem;
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--hf-muted);
+}
+
+.pb-error {
+  margin: 0;
+  color: var(--hf-danger);
+  font-size: 0.85rem;
+}
+
+/* Live summary, like the staff editor's preview aside. */
+.pb-summary {
+  position: sticky;
+  top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+}
+
+.pb-summary__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-panel);
+}
+
+.pb-summary__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-base);
+  min-width: 0;
+}
+
+.pb-summary__avatar {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--hf-accent-ring);
+  border-radius: 50%;
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-strong);
+  font-weight: 700;
+}
+
+.pb-summary__name {
+  margin: 0;
+  font-weight: 600;
+  color: var(--hf-copy-strong);
+  overflow-wrap: anywhere;
+}
+
+.pb-summary__role,
+.pb-summary__zone {
+  font-size: 0.8rem;
+}
+
+.pb-summary__facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.pb-summary__facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+}
+
+.pb-summary__facts dt {
+  color: var(--hf-muted);
+}
+
+.pb-summary__facts dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pb-summary__facts dd.is-placeholder {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--hf-muted);
 }
 
 .pb-step__number {
@@ -176,7 +453,7 @@
 }
 
 .pb-day__count {
-  color: var(--color-text-muted);
+  color: var(--hf-muted);
   font-size: var(--font-size-xs);
 }
 
@@ -200,6 +477,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pb-confirmed--success {
+  border-color: color-mix(in srgb, var(--hf-success) 45%, transparent);
+  background: color-mix(in srgb, var(--hf-success) 10%, transparent);
+}
+
 .pb-confirmed,
 .pb-other {
   display: grid;
@@ -219,19 +501,24 @@
   padding-left: var(--space-4);
 }
 
-.pb-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: flex-end;
+@media (max-width: 56rem) {
+  .pb-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pb-summary {
+    position: static;
+    order: -1;
+  }
 }
 
 @media (max-width: 30rem) {
   .pb-shell {
-    padding: var(--space-2);
+    justify-content: flex-start;
+    padding: var(--space-3) var(--space-2);
   }
 
-  .pb-actions .button {
+  .pb-card__footer .button {
     width: 100%;
   }
 }

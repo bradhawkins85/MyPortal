@@ -503,6 +503,8 @@ def _note(action: str, appointment: Mapping[str, Any], technician: str, zone: Zo
     parts = [f"<p><strong>{html.escape(kind)} {action}</strong> with {html.escape(technician)}: {when} ({zone.key}).</p>"]
     if appointment.get("location"):
         parts.append(f"<p><strong>Where:</strong> {html.escape(str(appointment['location']))}</p>")
+    if appointment.get("contact_phone") and action != "cancelled":
+        parts.append(f"<p><strong>Call:</strong> {html.escape(str(appointment['contact_phone']))}</p>")
     if appointment.get("labour_type_name"):
         parts.append(f"<p><strong>Labour type:</strong> {html.escape(str(appointment['labour_type_name']))}</p>")
     if appointment.get("notes") and action != "cancelled":

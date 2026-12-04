@@ -23,6 +23,11 @@
   const phone = form.querySelector('[data-pb-phone]');
   const address = form.querySelector('[data-pb-address]');
   const refresh = form.querySelector('[data-pb-refresh]');
+  const timeStep = form.querySelector('[data-pb-time-step]');
+  const summary = {};
+  form.querySelectorAll('[data-pb-summary]').forEach((node) => {
+    summary[node.getAttribute('data-pb-summary')] = node;
+  });
   if (refresh) refresh.hidden = true;
   let request = 0;
 
@@ -56,6 +61,29 @@
     toggleField(phone, Boolean(kind.needs_phone));
     toggleField(address, Boolean(kind.needs_address));
     if (contact) contact.hidden = !(kind.needs_phone || kind.needs_address);
+    if (timeStep) timeStep.textContent = (kind.needs_phone || kind.needs_address) ? '4' : '3';
+  }
+
+  function setSummary(key, text, placeholder) {
+    const node = summary[key];
+    if (!node) return;
+    node.textContent = text || placeholder;
+    node.classList.toggle('is-placeholder', !text);
+  }
+
+  function checkedLabel(selector) {
+    const input = form.querySelector(selector);
+    const text = input && input.nextElementSibling;
+    return text ? text.textContent.trim() : '';
+  }
+
+  function updateSummary() {
+    const kind = selectedKind();
+    setSummary('kind', kind ? kind.label : '', 'Not chosen yet');
+    setSummary('duration', checkedLabel('[name="duration"]:checked:not(:disabled)'), 'Not chosen yet');
+    const activeDay = days && days.querySelector('.pb-day--active > span');
+    setSummary('day', activeDay ? activeDay.textContent.trim() : '', 'Not chosen yet');
+    setSummary('time', checkedLabel('[name="start"]:checked'), 'Pick a time');
   }
 
   function renderDays(list) {
@@ -118,6 +146,7 @@
       renderDays(list);
       renderTimes(list.find((day) => day.date === dayInput.value));
       if (status) status.textContent = '';
+      updateSummary();
       cache = { from: startDay, days: list };
     } catch (error) {
       if (id === request && status) status.textContent = 'Times could not be loaded. Use "Show times" to try again.';
@@ -135,6 +164,7 @@
     } else if (target.name === 'duration') {
       load(dayInput.value);
     }
+    updateSummary();
   });
 
   if (days) {
@@ -146,6 +176,7 @@
       if (cache && cache.days.some((day) => day.date === dayInput.value)) {
         renderDays(cache.days);
         renderTimes(cache.days.find((day) => day.date === dayInput.value));
+        updateSummary();
       } else {
         load(dayInput.value);
       }
@@ -168,4 +199,5 @@
 
   const kind = selectedKind();
   if (kind) showKind(kind);
+  updateSummary();
 })();

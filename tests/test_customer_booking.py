@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.core.database import db
 from app.repositories import appointments as repo
 from app.repositories import companies as company_repo
+from app.repositories import staff as staff_repo
 from app.repositories import users as user_repo
 from app.services import booking_emails, booking_links, booking_slots, customer_booking, scheduling
 
@@ -49,10 +50,15 @@ class World:
         self.busy = [(T(10), T(10, 30))]
         self.saved: list[tuple[dict, int | None]] = []
         self.phone_updates: list[tuple[int, str]] = []
+        self.staff: dict[int, dict] = {}
+        self.staff_phone_updates: list[tuple[int, str]] = []
         self.emails: list[tuple[str, int]] = []
         monkeypatch.setattr(booking_links, "resolve", self.resolve)
         monkeypatch.setattr(user_repo, "get_user_by_id", self.get_user)
         monkeypatch.setattr(user_repo, "update_user", self.update_user)
+        monkeypatch.setattr(staff_repo, "get_staff_by_id", AsyncMock(side_effect=lambda _id: self.staff.get(int(_id))))
+        monkeypatch.setattr(staff_repo, "update_mobile_phone", AsyncMock(
+            side_effect=lambda staff_id, phone: self.staff_phone_updates.append((staff_id, phone))))
         monkeypatch.setattr(company_repo, "get_company_by_id", AsyncMock(side_effect=lambda _id: self.company))
         monkeypatch.setattr(scheduling, "customer_kinds", AsyncMock(return_value=KINDS))
         monkeypatch.setattr(scheduling, "load_settings", AsyncMock(return_value=SETTINGS))
@@ -179,6 +185,50 @@ def test_phone_required_when_none_held(client, world):
     assert response.status_code == 200
     assert world.saved[0][0]["contact_phone"] == "07 3000 1234"
     assert world.phone_updates == [(11, "07 3000 1234")]
+
+
+def test_refused_booking_keeps_the_chosen_day_and_time(client, world, monkeypatch):
+    async def every_day(start, end, settings):
+        days = [start.date() + timedelta(days=n) for n in range((end - start).days + 2)]
+        return [(datetime.combine(day, datetime.min.time()) + timedelta(hours=9),
+                 datetime.combine(day, datetime.min.time()) + timedelta(hours=17)) for day in days]
+
+    monkeypatch.setattr(booking_slots, "open_intervals", every_day)
+    world.users[11]["mobile_phone"] = ""
+    response = _post(client, start="2026-12-09T09:30:00Z", notes="Side door", day="2026-12-07")
+    assert response.status_code == 400 and "What number should we call?" in response.text
+    assert 'name="day" value="2026-12-09"' in response.text
+    assert 'value="2026-12-09T09:30:00Z" checked' in response.text
+    assert "Side door" in response.text
+
+
+def test_phone_saved_on_staff_requester_without_portal_login(client, world):
+    world.ticket.update(requester_id=None, requester_staff_id=21)
+    world.staff[21] = {"id": 21, "first_name": "Jo", "mobile_phone": ""}
+    response = _post(client)
+    assert response.status_code == 400 and "What number should we call?" in response.text
+    response = _post(client, phone="07 3000 1234")
+    assert response.status_code == 200
+    assert world.saved[0][0]["contact_phone"] == "07 3000 1234"
+    assert world.staff_phone_updates == [(21, "07 3000 1234")] and world.phone_updates == []
+
+
+def test_staff_requester_phone_counts_as_held(client, world):
+    world.ticket.update(requester_id=None, requester_staff_id=21)
+    world.staff[21] = {"id": 21, "first_name": "Jo", "mobile_phone": PHONE}
+    page = client.get(f"/public/book/{TOKEN}", params={"kind": "phone"})
+    assert 'name="phone"' not in page.text and PHONE not in page.text
+    assert _post(client).status_code == 200
+    assert world.saved[0][0]["contact_phone"] == PHONE and world.staff_phone_updates == []
+
+
+def test_ticket_note_shows_the_number_to_call():
+    note = scheduling._note("booked", {"kind": "phone", "starts_at": T(9), "ends_at": T(9, 15),
+                                       "contact_phone": "07 3000 <1234>"}, "Alex Smith", SETTINGS.zone)
+    assert "<strong>Call:</strong> 07 3000 &lt;1234&gt;" in note
+    cancelled = scheduling._note("cancelled", {"kind": "phone", "starts_at": T(9), "ends_at": T(9, 15),
+                                               "contact_phone": "07 3000 1234"}, "Alex Smith", SETTINGS.zone)
+    assert "Call:" not in cancelled
 
 
 def test_company_address_used_silently(client, world):
