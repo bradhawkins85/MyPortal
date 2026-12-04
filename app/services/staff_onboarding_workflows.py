@@ -252,7 +252,21 @@ class WorkflowStepError(RuntimeError):
 
 
 class LicenseExhaustionError(WorkflowStepError):
-    pass
+    """A required license has no free seat; the workflow pauses until one does.
+
+    ``create_ticket`` lets a step ask for a helpdesk ticket when it pauses, in
+    addition to the policy-wide ``create_ticket_on_license_unavailable`` flag.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        create_ticket: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(message, **kwargs)
+        self.create_ticket = bool(create_ticket)
 
 
 def _build_license_retry_metadata(
@@ -812,6 +826,12 @@ async def _attempt_step(
                 if isinstance(response_payload, dict)
                 else {"result": response_payload}
             )
+        except LicenseExhaustionError as exc:
+            # Waiting seconds will not free a seat: hand straight back so the
+            # workflow pauses until license capacity changes.
+            exc.step_name = exc.step_name or step_name
+            exc.request_payload = exc.request_payload or request_payload
+            raise
         except Exception as exc:  # noqa: BLE001
             last_error = exc
             await workflow_repo.append_step_log(
@@ -2718,6 +2738,11 @@ async def _execute_policy_step(
             "licenses_removed": remove_licenses,
         }
 
+    if step_type == "check_available_licenses":
+        return await _run_check_available_licenses_step(
+            company_id=company_id, step=step, vars_map=vars_map
+        )
+
     if step_type == "add_to_groups":
         m365_user_id = await _resolve_step_user_id()
         if not m365_user_id:
@@ -3138,6 +3163,167 @@ async def _run_licensing_step(
 
     await license_repo.link_staff_to_license(int(staff["id"]), int(target_license_id))
     return {"assigned": True, "license_id": int(target_license_id)}
+
+
+CHECK_LICENSES_WHEN_UNAVAILABLE = ("pause", "continue", "fail")
+_LICENSE_REFRESH_MIN_INTERVAL = timedelta(minutes=5)
+_license_refreshed_at: dict[int, datetime] = {}
+
+
+def _split_license_names(raw: Any) -> list[str]:
+    if isinstance(raw, (list, tuple, set)):
+        values = [str(item) for item in raw]
+    else:
+        values = str(raw or "").split(",")
+    names: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        name = value.strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    return names
+
+
+async def _refresh_m365_license_counts(company_id: int) -> str | None:
+    """Refresh M365 seat counts, at most every few minutes per company.
+
+    A paused workflow is retried every minute, so the refresh is throttled to
+    avoid a Graph call each time. Returns an error message when the refresh
+    fails; the check then uses the counts MyPortal already holds.
+    """
+
+    now = _utc_now_naive()
+    last = _license_refreshed_at.get(company_id)
+    if last is not None and now - last < _LICENSE_REFRESH_MIN_INTERVAL:
+        return None
+    _license_refreshed_at[company_id] = now
+    try:
+        await m365_service.sync_company_licenses(company_id)
+    except Exception as exc:  # noqa: BLE001
+        log_warning(
+            "Check available licenses could not refresh Microsoft 365 license counts",
+            company_id=company_id,
+            error=str(exc),
+        )
+        return str(exc) or exc.__class__.__name__
+    return None
+
+
+def _match_company_license(
+    licenses: list[dict[str, Any]], wanted: str
+) -> dict[str, Any] | None:
+    key = wanted.strip().lower()
+    for field in ("platform", "display_name", "name"):
+        for record in licenses:
+            if str(record.get(field) or "").strip().lower() == key:
+                return record
+    return None
+
+
+async def _run_check_available_licenses_step(
+    *,
+    company_id: int,
+    step: dict[str, Any],
+    vars_map: dict[str, Any],
+) -> dict[str, Any]:
+    wanted = _split_license_names(
+        _resolve_template_value(
+            step.get("licenses_csv") or step.get("license_skus"), vars_map=vars_map
+        )
+    )
+    if not wanted:
+        raise WorkflowStepError(
+            "check_available_licenses requires at least one license to check"
+        )
+    match_mode = str(step.get("match") or "all").strip().lower()
+    if match_mode not in {"all", "any"}:
+        match_mode = "all"
+    when_unavailable = str(step.get("when_unavailable") or "pause").strip().lower()
+    if when_unavailable not in CHECK_LICENSES_WHEN_UNAVAILABLE:
+        when_unavailable = "pause"
+    try:
+        seats_needed = max(1, int(step.get("seats_required") or 1))
+    except (TypeError, ValueError):
+        seats_needed = 1
+
+    refresh_error: str | None = None
+    if _step_flag(step, "refresh_m365", True):
+        refresh_error = await _refresh_m365_license_counts(company_id)
+
+    company_licenses = await license_repo.list_company_licenses(company_id)
+    availability: list[dict[str, Any]] = []
+    available_names: list[str] = []
+    unavailable_names: list[str] = []
+    for name in wanted:
+        record = _match_company_license(company_licenses, name)
+        if record is None:
+            availability.append(
+                {"license": name, "found": False, "available": 0, "has_capacity": False}
+            )
+            unavailable_names.append(name)
+            continue
+        capacity = int(record.get("count") or 0)
+        allocated = int(record.get("allocated") or 0)
+        free = max(0, capacity - allocated)
+        has_capacity = free >= seats_needed
+        availability.append(
+            {
+                "license": name,
+                "found": True,
+                "license_id": int(record["id"]) if record.get("id") is not None else None,
+                "display_name": record.get("display_name") or record.get("name"),
+                "capacity": capacity,
+                "allocated": allocated,
+                "available": free,
+                "has_capacity": has_capacity,
+            }
+        )
+        (available_names if has_capacity else unavailable_names).append(name)
+
+    if match_mode == "any":
+        licenses_available = bool(available_names)
+    else:
+        licenses_available = not unavailable_names
+
+    outputs: dict[str, Any] = {
+        "licenses_available": licenses_available,
+        "available_licenses": available_names,
+        "unavailable_licenses": unavailable_names,
+        "license_availability": availability,
+    }
+    if refresh_error:
+        outputs["license_refresh_error"] = refresh_error
+    if licenses_available or when_unavailable == "continue":
+        return outputs
+
+    details = []
+    for item in availability:
+        if not item["found"]:
+            details.append(f"{item['license']} (not found for this company)")
+        else:
+            details.append(
+                f"{item['license']} ({item['available']} of {item['capacity']} free)"
+            )
+    requirement = "any of" if match_mode == "any" else "all of"
+    message = (
+        f"No license available to assign: needs {requirement} "
+        f"{', '.join(wanted)} with {seats_needed} free seat"
+        f"{'s' if seats_needed != 1 else ''}; found {'; '.join(details)}"
+    )
+    request_payload = {
+        "licenses": wanted,
+        "match": match_mode,
+        "seats_required": seats_needed,
+        "license_availability": availability,
+    }
+    if when_unavailable == "pause":
+        raise LicenseExhaustionError(
+            message,
+            request_payload=request_payload,
+            create_ticket=_step_flag(step, "create_ticket_when_paused", False),
+        )
+    raise WorkflowStepError(message, request_payload=request_payload)
 
 
 async def _graph_patch(
@@ -4237,6 +4423,8 @@ async def _execute_policy_steps(
                 secret_values=secret_values,
             )
         except WorkflowStepError as exc:
+            if isinstance(exc, LicenseExhaustionError):
+                raise
             if step_failure_policy["mode"] == "continue":
                 await workflow_repo.update_execution_state(
                     execution_id,
@@ -4785,7 +4973,14 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
         )
 
         ticket_id: int | None = None
-        if _should_create_license_exhaustion_ticket(policy_config):
+        existing_ticket_id = _coerce_positive_int(
+            execution_record.get("helpdesk_ticket_id")
+        )
+        wants_ticket = _should_create_license_exhaustion_ticket(
+            policy_config
+        ) or bool(getattr(exc, "create_ticket", False))
+        # Paused workflows are retried every minute; raise one ticket only.
+        if wants_ticket and existing_ticket_id is None:
             try:
                 ticket_id = await _create_failure_ticket(
                     company_id=company_id,
@@ -4808,15 +5003,26 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                     error=str(ticket_exc),
                 )
 
-        await workflow_repo.append_step_log(
-            execution_id=execution_id,
-            step_name=failed_step or "assign_license",
-            status="paused",
-            attempt=1,
-            request_payload={"pause_reason": "license_unavailable"},
-            response_payload={"retry_metadata": retry_metadata},
-            error_message=error_text,
-        )
+        paused_step_name = failed_step or "assign_license"
+        prior_logs = (
+            await workflow_repo.list_step_logs_for_execution_ids([execution_id])
+        ).get(execution_id, [])
+        last_log = prior_logs[-1] if prior_logs else {}
+        # The resume runner retries every minute; log a repeat pause only once.
+        if not (
+            str(last_log.get("status") or "") == "paused"
+            and str(last_log.get("step_name") or "") == paused_step_name
+            and str(last_log.get("error_message") or "") == error_text
+        ):
+            await workflow_repo.append_step_log(
+                execution_id=execution_id,
+                step_name=paused_step_name,
+                status="paused",
+                attempt=1,
+                request_payload={"pause_reason": "license_unavailable"},
+                response_payload={"retry_metadata": retry_metadata},
+                error_message=error_text,
+            )
         await workflow_repo.update_execution_state(
             execution_id,
             state=STATE_PAUSED_LICENSE_UNAVAILABLE,

@@ -1,0 +1,7 @@
+{
+  "guid": "f00268ef-476c-496b-abdf-a0e4a7c74be2",
+  "occurred_at": "2026-12-04T03:31Z",
+  "change_type": "Feature",
+  "summary": "Staff onboarding workflows have a new Check available licenses step that checks one or more licenses for a free seat and, if none is free, can pause the workflow until a seat becomes available.",
+  "content_hash": "7aa1d624f14423b34f7c95027ef605811a8cbfcdd57d3064ff0c3965d773e7ad"
+}
