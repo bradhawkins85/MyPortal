@@ -1,10 +1,13 @@
-{#- Google Calendar setup on the schedule page (super admins). The OAuth client is set in .env, never on this page. -#}
-<section class="card card--panel admin-grid__full" id="google-settings" aria-labelledby="sch-google-heading">
-  <div class="card__header"><div>
-    <h2 class="card__title" id="sch-google-heading">Google Calendar</h2>
-    <p class="card__subtitle">Lets technicians connect their own Google calendars so the times they're busy there can't be booked. MyPortal only sees free/busy, never event details.</p>
-  </div></div>
-  <div class="sch-settings">
+{#- Google Calendar section of the scheduling settings page (super admins). The OAuth client is set in .env, never on this page. -#}
+<section class="card card--panel ce-section" id="sch-google" data-ae-section="google" aria-labelledby="sch-google-heading">
+  <header class="ce-section__header">
+    <div class="ce-section__heading">
+      <h2 class="card__title" id="sch-google-heading">Google Calendar</h2>
+      <p class="card__subtitle">Lets technicians connect their own Google calendars so the times they're busy there can't be booked. MyPortal only sees free/busy, never event details.</p>
+    </div>
+    {% if settings.google_configured %}<span class="status status--success">On</span>{% else %}<span class="status status--neutral">Off</span>{% endif %}
+  </header>
+  <div class="ce-section__body">
     {% if settings.google_configured %}
     <p class="sch-sync sch-sync--synced" role="status">On. {{ google_summary.connected or 0 }} technician{{ "" if (google_summary.connected or 0) == 1 else "s" }} connected{% if google_summary.needs_reconnect %}; {{ google_summary.needs_reconnect }} need{{ "s" if google_summary.needs_reconnect == 1 else "" }} to reconnect{% endif %}.</p>
     <p class="form-help">The Google OAuth client is set in the server's <code>.env</code> file (<code>GOOGLE_CALENDAR_CLIENT_ID</code> and <code>GOOGLE_CALENDAR_CLIENT_SECRET</code>). Clear both and restart MyPortal to turn Google Calendar off.</p>
@@ -12,14 +15,21 @@
     <p class="sch-sync" role="status">Off. Google Calendar isn't set up.</p>
     <p class="form-help">To turn it on, set <code>GOOGLE_CALENDAR_CLIENT_ID</code> and <code>GOOGLE_CALENDAR_CLIENT_SECRET</code> in the server's <code>.env</code> file and restart MyPortal.</p>
     {% endif %}
-    <div class="form-field">
-      <label class="form-label" for="sch-google-redirect">Authorised redirect URI</label>
-      <div class="sch-copy">
-        <input class="form-input" id="sch-google-redirect" value="{{ google_redirect_uri }}" readonly data-sch-copy-source>
-        <button type="button" class="button button--ghost button--small" data-sch-copy="sch-google-redirect" aria-describedby="sch-google-copied">Copy</button>
+    <div class="ce-form-grid">
+      <div class="form-field ce-form-grid__full">
+        <label class="form-label" for="sch-google-redirect">Authorised redirect URI</label>
+        <div class="sch-copy">
+          <input class="form-input" id="sch-google-redirect" value="{{ google_redirect_uri }}" readonly data-sch-copy-source>
+          <button type="button" class="button button--ghost button--small" data-sch-copy="sch-google-redirect" aria-describedby="sch-google-copied">Copy</button>
+        </div>
+        <p class="form-help" id="sch-google-copied" role="status" aria-live="polite" data-sch-copy-status></p>
       </div>
-      <p class="form-help" id="sch-google-copied" role="status" aria-live="polite" data-sch-copy-status></p>
     </div>
-    <p class="form-help">In Google Cloud Console, create an OAuth client of type <em>Web application</em>, add the redirect URI above, and enable the Google Calendar API. <a href="/help/integrations/google-calendar">How to set up Google Calendar</a></p>
+    <ol class="sch-steps">
+      <li>In Google Cloud Console, create an OAuth client of type <em>Web application</em>.</li>
+      <li>Add the redirect URI above to its authorised redirect URIs.</li>
+      <li>Enable the Google Calendar API for the project.</li>
+    </ol>
+    <p class="form-help"><a href="/help/integrations/google-calendar">How to set up Google Calendar</a></p>
   </div>
 </section>

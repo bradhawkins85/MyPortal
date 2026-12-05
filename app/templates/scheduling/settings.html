@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/scheduling.css') }}">{% endblock %}
+
+{% block header_title %}Scheduling settings{% endblock %}
+
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Save changes", "type": "submit", "variant": "primary", "form": "sch-settings-form"},
+    {"label": "Back to schedule", "type": "link", "href": "/admin/schedule"},
+    {"label": "Manage booking kinds", "type": "link", "href": "/admin/schedule?kinds=1"},
+  ], menu_id="sch-settings-actions-menu") }}
+{% endblock %}
+
+{% block content %}
+{% set native = settings.booking_mode == "native" %}
+{% set length_label = (settings.default_duration_minutes // 60 ~ " h " if settings.default_duration_minutes >= 60 else "") ~ (settings.default_duration_minutes % 60 ~ " min" if settings.default_duration_minutes % 60 else "") %}
+<div class="settings-workspace sch-settings-page ce-workspace" data-ae-workspace data-ae-storage-key="myportal:schedule-settings:active-section" data-ae-default="working-day" data-ae-form="sch-settings-form">
+  <section class="ce-overview" aria-label="Scheduling at a glance">
+    <div class="ce-overview__identity">
+      <span class="ce-overview__avatar" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+      <div class="ce-overview__summary">
+        <ul class="scf-item__chips ce-overview__chips" aria-label="Scheduling summary">
+          <li class="scf-chip">{{ "%02d:00" | format(settings.day_start_hour) }}–{{ "%02d:00" | format(settings.day_end_hour % 24) }} · {{ settings.timezone }}</li>
+          <li class="scf-chip scf-chip--muted">{{ length_label | trim }} default</li>
+          <li class="scf-chip{% if not settings.calendar_sync %} scf-chip--muted{% endif %}">Outlook sync {{ "on" if settings.calendar_sync else "off" }}</li>
+          <li class="scf-chip{% if not settings.google_configured %} scf-chip--muted{% endif %}">Google Calendar {{ "on" if settings.google_configured else "off" }}</li>
+          <li class="scf-chip scf-chip--logic">{{ booking_modes.get(settings.booking_mode, settings.booking_mode) }}</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="ce-layout">
+    <nav class="ce-nav" aria-label="Scheduling settings sections" data-ae-nav>
+      <div class="ce-nav__search">
+        <label class="visually-hidden" for="sch-nav-search">Find a scheduling setting</label>
+        <input type="search" id="sch-nav-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
+      </div>
+      {% set sch_groups = [
+        ("Schedule", [("working-day", "sch-working-day", "Working day", ""), ("kinds", "/admin/schedule?kinds=1", "Booking kinds", booking_kind_count)]),
+        ("Calendars", [("m365", "sch-m365", "Microsoft 365", "!" if busy_sync.busy_sync_error else ""), ("google", "sch-google", "Google Calendar", google_summary.needs_reconnect or "")]),
+        ("Customer booking", [("booking-system", "sch-booking-system", "Booking system", ""), ("booking-follow-up", "sch-booking-follow-up", "After a booking", "")]),
+      ] %}
+      {% for group_label, items in sch_groups %}
+      <div class="ce-nav__group" data-ae-nav-group>
+        <p class="ce-nav__group-title" id="sch-nav-group-{{ loop.index }}">{{ group_label }}</p>
+        <ul class="ce-nav__list" aria-labelledby="sch-nav-group-{{ loop.index }}">
+          {% for key, target, label, count in items %}
+          {% if target.startswith("/") %}
+          <li><a class="ce-nav__link" href="{{ target }}">
+            <span class="ce-nav__label">{{ label }}</span>
+            {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
+          </a></li>
+          {% else %}
+          <li><a class="ce-nav__link" href="#{{ target }}" data-ae-link="{{ key }}">
+            <span class="ce-nav__label">{{ label }}</span>
+            <span class="ce-nav__dirty" data-ae-dirty-dot hidden><span class="visually-hidden">Unsaved changes</span></span>
+            {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
+          </a></li>
+          {% endif %}
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+      <p class="ce-nav__empty" data-ae-search-empty hidden>No settings match your search.</p>
+    </nav>
+
+    <div class="ce-panels">
+      <section class="card card--panel ce-section" id="sch-working-day" data-ae-section="working-day" aria-labelledby="sch-working-day-heading">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="sch-working-day-heading">Working day</h2>
+          <p class="card__subtitle">The hours the dispatch board shows, the time zone appointments are entered in, and how long a new booking lasts.</p>
+        </div></header>
+        <div class="ce-section__body">
+          <form id="sch-settings-form" method="post" action="/admin/schedule/settings" class="form">
+            {% include "partials/csrf.html" %}
+            <div class="ce-form-grid">
+              <div class="form-field ce-form-grid__full">
+                <label class="form-label" for="sch-tz">Time zone</label>
+                <select class="form-input" id="sch-tz" name="timezone" aria-describedby="sch-tz-help">{% for zone in timezones %}<option value="{{ zone }}" {% if zone == settings.timezone %}selected{% endif %}>{{ zone }}</option>{% endfor %}</select>
+                <p class="form-help" id="sch-tz-help">Times on the board, in emails and on the booking page are shown in this zone.</p>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sch-start">Board starts at</label>
+                <select class="form-input" id="sch-start" name="day_start_hour">{% for hour in range(0, 24) %}<option value="{{ hour }}" {% if hour == settings.day_start_hour %}selected{% endif %}>{{ "%02d:00" | format(hour) }}</option>{% endfor %}</select>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sch-end">Board ends at</label>
+                <select class="form-input" id="sch-end" name="day_end_hour">{% for hour in range(1, 25) %}<option value="{{ hour }}" {% if hour == settings.day_end_hour %}selected{% endif %}>{{ "%02d:00" | format(hour % 24) }}{{ " (midnight)" if hour == 24 }}</option>{% endfor %}</select>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sch-default">Default length</label>
+                <select class="form-input" id="sch-default" name="default_duration_minutes" aria-describedby="sch-default-help">{% for minutes in durations %}<option value="{{ minutes }}" {% if minutes == settings.default_duration_minutes %}selected{% endif %}>{{ (minutes // 60 ~ " h " if minutes >= 60 else "") ~ (minutes % 60 ~ " min" if minutes % 60 else "") }}</option>{% endfor %}</select>
+                <p class="form-help" id="sch-default-help">Used when a booking kind doesn't set its own length.</p>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="card card--panel ce-section" id="sch-m365" data-ae-section="m365" aria-labelledby="sch-m365-heading">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="sch-m365-heading">Microsoft 365 calendar</h2>
+            <p class="card__subtitle">Writes appointments to technicians' Outlook calendars and marks the time they're busy there as unavailable.</p>
+          </div>
+          {% if not settings.calendar_sync %}<span class="status status--neutral">Off</span>{% elif busy_sync.busy_sync_error %}<span class="status status--danger">Problem</span>{% else %}<span class="status status--success">On</span>{% endif %}
+        </header>
+        <div class="ce-section__body">
+          {% if settings.calendar_sync %}
+          <p class="sch-sync {{ 'sch-sync--failed' if busy_sync.busy_sync_error else 'sch-sync--synced' }}" role="status">
+            {% if busy_sync.busy_synced_at %}Technicians' busy time last read <span data-utc="{{ busy_sync.busy_synced_at }}">{{ busy_sync.busy_synced_at }}</span>; they're read every {{ sync_interval_minutes }} minutes.{% else %}Technicians' busy time will be read from their calendars within {{ sync_interval_minutes }} minutes.{% endif %}
+            {% if busy_sync.busy_sync_error %} Problem: {{ busy_sync.busy_sync_error }}{% endif %}
+          </p>
+          {% endif %}
+          <div class="ce-form-grid">
+            <div class="form-field ce-form-grid__full">
+              <label class="form-label" for="sch-m365">Company whose Microsoft 365 connection holds your technicians' mailboxes</label>
+              <select class="form-input" id="sch-m365" name="m365_company_id" form="sch-settings-form" aria-describedby="sch-m365-help">
+                <option value="">Off: keep appointments in MyPortal only</option>
+                {% for company in companies %}<option value="{{ company.id }}" {% if settings.m365_company_id == company.id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+              </select>
+              <p class="form-help" id="sch-m365-help">Usually your own business. Its app needs the <strong>Calendars.ReadWrite</strong> application permission.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {% include "scheduling/_google_settings.html" %}
+
+      <section class="card card--panel ce-section" id="sch-booking-system" data-ae-section="booking-system" aria-labelledby="sch-booking-heading">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="sch-booking-heading">Booking system</h2>
+          <p class="card__subtitle">How customers book time with the technician assigned to their ticket. Only one booking system is active at a time.</p>
+        </div></header>
+        <div class="ce-section__body">
+          <fieldset class="sch-fieldset">
+            <legend class="form-label">Customers book through</legend>
+            <div class="stf-choice-cards">
+              {% set mode_help = {"external": "Each technician's Booking link from their profile, such as cal.com.", "native": "Customers see their technician's free times and book straight onto the schedule."} %}
+              {% for key, label in booking_modes.items() %}
+              <label class="stf-choice-card">
+                <input type="radio" name="booking_mode" value="{{ key }}" form="sch-settings-form" {% if settings.booking_mode == key %}checked{% endif %}>
+                <span class="stf-choice-card__body">
+                  <span class="stf-choice-card__title">{{ label }}</span>
+                  <span class="stf-choice-card__help">{{ mode_help.get(key, "") }}</span>
+                </span>
+              </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <div class="ce-subsection" aria-labelledby="sch-limits-heading">
+            <h3 id="sch-limits-heading">MyPortal booking limits</h3>
+            <div class="ce-form-grid">
+              <div class="form-field">
+                <label class="form-label" for="sch-notice">Minimum notice</label>
+                <select class="form-input" id="sch-notice" name="booking_min_notice_minutes" form="sch-settings-form" aria-describedby="sch-notice-help">
+                  {% for minutes, label in [(0, "None"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours"), (240, "4 hours"), (1440, "1 day"), (2880, "2 days")] %}
+                  <option value="{{ minutes }}" {% if minutes == settings.booking_min_notice_minutes %}selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+                <p class="form-help" id="sch-notice-help">Customers can't book sooner than this.</p>
+              </div>
+              <div class="form-field">
+                <label class="form-label" for="sch-horizon">How far ahead</label>
+                <select class="form-input" id="sch-horizon" name="booking_horizon_days" form="sch-settings-form" aria-describedby="sch-horizon-help">
+                  {% for days in [7, 14, 30, 45, 60] %}
+                  <option value="{{ days }}" {% if days == settings.booking_horizon_days %}selected{% endif %}>{{ days }} days</option>
+                  {% endfor %}
+                </select>
+                <p class="form-help" id="sch-horizon-help">The furthest date customers can pick.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card--panel ce-section" id="sch-booking-follow-up" data-ae-section="booking-follow-up" aria-labelledby="sch-follow-up-heading">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="sch-follow-up-heading">After a booking</h2>
+          <p class="card__subtitle">What happens when a customer books, moves or cancels a time through their ticket's booking link.</p>
+        </div></header>
+        <div class="ce-section__body">
+          <div class="ce-form-grid">
+            <div class="form-field ce-form-grid__full">
+              <label class="form-label" for="sch-booking-status">Move the ticket to <span class="scf-optional">optional</span></label>
+              <select class="form-input" id="sch-booking-status" name="booking_ticket_status" form="sch-settings-form" aria-describedby="sch-booking-status-help">
+                <option value="" {% if not settings.booking_ticket_status %}selected{% endif %}>Leave the status as it is</option>
+                {% for item in booking_ticket_statuses %}
+                <option value="{{ item.tech_status }}" {% if item.tech_status == settings.booking_ticket_status %}selected{% endif %}>{{ item.tech_label }}</option>
+                {% endfor %}
+              </select>
+              <p class="form-help" id="sch-booking-status-help">MyPortal booking only: external booking links don't tell MyPortal when a time is booked.</p>
+            </div>
+          </div>
+          <div class="sch-toggles">
+            <div class="sch-toggles__item">
+              <label class="toggle" for="sch-booking-emails">
+                <input type="checkbox" id="sch-booking-emails" name="booking_emails" value="1" form="sch-settings-form" {% if settings.booking_emails %}checked{% endif %} aria-describedby="sch-booking-emails-help">
+                <span>Email customers about their bookings</span>
+              </label>
+              <p class="form-help" id="sch-booking-emails-help">Sends a confirmation with a calendar entry when a booking is made, moved or cancelled.</p>
+            </div>
+            <div class="sch-toggles__item">
+              <label class="toggle" for="sch-booking-notify">
+                <input type="checkbox" id="sch-booking-notify" name="booking_notify_technician" value="1" form="sch-settings-form" {% if settings.booking_notify_technician %}checked{% endif %} aria-describedby="sch-booking-notify-help">
+                <span>Email the assigned technician when a customer books</span>
+              </label>
+              <p class="form-help" id="sch-booking-notify-help">Tells the ticket's technician the time, kind and ticket as soon as it's booked. MyPortal booking only.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="ce-savebar" data-ae-savebar role="region" aria-label="Unsaved scheduling settings" hidden>
+    <p class="ce-savebar__text" aria-live="polite"><strong data-ae-savebar-count>Unsaved changes</strong> <span class="text-muted">in <span data-ae-savebar-sections></span></span></p>
+    <span class="ae-savebar__spacer" aria-hidden="true"></span>
+    <button type="button" class="button button--ghost" data-ae-discard>Discard</button>
+    <button type="submit" class="button button--primary" form="sch-settings-form">Save changes</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/scheduling.js') }}" defer></script>{% endblock %}

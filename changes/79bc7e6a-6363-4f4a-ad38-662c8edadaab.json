@@ -1,0 +1,7 @@
+{
+  "guid": "79bc7e6a-6363-4f4a-ad38-662c8edadaab",
+  "occurred_at": "2026-12-04T13:12Z",
+  "change_type": "Improvement",
+  "summary": "Scheduling settings now have their own page (Schedule \u2192 Actions \u2192 Scheduling settings), with sections for the working day, Microsoft 365 and Google calendars, the booking system and what happens after a booking, all saved together with one Save changes.",
+  "content_hash": "8da2472ce79e7fbae0fc20eb443ba7934914c51926fe214c69796f9125a255d1"
+}
