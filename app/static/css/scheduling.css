@@ -433,7 +433,8 @@
   }
 }
 
-[data-sch-kinds-empty][hidden] {
+[data-sch-kinds-empty][hidden],
+[data-sch-kind-item][hidden] {
   display: none;
 }
 

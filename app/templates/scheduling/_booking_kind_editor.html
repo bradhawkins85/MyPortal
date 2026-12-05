@@ -1,0 +1,131 @@
+{#- Booking kind editor (scheduling/settings.html, super admins): opened from the Booking kinds
+    section by static/js/scheduling_kinds.js, or by the server for ?kind=new|<id> and when a save
+    needs fixing. -#}
+{% set ke = kind_editing or {"id": none, "label": "", "tone": "accent", "is_default": false, "appointment_count": 0,
+                              "customer_bookable": false, "duration_options": [], "default_duration_minutes": none,
+                              "default_labour_type_id": none, "requires_phone": false, "requires_address": false} %}
+{% macro duration_label(minutes) -%}
+{%- if minutes >= 60 and minutes % 60 == 0 %}{{ minutes // 60 }} hour{{ "s" if minutes != 60 }}{% elif minutes > 60 %}{{ minutes // 60 }} h {{ minutes % 60 }} min{% else %}{{ minutes }} min{% endif -%}
+{%- endmacro %}
+{% set kerr = kind_errors or {} %}
+<div class="modal scf-modal" id="sch-kind-modal" role="dialog" aria-modal="true" aria-labelledby="sch-kind-title" {% if not kind_editing %}hidden{% endif %} data-sch-kind-modal {% if kind_editing %}data-sch-open-on-load{% endif %}>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/schedule/kinds{% if ke.id %}/{{ ke.id }}{% endif %}" data-sch-kind-form novalidate>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header scf-editor__header">
+      <div>
+        <p class="scf-preview__eyebrow">Booking kind</p>
+        <h2 class="modal__title" id="sch-kind-title" data-sch-kind-title>{{ "Edit booking kind" if ke.id else "Add booking kind" }}</h2>
+        <p class="scf-editor__subtitle">A kind of appointment, such as an onsite visit or a phone call.</p>
+      </div>
+      <a href="/admin/schedule/settings#sch-kinds" class="modal__close" data-modal-close aria-label="Close booking kind editor"></a>
+    </header>
+    <div class="modal__body scf-editor__body">
+      <div class="scf-editor__main">
+        {% if kerr %}<div class="alert alert--error" role="alert">Check the highlighted fields.</div>{% endif %}
+        <div class="form-field">
+          <label class="form-label" for="sch-kind-label">Name</label>
+          <input class="form-input" id="sch-kind-label" name="label" maxlength="80" required value="{{ ke.label }}" placeholder="e.g. Workshop repair" autocomplete="off">
+          <p class="form-help">Shown in the booking editor, on the dispatch board and in the technician's calendar.</p>
+          <p class="form-help form-help--error" data-sch-kind-error="label" {% if not kerr.label %}hidden{% endif %}>{{ kerr.label or "Give the booking kind a name." }}</p>
+        </div>
+        <fieldset class="sch-fieldset">
+          <legend class="form-label">Colour on the board</legend>
+          <div class="scf-type-grid sch-tones">
+            {% for key, label in tones.items() %}
+            <label class="scf-type-card"><input type="radio" name="tone" value="{{ key }}" {% if ke.tone == key %}checked{% endif %}><span class="sch-legend__swatch sch-block--tone-{{ key }}" aria-hidden="true"></span><span class="scf-type-card__label">{{ label }}</span></label>
+            {% endfor %}
+          </div>
+          {% if kerr.tone %}<p class="form-help form-help--error">{{ kerr.tone }}</p>{% endif %}
+        </fieldset>
+        <label class="sch-kind-default">
+          <input type="checkbox" name="is_default" value="1" {% if ke.is_default %}checked disabled{% endif %} data-sch-kind-default>
+          Start new bookings with this kind
+        </label>
+        <p class="form-help" data-sch-kind-default-help {% if not ke.is_default %}hidden{% endif %}>This is the default. To change it, make another kind the default.</p>
+
+        <fieldset class="sch-fieldset sch-kind-booking" aria-describedby="sch-kind-booking-help">
+          <legend class="form-label">Customer booking</legend>
+          <p class="form-help" id="sch-kind-booking-help">Used when MyPortal booking is on and a customer books from their ticket.</p>
+          <label class="sch-kind-default">
+            <input type="checkbox" name="customer_bookable" value="1" {% if ke.customer_bookable %}checked{% endif %} data-sch-kind-bookable>
+            Customers can book this
+          </label>
+          <div class="form-field">
+            <span class="form-label" id="sch-kind-durations-label">Lengths customers can choose</span>
+            <input type="hidden" name="duration_options_json" value="{{ ke.duration_options | tojson }}" disabled data-sch-durations-json>
+            <ul class="sch-durations" aria-labelledby="sch-kind-durations-label" data-sch-durations>
+              {% for minutes in ke.duration_options %}
+              <li class="sch-durations__row" data-sch-duration-row>
+                <label class="visually-hidden" for="sch-duration-{{ loop.index }}">Length in minutes</label>
+                <input class="form-input sch-durations__input" id="sch-duration-{{ loop.index }}" type="number" name="duration_option" min="5" max="1440" step="5" value="{{ minutes }}" inputmode="numeric">
+                <span class="sch-durations__unit">minutes</span>
+                <span class="sch-durations__hint" data-sch-duration-hint>{{ duration_label(minutes) }}</span>
+                <button type="button" class="button button--ghost button--small" data-sch-duration-remove hidden>Remove</button>
+              </li>
+              {% endfor %}
+              {% for n in range(2) %}
+              <li class="sch-durations__row" data-sch-duration-row data-sch-duration-spare>
+                <label class="visually-hidden" for="sch-duration-new-{{ n }}">Length in minutes</label>
+                <input class="form-input sch-durations__input" id="sch-duration-new-{{ n }}" type="number" name="duration_option" min="5" max="1440" step="5" value="" inputmode="numeric" placeholder="e.g. 30">
+                <span class="sch-durations__unit">minutes</span>
+                <span class="sch-durations__hint" data-sch-duration-hint></span>
+                <button type="button" class="button button--ghost button--small" data-sch-duration-remove hidden>Remove</button>
+              </li>
+              {% endfor %}
+            </ul>
+            <button type="button" class="button button--ghost button--small" data-sch-duration-add hidden>+ Add a length</button>
+            <p class="form-help">For example 5, 15, 30 and 60 minutes for calls, or 1, 2, 4 and 8 hours (60, 120, 240, 480) for onsite visits.</p>
+            <p class="form-help form-help--error" data-sch-kind-error="duration_options" {% if not kerr.duration_options %}hidden{% endif %}>{{ kerr.duration_options or "" }}</p>
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sch-kind-default-duration">Starts at</label>
+            <select class="form-input" id="sch-kind-default-duration" name="default_duration_minutes" data-sch-default-duration>
+              {% for minutes in ke.duration_options %}
+              <option value="{{ minutes }}" {% if ke.default_duration_minutes|string == minutes|string %}selected{% endif %}>{{ duration_label(minutes) }}</option>
+              {% endfor %}
+            </select>
+            <p class="form-help">The length selected when a customer picks this kind.</p>
+            {% if kerr.default_duration_minutes %}<p class="form-help form-help--error">{{ kerr.default_duration_minutes }}</p>{% endif %}
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="sch-kind-labour">Labour type <span class="form-label__optional">optional</span></label>
+            <select class="form-input" id="sch-kind-labour" name="default_labour_type_id">
+              <option value="">None</option>
+              {% for labour in labour_types or [] %}
+              <option value="{{ labour.id }}"{% if ke.default_labour_type_id|string == labour.id|string %} selected{% endif %}>{{ labour.name }}</option>
+              {% endfor %}
+            </select>
+            <p class="form-help">Shown on the appointment and its ticket note so time is logged against the right rate. Customers never see it.</p>
+          </div>
+          <label class="sch-kind-default">
+            <input type="checkbox" name="requires_phone" value="1" {% if ke.requires_phone %}checked{% endif %}>
+            Ask for a phone number
+          </label>
+          <label class="sch-kind-default">
+            <input type="checkbox" name="requires_address" value="1" {% if ke.requires_address %}checked{% endif %}>
+            Ask for an address
+          </label>
+          <p class="form-help">Only asked when we don't already have one. Details we hold are never shown on the booking page.</p>
+        </fieldset>
+      </div>
+      <aside class="scf-preview" aria-label="Preview">
+        <p class="scf-preview__eyebrow">On the board</p>
+        <div class="sch-kind-preview">
+          <span class="sch-block sch-block--tone-{{ ke.tone }}" data-sch-kind-preview>
+            <span class="sch-block__time">09:00–10:00</span>
+            <span class="sch-block__title" data-sch-kind-preview-label>{{ ke.label or "New booking kind" }}</span>
+          </span>
+        </div>
+        <p class="sch-preview" data-sch-kind-summary role="status" aria-live="polite">{% if ke.appointment_count %}Used by {{ ke.appointment_count }} appointment{{ "s" if ke.appointment_count != 1 }}. Renaming it changes their label too.{% else %}Not used by any appointment yet.{% endif %}</p>
+      </aside>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <button type="submit" form="sch-kind-delete-form" class="button button--danger" data-sch-kind-delete {% if not ke.id or ke.is_default %}hidden{% endif %}>{{ "Archive" if ke.appointment_count else "Delete" }}</button>
+      <span class="scf-editor__spacer"></span>
+      <a href="/admin/schedule/settings#sch-kinds" class="button button--ghost" data-modal-close>Cancel</a>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+  <form id="sch-kind-delete-form" method="post" action="/admin/schedule/kinds/{{ ke.id or 0 }}/delete" data-confirm="Remove this booking kind? If appointments use it, it is archived instead so they keep their label.">{% include "partials/csrf.html" %}</form>
+</div>
+<script id="sch-kinds-data" type="application/json">{{ booking_kinds | tojson }}</script>
