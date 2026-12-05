@@ -29,13 +29,15 @@ and its assigned technician chosen, and once the appointment is booked you stay 
 
 ## Booking kinds
 
-Super admins manage booking kinds from the schedule page's **Actions** menu:
+Super admins manage booking kinds in the **Booking kinds** section of *Scheduling settings*
+(`/admin/schedule/settings`, also linked from the schedule page's **Actions** menu):
 
-- **Manage booking kinds** lists every kind with its colour, how many appointments use it and which
-  one is the default. Edit a kind to rename it or change its colour on the board.
+- The list shows every kind with its colour, how many appointments use it and which one is the
+  default, with a search. *Edit* opens the kind's editor to rename it or change its colour on the
+  board.
 - **+ Add booking kind** adds one.
-- **Default booking kind** chooses the kind new bookings start with (also *Make default* in the
-  list, or *Start new bookings with this kind* in the editor).
+- **Make default** chooses the kind new bookings start with (also *Start new bookings with this
+  kind* in the editor).
 
 Deleting a kind that appointments already use archives it instead: those appointments keep its
 name, but it is no longer offered for new bookings. *Restore* brings it back. The default kind
