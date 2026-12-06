@@ -244,3 +244,32 @@ async def test_save_booking_settings_binds_notify_technician(monkeypatch, exists
                                       "booking_notify_technician": True})
     sql, params = calls[-1]
     assert "booking_notify_technician" in sql and sql.count("%s") == len(params) and params[-1] == 1
+
+
+@pytest.mark.asyncio
+async def test_notify_technician_survives_save_and_reload(monkeypatch):
+    """Regression: turning on technician emails and saving must not read back as off."""
+
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    for table in ("tickets", "companies", "users"):
+        connection.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY)")
+    for migration in MIGRATIONS:
+        for statement in db._split_sql_statements(db._adapt_sql_for_sqlite(migration.read_text(encoding="utf-8"))):
+            connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
+
+    async def fetch_one(sql, params=None):
+        row = connection.execute(sql.replace("%s", "?"), tuple(params or ())).fetchone()
+        return dict(row) if row else None
+
+    async def execute(sql, params=None):
+        connection.execute(sql.replace("%s", "?"), tuple(params or ()))
+
+    monkeypatch.setattr(db, "fetch_one", fetch_one)
+    monkeypatch.setattr(db, "execute", execute)
+    monkeypatch.setattr(scheduling, "refresh_kinds", AsyncMock())
+    await repo.save_booking_settings(scheduling.parse_booking_settings_form(
+        {"booking_mode": "native", "booking_notify_technician": "1"}))
+    assert (await scheduling.load_settings()).booking_notify_technician is True
+    await repo.save_booking_settings(scheduling.parse_booking_settings_form({"booking_mode": "native"}))
+    assert (await scheduling.load_settings()).booking_notify_technician is False
