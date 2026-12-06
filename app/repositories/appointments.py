@@ -138,8 +138,8 @@ async def delete(appointment_id: int) -> None:
 async def get_settings() -> dict[str, Any]:
     row = await db.fetch_one(
         "SELECT m365_company_id, timezone, day_start_hour, day_end_hour, default_duration_minutes, "
-        "booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails, booking_ticket_status "
-        "FROM scheduling_settings WHERE id = 1"
+        "booking_mode, booking_min_notice_minutes, booking_horizon_days, booking_emails, booking_ticket_status, "
+        "booking_notify_technician FROM scheduling_settings WHERE id = 1"
     )
     return dict(row) if row else {}
 
