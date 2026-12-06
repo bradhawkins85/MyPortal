@@ -118,9 +118,7 @@ async def _booking_ticket_statuses() -> list[dict[str, Any]]:
 
 
 async def _render_board(request: Request, user: dict[str, Any], *, day: date, editing: dict[str, Any] | None = None,
-                        errors: dict[str, str] | None = None, status_code: int = status.HTTP_200_OK,
-                        kinds_open: bool = False, kind_editing: dict[str, Any] | None = None,
-                        kind_errors: dict[str, str] | None = None):
+                        errors: dict[str, str] | None = None, status_code: int = status.HTTP_200_OK):
     settings = await scheduling.load_settings()
     booking_kinds = [_kind_json(kind) for kind in await scheduling.refresh_kinds()]
     technicians = await _technicians()
@@ -146,12 +144,6 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
             "kinds": _editor_kinds(editing),
             "legend_kinds": [kind for kind in booking_kinds if not kind["is_archived"]],
             "default_kind": scheduling.default_kind(),
-            "booking_kinds": booking_kinds,
-            "tones": scheduling.TONES,
-            "kinds_open": kinds_open,
-            "labour_types": await _labour_types() if user.get("is_super_admin") else [],
-            "kind_editing": kind_editing,
-            "kind_errors": kind_errors or {},
             "statuses": scheduling.STATUSES,
             "durations": scheduling.DURATIONS,
             "sync_labels": scheduling.SYNC_LABELS,
@@ -173,27 +165,18 @@ async def board_page(
     ticket_id: int | None = Query(default=None, ge=1),
     technician_id: int | None = Query(default=None, ge=1),
     start: str | None = Query(default=None, max_length=5),
-    kinds: bool = Query(default=False, description="Open the booking kinds list (super admins)"),
-    kind: str | None = Query(default=None, max_length=12, description="'new' or a booking kind's ID to edit"),
+    kinds: bool = Query(default=False, description="Old link to the booking kinds list: goes to the settings page"),
+    kind: str | None = Query(default=None, max_length=12, description="Old link to the booking kind editor: goes to "
+                                                                     "the settings page"),
     return_to: str | None = Query(default=None, max_length=200, description="Where to go once the booking is made"),
 ):
     user, redirect = await _main()._require_helpdesk_page(request)
     if redirect:
         return redirect
+    if (kinds or kind) and user.get("is_super_admin"):
+        return RedirectResponse(_kinds_settings_url(kind), status_code=status.HTTP_303_SEE_OTHER)
     settings = await scheduling.load_settings()
     selected = _parse_day(day, settings)
-    kind_editing = None
-    if kind and user.get("is_super_admin"):
-        if kind == "new":
-            kind_editing = {"id": None, "label": "", "tone": "accent", "is_default": False, "appointment_count": 0}
-        else:
-            record = await repo.get_kind(_optional_int(kind) or 0)
-            if not record:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking kind not found")
-            kind_editing = _kind_json(record)
-    if kind_editing is not None or kinds:
-        return await _render_board(request, user, day=selected, kinds_open=bool(kinds and user.get("is_super_admin")),
-                                   kind_editing=kind_editing)
     editing = None
     if appointment is not None:
         record = await repo.get(appointment)
@@ -397,18 +380,25 @@ def _settings_section(errors: dict[str, str]) -> str:
     return "sch-working-day"
 
 
-@router.get(SETTINGS_PATH, response_class=HTMLResponse, summary="Scheduling settings page",
-            description="The working day, calendar sync, Google Calendar and customer booking settings, laid out "
-                        "as a settings workspace. Super admins only.")
-async def settings_page(request: Request):
-    user, redirect = await _main()._require_super_admin_page(request)
-    if redirect:
-        return redirect
+KINDS_PATH = SETTINGS_PATH + "#sch-kinds"
+
+
+def _kinds_settings_url(kind: str | None) -> str:
+    """The settings page's Booking kinds section, with the editor open for ``new`` or a kind's ID."""
+
+    if kind == "new":
+        return SETTINGS_PATH + "?kind=new#sch-kinds"
+    kind_id = _optional_int(kind)
+    return f"{SETTINGS_PATH}?kind={kind_id}#sch-kinds" if kind_id and kind_id > 0 else KINDS_PATH
+
+
+async def _render_settings(request: Request, user: dict[str, Any], *, kind_editing: dict[str, Any] | None = None,
+                           kind_errors: dict[str, str] | None = None, status_code: int = status.HTTP_200_OK):
     from app.services import business_hours as business_hours_service
 
     settings = await scheduling.load_settings()
     booking_kinds = [_kind_json(kind) for kind in await scheduling.refresh_kinds()]
-    return await _main()._render_template(
+    response = await _main()._render_template(
         "scheduling/settings.html",
         request,
         user,
@@ -423,9 +413,38 @@ async def settings_page(request: Request):
             "booking_modes": scheduling.BOOKING_MODES,
             "booking_ticket_statuses": await _booking_ticket_statuses(),
             "booking_kind_count": sum(1 for kind in booking_kinds if not kind["is_archived"]),
+            "booking_kinds": booking_kinds,
+            "tones": scheduling.TONES,
+            "labour_types": await _labour_types(),
+            "kind_editing": kind_editing,
+            "kind_errors": kind_errors or {},
             **(await _google_settings_context(request)),
         },
     )
+    response.status_code = status_code
+    return response
+
+
+@router.get(SETTINGS_PATH, response_class=HTMLResponse, summary="Scheduling settings page",
+            description="The working day, booking kinds, calendar sync, Google Calendar and customer booking "
+                        "settings, laid out as a settings workspace. ``kind`` opens the booking kind editor: "
+                        "``new`` or a kind's ID. Super admins only.")
+async def settings_page(
+    request: Request,
+    kind: str | None = Query(default=None, max_length=12, description="'new' or a booking kind's ID to edit"),
+):
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    kind_editing = None
+    if kind == "new":
+        kind_editing = {"id": None, "label": "", "tone": "accent", "is_default": False, "appointment_count": 0}
+    elif kind:
+        record = await repo.get_kind(_optional_int(kind) or 0)
+        if not record:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking kind not found")
+        kind_editing = _kind_json(record)
+    return await _render_settings(request, user, kind_editing=kind_editing)
 
 
 async def _parse_booking_settings(form: Any) -> dict[str, Any]:
@@ -600,9 +619,6 @@ async def google_disconnect(request: Request):
 # Booking kinds (super admins)
 # --------------------------------------------------------------------------- #
 
-KINDS_PATH = PAGE_PATH + "?kinds=1"
-
-
 @router.post(PAGE_PATH + "/booking-settings", response_class=HTMLResponse, summary="Customer booking settings",
              description="Choose the booking system customers use (an external booking link or MyPortal booking), "
                          "the limits of MyPortal booking, and the open ticket status a ticket moves to when a "
@@ -663,9 +679,8 @@ async def _save_kind(request: Request, kind_id: int | None):
                   "default_labour_type_id": form.get("default_labour_type_id"),
                   "requires_phone": bool(form.get("requires_phone")),
                   "requires_address": bool(form.get("requires_address"))}
-        settings = await scheduling.load_settings()
-        return await _render_board(request, user, day=datetime.now(settings.zone).date(), kind_editing=posted,
-                                   kind_errors=exc.errors, status_code=status.HTTP_400_BAD_REQUEST)
+        return await _render_settings(request, user, kind_editing=posted, kind_errors=exc.errors,
+                                      status_code=status.HTTP_400_BAD_REQUEST)
     saved_id = await _store_kind(values, kind_id, existing)
     await audit_service.log_action(action="scheduling.kind.save", user_id=user.get("id"), entity_type="booking_kind",
                                    entity_id=saved_id, new_value=values, request=request)

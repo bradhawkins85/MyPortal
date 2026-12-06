@@ -1,12 +1,13 @@
-// Booking kinds on /admin/schedule (super admins): the list and the editor,
-// opened from the page's Actions menu. Without JavaScript the links load the
-// page with ?kinds=1 or ?kind=new|<id> and the server opens the modal.
+// Booking kinds on /admin/schedule/settings (super admins): searches the list
+// in the Booking kinds section and opens the focused editor in place. Without
+// JavaScript the links load the page with ?kind=new|<id> and the server opens
+// the editor.
 (function () {
   'use strict';
 
-  const listModal = document.querySelector('[data-sch-kinds-modal]');
+  const list = document.querySelector('[data-sch-kinds]');
   const editModal = document.querySelector('[data-sch-kind-modal]');
-  if (!listModal || !editModal) return;
+  if (!list || !editModal) return;
   const form = editModal.querySelector('[data-sch-kind-form]');
   const deleteForm = document.getElementById('sch-kind-delete-form');
   const deleteButton = form.querySelector('[data-sch-kind-delete]');
@@ -147,21 +148,21 @@
     previewLabel.textContent = labelInput.value.trim() || 'New booking kind';
   }
 
-  function show(modal, trigger) {
+  function show(trigger) {
     lastTrigger = trigger || lastTrigger;
-    modal.hidden = false;
-    const focusable = modal === editModal ? labelInput : modal.querySelector('[data-sch-kinds-search]');
-    if (focusable) focusable.focus();
+    editModal.hidden = false;
+    labelInput.focus();
   }
 
-  function hide(modal) {
-    modal.hidden = true;
-    if (/[?&](kinds|kind)=/.test(window.location.search)) {
+  function hide() {
+    editModal.hidden = true;
+    if (/[?&]kind=/.test(window.location.search)) {
       const params = new URLSearchParams(window.location.search);
-      params.delete('kinds');
       params.delete('kind');
-      window.history.replaceState(null, '', '/admin/schedule' + (params.toString() ? '?' + params.toString() : ''));
+      const query = params.toString();
+      window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : '') + '#sch-kinds');
     }
+    if (lastTrigger && lastTrigger.focus) lastTrigger.focus();
   }
 
   function openEditor(kind, trigger) {
@@ -195,16 +196,8 @@
     form.querySelectorAll('.alert').forEach((alert) => alert.remove());
     dirty = false;
     updatePreview();
-    listModal.hidden = true;
-    show(editModal, trigger);
+    show(trigger);
   }
-
-  document.querySelectorAll('[data-sch-kinds-open]').forEach((trigger) => {
-    trigger.addEventListener('click', (event) => {
-      event.preventDefault();
-      show(listModal, trigger);
-    });
-  });
 
   document.querySelectorAll('[data-sch-kind-new]').forEach((trigger) => {
     trigger.addEventListener('click', (event) => {
@@ -248,31 +241,22 @@
     if (!window.confirm(deleteForm.getAttribute('data-confirm') || 'Are you sure?')) event.preventDefault();
   });
 
-  listModal.querySelectorAll('[data-modal-close]').forEach((control) => {
-    control.addEventListener('click', (event) => {
-      event.preventDefault();
-      hide(listModal);
-      if (lastTrigger && lastTrigger.focus) lastTrigger.focus();
-    });
-  });
-
   editModal.querySelectorAll('[data-modal-close]').forEach((control) => {
     control.addEventListener('click', (event) => {
       event.preventDefault();
       if (dirty && !window.confirm('Discard your changes to this booking kind?')) return;
       dirty = false;
-      hide(editModal);
-      show(listModal);
+      hide();
     });
   });
 
-  const search = listModal.querySelector('[data-sch-kinds-search]');
-  const empty = listModal.querySelector('[data-sch-kinds-empty]');
+  const search = list.querySelector('[data-sch-kinds-search]');
+  const empty = list.querySelector('[data-sch-kinds-empty]');
   if (search) {
     search.addEventListener('input', () => {
       const query = search.value.trim().toLowerCase();
       let shown = 0;
-      listModal.querySelectorAll('[data-sch-kind-item]').forEach((item) => {
+      list.querySelectorAll('[data-sch-kind-item]').forEach((item) => {
         const match = !query || (item.getAttribute('data-search-text') || '').toLowerCase().includes(query);
         item.hidden = !match;
         if (match) shown += 1;
@@ -289,6 +273,5 @@
   });
 
   updatePreview();
-  if (listModal.hasAttribute('data-sch-open-on-load')) show(listModal, null);
-  if (editModal.hasAttribute('data-sch-open-on-load')) show(editModal, null);
+  if (editModal.hasAttribute('data-sch-open-on-load')) show(null);
 })();

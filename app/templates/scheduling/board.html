@@ -26,17 +26,7 @@
     {"label": "My schedule", "type": "link", "href": "/admin/schedule/me"}
   ] %}
   {% if can_manage %}
-    {% set default_items = [] %}
-    {% for kind in legend_kinds %}
-      {% set _ = default_items.append({"label": ("✓ " if kind.is_default else "") ~ kind.label, "type": "form", "action": "/admin/schedule/kinds/" ~ kind.id ~ "/default", "attrs": {"aria-current": "true" if kind.is_default else none}}) %}
-    {% endfor %}
-    {% set _ = actions.extend([
-      {"label": "Scheduling settings", "type": "link", "href": "/admin/schedule/settings"},
-      {"type": "section", "label": "Booking kinds"},
-      {"label": "Manage booking kinds", "type": "link", "href": "/admin/schedule?kinds=1", "attrs": {"data-sch-kinds-open": "", "aria-haspopup": "dialog", "aria-controls": "sch-kinds-modal"}},
-      {"label": "+ Add booking kind", "type": "link", "href": "/admin/schedule?kind=new", "attrs": {"data-sch-kind-new": "", "aria-haspopup": "dialog", "aria-controls": "sch-kind-modal"}},
-    ]) %}
-    {% if default_items and legend_kinds[0].id %}{% set _ = actions.append({"type": "submenu", "label": "Default booking kind", "items": default_items}) %}{% endif %}
+    {% set _ = actions.append({"label": "Scheduling settings", "type": "link", "href": "/admin/schedule/settings"}) %}
   {% endif %}
   {{ page_header_actions(actions, menu_id="sch-actions-menu") }}
 {% endblock %}
@@ -116,7 +106,6 @@
 
 </div>
 {% include "scheduling/_appointment_editor.html" %}
-{% if can_manage %}{% include "scheduling/_booking_kinds.html" %}{% endif %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ static_url('/static/js/scheduling.js') }}" defer></script>{% if can_manage %}<script src="{{ static_url('/static/js/scheduling_kinds.js') }}" defer></script>{% endif %}{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/scheduling.js') }}" defer></script>{% endblock %}

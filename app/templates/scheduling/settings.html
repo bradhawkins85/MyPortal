@@ -8,14 +8,13 @@
   {{ page_header_actions([
     {"label": "Save changes", "type": "submit", "variant": "primary", "form": "sch-settings-form"},
     {"label": "Back to schedule", "type": "link", "href": "/admin/schedule"},
-    {"label": "Manage booking kinds", "type": "link", "href": "/admin/schedule?kinds=1"},
   ], menu_id="sch-settings-actions-menu") }}
 {% endblock %}
 
 {% block content %}
 {% set native = settings.booking_mode == "native" %}
 {% set length_label = (settings.default_duration_minutes // 60 ~ " h " if settings.default_duration_minutes >= 60 else "") ~ (settings.default_duration_minutes % 60 ~ " min" if settings.default_duration_minutes % 60 else "") %}
-<div class="settings-workspace sch-settings-page ce-workspace" data-ae-workspace data-ae-storage-key="myportal:schedule-settings:active-section" data-ae-default="working-day" data-ae-form="sch-settings-form">
+<div class="settings-workspace sch-settings-page ce-workspace" data-ae-workspace data-ae-storage-key="myportal:schedule-settings:active-section" data-ae-default="working-day" data-ae-form="sch-settings-form"{% if kind_editing %} data-ae-initial="kinds"{% endif %}>
   <section class="ce-overview" aria-label="Scheduling at a glance">
     <div class="ce-overview__identity">
       <span class="ce-overview__avatar" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
@@ -38,7 +37,7 @@
         <input type="search" id="sch-nav-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
       </div>
       {% set sch_groups = [
-        ("Schedule", [("working-day", "sch-working-day", "Working day", ""), ("kinds", "/admin/schedule?kinds=1", "Booking kinds", booking_kind_count)]),
+        ("Schedule", [("working-day", "sch-working-day", "Working day", ""), ("kinds", "sch-kinds", "Booking kinds", booking_kind_count)]),
         ("Calendars", [("m365", "sch-m365", "Microsoft 365", "!" if busy_sync.busy_sync_error else ""), ("google", "sch-google", "Google Calendar", google_summary.needs_reconnect or "")]),
         ("Customer booking", [("booking-system", "sch-booking-system", "Booking system", ""), ("booking-follow-up", "sch-booking-follow-up", "After a booking", "")]),
       ] %}
@@ -47,18 +46,11 @@
         <p class="ce-nav__group-title" id="sch-nav-group-{{ loop.index }}">{{ group_label }}</p>
         <ul class="ce-nav__list" aria-labelledby="sch-nav-group-{{ loop.index }}">
           {% for key, target, label, count in items %}
-          {% if target.startswith("/") %}
-          <li><a class="ce-nav__link" href="{{ target }}">
-            <span class="ce-nav__label">{{ label }}</span>
-            {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
-          </a></li>
-          {% else %}
           <li><a class="ce-nav__link" href="#{{ target }}" data-ae-link="{{ key }}">
             <span class="ce-nav__label">{{ label }}</span>
             <span class="ce-nav__dirty" data-ae-dirty-dot hidden><span class="visually-hidden">Unsaved changes</span></span>
             {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
           </a></li>
-          {% endif %}
           {% endfor %}
         </ul>
       </div>
@@ -98,6 +90,8 @@
           </form>
         </div>
       </section>
+
+      {% include "scheduling/_booking_kinds.html" %}
 
       <section class="card card--panel ce-section" id="sch-m365" data-ae-section="m365" aria-labelledby="sch-m365-heading">
         <header class="ce-section__header">
@@ -222,6 +216,7 @@
     <button type="submit" class="button button--primary" form="sch-settings-form">Save changes</button>
   </div>
 </div>
+{% include "scheduling/_booking_kind_editor.html" %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/scheduling.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/scheduling.js') }}" defer></script><script src="{{ static_url('/static/js/scheduling_kinds.js') }}" defer></script>{% endblock %}

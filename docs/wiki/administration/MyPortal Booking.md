@@ -36,7 +36,7 @@ The same card sets:
 
 ## What customers can book
 
-Open *Booking kinds* from the schedule page's *Actions* menu. For each kind,
+Open *Scheduling settings → Booking kinds* and edit a kind. For each kind,
 the *Customer booking* section sets:
 
 - **Customers can book this** – shown on the booking page.

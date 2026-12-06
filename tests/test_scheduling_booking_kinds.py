@@ -167,7 +167,7 @@ def test_kind_editor_shows_customer_booking_rules():
     kind = {"id": 3, "label": "Phone call", "tone": "success", "is_default": False, "appointment_count": 0,
             "customer_bookable": True, "duration_options": [5, 15, 30, 60], "default_duration_minutes": 15,
             "default_labour_type_id": 2, "requires_phone": True, "requires_address": False}
-    html = _render("scheduling/_booking_kinds.html", booking_kinds=[], tones=scheduling.TONES, kinds_open=False,
+    html = _render("scheduling/_booking_kind_editor.html", booking_kinds=[], tones=scheduling.TONES,
                    kind_editing=kind, kind_errors={}, labour_types=[{"id": 2, "name": "Remote support"}])
     assert 'name="customer_bookable"' in html and "checked" in html.split('name="customer_bookable"')[1][:40]
     assert 'name="duration_options_json" value="[5, 15, 30, 60]"' in html
