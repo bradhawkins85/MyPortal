@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from loguru import logger
 
 from app.api.dependencies.auth import require_super_admin
 from app.api.dependencies.modules import require_module_enabled
@@ -37,4 +38,7 @@ async def read_contacts(
     except unifi_talk_api.UnifiTalkConfigurationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except unifi_talk_api.UnifiTalkAPIError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        logger.warning("Unifi Talk contact read failed", error=str(exc))
+        # 424, not 502: nginx replaces 502/503/504 on /api/ with its
+        # "upgrade in progress" page, which would hide the console's answer.
+        raise HTTPException(status_code=status.HTTP_424_FAILED_DEPENDENCY, detail=str(exc)) from exc

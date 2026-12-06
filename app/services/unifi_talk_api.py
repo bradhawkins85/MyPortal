@@ -11,6 +11,7 @@ a GET; it never creates, changes or deletes anything on the phone system.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections.abc import Mapping
@@ -24,6 +25,9 @@ LOGIN_PATH = "/api/auth/login"
 TALK_API_PREFIX = "/proxy/talk/api"
 CONTACT_ENDPOINTS: tuple[str, ...] = ("contacts", "contact_list")
 REQUEST_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+# Whole sign-in + reads must finish inside nginx's 60s /api/ proxy timeout,
+# otherwise nginx answers 504 and shows its "upgrade in progress" page.
+OVERALL_TIMEOUT_SECONDS = 45.0
 _MAX_TEXT_PREVIEW = 2000
 
 
@@ -151,6 +155,24 @@ async def _get_talk_endpoint(
 
 
 async def fetch_contacts(
+    settings: Mapping[str, Any],
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """Read the Talk contact endpoints, giving up after ``OVERALL_TIMEOUT_SECONDS``."""
+
+    try:
+        return await asyncio.wait_for(
+            _fetch_contacts(settings, transport=transport),
+            timeout=OVERALL_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        raise UnifiTalkAPIError(
+            f"The Unifi console did not answer within {int(OVERALL_TIMEOUT_SECONDS)} seconds"
+        ) from exc
+
+
+async def _fetch_contacts(
     settings: Mapping[str, Any],
     *,
     transport: httpx.AsyncBaseTransport | None = None,
