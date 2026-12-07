@@ -1,0 +1,7 @@
+{
+  "guid": "61043de8-50de-438b-80e3-585b10ef8f04",
+  "occurred_at": "2026-12-07T03:35Z",
+  "change_type": "Security",
+  "summary": "Card, passport, licence and similar numbers are now also hidden in call transcripts shown on tickets, the first reply of voicemail tickets, and the AI summary and resolution steps of tickets a call was filed into.",
+  "content_hash": "d85e4d80143c3c8fd1c8d0e233fc7b3fec7e1b4d22653710a93fce4ba70f0d30"
+}

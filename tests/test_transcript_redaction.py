@@ -180,3 +180,36 @@ async def test_voice_monitor_transcript_redacted_before_saving(monkeypatch):
     monkeypatch.setattr(repo.db, "execute_rowcount", fake_rowcount)
     await repo.store_transcript(1, 2, "my passport is PA1234567")
     assert captured[0][1] == f"my passport is {tr.PASSPORT}"
+
+
+def test_recordings_are_redacted_when_read():
+    from app.repositories.call_recordings import _map_recording_row
+
+    mapped = _map_recording_row(
+        {
+            "id": 1,
+            "transcription": "card 4111 1111 1111 1111",
+            "transcription_redacted": 0,
+            "ai_match_reason": "Caller read passport PA1234567",
+            "ai_should_create_ticket_reason": None,
+        }
+    )
+    assert mapped["transcription"] == f"card {tr.CARD}"
+    assert mapped["transcription_redacted"] is True
+    assert tr.PASSPORT in mapped["ai_match_reason"]
+
+    clean = _map_recording_row({"id": 2, "transcription": "hello", "transcription_redacted": 0})
+    assert clean["transcription_redacted"] is False
+
+
+def test_recording_ai_summary_redacted_when_read():
+    import json
+
+    from app.repositories.call_recordings import _map_recording_row
+
+    raw = json.dumps({"overview": "Caller paid with card 4111 1111 1111 1111", "responsibilities": []})
+    summary = _map_recording_row({"id": 1, "ai_summary": raw})["ai_summary"]
+    assert summary is not None
+    rendered = json.dumps(summary)
+    assert "4111" not in rendered
+    assert tr.CARD in rendered
