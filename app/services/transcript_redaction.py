@@ -53,7 +53,7 @@ _REPEAT_WORDS = {"double": 2, "triple": 3}
 
 _DIGIT_WORD = r"(?:zero|oh|o|nought|one|two|three|four|five|six|seven|eight|nine)"
 _SPOKEN_UNIT = rf"(?:(?:double|triple)[\s-]+)?(?:{_DIGIT_WORD}|\d)"
-_SPOKEN_SEP = r"(?:\s*[,-]\s*|\s+)"
+_SPOKEN_SEP = r"(?:\s*[,.-]\s*|\s+)"
 # A run of three or more spoken digits ("four one one one"), which may mix in
 # numerals ("four 1 1 1") and "double"/"triple" repeats.
 _SPOKEN_RUN = re.compile(
@@ -95,7 +95,7 @@ class _Candidate:
 def _spoken_digits(phrase: str) -> str:
     digits: list[str] = []
     repeat = 1
-    for word in re.split(r"[\s,-]+", phrase.lower()):
+    for word in re.split(r"[\s,.-]+", phrase.lower()):
         if not word:
             continue
         if word in _REPEAT_WORDS:
