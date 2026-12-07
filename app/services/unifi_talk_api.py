@@ -92,6 +92,32 @@ def _summarise_payload(data: Any) -> dict[str, Any]:
     }
 
 
+def _set_cookies(response: httpx.Response) -> dict[str, str]:
+    """Read cookies straight from Set-Cookie headers.
+
+    httpx's cookie jar silently drops cookies whose Domain does not match the
+    host that was requested, which would lose the console's session token.
+    """
+
+    cookies: dict[str, str] = {}
+    for header in response.headers.get_list("set-cookie"):
+        name, sep, rest = header.partition("=")
+        if sep and name.strip():
+            cookies[name.strip()] = rest.split(";", 1)[0].strip()
+    return cookies
+
+
+def _describe_sign_in_response(response: httpx.Response, cookies: Mapping[str, str]) -> str:
+    content_type = response.headers.get("content-type", "").split(";", 1)[0] or "none"
+    cookie_names = ", ".join(sorted(cookies)) or "none"
+    return (
+        f"The console answered HTTP {response.status_code} with content type "
+        f"{content_type} and set cookies: {cookie_names}. Check that the console "
+        "URL points at the UniFi OS console itself (not a proxy or the UniFi "
+        "Network application on another port)."
+    )
+
+
 async def _sign_in(
     client: httpx.AsyncClient, username: str, password: str
 ) -> tuple[str, str]:
@@ -113,15 +139,24 @@ async def _sign_in(
             "The Unifi console rejected the sign-in. Check the username and password "
             "of a local UniFi OS account (cloud/SSO accounts cannot sign in here)."
         )
+    if response.is_redirect:
+        location = response.headers.get("location") or "another address"
+        raise UnifiTalkAPIError(
+            f"The Unifi console redirected sign-in (HTTP {response.status_code}) to "
+            f"{location}. Set the console URL to the address it redirects to, "
+            "usually the https:// form."
+        )
     if response.status_code >= 400:
         raise UnifiTalkAPIError(
             f"Unifi console sign-in failed with HTTP {response.status_code}"
         )
 
-    token = response.cookies.get("TOKEN") or ""
+    cookies = _set_cookies(response)
+    token = cookies.get("TOKEN", "")
     if not token:
         raise UnifiTalkAPIError(
-            "The Unifi console accepted the sign-in but returned no session token"
+            "The Unifi console accepted the sign-in but returned no session token. "
+            + _describe_sign_in_response(response, cookies)
         )
     csrf = (
         response.headers.get("x-updated-csrf-token")

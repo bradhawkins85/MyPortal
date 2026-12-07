@@ -205,3 +205,57 @@ async def test_fetch_contacts_reports_slow_console_as_api_error(monkeypatch):
     monkeypatch.setattr(unifi_talk_api, "OVERALL_TIMEOUT_SECONDS", 0.05)
     with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="did not answer"):
         await unifi_talk_api.fetch_contacts(SETTINGS, transport=httpx.MockTransport(slow_handler))
+
+
+def _login_only(response: httpx.Response) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/login":
+            return response
+        return httpx.Response(200, json=[])
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+async def test_sign_in_keeps_token_cookie_scoped_to_another_domain():
+    token = _jwt({"csrfToken": "c"})
+    transport = _login_only(
+        httpx.Response(200, headers={"set-cookie": f"TOKEN={token}; Domain=unifi.example; Path=/"})
+    )
+
+    result = await unifi_talk_api.fetch_contacts(
+        {**SETTINGS, "console_url": "https://192.168.1.1"}, transport=transport
+    )
+
+    assert result["endpoints"]["contacts"]["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_sign_in_redirect_names_the_target():
+    transport = _login_only(
+        httpx.Response(302, headers={"location": "https://192.168.1.1/api/auth/login"})
+    )
+
+    with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="redirected sign-in .*https://192.168.1.1"):
+        await unifi_talk_api.fetch_contacts(
+            {**SETTINGS, "console_url": "http://192.168.1.1"}, transport=transport
+        )
+
+
+@pytest.mark.asyncio
+async def test_missing_token_error_describes_response_without_values():
+    transport = _login_only(
+        httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8", "set-cookie": "unifises=secretvalue; Path=/"},
+            text="<html></html>",
+        )
+    )
+
+    with pytest.raises(unifi_talk_api.UnifiTalkAPIError) as raised:
+        await unifi_talk_api.fetch_contacts(SETTINGS, transport=transport)
+
+    message = str(raised.value)
+    assert "returned no session token" in message
+    assert "HTTP 200" in message and "text/html" in message and "unifises" in message
+    assert "secretvalue" not in message
