@@ -530,8 +530,10 @@ async def staff_page(
                 execution_ids
             )
         )
-        phone_numbers_by_staff = await staff_phone_numbers_repo.list_for_company(
-            int(company_id)
+        phone_numbers_by_staff = (
+            await staff_phone_numbers_repo.list_for_company(int(company_id))
+            if staff_members
+            else {}
         )
         for member in staff_members:
             member["phone_numbers"] = [
