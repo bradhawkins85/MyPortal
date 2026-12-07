@@ -509,7 +509,7 @@ async def test_invoke_reprocess_ai_summary_and_tags(monkeypatch, mock_webhook_mo
     assert "tags" in result["processed"]
     assert "resolution_steps" in result["processed"]
     # Summary and tags share one combined model call.
-    mock_insights.assert_called_once_with(1)
+    mock_insights.assert_called_once_with(1, wait=True)
     mock_summary.assert_not_called()
     mock_tags.assert_not_called()
     mock_resolution.assert_called_once_with(1)
@@ -534,7 +534,7 @@ async def test_invoke_reprocess_ai_tags_do_not_implicitly_refresh_resolution(
     )
 
     assert result["processed"] == ["tags"]
-    mock_tags.assert_awaited_once_with(1)
+    mock_tags.assert_awaited_once_with(1, wait=True)
     mock_resolution.assert_not_awaited()
     assert mock_webhook_monitor.await_args.kwargs["payload"]["refresh_resolution"] is False
 
@@ -725,3 +725,46 @@ async def test_invoke_update_ticket_triggers_ticket_updated_automations(
     mock_emit.assert_awaited_once()
     assert mock_emit.await_args.kwargs["actor_type"] == "automation"
     assert mock_emit.await_args.kwargs.get("trigger_automations", True) is True
+
+
+@pytest.mark.asyncio
+async def test_invoke_reprocess_ai_ignores_updates_from_ai_refresh(
+    monkeypatch, mock_webhook_monitor, mock_record_success
+):
+    """Stored AI results fire tickets.updated; reprocessing them would loop."""
+    from app.services import tickets as tickets_service
+
+    mock_insights = AsyncMock()
+    monkeypatch.setattr(tickets_service, "refresh_ticket_ai_insights", mock_insights)
+
+    result = await modules._invoke_reprocess_ai(
+        {},
+        {
+            "context": {
+                "ticket": {"id": 3},
+                "ticket_update": {"source": tickets_service.AI_REFRESH_UPDATE_SOURCE},
+            }
+        },
+        event_future=None,
+    )
+
+    assert result["status"] == "skipped"
+    mock_insights.assert_not_called()
+    mock_webhook_monitor.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invoke_reprocess_ai_reports_model_failure(
+    monkeypatch, mock_webhook_monitor, mock_record_success, mock_record_failure
+):
+    """A failed model call fails the action instead of reporting success."""
+    from app.services import tickets as tickets_service
+
+    monkeypatch.setattr(
+        tickets_service, "refresh_ticket_ai_insights", AsyncMock(return_value="failed")
+    )
+
+    result = await modules._invoke_reprocess_ai({}, {"ticket_id": 4}, event_future=None)
+
+    assert result["status"] == "error"
+    assert result["last_error"] == "AI model request failed"

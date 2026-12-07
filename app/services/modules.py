@@ -8043,6 +8043,19 @@ async def _invoke_reprocess_ai(
     except (TypeError, ValueError):
         raise ValueError("ticket_id must be a valid integer")
 
+    # Storing AI results fires ``tickets.updated``; reprocessing in response
+    # would clear the fresh results and loop forever.
+    ticket_update = context.get("ticket_update")
+    if (
+        isinstance(ticket_update, Mapping)
+        and ticket_update.get("source") == _tickets_service().AI_REFRESH_UPDATE_SOURCE
+    ):
+        return {
+            "status": "skipped",
+            "reason": "Ticket update came from an AI refresh",
+            "ticket_id": ticket_id_int,
+        }
+
     # Check options
     refresh_summary = _ensure_bool(payload.get("refresh_summary"), True)
     refresh_tags = _ensure_bool(payload.get("refresh_tags"), True)
@@ -8084,16 +8097,28 @@ async def _invoke_reprocess_ai(
     attempt_number = 1
     processed = []
     try:
+        # ``wait=True`` stores the new results before this action reports
+        # success, so later automation steps read them instead of the cleared
+        # "queued" placeholder.
+        ai_status: str | None = None
         if refresh_summary and refresh_tags:
             # One combined model call covers both outputs.
-            await _tickets_service().refresh_ticket_ai_insights(ticket_id_int)
+            ai_status = await _tickets_service().refresh_ticket_ai_insights(
+                ticket_id_int, wait=True
+            )
             processed.extend(["summary", "tags"])
         elif refresh_summary:
-            await _tickets_service().refresh_ticket_ai_summary(ticket_id_int)
+            ai_status = await _tickets_service().refresh_ticket_ai_summary(
+                ticket_id_int, wait=True
+            )
             processed.append("summary")
         elif refresh_tags:
-            await _tickets_service().refresh_ticket_ai_tags(ticket_id_int)
+            ai_status = await _tickets_service().refresh_ticket_ai_tags(
+                ticket_id_int, wait=True
+            )
             processed.append("tags")
+        if str(ai_status or "").lower() in {"failed", "error"}:
+            raise RuntimeError(f"AI model request {str(ai_status).lower()}")
         if refresh_resolution:
             await _tickets_service().refresh_ticket_resolution_steps(ticket_id_int)
             processed.append("resolution_steps")
