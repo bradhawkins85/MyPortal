@@ -265,3 +265,8 @@ def redact_sensitive_text(text: str | None) -> str | None:
     if not spans:
         return text
     return _apply(text, spans)
+
+
+def contains_redactions(text: str | None) -> bool:
+    """Whether *text* holds a marker left by :func:`redact_sensitive_text`."""
+    return bool(text) and "[REDACTED " in text

@@ -61,6 +61,7 @@ class CallRecordingResponse(BaseModel):
     duration_seconds: Optional[int] = None
     transcription: Optional[str] = None
     transcription_status: str
+    transcription_redacted: bool = False
     linked_ticket_id: Optional[int] = None
     minutes_spent: Optional[int] = None
     is_billable: bool = False

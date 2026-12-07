@@ -152,6 +152,19 @@ async def test_repository_redacts_before_saving(monkeypatch):
     for params in captured:
         assert not any(isinstance(p, str) and "4111" in p for p in params)
         assert any(isinstance(p, str) and tr.CARD in p for p in params)
+        # The transcription_redacted flag is written alongside the text.
+        text_index = next(i for i, p in enumerate(params) if isinstance(p, str) and tr.CARD in p)
+        assert 1 in params[text_index + 1 :]
+
+    captured.clear()
+    await repo.update_call_recording(7, transcription="no secrets here")
+    assert captured[0][:2] == ("no secrets here", 0)
+
+
+def test_contains_redactions():
+    assert tr.contains_redactions(f"card {tr.CARD}")
+    assert not tr.contains_redactions("plain text")
+    assert not tr.contains_redactions(None)
 
 
 @pytest.mark.anyio("asyncio")

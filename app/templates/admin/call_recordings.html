@@ -32,6 +32,7 @@
         {"key": "participants", "label": "People on Call"},
         {"key": "duration", "label": "Duration"},
         {"key": "transcription_status", "label": "Transcription Status"},
+        {"key": "transcription_redacted", "label": "Redacted"},
         {"key": "linked_ticket", "label": "Linked Ticket"},
         {"key": "should_create_ticket", "label": "Should Create Ticket"},
         {"key": "ai_ticket_match", "label": "AI Ticket Match"},
@@ -118,6 +119,7 @@
                 <th data-sort="string" data-column-key="participants">People on Call</th>
                 <th data-sort="number" data-column-key="duration">Duration</th>
                 <th data-sort="string" data-column-key="transcription_status">Transcription Status</th>
+                <th data-sort="string" data-column-key="transcription_redacted">Redacted</th>
                 <th data-sort="string" data-column-key="linked_ticket">Linked Ticket</th>
                 <th data-sort="string" data-column-key="should_create_ticket">Should Create Ticket</th>
                 <th data-sort="string" data-column-key="ai_ticket_match">AI Ticket Match</th>
@@ -126,7 +128,7 @@
             </thead>
             <tbody id="recordings-tbody">
               <tr>
-                <td colspan="9" class="data-table__loading">Loading recordings...</td>
+                <td colspan="10" class="data-table__loading">Loading recordings...</td>
               </tr>
             </tbody>
           </table>
@@ -353,7 +355,7 @@
     // Load recordings
     async function loadRecordings() {
       const tbody = document.getElementById('recordings-tbody');
-      tbody.innerHTML = '<tr><td colspan="9" class="data-table__loading">Loading...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="data-table__loading">Loading...</td></tr>';
 
       loadStatusSummary();
 
@@ -377,7 +379,7 @@
         console.log('Loaded recordings:', recordings.length);
         
         if (recordings.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No recordings found</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted">No recordings found</td></tr>';
           return;
         }
 
@@ -405,6 +407,7 @@
               : (rec.duration_seconds ? `${Math.floor(rec.duration_seconds / 60)}:${String(rec.duration_seconds % 60).padStart(2, '0')}` : 'N/A');
             const durationValue = transcriptDur ? transcriptDur.seconds : (rec.duration_seconds || 0);
             const statusBadge = getStatusBadge(rec.transcription_status);
+            const redacted = getRedactedCell(rec);
             const linkedTicket = getLinkedTicketCell(rec);
             const shouldCreate = getShouldCreateTicketCell(rec);
             const participants = getParticipantsCell(rec);
@@ -417,6 +420,7 @@
                 <td data-column-key="participants" data-value="${escapeHtml(participants.value)}">${participants.html}</td>
                 <td data-column-key="duration" data-value="${durationValue}">${duration}</td>
                 <td data-column-key="transcription_status" data-value="${escapeHtml(rec.transcription_status || '')}">${statusBadge}</td>
+                <td data-column-key="transcription_redacted" data-value="${redacted.value}">${redacted.html}</td>
                 <td data-column-key="linked_ticket" data-value="${escapeHtml(linkedTicket.value)}">${linkedTicket.html}</td>
                 <td data-column-key="should_create_ticket" data-value="${escapeHtml(shouldCreate.value)}">${shouldCreate.html}</td>
                 <td data-column-key="ai_ticket_match" data-value="${escapeHtml(aiMatch.value)}">${aiMatch.html}</td>
@@ -452,7 +456,7 @@
             `;
           } catch (err) {
             console.error('Error rendering recording row:', rec, err);
-            return `<tr><td colspan="9" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
+            return `<tr><td colspan="10" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
           }
         }).join('');
         
@@ -473,7 +477,7 @@
         }
       } catch (error) {
         console.error('Error loading recordings:', error);
-        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-danger">Error loading recordings</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="text-center text-danger">Error loading recordings</td></tr>';
       }
     }
 
@@ -577,6 +581,16 @@
         return { value: status, html: `<span class="badge${variant}"${reason}>${label}</span>` };
       }
       return { value: '', html: '<span class="text-muted">—</span>' };
+    }
+
+    function getRedactedCell(rec) {
+      if (rec.transcription_redacted) {
+        return {
+          value: 'yes',
+          html: '<span class="status status--info" title="Card, passport, licence or similar numbers were removed from this transcription">Redacted</span>',
+        };
+      }
+      return { value: 'no', html: '<span class="text-muted">No</span>' };
     }
 
     function getStatusBadge(status) {

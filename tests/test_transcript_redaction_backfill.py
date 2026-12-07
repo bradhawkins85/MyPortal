@@ -17,7 +17,8 @@ PASSPORT_TEXT = "my passport is PA1234567"
 SCHEMA = """
 CREATE TABLE call_recordings (
     id INTEGER PRIMARY KEY, transcription TEXT, ai_summary TEXT,
-    ai_match_reason TEXT, ai_should_create_ticket_reason TEXT
+    ai_match_reason TEXT, ai_should_create_ticket_reason TEXT,
+    transcription_redacted INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE voice_monitor_contents (attempt_id INTEGER PRIMARY KEY, transcript_text TEXT);
 CREATE TABLE webhook_events (id INTEGER PRIMARY KEY, name TEXT, response_body TEXT, last_error TEXT);
@@ -44,8 +45,10 @@ async def sqlite_db(monkeypatch):
     await conn.executescript(
         f"""
         INSERT INTO call_recordings VALUES
-            (1, '{CARD_TEXT}', 'Caller gave {CARD_TEXT}', NULL, NULL),
-            (2, 'Printer is jammed, call 0412 345 678', 'Printer jam', NULL, NULL);
+            (1, '{CARD_TEXT}', 'Caller gave {CARD_TEXT}', NULL, NULL, 0),
+            (2, 'Printer is jammed, call 0412 345 678', 'Printer jam', NULL, NULL, 0),
+            (3, 'card is [REDACTED CARD NUMBER] thanks', NULL, NULL, NULL, 0),
+            (4, 'No numbers here', NULL, NULL, NULL, 1);
         INSERT INTO voice_monitor_contents VALUES (5, '{PASSPORT_TEXT}'), (6, NULL);
         INSERT INTO webhook_events VALUES
             (10, 'whisperx_transcription_1', '{{"text": "{CARD_TEXT}"}}', NULL),
@@ -87,7 +90,13 @@ async def _value(database: Database, sql: str):
 async def test_backfill_redacts_transcripts_and_their_copies(sqlite_db):
     summary = await backfill.redact_existing_transcriptions(batch_size=1)
 
-    assert summary["call_recordings"] == 1
+    assert summary["call_recordings"] == 3
+    flags = await sqlite_db.fetch_all(
+        "SELECT id, transcription_redacted FROM call_recordings ORDER BY id"
+    )
+    assert [(r["id"], r["transcription_redacted"]) for r in flags] == [
+        (1, 1), (2, 0), (3, 1), (4, 0)
+    ]
     assert await _value(sqlite_db, "SELECT transcription FROM call_recordings WHERE id = 1") == (
         f"card is {CARD} thanks"
     )
@@ -139,7 +148,7 @@ async def test_backfill_does_not_record_completion_when_a_table_fails(sqlite_db)
     await sqlite_db._sqlite_conn.execute("DROP TABLE voice_monitor_contents")
     summary = await backfill.redact_existing_transcriptions()
     assert summary["voice_monitor_contents"] == "failed"
-    assert summary["call_recordings"] == 1
+    assert summary["call_recordings"] == 3
     assert await _value(sqlite_db, "SELECT COUNT(*) FROM transcript_redaction_state") == 0
 
 
@@ -147,6 +156,12 @@ async def test_backfill_does_not_record_completion_when_a_table_fails(sqlite_db)
 async def test_backfill_skipped_without_database(monkeypatch):
     monkeypatch.setattr(backfill, "db", Database())
     assert await backfill.redact_existing_transcriptions() == {"skipped": True}
+
+
+def test_migration_adds_redacted_flag_column():
+    sql = Path("migrations/624_call_recordings_transcription_redacted.sql").read_text(encoding="utf-8")
+    assert sql.startswith("-- phase: expand")
+    assert "ADD COLUMN IF NOT EXISTS transcription_redacted TINYINT(1) NOT NULL DEFAULT 0" in sql
 
 
 def test_migration_creates_state_table():

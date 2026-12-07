@@ -20,9 +20,9 @@ from typing import Any
 
 from app.core.database import db
 from app.core.logging import log_error, log_info
-from app.services.transcript_redaction import redact_sensitive_text
+from app.services.transcript_redaction import contains_redactions, redact_sensitive_text
 
-REDACTION_RULES_VERSION = 1
+REDACTION_RULES_VERSION = 2
 STATE_NAME = "call_transcriptions"
 BATCH_SIZE = 200
 
@@ -38,21 +38,25 @@ class _Target:
     key: str
     filters: tuple[Any, ...] = ()
     rag_ticket_column: str | None = None
+    # Column flagging that the first text column holds redaction markers.
+    redacted_flag_column: str | None = None
 
 
 _TARGETS: tuple[_Target, ...] = (
     _Target(
         label="call_recordings",
         select_sql=(
-            "SELECT id, transcription, ai_summary, ai_match_reason, ai_should_create_ticket_reason "
-            "FROM call_recordings WHERE id > ? ORDER BY id LIMIT ?"
+            "SELECT id, transcription, ai_summary, ai_match_reason, ai_should_create_ticket_reason, "
+            "transcription_redacted FROM call_recordings WHERE id > ? ORDER BY id LIMIT ?"
         ),
         update_sql=(
             "UPDATE call_recordings SET transcription = ?, ai_summary = ?, "
-            "ai_match_reason = ?, ai_should_create_ticket_reason = ? WHERE id = ?"
+            "ai_match_reason = ?, ai_should_create_ticket_reason = ?, transcription_redacted = ? "
+            "WHERE id = ?"
         ),
         columns=("transcription", "ai_summary", "ai_match_reason", "ai_should_create_ticket_reason"),
         key="id",
+        redacted_flag_column="transcription_redacted",
     ),
     _Target(
         label="voice_monitor_contents",
@@ -130,9 +134,14 @@ async def _redact_target(target: _Target, *, batch_size: int) -> tuple[int, set[
                 redact_sensitive_text(value) if isinstance(value, str) else value
                 for value in original
             ]
-            if redacted == original:
+            flag: tuple[int, ...] = ()
+            flag_changed = False
+            if target.redacted_flag_column:
+                flag = (1 if contains_redactions(redacted[0]) else 0,)
+                flag_changed = flag[0] != int(row.get(target.redacted_flag_column) or 0)
+            if redacted == original and not flag_changed:
                 continue
-            await db.execute(target.update_sql, (*redacted, last_key))
+            await db.execute(target.update_sql, (*redacted, *flag, last_key))
             changed += 1
             if target.rag_ticket_column and row.get(target.rag_ticket_column) is not None:
                 tickets.add(int(row[target.rag_ticket_column]))
