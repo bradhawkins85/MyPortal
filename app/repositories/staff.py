@@ -1060,3 +1060,31 @@ async def list_staff_email_statuses(company_id: int) -> list[dict[str, Any]]:
         (company_id,),
     )
     return [dict(row) for row in rows]
+
+
+_FILL_BLANK_SQL = {
+    "mobile_phone": "UPDATE staff SET mobile_phone = %s WHERE id = %s AND (mobile_phone IS NULL OR mobile_phone = '')",
+    "landline_phone": "UPDATE staff SET landline_phone = %s WHERE id = %s AND (landline_phone IS NULL OR landline_phone = '')",
+    "email": "UPDATE staff SET email = %s WHERE id = %s AND (email IS NULL OR email = '')",
+    "job_title": "UPDATE staff SET job_title = %s WHERE id = %s AND (job_title IS NULL OR job_title = '')",
+}
+
+
+async def fill_blank_contact_fields(staff_id: int, values: dict[str, str | None]) -> list[str]:
+    """Copy ``values`` into the staff member's empty contact fields only.
+
+    Fields that already hold something are left alone. Returns the names of
+    the fields that were filled.
+    """
+    current = await get_staff_by_id(staff_id)
+    if not current:
+        return []
+    filled: list[str] = []
+    for field, sql in _FILL_BLANK_SQL.items():
+        value = str(values.get(field) or "").strip()
+        if value and not str(current.get(field) or "").strip():
+            await db.execute(sql, (value, staff_id))
+            filled.append(field)
+    if filled:
+        _staff_contact_changed()
+    return filled

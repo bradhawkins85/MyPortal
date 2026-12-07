@@ -13,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from typing import Any
 
 from loguru import logger
@@ -293,6 +294,25 @@ async def run_sync(*, dry_run: bool = False, automatic: bool = True) -> dict[str
                 summary = await sync_contacts(settings)
             if not _rerun_requested:
                 return {"status": "ok", **summary}
+
+
+class ContactSyncBusy(Exception):
+    """A contact sync is running and did not finish in time."""
+
+
+@asynccontextmanager
+async def paused(*, wait_seconds: int = 20) -> AsyncIterator[None]:
+    """Hold off syncs (in every worker) while links are being written.
+
+    Used when a technician links or adds a Talk contact: the staff change
+    queues a sync, which must not run until the new link is saved, or it could
+    create a second Talk contact for the same person.
+    """
+    async with _sync_lock:
+        async with db.acquire_lock(_DB_LOCK_NAME, timeout=wait_seconds) as acquired:
+            if not acquired:
+                raise ContactSyncBusy("A contact sync is running; try again in a moment.")
+            yield
 
 
 _pending_tasks: set[asyncio.Task[Any]] = set()

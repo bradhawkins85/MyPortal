@@ -35,6 +35,37 @@ Staff with no phone number are not sent. Talk contact lists are not used.
 Contacts that MyPortal has not linked to a staff member are never changed or
 deleted, so contacts added directly in Talk are left alone.
 
+## Unmatched Talk contacts
+
+**Talk contacts** in the sidebar (also **Review unmatched Talk contacts** in
+the module's **Actions** menu) lists every Talk contact that is not linked to
+a MyPortal staff member, such as contacts added directly in Talk before the
+sync was turned on. Super admins and helpdesk technicians can use it while
+the Unifi Talk module is on.
+
+Each contact shows a suggested match: a staff member who shares a phone
+number (or, failing that, the email), and the company whose name matches the
+contact's Talk **Organization** (ignoring case). From the row's **Actions**
+menu:
+
+- **Link to staff member…** links the contact to an existing enabled staff
+  member. Any of the staff member's *empty* mobile, landline, email and job
+  title fields are filled in from Talk; fields that already hold something are
+  left alone. From then on MyPortal is the source of truth, and the next sync
+  updates the Talk contact from the staff record.
+- **Add to MyPortal…** creates an approved, enabled staff member from the Talk
+  details (you can correct them first) in the company you choose, and links
+  the contact to them. No onboarding request, accounts or licences are
+  created.
+- **Remove from Talk…** deletes the contact from Unifi Talk. Nothing changes
+  in MyPortal.
+
+Select several contacts to use **Bulk actions**: **Add to their suggested
+company** adds only the contacts whose Organization matches a company (and
+skips any whose email is already a staff member there); **Remove from Talk**
+deletes them. Linked contacts are never removed from this page; disable their
+staff member instead. Every link, add and removal is written to the audit log.
+
 ## Setup
 
 1. Create a **local** UniFi OS account on the console. Ubiquiti cloud/SSO

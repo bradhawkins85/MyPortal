@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% from "macros/counters.html" import counter_strip %}
+
+{% block title %}Talk contacts{% endblock %}
+{% block header_title %}Talk contacts{% endblock %}
+
+{% block styles %}
+<link rel="stylesheet" href="{{ static_url('/static/css/unifi_talk_contacts.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="tcr-workspace" data-talk-contacts>
+  {% if talk_error %}
+  <section class="card card--panel" aria-labelledby="tcr-error-title">
+    <header class="card__header">
+      <div>
+        <h2 class="card__title" id="tcr-error-title">Unifi Talk could not be read</h2>
+        <p class="card__subtitle">MyPortal signs in to the UniFi console to read its contacts.</p>
+      </div>
+    </header>
+    <div class="card__body">
+      <p class="alert alert--danger" role="alert">{{ talk_error }}</p>
+      {% if is_super_admin %}
+      <p class="form-help">Check the console address, account and password in <a href="/admin/modules">Admin → Modules</a>. Use the console's <code>https://</code> address and a local UniFi OS account.</p>
+      {% else %}
+      <p class="form-help">Ask a super admin to check the Unifi Talk console settings.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% else %}
+  {% set counts = review.counts %}
+  {{ counter_strip([
+    {"label": "Linked to staff", "value": counts.linked, "variant": "success"},
+    {"label": "Unmatched", "value": counts.unmatched, "variant": "warning" if counts.unmatched else "success"},
+    {"label": "With a suggested match", "value": counts.suggested, "variant": "info"},
+  ], total=counts.talk, total_label="Talk contacts", class="tcr-stats") }}
+
+  <section class="card card--panel" aria-labelledby="tcr-list-title">
+    <header class="card__header">
+      <div>
+        <h2 class="card__title" id="tcr-list-title">Unmatched contacts</h2>
+        <p class="card__subtitle">Contacts in Unifi Talk that are not linked to a MyPortal staff member. Link each one to the right person, add it to MyPortal, or remove it from Talk.</p>
+      </div>
+    </header>
+    <div class="card__body">
+      {% if not review.contacts %}
+      <div class="empty-state">
+        <p class="empty-state-message">Every Talk contact is linked to a staff member. Contacts added directly in Unifi Talk appear here so you can match them up.</p>
+      </div>
+      {% else %}
+      <noscript><p class="alert alert--info">Turn on JavaScript to link or add contacts one at a time. You can still select contacts and use the buttons below the table.</p></noscript>
+        {% set columns = [
+          {"key": "select", "label": "Select", "sortable": false, "filterable": false, "mobile_priority": "essential", "width": "3rem"},
+          {"key": "name", "label": "Name", "mobile_priority": "essential"},
+          {"key": "organization", "label": "Organization", "filter_options": "multiple"},
+          {"key": "numbers", "label": "Numbers"},
+          {"key": "email", "label": "Email"},
+          {"key": "match", "label": "Suggested match", "mobile_priority": "essential"},
+          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "mobile_priority": "essential", "width": "8rem"}
+        ] %}
+        {{ table_toolbar("talk-contacts", search=true, search_placeholder="Filter contacts", columns=columns, bulk_actions=[
+          {"label": "Add to their suggested company", "type": "submit", "form": "tcr-bulk-form", "attrs": {"formaction": "/talk-contacts/add-suggested", "data-tcr-bulk": "add"}},
+          {"label": "Remove from Talk", "type": "submit", "form": "tcr-bulk-form", "attrs": {"formaction": "/talk-contacts/remove", "data-tcr-bulk": "remove"}}
+        ]) }}
+      <form id="tcr-bulk-form" method="post" action="/talk-contacts/add-suggested" data-tcr-bulk-form>
+        {% include "partials/csrf.html" %}
+        <div class="tcr-selection">
+          <label class="tcr-select-all"><input type="checkbox" data-tcr-select-all> Select all</label>
+          <span class="tcr-muted" data-tcr-selected-count role="status" aria-live="polite"></span>
+          <p class="form-help tcr-error" data-tcr-bulk-error role="alert" hidden>Select at least one contact first.</p>
+        </div>
+        {% call data_table(columns, table_id="talk-contacts", columns=columns, aria_label="Unmatched Talk contacts") %}
+          {% for contact in review.contacts %}
+          <tr data-tcr-row="{{ contact.uuid }}">
+            <td data-column-key="select">
+              <input type="checkbox" name="talk_uuid" value="{{ contact.uuid }}" id="tcr-select-{{ loop.index }}" data-tcr-select>
+              <label class="visually-hidden" for="tcr-select-{{ loop.index }}">Select {{ contact.name }}</label>
+            </td>
+            <td data-column-key="name">
+              <strong>{{ contact.name }}</strong>
+              {% if contact.title %}<div class="tcr-muted">{{ contact.title }}</div>{% endif %}
+            </td>
+            <td data-column-key="organization">{{ contact.organization or '—' }}</td>
+            <td data-column-key="numbers">
+              {% for number in contact.numbers %}
+              <div class="tcr-number"><span>{{ number.did }}</span>{% if number.label %} <span class="tcr-chip">{{ number.label }}</span>{% endif %}</div>
+              {% else %}<span class="tcr-muted">No numbers</span>{% endfor %}
+            </td>
+            <td data-column-key="email">{{ contact.email or '—' }}</td>
+            <td data-column-key="match">
+              <div class="tcr-chips">
+                {% if contact.suggested_staff_id %}
+                <span class="status status--info" title="Shares a phone number or email with this staff member">Staff: {{ contact.suggested_staff_label }}</span>
+                {% endif %}
+                {% if contact.suggested_company_id %}
+                <span class="status status--neutral" title="The Talk Organization matches this company">Company: {{ contact.suggested_company_name }}</span>
+                {% endif %}
+                {% if not contact.suggested_staff_id and not contact.suggested_company_id %}
+                <span class="tcr-muted">No match</span>
+                {% endif %}
+              </div>
+            </td>
+            <td data-column-key="actions" class="table__actions">
+              <details class="tcr-menu" data-floating-menu>
+                <summary class="button button--ghost button--small tcr-menu__toggle" aria-label="Actions for {{ contact.name }}">Actions <span aria-hidden="true">▾</span></summary>
+                <div class="tcr-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ contact.name }}">
+                  <button type="button" class="tcr-menu__item" role="menuitem" data-tcr-open="link" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-link-modal">Link to staff member…</button>
+                  <button type="button" class="tcr-menu__item" role="menuitem" data-tcr-open="add" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-add-modal">Add to MyPortal…</button>
+                  <button type="button" class="tcr-menu__item tcr-menu__item--danger" role="menuitem" data-tcr-open="remove" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-remove-modal">Remove from Talk…</button>
+                </div>
+              </details>
+            </td>
+          </tr>
+          {% endfor %}
+        {% endcall %}
+        <noscript>
+          <div class="tcr-noscript-actions">
+            <button type="submit" class="button" formaction="/talk-contacts/add-suggested">Add selected to their suggested company</button>
+            <button type="submit" class="button button--danger" formaction="/talk-contacts/remove">Remove selected from Talk</button>
+          </div>
+        </noscript>
+      </form>
+      <p class="form-help">Adding to the suggested company only adds contacts whose Organization matches a MyPortal company name; add the others one at a time. Removing deletes the contact from Unifi Talk and cannot be undone.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+
+{% if review and review.contacts %}
+<script type="application/json" id="tcr-data">{{ {"contacts": review.contacts, "staff": review.staff} | tojson }}</script>
+
+<div class="modal tcr-modal" id="tcr-link-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-link-title" aria-describedby="tcr-link-subtitle" aria-hidden="true" hidden>
+  <form method="post" action="/talk-contacts/link" class="modal__panel modal__panel--wide" data-tcr-form="link">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
+    <header class="modal__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close link contact"></button>
+      <div>
+        <p class="tcr-eyebrow">Talk contact</p>
+        <h2 class="modal__title" id="tcr-link-title">Link <span data-tcr-name></span></h2>
+        <p class="tcr-muted" id="tcr-link-subtitle">Choose the staff member this contact belongs to. MyPortal keeps the contact up to date from then on.</p>
+      </div>
+    </header>
+    <div class="modal__body tcr-editor">
+      <div class="tcr-editor__main">
+        <div class="form-field">
+          <label class="form-label" for="tcr-link-staff">Staff member</label>
+          <select class="form-input" id="tcr-link-staff" name="staff_id" required data-searchable="on" data-tcr-staff>
+            <option value="">Choose a staff member…</option>
+            {% for person in review.staff %}
+            <option value="{{ person.id }}">{{ person.label }}{% if person.linked %} — already linked{% endif %}</option>
+            {% endfor %}
+          </select>
+          <p class="form-help">Only enabled staff are listed. Linking someone who already has a Talk contact moves their link to this one.</p>
+          <p class="form-help tcr-error" data-tcr-error role="alert" hidden>Choose the staff member to link to.</p>
+        </div>
+      </div>
+      <aside class="tcr-preview" aria-labelledby="tcr-link-preview-title">
+        <h3 class="tcr-preview__title" id="tcr-link-preview-title">What happens</h3>
+        <div data-tcr-link-preview role="status" aria-live="polite">
+          <p class="tcr-muted">Choose a staff member to see which of their details are filled in from Talk.</p>
+        </div>
+      </aside>
+    </div>
+    <footer class="modal__footer tcr-footer">
+      <span class="tcr-spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Link contact</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal tcr-modal" id="tcr-add-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-add-title" aria-describedby="tcr-add-subtitle" aria-hidden="true" hidden>
+  <form method="post" action="/talk-contacts/add" class="modal__panel modal__panel--wide" data-tcr-form="add">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
+    <header class="modal__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close add to MyPortal"></button>
+      <div>
+        <p class="tcr-eyebrow">New staff member</p>
+        <h2 class="modal__title" id="tcr-add-title">Add <span data-tcr-name></span> to MyPortal</h2>
+        <p class="tcr-muted" id="tcr-add-subtitle">The details are copied from Talk. Check them, choose the company, and the contact is linked to the new staff member.</p>
+      </div>
+    </header>
+    <div class="modal__body tcr-editor">
+      <div class="tcr-editor__main">
+        <div class="form-field">
+          <label class="form-label" for="tcr-add-company">Company</label>
+          <select class="form-input" id="tcr-add-company" name="company_id" required data-searchable="on" data-tcr-company>
+            <option value="">Choose a company…</option>
+            {% for company in review.companies %}
+            <option value="{{ company.id }}">{{ company.name }}</option>
+            {% endfor %}
+          </select>
+          <p class="form-help" data-tcr-company-help>Pre-selected when the Talk Organization matches a company name.</p>
+          <p class="form-help tcr-error" data-tcr-error role="alert" hidden>Choose the company and enter a first name.</p>
+        </div>
+        <div class="tcr-grid">
+          <div class="form-field">
+            <label class="form-label" for="tcr-add-first">First name</label>
+            <input class="form-input" id="tcr-add-first" name="first_name" required maxlength="255" data-tcr-field="first_name">
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="tcr-add-last">Last name <span class="tcr-optional">optional</span></label>
+            <input class="form-input" id="tcr-add-last" name="last_name" maxlength="255" data-tcr-field="last_name">
+          </div>
+          <div class="form-field tcr-grid__wide">
+            <label class="form-label" for="tcr-add-email">Email <span class="tcr-optional">optional</span></label>
+            <input class="form-input" id="tcr-add-email" name="email" type="email" maxlength="255" data-tcr-field="email">
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="tcr-add-mobile">Mobile <span class="tcr-optional">optional</span></label>
+            <input class="form-input" id="tcr-add-mobile" name="mobile" type="tel" maxlength="64" data-tcr-field="mobile">
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="tcr-add-landline">Landline <span class="tcr-optional">optional</span></label>
+            <input class="form-input" id="tcr-add-landline" name="landline" type="tel" maxlength="64" data-tcr-field="landline">
+          </div>
+          <div class="form-field tcr-grid__wide">
+            <label class="form-label" for="tcr-add-title-field">Job title <span class="tcr-optional">optional</span></label>
+            <input class="form-input" id="tcr-add-title-field" name="job_title" maxlength="255" data-tcr-field="title">
+          </div>
+        </div>
+      </div>
+      <aside class="tcr-preview" aria-labelledby="tcr-add-preview-title">
+        <h3 class="tcr-preview__title" id="tcr-add-preview-title">What happens</h3>
+        <ul class="tcr-preview__list">
+          <li>The person is added as an approved, enabled staff member with no onboarding request.</li>
+          <li>This Talk contact is linked to them, so later changes in MyPortal update Talk.</li>
+          <li>No accounts or licences are created.</li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="modal__footer tcr-footer">
+      <span class="tcr-spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add staff member</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal tcr-modal" id="tcr-remove-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-remove-title" aria-hidden="true" hidden>
+  <form method="post" action="/talk-contacts/remove" class="modal__panel" data-tcr-form="remove">
+    {% include "partials/csrf.html" %}
+    <div data-tcr-remove-uuids><input type="hidden" name="talk_uuid" value="" data-tcr-uuid></div>
+    <header class="modal__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close remove from Talk"></button>
+      <div>
+        <p class="tcr-eyebrow">Unifi Talk</p>
+        <h2 class="modal__title" id="tcr-remove-title">Remove <span data-tcr-name></span> from Talk?</h2>
+      </div>
+    </header>
+    <div class="modal__body">
+      <p>The contact is deleted from the Unifi Talk directory. Nothing changes in MyPortal. This cannot be undone.</p>
+    </div>
+    <footer class="modal__footer tcr-footer">
+      <span class="tcr-spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--danger">Remove from Talk</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ static_url('/static/js/unifi_talk_contacts.js') }}" defer></script>
+{% endblock %}

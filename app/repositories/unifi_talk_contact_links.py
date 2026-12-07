@@ -25,6 +25,27 @@ async def list_syncable_staff() -> list[dict[str, Any]]:
     return [dict(row) for row in rows or []]
 
 
+async def list_link_candidates() -> list[dict[str, Any]]:
+    """Enabled staff a Talk contact can be linked to, with their current link."""
+    rows = await db.fetch_all(
+        "SELECT s.id, s.company_id, s.first_name, s.last_name, s.email, "
+        "s.mobile_phone, s.landline_phone, s.job_title, c.name AS company_name, "
+        "l.talk_uuid "
+        "FROM staff s JOIN companies c ON c.id = s.company_id "
+        "LEFT JOIN unifi_talk_contact_links l ON l.staff_id = s.id "
+        "WHERE s.enabled = 1 ORDER BY c.name ASC, s.last_name ASC, s.first_name ASC"
+    )
+    return [dict(row) for row in rows or []]
+
+
+async def get_link_by_uuid(talk_uuid: str) -> dict[str, Any] | None:
+    row = await db.fetch_one(
+        "SELECT staff_id, talk_id, talk_uuid FROM unifi_talk_contact_links WHERE talk_uuid = %s",
+        (talk_uuid,),
+    )
+    return dict(row) if row else None
+
+
 async def list_links() -> list[dict[str, Any]]:
     rows = await db.fetch_all(
         "SELECT staff_id, talk_id, talk_uuid, content_hash, synced_at, last_error "

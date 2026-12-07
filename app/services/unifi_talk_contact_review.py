@@ -1,0 +1,369 @@
+"""Review Unifi Talk contacts that are not linked to any MyPortal staff member.
+
+Technicians can link such a contact to an existing staff member (blank staff
+fields are filled from Talk, then MyPortal stays the source of truth), add it
+to MyPortal as a new staff member, or remove it from Talk.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any
+
+from app.core.phone_utils import normalize_to_e164
+from app.repositories import companies as companies_repo
+from app.repositories import staff as staff_repo
+from app.repositories import unifi_talk_contact_links as links_repo
+from app.services import audit as audit_service
+from app.services import unifi_talk_api, unifi_talk_contact_sync
+from app.services.staff_onboarding_workflows import STATE_COMPLETED
+
+_MATCH_DIGITS = 9
+
+
+class ContactReviewError(Exception):
+    """A review action that cannot go ahead, with a message for the user."""
+
+
+def _digits(value: Any) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isdigit())
+
+
+def _numbers(contact: Mapping[str, Any]) -> list[dict[str, str]]:
+    raw = contact.get("phone_numbers") or contact.get("numbers") or []
+    return [
+        {"did": str(item.get("did") or ""), "label": str(item.get("label") or "")}
+        for item in raw
+        if isinstance(item, Mapping) and item.get("did")
+    ]
+
+
+def contact_view(contact: Mapping[str, Any]) -> dict[str, Any]:
+    """A Talk contact as the page shows it, with mobile and landline picked out."""
+    numbers = _numbers(contact)
+    mobile = next((n["did"] for n in numbers if n["label"].lower() == "mobile"), "")
+    landline = next((n["did"] for n in numbers if n["did"] != mobile), "")
+    first = str(contact.get("first_name") or "").strip()
+    last = str(contact.get("last_name") or "").strip()
+    return {
+        "uuid": str(contact.get("uuid") or ""),
+        "id": contact.get("id"),
+        "first_name": first,
+        "last_name": last,
+        "name": f"{first} {last}".strip() or "(no name)",
+        "email": str(contact.get("email") or "").strip(),
+        "organization": str(contact.get("organization") or "").strip(),
+        "title": str(contact.get("title") or "").strip(),
+        "numbers": numbers,
+        "mobile": mobile,
+        "landline": landline,
+        "updated_at": contact.get("updated_at"),
+    }
+
+
+def _suggest_staff(view: Mapping[str, Any], staff: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Enabled staff sharing a number (preferred) or the email, unlinked first."""
+    wanted = {_digits(n["did"])[-_MATCH_DIGITS:] for n in view["numbers"] if len(_digits(n["did"])) >= _MATCH_DIGITS}
+    email = view["email"].casefold()
+
+    def matches(person: Mapping[str, Any]) -> int:
+        held = {
+            _digits(person.get(column))[-_MATCH_DIGITS:]
+            for column in ("mobile_phone", "landline_phone")
+            if len(_digits(person.get(column))) >= _MATCH_DIGITS
+        }
+        if wanted & held:
+            return 2
+        if email and str(person.get("email") or "").strip().casefold() == email:
+            return 1
+        return 0
+
+    ranked = sorted(
+        ((matches(p), not p.get("talk_uuid"), p) for p in staff),
+        key=lambda item: (item[0], item[1]),
+        reverse=True,
+    )
+    return ranked[0][2] if ranked and ranked[0][0] else None
+
+
+def _suggest_company(view: Mapping[str, Any], companies: list[dict[str, Any]]) -> dict[str, Any] | None:
+    organization = view["organization"].casefold()
+    if not organization:
+        return None
+    return next(
+        (c for c in companies if str(c.get("name") or "").strip().casefold() == organization),
+        None,
+    )
+
+
+def staff_label(person: Mapping[str, Any]) -> str:
+    name = f"{person.get('first_name') or ''} {person.get('last_name') or ''}".strip()
+    return f"{name} ({person['company_name']})" if person.get("company_name") else name
+
+
+async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> dict[str, Any]:
+    """Unmatched Talk contacts with suggested staff and company, for the page."""
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        talk_contacts = await session.list_contacts()
+    links = await links_repo.list_links()
+    linked = {str(link["talk_uuid"]) for link in links}
+    staff = await links_repo.list_link_candidates()
+    companies = await companies_repo.list_companies()
+
+    rows = []
+    for contact in talk_contacts:
+        view = contact_view(contact)
+        if not view["uuid"] or view["uuid"] in linked:
+            continue
+        person = _suggest_staff(view, staff)
+        company = _suggest_company(view, companies)
+        view["suggested_staff_id"] = int(person["id"]) if person else None
+        view["suggested_staff_label"] = staff_label(person) if person else ""
+        view["suggested_company_id"] = int(company["id"]) if company else None
+        view["suggested_company_name"] = str(company["name"]) if company else ""
+        rows.append(view)
+    rows.sort(key=lambda row: (row["last_name"].casefold(), row["first_name"].casefold()))
+
+    return {
+        "contacts": rows,
+        "counts": {
+            "talk": len(talk_contacts),
+            "linked": sum(1 for c in talk_contacts if str(c.get("uuid") or "") in linked),
+            "unmatched": len(rows),
+            "suggested": sum(1 for row in rows if row["suggested_staff_id"]),
+        },
+        "staff": [
+            {
+                "id": int(p["id"]),
+                "company_id": int(p["company_id"]),
+                "label": staff_label(p),
+                "email": str(p.get("email") or ""),
+                "mobile": str(p.get("mobile_phone") or ""),
+                "landline": str(p.get("landline_phone") or ""),
+                "job_title": str(p.get("job_title") or ""),
+                "linked": bool(p.get("talk_uuid")),
+            }
+            for p in staff
+        ],
+        "companies": [
+            {"id": int(c["id"]), "name": str(c.get("name") or "")} for c in companies
+        ],
+    }
+
+
+async def _unmatched_contact(session: unifi_talk_api.TalkSession, talk_uuid: str) -> dict[str, Any]:
+    """Re-read the contact from Talk and make sure it is still unmatched."""
+    if await links_repo.get_link_by_uuid(talk_uuid):
+        raise ContactReviewError("That Talk contact is already linked to a staff member.")
+    contact = next(
+        (c for c in await session.list_contacts() if str(c.get("uuid") or "") == talk_uuid),
+        None,
+    )
+    if contact is None:
+        raise ContactReviewError("That contact no longer exists in Unifi Talk.")
+    return contact
+
+
+@asynccontextmanager
+async def _sync_paused() -> AsyncIterator[None]:
+    try:
+        async with unifi_talk_contact_sync.paused():
+            yield
+    except unifi_talk_contact_sync.ContactSyncBusy as exc:
+        raise ContactReviewError(str(exc)) from exc
+
+
+def _talk_id(contact: Mapping[str, Any]) -> int | None:
+    try:
+        return int(contact["id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+async def link_contact(
+    settings: Mapping[str, Any],
+    *,
+    talk_uuid: str,
+    staff_id: int,
+    user_id: int | None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Link a Talk contact to an enabled staff member, filling their blank fields."""
+    person = await staff_repo.get_staff_by_id(staff_id)
+    if not person or not person.get("enabled"):
+        raise ContactReviewError("Choose an enabled staff member to link to.")
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        contact = await _unmatched_contact(session, talk_uuid)
+    view = contact_view(contact)
+    async with _sync_paused():
+        filled = await staff_repo.fill_blank_contact_fields(
+            staff_id,
+            {
+                "mobile_phone": normalize_to_e164(view["mobile"]) or view["mobile"],
+                "landline_phone": normalize_to_e164(view["landline"]) or view["landline"],
+                "email": view["email"],
+                "job_title": view["title"],
+            },
+        )
+        # No fingerprint yet, so the next sync sends MyPortal's details to Talk.
+        await links_repo.save_link(
+            staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=talk_uuid, content_hash=""
+        )
+    await audit_service.log_action(
+        action="staff.unifi_talk_contact_linked",
+        user_id=user_id,
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata={"talk_uuid": talk_uuid, "filled_fields": filled},
+    )
+    unifi_talk_contact_sync.request_sync()
+    return {"staff": person, "filled": filled}
+
+
+async def _create_staff_from(
+    view: Mapping[str, Any],
+    *,
+    company_id: int,
+    user_id: int | None,
+    fields: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    values = {
+        "first_name": view["first_name"],
+        "last_name": view["last_name"],
+        "email": view["email"],
+        "mobile": view["mobile"],
+        "landline": view["landline"],
+        "job_title": view["title"],
+        **{k: str(v or "").strip() for k, v in (fields or {}).items()},
+    }
+    if not values["first_name"] and not values["last_name"]:
+        raise ContactReviewError("A staff member needs a first or last name.")
+    if not await companies_repo.get_company_by_id(company_id):
+        raise ContactReviewError("Choose the company to add the staff member to.")
+    email = values["email"].lower()
+    if email:
+        for existing in await staff_repo.list_staff_by_email(email):
+            if int(existing.get("company_id") or 0) == int(company_id):
+                raise ContactReviewError(
+                    f"{email} is already a staff member of that company; link to them instead."
+                )
+    now = datetime.now(timezone.utc)
+    created = await staff_repo.create_staff(
+        company_id=company_id,
+        first_name=values["first_name"],
+        last_name=values["last_name"],
+        email=email,
+        mobile_phone=normalize_to_e164(values["mobile"]) or values["mobile"] or None,
+        job_title=values["job_title"] or None,
+        enabled=True,
+        source="unifi_talk",
+        onboarding_status=STATE_COMPLETED,
+        onboarding_complete=True,
+        onboarding_completed_at=now,
+        approval_status="approved",
+        approved_by_user_id=user_id,
+        approved_at=now,
+    )
+    if values["landline"]:
+        await staff_repo.update_landline_phone(
+            int(created["id"]), normalize_to_e164(values["landline"]) or values["landline"]
+        )
+    return created
+
+
+async def add_contact(
+    settings: Mapping[str, Any],
+    *,
+    talk_uuid: str,
+    company_id: int,
+    fields: Mapping[str, str],
+    user_id: int | None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Add a Talk contact to MyPortal as a new staff member and link them."""
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        contact = await _unmatched_contact(session, talk_uuid)
+    async with _sync_paused():
+        created = await _create_staff_from(
+            contact_view(contact), company_id=company_id, user_id=user_id, fields=fields
+        )
+        await _link_new_staff(created, contact, user_id=user_id)
+    unifi_talk_contact_sync.request_sync()
+    return created
+
+
+async def _link_new_staff(created: Mapping[str, Any], contact: Mapping[str, Any], *, user_id: int | None) -> None:
+    staff_id = int(created["id"])
+    talk_uuid = str(contact["uuid"])
+    await links_repo.save_link(
+        staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=talk_uuid, content_hash=""
+    )
+    await audit_service.log_action(
+        action="staff.created_from_unifi_talk",
+        user_id=user_id,
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata={"company_id": int(created["company_id"]), "talk_uuid": talk_uuid},
+    )
+
+
+async def add_suggested(
+    settings: Mapping[str, Any],
+    *,
+    talk_uuids: list[str],
+    user_id: int | None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Add each selected contact whose Organization names a MyPortal company."""
+    companies = await companies_repo.list_companies()
+    added: list[str] = []
+    skipped: list[str] = []
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        talk_contacts = {str(c.get("uuid") or ""): c for c in await session.list_contacts()}
+    async with _sync_paused():
+        for talk_uuid in dict.fromkeys(talk_uuids):
+            contact = talk_contacts.get(talk_uuid)
+            view = contact_view(contact) if contact else None
+            company = _suggest_company(view, companies) if view else None
+            if not contact or not company or await links_repo.get_link_by_uuid(talk_uuid):
+                skipped.append(view["name"] if view else talk_uuid)
+                continue
+            try:
+                created = await _create_staff_from(view, company_id=int(company["id"]), user_id=user_id)
+            except ContactReviewError:
+                skipped.append(view["name"])
+                continue
+            await _link_new_staff(created, contact, user_id=user_id)
+            added.append(view["name"])
+    if added:
+        unifi_talk_contact_sync.request_sync()
+    return {"added": added, "skipped": skipped}
+
+
+async def remove_contacts(
+    settings: Mapping[str, Any],
+    *,
+    talk_uuids: list[str],
+    user_id: int | None,
+    transport: Any = None,
+) -> int:
+    """Delete unmatched contacts from Talk. Linked contacts are never removed here."""
+    wanted = list(dict.fromkeys(u for u in talk_uuids if u))
+    if not wanted:
+        raise ContactReviewError("Select at least one contact to remove.")
+    removable = [u for u in wanted if not await links_repo.get_link_by_uuid(u)]
+    if not removable:
+        raise ContactReviewError("Linked contacts are removed by disabling their staff member.")
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        existing = {str(c.get("uuid") or "") for c in await session.list_contacts()}
+        removable = [u for u in removable if u in existing]
+        await session.delete_contacts(removable)
+    await audit_service.log_action(
+        action="unifi_talk.contacts_removed",
+        user_id=user_id,
+        entity_type="integration_module",
+        metadata={"module": "unifi-talk", "talk_uuids": removable},
+    )
+    return len(removable)
