@@ -336,6 +336,7 @@ _ticket_dashboard_reference_cache: dict[str, Any] = {
 }
 _ticket_dashboard_reference_lock = asyncio.Lock()
 _matrix_sync_task: asyncio.Task[None] | None = None
+_transcript_redaction_task: asyncio.Task[None] | None = None
 _M365_PROVISION_PKCE_TTL_SECONDS = 600
 _m365_provision_pkce_cache: dict[str, tuple[str, datetime]] = {}
 _m365_provision_pkce_lock = asyncio.Lock()
@@ -3590,6 +3591,20 @@ async def on_startup() -> None:
         log_error("Erasure ledger check failed at startup", error=type(exc).__name__)
     log_info("Application startup phase complete", phase="erasure_ledger")
 
+    from app.services import transcript_redaction_backfill
+
+    async def _redact_existing_transcriptions() -> None:
+        try:
+            await transcript_redaction_backfill.redact_existing_transcriptions()
+        except Exception as exc:
+            # Retried on the next start; a failure here must not stop the app.
+            log_error("Transcript redaction backfill failed", error=type(exc).__name__)
+
+    global _transcript_redaction_task
+    _transcript_redaction_task = asyncio.create_task(
+        _redact_existing_transcriptions(), name="transcript-redaction-backfill"
+    )
+
     if settings.matrix_enabled:
         from app.services import matrix_sync, matrix_ai_waiting_assistant
         import asyncio as _asyncio
@@ -3689,6 +3704,10 @@ async def on_shutdown() -> None:
     global _app_ready
     _app_ready = False
     await m365_jobs_service.stop_worker()
+    if _transcript_redaction_task is not None and not _transcript_redaction_task.done():
+        # The backfill is idempotent and resumes on the next start.
+        _transcript_redaction_task.cancel()
+        await asyncio.gather(_transcript_redaction_task, return_exceptions=True)
     if settings.matrix_enabled:
         from app.services import matrix_sync, matrix_ai_waiting_assistant
         matrix_sync.stop_sync_loop()

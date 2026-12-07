@@ -7,6 +7,7 @@ from typing import Any
 from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
 from app.repositories import phone_contacts
+from app.services.transcript_redaction import contains_redactions, redact_sensitive_text
 
 
 async def _get_default_labour_type_id() -> int | None:
@@ -130,6 +131,8 @@ def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
     # Convert boolean fields
     if "is_billable" in mapped:
         mapped["is_billable"] = bool(mapped["is_billable"])
+    if "transcription_redacted" in mapped:
+        mapped["transcription_redacted"] = bool(mapped["transcription_redacted"])
     
     return mapped
 
@@ -398,13 +401,14 @@ async def create_call_recording(
     if phone_number:
         staff_id = await _lookup_staff_by_phone(phone_number)
     
+    redacted_transcription = redact_sensitive_text(transcription)
     recording_id = await db.execute_returning_lastrowid(
         """
         INSERT INTO call_recordings (
             file_path, file_name, phone_number,
             caller_staff_id, callee_staff_id, call_date, duration_seconds,
-            transcription, transcription_status
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            transcription, transcription_status, transcription_redacted
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             file_path,
@@ -414,8 +418,9 @@ async def create_call_recording(
             None,  # callee_staff_id deprecated
             _coerce_datetime(call_date),
             duration_seconds,
-            transcription,
+            redacted_transcription,
             transcription_status,
+            1 if contains_redactions(redacted_transcription) else 0,
         ),
     )
     if not recording_id:
@@ -441,8 +446,11 @@ async def update_call_recording(
     params: list[Any] = []
     
     if transcription is not None:
+        redacted_transcription = redact_sensitive_text(transcription)
         updates.append("transcription = %s")
-        params.append(transcription)
+        params.append(redacted_transcription)
+        updates.append("transcription_redacted = %s")
+        params.append(1 if contains_redactions(redacted_transcription) else 0)
     
     if transcription_status is not None:
         updates.append("transcription_status = %s")
@@ -522,8 +530,11 @@ async def force_update_call_recording(
         params.append(duration_seconds)
     
     if transcription is not None:
+        redacted_transcription = redact_sensitive_text(transcription)
         updates.append("transcription = %s")
-        params.append(transcription)
+        params.append(redacted_transcription)
+        updates.append("transcription_redacted = %s")
+        params.append(1 if contains_redactions(redacted_transcription) else 0)
     
     if transcription_status is not None:
         updates.append("transcription_status = %s")

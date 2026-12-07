@@ -1,0 +1,7 @@
+{
+  "guid": "d53b354d-a4fb-4501-99e5-3066c93cac4d",
+  "occurred_at": "2026-12-07T03:18Z",
+  "change_type": "Security",
+  "summary": "Call transcriptions now hide payment card numbers, card security codes and expiry dates, and passport, driver licence, tax file, Medicare, social security and bank account numbers, including in transcripts and call tickets saved before this update; a new Redacted column on the Call Recordings page shows which transcriptions had details removed.",
+  "content_hash": "a6454719e93a4cb392cf4c33d58082b9d7a664393f39ca6870f09e87b62d2d91"
+}

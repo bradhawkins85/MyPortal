@@ -23,10 +23,11 @@ def test_table_has_ai_ticket_match_column_and_consistent_colspans() -> None:
     html = _template()
     assert 'data-column-key="ai_ticket_match">AI Ticket Match</th>' in html
     header_count = html.count("<th ", html.index('id="recordings-table"'), html.index("</thead>"))
-    assert header_count == 9
+    assert header_count == 10
     assert 'colspan="6"' not in html
     assert 'colspan="7"' not in html
     assert 'colspan="8"' not in html
+    assert 'colspan="9"' not in html
     assert "${aiMatch.html}" in html
 
 
