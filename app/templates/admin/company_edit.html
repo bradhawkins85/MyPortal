@@ -108,6 +108,7 @@
             {% if ce_email_domains | length > 4 %}<li class="scf-chip">+{{ (ce_email_domains | length) - 4 }} more domains</li>{% endif %}
             {% if not ce_email_domains %}<li class="scf-chip scf-chip--muted">No email domains</li>{% endif %}
             {% if form_data.phone %}<li class="scf-chip">{{ form_data.phone }}</li>{% endif %}
+            {% if company_phone_numbers %}<li class="scf-chip">+{{ company_phone_numbers | length }} labelled {{ 'number' if company_phone_numbers | length == 1 else 'numbers' }}</li>{% endif %}
             {% for method in (form_data.payment_method or '').split(',') | map('trim') | reject('equalto', '') %}<li class="scf-chip">{{ ce_payment_labels.get(method, method) }}</li>{% endfor %}
             {% if form_data.require_po %}<li class="scf-chip">PO required</li>{% endif %}
             {% if company_sla %}<li class="scf-chip scf-chip--visibility">SLA: {{ company_sla.name }}</li>{% else %}<li class="scf-chip scf-chip--muted">No SLA</li>{% endif %}
@@ -136,6 +137,7 @@
         {% set ce_groups = [
           ("Company", [
             ("general", "ce-general", "Profile", "", true),
+            ("phone-numbers", "ce-phone-numbers", "Phone numbers", company_phone_numbers | length, true),
             ("addresses", "ce-addresses", "Addresses", company_addresses | length, true),
             ("company-variables", "ce-company-variables", "Variables", company_variables | length, true),
             ("chocolatey-sources", "ce-chocolatey-sources", "Chocolatey sources", "", feature_pack_available('rmm')),
@@ -274,7 +276,7 @@
               value="{{ form_data.phone }}"
               maxlength="50"
             />
-            <p class="form-help">The company's primary business phone number.</p>
+            <p class="form-help">The company's primary business phone number. Add numbers for other sites or departments under <a href="#ce-phone-numbers">Phone numbers</a>.</p>
           </div>
           <noscript>
             <div class="form-actions ce-form-grid__full">
@@ -282,6 +284,55 @@
             </div>
           </noscript>
         </form>
+      </div>
+    </section>
+    <section class="card card--panel ce-section" id="ce-phone-numbers" data-company-edit-section="phone-numbers" aria-labelledby="ce-phone-numbers-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
+          <h2 class="card__title" id="ce-phone-numbers-title">Phone numbers</h2>
+          <p class="card__subtitle">Other numbers to reach {{ company_display_name }} on, labelled by site, department or purpose.</p>
+        </div>
+      </header>
+      <div class="ce-section__body scf">
+        {% if company_phone_numbers %}
+          <div class="scf-toolbar">
+            <input class="form-input scf-toolbar__search" type="search" placeholder="Search by label or number" aria-label="Search phone numbers" data-ce-filter="phone-numbers" />
+            <button type="button" class="button" data-ce-modal-open="ce-phone-modal" data-ce-phone-add aria-haspopup="dialog" aria-controls="ce-phone-modal">+ Add phone number</button>
+          </div>
+          <ul class="ce-address-grid" data-ce-filter-list="phone-numbers">
+            {% for number in company_phone_numbers %}
+              <li class="ce-address ce-phone" data-ce-filter-item data-ce-filter-text="{{ number.label }} {{ number.phone }}">
+                <span class="ce-address__icon ce-address__icon--phone" aria-hidden="true"></span>
+                <div class="ce-address__main">
+                  <p class="ce-address__label">{{ number.label }}</p>
+                  <p class="ce-address__lines"><a class="ce-phone__number" href="tel:{{ number.phone.lower().split('ext')[0] | replace(' ', '') }}">{{ number.phone }}</a></p>
+                </div>
+                <div class="ce-address__actions ce-phone__actions">
+                  <button type="button" class="button button--ghost button--small" data-ce-modal-open="ce-phone-modal" data-ce-phone-edit="/admin/companies/{{ company.id }}/phone-numbers/{{ number.id }}" data-label="{{ number.label }}" data-phone="{{ number.phone }}" aria-haspopup="dialog" aria-controls="ce-phone-modal" aria-label="Edit {{ number.label }}">Edit</button>
+                  <form action="/admin/companies/{{ company.id }}/phone-numbers/{{ number.id }}/delete" method="post" class="inline-form">
+                    {% include "partials/csrf.html" %}
+                    <button type="submit" class="button button--ghost button--small" data-confirm="Remove the {{ number.label }} phone number?" aria-label="Remove {{ number.label }}">Remove</button>
+                  </form>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+          <p class="scf-empty scf-empty--search" data-ce-filter-empty="phone-numbers" hidden>No phone numbers match your search.</p>
+        {% else %}
+          <div class="scf-empty">
+            <p class="scf-empty__title">No extra phone numbers yet</p>
+            <p class="text-muted">Add the numbers technicians use to reach {{ company_display_name }}'s other sites or departments, such as a warehouse, accounts or an after-hours line.</p>
+            <button type="button" class="button" data-ce-modal-open="ce-phone-modal" data-ce-phone-add aria-haspopup="dialog" aria-controls="ce-phone-modal">+ Add your first phone number</button>
+          </div>
+        {% endif %}
+        <noscript>
+          <form action="/admin/companies/{{ company.id }}/phone-numbers" method="post" class="ce-form-grid">
+            {% include "partials/csrf.html" %}
+            <div class="form-field"><label class="form-label" for="ns-phone-label">Label</label><input class="form-input" id="ns-phone-label" name="label" maxlength="100" required /></div>
+            <div class="form-field"><label class="form-label" for="ns-phone-number">Phone number</label><input class="form-input" id="ns-phone-number" name="phone" type="tel" maxlength="50" required /></div>
+            <div class="form-actions ce-form-grid__full"><button type="submit" class="button button--secondary">Add phone number</button></div>
+          </form>
+        </noscript>
       </div>
     </section>
     <section class="card card--panel ce-section" id="ce-addresses" data-company-edit-section="addresses" aria-labelledby="ce-addresses-title">
@@ -2547,6 +2598,58 @@
       <span class="scf-editor__spacer"></span>
       <button type="button" class="button button--ghost" data-ce-discard>Discard</button>
       <button type="submit" class="button" form="company-settings-form" data-ce-savebar-submit>Save changes</button>
+    </div>
+
+    <div class="modal scf-modal" id="ce-phone-modal" role="dialog" aria-modal="true" aria-labelledby="ce-phone-modal-title" aria-hidden="true" hidden data-ce-modal>
+      <form class="modal__panel scf-editor ce-modal" action="/admin/companies/{{ company.id }}/phone-numbers" method="post" data-ce-phone-form data-add-action="/admin/companies/{{ company.id }}/phone-numbers">
+        {% include "partials/csrf.html" %}
+        <header class="modal__header scf-editor__header">
+          <div>
+            <p class="scf-preview__eyebrow">{{ company_display_name }}</p>
+            <h2 class="modal__title" id="ce-phone-modal-title" data-ce-phone-title>Add phone number</h2>
+            <p class="scf-editor__subtitle">Label it so technicians know which site or department they are calling.</p>
+          </div>
+          <button type="button" class="modal__close" data-modal-close aria-label="Close phone number editor"></button>
+        </header>
+        <div class="modal__body scf-editor__body ce-modal__body">
+          <div class="ce-form-grid ce-modal__form">
+            <div class="form-field ce-form-grid__full">
+              <label class="form-label" for="ce-phone-label">Label</label>
+              <input class="form-input" id="ce-phone-label" name="label" maxlength="100" placeholder="Warehouse" list="ce-phone-label-suggestions" required data-ce-phone-input="label" />
+              <datalist id="ce-phone-label-suggestions">
+                <option value="Main office"></option>
+                <option value="Reception"></option>
+                <option value="Accounts"></option>
+                <option value="Sales"></option>
+                <option value="Support"></option>
+                <option value="Warehouse"></option>
+                <option value="After hours"></option>
+              </datalist>
+              <p class="form-help">A site, department or purpose, e.g. "Melbourne office" or "Accounts".</p>
+            </div>
+            <div class="form-field ce-form-grid__full">
+              <label class="form-label" for="ce-phone-number">Phone number</label>
+              <input class="form-input" id="ce-phone-number" name="phone" type="tel" maxlength="50" autocomplete="off" placeholder="e.g. +61 3 9000 0000" required data-ce-phone-input="phone" />
+              <p class="form-help">Include an extension if needed, e.g. "03 9000 0000 ext 12".</p>
+            </div>
+          </div>
+          <aside class="ce-modal__preview" aria-label="Preview">
+            <p class="scf-preview__eyebrow">How technicians see it</p>
+            <div class="ce-address ce-phone ce-address--preview">
+              <span class="ce-address__icon ce-address__icon--phone" aria-hidden="true"></span>
+              <div class="ce-address__main">
+                <p class="ce-address__label" data-ce-phone-preview="label">Warehouse</p>
+                <p class="ce-address__lines ce-phone__number" data-ce-phone-preview="phone"><span class="text-muted">Enter the number</span></p>
+              </div>
+            </div>
+          </aside>
+        </div>
+        <footer class="modal__footer scf-editor__footer">
+          <span class="scf-editor__spacer"></span>
+          <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+          <button type="submit" class="button" data-ce-phone-submit>Add phone number</button>
+        </footer>
+      </form>
     </div>
 
     <div class="modal scf-modal" id="ce-address-modal" role="dialog" aria-modal="true" aria-labelledby="ce-address-modal-title" aria-hidden="true" hidden data-ce-modal>

@@ -63,6 +63,17 @@ _add(
     handlers.admin_delete_company_address,
     ["POST"],
 )
+_add("/admin/companies/{company_id}/phone-numbers", handlers.admin_create_company_phone_number, ["POST"])
+_add(
+    "/admin/companies/{company_id}/phone-numbers/{phone_id}",
+    handlers.admin_update_company_phone_number,
+    ["POST"],
+)
+_add(
+    "/admin/companies/{company_id}/phone-numbers/{phone_id}/delete",
+    handlers.admin_delete_company_phone_number,
+    ["POST"],
+)
 _add("/admin/companies/{company_id}/sla", handlers.admin_save_company_sla, ["POST"], response_class=HTMLResponse)
 _add("/admin/companies/{company_id}/sla/delete", handlers.admin_delete_company_sla, ["POST"], response_class=HTMLResponse)
 _add("/admin/sla-templates", handlers.admin_sla_templates_page, ["GET"], response_class=HTMLResponse)

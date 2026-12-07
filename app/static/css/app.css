@@ -20653,6 +20653,37 @@ a.shop-product-card {
   background: var(--hf-panel);
 }
 
+.ce-address__icon--phone::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z'/%3E%3C/svg%3E");
+}
+
+.ce-phone {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.ce-phone .ce-address__label {
+  overflow-wrap: anywhere;
+}
+
+.ce-phone__number {
+  color: var(--hf-copy-strong);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.ce-phone__number:hover,
+.ce-phone__number:focus-visible {
+  text-decoration: underline;
+}
+
+.ce-phone__actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
 /* Variables --------------------------------------------------------------- */
 
 .ce-variable-form {
