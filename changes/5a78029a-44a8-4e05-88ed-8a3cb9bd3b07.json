@@ -1,0 +1,7 @@
+{
+  "guid": "5a78029a-44a8-4e05-88ed-8a3cb9bd3b07",
+  "occurred_at": "2026-12-07T08:01Z",
+  "change_type": "Improvement",
+  "summary": "The Custom LLM Prompt action's attachment limit is now adjustable (up to 20 files), and it can send only files added since the prompt last ran on the ticket or only files uploaded today.",
+  "content_hash": "00840b8480cd737bbb38b020bf223e8bd29b032a3dc8ca3d805a1a9e8621bdd2"
+}

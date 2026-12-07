@@ -1,0 +1,7 @@
+{
+  "guid": "ab960fcc-3947-437b-b01a-76d818d779e9",
+  "occurred_at": "2026-12-07T07:07Z",
+  "change_type": "Feature",
+  "summary": "The Custom LLM Prompt automation action can now send ticket attachments to the AI: name a file or list extensions such as jpg, pdf, txt in the new Include attachments field to have images described or details extracted from documents.",
+  "content_hash": "76b6e46812f66d467ef3971c1e28c537eaf32eddc474ab08735aaf822dcda2bf"
+}
