@@ -304,6 +304,61 @@ Content-Type: application/json
 GET /api/call-recordings?transcriptionStatus=queued&limit=100
 ```
 
+### Redact Part of a Transcript
+```bash
+POST /api/call-recordings/{id}/redactions
+{
+  "lineIndex": 3,
+  "start": 41,
+  "end": 53,
+  "text": "Blue Fish 77",
+  "category": "password",
+  "learn": "phrase"
+}
+```
+`start`/`end` are character offsets in the line as shown (the transcription
+split on new lines). `category` is `card`, `bank`, `id`, `password`,
+`personal` or `other` (with a `label`). `learn` is `once`, `phrase`,
+`context` (with a `keyword`) or `shape`. Super admins can redact any
+recording; helpdesk technicians can redact recordings linked to a ticket.
+
+### Learned Redactions
+```bash
+GET    /api/call-recordings/redaction-rules
+DELETE /api/call-recordings/redaction-rules/{rule_id}
+```
+Super admin only.
+
+## Redacting Sensitive Information
+
+Card numbers, bank accounts, passport, licence, tax file, Medicare and social
+security numbers are redacted automatically. For anything else, admins and
+technicians can choose **Redact** on any line of a transcription, on the
+*Call Recordings* page or in a ticket's transcription viewer:
+
+1. Select the words to hide.
+2. Say what they are (password or PIN, ID number, personal details, or name
+   something else, such as "Customer number").
+3. Choose whether MyPortal should learn from it:
+   - **Just this call** hides the text in this transcription, its AI summary
+     and the linked ticket's copies only.
+   - **This exact text in any call** hides the same words in every stored
+     and future transcription. MyPortal keeps a keyed fingerprint of the
+     words, never the words themselves. The fingerprint is keyed with
+     `SESSION_SECRET`; changing that secret stops these rules matching.
+   - **Similar text after these words** hides text with the same pattern of
+     letters and digits (for example `AA-99999`) said shortly after words
+     such as "customer number".
+   - **Anything shaped like this** hides that pattern anywhere. It is only
+     offered for distinctive patterns (at least four digits and eight
+     letters or digits) so times, quantities and extensions are left alone.
+
+Learned rules apply as transcripts are saved and shown, and a background pass
+updates stored transcripts and their copies in tickets. Super admins can
+review and remove learned rules under *Learned redactions* on the Call
+Recordings page. Removing a rule does not restore text already hidden, and
+the audio recording itself is never changed.
+
 ## Filing Calls into Open Tickets
 
 Once a call is transcribed, the AI can add call notes and follow-up tasks to the
@@ -312,6 +367,8 @@ caller's related open ticket. See [AI Filing of SMS and Calls](AI%20Filing%20of%
 ## Security Notes
 
 - Scheduled tasks run with system-level permissions
-- API endpoints require super-admin authentication
+- API endpoints require super-admin authentication, except redacting a
+  transcript linked to a ticket, which helpdesk technicians can also do
+- Redactions are recorded in the audit log without the redacted text
 - WhisperX API keys are stored encrypted in the database
 - Transcription webhook calls are monitored and logged

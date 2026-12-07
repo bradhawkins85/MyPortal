@@ -16,12 +16,21 @@ Detection works in two ways:
 
 Phone numbers and other ordinary numbers are left alone so transcripts stay
 useful for ticketing. Redaction is idempotent: markers contain no digits.
+
+Technicians can also teach redaction new cases (see
+``app.services.transcript_redaction_learning``). Those learned rules are held
+here as an in-memory snapshot, installed with :func:`set_learned_rules`, so
+every caller of :func:`redact_sensitive_text` applies them without a database
+round trip. Learned exact phrases are kept only as keyed hashes.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 CARD = "[REDACTED CARD NUMBER]"
@@ -256,12 +265,186 @@ def _context_spans(text: str) -> list[tuple[int, int, str]]:
     return spans
 
 
+# --- Learned rules -------------------------------------------------------
+
+LEARNED_KINDS = ("phrase", "context", "shape")
+MARKER_PATTERN = re.compile(r"\[REDACTED [A-Z][A-Z ]*\]")
+_SHAPE_SEPARATORS = " ./-"
+_TOKEN = re.compile(r"\S+")
+_EDGE_PUNCTUATION = "\"'`.,;:!?()[]{}<>"
+
+
+@dataclass(frozen=True)
+class LearnedRule:
+    """One rule taught by a technician, as installed in the redaction cache."""
+
+    kind: str
+    marker: str
+    phrase_hash: str | None = None
+    phrase_tokens: int | None = None
+    keyword: str | None = None
+    shape: str | None = None
+
+
+@dataclass(frozen=True)
+class _LearnedSnapshot:
+    key: bytes = b""
+    phrases: dict[int, dict[str, str]] = field(default_factory=dict)
+    context: tuple[tuple[re.Pattern[str], re.Pattern[str], str], ...] = ()
+    shapes: tuple[tuple[re.Pattern[str], str], ...] = ()
+
+
+_learned = _LearnedSnapshot()
+
+
+def normalise_phrase(text: str) -> str:
+    """Lower-case *text*, trim edge punctuation per word and collapse spaces."""
+    words = (word.strip(_EDGE_PUNCTUATION).lower() for word in text.split())
+    return " ".join(word for word in words if word)
+
+
+def phrase_hash(phrase: str, key: bytes) -> str:
+    """Keyed hash of a normalised phrase, so learned values are never stored."""
+    return hmac.new(key, normalise_phrase(phrase).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def text_shape(text: str) -> str:
+    """Describe *text* as letters (``A``), digits (``9``) and separators.
+
+    ``"AB-1234"`` becomes ``"AA-9999"``. Runs of separators collapse to one.
+    Other characters (``@``) are kept as they are.
+    """
+    pieces: list[str] = []
+    for char in text.strip():
+        if char.isdigit():
+            pieces.append("9")
+        elif char.isalpha():
+            pieces.append("A")
+        elif char.isspace() or char in _SHAPE_SEPARATORS:
+            if pieces and pieces[-1] not in _SHAPE_SEPARATORS:
+                pieces.append(" " if char.isspace() else char)
+        else:
+            pieces.append(char)
+    while pieces and pieces[-1] in _SHAPE_SEPARATORS:
+        pieces.pop()
+    return "".join(pieces)
+
+
+def shape_regex(shape: str, *, flexible: bool) -> re.Pattern[str]:
+    """Compile *shape* into a pattern; ``flexible`` lets run lengths vary."""
+    parts: list[str] = []
+    for run in re.finditer(r"9+|A+|.", shape):
+        token = run.group()
+        length = len(token)
+        if token[0] in "9A":
+            char_class = r"\d" if token[0] == "9" else "[^\\W\\d_]"
+            if flexible:
+                low = max(1, math.ceil(length / 2))
+                high = max(length * 2, length + 2)
+                parts.append(f"{char_class}{{{low},{high}}}")
+            else:
+                parts.append(f"{char_class}{{{length}}}")
+        elif token in _SHAPE_SEPARATORS:
+            parts.append(r"[ ./-]?")
+        else:
+            parts.append(re.escape(token))
+    body = "".join(parts)
+    return re.compile(rf"(?<![^\W_])(?<!:){body}(?![^\W_])(?!:)")
+
+
+def shape_strength(shape: str) -> tuple[int, int]:
+    """Number of digits and of letters/digits in *shape*."""
+    return shape.count("9"), sum(1 for char in shape if char in "9A")
+
+
+def shape_is_distinctive(shape: str) -> bool:
+    """Whether *shape* is specific enough to redact anywhere it appears.
+
+    Short words and short numbers (times, quantities, extension numbers) would
+    match ordinary speech, so a shape needs at least four digits and eight
+    letters/digits in all.
+    """
+    digits, total = shape_strength(shape)
+    return digits >= 4 and total >= 8
+
+
+def keyword_pattern(keyword: str) -> re.Pattern[str]:
+    words = [re.escape(word) for word in normalise_phrase(keyword).split()]
+    return re.compile(r"\b" + r"[\s,.-]+".join(words) + r"\b", re.IGNORECASE)
+
+
+def set_learned_rules(rules: list[LearnedRule], *, key: bytes) -> None:
+    """Install *rules* as the learned-rule snapshot used by redaction."""
+    global _learned
+    phrases: dict[int, dict[str, str]] = {}
+    context: list[tuple[re.Pattern[str], re.Pattern[str], str]] = []
+    shapes: list[tuple[re.Pattern[str], str]] = []
+    for rule in rules:
+        if rule.kind == "phrase" and rule.phrase_hash and rule.phrase_tokens:
+            phrases.setdefault(int(rule.phrase_tokens), {})[rule.phrase_hash] = rule.marker
+        elif rule.kind == "context" and rule.keyword and rule.shape:
+            context.append((keyword_pattern(rule.keyword), shape_regex(rule.shape, flexible=True), rule.marker))
+        elif rule.kind == "shape" and rule.shape and shape_is_distinctive(rule.shape):
+            shapes.append((shape_regex(rule.shape, flexible=False), rule.marker))
+    _learned = _LearnedSnapshot(key=key, phrases=phrases, context=tuple(context), shapes=tuple(shapes))
+
+
+def learned_rule_count() -> int:
+    snapshot = _learned
+    return sum(len(v) for v in snapshot.phrases.values()) + len(snapshot.context) + len(snapshot.shapes)
+
+
+def _trimmed_tokens(text: str) -> list[tuple[int, int, str]]:
+    tokens: list[tuple[int, int, str]] = []
+    for match in _TOKEN.finditer(text):
+        raw = match.group()
+        stripped = raw.strip(_EDGE_PUNCTUATION)
+        if not stripped:
+            continue
+        offset = raw.index(stripped)
+        start = match.start() + offset
+        tokens.append((start, start + len(stripped), stripped.lower()))
+    return tokens
+
+
+def _learned_spans(text: str) -> list[tuple[int, int, str]]:
+    snapshot = _learned
+    spans: list[tuple[int, int, str]] = []
+    if snapshot.phrases and snapshot.key:
+        tokens = _trimmed_tokens(text)
+        for size, hashes in snapshot.phrases.items():
+            for index in range(len(tokens) - size + 1):
+                window = tokens[index : index + size]
+                phrase = " ".join(token[2] for token in window)
+                digest = hmac.new(snapshot.key, phrase.encode("utf-8"), hashlib.sha256).hexdigest()
+                marker = hashes.get(digest)
+                if marker:
+                    spans.append((window[0][0], window[-1][1], marker))
+    for keyword, pattern, marker in snapshot.context:
+        for match in keyword.finditer(text):
+            origin = match.end()
+            found = pattern.search(text[origin : origin + _WINDOW + 64])
+            if found and found.start() <= _WINDOW:
+                spans.append((origin + found.start(), origin + found.end(), marker))
+    for pattern, marker in snapshot.shapes:
+        spans.extend((m.start(), m.end(), marker) for m in pattern.finditer(text))
+    if not spans:
+        return spans
+    existing = [(m.start(), m.end()) for m in MARKER_PATTERN.finditer(text)]
+    return [
+        span
+        for span in spans
+        if span[1] > span[0] and not any(span[0] < end and start < span[1] for start, end in existing)
+    ]
+
+
 def redact_sensitive_text(text: str | None) -> str | None:
     """Return *text* with sensitive identifiers replaced by redaction markers."""
     if not text:
         return text
     spans = _card_spans(text) + _context_spans(text)
     spans.extend((m.start(), m.end(), SOCIAL_SECURITY) for m in _SSN_SHAPE.finditer(text))
+    spans.extend(_learned_spans(text))
     if not spans:
         return text
     return _apply(text, spans)

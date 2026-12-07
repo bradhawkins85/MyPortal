@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import AliasChoices, BaseModel, Field, computed_field
 
 from app.core.phone_utils import normalize_to_e164
 
@@ -174,3 +174,45 @@ class ParticipantNamesRequest(BaseModel):
     """Options for reading the names spoken at the start of a call."""
 
     force: bool = Field(default=True, description="Read the call again even if names were already found.")
+
+
+class TranscriptRedactionRequest(BaseModel):
+    """Redact part of one transcript line, optionally teaching MyPortal."""
+
+    line_index: int = Field(ge=0, validation_alias=AliasChoices("lineIndex", "line_index"))
+    start: int = Field(ge=0)
+    end: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=200, description="The exact text selected, as shown")
+    category: Literal["card", "bank", "id", "password", "personal", "other"]
+    label: Optional[str] = Field(default=None, max_length=60, description="Name for 'other' information")
+    learn: Literal["once", "phrase", "context", "shape"] = Field(
+        default="once",
+        description=(
+            "once: only this call; phrase: this exact text in any call; context: similar text after "
+            "the keyword; shape: anything with this distinctive shape"
+        ),
+    )
+    keyword: Optional[str] = Field(default=None, max_length=120)
+
+
+class TranscriptRedactionRuleResponse(BaseModel):
+    id: int
+    kind: str
+    category: str
+    label: str
+    marker: str
+    description: str
+    phrase_tokens: Optional[int] = None
+    keyword: Optional[str] = None
+    shape: Optional[str] = None
+    source_recording_id: Optional[int] = None
+    created_by_user_id: Optional[int] = None
+    created_by_name: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class TranscriptRedactionResponse(BaseModel):
+    recording: CallRecordingResponse
+    marker: str
+    rule_id: Optional[int] = None
+    learned: bool = False

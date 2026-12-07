@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from app.api.dependencies.auth import require_super_admin
+from app.api.dependencies.auth import require_helpdesk_technician, require_super_admin
 from app.api.dependencies.database import require_database
 from app.repositories import call_recordings as call_recordings_repo
 from app.schemas.call_recordings import (
@@ -18,8 +18,13 @@ from app.schemas.call_recordings import (
     ParticipantNamesRequest,
     TicketNeedRequest,
     TranscriptionRequest,
+    TranscriptRedactionRequest,
+    TranscriptRedactionResponse,
+    TranscriptRedactionRuleResponse,
 )
+from app.services import audit as audit_service
 from app.services import call_recordings as call_recordings_service
+from app.services import transcript_redaction_learning
 
 
 router = APIRouter(prefix="/api/call-recordings", tags=["Call Recordings"])
@@ -84,6 +89,42 @@ async def summarize_call_recording_statuses(
         linked_ticket_id=linked_ticket_id,
     )
     return CallRecordingStatusSummary.model_validate(summary)
+
+
+@router.get("/redaction-rules", response_model=list[TranscriptRedactionRuleResponse])
+async def list_transcript_redaction_rules(
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """List redaction rules technicians have taught MyPortal (super admin only).
+
+    Exact phrases are kept only as fingerprints, so no redacted value is returned.
+    """
+    rules = await transcript_redaction_learning.list_rules()
+    return [TranscriptRedactionRuleResponse.model_validate(rule) for rule in rules]
+
+
+@router.delete("/redaction-rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_transcript_redaction_rule(
+    rule_id: int,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Stop applying a learned redaction rule (super admin only).
+
+    Text already redacted stays redacted.
+    """
+    if not await transcript_redaction_learning.delete_rule(rule_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redaction rule not found")
+    await audit_service.log_action(
+        action="call_recording.redaction_rule.delete",
+        user_id=current_user.get("id"),
+        entity_type="transcript_redaction_rule",
+        entity_id=rule_id,
+        request=request,
+    )
+    return None
 
 
 @router.post("/sync", response_model=dict[str, int | str | list[str]])
@@ -436,3 +477,56 @@ async def create_ticket_from_recording(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+
+@router.post("/{recording_id}/redactions", response_model=TranscriptRedactionResponse)
+async def redact_transcript_selection(
+    recording_id: int,
+    payload: TranscriptRedactionRequest,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_helpdesk_technician),
+):
+    """Redact part of one transcript line, and optionally learn to redact similar text.
+
+    Super admins can redact any recording; helpdesk technicians can redact
+    recordings linked to a ticket. Offsets are measured on the line as shown
+    (``transcription.split("\\n")[line_index]``) and ``text`` must match it.
+    """
+    existing = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not existing or (not current_user.get("is_super_admin") and not existing.get("linked_ticket_id")):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call recording not found")
+    try:
+        result = await transcript_redaction_learning.redact_selection(
+            recording_id,
+            line_index=payload.line_index,
+            start=payload.start,
+            end=payload.end,
+            text=payload.text,
+            category=payload.category,
+            label=payload.label,
+            learn=payload.learn,
+            keyword=payload.keyword,
+            user_id=current_user.get("id"),
+        )
+    except LookupError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call recording not found") from None
+    except transcript_redaction_learning.RedactionError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+
+    await audit_service.log_action(
+        action="call_recording.transcript.redact",
+        user_id=current_user.get("id"),
+        entity_type="call_recording",
+        entity_id=recording_id,
+        # Never log the redacted text itself.
+        metadata={"category": payload.category, "learn": payload.learn, "rule_id": result["rule_id"]},
+        request=request,
+    )
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    return TranscriptRedactionResponse(
+        recording=CallRecordingResponse.model_validate(recording),
+        marker=result["marker"],
+        rule_id=result["rule_id"],
+        learned=result["rule_id"] is not None,
+    )

@@ -1,0 +1,397 @@
+"""Technician-taught redaction for call transcriptions.
+
+A technician redacts part of one transcript line and, optionally, teaches
+MyPortal to redact similar text in future:
+
+* ``phrase``: the exact words anywhere (stored as a keyed fingerprint only);
+* ``context``: text shaped like the selection after a keyword such as
+  "customer number";
+* ``shape``: anything with the same distinctive shape (letters/digits).
+
+Learned rules are kept in ``transcript_redaction_rules`` and installed in the
+in-memory snapshot that :func:`app.services.transcript_redaction.redact_sensitive_text`
+uses, so they apply on save, on read and in the stored-data backfill.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import html
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from app.core.config import get_settings
+from app.core.database import db
+from app.core.logging import log_error, log_info
+from app.services import transcript_redaction as redaction
+from app.services.transcript_redaction import (
+    BANK_ACCOUNT,
+    CARD,
+    MARKER_PATTERN,
+    LearnedRule,
+    contains_redactions,
+    normalise_phrase,
+    redact_sensitive_text,
+    shape_is_distinctive,
+    text_shape,
+)
+
+LEARN_MODES = ("once", "phrase", "context", "shape")
+REFRESH_SECONDS = 60
+MAX_SELECTION = 200
+MAX_PHRASE_WORDS = 12
+MAX_KEYWORD_WORDS = 6
+MAX_SHAPE = 64
+
+
+@dataclass(frozen=True)
+class Category:
+    slug: str
+    label: str
+    marker: str
+
+
+CATEGORIES: dict[str, Category] = {
+    category.slug: category
+    for category in (
+        Category("card", "Card number", CARD),
+        Category("bank", "Bank account", BANK_ACCOUNT),
+        Category("id", "ID number", "[REDACTED ID NUMBER]"),
+        Category("password", "Password or PIN", "[REDACTED PASSWORD]"),
+        Category("personal", "Personal details", "[REDACTED PERSONAL DETAILS]"),
+        Category("other", "Something else", "[REDACTED INFORMATION]"),
+    )
+}
+
+_LABEL_CLEAN = re.compile(r"[^A-Za-z ]+")
+_SPEAKER = re.compile(r"\*\*(?:Caller|Callee):\*\*", re.IGNORECASE)
+
+
+class RedactionError(ValueError):
+    """A redaction request that cannot be applied; the message is user-facing."""
+
+
+def _phrase_key() -> bytes:
+    secret = (get_settings().secret_key or "").encode("utf-8")
+    return hmac.new(secret, b"myportal:transcript-redaction-phrases", hashlib.sha256).digest()
+
+
+def marker_for(category: str, label: str | None = None) -> str:
+    """Marker text for *category*; "other" uses the technician's label."""
+    if category not in CATEGORIES:
+        raise RedactionError("Choose what kind of information this is.")
+    if category == "other":
+        cleaned = " ".join(_LABEL_CLEAN.sub(" ", label or "").split()).upper()[:40].strip()
+        if cleaned:
+            return f"[REDACTED {cleaned}]"
+    return CATEGORIES[category].marker
+
+
+def describe_rule(rule: dict[str, Any]) -> str:
+    """Plain-English summary of what a learned rule redacts."""
+    kind = rule.get("kind")
+    if kind == "phrase":
+        words = int(rule.get("phrase_tokens") or 0)
+        return f"An exact {words}-word phrase a technician redacted" if words > 1 else "An exact word a technician redacted"
+    if kind == "context":
+        return f"Text shaped like {rule.get('shape')} after “{rule.get('keyword')}”"
+    if kind == "shape":
+        return f"Anything shaped like {rule.get('shape')}"
+    return "Unknown rule"
+
+
+def _to_learned(row: dict[str, Any]) -> LearnedRule:
+    return LearnedRule(
+        kind=str(row.get("kind") or ""),
+        marker=str(row.get("marker") or "[REDACTED INFORMATION]"),
+        phrase_hash=row.get("phrase_hash"),
+        phrase_tokens=int(row["phrase_tokens"]) if row.get("phrase_tokens") is not None else None,
+        keyword=row.get("keyword"),
+        shape=row.get("shape"),
+    )
+
+
+async def load_rules() -> int:
+    """Refresh the in-memory snapshot from the database; return the rule count."""
+    if not db.is_connected():
+        return 0
+    rows = await db.fetch_all(
+        "SELECT id, kind, marker, phrase_hash, phrase_tokens, keyword, shape "
+        "FROM transcript_redaction_rules ORDER BY id"
+    )
+    redaction.set_learned_rules([_to_learned(dict(row)) for row in rows or []], key=_phrase_key())
+    return len(rows or [])
+
+
+async def refresh_loop(interval: float = REFRESH_SECONDS) -> None:
+    """Keep every worker's snapshot current with rules taught elsewhere."""
+    while True:
+        try:
+            await load_rules()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # A missing table before migrations must not crash the loop.
+            log_error("Unable to load learned transcript redaction rules", error=type(exc).__name__)
+        await asyncio.sleep(interval)
+
+
+async def list_rules() -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        "SELECT r.id, r.kind, r.category, r.label, r.marker, r.phrase_tokens, r.keyword, r.shape, "
+        "r.source_recording_id, r.created_by_user_id, r.created_at, u.first_name, u.last_name, u.email "
+        "FROM transcript_redaction_rules r LEFT JOIN users u ON u.id = r.created_by_user_id "
+        "ORDER BY r.id DESC"
+    )
+    rules: list[dict[str, Any]] = []
+    for row in rows or []:
+        item = dict(row)
+        name = " ".join(part for part in (item.pop("first_name", None), item.pop("last_name", None)) if part)
+        email = item.pop("email", None)
+        item["created_by_name"] = name or email or None
+        item["description"] = describe_rule(item)
+        rules.append(item)
+    return rules
+
+
+async def delete_rule(rule_id: int) -> bool:
+    row = await db.fetch_one("SELECT id FROM transcript_redaction_rules WHERE id = ?", (rule_id,))
+    if not row:
+        return False
+    await db.execute("DELETE FROM transcript_redaction_rules WHERE id = ?", (rule_id,))
+    await load_rules()
+    return True
+
+
+def _validate_selection(line: str, start: int, end: int, text: str) -> None:
+    if not text or not text.strip():
+        raise RedactionError("Select the words to redact.")
+    if len(text) > MAX_SELECTION:
+        raise RedactionError(f"Select at most {MAX_SELECTION} characters at a time.")
+    if start < 0 or end > len(line) or start >= end or line[start:end] != text:
+        raise RedactionError("This line has changed since it was opened. Reload the transcript and try again.")
+    if _SPEAKER.search(text) or any(
+        start < match.end() and match.start() < end for match in MARKER_PATTERN.finditer(line)
+    ):
+        raise RedactionError("The selection includes a speaker name or text that is already redacted.")
+
+
+def _build_rule(learn: str, text: str, keyword: str | None) -> dict[str, Any] | None:
+    """Validate and describe the rule to learn, or ``None`` for this call only."""
+    if learn == "once":
+        return None
+    if learn == "phrase":
+        phrase = normalise_phrase(text)
+        words = phrase.split()
+        if sum(char.isalnum() for char in phrase) < 4:
+            raise RedactionError("Exact text needs at least four letters or digits, or it would hide ordinary words.")
+        if len(words) > MAX_PHRASE_WORDS:
+            raise RedactionError(f"Exact text can be at most {MAX_PHRASE_WORDS} words.")
+        return {"kind": "phrase", "phrase_hash": redaction.phrase_hash(phrase, _phrase_key()), "phrase_tokens": len(words)}
+    shape = text_shape(text)
+    if len(shape) > MAX_SHAPE:
+        raise RedactionError("The selection is too long to learn its shape. Choose exact text instead.")
+    if learn == "context":
+        cleaned = normalise_phrase(keyword or "")
+        if sum(char.isalpha() for char in cleaned) < 3 or len(cleaned.split()) > MAX_KEYWORD_WORDS or len(cleaned) > 120:
+            raise RedactionError("Enter the words that come just before this information, such as “customer number”.")
+        if sum(char in "9A" for char in shape) < 2:
+            raise RedactionError("Select at least two letters or digits to learn their shape.")
+        return {"kind": "context", "keyword": cleaned, "shape": shape}
+    if learn == "shape":
+        if not shape_is_distinctive(shape):
+            raise RedactionError(
+                "This shape is too common to hide everywhere. It needs at least four digits and eight letters or digits; "
+                "choose “Similar text after these words” instead."
+            )
+        return {"kind": "shape", "shape": shape}
+    raise RedactionError("Choose how MyPortal should learn from this.")
+
+
+async def _save_rule(
+    rule: dict[str, Any],
+    *,
+    category: str,
+    label: str,
+    marker: str,
+    recording_id: int,
+    user_id: int | None,
+) -> int:
+    existing = await db.fetch_one(
+        "SELECT id FROM transcript_redaction_rules WHERE kind = ? AND marker = ? "
+        "AND COALESCE(phrase_hash, '') = ? AND COALESCE(keyword, '') = ? AND COALESCE(shape, '') = ?",
+        (rule["kind"], marker, rule.get("phrase_hash") or "", rule.get("keyword") or "", rule.get("shape") or ""),
+    )
+    if existing:
+        return int(existing["id"])
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rule_id = await db.execute_returning_lastrowid(
+        "INSERT INTO transcript_redaction_rules (kind, category, label, marker, phrase_hash, phrase_tokens, "
+        "keyword, shape, source_recording_id, created_by_user_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            rule["kind"],
+            category,
+            label,
+            marker,
+            rule.get("phrase_hash"),
+            rule.get("phrase_tokens"),
+            rule.get("keyword"),
+            rule.get("shape"),
+            recording_id,
+            user_id,
+            now,
+        ),
+    )
+    return int(rule_id)
+
+
+def _scrub(value: Any, text: str, marker: str) -> Any:
+    """Replace *text* (plain, JSON-escaped or HTML-escaped) in a stored copy."""
+    if not isinstance(value, str) or not value:
+        return value
+    for form in dict.fromkeys((text, json.dumps(text)[1:-1], html.escape(text, quote=False), html.escape(text))):
+        if form:
+            # Whole words only, so "77" never clips "1977".
+            value = re.sub(rf"(?<![^\W_]){re.escape(form)}(?![^\W_])", lambda _m: marker, value)
+    return redact_sensitive_text(value)
+
+
+async def _scrub_linked_ticket(ticket_id: int, text: str, marker: str) -> None:
+    ticket = await db.fetch_one(
+        "SELECT id, description, ai_summary, resolution_steps FROM tickets WHERE id = ?", (ticket_id,)
+    )
+    changed = False
+    if ticket:
+        original = [ticket.get("description"), ticket.get("ai_summary"), ticket.get("resolution_steps")]
+        scrubbed = [_scrub(value, text, marker) for value in original]
+        if scrubbed != original:
+            await db.execute(
+                "UPDATE tickets SET description = ?, ai_summary = ?, resolution_steps = ? WHERE id = ?",
+                (*scrubbed, ticket_id),
+            )
+            changed = True
+    replies = await db.fetch_all("SELECT id, body FROM ticket_replies WHERE ticket_id = ?", (ticket_id,))
+    for reply in replies or []:
+        body = reply.get("body")
+        scrubbed_body = _scrub(body, text, marker)
+        if scrubbed_body != body:
+            await db.execute("UPDATE ticket_replies SET body = ? WHERE id = ?", (scrubbed_body, reply["id"]))
+            changed = True
+    if changed:
+        from app.services import rag_outbox
+
+        try:
+            await rag_outbox.enqueue("tickets", ticket_id)
+        except Exception as exc:
+            log_error("Unable to queue redacted ticket for reindex", error=type(exc).__name__)
+
+
+async def redact_selection(
+    recording_id: int,
+    *,
+    line_index: int,
+    start: int,
+    end: int,
+    text: str,
+    category: str,
+    label: str | None = None,
+    learn: str = "once",
+    keyword: str | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    """Redact the selected text of one transcript line and optionally learn from it.
+
+    Returns ``{"rule_id": int | None, "marker": str, "ticket_id": int | None}``.
+    Raises :class:`LookupError` for an unknown recording and
+    :class:`RedactionError` for a request that cannot be applied.
+    """
+    if learn not in LEARN_MODES:
+        raise RedactionError("Choose how MyPortal should learn from this.")
+    marker = marker_for(category, label)
+    row = await db.fetch_one(
+        "SELECT id, transcription, ai_summary, ai_match_reason, ai_should_create_ticket_reason, linked_ticket_id "
+        "FROM call_recordings WHERE id = ?",
+        (recording_id,),
+    )
+    if not row:
+        raise LookupError("Call recording not found")
+    # The technician sees the transcript as redacted on read, so offsets are
+    # measured against that text.
+    lines = (redact_sensitive_text(row.get("transcription") or "") or "").split("\n")
+    if not 0 <= line_index < len(lines):
+        raise RedactionError("This line is no longer in the transcript. Reload the transcript and try again.")
+    line = lines[line_index]
+    _validate_selection(line, start, end, text)
+    rule = _build_rule(learn, text, keyword)
+
+    rule_id: int | None = None
+    if rule is not None:
+        category_label = CATEGORIES[category].label if category != "other" else (marker[10:-1].title() or "Other")
+        rule_id = await _save_rule(
+            rule,
+            category=category,
+            label=category_label[:60],
+            marker=marker,
+            recording_id=recording_id,
+            user_id=user_id,
+        )
+        await load_rules()
+
+    lines[line_index] = line[:start] + marker + line[end:]
+    transcription = _scrub("\n".join(lines), text, marker) or ""
+    await db.execute(
+        "UPDATE call_recordings SET transcription = ?, transcription_redacted = ?, ai_summary = ?, "
+        "ai_match_reason = ?, ai_should_create_ticket_reason = ? WHERE id = ?",
+        (
+            transcription,
+            1 if contains_redactions(transcription) else 0,
+            _scrub(row.get("ai_summary"), text, marker),
+            _scrub(row.get("ai_match_reason"), text, marker),
+            _scrub(row.get("ai_should_create_ticket_reason"), text, marker),
+            recording_id,
+        ),
+    )
+
+    ticket_id = row.get("linked_ticket_id")
+    if ticket_id:
+        try:
+            await _scrub_linked_ticket(int(ticket_id), text, marker)
+        except Exception as exc:  # The transcript itself is already safe.
+            log_error("Unable to redact linked ticket copy of transcript", error=type(exc).__name__)
+
+    if rule_id is not None:
+        schedule_backfill()
+    log_info("Transcript selection redacted", recording_id=recording_id, learn=learn, rule_id=rule_id)
+    return {"rule_id": rule_id, "marker": marker, "ticket_id": int(ticket_id) if ticket_id else None}
+
+
+_backfill_task: asyncio.Task[None] | None = None
+_backfill_again = False
+
+
+async def _run_backfill() -> None:
+    global _backfill_again
+    from app.services import transcript_redaction_backfill
+
+    while True:
+        _backfill_again = False
+        try:
+            await transcript_redaction_backfill.redact_existing_transcriptions(force=True)
+        except Exception as exc:
+            log_error("Learned redaction backfill failed", error=type(exc).__name__)
+        if not _backfill_again:
+            return
+
+
+def schedule_backfill() -> None:
+    """Apply newly learned rules to stored transcripts and their copies."""
+    global _backfill_task, _backfill_again
+    if _backfill_task is not None and not _backfill_task.done():
+        _backfill_again = True
+        return
+    _backfill_task = asyncio.create_task(_run_backfill(), name="learned-transcript-redaction-backfill")
