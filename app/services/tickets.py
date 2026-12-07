@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import itertools
 import json
 import re
 from collections import Counter
@@ -1074,6 +1075,7 @@ async def _emit_ticket_event(
     actor: Mapping[str, Any] | None = None,
     reply: Mapping[str, Any] | None = None,
     trigger_automations: bool = True,
+    update_source: str | None = None,
 ) -> None:
     """Shared helper that builds ticket context and fires an automation event."""
 
@@ -1128,6 +1130,8 @@ async def _emit_ticket_event(
         "actor_label": actor_label,
         "actor_user": actor_snapshot,
     }
+    if update_source:
+        metadata["source"] = update_source
     if isinstance(actor_snapshot, Mapping):
         metadata["actor_user_id"] = actor_snapshot.get("id")
         metadata["actor_user_email"] = actor_snapshot.get("email")
@@ -1205,8 +1209,14 @@ async def emit_ticket_updated_event(
     actor: Mapping[str, Any] | None = None,
     reply: Mapping[str, Any] | None = None,
     trigger_automations: bool = True,
+    update_source: str | None = None,
 ) -> None:
-    """Emit a ``tickets.updated`` automation event with actor/reply metadata."""
+    """Emit a ``tickets.updated`` automation event with actor/reply metadata.
+
+    ``update_source`` is exposed to automations as ``ticket_update.source``;
+    AI refreshes set it to :data:`AI_REFRESH_UPDATE_SOURCE` so the Reprocess AI
+    action can ignore the update its own results produced.
+    """
 
     await _emit_ticket_event(
         "tickets.updated",
@@ -1215,6 +1225,7 @@ async def emit_ticket_updated_event(
         actor=actor,
         reply=reply,
         trigger_automations=trigger_automations,
+        update_source=update_source,
     )
 
     # Mirror ticket changes (subject/status/company) into the linked
@@ -1408,16 +1419,54 @@ def _learned_prompt(
     return _limit_ai_prompt(build_prompt(instructions, records, task=task))
 
 
-async def refresh_ticket_ai_summary(ticket_id: int) -> None:
-    """Refresh the Ollama-generated summary for a ticket if the module is configured."""
+AI_REFRESH_UPDATE_SOURCE = "ai_refresh"
+
+# Each queued AI refresh claims a token per output (summary, tags). Only the
+# latest claim for a ticket may store its result, so an older run that
+# finishes last cannot overwrite or blank a newer one.
+_ai_refresh_tokens: dict[tuple[str, int], int] = {}
+_ai_refresh_counter = itertools.count(1)
+
+
+def _claim_ai_refresh(ticket_id: int, *outputs: str) -> dict[str, int]:
+    tokens: dict[str, int] = {}
+    for output in outputs:
+        token = next(_ai_refresh_counter)
+        _ai_refresh_tokens[(output, int(ticket_id))] = token
+        tokens[output] = token
+    return tokens
+
+
+def _ai_refresh_is_current(ticket_id: int, output: str, token: int) -> bool:
+    return _ai_refresh_tokens.get((output, int(ticket_id))) == token
+
+
+def _release_ai_refresh(ticket_id: int, output: str, token: int) -> None:
+    if _ai_refresh_is_current(ticket_id, output, token):
+        _ai_refresh_tokens.pop((output, int(ticket_id)), None)
+
+
+async def _emit_ai_refresh_update(ticket_id: int) -> None:
+    await emit_ticket_updated_event(
+        ticket_id, actor_type="system", update_source=AI_REFRESH_UPDATE_SOURCE
+    )
+
+
+async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> str | None:
+    """Refresh the Ollama-generated summary for a ticket if the module is configured.
+
+    With ``wait`` the model call runs inline and the stored result is in place
+    when this returns; otherwise it is queued in the background. Returns the
+    request status when known.
+    """
 
     try:
         ticket = await tickets_repo.get_ticket(ticket_id)
     except RuntimeError as exc:  # pragma: no cover - defensive for missing database
         log_error("Ticket AI summary skipped", ticket_id=ticket_id, error=str(exc))
-        return
+        return None
     if not ticket:
-        return
+        return None
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
         await _safely_call(
             tickets_repo.update_ticket,
@@ -1428,7 +1477,7 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
             ai_resolution_state=None,
             ai_summary_updated_at=datetime.now(timezone.utc),
         )
-        return
+        return "skipped"
 
     replies = await ai_consent.filter_replies_for_ai(
         await _safely_call(tickets_repo.list_replies, ticket_id, include_internal=True) or []
@@ -1455,6 +1504,7 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
     )
     prompt = _render_prompt(ticket, replies, user_lookup, learning=learning)
     now = datetime.now(timezone.utc)
+    token = _claim_ai_refresh(ticket_id, "summary")["summary"]
 
     await _safely_call(
         tickets_repo.update_ticket,
@@ -1467,6 +1517,9 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
     )
 
     async def _apply_result(result: Mapping[str, Any]) -> None:
+        if not _ai_refresh_is_current(ticket_id, "summary", token):
+            return
+        _release_ai_refresh(ticket_id, "summary", token)
         status_value = str(result.get("status") or result.get("event_status") or "unknown")
         model_value = result.get("model")
         payload = result.get("response")
@@ -1484,12 +1537,13 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
             ai_resolution_state=resolution_state if status_value == "succeeded" else None,
             ai_summary_updated_at=updated_at,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        await _emit_ai_refresh_update(ticket_id)
 
     try:
         response = await modules_service.trigger_module(
             "ollama",
             {"prompt": prompt},
+            background=not wait,
             on_complete=_apply_result,
         )
     except ValueError:
@@ -1502,8 +1556,8 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
             ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
-        return
+        await _emit_ai_refresh_update(ticket_id)
+        return "skipped"
     except Exception as exc:  # pragma: no cover - network interaction
         log_error("Ticket AI summary failed", ticket_id=ticket_id, error=str(exc))
         await _safely_call(
@@ -1515,8 +1569,8 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
             ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
-        return
+        await _emit_ai_refresh_update(ticket_id)
+        return "error"
 
     status_value = str(response.get("status") or "unknown")
     if status_value == "skipped":
@@ -1529,7 +1583,8 @@ async def refresh_ticket_ai_summary(ticket_id: int) -> None:
             ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        await _emit_ai_refresh_update(ticket_id)
+    return status_value
 
 
 def _extract_resolution_steps(payload: Any) -> str | None:
@@ -1649,12 +1704,15 @@ async def refresh_ticket_resolution_steps(ticket_id: int, *, force: bool = False
         )
 
 
-async def refresh_ticket_ai_tags(ticket_id: int) -> None:
-    """Refresh the Ollama-generated tags for a ticket if the module is configured."""
+async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str | None:
+    """Refresh the Ollama-generated tags for a ticket if the module is configured.
+
+    ``wait`` and the return value behave as in :func:`refresh_ticket_ai_summary`.
+    """
 
     ticket = await tickets_repo.get_ticket(ticket_id)
     if not ticket:
-        return
+        return None
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
         await _safely_call(
             tickets_repo.update_ticket,
@@ -1664,7 +1722,7 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
             ai_tags_model=None,
             ai_tags_updated_at=datetime.now(timezone.utc),
         )
-        return
+        return "skipped"
 
     replies = await ai_consent.filter_replies_for_ai(
         await tickets_repo.list_replies(ticket_id, include_internal=True)
@@ -1689,6 +1747,7 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
     preferred_tags = await get_preferred_tags()
     prompt = _render_tags_prompt(ticket, replies, user_lookup, preferred_tags)
     now = datetime.now(timezone.utc)
+    token = _claim_ai_refresh(ticket_id, "tags")["tags"]
 
     await _safely_call(
         tickets_repo.update_ticket,
@@ -1700,6 +1759,9 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
     )
 
     async def _apply_result(result: Mapping[str, Any]) -> None:
+        if not _ai_refresh_is_current(ticket_id, "tags", token):
+            return
+        _release_ai_refresh(ticket_id, "tags", token)
         status_value = str(result.get("status") or result.get("event_status") or "unknown")
         model_value = result.get("model")
         payload = result.get("response")
@@ -1715,12 +1777,13 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
             ai_tags_model=str(model_value) if isinstance(model_value, str) else None,
             ai_tags_updated_at=updated_at,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        await _emit_ai_refresh_update(ticket_id)
 
     try:
         response = await modules_service.trigger_module(
             "ollama",
             {"prompt": prompt},
+            background=not wait,
             on_complete=_apply_result,
         )
     except ValueError:
@@ -1732,8 +1795,8 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
             ai_tags_model=None,
             ai_tags_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
-        return
+        await _emit_ai_refresh_update(ticket_id)
+        return "skipped"
     except Exception as exc:  # pragma: no cover - network interaction
         log_error("Ticket AI tags failed", ticket_id=ticket_id, error=str(exc))
         await _safely_call(
@@ -1744,10 +1807,11 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
             ai_tags_model=None,
             ai_tags_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
-        return
+        await _emit_ai_refresh_update(ticket_id)
+        return "error"
 
-    if str(response.get("status") or "").lower() == "skipped":
+    status_value = str(response.get("status") or "unknown").lower()
+    if status_value == "skipped":
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
@@ -1756,7 +1820,8 @@ async def refresh_ticket_ai_tags(ticket_id: int) -> None:
             ai_tags_model=None,
             ai_tags_updated_at=now,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        await _emit_ai_refresh_update(ticket_id)
+    return status_value
 
 
 async def _load_ticket_ai_context(
@@ -1785,44 +1850,82 @@ async def _load_ticket_ai_context(
     return ticket, list(replies), user_lookup
 
 
-async def refresh_ticket_ai_insights(ticket_id: int) -> None:
+async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> str | None:
     """Refresh the AI summary, resolution state and tags with one model call.
 
     Summary and tags were previously generated by two separate requests per
     change. A single JSON response carrying both halves the LLM load while the
     stored fields, statuses and parsing stay identical to the individual
     :func:`refresh_ticket_ai_summary` and :func:`refresh_ticket_ai_tags` paths.
+
+    With ``wait`` the model call runs inline, so the new summary and tags are
+    stored before this returns (automation steps after Reprocess AI see them).
+    A result is only stored for an output this run still owns: a newer refresh
+    of the same ticket supersedes it. Returns the request status when known.
     """
 
     try:
         ticket, replies, user_lookup = await _load_ticket_ai_context(ticket_id)
     except RuntimeError as exc:  # pragma: no cover - defensive for missing database
         log_error("Ticket AI insights skipped", ticket_id=ticket_id, error=str(exc))
-        return
+        return None
     if not ticket:
-        return
+        return None
 
     now = datetime.now(timezone.utc)
+    tokens: dict[str, int] = {}
+
+    async def _store(
+        *,
+        status: str,
+        model: str | None = None,
+        summary: str | None = None,
+        resolution: str | None = None,
+        tags: list[str] | None = None,
+        updated_at: datetime,
+        release: bool = False,
+    ) -> bool:
+        """Write the outputs this run still owns; return whether any were written."""
+
+        if tokens:
+            owned = {
+                output: token
+                for output, token in tokens.items()
+                if _ai_refresh_is_current(ticket_id, output, token)
+            }
+        else:
+            owned = {"summary": 0, "tags": 0}
+        fields: dict[str, Any] = {}
+        if "summary" in owned:
+            fields.update(
+                ai_summary=summary,
+                ai_summary_status=status,
+                ai_summary_model=model,
+                ai_resolution_state=resolution,
+                ai_summary_updated_at=updated_at,
+            )
+        if "tags" in owned:
+            fields.update(
+                ai_tags=tags,
+                ai_tags_status=status,
+                ai_tags_model=model,
+                ai_tags_updated_at=updated_at,
+            )
+        if not fields:
+            return False
+        if release:
+            for output, token in owned.items():
+                _release_ai_refresh(ticket_id, output, token)
+        await _safely_call(tickets_repo.update_ticket, ticket_id, **fields)
+        return True
 
     async def _set_terminal_status(status_value: str) -> None:
-        await _safely_call(
-            tickets_repo.update_ticket,
-            ticket_id,
-            ai_summary=None,
-            ai_summary_status=status_value,
-            ai_summary_model=None,
-            ai_resolution_state=None,
-            ai_summary_updated_at=now,
-            ai_tags=None,
-            ai_tags_status=status_value,
-            ai_tags_model=None,
-            ai_tags_updated_at=now,
-        )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        if await _store(status=status_value, updated_at=now, release=True):
+            await _emit_ai_refresh_update(ticket_id)
 
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
         await _set_terminal_status("skipped")
-        return
+        return "skipped"
 
     preferred_tags = await get_preferred_tags()
     learning = await ai_text_learning.context_for(
@@ -1830,19 +1933,8 @@ async def refresh_ticket_ai_insights(ticket_id: int) -> None:
     )
     prompt = _render_insights_prompt(ticket, replies, user_lookup, preferred_tags, learning=learning)
 
-    await _safely_call(
-        tickets_repo.update_ticket,
-        ticket_id,
-        ai_summary=None,
-        ai_summary_status="queued",
-        ai_summary_model=None,
-        ai_resolution_state=None,
-        ai_summary_updated_at=now,
-        ai_tags=None,
-        ai_tags_status="queued",
-        ai_tags_model=None,
-        ai_tags_updated_at=now,
-    )
+    tokens.update(_claim_ai_refresh(ticket_id, "summary", "tags"))
+    await _store(status="queued", updated_at=now)
 
     async def _apply_result(result: Mapping[str, Any]) -> None:
         status_value = str(result.get("status") or result.get("event_status") or "unknown")
@@ -1859,38 +1951,37 @@ async def refresh_ticket_ai_insights(ticket_id: int) -> None:
             if summary_text and not resolution_state:
                 resolution_state = "likely_in_progress"
             tags = await _extract_tags(payload, ticket, replies)
-        updated_at = datetime.now(timezone.utc)
-        await _safely_call(
-            tickets_repo.update_ticket,
-            ticket_id,
-            ai_summary=summary_text,
-            ai_summary_status=status_value,
-            ai_summary_model=model_name,
-            ai_resolution_state=resolution_state,
-            ai_summary_updated_at=updated_at,
-            ai_tags=tags,
-            ai_tags_status=status_value,
-            ai_tags_model=model_name,
-            ai_tags_updated_at=updated_at,
+        stored = await _store(
+            status=status_value,
+            model=model_name,
+            summary=summary_text,
+            resolution=resolution_state,
+            tags=tags,
+            updated_at=datetime.now(timezone.utc),
+            release=True,
         )
-        await emit_ticket_updated_event(ticket_id, actor_type="system")
+        if stored:
+            await _emit_ai_refresh_update(ticket_id)
 
     try:
         response = await modules_service.trigger_module(
             "ollama",
             {"prompt": prompt},
+            background=not wait,
             on_complete=_apply_result,
         )
     except ValueError:
         await _set_terminal_status("skipped")
-        return
+        return "skipped"
     except Exception as exc:  # pragma: no cover - network interaction
         log_error("Ticket AI insights failed", ticket_id=ticket_id, error=str(exc))
         await _set_terminal_status("error")
-        return
+        return "error"
 
-    if str(response.get("status") or "").lower() == "skipped":
+    status_value = str(response.get("status") or "unknown").lower()
+    if status_value == "skipped":
         await _set_terminal_status("skipped")
+    return status_value
 
 
 _pending_ai_refreshes: dict[int, asyncio.Task[None]] = {}

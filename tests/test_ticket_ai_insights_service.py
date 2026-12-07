@@ -200,3 +200,94 @@ def test_schedule_ticket_ai_refresh_without_event_loop_is_noop():
     tickets_service.schedule_ticket_ai_refresh(13, delay=0)
 
     assert 13 not in tickets_service._pending_ai_refreshes
+
+
+@pytest.mark.anyio
+async def test_refresh_ticket_ai_insights_wait_runs_model_inline(monkeypatch):
+    updates: list[dict[str, Any]] = []
+    _install_ticket_fakes(
+        monkeypatch,
+        response='{"summary": "Inline", "resolution": "Likely In Progress", "tags": ["printer"]}',
+        prompts=[],
+        updates=updates,
+    )
+    backgrounds: list[bool] = []
+    original = tickets_service.modules_service.trigger_module
+
+    async def recording_trigger(slug, payload, *, background=True, on_complete=None):
+        backgrounds.append(background)
+        return await original(slug, payload, background=background, on_complete=on_complete)
+
+    monkeypatch.setattr(tickets_service.modules_service, "trigger_module", recording_trigger)
+
+    status = await tickets_service.refresh_ticket_ai_insights(5, wait=True)
+
+    assert backgrounds == [False]
+    assert status == "succeeded"
+    assert updates[-1]["ai_summary"] == "Inline"
+
+
+@pytest.mark.anyio
+async def test_superseded_insights_result_does_not_overwrite_newer_run(monkeypatch):
+    updates: list[dict[str, Any]] = []
+    _install_ticket_fakes(monkeypatch, response="{}", prompts=[], updates=updates)
+    pending: list[tuple[Any, str]] = []
+
+    async def deferred_trigger(slug, payload, *, background=True, on_complete=None):
+        pending.append((on_complete, f"run{len(pending) + 1}"))
+        return {"status": "pending"}
+
+    monkeypatch.setattr(tickets_service.modules_service, "trigger_module", deferred_trigger)
+    emitted: list[dict[str, Any]] = []
+
+    async def record_emit(*args, **kwargs):
+        emitted.append(kwargs)
+
+    monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", record_emit)
+
+    await tickets_service.refresh_ticket_ai_insights(21)
+    await tickets_service.refresh_ticket_ai_insights(21)
+
+    def result(summary: str) -> dict[str, Any]:
+        return {
+            "status": "succeeded",
+            "model": "llama3",
+            "response": {"summary": summary, "resolution": "Likely In Progress", "tags": ["printer"]},
+        }
+
+    newer_callback, _ = pending[1]
+    older_callback, _ = pending[0]
+    await newer_callback(result("Newer summary"))
+    await older_callback(result("Older summary"))
+
+    stored = [u["ai_summary"] for u in updates if u.get("ai_summary_status") == "succeeded"]
+    assert stored == ["Newer summary"]
+    assert len(emitted) == 1
+    assert emitted[0]["update_source"] == tickets_service.AI_REFRESH_UPDATE_SOURCE
+
+
+@pytest.mark.anyio
+async def test_insights_result_superseded_by_tags_refresh_keeps_summary(monkeypatch):
+    updates: list[dict[str, Any]] = []
+    _install_ticket_fakes(monkeypatch, response="{}", prompts=[], updates=updates)
+    callbacks: list[Any] = []
+
+    async def deferred_trigger(slug, payload, *, background=True, on_complete=None):
+        callbacks.append(on_complete)
+        return {"status": "pending"}
+
+    monkeypatch.setattr(tickets_service.modules_service, "trigger_module", deferred_trigger)
+
+    await tickets_service.refresh_ticket_ai_insights(22)
+    await tickets_service.refresh_ticket_ai_tags(22)
+    await callbacks[0](
+        {
+            "status": "succeeded",
+            "model": "llama3",
+            "response": {"summary": "Kept", "resolution": "Likely In Progress", "tags": ["vpn"]},
+        }
+    )
+
+    final = updates[-1]
+    assert final["ai_summary"] == "Kept"
+    assert "ai_tags" not in final
