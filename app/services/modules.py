@@ -6643,11 +6643,12 @@ async def _invoke_update_ticket(
                 key for key in shipment_keys if key in payload
             ]
 
-        # Emit ticket updated event
+        # Emit the ticket updated event so "Ticket updated" automations can react
+        # to changes made here; automations.handle_event skips any automation
+        # already in the current run chain, which prevents loops.
         await _tickets_service().emit_ticket_updated_event(
             ticket_id_int,
             actor_type="automation",
-            trigger_automations=False,
         )
     except Exception as exc:
         logger.error(

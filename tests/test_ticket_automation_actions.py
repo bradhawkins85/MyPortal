@@ -702,3 +702,26 @@ async def test_invoke_add_ticket_reply_empty_body():
             {"ticket_id": 1, "body": "   "},
             event_future=None,
         )
+
+
+@pytest.mark.asyncio
+async def test_invoke_update_ticket_triggers_ticket_updated_automations(
+    monkeypatch, mock_webhook_monitor, mock_record_success
+):
+    """Status changes made by an automation must reach 'Ticket updated' automations."""
+    from app.repositories import tickets as tickets_repo
+    from app.services import tickets as tickets_service
+
+    async def fake_get_ticket(ticket_id):
+        return {"id": ticket_id, "status": "new"}
+
+    monkeypatch.setattr(tickets_repo, "get_ticket", fake_get_ticket)
+    monkeypatch.setattr(tickets_repo, "update_ticket", AsyncMock())
+    mock_emit = AsyncMock()
+    monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", mock_emit)
+
+    await modules._invoke_update_ticket({}, {"ticket_id": 5, "status": "rename_ticket"})
+
+    mock_emit.assert_awaited_once()
+    assert mock_emit.await_args.kwargs["actor_type"] == "automation"
+    assert mock_emit.await_args.kwargs.get("trigger_automations", True) is True
