@@ -1,0 +1,7 @@
+{
+  "guid": "131fa1ae-7fe6-48b6-b012-22a72595631e",
+  "occurred_at": "2026-12-07T05:35Z",
+  "change_type": "Security",
+  "summary": "The tray chat window's build tools now use a patched file-matching library, so files the build is told to skip can no longer slip into the package when the build folder's path contains braces.",
+  "content_hash": "6b9ccebc662e5425012cdb217fea33b34b28768807b74f9cc733020211e6a014"
+}
