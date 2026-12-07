@@ -1078,6 +1078,12 @@
       if (table.id) {
         controllers.set(table.id, controller);
       }
+      // Tables built with the data_table macro carry data-table-id but no id;
+      // register them under it so their toolbar search box binds too.
+      const dataTableId = table.getAttribute('data-table-id');
+      if (dataTableId && !controllers.has(dataTableId)) {
+        controllers.set(dataTableId, controller);
+      }
       attachSorting(table, controller);
     });
     attachFilters(controllers);

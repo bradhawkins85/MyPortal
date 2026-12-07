@@ -267,5 +267,6 @@
 
 {% block scripts %}
   {{ super() }}
+  <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/unifi_talk_contacts.js') }}" defer></script>
 {% endblock %}

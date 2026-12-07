@@ -70,3 +70,11 @@ def test_hidden_filter_value_controls_stay_hidden() -> None:
 
     assert ".table-column-filter__panel [hidden] { display: none; }" in css
     assert ".ticket-column-filter__panel [hidden] { display: none; }" in css
+
+
+def test_macro_tables_bind_their_toolbar_search_by_data_table_id() -> None:
+    """data_table emits data-table-id but no id, so the search box must find it by that."""
+    javascript = (ROOT / "app/static/js/tables.js").read_text(encoding="utf-8")
+
+    assert "const dataTableId = table.getAttribute('data-table-id');" in javascript
+    assert "controllers.set(dataTableId, controller);" in javascript

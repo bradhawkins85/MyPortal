@@ -1,0 +1,7 @@
+{
+  "guid": "f3b04058-bcea-4ac2-8704-22c85e2da8b7",
+  "occurred_at": "2026-12-07T02:12Z",
+  "change_type": "Fix",
+  "summary": "The Talk contacts table can now be sorted by column, filtered by column and searched with the filter box.",
+  "content_hash": "76739e433ad39059c30b3de193647bee067d29754612e06d46e86d895a88587f"
+}

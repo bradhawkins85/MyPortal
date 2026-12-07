@@ -331,6 +331,10 @@ def test_page_lists_unmatched_contacts_with_actions(page, monkeypatch):
     assert 'formaction="/talk-contacts/remove"' in text
     assert 'id="tcr-data"' in text
     assert 'href="/talk-contacts" aria-current="page"' in text
+    # Sorting, column filters and the search box come from the shared table script.
+    assert "/static/js/tables.js" in text
+    assert 'data-table-id="talk-contacts"' in text
+    assert 'data-table-filter="talk-contacts"' in text
 
 
 def test_page_shows_talk_error(page, monkeypatch):
