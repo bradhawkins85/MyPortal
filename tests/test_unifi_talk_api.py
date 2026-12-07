@@ -373,3 +373,28 @@ async def test_concurrent_sessions_share_one_sign_in():
     await asyncio.gather(*(_list(transport) for _ in range(4)))
 
     assert state["logins"] == 1
+
+
+@pytest.mark.asyncio
+async def test_changed_password_signs_in_again_without_hashing_it(monkeypatch):
+    import time
+
+    def _no_hashing(*_args, **_kwargs):
+        raise AssertionError("the console password must not be hashed")
+
+    monkeypatch.setattr(unifi_talk_api, "hashlib", _no_hashing, raising=False)
+    transport, state, tokens = _counting_console(token_claims={"exp": int(time.time()) + 3600})
+
+    await _list(transport)
+    await _list(transport)
+    assert state["logins"] == 1
+
+    changed = {**SETTINGS, "console_password": "rotated"}
+    async with unifi_talk_api.open_session(changed, transport=transport) as session:
+        await session.list_contacts()
+    assert state["logins"] == 2
+    assert state["last_cookie"] == f"TOKEN={tokens[1]}"
+
+    key = unifi_talk_api._session_key("https://192.168.1.1", "portal", "rotated")
+    assert "rotated" not in key
+    assert len(unifi_talk_api._sessions) == 1

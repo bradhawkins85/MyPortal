@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
+import hmac
 import json
+import secrets
 import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -69,6 +70,10 @@ class _CachedSession:
 _sessions: dict[tuple[str, str, str], _CachedSession] = {}
 _blocked: dict[tuple[str, str, str], tuple[float, str]] = {}
 _sign_in_locks: dict[tuple[str, str, str], tuple[Any, asyncio.Lock]] = {}
+# The password last seen for each console login, with an opaque random id that
+# stands in for it in the keys above, so a changed password gets a fresh key
+# without the password itself (or a hash of it) being used as a key.
+_credential_ids: dict[tuple[str, str], tuple[str, str]] = {}
 
 
 def reset_session_cache() -> None:
@@ -76,10 +81,21 @@ def reset_session_cache() -> None:
     _sessions.clear()
     _blocked.clear()
     _sign_in_locks.clear()
+    _credential_ids.clear()
 
 
 def _session_key(base_url: str, username: str, password: str) -> tuple[str, str, str]:
-    return base_url, username, hashlib.sha256(password.encode()).hexdigest()
+    login = (base_url, username)
+    known = _credential_ids.get(login)
+    if known and hmac.compare_digest(known[0].encode(), password.encode()):
+        return base_url, username, known[1]
+    if known:
+        stale = (base_url, username, known[1])
+        _sessions.pop(stale, None)
+        _blocked.pop(stale, None)
+    credential_id = secrets.token_hex(16)
+    _credential_ids[login] = (password, credential_id)
+    return base_url, username, credential_id
 
 
 def _sign_in_lock(key: tuple[str, str, str]) -> asyncio.Lock:
