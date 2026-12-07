@@ -1,0 +1,7 @@
+{
+  "guid": "eac482f7-e736-47b7-8b68-69c06f5e318a",
+  "occurred_at": "2026-12-07T05:40Z",
+  "change_type": "Fix",
+  "summary": "Reprocess AI now waits for the new ticket summary and tags before later automation steps run, an older AI run can no longer overwrite a newer result, and stored AI results no longer re-trigger Reprocess AI in a loop.",
+  "content_hash": "259510ad9899efe8caa85db44ab5dd9efb4ef0e50aa3612ff6e8512161b6be4d"
+}
