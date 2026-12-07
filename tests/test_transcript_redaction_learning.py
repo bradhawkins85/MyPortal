@@ -412,7 +412,7 @@ async def test_applying_rules_records_a_run(sqlite_db, monkeypatch):
     monkeypatch.setattr(backfill, "redact_existing_transcriptions", fake_backfill)
     run = await real_start_apply(user_id=4)
     assert run["status"] == "running" and run["requested_by_user_id"] == 4
-    await learning._backfill_task
+    await learning._apply_state.task
     finished = await learning.latest_run()
     assert finished["status"] == "completed"
     assert finished["rows_changed"] == 3
@@ -425,7 +425,7 @@ async def test_failed_tables_mark_the_run_failed(sqlite_db, monkeypatch):
 
     monkeypatch.setattr(backfill, "redact_existing_transcriptions", fake_backfill)
     await real_start_apply(user_id=None)
-    await learning._backfill_task
+    await learning._apply_state.task
     finished = await learning.latest_run()
     assert finished["status"] == "failed"
     assert "tickets" in finished["error"]

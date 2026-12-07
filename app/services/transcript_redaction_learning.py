@@ -528,8 +528,15 @@ async def preview_rule(rule: LearnedRule) -> dict[str, Any]:
 
 RUN_STALE_AFTER_SECONDS = 2 * 60 * 60
 
-_backfill_task: asyncio.Task[None] | None = None
-_backfill_again = False
+@dataclass
+class _ApplyState:
+    """This worker's background pass applying rules to stored transcripts."""
+
+    task: asyncio.Task[None] | None = None
+    again: bool = False
+
+
+_apply_state = _ApplyState()
 
 
 def _now() -> datetime:
@@ -537,13 +544,12 @@ def _now() -> datetime:
 
 
 async def _run_backfill(run_id: int | None) -> None:
-    global _backfill_again
     from app.services import transcript_redaction_backfill
 
     changed = 0
     failed: list[str] = []
     while True:
-        _backfill_again = False
+        _apply_state.again = False
         try:
             summary = await transcript_redaction_backfill.redact_existing_transcriptions(force=True)
             changed += sum(value for key, value in summary.items() if isinstance(value, int) and key != "tickets_reindexed")
@@ -551,7 +557,7 @@ async def _run_backfill(run_id: int | None) -> None:
         except Exception as exc:
             log_error("Learned redaction backfill failed", error=type(exc).__name__)
             failed.append(type(exc).__name__)
-        if not _backfill_again:
+        if not _apply_state.again:
             break
     if run_id is None:
         return
@@ -572,9 +578,8 @@ async def start_apply(user_id: int | None = None) -> dict[str, Any] | None:
     :func:`latest_run`. A request while this worker is already applying rules
     joins that run, which then makes one more pass.
     """
-    global _backfill_task, _backfill_again
-    if _backfill_task is not None and not _backfill_task.done():
-        _backfill_again = True
+    if _apply_state.task is not None and not _apply_state.task.done():
+        _apply_state.again = True
         return await latest_run()
     run_id: int | None = None
     try:
@@ -586,7 +591,7 @@ async def start_apply(user_id: int | None = None) -> dict[str, Any] | None:
         )
     except Exception as exc:  # Still apply the rules if the run cannot be recorded.
         log_error("Unable to record transcript redaction run", error=type(exc).__name__)
-    _backfill_task = asyncio.create_task(_run_backfill(run_id), name="learned-transcript-redaction-backfill")
+    _apply_state.task = asyncio.create_task(_run_backfill(run_id), name="learned-transcript-redaction-backfill")
     return await latest_run()
 
 
