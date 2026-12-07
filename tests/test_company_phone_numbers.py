@@ -10,7 +10,7 @@ from app.core.database import db
 from app.repositories import company_phone_numbers
 from app.schemas.company_phone_numbers import CompanyPhoneNumberInput
 
-MIGRATION = Path("migrations/625_company_phone_numbers.sql")
+MIGRATION = Path("migrations/626_company_phone_numbers.sql")
 
 
 @pytest.mark.anyio
