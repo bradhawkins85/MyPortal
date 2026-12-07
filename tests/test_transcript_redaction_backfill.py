@@ -18,14 +18,17 @@ SCHEMA = """
 CREATE TABLE call_recordings (
     id INTEGER PRIMARY KEY, transcription TEXT, ai_summary TEXT,
     ai_match_reason TEXT, ai_should_create_ticket_reason TEXT,
-    transcription_redacted INTEGER NOT NULL DEFAULT 0
+    transcription_redacted INTEGER NOT NULL DEFAULT 0,
+    linked_ticket_id INTEGER, ai_matched_ticket_id INTEGER
 );
 CREATE TABLE voice_monitor_contents (attempt_id INTEGER PRIMARY KEY, transcript_text TEXT);
 CREATE TABLE webhook_events (id INTEGER PRIMARY KEY, name TEXT, response_body TEXT, last_error TEXT);
 CREATE TABLE webhook_event_attempts (
     id INTEGER PRIMARY KEY, event_id INTEGER, response_body TEXT, error_message TEXT
 );
-CREATE TABLE tickets (id INTEGER PRIMARY KEY, module_slug TEXT, description TEXT);
+CREATE TABLE tickets (
+    id INTEGER PRIMARY KEY, module_slug TEXT, description TEXT, ai_summary TEXT, resolution_steps TEXT
+);
 CREATE TABLE ticket_replies (
     id INTEGER PRIMARY KEY, ticket_id INTEGER, body TEXT, external_reference TEXT
 );
@@ -45,10 +48,10 @@ async def sqlite_db(monkeypatch):
     await conn.executescript(
         f"""
         INSERT INTO call_recordings VALUES
-            (1, '{CARD_TEXT}', 'Caller gave {CARD_TEXT}', NULL, NULL, 0),
-            (2, 'Printer is jammed, call 0412 345 678', 'Printer jam', NULL, NULL, 0),
-            (3, 'card is [REDACTED CARD NUMBER] thanks', NULL, NULL, NULL, 0),
-            (4, 'No numbers here', NULL, NULL, NULL, 1);
+            (1, '{CARD_TEXT}', 'Caller gave {CARD_TEXT}', NULL, NULL, 0, 31, NULL),
+            (2, 'Printer is jammed, call 0412 345 678', 'Printer jam', NULL, NULL, 0, NULL, 33),
+            (3, 'card is [REDACTED CARD NUMBER] thanks', NULL, NULL, NULL, 0, NULL, NULL),
+            (4, 'No numbers here', NULL, NULL, NULL, 1, NULL, NULL);
         INSERT INTO voice_monitor_contents VALUES (5, '{PASSPORT_TEXT}'), (6, NULL);
         INSERT INTO webhook_events VALUES
             (10, 'whisperx_transcription_1', '{{"text": "{CARD_TEXT}"}}', NULL),
@@ -57,13 +60,16 @@ async def sqlite_db(monkeypatch):
             (20, 10, '{{"text": "{CARD_TEXT}"}}', NULL),
             (21, 11, 'Order 4111 1111 1111 1111', NULL);
         INSERT INTO tickets VALUES
-            (30, 'call-recordings', '<p>{PASSPORT_TEXT}</p>'),
-            (31, NULL, 'Customer said {PASSPORT_TEXT}');
+            (30, 'call-recordings', '<p>{PASSPORT_TEXT}</p>', 'Summary: {CARD_TEXT}', NULL),
+            (31, NULL, 'Customer said {PASSPORT_TEXT}', 'Caller read {CARD_TEXT}', 'Took {PASSPORT_TEXT}'),
+            (32, NULL, 'Order {CARD_TEXT}', 'Order {CARD_TEXT}', NULL),
+            (33, NULL, 'Printer', 'Paid with {CARD_TEXT}', NULL);
         INSERT INTO ticket_replies VALUES
             (40, 31, '**Full Call Transcription:**\n\n{CARD_TEXT}', NULL),
             (41, 31, '**Transcription of vm.wav:**\n\n{CARD_TEXT}', NULL),
             (42, 31, 'AI notes: {CARD_TEXT}', 'call-recording:1'),
-            (43, 31, 'Tech note {CARD_TEXT}', NULL);
+            (43, 31, 'Tech note {CARD_TEXT}', NULL),
+            (44, 30, '<p><strong>Voicemail</strong></p><p><strong>Transcript</strong></p><p>{CARD_TEXT}</p>', NULL);
         """
     )
     await conn.commit()
@@ -112,7 +118,13 @@ async def test_backfill_redacts_transcripts_and_their_copies(sqlite_db):
         sqlite_db, "SELECT response_body FROM webhook_event_attempts WHERE id = 20"
     )
     assert PASSPORT in await _value(sqlite_db, "SELECT description FROM tickets WHERE id = 30")
-    for reply_id in (40, 41, 42):
+    assert CARD in await _value(sqlite_db, "SELECT ai_summary FROM tickets WHERE id = 30")
+    # Tickets a call was linked or AI-matched to: AI-written text is redacted.
+    assert CARD in await _value(sqlite_db, "SELECT ai_summary FROM tickets WHERE id = 31")
+    assert PASSPORT in await _value(sqlite_db, "SELECT resolution_steps FROM tickets WHERE id = 31")
+    assert CARD in await _value(sqlite_db, "SELECT ai_summary FROM tickets WHERE id = 33")
+    assert summary["linked_tickets"] == 2
+    for reply_id in (40, 41, 42, 44):
         body = await _value(sqlite_db, f"SELECT body FROM ticket_replies WHERE id = {reply_id}")
         assert CARD in body and "4111" not in body
 
@@ -123,8 +135,10 @@ async def test_backfill_redacts_transcripts_and_their_copies(sqlite_db):
     )
     assert "PA1234567" in await _value(sqlite_db, "SELECT description FROM tickets WHERE id = 31")
     assert "4111" in await _value(sqlite_db, "SELECT body FROM ticket_replies WHERE id = 43")
+    assert "4111" in await _value(sqlite_db, "SELECT description FROM tickets WHERE id = 32")
+    assert "4111" in await _value(sqlite_db, "SELECT ai_summary FROM tickets WHERE id = 32")
 
-    assert sorted(sqlite_db.queued) == [30, 31]
+    assert sorted(sqlite_db.queued) == [30, 31, 33]
 
 
 @pytest.mark.anyio("asyncio")

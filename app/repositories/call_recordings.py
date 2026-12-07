@@ -100,7 +100,17 @@ def _parse_participant_names(value: Any) -> list[dict[str, str]] | None:
 def _map_recording_row(row: dict[str, Any]) -> dict[str, Any]:
     """Map database row to recording dict with proper type conversions."""
     mapped = dict(row)
-    
+
+    # Redact on read too, so a transcript shown anywhere (ticket page, Call
+    # Recordings, API) never exposes details saved before redaction existed.
+    for field in ("transcription", "ai_summary", "ai_match_reason", "ai_should_create_ticket_reason"):
+        if isinstance(mapped.get(field), str):
+            mapped[field] = redact_sensitive_text(mapped[field])
+    if "transcription" in mapped:
+        mapped["transcription_redacted"] = bool(mapped.get("transcription_redacted")) or contains_redactions(
+            mapped["transcription"]
+        )
+
     # Convert datetime fields
     if "call_date" in mapped and mapped["call_date"]:
         mapped["call_date"] = _coerce_datetime(mapped["call_date"])

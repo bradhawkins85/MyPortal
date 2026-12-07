@@ -22,7 +22,7 @@ from app.core.database import db
 from app.core.logging import log_error, log_info
 from app.services.transcript_redaction import contains_redactions, redact_sensitive_text
 
-REDACTION_RULES_VERSION = 2
+REDACTION_RULES_VERSION = 3
 STATE_NAME = "call_transcriptions"
 BATCH_SIZE = 200
 
@@ -95,24 +95,45 @@ _TARGETS: tuple[_Target, ...] = (
         label="ticket_replies",
         select_sql=(
             "SELECT id, ticket_id, body FROM ticket_replies WHERE id > ? AND "
-            "(body LIKE ? OR body LIKE ? OR external_reference LIKE ?) ORDER BY id LIMIT ?"
+            "(body LIKE ? OR body LIKE ? OR body LIKE ? OR external_reference LIKE ?) ORDER BY id LIMIT ?"
         ),
         update_sql="UPDATE ticket_replies SET body = ? WHERE id = ?",
         columns=("body",),
         key="id",
-        filters=("%**Full Call Transcription:**%", "%**Transcription of %", "call-recording:%"),
+        filters=(
+            "%**Full Call Transcription:**%",
+            "%**Transcription of %",
+            # Voicemail tickets copy their description, transcript included, into the first reply.
+            "%<p><strong>Transcript</strong></p>%",
+            "call-recording:%",
+        ),
         rag_ticket_column="ticket_id",
     ),
     _Target(
         label="tickets",
         select_sql=(
-            "SELECT id, description FROM tickets WHERE id > ? AND module_slug = ? "
-            "ORDER BY id LIMIT ?"
+            "SELECT id, description, ai_summary, resolution_steps FROM tickets "
+            "WHERE id > ? AND module_slug = ? ORDER BY id LIMIT ?"
         ),
-        update_sql="UPDATE tickets SET description = ? WHERE id = ?",
-        columns=("description",),
+        update_sql="UPDATE tickets SET description = ?, ai_summary = ?, resolution_steps = ? WHERE id = ?",
+        columns=("description", "ai_summary", "resolution_steps"),
         key="id",
         filters=("call-recordings",),
+        rag_ticket_column="id",
+    ),
+    # Tickets a call was filed into keep their own description, but their AI
+    # summary and resolution steps may have been written from the transcript.
+    _Target(
+        label="linked_tickets",
+        select_sql=(
+            "SELECT id, ai_summary, resolution_steps FROM tickets WHERE id > ? AND ("
+            "id IN (SELECT linked_ticket_id FROM call_recordings WHERE linked_ticket_id IS NOT NULL) "
+            "OR id IN (SELECT ai_matched_ticket_id FROM call_recordings WHERE ai_matched_ticket_id IS NOT NULL)"
+            ") ORDER BY id LIMIT ?"
+        ),
+        update_sql="UPDATE tickets SET ai_summary = ?, resolution_steps = ? WHERE id = ?",
+        columns=("ai_summary", "resolution_steps"),
+        key="id",
         rag_ticket_column="id",
     ),
 )
