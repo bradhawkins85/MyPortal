@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
+import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -31,6 +34,12 @@ REQUEST_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 # otherwise nginx answers 504 and shows its "upgrade in progress" page.
 OVERALL_TIMEOUT_SECONDS = 45.0
 _MAX_TEXT_PREVIEW = 2000
+# UniFi OS throttles sign-in, so a session token is reused until shortly
+# before it expires instead of signing in for every request.
+_TOKEN_FALLBACK_LIFETIME_SECONDS = 30 * 60
+_TOKEN_EXPIRY_MARGIN_SECONDS = 120
+_RATE_LIMIT_BACKOFF_SECONDS = 5 * 60
+_REJECTED_BACKOFF_SECONDS = 60
 
 
 class UnifiTalkConfigurationError(Exception):
@@ -39,6 +48,47 @@ class UnifiTalkConfigurationError(Exception):
 
 class UnifiTalkAPIError(Exception):
     """The Talk console could not be reached or refused the request."""
+
+
+class _SignInBlocked(UnifiTalkAPIError):
+    """Sign-in was refused; MyPortal waits ``retry_after`` seconds before trying again."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+@dataclass
+class _CachedSession:
+    token: str
+    csrf: str
+    expires_at: float
+
+
+# Per worker process, keyed by console and credentials.
+_sessions: dict[tuple[str, str, str], _CachedSession] = {}
+_blocked: dict[tuple[str, str, str], tuple[float, str]] = {}
+_sign_in_locks: dict[tuple[str, str, str], tuple[Any, asyncio.Lock]] = {}
+
+
+def reset_session_cache() -> None:
+    """Forget reused sessions and sign-in back-offs (for tests and settings changes)."""
+    _sessions.clear()
+    _blocked.clear()
+    _sign_in_locks.clear()
+
+
+def _session_key(base_url: str, username: str, password: str) -> tuple[str, str, str]:
+    return base_url, username, hashlib.sha256(password.encode()).hexdigest()
+
+
+def _sign_in_lock(key: tuple[str, str, str]) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    entry = _sign_in_locks.get(key)
+    if entry is None or entry[0] is not loop:
+        entry = (loop, asyncio.Lock())
+        _sign_in_locks[key] = entry
+    return entry[1]
 
 
 def normalise_console_url(value: Any) -> str:
@@ -57,16 +107,38 @@ def normalise_console_url(value: Any) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _csrf_from_jwt(token: str) -> str:
+def _jwt_claims(token: str) -> Mapping[str, Any]:
     try:
         payload_segment = token.split(".")[1]
         padded = payload_segment + "=" * (-len(payload_segment) % 4)
         claims = json.loads(base64.urlsafe_b64decode(padded))
     except (IndexError, ValueError, TypeError):
-        return ""
-    if not isinstance(claims, Mapping):
-        return ""
-    return str(claims.get("csrfToken") or "")
+        return {}
+    return claims if isinstance(claims, Mapping) else {}
+
+
+def _csrf_from_jwt(token: str) -> str:
+    return str(_jwt_claims(token).get("csrfToken") or "")
+
+
+def _token_expires_at(token: str, now: float) -> float:
+    """When to stop reusing ``token``: its ``exp`` claim less a margin, or a fallback."""
+    try:
+        exp = float(_jwt_claims(token).get("exp"))
+    except (TypeError, ValueError):
+        return now + _TOKEN_FALLBACK_LIFETIME_SECONDS
+    remaining = min(exp - now, 12 * 60 * 60)
+    if remaining <= 0:
+        return now
+    return now + remaining - min(_TOKEN_EXPIRY_MARGIN_SECONDS, remaining / 2)
+
+
+def _retry_after_seconds(response: httpx.Response) -> float:
+    try:
+        seconds = float(response.headers.get("retry-after", ""))
+    except ValueError:
+        return _RATE_LIMIT_BACKOFF_SECONDS
+    return min(max(seconds, 30.0), 60.0 * 60)
 
 
 def _summarise_payload(data: Any) -> dict[str, Any]:
@@ -132,14 +204,15 @@ async def _sign_in(
         raise UnifiTalkAPIError(f"Could not reach the Unifi console: {exc}") from exc
 
     if response.status_code == 429:
-        raise UnifiTalkAPIError(
-            "The Unifi console is rate limiting sign-in after repeated failures. "
-            "Wait a few minutes before trying again."
+        raise _SignInBlocked(
+            "The Unifi console is limiting sign-ins (too many recent sign-in attempts).",
+            _retry_after_seconds(response),
         )
     if response.status_code in {401, 403}:
-        raise UnifiTalkAPIError(
+        raise _SignInBlocked(
             "The Unifi console rejected the sign-in. Check the username and password "
-            "of a local UniFi OS account (cloud/SSO accounts cannot sign in here)."
+            "of a local UniFi OS account (cloud/SSO accounts cannot sign in here).",
+            _REJECTED_BACKOFF_SECONDS,
         )
     if response.is_redirect:
         location = response.headers.get("location") or "another address"
@@ -168,13 +241,11 @@ async def _sign_in(
     return token, csrf
 
 
-async def _get_talk_endpoint(
-    client: httpx.AsyncClient, name: str, headers: Mapping[str, str]
-) -> dict[str, Any]:
+async def _get_talk_endpoint(session: "TalkSession", name: str) -> dict[str, Any]:
     path = f"{TALK_API_PREFIX}/{name}"
     result: dict[str, Any] = {"path": path}
     try:
-        response = await client.get(path, headers=dict(headers))
+        response = await session.send("GET", path)
     except httpx.HTTPError as exc:
         result.update(ok=False, status_code=None, error=str(exc))
         return result
@@ -234,24 +305,125 @@ def _contacts_from_payload(data: Any) -> list[dict[str, Any]]:
     return [dict(item) for item in data if isinstance(item, Mapping)]
 
 
+class _ConsoleAuth:
+    """Signs in to the console only when no reusable session token is held."""
+
+    def __init__(self, client: httpx.AsyncClient, base_url: str, username: str, password: str) -> None:
+        self._client = client
+        self._base_url = base_url
+        self._username = username
+        self._password = password
+        self._key = _session_key(base_url, username, password)
+        self._current: _CachedSession | None = None
+
+    def _cached(self) -> _CachedSession | None:
+        cached = _sessions.get(self._key)
+        if cached and cached.expires_at > time.time():
+            return cached
+        return None
+
+    def _check_blocked(self) -> None:
+        blocked = _blocked.get(self._key)
+        if not blocked:
+            return
+        until, reason = blocked
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            _blocked.pop(self._key, None)
+            return
+        minutes = max(1, int(remaining // 60) + (1 if remaining % 60 else 0))
+        raise UnifiTalkAPIError(
+            f"{reason} MyPortal will not try to sign in again for about "
+            f"{minutes} minute{'' if minutes == 1 else 's'}."
+        )
+
+    async def session(self, *, stale: _CachedSession | None = None) -> _CachedSession:
+        """A usable session, signing in if there is none (or only ``stale``).
+
+        Once this session has a token it keeps using it until the console
+        answers 401; expiry is only checked when picking up a shared token.
+        """
+        if self._current and self._current is not stale:
+            return self._current
+        cached = self._cached()
+        if cached and cached is not stale:
+            self._current = cached
+            return cached
+        async with _sign_in_lock(self._key):
+            cached = self._cached()
+            if cached and cached is not stale:
+                self._current = cached
+                return cached
+            self._check_blocked()
+            try:
+                token, csrf = await _sign_in(self._client, self._username, self._password)
+            except _SignInBlocked as exc:
+                _sessions.pop(self._key, None)
+                _blocked[self._key] = (time.monotonic() + exc.retry_after, str(exc))
+                raise
+            finally:
+                self._client.cookies.clear()
+            fresh = _CachedSession(token=token, csrf=csrf, expires_at=_token_expires_at(token, time.time()))
+            _sessions[self._key] = fresh
+            self._current = fresh
+            logger.info("Signed in to the Unifi console", console=self._base_url)
+            return fresh
+
+    def headers(self, session: _CachedSession) -> dict[str, str]:
+        headers = {
+            "Accept": "application/json",
+            "Cookie": f"TOKEN={session.token}",
+            "Origin": self._base_url,
+        }
+        if session.csrf:
+            headers["X-CSRF-Token"] = session.csrf
+        return headers
+
+    def forget(self, session: _CachedSession) -> None:
+        if self._current is session:
+            self._current = None
+        if _sessions.get(self._key) is session:
+            _sessions.pop(self._key, None)
+
+
 class TalkSession:
     """A signed-in session against the Talk contact API.
 
     Paths and bodies follow requests captured from the Talk web UI: contacts
     are created in bulk under ``contacts``, updated by numeric id under
     ``contact/{id}`` and deleted by uuid through ``contact/delete``.
+
+    The console's session token is shared between sessions in this worker and
+    reused until it expires; a 401 signs in again once and repeats the request.
     """
 
-    def __init__(self, client: httpx.AsyncClient, headers: Mapping[str, str]) -> None:
+    def __init__(self, client: httpx.AsyncClient, auth: _ConsoleAuth) -> None:
         self._client = client
-        self._headers = dict(headers)
+        self._auth = auth
+
+    async def send(self, method: str, url: str, body: Any = None) -> httpx.Response:
+        session = await self._auth.session()
+        response = await self._client.request(
+            method, url, headers=self._auth.headers(session), json=body
+        )
+        if response.status_code == 401:
+            self._auth.forget(session)
+            session = await self._auth.session(stale=session)
+            response = await self._client.request(
+                method, url, headers=self._auth.headers(session), json=body
+            )
+            if response.status_code == 401:
+                self._auth.forget(session)
+        updated_csrf = response.headers.get("x-updated-csrf-token")
+        if updated_csrf:
+            session.csrf = updated_csrf
+        self._client.cookies.clear()
+        return response
 
     async def _request(self, method: str, path: str, body: Any = None) -> Any:
         url = f"{TALK_API_PREFIX}/{path}"
         try:
-            response = await self._client.request(
-                method, url, headers=self._headers, json=body
-            )
+            response = await self.send(method, url, body)
         except httpx.HTTPError as exc:
             raise UnifiTalkAPIError(f"Could not reach the Unifi console: {exc}") from exc
         if not response.is_success:
@@ -292,7 +464,7 @@ async def open_session(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[TalkSession]:
-    """Sign in to the console and yield a :class:`TalkSession`."""
+    """Yield a :class:`TalkSession`, reusing this worker's console session if valid."""
 
     base_url, username, password, verify = _connection_settings(settings)
     async with httpx.AsyncClient(
@@ -302,16 +474,9 @@ async def open_session(
         follow_redirects=False,
         transport=transport,
     ) as client:
-        token, csrf = await _sign_in(client, username, password)
-        client.cookies.clear()
-        headers = {
-            "Accept": "application/json",
-            "Cookie": f"TOKEN={token}",
-            "Origin": base_url,
-        }
-        if csrf:
-            headers["X-CSRF-Token"] = csrf
-        yield TalkSession(client, headers)
+        auth = _ConsoleAuth(client, base_url, username, password)
+        await auth.session()
+        yield TalkSession(client, auth)
 
 
 async def _fetch_contacts(
@@ -329,7 +494,7 @@ async def _fetch_contacts(
     base_url = normalise_console_url(settings.get("console_url"))
     async with open_session(settings, transport=transport) as session:
         endpoints = {
-            name: await _get_talk_endpoint(session._client, name, session._headers)
+            name: await _get_talk_endpoint(session, name)
             for name in CONTACT_ENDPOINTS
         }
 

@@ -18,6 +18,14 @@ SETTINGS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_console_sessions():
+    """Each test signs in afresh; reused sessions and back-offs are per worker."""
+    unifi_talk_api.reset_session_cache()
+    yield
+    unifi_talk_api.reset_session_cache()
+
+
 def _jwt(claims: dict) -> str:
     body = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"eyJhbGciOiJIUzI1NiJ9.{body}.sig"
@@ -93,7 +101,7 @@ async def test_fetch_contacts_falls_back_to_jwt_csrf_claim():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_code", "message"),
-    [(401, "rejected the sign-in"), (429, "rate limiting")],
+    [(401, "rejected the sign-in"), (429, "limiting sign-ins")],
 )
 async def test_fetch_contacts_reports_sign_in_failures(status_code, message):
     transport, seen, _ = _console(login_status=status_code)
@@ -259,3 +267,109 @@ async def test_missing_token_error_describes_response_without_values():
     assert "returned no session token" in message
     assert "HTTP 200" in message and "text/html" in message and "unifises" in message
     assert "secretvalue" not in message
+
+
+def _counting_console(*, token_claims=None, login_responses=None, contacts_status=None):
+    """A console that counts sign-ins; ``contacts_status`` lists statuses to answer in turn."""
+    state = {"logins": 0, "gets": 0}
+    tokens = []
+    login_responses = list(login_responses or [])
+    contacts_status = list(contacts_status or [])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth/login":
+            state["logins"] += 1
+            if login_responses:
+                return login_responses.pop(0)
+            token = _jwt({"csrfToken": f"csrf-{state['logins']}", **(token_claims or {})})
+            tokens.append(token)
+            return httpx.Response(200, json={}, headers={"set-cookie": f"TOKEN={token}; Path=/"})
+        state["gets"] += 1
+        state["last_cookie"] = request.headers.get("cookie")
+        status = contacts_status.pop(0) if contacts_status else 200
+        return httpx.Response(status, json=[] if status == 200 else {"error": "x"})
+
+    return httpx.MockTransport(handler), state, tokens
+
+
+async def _list(transport):
+    async with unifi_talk_api.open_session(SETTINGS, transport=transport) as session:
+        return await session.list_contacts()
+
+
+@pytest.mark.asyncio
+async def test_session_token_is_reused_between_sessions():
+    import time
+
+    transport, state, tokens = _counting_console(token_claims={"exp": int(time.time()) + 3600})
+
+    for _ in range(5):
+        await _list(transport)
+
+    assert state["logins"] == 1
+    assert state["gets"] == 5
+    assert state["last_cookie"] == f"TOKEN={tokens[0]}"
+
+
+@pytest.mark.asyncio
+async def test_expired_token_signs_in_again():
+    import time
+
+    transport, state, _ = _counting_console(token_claims={"exp": int(time.time()) - 5})
+
+    await _list(transport)
+    await _list(transport)
+
+    assert state["logins"] == 2  # one per session: an expired token is not shared
+
+
+@pytest.mark.asyncio
+async def test_unauthorised_request_signs_in_once_and_retries():
+    transport, state, tokens = _counting_console(contacts_status=[401, 200])
+
+    assert await _list(transport) == []
+
+    assert state["logins"] == 2
+    assert state["last_cookie"] == f"TOKEN={tokens[1]}"
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_sign_in_backs_off_without_calling_console(monkeypatch):
+    import time
+
+    transport, state, _ = _counting_console(
+        login_responses=[httpx.Response(429, headers={"retry-after": "120"})]
+    )
+
+    with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="limiting sign-ins"):
+        await _list(transport)
+    with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="about 2 minutes"):
+        await _list(transport)
+    assert state["logins"] == 1
+
+    later = time.monotonic() + 121
+    monkeypatch.setattr(unifi_talk_api.time, "monotonic", lambda: later)
+    assert await _list(transport) == []
+    assert state["logins"] == 2
+
+
+@pytest.mark.asyncio
+async def test_rejected_sign_in_is_not_retried_immediately():
+    transport, state, _ = _counting_console(login_responses=[httpx.Response(401)])
+
+    for _ in range(3):
+        with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="rejected the sign-in"):
+            await _list(transport)
+
+    assert state["logins"] == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_sessions_share_one_sign_in():
+    import asyncio
+
+    transport, state, _ = _counting_console()
+
+    await asyncio.gather(*(_list(transport) for _ in range(4)))
+
+    assert state["logins"] == 1

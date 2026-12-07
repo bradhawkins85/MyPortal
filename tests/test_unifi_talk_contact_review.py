@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.services import unifi_talk_api
+
 from app.repositories import companies as companies_repo
 from app.repositories import staff as staff_repo
 from app.repositories import unifi_talk_contact_links as links_repo
@@ -427,3 +429,11 @@ async def test_fill_blank_contact_fields_only_updates_empty_fields(monkeypatch):
     assert [params for _, params in executed] == [("+61755000000", 5), ("bob@acme.example", 5)]
     assert all("IS NULL OR" in sql for sql, _ in executed)
     assert requested == [{}]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_console_sessions():
+    """Each test signs in afresh; reused sessions and back-offs are per worker."""
+    unifi_talk_api.reset_session_cache()
+    yield
+    unifi_talk_api.reset_session_cache()
