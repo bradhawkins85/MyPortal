@@ -4493,6 +4493,26 @@
       }
     }
 
+    function renderTranscript(trigger, data) {
+      renderCallTranscriptLines(contentElement, data.transcription);
+      if (modal.dataset.callTranscriptCanRedact !== 'true' || !window.MyPortalTranscriptRedaction) {
+        return;
+      }
+      window.MyPortalTranscriptRedaction.attach(contentElement, {
+        recordingId: data.recording_id,
+        transcription: data.transcription,
+        onUpdate: (recording) => {
+          data.transcription = recording.transcription || '';
+          data.ai_summary = recording.ai_summary;
+          const preview = trigger.parentElement?.querySelector('[data-call-transcript-preview]');
+          if (preview) {
+            preview.textContent = data.transcription;
+          }
+          renderTranscript(trigger, data);
+        },
+      });
+    }
+
     function openModal(trigger, data) {
       activeTrigger = trigger;
       titleElement.textContent = data.title || 'Call transcription';
@@ -4511,7 +4531,7 @@
         meta.push(data.file_name);
       }
       metaElement.textContent = meta.join(' · ');
-      renderCallTranscriptLines(contentElement, data.transcription);
+      renderTranscript(trigger, data);
       if (window.MyPortalCallSummary) {
         window.MyPortalCallSummary.mount(modal.querySelector('[data-call-summary]'), {
           recordingId: data.recording_id,

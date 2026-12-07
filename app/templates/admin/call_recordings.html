@@ -142,14 +142,35 @@
         </div>
       </div>
     </section>
+
+    <section class="card card--panel trx-rules" aria-labelledby="trx-rules-title" data-trx-rules>
+      <header class="trx-rules__header">
+        <div>
+          <h2 class="trx-rules__title" id="trx-rules-title">Redaction rules</h2>
+          <p class="trx-rules__subtitle">Information MyPortal hides in call transcriptions, on top of card, bank and ID numbers. Rules apply as transcripts are saved and shown; apply them to past transcriptions to update stored text and ticket copies.</p>
+        </div>
+        <div class="trx-rules__actions">
+          <button type="button" class="button button--ghost" data-trx-rules-apply>Apply to past transcriptions</button>
+          <button type="button" class="button button--primary" data-trx-rule-add aria-haspopup="dialog" aria-controls="trx-rule-modal">+ Add rule</button>
+        </div>
+      </header>
+      <p class="trx-rules__run" data-trx-rules-run role="status" aria-live="polite" hidden></p>
+      <div class="trx-rules__toolbar" data-trx-rules-toolbar hidden>
+        <label class="visually-hidden" for="trx-rules-search">Search rules</label>
+        <input type="search" id="trx-rules-search" class="form-input" placeholder="Search rules" data-trx-rules-search />
+      </div>
+      <p class="text-muted" data-trx-rules-status role="status" aria-live="polite">Loading redaction rules…</p>
+      <ul class="trx-rules__list" data-trx-rules-list hidden></ul>
+      <p class="text-muted" data-trx-rules-no-results hidden>No rules match your search.</p>
+    </section>
   </div>
 
   <!-- View Transcript Modal -->
-  <dialog id="transcript-modal" class="modal" aria-labelledby="transcript-modal-title">
+  <div id="transcript-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="transcript-modal-title" hidden>
     <div class="modal__content modal__content--transcript">
       <header class="modal__header">
         <h2 class="modal__title" id="transcript-modal-title">Call Transcription</h2>
-        <button type="button" class="modal__close" data-close-modal aria-label="Close">
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
           <svg viewBox="0 0 24 24" focusable="false">
             <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
           </svg>
@@ -169,14 +190,17 @@
         <div id="transcript-content" class="transcript-content"></div>
       </div>
     </div>
-  </dialog>
+  </div>
+
+  {% include "partials/transcript_redaction_modal.html" %}
+  {% include "admin/_call_redaction_rule_modals.html" %}
 
   <!-- Link to Ticket Modal -->
-  <dialog id="link-ticket-modal" class="modal" aria-labelledby="link-ticket-modal-title">
+  <div id="link-ticket-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="link-ticket-modal-title" hidden>
     <div class="modal__content">
       <header class="modal__header">
         <h2 class="modal__title" id="link-ticket-modal-title">Link to Ticket</h2>
-        <button type="button" class="modal__close" data-close-modal aria-label="Close">
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
           <svg viewBox="0 0 24 24" focusable="false">
             <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
           </svg>
@@ -198,18 +222,18 @@
         </div>
       </div>
       <footer class="modal__footer">
-        <button type="button" class="button button--ghost" data-close-modal>Cancel</button>
+        <button type="button" class="button button--ghost" data-close-modal data-modal-close>Cancel</button>
         <button type="button" class="button button--primary" id="link-ticket-btn">Link to Ticket</button>
       </footer>
     </div>
-  </dialog>
+  </div>
 
   <!-- Create Ticket Modal -->
-  <dialog id="create-ticket-modal" class="modal" aria-labelledby="create-ticket-modal-title">
+  <div id="create-ticket-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="create-ticket-modal-title" hidden>
     <div class="modal__content">
       <header class="modal__header">
         <h2 class="modal__title" id="create-ticket-modal-title">Create Ticket from Recording</h2>
-        <button type="button" class="modal__close" data-close-modal aria-label="Close">
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
           <svg viewBox="0 0 24 24" focusable="false">
             <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
           </svg>
@@ -224,11 +248,11 @@
         </div>
       </div>
       <footer class="modal__footer">
-        <button type="button" class="button button--ghost" data-close-modal>Cancel</button>
+        <button type="button" class="button button--ghost" data-close-modal data-modal-close>Cancel</button>
         <button type="button" class="button button--primary" id="create-ticket-btn">Create Ticket</button>
       </footer>
     </div>
-  </dialog>
+  </div>
 
   <script>
     function showGlobalToast(message, variant = 'info', options = {}) {
@@ -603,6 +627,40 @@
       return badges[status] || '<span class="badge">Unknown</span>';
     }
 
+    function renderTranscriptLines(content, recordingId, rawTranscript) {
+      if (!rawTranscript) {
+        content.innerHTML = '<p class="text-muted">No transcription available</p>';
+        return;
+      }
+      const lines = rawTranscript.split('\n');
+      content.innerHTML = lines.map(line => {
+        const isCaller = /\*\*Caller:\*\*/i.test(line);
+        const isCallee = /\*\*Callee:\*\*/i.test(line);
+        const cls = isCaller ? 'transcript-line transcript-line--caller'
+                  : isCallee ? 'transcript-line transcript-line--callee'
+                  : 'transcript-line';
+        // Use placeholder to safely inject <strong> tags after HTML escaping
+        const marked = line.replace(/\*\*(Caller|Callee):\*\*/gi, '\x00BOLD_$1\x00');
+        const escaped = marked
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        const formatted = escaped.replace(/\x00BOLD_(Caller|Callee)\x00/gi, '<strong>$1:</strong>');
+        return `<div class="${cls}">${formatted}</div>`;
+      }).join('');
+      if (window.MyPortalTranscriptRedaction) {
+        window.MyPortalTranscriptRedaction.attach(content, {
+          recordingId,
+          transcription: rawTranscript,
+          onUpdate: (updated) => {
+            renderTranscriptLines(content, updated.id, updated.transcription || '');
+            loadRecordings();
+            if (window.MyPortalRedactionRules) window.MyPortalRedactionRules.reload();
+          },
+        });
+      }
+    }
+
     async function viewTranscript(recordingId) {
       try {
         const response = await fetch(`/api/call-recordings/${recordingId}`);
@@ -637,26 +695,7 @@
         `;
         
         const rawTranscript = recording.transcription || '';
-        if (!rawTranscript) {
-          content.innerHTML = '<p class="text-muted">No transcription available</p>';
-        } else {
-          const lines = rawTranscript.split('\n');
-          content.innerHTML = lines.map(line => {
-            const isCaller = /\*\*Caller:\*\*/i.test(line);
-            const isCallee = /\*\*Callee:\*\*/i.test(line);
-            const cls = isCaller ? 'transcript-line transcript-line--caller'
-                      : isCallee ? 'transcript-line transcript-line--callee'
-                      : 'transcript-line';
-            // Use placeholder to safely inject <strong> tags after HTML escaping
-            const marked = line.replace(/\*\*(Caller|Callee):\*\*/gi, '\x00BOLD_$1\x00');
-            const escaped = marked
-              .replace(/&/g, '&amp;')
-              .replace(/</g, '&lt;')
-              .replace(/>/g, '&gt;');
-            const formatted = escaped.replace(/\x00BOLD_(Caller|Callee)\x00/gi, '<strong>$1:</strong>');
-            return `<div class="${cls}">${formatted}</div>`;
-          }).join('');
-        }
+        renderTranscriptLines(content, recording.id, rawTranscript);
         
         window.MyPortalCallSummary.mount(modal.querySelector('[data-call-summary]'), {
           recordingId: recording.id,
@@ -666,7 +705,7 @@
           canGenerate: true,
         });
 
-        modal.showModal();
+        modal.hidden = false;
       } catch (error) {
         console.error('Error viewing transcript:', error);
         showGlobalToast('Failed to load transcript', 'error');
@@ -697,7 +736,7 @@
         
         // Show the modal
         const modal = document.getElementById('create-ticket-modal');
-        modal.showModal();
+        modal.hidden = false;
       } catch (error) {
         console.error('Error loading companies:', error);
         showGlobalToast('Failed to load companies', 'error');
@@ -721,7 +760,7 @@
         
         // Only show the modal after data is ready
         const modal = document.getElementById('link-ticket-modal');
-        modal.showModal();
+        modal.hidden = false;
       } catch (error) {
         console.error('Error loading recording:', error);
         showGlobalToast('Failed to load recording details', 'error');
@@ -923,7 +962,7 @@
         if (!response.ok) throw new Error('Failed to link recording');
         
         showGlobalToast('Recording linked to ticket successfully!', 'success');
-        document.getElementById('link-ticket-modal').close();
+        document.getElementById('link-ticket-modal').hidden = true;
         loadRecordings();
       } catch (error) {
         console.error('Error linking recording:', error);
@@ -958,7 +997,7 @@
         const ticketLabel = result.ticket_number || result.ticket_id || '';
         const note = result.ai_summary_pending ? ' The AI summary will be added shortly.' : '';
         showGlobalToast(`Ticket #${ticketLabel} created.${note}`, 'success');
-        document.getElementById('create-ticket-modal').close();
+        document.getElementById('create-ticket-modal').hidden = true;
         loadRecordings();
       } catch (error) {
         console.error('Error creating ticket:', error);
@@ -973,7 +1012,8 @@
     // Close modal handlers
     document.querySelectorAll('[data-close-modal]').forEach(btn => {
       btn.addEventListener('click', (e) => {
-        e.target.closest('dialog').close();
+        const modal = e.currentTarget.closest('.modal');
+        if (modal) modal.hidden = true;
       });
     });
 
@@ -1211,6 +1251,13 @@
       background-color: rgba(16, 185, 129, 0.10);
     }
 
+    #transcript-modal,
+    #link-ticket-modal,
+    #create-ticket-modal {
+      color: #f8fafc;
+      color-scheme: dark;
+    }
+
     /* Ensure modal header elements are white */
     #transcript-modal .modal__title,
     #link-ticket-modal .modal__title,
@@ -1327,4 +1374,6 @@
   <!-- Load tables.js for sorting and filtering functionality -->
   <script src="{{ static_url('/static/js/tables.js') }}"></script>
   <script src="{{ static_url('/static/js/call_summary.js') }}"></script>
+  <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}"></script>
+  <script src="{{ static_url('/static/js/call_redaction_rules.js') }}"></script>
 {% endblock %}

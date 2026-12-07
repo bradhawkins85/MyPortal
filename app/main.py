@@ -337,6 +337,7 @@ _ticket_dashboard_reference_cache: dict[str, Any] = {
 _ticket_dashboard_reference_lock = asyncio.Lock()
 _matrix_sync_task: asyncio.Task[None] | None = None
 _transcript_redaction_task: asyncio.Task[None] | None = None
+_learned_redaction_refresh_task: asyncio.Task[None] | None = None
 _M365_PROVISION_PKCE_TTL_SECONDS = 600
 _m365_provision_pkce_cache: dict[str, tuple[str, datetime]] = {}
 _m365_provision_pkce_lock = asyncio.Lock()
@@ -3591,7 +3592,13 @@ async def on_startup() -> None:
         log_error("Erasure ledger check failed at startup", error=type(exc).__name__)
     log_info("Application startup phase complete", phase="erasure_ledger")
 
-    from app.services import transcript_redaction_backfill
+    from app.services import transcript_redaction_backfill, transcript_redaction_learning
+
+    try:
+        # Install technician-taught rules before anything is redacted.
+        await transcript_redaction_learning.load_rules()
+    except Exception as exc:
+        log_error("Unable to load learned transcript redaction rules", error=type(exc).__name__)
 
     async def _redact_existing_transcriptions() -> None:
         try:
@@ -3603,6 +3610,10 @@ async def on_startup() -> None:
     global _transcript_redaction_task
     _transcript_redaction_task = asyncio.create_task(
         _redact_existing_transcriptions(), name="transcript-redaction-backfill"
+    )
+    global _learned_redaction_refresh_task
+    _learned_redaction_refresh_task = asyncio.create_task(
+        transcript_redaction_learning.refresh_loop(), name="learned-transcript-redaction-refresh"
     )
 
     if settings.matrix_enabled:
@@ -3708,6 +3719,9 @@ async def on_shutdown() -> None:
         # The backfill is idempotent and resumes on the next start.
         _transcript_redaction_task.cancel()
         await asyncio.gather(_transcript_redaction_task, return_exceptions=True)
+    if _learned_redaction_refresh_task is not None and not _learned_redaction_refresh_task.done():
+        _learned_redaction_refresh_task.cancel()
+        await asyncio.gather(_learned_redaction_refresh_task, return_exceptions=True)
     if settings.matrix_enabled:
         from app.services import matrix_sync, matrix_ai_waiting_assistant
         matrix_sync.stop_sync_loop()

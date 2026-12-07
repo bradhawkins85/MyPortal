@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Optional
 
-from app.api.dependencies.auth import require_super_admin
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+
+from app.api.dependencies.auth import require_helpdesk_technician, require_super_admin
 from app.api.dependencies.database import require_database
 from app.repositories import call_recordings as call_recordings_repo
 from app.schemas.call_recordings import (
@@ -18,8 +20,19 @@ from app.schemas.call_recordings import (
     ParticipantNamesRequest,
     TicketNeedRequest,
     TranscriptionRequest,
+    TranscriptRedactionPreview,
+    TranscriptRedactionRequest,
+    TranscriptRedactionResponse,
+    TranscriptRedactionRuleCreate,
+    TranscriptRedactionRuleCreateResponse,
+    TranscriptRedactionRuleDefinition,
+    TranscriptRedactionRuleResponse,
+    TranscriptRedactionRuleUpdate,
+    TranscriptRedactionRun,
 )
+from app.services import audit as audit_service
 from app.services import call_recordings as call_recordings_service
+from app.services import transcript_redaction_learning
 
 
 router = APIRouter(prefix="/api/call-recordings", tags=["Call Recordings"])
@@ -84,6 +97,185 @@ async def summarize_call_recording_statuses(
         linked_ticket_id=linked_ticket_id,
     )
     return CallRecordingStatusSummary.model_validate(summary)
+
+
+@router.get("/redaction-rules", response_model=list[TranscriptRedactionRuleResponse])
+async def list_transcript_redaction_rules(
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """List redaction rules technicians have taught MyPortal (super admin only).
+
+    Exact phrases are kept only as fingerprints, so no redacted value is returned.
+    """
+    rules = await transcript_redaction_learning.list_rules()
+    return [TranscriptRedactionRuleResponse.model_validate(rule) for rule in rules]
+
+
+def _rule_error(exc: transcript_redaction_learning.RedactionError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+
+async def _rule_response(rule_id: int) -> TranscriptRedactionRuleResponse:
+    for rule in await transcript_redaction_learning.list_rules():
+        if rule["id"] == rule_id:
+            return TranscriptRedactionRuleResponse.model_validate(rule)
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redaction rule not found")
+
+
+def _run_response(run: dict | None) -> TranscriptRedactionRun | None:
+    return TranscriptRedactionRun.model_validate(run) if run else None
+
+
+@router.post(
+    "/redaction-rules",
+    response_model=TranscriptRedactionRuleCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_transcript_redaction_rule(
+    payload: TranscriptRedactionRuleCreate,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Add a redaction rule (super admin only).
+
+    The rule hides matching text whenever a transcript is saved or shown. With
+    ``apply`` set, every active rule is also applied to stored transcripts and
+    their copies in the background. Exact words are kept only as a fingerprint.
+    """
+    try:
+        rule_id = await transcript_redaction_learning.create_rule(
+            kind=payload.kind,
+            category=payload.category,
+            label=payload.label,
+            text=payload.text,
+            keyword=payload.keyword,
+            user_id=current_user.get("id"),
+        )
+    except transcript_redaction_learning.RedactionError as exc:
+        raise _rule_error(exc) from None
+    run = await transcript_redaction_learning.start_apply(current_user.get("id")) if payload.apply else None
+    await audit_service.log_action(
+        action="call_recording.redaction_rule.create",
+        user_id=current_user.get("id"),
+        entity_type="transcript_redaction_rule",
+        entity_id=rule_id,
+        # Never log the words or example themselves.
+        metadata={"kind": payload.kind, "category": payload.category, "apply": payload.apply},
+        request=request,
+    )
+    return TranscriptRedactionRuleCreateResponse(rule=await _rule_response(rule_id), run=_run_response(run))
+
+
+@router.post("/redaction-rules/preview", response_model=TranscriptRedactionPreview)
+async def preview_transcript_redaction_rule(
+    payload: TranscriptRedactionRuleDefinition,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Show what a new rule would remove from stored transcripts, without saving it (super admin only)."""
+    try:
+        rule, _definition, _marker = transcript_redaction_learning.rule_from_definition(
+            kind=payload.kind,
+            category=payload.category,
+            label=payload.label,
+            text=payload.text,
+            keyword=payload.keyword,
+        )
+    except transcript_redaction_learning.RedactionError as exc:
+        raise _rule_error(exc) from None
+    return TranscriptRedactionPreview.model_validate(await transcript_redaction_learning.preview_rule(rule))
+
+
+@router.post("/redaction-rules/apply", response_model=TranscriptRedactionRun, status_code=status.HTTP_202_ACCEPTED)
+async def apply_transcript_redaction_rules(
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Apply every active rule to past transcripts and their copies in tickets (super admin only).
+
+    Runs in the background; follow it with ``GET /redaction-rules/runs/latest``.
+    """
+    run = await transcript_redaction_learning.start_apply(current_user.get("id"))
+    await audit_service.log_action(
+        action="call_recording.redaction_rules.apply",
+        user_id=current_user.get("id"),
+        entity_type="transcript_redaction_run",
+        entity_id=run.get("id") if run else None,
+        request=request,
+    )
+    if not run:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Unable to start applying rules")
+    return _run_response(run)
+
+
+@router.get("/redaction-rules/runs/latest", response_model=Optional[TranscriptRedactionRun])
+async def latest_transcript_redaction_run(
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """The most recent pass applying rules to past transcripts, or null (super admin only)."""
+    return _run_response(await transcript_redaction_learning.latest_run())
+
+
+@router.post("/redaction-rules/{rule_id}/preview", response_model=TranscriptRedactionPreview)
+async def preview_saved_transcript_redaction_rule(
+    rule_id: int,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Show what a saved rule would still remove from stored transcripts (super admin only)."""
+    rule = await transcript_redaction_learning.get_rule(rule_id)
+    if not rule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redaction rule not found")
+    return TranscriptRedactionPreview.model_validate(await transcript_redaction_learning.preview_rule(rule))
+
+
+@router.patch("/redaction-rules/{rule_id}", response_model=TranscriptRedactionRuleResponse)
+async def update_transcript_redaction_rule(
+    rule_id: int,
+    payload: TranscriptRedactionRuleUpdate,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Turn a redaction rule on or off (super admin only). Text already hidden stays hidden."""
+    if not await transcript_redaction_learning.set_rule_enabled(rule_id, payload.enabled):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redaction rule not found")
+    await audit_service.log_action(
+        action="call_recording.redaction_rule.update",
+        user_id=current_user.get("id"),
+        entity_type="transcript_redaction_rule",
+        entity_id=rule_id,
+        new_value={"enabled": payload.enabled},
+        request=request,
+    )
+    return await _rule_response(rule_id)
+
+
+@router.delete("/redaction-rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_transcript_redaction_rule(
+    rule_id: int,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Stop applying a learned redaction rule (super admin only).
+
+    Text already redacted stays redacted.
+    """
+    if not await transcript_redaction_learning.delete_rule(rule_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redaction rule not found")
+    await audit_service.log_action(
+        action="call_recording.redaction_rule.delete",
+        user_id=current_user.get("id"),
+        entity_type="transcript_redaction_rule",
+        entity_id=rule_id,
+        request=request,
+    )
+    return None
 
 
 @router.post("/sync", response_model=dict[str, int | str | list[str]])
@@ -436,3 +628,56 @@ async def create_ticket_from_recording(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+
+@router.post("/{recording_id}/redactions", response_model=TranscriptRedactionResponse)
+async def redact_transcript_selection(
+    recording_id: int,
+    payload: TranscriptRedactionRequest,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_helpdesk_technician),
+):
+    """Redact part of one transcript line, and optionally learn to redact similar text.
+
+    Super admins can redact any recording; helpdesk technicians can redact
+    recordings linked to a ticket. Offsets are measured on the line as shown
+    (``transcription.split("\\n")[line_index]``) and ``text`` must match it.
+    """
+    existing = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    if not existing or (not current_user.get("is_super_admin") and not existing.get("linked_ticket_id")):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call recording not found")
+    try:
+        result = await transcript_redaction_learning.redact_selection(
+            recording_id,
+            line_index=payload.line_index,
+            start=payload.start,
+            end=payload.end,
+            text=payload.text,
+            category=payload.category,
+            label=payload.label,
+            learn=payload.learn,
+            keyword=payload.keyword,
+            user_id=current_user.get("id"),
+        )
+    except LookupError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call recording not found") from None
+    except transcript_redaction_learning.RedactionError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+
+    await audit_service.log_action(
+        action="call_recording.transcript.redact",
+        user_id=current_user.get("id"),
+        entity_type="call_recording",
+        entity_id=recording_id,
+        # Never log the redacted text itself.
+        metadata={"category": payload.category, "learn": payload.learn, "rule_id": result["rule_id"]},
+        request=request,
+    )
+    recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+    return TranscriptRedactionResponse(
+        recording=CallRecordingResponse.model_validate(recording),
+        marker=result["marker"],
+        rule_id=result["rule_id"],
+        learned=result["rule_id"] is not None,
+    )

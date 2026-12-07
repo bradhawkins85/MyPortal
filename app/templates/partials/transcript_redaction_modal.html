@@ -1,0 +1,115 @@
+{#
+  Redact part of one call transcription line and, optionally, teach MyPortal
+  to redact similar information in future. Driven by
+  static/js/call_transcript_redaction.js; include it after the transcript
+  modal so it stacks above it.
+#}
+<div
+  class="modal trx-modal"
+  id="transcript-redact-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="trx-modal-title"
+  aria-describedby="trx-modal-subtitle"
+  hidden
+  data-trx-modal
+>
+  <form class="modal__panel modal__panel--wide trx-editor" data-trx-form novalidate>
+    <header class="modal__header trx-editor__header">
+      <div>
+        <p class="trx-editor__eyebrow">Redact transcription</p>
+        <h2 class="modal__title" id="trx-modal-title">Hide sensitive information</h2>
+        <p class="trx-editor__subtitle" id="trx-modal-subtitle" data-trx-subtitle>Choose the words to hide in this line.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close data-trx-close aria-label="Close redaction editor">×</button>
+    </header>
+
+    <div class="modal__body trx-editor__body">
+      <div class="trx-editor__main">
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">1. Choose the words to hide</legend>
+          <p class="trx-step__help">Select a word, then another word to include everything between them.</p>
+          <div class="trx-words" role="group" aria-label="Words in this line" data-trx-words></div>
+          <p class="trx-error" role="alert" data-trx-error="selection" hidden></p>
+        </fieldset>
+
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">2. What is it?</legend>
+          <div class="trx-choice-list">
+            <label class="trx-choice">
+              <input type="radio" name="category" value="card" />
+              <span><strong>Card number</strong><span class="text-muted">Payment card, security code or expiry</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="bank" />
+              <span><strong>Bank account</strong><span class="text-muted">BSB, account or routing number</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="id" />
+              <span><strong>ID number</strong><span class="text-muted">Passport, licence, tax file or Medicare</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="password" checked />
+              <span><strong>Password or PIN</strong><span class="text-muted">Sign-in details, codes and secrets</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="personal" />
+              <span><strong>Personal details</strong><span class="text-muted">Home address, date of birth and similar</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="other" />
+              <span><strong>Something else</strong><span class="text-muted">Name it yourself</span></span>
+            </label>
+          </div>
+          <div class="form-field trx-step__extra" data-trx-label-field hidden>
+            <label class="form-label" for="trx-label">Name for this information</label>
+            <input class="form-input" id="trx-label" name="label" maxlength="40" autocomplete="off" placeholder="e.g. Customer number" />
+            <p class="trx-step__help">Shown in the transcript as <code>[REDACTED <span data-trx-label-preview>INFORMATION</span>]</code>.</p>
+          </div>
+        </fieldset>
+
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">3. Should MyPortal learn from this?</legend>
+          <div class="trx-choice-list trx-choice-list--learn">
+            <label class="trx-choice">
+              <input type="radio" name="learn" value="once" checked />
+              <span><strong>Just this call</strong><span class="text-muted">Hide it here and in this call's ticket only</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="learn" value="phrase" />
+              <span><strong>This exact text in any call</strong><span class="text-muted">Best for a password, address or account that comes up again</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="learn" value="context" />
+              <span><strong>Similar text after these words</strong><span class="text-muted">e.g. any customer number said after &ldquo;customer number&rdquo;</span></span>
+            </label>
+            <label class="trx-choice" data-trx-shape-choice>
+              <input type="radio" name="learn" value="shape" />
+              <span><strong>Anything shaped like this</strong><span class="text-muted" data-trx-shape-help>Same pattern of letters and digits, wherever it appears</span></span>
+            </label>
+          </div>
+          <div class="form-field trx-step__extra" data-trx-keyword-field hidden>
+            <label class="form-label" for="trx-keyword">Words that come just before it</label>
+            <input class="form-input" id="trx-keyword" name="keyword" maxlength="120" autocomplete="off" placeholder="e.g. customer number" />
+            <p class="trx-step__help">MyPortal hides text shaped like <code data-trx-shape>—</code> said within a few words after these.</p>
+          </div>
+          <p class="trx-error" role="alert" data-trx-error="learn" hidden></p>
+        </fieldset>
+      </div>
+
+      <aside class="trx-preview" aria-labelledby="trx-preview-title">
+        <p class="trx-preview__eyebrow" id="trx-preview-title">Preview</p>
+        <div class="trx-preview__line" data-trx-preview></div>
+        <p class="trx-preview__summary" role="status" aria-live="polite" data-trx-summary></p>
+        <p class="trx-preview__note">The audio recording is not changed. Learned exact text is kept only as a fingerprint, never as the text itself.</p>
+      </aside>
+    </div>
+
+    <footer class="modal__footer trx-editor__footer">
+      <p class="trx-error" role="alert" data-trx-error="form" hidden></p>
+      <span class="trx-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-trx-close>Cancel</button>
+      <button type="submit" class="button button--primary" data-trx-submit>Redact</button>
+    </footer>
+  </form>
+</div>

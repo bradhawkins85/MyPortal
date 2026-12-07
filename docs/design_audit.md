@@ -62,7 +62,7 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `admin/business_continuity_plan_editor.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `admin/business_continuity_plans.html` | PASS | n/a | n/a |  |
 | `admin/business_hours.html` | OK | n/a | n/a |  |
-| `admin/call_recordings.html` | PASS | n/a | FAIL (3/3 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close; modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close; modal(dialog): uses <dialog> not <d... |
+| `admin/call_recordings.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
 | `admin/calls.html` | OK | n/a | n/a |  |
 | `admin/change_approval_matrix.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `admin/change_log.html` | OK | n/a | n/a |  |
@@ -385,7 +385,6 @@ structure documented in the Modals section of `docs/wiki/developer/Design Guidel
 - [ ] `admin/automation.html` — FAIL (2/2 non-conforming)
 - [ ] `admin/automations.html` — FAIL (1/1 non-conforming)
 - [ ] `admin/backup_jobs.html` — FAIL (1/2 non-conforming)
-- [ ] `admin/call_recordings.html` — FAIL (3/3 non-conforming)
 - [ ] `admin/company_edit.html` — FAIL (4/6 non-conforming)
 - [ ] `admin/m365_mail.html` — FAIL (2/2 non-conforming)
 - [ ] `admin/modules.html` — FAIL (5/5 non-conforming)
