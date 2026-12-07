@@ -66,6 +66,9 @@ def _write_pack(tmp_path: Path, slug: str, version: str, response: str) -> None:
                 routers=(router,),
             )
             """).lstrip())
+    # Bytecode caches are keyed on whole-second mtime and size, so a rewrite
+    # of the same length within a second would otherwise import the old pack.
+    shutil.rmtree(pkg_dir / "__pycache__", ignore_errors=True)
 
 
 @pytest.fixture

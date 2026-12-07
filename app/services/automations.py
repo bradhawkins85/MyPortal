@@ -473,10 +473,17 @@ async def _record_legacy_action_exception(
 # cannot fill, so they reach the module as entered.  Custom LLM prompt
 # instructions are trusted prompt text: rendering {{ticket.*}} into them would
 # let customer content bypass the prompt's untrusted-data boundary, so ticket
-# data reaches that module only through its own untrusted records.
+# data reaches that module only through its own untrusted records.  Its
+# attachment selector stays as entered too, so ticket content cannot widen
+# which files are sent to the model.
 _UNRENDERED_PAYLOAD_KEYS: dict[str, tuple[str, ...]] = {
     "rmm-script": ("values",),
-    "ai-custom-prompt": ("instructions", "desired_outcome", "choices"),
+    "ai-custom-prompt": (
+        "instructions",
+        "desired_outcome",
+        "choices",
+        "include_attachments",
+    ),
 }
 
 

@@ -145,6 +145,8 @@ pyopenssl==26.4.0
     # via webauthn
 pyotp==2.10.0
     # via myportal (pyproject.toml)
+pypdf==7.3.0
+    # via myportal (pyproject.toml)
 pyphen==0.18.1
     # via weasyprint
 python-dateutil==2.9.0.post0
@@ -220,6 +222,8 @@ webencodings==0.6.1
     #   tinycss2
     #   tinyhtml5
 websockets==16.1.1
-    # via uvicorn
+    # via
+    #   myportal (pyproject.toml)
+    #   uvicorn
 zopfli==0.4.3
     # via fonttools
