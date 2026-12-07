@@ -390,3 +390,30 @@ async def test_repository_queries_bind_every_value(monkeypatch):
     await csat_repo.list_due_tickets(resolved_before=since, resolved_after=since, limit=5)
     for sql, params in calls:
         assert sql.count("%s") == len(params)
+
+
+@pytest.mark.asyncio
+async def test_save_settings_does_not_insert_when_unchanged_row_exists(monkeypatch):
+    # MySQL returns 0 affected rows for an UPDATE that changes nothing; the
+    # settings row still exists, so inserting id 1 again would be a duplicate key.
+    monkeypatch.setattr(csat_repo.db, "execute_rowcount", AsyncMock(return_value=0))
+    monkeypatch.setattr(csat_repo.db, "fetch_one", AsyncMock(return_value={"id": 1}))
+    execute = AsyncMock()
+    monkeypatch.setattr(csat_repo.db, "execute", execute)
+    await csat_repo.save_settings(
+        enabled=False, delay_minutes=60, low_score_threshold=2, expiry_days=14, enabled_at=None
+    )
+    execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_save_settings_inserts_when_row_missing(monkeypatch):
+    monkeypatch.setattr(csat_repo.db, "execute_rowcount", AsyncMock(return_value=0))
+    monkeypatch.setattr(csat_repo.db, "fetch_one", AsyncMock(return_value=None))
+    execute = AsyncMock()
+    monkeypatch.setattr(csat_repo.db, "execute", execute)
+    await csat_repo.save_settings(
+        enabled=False, delay_minutes=60, low_score_threshold=2, expiry_days=14, enabled_at=None
+    )
+    execute.assert_awaited_once()
+    assert "INSERT INTO csat_settings" in execute.await_args.args[0]

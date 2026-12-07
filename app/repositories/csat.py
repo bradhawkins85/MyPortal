@@ -60,7 +60,9 @@ async def save_settings(
         "expiry_days = %s, enabled_at = %s WHERE id = 1",
         (1 if enabled else 0, delay_minutes, low_score_threshold, expiry_days, enabled_at),
     )
-    if not updated:
+    # MySQL reports 0 affected rows when the values are unchanged, so a zero
+    # rowcount does not mean the settings row is missing.
+    if not updated and not await db.fetch_one("SELECT id FROM csat_settings WHERE id = 1"):
         await db.execute(
             "INSERT INTO csat_settings (id, enabled, delay_minutes, low_score_threshold, "
             "expiry_days, enabled_at) VALUES (1, %s, %s, %s, %s, %s)",
