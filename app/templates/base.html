@@ -1038,7 +1038,7 @@
               </a>
             </li>
           {% endif %}
-          {% if module_enabled.get('unifi-talk', false) and (is_super_admin or (is_helpdesk_technician | default(false))) %}
+          {% if (module_enabled | default({})).get('unifi-talk', false) and (is_super_admin or (is_helpdesk_technician | default(false))) %}
             <li class="menu__item" data-module-slug="unifi-talk">
               <a href="/talk-contacts" {% if current_path.startswith('/talk-contacts') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true">
