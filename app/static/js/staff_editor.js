@@ -178,7 +178,12 @@
     }
 
     function isDirty() {
-      return changedControls().length > 0;
+      if (changedControls().length > 0) {
+        return true;
+      }
+      // Controls removed since opening (e.g. a deleted phone number row) are changes too.
+      const current = readState();
+      return Array.from(snapshot.keys()).some((key) => !current.has(key));
     }
 
     // ----- tabs ------------------------------------------------------------

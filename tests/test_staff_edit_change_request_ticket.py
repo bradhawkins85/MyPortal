@@ -56,6 +56,11 @@ async def test_staff_rw_edit_creates_ticket_instead_of_updating_staff(monkeypatc
 
     monkeypatch.setattr(handlers, "_load_staff_context", fake_load_context)
     monkeypatch.setattr(handlers.staff_repo, "get_staff_by_id", AsyncMock(return_value=existing))
+    monkeypatch.setattr(
+        handlers.staff_phone_numbers_repo,
+        "list_for_staff",
+        AsyncMock(return_value=[{"id": 1, "staff_id": 55, "label": "Desk", "phone": "0290000000"}]),
+    )
     update_mock = AsyncMock()
     monkeypatch.setattr(handlers.staff_repo, "update_staff", update_mock)
     create_ticket_mock = AsyncMock(return_value=created_ticket)
@@ -70,6 +75,10 @@ async def test_staff_rw_edit_creates_ticket_instead_of_updating_staff(monkeypatc
                 "department": "Projects",
                 "street": "2 New St",
                 "customFields": {"Desk": "B2"},
+                "phoneNumbers": [
+                    {"label": "Desk", "phone": "0290000000"},
+                    {"label": "Home", "phone": "0291111111"},
+                ],
             }
         ),
     )
@@ -87,6 +96,10 @@ async def test_staff_rw_edit_creates_ticket_instead_of_updating_staff(monkeypatc
     assert "[Employment / Organisation] Department: Support -> Projects" in create_kwargs["description"]
     assert "[Address] Street: 1 Old St -> 2 New St" in create_kwargs["description"]
     assert "[Custom fields] Desk: A1 -> B2" in create_kwargs["description"]
+    assert (
+        "[Identity] Additional phone numbers: Desk: 0290000000 -> Desk: 0290000000; Home: 0291111111"
+        in create_kwargs["description"]
+    )
 
 
 @pytest.mark.anyio
@@ -116,6 +129,11 @@ async def test_staff_rw_edit_rejects_changed_workflow_lifecycle_fields(monkeypat
 
     monkeypatch.setattr(handlers, "_load_staff_context", fake_load_context)
     monkeypatch.setattr(handlers.staff_repo, "get_staff_by_id", AsyncMock(return_value=existing))
+    monkeypatch.setattr(
+        handlers.staff_phone_numbers_repo,
+        "list_for_staff",
+        AsyncMock(return_value=[{"id": 1, "staff_id": 55, "label": "Desk", "phone": "0290000000"}]),
+    )
     monkeypatch.setattr(handlers.tickets_service, "create_ticket", AsyncMock())
 
     with pytest.raises(HTTPException) as exc:

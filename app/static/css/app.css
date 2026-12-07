@@ -6792,6 +6792,41 @@ body:has(.stf-modal.is-visible) {
   color: var(--hf-muted);
 }
 
+.stf-phones__help,
+.stf-phones__empty {
+  margin: 0;
+}
+
+.stf-phones__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stf-phones__list:empty {
+  display: none;
+}
+
+.stf-phones__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-gap-roomy);
+  align-items: end;
+}
+
+@media (max-width: 640px) {
+  .stf-phones__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stf-phones__remove {
+    justify-self: start;
+  }
+}
+
 .stf-section-stack {
   display: flex;
   flex-direction: column;

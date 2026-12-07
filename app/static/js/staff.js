@@ -499,6 +499,79 @@
       m365_last_sign_in: getField('edit-m365-last-sign-in'),
     };
 
+    const phonesSection = editModal ? editModal.querySelector('[data-stf-phones]') : null;
+    const phonesList = phonesSection ? phonesSection.querySelector('[data-stf-phones-list]') : null;
+    const phonesEmpty = phonesSection ? phonesSection.querySelector('[data-stf-phones-empty]') : null;
+    const phonesTemplate = phonesSection ? phonesSection.querySelector('template[data-stf-phone-template]') : null;
+    const phonesAddButton = phonesSection ? phonesSection.querySelector('[data-stf-phones-add]') : null;
+    let phoneRowCounter = 0;
+
+    function updatePhonesEmptyState() {
+      if (phonesEmpty && phonesList) {
+        phonesEmpty.hidden = phonesList.children.length > 0;
+      }
+    }
+
+    function addPhoneRow(entry, { focus = false } = {}) {
+      if (!phonesList || !phonesTemplate) {
+        return;
+      }
+      const fragment = phonesTemplate.content.cloneNode(true);
+      const row = fragment.querySelector('[data-stf-phone-row]');
+      const labelInput = fragment.querySelector('[data-stf-phone-label]');
+      const numberInput = fragment.querySelector('[data-stf-phone-number]');
+      phoneRowCounter += 1;
+      const labelId = `edit-phone-label-${phoneRowCounter}`;
+      const numberId = `edit-phone-number-${phoneRowCounter}`;
+      labelInput.id = labelId;
+      numberInput.id = numberId;
+      fragment.querySelector('[data-stf-phone-label-for]').setAttribute('for', labelId);
+      fragment.querySelector('[data-stf-phone-number-for]').setAttribute('for', numberId);
+      labelInput.value = (entry && entry.label) || '';
+      numberInput.value = (entry && entry.phone) || '';
+      const removeButton = fragment.querySelector('[data-stf-phone-remove]');
+      if (removeButton) {
+        removeButton.addEventListener('click', () => {
+          row.remove();
+          updatePhonesEmptyState();
+          editForm?.dispatchEvent(new Event('input', { bubbles: true }));
+          if (phonesAddButton) {
+            phonesAddButton.focus();
+          }
+        });
+      }
+      phonesList.appendChild(fragment);
+      updatePhonesEmptyState();
+      if (focus) {
+        labelInput.focus();
+      }
+    }
+
+    function renderPhoneRows(numbers) {
+      if (!phonesList) {
+        return;
+      }
+      phonesList.innerHTML = '';
+      (Array.isArray(numbers) ? numbers : []).forEach((entry) => addPhoneRow(entry));
+      updatePhonesEmptyState();
+    }
+
+    function collectPhoneNumbers() {
+      if (!phonesList) {
+        return null;
+      }
+      return Array.from(phonesList.querySelectorAll('[data-stf-phone-row]'))
+        .map((row) => ({
+          label: (row.querySelector('[data-stf-phone-label]')?.value || '').trim(),
+          phone: (row.querySelector('[data-stf-phone-number]')?.value || '').trim(),
+        }))
+        .filter((entry) => entry.phone);
+    }
+
+    if (phonesAddButton) {
+      phonesAddButton.addEventListener('click', () => addPhoneRow(null, { focus: true }));
+    }
+
     bindModalDismissal(editModal);
     bindModalDismissal(addModal);
     bindModalDismissal(offboardingModal);
@@ -1059,6 +1132,7 @@
       }
       setValue(editFields.email, member.email);
       setValue(editFields.mobile_phone, member.mobile_phone);
+      renderPhoneRows(member.phone_numbers);
       setValue(editFields.date_onboarded, member.date_onboarded ? member.date_onboarded.slice(0, 10) : '');
       setValue(editFields.date_offboarded, member.date_offboarded ? member.date_offboarded.slice(0, 16) : '');
       if (editFields.enabled) {
@@ -1389,6 +1463,10 @@
           managerName: editFields.manager_name ? editFields.manager_name.value : '',
           customFields: {},
         };
+        const phoneNumbers = collectPhoneNumbers();
+        if (phoneNumbers) {
+          payload.phoneNumbers = phoneNumbers;
+        }
         if (flags && flags.isSuperAdmin) {
           payload.dateOnboarded = editFields.date_onboarded ? editFields.date_onboarded.value : '';
           payload.dateOffboarded = editFields.date_offboarded ? editFields.date_offboarded.value : '';
