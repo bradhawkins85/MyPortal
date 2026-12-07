@@ -208,6 +208,7 @@ class TranscriptRedactionRuleResponse(BaseModel):
     source_recording_id: Optional[int] = None
     created_by_user_id: Optional[int] = None
     created_by_name: Optional[str] = None
+    enabled: bool = True
     created_at: Optional[datetime] = None
 
 
@@ -216,3 +217,69 @@ class TranscriptRedactionResponse(BaseModel):
     marker: str
     rule_id: Optional[int] = None
     learned: bool = False
+
+
+class TranscriptRedactionRuleDefinition(BaseModel):
+    """A redaction rule as an admin describes it on the Call Recordings page."""
+
+    kind: Literal["phrase", "context", "shape"] = Field(
+        description="phrase: these exact words; context: text shaped like the example after the keyword; "
+        "shape: anything shaped like the example"
+    )
+    category: Literal["card", "bank", "id", "password", "personal", "other"]
+    label: Optional[str] = Field(default=None, max_length=60, description="Name for 'other' information")
+    text: str = Field(
+        min_length=1,
+        max_length=200,
+        description="The exact words (phrase), or an example of the information (context, shape). Never stored.",
+    )
+    keyword: Optional[str] = Field(default=None, max_length=120, description="Words said just before it (context)")
+
+
+class TranscriptRedactionRuleCreate(TranscriptRedactionRuleDefinition):
+    apply: bool = Field(default=False, description="Also apply every active rule to past transcripts")
+
+
+class TranscriptRedactionRuleUpdate(BaseModel):
+    enabled: bool
+
+
+class TranscriptRedactionRun(BaseModel):
+    id: int
+    status: str
+    requested_by_user_id: Optional[int] = None
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    rows_changed: Optional[int] = None
+    error: Optional[str] = None
+
+
+class TranscriptRedactionSnippet(BaseModel):
+    before: str
+    match: str
+    after: str
+    marker: str
+
+
+class TranscriptRedactionPreviewItem(BaseModel):
+    recording_id: int
+    call_date: Optional[datetime] = None
+    file_name: Optional[str] = None
+    phone_number: Optional[str] = None
+    linked_ticket_id: Optional[int] = None
+    match_count: int
+    snippets: list[TranscriptRedactionSnippet]
+
+
+class TranscriptRedactionPreview(BaseModel):
+    marker: str
+    scanned: int
+    recordings: int
+    matches: int
+    truncated: bool
+    results: list[TranscriptRedactionPreviewItem]
+
+
+class TranscriptRedactionRuleCreateResponse(BaseModel):
+    rule: TranscriptRedactionRuleResponse
+    run: Optional[TranscriptRedactionRun] = None

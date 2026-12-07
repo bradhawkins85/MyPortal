@@ -24,7 +24,8 @@ CREATE TABLE call_recordings (
     id INTEGER PRIMARY KEY, transcription TEXT, ai_summary TEXT,
     ai_match_reason TEXT, ai_should_create_ticket_reason TEXT,
     transcription_redacted INTEGER NOT NULL DEFAULT 0,
-    linked_ticket_id INTEGER, ai_matched_ticket_id INTEGER
+    linked_ticket_id INTEGER, ai_matched_ticket_id INTEGER,
+    call_date TEXT, file_name TEXT, phone_number TEXT
 );
 CREATE TABLE tickets (
     id INTEGER PRIMARY KEY, module_slug TEXT, description TEXT, ai_summary TEXT, resolution_steps TEXT
@@ -76,7 +77,10 @@ async def sqlite_db(monkeypatch):
     await conn.commit()
     monkeypatch.setattr(learning, "db", database)
     monkeypatch.setattr(learning, "_phrase_key", lambda: KEY)
-    monkeypatch.setattr(learning, "schedule_backfill", lambda: None)
+    async def no_apply(user_id=None):
+        return None
+
+    monkeypatch.setattr(learning, "start_apply", no_apply)
     queued: list[int] = []
 
     async def fake_enqueue(source_type, source_id, **kwargs):
@@ -303,7 +307,8 @@ def test_redaction_rule_routes_are_declared_before_recording_id_route():
     from app.api.routes import call_recordings as api
 
     paths = [route.path for route in api.router.routes]
-    assert paths.index("/api/call-recordings/redaction-rules") < paths.index("/api/call-recordings/{recording_id}")
+    for path in ("/api/call-recordings/redaction-rules", "/api/call-recordings/redaction-rules/runs/latest"):
+        assert paths.index(path) < paths.index("/api/call-recordings/{recording_id}")
 
 
 # --- Templates -------------------------------------------------------------
@@ -323,3 +328,119 @@ def test_redaction_modal_follows_modal_conventions_and_is_on_both_transcript_vie
     assert recordings.index('id="transcript-modal"') < recordings.index("transcript_redaction_modal.html")
     assert ticket.index('id="call-transcript-modal"') < ticket.index("transcript_redaction_modal.html")
     assert "<dialog" not in recordings and "showModal" not in recordings
+
+
+# --- Rules added by admins ------------------------------------------------
+
+
+async def test_admin_rule_preview_shows_matches_without_changing_anything(sqlite_db):
+    rule, _definition, marker = learning.rule_from_definition(
+        kind="context", category="other", label="Customer number", text="AB-12345", keyword="customer number"
+    )
+    preview = await learning.preview_rule(rule)
+    assert marker == "[REDACTED CUSTOMER NUMBER]"
+    assert preview["scanned"] == 2 and preview["recordings"] == 2 and preview["matches"] == 2
+    # Newest calls first; each snippet shows what goes and what replaces it.
+    assert [result["recording_id"] for result in preview["results"]] == [2, 1]
+    snippet = preview["results"][0]["snippets"][0]
+    assert snippet == {
+        "before": "**Caller:** customer number is ",
+        "match": "QQ-12345",
+        "after": " please",
+        "marker": "[REDACTED CUSTOMER NUMBER]",
+    }
+    assert await sqlite_db.db.fetch_all("SELECT id FROM transcript_redaction_rules") == []
+    row = await sqlite_db.db.fetch_one("SELECT transcription FROM call_recordings WHERE id = 2")
+    assert "QQ-12345" in row["transcription"]
+
+
+async def test_preview_snippets_keep_other_sensitive_text_hidden(sqlite_db):
+    await sqlite_db.db.execute(
+        "UPDATE call_recordings SET transcription = ? WHERE id = 2",
+        ("card 4111 1111 1111 1111 and secret code ORANGE-TREE please",),
+    )
+    rule, _definition, _marker = learning.rule_from_definition(
+        kind="phrase", category="password", label=None, text="orange-tree", keyword=None
+    )
+    preview = await learning.preview_rule(rule)
+    snippet = preview["results"][0]["snippets"][0]
+    assert snippet["match"] == "ORANGE-TREE"
+    assert "4111" not in snippet["before"] and "[REDACTED CARD NUMBER]" in snippet["before"]
+
+
+async def test_admin_can_create_turn_off_and_turn_on_rules(sqlite_db):
+    rule_id = await learning.create_rule(
+        kind="shape", category="id", label=None, text="ABC-12345678", keyword=None, user_id=1
+    )
+    assert redaction.redact_sensitive_text("ref XYZ-87654321 ok") == "ref [REDACTED ID NUMBER] ok"
+    rules = await learning.list_rules()
+    assert rules[0]["enabled"] is True and rules[0]["source_recording_id"] is None
+    assert rules[0]["description"] == "Anything shaped like AAA-99999999"
+
+    assert await learning.set_rule_enabled(rule_id, False) is True
+    assert redaction.redact_sensitive_text("ref XYZ-87654321 ok") == "ref XYZ-87654321 ok"
+    assert (await learning.list_rules())[0]["enabled"] is False
+    # Previewing a rule that is off still shows what it would remove.
+    saved = await learning.get_rule(rule_id)
+    assert saved is not None and saved.shape == "AAA-99999999"
+
+    # Adding the same rule again turns it back on rather than duplicating it.
+    again = await learning.create_rule(
+        kind="shape", category="id", label=None, text="QQQ-11112222", keyword=None, user_id=1
+    )
+    assert again == rule_id
+    assert redaction.redact_sensitive_text("ref XYZ-87654321 ok") == "ref [REDACTED ID NUMBER] ok"
+    assert await learning.set_rule_enabled(999, True) is False
+
+
+async def test_admin_rule_definitions_are_validated(sqlite_db):
+    with pytest.raises(learning.RedactionError, match="Enter the exact words"):
+        learning.rule_from_definition(kind="phrase", category="password", label=None, text="  ", keyword=None)
+    with pytest.raises(learning.RedactionError, match="too common"):
+        learning.rule_from_definition(kind="shape", category="id", label=None, text="1234", keyword=None)
+    with pytest.raises(learning.RedactionError, match="kind of rule"):
+        learning.rule_from_definition(kind="once", category="id", label=None, text="1234", keyword=None)
+
+
+async def test_applying_rules_records_a_run(sqlite_db, monkeypatch):
+    calls: list[bool] = []
+
+    async def fake_backfill(*, force=False, batch_size=200):
+        calls.append(force)
+        return {"skipped": False, "call_recordings": 2, "tickets": 1, "tickets_reindexed": 1}
+
+    monkeypatch.setattr(backfill, "redact_existing_transcriptions", fake_backfill)
+    run = await real_start_apply(user_id=4)
+    assert run["status"] == "running" and run["requested_by_user_id"] == 4
+    await learning._backfill_task
+    finished = await learning.latest_run()
+    assert finished["status"] == "completed"
+    assert finished["rows_changed"] == 3
+    assert calls == [True]
+
+
+async def test_failed_tables_mark_the_run_failed(sqlite_db, monkeypatch):
+    async def fake_backfill(*, force=False, batch_size=200):
+        return {"skipped": False, "call_recordings": 1, "tickets": "failed", "tickets_reindexed": 0}
+
+    monkeypatch.setattr(backfill, "redact_existing_transcriptions", fake_backfill)
+    await real_start_apply(user_id=None)
+    await learning._backfill_task
+    finished = await learning.latest_run()
+    assert finished["status"] == "failed"
+    assert "tickets" in finished["error"]
+
+
+real_start_apply = learning.start_apply
+
+
+def test_rules_manager_is_on_the_call_recordings_page():
+    page = (ROOT / "app/templates/admin/call_recordings.html").read_text(encoding="utf-8")
+    modals = (ROOT / "app/templates/admin/_call_redaction_rule_modals.html").read_text(encoding="utf-8")
+    assert "data-trx-rule-add" in page and "data-trx-rules-apply" in page
+    assert 'include "admin/_call_redaction_rule_modals.html"' in page
+    assert "call_redaction_rules.js" in page
+    for modal_id in ("trx-rule-modal", "trx-matches-modal"):
+        assert f'id="{modal_id}"' in modals
+    assert modals.count('role="dialog"') == 2 and modals.count('aria-modal="true"') == 2
+    assert "data-trx-rule-preview" in modals and "<dialog" not in modals

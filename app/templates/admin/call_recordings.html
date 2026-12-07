@@ -146,12 +146,22 @@
     <section class="card card--panel trx-rules" aria-labelledby="trx-rules-title" data-trx-rules>
       <header class="trx-rules__header">
         <div>
-          <h2 class="trx-rules__title" id="trx-rules-title">Learned redactions</h2>
-          <p class="trx-rules__subtitle">What technicians have taught MyPortal to hide in call transcriptions. Removing one stops it applying to new and stored text; text already hidden stays hidden.</p>
+          <h2 class="trx-rules__title" id="trx-rules-title">Redaction rules</h2>
+          <p class="trx-rules__subtitle">Information MyPortal hides in call transcriptions, on top of card, bank and ID numbers. Rules apply as transcripts are saved and shown; apply them to past transcriptions to update stored text and ticket copies.</p>
+        </div>
+        <div class="trx-rules__actions">
+          <button type="button" class="button button--ghost" data-trx-rules-apply>Apply to past transcriptions</button>
+          <button type="button" class="button button--primary" data-trx-rule-add aria-haspopup="dialog" aria-controls="trx-rule-modal">+ Add rule</button>
         </div>
       </header>
-      <p class="text-muted" data-trx-rules-status role="status" aria-live="polite">Loading learned redactions…</p>
+      <p class="trx-rules__run" data-trx-rules-run role="status" aria-live="polite" hidden></p>
+      <div class="trx-rules__toolbar" data-trx-rules-toolbar hidden>
+        <label class="visually-hidden" for="trx-rules-search">Search rules</label>
+        <input type="search" id="trx-rules-search" class="form-input" placeholder="Search rules" data-trx-rules-search />
+      </div>
+      <p class="text-muted" data-trx-rules-status role="status" aria-live="polite">Loading redaction rules…</p>
       <ul class="trx-rules__list" data-trx-rules-list hidden></ul>
+      <p class="text-muted" data-trx-rules-no-results hidden>No rules match your search.</p>
     </section>
   </div>
 
@@ -183,6 +193,7 @@
   </div>
 
   {% include "partials/transcript_redaction_modal.html" %}
+  {% include "admin/_call_redaction_rule_modals.html" %}
 
   <!-- Link to Ticket Modal -->
   <div id="link-ticket-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="link-ticket-modal-title" hidden>
@@ -644,7 +655,7 @@
           onUpdate: (updated) => {
             renderTranscriptLines(content, updated.id, updated.transcription || '');
             loadRecordings();
-            loadRedactionRules();
+            if (window.MyPortalRedactionRules) window.MyPortalRedactionRules.reload();
           },
         });
       }
@@ -1006,89 +1017,8 @@
       });
     });
 
-    async function loadRedactionRules() {
-      const section = document.querySelector('[data-trx-rules]');
-      if (!section) return;
-      const status = section.querySelector('[data-trx-rules-status]');
-      const list = section.querySelector('[data-trx-rules-list]');
-      try {
-        const response = await fetch('/api/call-recordings/redaction-rules');
-        if (!response.ok) throw new Error('Failed to load learned redactions');
-        const rules = await response.json();
-        list.replaceChildren();
-        if (!rules.length) {
-          status.textContent = 'No learned redactions yet. Choose Redact on any line of a transcription and pick how MyPortal should learn from it.';
-          list.hidden = true;
-          return;
-        }
-        status.textContent = `${rules.length} learned ${rules.length === 1 ? 'redaction' : 'redactions'}.`;
-        rules.forEach((rule) => {
-          const item = document.createElement('li');
-          item.className = 'trx-rules__item';
-          const body = document.createElement('div');
-          body.className = 'trx-rules__body';
-          const description = document.createElement('p');
-          description.className = 'trx-rules__description';
-          description.textContent = rule.description;
-          const chips = document.createElement('p');
-          chips.className = 'trx-rules__chips';
-          const marker = document.createElement('span');
-          marker.className = 'status status--info';
-          marker.textContent = rule.marker;
-          chips.append(marker);
-          if (rule.source_recording_id) {
-            const source = document.createElement('span');
-            source.className = 'status status--neutral';
-            source.textContent = `Learned from recording #${rule.source_recording_id}`;
-            chips.append(source);
-          }
-          const meta = document.createElement('p');
-          meta.className = 'trx-rules__meta text-muted';
-          meta.append(document.createTextNode(`Taught by ${rule.created_by_name || 'unknown'}`));
-          if (rule.created_at) {
-            meta.append(document.createTextNode(' · '));
-            const when = document.createElement('span');
-            when.dataset.utc = rule.created_at;
-            when.textContent = formatDateTime(rule.created_at);
-            meta.append(when);
-          }
-          body.append(description, chips, meta);
-          const remove = document.createElement('button');
-          remove.type = 'button';
-          remove.className = 'button button--ghost button--small';
-          remove.textContent = 'Remove';
-          remove.setAttribute('aria-label', `Remove learned redaction: ${rule.description}`);
-          remove.addEventListener('click', async () => {
-            if (!confirm('Stop hiding this in call transcriptions? Text already hidden stays hidden.')) return;
-            remove.disabled = true;
-            try {
-              const response = await fetch(`/api/call-recordings/redaction-rules/${rule.id}`, {
-                method: 'DELETE',
-                headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content },
-              });
-              if (!response.ok) throw new Error('Failed to remove');
-              showGlobalToast('Learned redaction removed.', 'success');
-              loadRedactionRules();
-            } catch (error) {
-              console.error('Error removing learned redaction:', error);
-              showGlobalToast('Failed to remove learned redaction.', 'error');
-              remove.disabled = false;
-            }
-          });
-          item.append(body, remove);
-          list.append(item);
-        });
-        list.hidden = false;
-      } catch (error) {
-        console.error('Error loading learned redactions:', error);
-        status.textContent = 'Learned redactions could not be loaded.';
-        list.hidden = true;
-      }
-    }
-
     // Initial load
     loadRecordings();
-    loadRedactionRules();
   </script>
 
   <style>
@@ -1445,4 +1375,5 @@
   <script src="{{ static_url('/static/js/tables.js') }}"></script>
   <script src="{{ static_url('/static/js/call_summary.js') }}"></script>
   <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}"></script>
+  <script src="{{ static_url('/static/js/call_redaction_rules.js') }}"></script>
 {% endblock %}

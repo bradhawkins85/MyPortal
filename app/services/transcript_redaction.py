@@ -373,9 +373,7 @@ def keyword_pattern(keyword: str) -> re.Pattern[str]:
     return re.compile(r"\b" + r"[\s,.-]+".join(words) + r"\b", re.IGNORECASE)
 
 
-def set_learned_rules(rules: list[LearnedRule], *, key: bytes) -> None:
-    """Install *rules* as the learned-rule snapshot used by redaction."""
-    global _learned
+def _build_snapshot(rules: list[LearnedRule], key: bytes) -> _LearnedSnapshot:
     phrases: dict[int, dict[str, str]] = {}
     context: list[tuple[re.Pattern[str], re.Pattern[str], str]] = []
     shapes: list[tuple[re.Pattern[str], str]] = []
@@ -386,7 +384,30 @@ def set_learned_rules(rules: list[LearnedRule], *, key: bytes) -> None:
             context.append((keyword_pattern(rule.keyword), shape_regex(rule.shape, flexible=True), rule.marker))
         elif rule.kind == "shape" and rule.shape and shape_is_distinctive(rule.shape):
             shapes.append((shape_regex(rule.shape, flexible=False), rule.marker))
-    _learned = _LearnedSnapshot(key=key, phrases=phrases, context=tuple(context), shapes=tuple(shapes))
+    return _LearnedSnapshot(key=key, phrases=phrases, context=tuple(context), shapes=tuple(shapes))
+
+
+def set_learned_rules(rules: list[LearnedRule], *, key: bytes) -> None:
+    """Install *rules* as the learned-rule snapshot used by redaction."""
+    global _learned
+    _learned = _build_snapshot(rules, key)
+
+
+def find_rule_matches(text: str | None, rule: LearnedRule, *, key: bytes) -> list[tuple[int, int, str]]:
+    """Spans of *text* that *rule* alone would redact, without overlaps.
+
+    Used to preview a rule before it is saved or applied. Existing markers are
+    never matched.
+    """
+    if not text:
+        return []
+    spans = sorted(_snapshot_spans(text, _build_snapshot([rule], key)), key=lambda s: (s[0], -(s[1] - s[0])))
+    result: list[tuple[int, int, str]] = []
+    for span in spans:
+        if result and span[0] < result[-1][1]:
+            continue
+        result.append(span)
+    return result
 
 
 def learned_rule_count() -> int:
@@ -408,7 +429,10 @@ def _trimmed_tokens(text: str) -> list[tuple[int, int, str]]:
 
 
 def _learned_spans(text: str) -> list[tuple[int, int, str]]:
-    snapshot = _learned
+    return _snapshot_spans(text, _learned)
+
+
+def _snapshot_spans(text: str, snapshot: _LearnedSnapshot) -> list[tuple[int, int, str]]:
     spans: list[tuple[int, int, str]] = []
     if snapshot.phrases and snapshot.key:
         tokens = _trimmed_tokens(text)

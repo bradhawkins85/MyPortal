@@ -25187,3 +25187,122 @@ div.trx-line {
   flex-wrap: wrap;
   gap: var(--space-compact);
 }
+
+.trx-rules__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
+.trx-rules__actions,
+.trx-rules__item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.trx-rules__item-actions {
+  flex: 0 0 auto;
+}
+
+.trx-rules__run {
+  margin: 0;
+  padding: var(--space-gap-tight) var(--space-gap-base);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  font-size: 0.9rem;
+}
+
+.trx-rules__run--active {
+  border-color: var(--color-accent);
+  background: var(--hf-accent-soft);
+}
+
+.trx-rules__run--warning {
+  border-color: var(--color-warning, var(--color-danger));
+}
+
+.trx-rules__toolbar .form-input {
+  max-width: 24rem;
+}
+
+.trx-rules__item--off .trx-rules__description {
+  color: var(--color-text-muted);
+}
+
+.trx-matches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.modal__body > .trx-matches {
+  max-height: none;
+}
+
+.trx-matches[hidden] {
+  display: none;
+}
+
+.trx-matches__summary {
+  margin: 0;
+  font-weight: 600;
+}
+
+.trx-matches__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trx-matches__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-compact);
+  padding: var(--space-gap-tight) var(--space-gap-base);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+}
+
+.trx-matches__meta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.trx-matches__snippet {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.trx-matches__removed {
+  color: var(--color-danger);
+  text-decoration: line-through;
+}
+
+.trx-matches__marker {
+  margin-left: 0.25rem;
+  padding: 0 0.2rem;
+  text-decoration: none;
+  background: var(--hf-accent-soft);
+  border-radius: var(--hf-radius-sm);
+}
+
+@media (max-width: 640px) {
+  .trx-rules__item {
+    flex-direction: column;
+  }
+}
+
+.trx-matches__meta a {
+  color: var(--color-accent);
+}

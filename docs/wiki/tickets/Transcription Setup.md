@@ -322,12 +322,20 @@ split on new lines). `category` is `card`, `bank`, `id`, `password`,
 `context` (with a `keyword`) or `shape`. Super admins can redact any
 recording; helpdesk technicians can redact recordings linked to a ticket.
 
-### Learned Redactions
+### Redaction Rules
 ```bash
 GET    /api/call-recordings/redaction-rules
+POST   /api/call-recordings/redaction-rules            # {kind, category, label?, text, keyword?, apply?}
+POST   /api/call-recordings/redaction-rules/preview    # same definition, nothing saved
+POST   /api/call-recordings/redaction-rules/{rule_id}/preview
+PATCH  /api/call-recordings/redaction-rules/{rule_id}  # {"enabled": false}
 DELETE /api/call-recordings/redaction-rules/{rule_id}
+POST   /api/call-recordings/redaction-rules/apply      # background pass over past transcripts
+GET    /api/call-recordings/redaction-rules/runs/latest
 ```
-Super admin only.
+Super admin only. `kind` is `phrase` (`text` is the exact words),
+`context` (`text` is an example, `keyword` the words said before it) or
+`shape` (`text` is an example). Neither the words nor the example is stored.
 
 ## Redacting Sensitive Information
 
@@ -353,11 +361,28 @@ technicians can choose **Redact** on any line of a transcription, on the
      offered for distinctive patterns (at least four digits and eight
      letters or digits) so times, quantities and extensions are left alone.
 
-Learned rules apply as transcripts are saved and shown, and a background pass
-updates stored transcripts and their copies in tickets. Super admins can
-review and remove learned rules under *Learned redactions* on the Call
-Recordings page. Removing a rule does not restore text already hidden, and
-the audio recording itself is never changed.
+### Managing redaction rules
+
+Admins manage rules under **Redaction rules** on the Call Recordings page:
+
+- **+ Add rule** describes information to hide without opening a call: the
+  exact words, text after certain words (with an example such as
+  `AB-12345`), or a pattern anywhere. **Preview matches** lists the stored
+  transcriptions it would change, newest first, showing what would be removed
+  and what replaces it, before anything is saved.
+- **Preview** on an existing rule shows what it would still remove from
+  stored transcriptions.
+- **Turn off** stops a rule applying without deleting it; **Remove** deletes
+  it. Neither restores text already hidden.
+- **Apply to past transcriptions** (or **Save and apply**) runs every active
+  rule over stored transcriptions, their AI summaries, transcription webhook
+  logs and the ticket notes made from calls, in the background. The card shows
+  when the last run finished and how many records it changed.
+
+Rules also apply whenever a transcript is saved or shown, so a new rule hides
+matching text on screen straight away; applying it updates what is stored.
+Rules taught from a transcript line appear in the same list. The audio
+recording itself is never changed.
 
 ## Filing Calls into Open Tickets
 

@@ -1,0 +1,138 @@
+{# Redaction rule editor and match preview for the Call Recordings page.
+   Driven by static/js/call_redaction_rules.js. Super admins only. #}
+<div
+  class="modal trx-modal"
+  id="trx-rule-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="trx-rule-modal-title"
+  aria-describedby="trx-rule-modal-subtitle"
+  hidden
+  data-trx-rule-modal
+>
+  <form class="modal__panel modal__panel--wide trx-editor" data-trx-rule-form novalidate>
+    <header class="modal__header trx-editor__header">
+      <div>
+        <p class="trx-editor__eyebrow">Redaction rules</p>
+        <h2 class="modal__title" id="trx-rule-modal-title">Add a redaction rule</h2>
+        <p class="trx-editor__subtitle" id="trx-rule-modal-subtitle">Describe the information to hide, preview what it would remove, then save.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close data-trx-rule-close aria-label="Close redaction rule editor">×</button>
+    </header>
+
+    <div class="modal__body trx-editor__body">
+      <div class="trx-editor__main">
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">1. How should MyPortal find it?</legend>
+          <div class="trx-choice-list">
+            <label class="trx-choice">
+              <input type="radio" name="kind" value="phrase" checked />
+              <span><strong>Exact words</strong><span class="text-muted">A password, address or account that keeps coming up</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="kind" value="context" />
+              <span><strong>Text after certain words</strong><span class="text-muted">e.g. any customer number said after &ldquo;customer number&rdquo;</span></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="kind" value="shape" />
+              <span><strong>A pattern anywhere</strong><span class="text-muted">Same mix of letters and digits wherever it appears</span></span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">2. What to look for</legend>
+          <div class="form-field" data-trx-rule-keyword-field hidden>
+            <label class="form-label" for="trx-rule-keyword">Words said just before it</label>
+            <input class="form-input" id="trx-rule-keyword" name="keyword" maxlength="120" autocomplete="off" placeholder="e.g. customer number" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="trx-rule-text" data-trx-rule-text-label>Words to hide</label>
+            <input class="form-input" id="trx-rule-text" name="text" maxlength="200" autocomplete="off" spellcheck="false" required />
+            <p class="trx-step__help" data-trx-rule-text-help>Matched in any letter case. MyPortal keeps only a fingerprint of these words, never the words themselves.</p>
+          </div>
+          <p class="trx-error" role="alert" data-trx-rule-error="text" hidden></p>
+        </fieldset>
+
+        <fieldset class="trx-step">
+          <legend class="trx-step__title">3. What is it?</legend>
+          <div class="trx-choice-list">
+            <label class="trx-choice">
+              <input type="radio" name="category" value="card" />
+              <span><strong>Card number</strong></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="bank" />
+              <span><strong>Bank account</strong></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="id" />
+              <span><strong>ID number</strong></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="password" checked />
+              <span><strong>Password or PIN</strong></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="personal" />
+              <span><strong>Personal details</strong></span>
+            </label>
+            <label class="trx-choice">
+              <input type="radio" name="category" value="other" />
+              <span><strong>Something else</strong></span>
+            </label>
+          </div>
+          <div class="form-field trx-step__extra" data-trx-rule-label-field hidden>
+            <label class="form-label" for="trx-rule-label">Name for this information</label>
+            <input class="form-input" id="trx-rule-label" name="label" maxlength="40" autocomplete="off" placeholder="e.g. Customer number" />
+          </div>
+        </fieldset>
+      </div>
+
+      <aside class="trx-preview" aria-labelledby="trx-rule-preview-title">
+        <p class="trx-preview__eyebrow" id="trx-rule-preview-title">What this rule does</p>
+        <p class="trx-preview__summary" role="status" aria-live="polite" data-trx-rule-summary></p>
+        <button type="button" class="button button--secondary" data-trx-rule-preview>Preview matches</button>
+        <div class="trx-matches" data-trx-rule-matches aria-live="polite" hidden></div>
+      </aside>
+    </div>
+
+    <footer class="modal__footer trx-editor__footer">
+      <p class="trx-error" role="alert" data-trx-rule-error="form" hidden></p>
+      <span class="trx-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-trx-rule-close>Cancel</button>
+      <button type="submit" class="button button--secondary" data-trx-rule-save value="save">Save rule</button>
+      <button type="submit" class="button button--primary" data-trx-rule-save value="apply">Save and apply to past transcriptions</button>
+    </footer>
+  </form>
+</div>
+
+<div
+  class="modal trx-modal"
+  id="trx-matches-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="trx-matches-modal-title"
+  aria-describedby="trx-matches-modal-subtitle"
+  hidden
+  data-trx-matches-modal
+>
+  <div class="modal__panel modal__panel--wide trx-editor">
+    <header class="modal__header trx-editor__header">
+      <div>
+        <p class="trx-editor__eyebrow">Preview</p>
+        <h2 class="modal__title" id="trx-matches-modal-title">What this rule would remove</h2>
+        <p class="trx-editor__subtitle" id="trx-matches-modal-subtitle" data-trx-matches-subtitle></p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close data-trx-matches-close aria-label="Close preview">×</button>
+    </header>
+    <div class="modal__body">
+      <div class="trx-matches" data-trx-matches-body aria-live="polite"></div>
+    </div>
+    <footer class="modal__footer trx-editor__footer">
+      <span class="trx-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-trx-matches-close>Close</button>
+      <button type="button" class="button button--primary" data-trx-matches-apply>Apply to past transcriptions</button>
+    </footer>
+  </div>
+</div>
