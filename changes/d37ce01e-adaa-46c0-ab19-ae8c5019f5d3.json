@@ -1,0 +1,7 @@
+{
+  "guid": "d37ce01e-adaa-46c0-ab19-ae8c5019f5d3",
+  "occurred_at": "2026-12-07T03:04Z",
+  "change_type": "Security",
+  "summary": "Updated a build dependency of the desktop tray chat window to close a minimatch security vulnerability.",
+  "content_hash": "eb7b8e20e146aae522a7694c56beea58df64bd590e6f8a703151979033591741"
+}
