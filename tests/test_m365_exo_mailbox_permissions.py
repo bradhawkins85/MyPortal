@@ -1064,19 +1064,99 @@ async def test_exo_get_mailbox_permission_returns_empty_when_pwsh_not_found():
 @pytest.mark.anyio
 async def test_convert_mailbox_to_shared_invokes_set_mailbox(monkeypatch):
     acquire = AsyncMock(return_value=("exo-token", "tenant-1"))
-    invoke = AsyncMock(return_value={})
+    invoke = AsyncMock(
+        side_effect=[
+            {"value": [{"RecipientTypeDetails": "UserMailbox"}]},
+            {},
+            {"value": [{"RecipientTypeDetails": "SharedMailbox"}]},
+        ]
+    )
     monkeypatch.setattr(m365_service, "_acquire_exo_access_token", acquire)
     monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
 
-    await m365_service.convert_mailbox_to_shared(42, " user@example.com ")
+    await m365_service.convert_mailbox_to_shared(
+        42, " user@example.com ", verify_delay_seconds=0
+    )
 
     acquire.assert_awaited_once_with(42)
-    invoke.assert_awaited_once_with(
+    assert [c.args[2] for c in invoke.await_args_list] == [
+        "Get-Mailbox",
+        "Set-Mailbox",
+        "Get-Mailbox",
+    ]
+    assert invoke.await_args_list[1].args == (
         "exo-token",
         "tenant-1",
         "Set-Mailbox",
         {"Identity": "user@example.com", "Type": "Shared"},
     )
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_waits_until_exchange_reports_shared(
+    monkeypatch,
+):
+    invoke = AsyncMock(
+        side_effect=[
+            {"value": [{"RecipientTypeDetails": "UserMailbox"}]},
+            {},
+            {"value": [{"RecipientTypeDetails": "UserMailbox"}]},
+            {"value": {"RecipientTypeDetails": "SharedMailbox"}},
+        ]
+    )
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    await m365_service.convert_mailbox_to_shared(
+        42, "user@example.com", verify_delay_seconds=0
+    )
+
+    assert invoke.await_count == 4
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_skips_mailbox_already_shared(monkeypatch):
+    invoke = AsyncMock(return_value={"value": [{"RecipientTypeDetails": "SharedMailbox"}]})
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    await m365_service.convert_mailbox_to_shared(42, "user@example.com")
+
+    invoke.assert_awaited_once()
+    assert invoke.await_args.args[2] == "Get-Mailbox"
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_raises_when_conversion_not_confirmed(
+    monkeypatch,
+):
+    invoke = AsyncMock(
+        side_effect=lambda _t, _tid, cmdlet, _p: (
+            {} if cmdlet == "Set-Mailbox"
+            else {"value": [{"RecipientTypeDetails": "UserMailbox"}]}
+        )
+    )
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error, match="not a shared mailbox"):
+        await m365_service.convert_mailbox_to_shared(
+            42, "user@example.com", verify_attempts=3, verify_delay_seconds=0
+        )
+
+    assert invoke.await_count == 5
 
 
 @pytest.mark.anyio

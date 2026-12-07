@@ -1,0 +1,7 @@
+{
+  "guid": "275a994d-ee3b-4132-ae7a-8aefe46ec9fb",
+  "occurred_at": "2026-12-07T03:25Z",
+  "change_type": "Fix",
+  "summary": "Offboarding with \"Convert to shared mailbox\" and \"Remove assigned licenses\" now waits until Microsoft 365 confirms the mailbox is shared before removing licences, so the mailbox and its email are kept instead of being deleted.",
+  "content_hash": "1e6b7a46e353f009c02a4b537bb5a2d318f523b23dbc2f00a109e9a86967e843"
+}

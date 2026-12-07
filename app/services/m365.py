@@ -8415,29 +8415,88 @@ async def get_shared_mailboxes(company_id: int) -> list[dict[str, Any]]:
     ]
 
 
-async def convert_mailbox_to_shared(company_id: int, upn: str) -> None:
-    """Convert a user mailbox to a shared mailbox using Exchange Online.
+_SHARED_MAILBOX_TYPE = "SharedMailbox"
+
+
+async def _get_mailbox_recipient_type(exo_token: str, tenant_id: str, upn: str) -> str:
+    data = await _exo_invoke_command(
+        exo_token,
+        tenant_id,
+        "Get-Mailbox",
+        {"Identity": upn},
+    )
+    rows = data.get("value") if isinstance(data, dict) else None
+    if isinstance(rows, list):
+        row = rows[0] if rows else {}
+    elif isinstance(rows, dict):
+        row = rows
+    else:
+        row = data if isinstance(data, dict) else {}
+    if not isinstance(row, dict):
+        return ""
+    return _coerce_exo_string(row.get("RecipientTypeDetails")).strip()
+
+
+async def convert_mailbox_to_shared(
+    company_id: int,
+    upn: str,
+    *,
+    verify_attempts: int = 12,
+    verify_delay_seconds: float = 5.0,
+) -> None:
+    """Convert a user mailbox to a shared mailbox and confirm it took effect.
 
     Issues ``Set-Mailbox -Identity <upn> -Type Shared`` via the Exchange Online
-    PowerShell REST ``InvokeCommand`` API. This should be completed before
-    license removal in offboarding workflows so Exchange Online can access the
-    mailbox while it is still licensed.
+    PowerShell REST ``InvokeCommand`` API, then polls ``Get-Mailbox`` until
+    ``RecipientTypeDetails`` reports ``SharedMailbox``.  Offboarding removes
+    licences straight after this call, and a mailbox that is still a user
+    mailbox when its licence goes is deprovisioned by Microsoft, so the
+    conversion must be confirmed rather than assumed.  A mailbox that is
+    already shared is left as it is, which keeps retries safe.
+
+    Raises :exc:`M365Error` when the conversion cannot be confirmed.
     """
     normalised = str(upn or "").strip()
     if not normalised:
         raise M365Error("A user principal name is required", http_status=400)
 
     exo_token, tenant_id = await _acquire_exo_access_token(company_id)
+    current_type = await _get_mailbox_recipient_type(exo_token, tenant_id, normalised)
+    if current_type == _SHARED_MAILBOX_TYPE:
+        log_info(
+            "M365 mailbox already shared for offboarded user",
+            company_id=company_id,
+            upn=normalised,
+        )
+        return
+
     await _exo_invoke_command(
         exo_token,
         tenant_id,
         "Set-Mailbox",
         {"Identity": normalised, "Type": "Shared"},
     )
-    log_info(
-        "M365 mailbox converted to shared for offboarded user",
-        company_id=company_id,
-        upn=normalised,
+
+    attempts = max(1, int(verify_attempts))
+    for attempt in range(attempts):
+        current_type = await _get_mailbox_recipient_type(
+            exo_token, tenant_id, normalised
+        )
+        if current_type == _SHARED_MAILBOX_TYPE:
+            log_info(
+                "M365 mailbox converted to shared for offboarded user",
+                company_id=company_id,
+                upn=normalised,
+            )
+            return
+        if attempt < attempts - 1:
+            await asyncio.sleep(max(0.0, verify_delay_seconds))
+
+    raise M365Error(
+        "Exchange Online accepted the request but the mailbox still reports as "
+        f"{current_type or 'an unknown type'}, not a shared mailbox. Licences were "
+        "left in place so the mailbox is not deleted; retry once the conversion "
+        "has completed."
     )
 
 
