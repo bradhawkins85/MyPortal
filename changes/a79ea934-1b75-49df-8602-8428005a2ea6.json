@@ -1,0 +1,7 @@
+{
+  "guid": "a79ea934-1b75-49df-8602-8428005a2ea6",
+  "occurred_at": "2026-12-07T01:59Z",
+  "change_type": "Fix",
+  "summary": "Unifi Talk reuses its console sign-in session instead of signing in for every request, and backs off after the console throttles sign-ins, so contact syncs and the Talk contacts page no longer trip the console's sign-in rate limit.",
+  "content_hash": "996db2b255c9a67f668723fe13bc4cce7909c5130876f1a91e8c77960b5b4f18"
+}

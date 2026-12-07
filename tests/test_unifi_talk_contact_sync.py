@@ -7,6 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.services import unifi_talk_api
+
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import unifi_talk_contact_sync as sync
 
@@ -418,3 +420,11 @@ async def test_run_sync_holds_database_lock_and_backs_off_when_busy(monkeypatch)
     assert (await sync.run_sync())["status"] == "ok"
     assert ran == [False]
     assert held["names"] == ["unifi_talk_contact_sync"] * 2
+
+
+@pytest.fixture(autouse=True)
+def _fresh_console_sessions():
+    """Each test signs in afresh; reused sessions and back-offs are per worker."""
+    unifi_talk_api.reset_session_cache()
+    yield
+    unifi_talk_api.reset_session_cache()

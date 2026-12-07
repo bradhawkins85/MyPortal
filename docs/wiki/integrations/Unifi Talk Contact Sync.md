@@ -103,6 +103,17 @@ so unchanged staff cost nothing. Results, including any contact that failed,
 are written to the application log. A failed update is also kept against
 that staff member's link until a later run succeeds.
 
+## Sign-in
+
+UniFi OS throttles repeated sign-ins, so MyPortal signs in once and reuses
+the console session until shortly before it expires (each web worker keeps
+its own). It signs in again only when the session has expired or the console
+answers *401 Unauthorized*. If the console refuses a sign-in because of
+throttling (*429*), MyPortal waits for the time the console asks (5 minutes
+if it does not say) before it tries again; after a wrong username or
+password it waits a minute. Until then, syncs and the Talk contacts page
+report the wait instead of calling the console.
+
 ## API
 
 | Method | Path | Purpose |
