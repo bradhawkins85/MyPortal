@@ -7,6 +7,7 @@ from typing import Any
 from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
 from app.repositories import phone_contacts
+from app.services.transcript_redaction import redact_sensitive_text
 
 
 async def _get_default_labour_type_id() -> int | None:
@@ -414,7 +415,7 @@ async def create_call_recording(
             None,  # callee_staff_id deprecated
             _coerce_datetime(call_date),
             duration_seconds,
-            transcription,
+            redact_sensitive_text(transcription),
             transcription_status,
         ),
     )
@@ -442,7 +443,7 @@ async def update_call_recording(
     
     if transcription is not None:
         updates.append("transcription = %s")
-        params.append(transcription)
+        params.append(redact_sensitive_text(transcription))
     
     if transcription_status is not None:
         updates.append("transcription_status = %s")
@@ -523,7 +524,7 @@ async def force_update_call_recording(
     
     if transcription is not None:
         updates.append("transcription = %s")
-        params.append(transcription)
+        params.append(redact_sensitive_text(transcription))
     
     if transcription_status is not None:
         updates.append("transcription_status = %s")

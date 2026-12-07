@@ -30,6 +30,7 @@ from app.services.ai_prompt_security import (
     build_prompt,
     parse_json_object,
 )
+from app.services.transcript_redaction import redact_sensitive_text
 from app.services.transcription import (
     TranscriptionSettings,
     build_asr_request,
@@ -1695,7 +1696,11 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                         result = None
                         try:
                             result = response.json()
-                            logger.debug(f"{label} response body (JSON): {result}")
+                            logger.debug(
+                                "{} response body (JSON): {}",
+                                label,
+                                redact_sensitive_text(json.dumps(result)),
+                            )
                             transcription = result.get("text", "")
                             cleaned = clean_segments(result.get("segments"))
                             if cleaned:
@@ -1715,11 +1720,12 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                                 )
                             else:
                                 # Unexpected content type
-                                error_message = f"Invalid response format (content-type: {content_type}): {response.text[:500]}"
+                                safe_text = redact_sensitive_text(response.text)[:500]
+                                error_message = f"Invalid response format (content-type: {content_type}): {safe_text}"
                                 logger.error(
                                     "Invalid response format while transcribing recording {}: {}",
                                     recording_id,
-                                    response.text[:500],
+                                    safe_text,
                                 )
 
                                 # Record webhook failure
@@ -1731,7 +1737,7 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                                             status="failed",
                                             error_message=error_message,
                                             response_status=response.status_code,
-                                            response_body=response.text[:4000],
+                                            response_body=redact_sensitive_text(response.text)[:4000],
                                             request_headers=safe_headers,
                                             request_body={"file_name": recording["file_name"]},
                                             response_headers=dict(response.headers),
@@ -1781,6 +1787,9 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
                 )
                 raise ValueError(error_message)
 
+            # Never let card, passport or licence numbers reach storage or logs.
+            transcription = redact_sensitive_text(transcription)
+
             logger.info(
                 "Transcription completed for recording {}: length={}",
                 recording_id,
@@ -1791,7 +1800,8 @@ async def transcribe_recording(recording_id: int, *, force: bool = False) -> dic
             if webhook_event_id:
                 try:
                     # Use result for JSON responses, or response.text for plain text
-                    response_body_for_log = json.dumps(result)[:4000] if result else response.text[:4000]
+                    raw_body = json.dumps(result) if result else response.text
+                    response_body_for_log = redact_sensitive_text(raw_body)[:4000]
                     await webhook_monitor.record_manual_success(
                         webhook_event_id,
                         attempt_number=1,

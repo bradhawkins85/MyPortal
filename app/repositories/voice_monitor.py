@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from croniter import CroniterBadCronError, croniter
 
 from app.core.database import db
+from app.services.transcript_redaction import redact_sensitive_text
 
 
 ENDPOINT_FIELDS = (
@@ -592,13 +593,16 @@ async def initialize_content(attempt_id: int, company_id: int, *, media_referenc
 
 
 async def store_transcript(attempt_id: int, company_id: int, transcript: str) -> str:
-    """Persist transcript content separately; never place its text in attempt metadata."""
+    """Persist transcript content separately; never place its text in attempt metadata.
+
+    Sensitive identifiers (card, passport, licence numbers …) are redacted first.
+    """
     reference = secrets.token_urlsafe(32)
     await db.execute_rowcount(
         "UPDATE voice_monitor_contents SET transcript_reference = %s, transcript_text = %s, "
         "transcript_status = 'completed', transcription_failure_code = NULL "
         "WHERE attempt_id = %s AND company_id = %s",
-        (reference, transcript, attempt_id, company_id),
+        (reference, redact_sensitive_text(transcript), attempt_id, company_id),
     )
     return reference
 
