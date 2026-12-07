@@ -3704,6 +3704,10 @@ async def on_shutdown() -> None:
     global _app_ready
     _app_ready = False
     await m365_jobs_service.stop_worker()
+    if _transcript_redaction_task is not None and not _transcript_redaction_task.done():
+        # The backfill is idempotent and resumes on the next start.
+        _transcript_redaction_task.cancel()
+        await asyncio.gather(_transcript_redaction_task, return_exceptions=True)
     if settings.matrix_enabled:
         from app.services import matrix_sync, matrix_ai_waiting_assistant
         matrix_sync.stop_sync_loop()
