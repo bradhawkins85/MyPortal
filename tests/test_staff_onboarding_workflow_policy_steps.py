@@ -1456,6 +1456,85 @@ async def test_run_offboarding_step_converts_mailbox_before_license_removal(
 
 
 @pytest.mark.anyio
+async def test_run_offboarding_step_keeps_licenses_when_mailbox_conversion_fails(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(
+            return_value={"id": "user-2", "userPrincipalName": "offboard.user@example.com"}
+        ),
+    )
+    monkeypatch.setattr(
+        workflows.m365_service,
+        "convert_mailbox_to_shared",
+        AsyncMock(
+            side_effect=workflows.M365Error("still a user mailbox", http_status=None)
+        ),
+    )
+    graph_get = AsyncMock(return_value={"value": [{"skuId": "sku-1"}]})
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "_graph_get", graph_get)
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+
+    with pytest.raises(workflows.M365Error, match="shared mailbox failed"):
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704, "email": "offboard.user@example.com"},
+            policy_config={},
+            step_config={
+                "disable_sign_in": False,
+                "convert_to_shared_mailbox": True,
+                "revoke_licenses": True,
+                "remove_from_groups": False,
+            },
+            vars_map={},
+        )
+
+    graph_get.assert_not_awaited()
+    graph_post.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_keeps_licenses_when_upn_missing_for_conversion(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(return_value={"id": "user-2"}),
+    )
+    convert = AsyncMock()
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "convert_mailbox_to_shared", convert)
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+
+    with pytest.raises(workflows.WorkflowStepError, match="licences were not removed"):
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704},
+            policy_config={},
+            step_config={
+                "disable_sign_in": False,
+                "convert_to_shared_mailbox": True,
+                "revoke_licenses": True,
+                "remove_from_groups": False,
+            },
+            vars_map={},
+        )
+
+    convert.assert_not_awaited()
+    graph_post.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_confirm_webhook_checkpoint_marks_wait_step_success_before_resume(
     monkeypatch,
 ):

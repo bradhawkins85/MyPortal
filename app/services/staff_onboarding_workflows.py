@@ -4024,6 +4024,14 @@ async def _run_offboarding_step(
             else:
                 raise
 
+    if convert_to_shared_mailbox and remove_licenses and not user_upn:
+        # Removing the licence from a mailbox that was never converted makes
+        # Microsoft delete it, so stop before the licences go.
+        raise WorkflowStepError(
+            "Converting the mailbox to a shared mailbox requires the user's "
+            "principal name; licences were not removed"
+        )
+
     if convert_to_shared_mailbox and user_upn:
         try:
             await m365_service.convert_mailbox_to_shared(company_id, user_upn)
