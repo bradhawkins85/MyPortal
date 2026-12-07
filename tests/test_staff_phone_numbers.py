@@ -48,7 +48,7 @@ async def test_update_and_delete_skip_numbers_of_other_staff(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_list_for_staff_ids_binds_each_id_and_groups_rows(monkeypatch):
+async def test_list_for_company_uses_fixed_sql_and_groups_rows(monkeypatch):
     captured = {}
 
     async def fetch_all(sql, params):
@@ -61,12 +61,11 @@ async def test_list_for_staff_ids_binds_each_id_and_groups_rows(monkeypatch):
         ]
 
     monkeypatch.setattr(db, "fetch_all", fetch_all)
-    grouped = await staff_phone_numbers.list_for_staff_ids([5, 3, 3])
-    assert captured["params"] == (3, 5)
-    assert captured["sql"].count("%s") == 2
+    grouped = await staff_phone_numbers.list_for_company(9)
+    assert captured["params"] == (9,)
+    assert "s.company_id = %s" in captured["sql"]
     assert [row["id"] for row in grouped[3]] == [1, 3]
     assert [row["id"] for row in grouped[5]] == [2]
-    assert await staff_phone_numbers.list_for_staff_ids([]) == {}
 
 
 def test_normalise_entries_drops_blank_numbers_and_defaults_label():

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
 from app.core.database import db
 
@@ -18,16 +18,15 @@ async def list_for_staff(staff_id: int) -> list[dict[str, Any]]:
     )
 
 
-async def list_for_staff_ids(staff_ids: Iterable[int]) -> dict[int, list[dict[str, Any]]]:
-    ids = sorted({int(staff_id) for staff_id in staff_ids})
-    if not ids:
-        return {}
-    placeholders = ", ".join(["%s"] * len(ids))
+async def list_for_company(company_id: int) -> dict[int, list[dict[str, Any]]]:
+    """All labelled numbers of a company's staff, grouped by staff id."""
     rows = await db.fetch_all(
-        "SELECT id, staff_id, label, phone FROM staff_phone_numbers WHERE staff_id IN ("
-        + placeholders
-        + ") ORDER BY staff_id, label, id",
-        tuple(ids),
+        """SELECT p.id, p.staff_id, p.label, p.phone
+           FROM staff_phone_numbers p
+           JOIN staff s ON s.id = p.staff_id
+           WHERE s.company_id = %s
+           ORDER BY p.staff_id, p.label, p.id""",
+        (company_id,),
     )
     grouped: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
