@@ -111,6 +111,15 @@ async def _companies_for_matching() -> list[dict[str, Any]]:
     return companies
 
 
+def _is_company_line(view: Mapping[str, Any], companies: list[dict[str, Any]]) -> bool:
+    """Every number the contact has is already a company's primary or additional phone."""
+    keys = {_phone_key(n["did"]) for n in view["numbers"]}
+    if not keys or "" in keys:
+        return False
+    held = set().union(*(c.get("phone_keys", set()) for c in companies)) if companies else set()
+    return keys <= held
+
+
 def _suggest_company(
     view: Mapping[str, Any], companies: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str]:
@@ -146,9 +155,13 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
     companies = await _companies_for_matching()
 
     rows = []
+    company_lines = 0
     for contact in talk_contacts:
         view = contact_view(contact)
         if not view["uuid"] or view["uuid"] in linked:
+            continue
+        if _is_company_line(view, companies):
+            company_lines += 1
             continue
         person = _suggest_staff(view, staff)
         company, company_reason = _suggest_company(view, companies)
@@ -165,6 +178,7 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
         "counts": {
             "talk": len(talk_contacts),
             "linked": sum(1 for c in talk_contacts if str(c.get("uuid") or "") in linked),
+            "company_lines": company_lines,
             "unmatched": len(rows),
             "suggested": sum(1 for row in rows if row["suggested_staff_id"]),
         },
@@ -360,7 +374,11 @@ async def add_suggested(
         for talk_uuid in dict.fromkeys(talk_uuids):
             contact = talk_contacts.get(talk_uuid)
             view = contact_view(contact) if contact else None
-            company = _suggest_company(view, companies)[0] if view else None
+            company = (
+                _suggest_company(view, companies)[0]
+                if view and not _is_company_line(view, companies)
+                else None
+            )
             if not contact or not company or await links_repo.get_link_by_uuid(talk_uuid):
                 skipped.append(view["name"] if view else talk_uuid)
                 continue

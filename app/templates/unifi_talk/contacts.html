@@ -32,6 +32,7 @@
   {% set counts = review.counts %}
   {{ counter_strip([
     {"label": "Linked to staff", "value": counts.linked, "variant": "success"},
+    {"label": "Company phone numbers", "value": counts.company_lines or 0, "variant": "success"},
     {"label": "Unmatched", "value": counts.unmatched, "variant": "warning" if counts.unmatched else "success"},
     {"label": "With a suggested match", "value": counts.suggested, "variant": "info"},
   ], total=counts.talk, total_label="Talk contacts", class="tcr-stats") }}
@@ -40,13 +41,13 @@
     <header class="card__header">
       <div>
         <h2 class="card__title" id="tcr-list-title">Unmatched contacts</h2>
-        <p class="card__subtitle">Contacts in Unifi Talk that are not linked to a MyPortal staff member. Link each one to the right person, add it to MyPortal, or remove it from Talk.</p>
+        <p class="card__subtitle">Contacts in Unifi Talk that are not linked to a MyPortal staff member and are not a company phone number. Link each one to the right person, add it to MyPortal, or remove it from Talk.</p>
       </div>
     </header>
     <div class="card__body">
       {% if not review.contacts %}
       <div class="empty-state">
-        <p class="empty-state-message">Every Talk contact is linked to a staff member. Contacts added directly in Unifi Talk appear here so you can match them up.</p>
+        <p class="empty-state-message">Every Talk contact is linked to a staff member or is a company phone number. Contacts added directly in Unifi Talk appear here so you can match them up.</p>
       </div>
       {% else %}
       <noscript><p class="alert alert--info">Turn on JavaScript to link or add contacts one at a time. You can still select contacts and use the buttons below the table.</p></noscript>

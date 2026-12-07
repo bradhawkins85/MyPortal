@@ -158,7 +158,9 @@ async def test_load_review_lists_only_unmatched_contacts_with_suggestions(env):
     assert bob["suggested_company_id"] == 1  # Organization match ignores case
     assert bob["mobile"] == "+61400000002" and bob["landline"] == "+61755000000"
     assert stranger["suggested_staff_id"] is None and stranger["suggested_company_id"] is None
-    assert result["counts"] == {"talk": 3, "linked": 1, "unmatched": 2, "suggested": 1}
+    assert result["counts"] == {
+        "talk": 3, "linked": 1, "company_lines": 0, "unmatched": 2, "suggested": 1,
+    }
     assert {p["id"]: p["linked"] for p in result["staff"]} == {5: False, 6: True}
 
 
@@ -175,27 +177,54 @@ async def test_company_matches_primary_phone_before_organization(env):
 
 @pytest.mark.asyncio
 async def test_company_matches_additional_phone_numbers(env):
-    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "0400 000 009"})
+    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "07 5500 0000"})
 
     result = await review.load_review(SETTINGS, transport=env["console"].transport())
 
-    stranger = next(c for c in result["contacts"] if c["uuid"] == "u-stranger")
-    assert stranger["suggested_company_id"] == 2
-    assert stranger["suggested_company_name"] == "Other"
-    assert stranger["suggested_company_reason"] == "phone"
     bob = next(c for c in result["contacts"] if c["uuid"] == "u-bob")
-    assert bob["suggested_company_reason"] == "organization"
+    assert bob["suggested_company_id"] == 2
+    assert bob["suggested_company_name"] == "Other"
+    assert bob["suggested_company_reason"] == "phone"
+    stranger = next(c for c in result["contacts"] if c["uuid"] == "u-stranger")
+    assert stranger["suggested_company_id"] is None
 
 
 @pytest.mark.asyncio
-async def test_add_suggested_uses_phone_matched_company(env):
+async def test_contacts_whose_numbers_are_all_company_numbers_are_not_listed(env):
+    # Sam's only number is Other's reception line, so the contact is that company's line.
+    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "0400 000 009"})
+    # Bob's work number is Acme's main line, but his mobile is his own.
+    env["companies"][0]["phone"] = "07 5500 0000"
+
+    result = await review.load_review(SETTINGS, transport=env["console"].transport())
+
+    assert [c["uuid"] for c in result["contacts"]] == ["u-bob"]
+    assert result["counts"]["company_lines"] == 1
+    assert result["counts"]["unmatched"] == 1
+
+
+@pytest.mark.asyncio
+async def test_add_suggested_skips_company_phone_contacts(env):
     env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "+61400000009"})
 
     result = await review.add_suggested(
         SETTINGS, talk_uuids=["u-stranger"], user_id=1, transport=env["console"].transport(),
     )
 
-    assert result == {"added": ["Sam Stranger"], "skipped": []}
+    assert result == {"added": [], "skipped": ["Sam Stranger"]}
+    assert env["created"] == []
+
+
+@pytest.mark.asyncio
+async def test_add_suggested_uses_phone_matched_company(env):
+    # Bob's work number is Other's main line; his mobile keeps him listed as a person.
+    env["companies"][1]["phone"] = "+61755000000"
+
+    result = await review.add_suggested(
+        SETTINGS, talk_uuids=["u-bob"], user_id=1, transport=env["console"].transport(),
+    )
+
+    assert result == {"added": ["Bob Down"], "skipped": []}
     assert env["created"][0]["company_id"] == 2
 
 
