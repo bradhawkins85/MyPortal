@@ -1,0 +1,429 @@
+"""Tests for reviewing Unifi Talk contacts that are not linked to staff."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.repositories import companies as companies_repo
+from app.repositories import staff as staff_repo
+from app.repositories import unifi_talk_contact_links as links_repo
+from app.services import audit as audit_service
+from app.services import unifi_talk_contact_review as review
+from app.services import unifi_talk_contact_sync as sync
+from tests.test_unifi_talk_contact_sync import SETTINGS, FakeConsole
+
+TALK = [
+    {
+        "id": 11, "uuid": "u-linked", "first_name": "Linked", "last_name": "Person",
+        "email": "", "organization": "Acme", "title": "",
+        "phone_numbers": [{"did": "+61400000001", "label": "mobile"}],
+    },
+    {
+        "id": 12, "uuid": "u-bob", "first_name": "Bob", "last_name": "Down",
+        "email": "bob@acme.example", "organization": "acme", "title": "Owner",
+        "phone_numbers": [
+            {"did": "+61400000002", "label": "mobile"},
+            {"did": "+61755000000", "label": "work"},
+        ],
+    },
+    {
+        "id": 13, "uuid": "u-stranger", "first_name": "Sam", "last_name": "Stranger",
+        "email": "", "organization": "Unknown Pty", "title": "",
+        "phone_numbers": [{"did": "+61400000009", "label": "mobile"}],
+    },
+]
+
+STAFF = [
+    {
+        "id": 5, "company_id": 1, "first_name": "Bob", "last_name": "Down",
+        "email": "", "mobile_phone": "0400 000 002", "landline_phone": None,
+        "job_title": "", "company_name": "Acme", "talk_uuid": None,
+    },
+    {
+        "id": 6, "company_id": 1, "first_name": "Linked", "last_name": "Person",
+        "email": "linked@acme.example", "mobile_phone": "0400 000 001", "landline_phone": None,
+        "job_title": "", "company_name": "Acme", "talk_uuid": "u-linked",
+    },
+]
+
+
+@pytest.fixture
+def env(monkeypatch):
+    state = {
+        "links": {"u-linked": {"staff_id": 6, "talk_id": 11, "talk_uuid": "u-linked"}},
+        "filled": [], "created": [], "landlines": [], "synced": 0, "paused": 0,
+    }
+    console = FakeConsole([dict(c) for c in TALK])
+
+    async def list_links():
+        return list(state["links"].values())
+
+    async def get_link_by_uuid(uuid):
+        return state["links"].get(uuid)
+
+    async def save_link(*, staff_id, talk_id, talk_uuid, content_hash):
+        state["links"][talk_uuid] = {"staff_id": staff_id, "talk_id": talk_id, "talk_uuid": talk_uuid}
+
+    async def list_link_candidates():
+        return [dict(p) for p in STAFF]
+
+    async def list_companies():
+        return [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Other"}]
+
+    async def get_company_by_id(company_id):
+        return {"id": company_id} if company_id in (1, 2) else None
+
+    async def get_staff_by_id(staff_id):
+        person = next((dict(p) for p in STAFF if p["id"] == staff_id), None)
+        if person:
+            person["enabled"] = 1
+        return person
+
+    async def fill_blank_contact_fields(staff_id, values):
+        state["filled"].append((staff_id, values))
+        return [k for k, v in values.items() if v]
+
+    async def list_staff_by_email(email):
+        return [{"company_id": 2, "email": "taken@acme.example"}] if email == "taken@acme.example" else []
+
+    async def create_staff(**kwargs):
+        state["created"].append(kwargs)
+        return {"id": 100 + len(state["created"]), **kwargs}
+
+    async def update_landline_phone(staff_id, number):
+        state["landlines"].append((staff_id, number))
+
+    @asynccontextmanager
+    async def paused(**_kwargs):
+        state["paused"] += 1
+        yield
+
+    def request_sync(**_kwargs):
+        state["synced"] += 1
+
+    for target, name, fn in [
+        (links_repo, "list_links", list_links),
+        (links_repo, "get_link_by_uuid", get_link_by_uuid),
+        (links_repo, "save_link", save_link),
+        (links_repo, "list_link_candidates", list_link_candidates),
+        (companies_repo, "list_companies", list_companies),
+        (companies_repo, "get_company_by_id", get_company_by_id),
+        (staff_repo, "get_staff_by_id", get_staff_by_id),
+        (staff_repo, "fill_blank_contact_fields", fill_blank_contact_fields),
+        (staff_repo, "list_staff_by_email", list_staff_by_email),
+        (staff_repo, "create_staff", create_staff),
+        (staff_repo, "update_landline_phone", update_landline_phone),
+        (sync, "paused", paused),
+        (sync, "request_sync", request_sync),
+    ]:
+        monkeypatch.setattr(target, name, fn)
+    state["audit"] = AsyncMock()
+    monkeypatch.setattr(audit_service, "log_action", state["audit"])
+    state["console"] = console
+    return state
+
+
+def _deleted(console):
+    return [body for method, path, body in console.requests if path.endswith("/contact/delete")]
+
+
+@pytest.mark.asyncio
+async def test_load_review_lists_only_unmatched_contacts_with_suggestions(env):
+    result = await review.load_review(SETTINGS, transport=env["console"].transport())
+
+    assert [c["uuid"] for c in result["contacts"]] == ["u-bob", "u-stranger"]
+    bob, stranger = result["contacts"]
+    assert bob["suggested_staff_id"] == 5
+    assert bob["suggested_company_id"] == 1  # Organization match ignores case
+    assert bob["mobile"] == "+61400000002" and bob["landline"] == "+61755000000"
+    assert stranger["suggested_staff_id"] is None and stranger["suggested_company_id"] is None
+    assert result["counts"] == {"talk": 3, "linked": 1, "unmatched": 2, "suggested": 1}
+    assert {p["id"]: p["linked"] for p in result["staff"]} == {5: False, 6: True}
+
+
+@pytest.mark.asyncio
+async def test_link_fills_blank_fields_and_links_without_fingerprint(env):
+    result = await review.link_contact(
+        SETTINGS, talk_uuid="u-bob", staff_id=5, user_id=1, transport=env["console"].transport()
+    )
+
+    staff_id, values = env["filled"][0]
+    assert staff_id == 5
+    assert values == {
+        "mobile_phone": "+61400000002", "landline_phone": "+61755000000",
+        "email": "bob@acme.example", "job_title": "Owner",
+    }
+    assert env["links"]["u-bob"]["staff_id"] == 5
+    assert result["staff"]["id"] == 5
+    assert env["paused"] == 1 and env["synced"] == 1
+    assert env["audit"].call_args.kwargs["action"] == "staff.unifi_talk_contact_linked"
+    assert _deleted(env["console"]) == []
+
+
+@pytest.mark.asyncio
+async def test_link_refuses_already_linked_or_missing_contact(env):
+    transport = env["console"].transport()
+    with pytest.raises(review.ContactReviewError, match="already linked"):
+        await review.link_contact(SETTINGS, talk_uuid="u-linked", staff_id=5, user_id=1, transport=transport)
+    with pytest.raises(review.ContactReviewError, match="no longer exists"):
+        await review.link_contact(SETTINGS, talk_uuid="u-gone", staff_id=5, user_id=1, transport=transport)
+    with pytest.raises(review.ContactReviewError, match="enabled staff"):
+        await review.link_contact(SETTINGS, talk_uuid="u-bob", staff_id=999, user_id=1, transport=transport)
+    assert env["filled"] == []
+
+
+@pytest.mark.asyncio
+async def test_link_reports_a_running_sync(env, monkeypatch):
+    @asynccontextmanager
+    async def busy(**_kwargs):
+        raise sync.ContactSyncBusy("A contact sync is running; try again in a moment.")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(sync, "paused", busy)
+    with pytest.raises(review.ContactReviewError, match="sync is running"):
+        await review.link_contact(
+            SETTINGS, talk_uuid="u-bob", staff_id=5, user_id=1, transport=env["console"].transport()
+        )
+    assert "u-bob" not in env["links"]
+
+
+@pytest.mark.asyncio
+async def test_add_creates_approved_staff_from_talk_and_links(env):
+    created = await review.add_contact(
+        SETTINGS, talk_uuid="u-stranger", company_id=2,
+        fields={"last_name": "Stranger-Smith", "email": "Sam@Unknown.example"},
+        user_id=1, transport=env["console"].transport(),
+    )
+
+    kwargs = env["created"][0]
+    assert kwargs["company_id"] == 2
+    assert kwargs["first_name"] == "Sam" and kwargs["last_name"] == "Stranger-Smith"
+    assert kwargs["email"] == "sam@unknown.example"
+    assert kwargs["mobile_phone"] == "+61400000009"
+    assert kwargs["approval_status"] == "approved" and kwargs["enabled"] is True
+    assert kwargs["source"] == "unifi_talk"
+    assert env["links"]["u-stranger"]["staff_id"] == created["id"]
+    assert env["audit"].call_args.kwargs["action"] == "staff.created_from_unifi_talk"
+    assert env["synced"] == 1
+
+
+@pytest.mark.asyncio
+async def test_add_refuses_duplicate_email_in_company_and_unknown_company(env):
+    transport = env["console"].transport()
+    with pytest.raises(review.ContactReviewError, match="already a staff member"):
+        await review.add_contact(
+            SETTINGS, talk_uuid="u-stranger", company_id=2,
+            fields={"email": "taken@acme.example"}, user_id=1, transport=transport,
+        )
+    with pytest.raises(review.ContactReviewError, match="company"):
+        await review.add_contact(
+            SETTINGS, talk_uuid="u-stranger", company_id=99, fields={}, user_id=1, transport=transport,
+        )
+    assert env["created"] == []
+
+
+@pytest.mark.asyncio
+async def test_add_suggested_only_adds_contacts_whose_organization_matches(env):
+    result = await review.add_suggested(
+        SETTINGS, talk_uuids=["u-bob", "u-stranger", "u-linked"], user_id=1,
+        transport=env["console"].transport(),
+    )
+
+    assert result == {"added": ["Bob Down"], "skipped": ["Sam Stranger", "Linked Person"]}
+    assert env["created"][0]["company_id"] == 1
+    assert env["landlines"] == [(101, "+61755000000")]
+
+
+@pytest.mark.asyncio
+async def test_remove_deletes_only_unlinked_contacts_that_still_exist(env):
+    removed = await review.remove_contacts(
+        SETTINGS, talk_uuids=["u-stranger", "u-linked", "u-gone"], user_id=1,
+        transport=env["console"].transport(),
+    )
+
+    assert removed == 1
+    assert _deleted(env["console"]) == [{"ids": ["u-stranger"]}]
+    assert env["audit"].call_args.kwargs["metadata"]["talk_uuids"] == ["u-stranger"]
+
+
+@pytest.mark.asyncio
+async def test_remove_refuses_linked_contacts_only(env):
+    with pytest.raises(review.ContactReviewError, match="Linked contacts"):
+        await review.remove_contacts(
+            SETTINGS, talk_uuids=["u-linked"], user_id=1, transport=env["console"].transport()
+        )
+    assert _deleted(env["console"]) == []
+
+
+# ---- Page -----------------------------------------------------------------
+
+
+@pytest.fixture
+def page(monkeypatch):
+    import app.main as main_module
+    from app.core.database import db
+    from app.main import scheduler_service
+    from app.services import modules as modules_service
+
+    for target, name in [(db, "connect"), (db, "disconnect"), (db, "run_migrations"),
+                         (scheduler_service, "start"), (scheduler_service, "stop")]:
+        monkeypatch.setattr(target, name, AsyncMock(return_value=None))
+    monkeypatch.setattr(main_module.settings, "enable_csrf", False)
+
+    async def fake_helpdesk(request):
+        return {"id": 1, "email": "tech@example.com", "is_super_admin": False}, None
+
+    state = {"enabled": True}
+
+    async def fake_get_module(slug, *, redact=True):
+        return {"slug": slug, "enabled": state["enabled"], "settings": SETTINGS}
+
+    async def base_context(request, user, *, extra=None):
+        context = await main_module._build_public_context(request, extra=extra)
+        context.update(
+            current_user=user, user=user, is_super_admin=False, is_helpdesk_technician=True,
+            has_admin_access=True, menu_access={}, current_path=request.url.path,
+            module_enabled={"unifi-talk": state["enabled"]},
+        )
+        return context
+
+    monkeypatch.setattr(main_module, "_build_base_context", base_context)
+    monkeypatch.setattr(main_module, "_require_helpdesk_page", fake_helpdesk)
+    monkeypatch.setattr(modules_service, "get_module", fake_get_module)
+    return state
+
+
+def test_page_lists_unmatched_contacts_with_actions(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    async def fake_load(settings, *, transport=None):
+        return {
+            "contacts": [{
+                "uuid": "u-bob", "id": 12, "first_name": "Bob", "last_name": "Down",
+                "name": "Bob Down", "email": "bob@acme.example", "organization": "Acme",
+                "title": "Owner", "numbers": [{"did": "+61400000002", "label": "mobile"}],
+                "mobile": "+61400000002", "landline": "", "updated_at": None,
+                "suggested_staff_id": 5, "suggested_staff_label": "Bob Down (Acme)",
+                "suggested_company_id": 1, "suggested_company_name": "Acme",
+            }],
+            "counts": {"talk": 2, "linked": 1, "unmatched": 1, "suggested": 1},
+            "staff": [{"id": 5, "company_id": 1, "label": "Bob Down (Acme)", "email": "",
+                       "mobile": "", "landline": "", "job_title": "", "linked": False}],
+            "companies": [{"id": 1, "name": "Acme"}],
+        }
+
+    monkeypatch.setattr(review, "load_review", fake_load)
+    with TestClient(app) as client:
+        response = client.get("/talk-contacts")
+
+    assert response.status_code == 200
+    text = response.text
+    assert "Unmatched contacts" in text
+    assert "Staff: Bob Down (Acme)" in text
+    assert 'action="/talk-contacts/link"' in text
+    assert 'action="/talk-contacts/add"' in text
+    assert 'formaction="/talk-contacts/remove"' in text
+    assert 'id="tcr-data"' in text
+    assert 'href="/talk-contacts" aria-current="page"' in text
+
+
+def test_page_shows_talk_error(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services import unifi_talk_api
+
+    async def failing(settings, *, transport=None):
+        raise unifi_talk_api.UnifiTalkAPIError("The Unifi console rejected the sign-in")
+
+    monkeypatch.setattr(review, "load_review", failing)
+    with TestClient(app) as client:
+        response = client.get("/talk-contacts")
+
+    assert response.status_code == 200
+    assert "Unifi Talk could not be read" in response.text
+    assert "rejected the sign-in" in response.text
+
+
+def test_page_not_found_when_module_disabled(page):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    page["enabled"] = False
+    with TestClient(app) as client:
+        assert client.get("/talk-contacts").status_code == 404
+
+
+def test_link_post_flashes_result(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    calls = []
+
+    async def fake_link(settings, *, talk_uuid, staff_id, user_id):
+        calls.append((talk_uuid, staff_id, user_id))
+        return {"staff": {"first_name": "Bob", "last_name": "Down", "company_name": "Acme"},
+                "filled": ["email"]}
+
+    monkeypatch.setattr(review, "link_contact", fake_link)
+    with TestClient(app, follow_redirects=False) as client:
+        ok = client.post("/talk-contacts/link", data={"talk_uuid": "u-bob", "staff_id": "5"})
+        missing = client.post("/talk-contacts/link", data={"talk_uuid": "u-bob"})
+
+    assert ok.status_code == 303 and ok.headers["location"].startswith("/talk-contacts")
+    assert calls == [("u-bob", 5, 1)]
+    assert missing.status_code == 303
+
+
+def test_remove_post_passes_every_selected_contact(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    calls = []
+
+    async def fake_remove(settings, *, talk_uuids, user_id):
+        calls.append(talk_uuids)
+        return len(talk_uuids)
+
+    monkeypatch.setattr(review, "remove_contacts", fake_remove)
+    with TestClient(app, follow_redirects=False) as client:
+        response = client.post("/talk-contacts/remove", data={"talk_uuid": ["a", "b"]})
+
+    assert response.status_code == 303
+    assert calls == [["a", "b"]]
+
+
+@pytest.mark.asyncio
+async def test_fill_blank_contact_fields_only_updates_empty_fields(monkeypatch):
+    from app.core.database import db
+
+    executed = []
+    requested = []
+
+    async def fake_get(staff_id):
+        return {"id": staff_id, "mobile_phone": "+61400000002", "landline_phone": "",
+                "email": None, "job_title": "Boss"}
+
+    async def fake_execute(sql, params):
+        executed.append((sql, params))
+
+    monkeypatch.setattr(staff_repo, "get_staff_by_id", fake_get)
+    monkeypatch.setattr(db, "execute", fake_execute)
+    monkeypatch.setattr(sync, "request_sync", lambda **kw: requested.append(kw))
+
+    filled = await staff_repo.fill_blank_contact_fields(5, {
+        "mobile_phone": "+61499999999", "landline_phone": "+61755000000",
+        "email": "bob@acme.example", "job_title": "Owner",
+    })
+
+    assert filled == ["landline_phone", "email"]
+    assert [params for _, params in executed] == [("+61755000000", 5), ("bob@acme.example", 5)]
+    assert all("IS NULL OR" in sql for sql, _ in executed)
+    assert requested == [{}]

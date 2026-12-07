@@ -1,0 +1,7 @@
+{
+  "guid": "28625b0c-5fa4-4834-bfa4-c4f0d19f261f",
+  "occurred_at": "2026-12-07T00:25Z",
+  "change_type": "Fix",
+  "summary": "Read Talk contacts no longer loses the UniFi console's sign-in token, and when sign-in still fails it explains what the console sent back, such as a redirect to its https address.",
+  "content_hash": "ad8b2c28c4331edd93760db2580013aa817fe7da16b0f33e344b79ab7c1801ac"
+}

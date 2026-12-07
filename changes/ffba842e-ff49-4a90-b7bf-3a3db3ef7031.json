@@ -1,0 +1,7 @@
+{
+  "guid": "ffba842e-ff49-4a90-b7bf-3a3db3ef7031",
+  "occurred_at": "2026-12-07T01:03Z",
+  "change_type": "Feature",
+  "summary": "Talk contacts page lists Unifi Talk contacts that are not linked to staff, so technicians can link them to an existing staff member (filling blank details from Talk), add them to MyPortal in the company matching their Organization, or remove them from Talk.",
+  "content_hash": "15155557c5c73c43c76c59e3b628f227e1626540282b388792f9f277d6ddf099"
+}

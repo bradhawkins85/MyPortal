@@ -1,0 +1,284 @@
+// Talk contacts: link, add or remove Unifi Talk contacts not linked to staff.
+document.addEventListener('DOMContentLoaded', function () {
+  var root = document.querySelector('[data-talk-contacts]');
+  var dataNode = document.getElementById('tcr-data');
+  if (!root || !dataNode) return;
+
+  var data;
+  try {
+    data = JSON.parse(dataNode.textContent || '{}');
+  } catch (error) {
+    return;
+  }
+  var contacts = {};
+  (data.contacts || []).forEach(function (contact) { contacts[contact.uuid] = contact; });
+  var staff = {};
+  (data.staff || []).forEach(function (person) { staff[String(person.id)] = person; });
+
+  var openModal = null;
+  var activeTrigger = null;
+  var current = null;
+
+  function focusable(modal) {
+    return modal.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [href]');
+  }
+
+  function onKeydown(event) {
+    if (!openModal) return;
+    if (event.key === 'Escape') {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    } else if (event.key === 'Tab') {
+      var items = focusable(openModal);
+      if (!items.length) return;
+      var first = items[0];
+      var last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  function setSelect(select, value) {
+    if (!select) return;
+    select.value = value == null ? '' : String(value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function show(modal, trigger, focusTarget) {
+    if (openModal) close();
+    openModal = modal;
+    activeTrigger = trigger || null;
+    modal.hidden = false;
+    modal.style.display = '';
+    modal.classList.add('is-visible');
+    modal.setAttribute('aria-hidden', 'false');
+    document.addEventListener('keydown', onKeydown);
+    var target = focusTarget || modal.querySelector('[data-modal-close]');
+    if (target) target.focus();
+  }
+
+  function close() {
+    if (!openModal) return;
+    openModal.classList.remove('is-visible');
+    openModal.hidden = true;
+    openModal.setAttribute('aria-hidden', 'true');
+    openModal = null;
+    current = null;
+    document.removeEventListener('keydown', onKeydown);
+    if (activeTrigger && typeof activeTrigger.focus === 'function') activeTrigger.focus();
+    activeTrigger = null;
+  }
+
+  function fill(modal, contact) {
+    modal.querySelectorAll('[data-tcr-name]').forEach(function (node) { node.textContent = contact.name; });
+    modal.querySelectorAll('[data-tcr-uuid]').forEach(function (input) { input.value = contact.uuid; });
+    modal.querySelectorAll('[data-tcr-error]').forEach(function (node) { node.hidden = true; });
+  }
+
+  // ---- Link ---------------------------------------------------------------
+  var linkModal = document.getElementById('tcr-link-modal');
+  var linkSelect = linkModal && linkModal.querySelector('[data-tcr-staff]');
+  var linkPreview = linkModal && linkModal.querySelector('[data-tcr-link-preview]');
+  var fillable = [
+    { key: 'mobile', talk: 'mobile', label: 'Mobile' },
+    { key: 'landline', talk: 'landline', label: 'Landline' },
+    { key: 'email', talk: 'email', label: 'Email' },
+    { key: 'job_title', talk: 'title', label: 'Job title' }
+  ];
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function renderLinkPreview() {
+    if (!linkPreview) return;
+    linkPreview.textContent = '';
+    var person = linkSelect ? staff[linkSelect.value] : null;
+    if (!current || !person) {
+      linkPreview.appendChild(element('p', 'tcr-muted', 'Choose a staff member to see which of their details are filled in from Talk.'));
+      return;
+    }
+    var filled = fillable.filter(function (field) {
+      return !String(person[field.key] || '').trim() && String(current[field.talk] || '').trim();
+    });
+    if (filled.length) {
+      linkPreview.appendChild(element('p', null, 'These blank details are copied from Talk to ' + person.label + ':'));
+      var list = element('ul', 'tcr-preview__list');
+      filled.forEach(function (field) {
+        var item = element('li');
+        item.appendChild(element('strong', null, field.label + ': '));
+        item.appendChild(document.createTextNode(current[field.talk]));
+        list.appendChild(item);
+      });
+      linkPreview.appendChild(list);
+    } else {
+      linkPreview.appendChild(element('p', null, 'Nothing is copied: ' + person.label + ' already has these details, or Talk has none to add.'));
+    }
+    linkPreview.appendChild(element('p', 'tcr-muted', 'From then on MyPortal is the source of truth, and the Talk contact is updated from their staff record.'));
+    if (person.linked) {
+      linkPreview.appendChild(element('p', 'tcr-warning', 'They are already linked to another Talk contact; that link moves to this one.'));
+    }
+  }
+
+  if (linkSelect) linkSelect.addEventListener('change', renderLinkPreview);
+
+  // ---- Add ----------------------------------------------------------------
+  var addModal = document.getElementById('tcr-add-modal');
+
+  function prepareAdd(contact) {
+    addModal.querySelectorAll('[data-tcr-field]').forEach(function (input) {
+      input.value = contact[input.getAttribute('data-tcr-field')] || '';
+    });
+    setSelect(addModal.querySelector('[data-tcr-company]'), contact.suggested_company_id);
+    var help = addModal.querySelector('[data-tcr-company-help]');
+    if (help) {
+      help.textContent = contact.suggested_company_id
+        ? 'Pre-selected because the Talk Organization is "' + contact.organization + '".'
+        : (contact.organization
+          ? 'No company is named "' + contact.organization + '"; choose one.'
+          : 'This contact has no Organization in Talk; choose a company.');
+    }
+  }
+
+  // ---- Remove -------------------------------------------------------------
+  var removeModal = document.getElementById('tcr-remove-modal');
+
+  function prepareRemove(contact) {
+    var holder = removeModal.querySelector('[data-tcr-remove-uuids]');
+    holder.textContent = '';
+    var input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'talk_uuid';
+    input.value = contact.uuid;
+    holder.appendChild(input);
+  }
+
+  function openFor(kind, uuid, trigger) {
+    var contact = contacts[uuid];
+    if (!contact) return;
+    var menu = trigger && trigger.closest('details');
+    if (menu) menu.open = false;
+    if (kind === 'link' && linkModal) {
+      fill(linkModal, contact);
+      current = contact;
+      setSelect(linkSelect, contact.suggested_staff_id);
+      renderLinkPreview();
+      show(linkModal, menu ? menu.querySelector('summary') : trigger, linkSelect);
+      current = contact;
+    } else if (kind === 'add' && addModal) {
+      fill(addModal, contact);
+      prepareAdd(contact);
+      show(addModal, menu ? menu.querySelector('summary') : trigger, addModal.querySelector('[data-tcr-company]'));
+      current = contact;
+    } else if (kind === 'remove' && removeModal) {
+      fill(removeModal, contact);
+      prepareRemove(contact);
+      show(removeModal, menu ? menu.querySelector('summary') : trigger);
+      current = contact;
+    }
+  }
+
+  root.addEventListener('click', function (event) {
+    var trigger = event.target.closest('[data-tcr-open]');
+    if (!trigger) return;
+    event.preventDefault();
+    openFor(trigger.getAttribute('data-tcr-open'), trigger.getAttribute('data-uuid'), trigger);
+  });
+  // Floating menu panels can be moved out of the table, so listen document-wide too.
+  document.addEventListener('click', function (event) {
+    var trigger = event.target.closest('[data-tcr-open]');
+    if (!trigger || root.contains(trigger)) return;
+    event.preventDefault();
+    openFor(trigger.getAttribute('data-tcr-open'), trigger.getAttribute('data-uuid'), trigger);
+  });
+
+  document.querySelectorAll('.tcr-modal').forEach(function (modal) {
+    modal.querySelectorAll('[data-modal-close]').forEach(function (button) {
+      button.addEventListener('click', close);
+    });
+    modal.addEventListener('click', function (event) {
+      if (event.target === modal) close();
+    });
+    var form = modal.querySelector('[data-tcr-form]');
+    if (!form) return;
+    form.addEventListener('submit', function (event) {
+      var kind = form.getAttribute('data-tcr-form');
+      var error = form.querySelector('[data-tcr-error]');
+      var invalid = false;
+      if (kind === 'link') invalid = !linkSelect.value;
+      if (kind === 'add') {
+        var company = form.querySelector('[data-tcr-company]');
+        var first = form.querySelector('[data-tcr-field="first_name"]');
+        invalid = !company.value || !first.value.trim();
+      }
+      if (invalid) {
+        event.preventDefault();
+        if (error) error.hidden = false;
+        return;
+      }
+      var submit = form.querySelector('button[type="submit"]');
+      if (submit) window.setTimeout(function () { submit.disabled = true; }, 0);
+    });
+  });
+
+  // ---- Bulk selection -----------------------------------------------------
+  var bulkForm = document.getElementById('tcr-bulk-form');
+  var boxes = Array.prototype.slice.call(root.querySelectorAll('[data-tcr-select]'));
+  var selectAll = root.querySelector('[data-tcr-select-all]');
+  var countNode = root.querySelector('[data-tcr-selected-count]');
+  var bulkError = root.querySelector('[data-tcr-bulk-error]');
+
+  function visibleBoxes() {
+    return boxes.filter(function (box) {
+      var row = box.closest('tr');
+      return row && !row.hidden && row.style.display !== 'none';
+    });
+  }
+
+  function updateCount() {
+    var selected = boxes.filter(function (box) { return box.checked; }).length;
+    if (countNode) countNode.textContent = selected ? selected + ' selected' : '';
+    if (selectAll) {
+      var visible = visibleBoxes();
+      selectAll.checked = visible.length > 0 && visible.every(function (box) { return box.checked; });
+      selectAll.indeterminate = !selectAll.checked && visible.some(function (box) { return box.checked; });
+    }
+    if (selected && bulkError) bulkError.hidden = true;
+  }
+
+  boxes.forEach(function (box) { box.addEventListener('change', updateCount); });
+  if (selectAll) {
+    selectAll.addEventListener('change', function () {
+      visibleBoxes().forEach(function (box) { box.checked = selectAll.checked; });
+      updateCount();
+    });
+  }
+
+  if (bulkForm) {
+    bulkForm.addEventListener('submit', function (event) {
+      var selected = boxes.filter(function (box) { return box.checked; }).length;
+      if (!selected) {
+        event.preventDefault();
+        if (bulkError) bulkError.hidden = false;
+        return;
+      }
+      var submitter = event.submitter;
+      var action = submitter ? submitter.getAttribute('formaction') || '' : bulkForm.getAttribute('action');
+      if (action.indexOf('/remove') !== -1) {
+        var message = 'Remove ' + selected + ' contact' + (selected === 1 ? '' : 's') +
+          ' from Unifi Talk? This cannot be undone.';
+        if (!window.confirm(message)) event.preventDefault();
+      }
+    });
+  }
+  updateCount();
+});

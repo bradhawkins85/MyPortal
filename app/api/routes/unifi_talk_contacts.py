@@ -1,0 +1,173 @@
+"""Talk contacts page: review Unifi Talk contacts not linked to MyPortal staff."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
+from loguru import logger
+
+from app.security.flash import flash_redirect
+from app.services import modules as modules_service
+from app.services import unifi_talk_api
+from app.services import unifi_talk_contact_review as review_service
+
+router = APIRouter(tags=["Unifi Talk"], include_in_schema=False)
+
+PAGE = "/talk-contacts"
+_TALK_ERRORS = (unifi_talk_api.UnifiTalkAPIError, unifi_talk_api.UnifiTalkConfigurationError)
+
+
+def _pages(request: Request) -> Any:
+    """The portal's page helpers (sign-in checks, template rendering), set by app.main."""
+    return request.app.state.portal_pages
+
+
+async def _context(request: Request) -> tuple[dict | None, dict | None, Any]:
+    """The signed-in technician and the Unifi Talk settings, or a redirect."""
+    user, redirect = await _pages(request)._require_helpdesk_page(request)
+    if redirect:
+        return None, None, redirect
+    module = await modules_service.get_module("unifi-talk", redact=False)
+    if not module or not module.get("enabled"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return user, module.get("settings") or {}, None
+
+
+def _user_id(user: dict) -> int | None:
+    try:
+        return int(user["id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+@router.get(PAGE, response_class=HTMLResponse)
+async def talk_contacts_page(request: Request):
+    """List Talk contacts that are not linked to any enabled staff member."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    review: dict[str, Any] | None = None
+    error = None
+    try:
+        review = await review_service.load_review(settings)
+    except _TALK_ERRORS as exc:
+        logger.warning("Unifi Talk contacts could not be read", error=str(exc))
+        error = str(exc)
+    return await _pages(request)._render_template("unifi_talk/contacts.html", request, user, extra={
+        "title": "Talk contacts",
+        "review": review,
+        "talk_error": error,
+        "is_super_admin": bool(user.get("is_super_admin")),
+    })
+
+
+async def _form(request: Request) -> Any:
+    return await request.form()
+
+
+def _int(value: Any) -> int | None:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+@router.post(PAGE + "/link")
+async def link_talk_contact(request: Request):
+    """Link one Talk contact to an existing staff member."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    form = await _form(request)
+    staff_id = _int(form.get("staff_id"))
+    talk_uuid = str(form.get("talk_uuid") or "").strip()
+    if not staff_id or not talk_uuid:
+        return flash_redirect(PAGE, "Choose the staff member to link to.", "error")
+    try:
+        result = await review_service.link_contact(
+            settings, talk_uuid=talk_uuid, staff_id=staff_id, user_id=_user_id(user)
+        )
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(PAGE, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+    name = review_service.staff_label(result["staff"])
+    filled = result["filled"]
+    detail = f" Filled in: {', '.join(f.replace('_', ' ') for f in filled)}." if filled else ""
+    return flash_redirect(PAGE, f"Linked to {name}.{detail}", "success")
+
+
+@router.post(PAGE + "/add")
+async def add_talk_contact(request: Request):
+    """Add one Talk contact to MyPortal as a new staff member."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    form = await _form(request)
+    company_id = _int(form.get("company_id"))
+    talk_uuid = str(form.get("talk_uuid") or "").strip()
+    if not company_id or not talk_uuid:
+        return flash_redirect(PAGE, "Choose the company to add the staff member to.", "error")
+    fields = {
+        key: str(form.get(key) or "")
+        for key in ("first_name", "last_name", "email", "mobile", "landline", "job_title")
+        if key in form
+    }
+    try:
+        created = await review_service.add_contact(
+            settings, talk_uuid=talk_uuid, company_id=company_id, fields=fields,
+            user_id=_user_id(user),
+        )
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(PAGE, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+    name = f"{created.get('first_name') or ''} {created.get('last_name') or ''}".strip()
+    return flash_redirect(PAGE, f"Added {name} to MyPortal and linked their Talk contact.", "success")
+
+
+@router.post(PAGE + "/add-suggested")
+async def add_suggested_talk_contacts(request: Request):
+    """Add the selected contacts to the company their Organization names."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    form = await _form(request)
+    uuids = [str(v) for v in form.getlist("talk_uuid") if str(v).strip()]
+    if not uuids:
+        return flash_redirect(PAGE, "Select at least one contact to add.", "error")
+    try:
+        result = await review_service.add_suggested(settings, talk_uuids=uuids, user_id=_user_id(user))
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(PAGE, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+    added, skipped = len(result["added"]), len(result["skipped"])
+    message = f"Added {added} contact{'' if added == 1 else 's'} to MyPortal."
+    if skipped:
+        message += (
+            f" {skipped} skipped: their Organization does not match a company, "
+            "or the email is already a staff member there. Add those one at a time."
+        )
+    return flash_redirect(PAGE, message, "success" if added else "warning")
+
+
+@router.post(PAGE + "/remove")
+async def remove_talk_contacts(request: Request):
+    """Delete the selected unmatched contacts from Unifi Talk."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    form = await _form(request)
+    uuids = [str(v) for v in form.getlist("talk_uuid") if str(v).strip()]
+    try:
+        removed = await review_service.remove_contacts(settings, talk_uuids=uuids, user_id=_user_id(user))
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(PAGE, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+    return flash_redirect(
+        PAGE, f"Removed {removed} contact{'' if removed == 1 else 's'} from Unifi Talk.", "success"
+    )
