@@ -7,6 +7,13 @@ from app.core.database import db
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 
 
+def _staff_contact_changed() -> None:
+    """Let the Unifi Talk contact sync pick up a staff change (no-op when it is off)."""
+    from app.services import unifi_talk_contact_sync
+
+    unifi_talk_contact_sync.request_sync()
+
+
 def _dedupe_by_normalized_email(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return rows with duplicate non-empty emails removed, preserving order."""
     unique_rows: list[dict[str, Any]] = []
@@ -562,6 +569,7 @@ async def update_mobile_phone(staff_id: int, mobile_phone: str) -> None:
         "UPDATE staff SET mobile_phone = %s WHERE id = %s",
         (mobile_phone, staff_id),
     )
+    _staff_contact_changed()
 
 
 async def set_offboarding_ticket(staff_id: int, ticket_id: int | None) -> None:
@@ -578,6 +586,7 @@ async def update_landline_phone(staff_id: int, landline_phone: str) -> None:
         "UPDATE staff SET landline_phone = %s WHERE id = %s",
         (landline_phone, staff_id),
     )
+    _staff_contact_changed()
 
 
 async def get_staff_by_company_and_email(
@@ -628,6 +637,7 @@ async def set_staff_email(staff_id: int, email: str) -> None:
         "UPDATE staff SET email = %s WHERE id = %s",
         (email, staff_id),
     )
+    _staff_contact_changed()
 
 
 async def get_staff_by_email(email: str) -> dict[str, Any] | None:
@@ -775,6 +785,7 @@ async def create_staff(
     created = await db.fetch_one("SELECT * FROM staff WHERE id = %s", (staff_id,))
     if not created:
         raise RuntimeError("Failed to retrieve created staff record")
+    _staff_contact_changed()
     return _map_staff_row(created)
 
 
@@ -914,6 +925,7 @@ async def update_staff(
     updated = await get_staff_by_id(staff_id)
     if not updated:
         raise ValueError("Staff record not found after update")
+    _staff_contact_changed()
     return updated
 
 
@@ -936,6 +948,7 @@ async def reset_staff_onboarding_status(
 async def delete_staff(staff_id: int) -> None:
     await db.execute("DELETE FROM staff_licenses WHERE staff_id = %s", (staff_id,))
     await db.execute("DELETE FROM staff WHERE id = %s", (staff_id,))
+    _staff_contact_changed()
 
 
 async def update_m365_last_sign_in(
@@ -965,6 +978,8 @@ async def delete_m365_staff_not_in(company_id: int, keep_emails: set[str]) -> in
     for staff_id in to_delete:
         await db.execute("DELETE FROM staff_licenses WHERE staff_id = %s", (staff_id,))
         await db.execute("DELETE FROM staff WHERE id = %s", (staff_id,))
+    if to_delete:
+        _staff_contact_changed()
     return len(to_delete)
 
 
@@ -1000,6 +1015,7 @@ async def set_enabled(staff_id: int, enabled: bool) -> None:
         "UPDATE staff SET enabled = %s WHERE id = %s",
         (1 if enabled else 0, staff_id),
     )
+    _staff_contact_changed()
 
 
 async def upsert_verification_code(

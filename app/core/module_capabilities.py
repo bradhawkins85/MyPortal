@@ -48,7 +48,7 @@ MODULE_CAPABILITIES: dict[str, ModuleCapabilities] = {
     "m365-admin": _c(pack="m365_admin", commands=("sync_m365_data", "sync_o365", "sync_m365_email_domains", "sync_m365_licenses", "sync_m365_contacts", "refresh_m365_consent_status", "refresh_company_ids"), services=("m365_admin.graph",), ui=("m365.admin",)),
     "call-recordings": _c(pack="call_recordings", commands=("sync_recordings", "queue_transcriptions"), services=("call_recordings.discovery", "call_recordings.import"), ui=("call_recordings",)),
     "whisperx": _c(commands=("queue_transcriptions", "process_transcription"), services=("whisperx.transcription",), ui=("whisperx",)),
-    "unifi-talk": _c(commands=("sync_unifi_talk_recordings",), services=("unifi_talk.recordings",), ui=("unifi_talk",)),
+    "unifi-talk": _c(commands=("sync_unifi_talk_recordings", "sync_unifi_talk_contacts"), services=("unifi_talk.recordings", "unifi_talk.contacts"), ui=("unifi_talk",)),
     "reprocess-ai": _c(pack="reprocess_ai", services=("tickets.reprocess_ai",), ui=("tickets.reprocess_ai",), always_on=True),
     "password-pusher": _c(pack="password_pusher", services=("password_pusher.api",), ui=("password_pusher",)),
     "hudu": _c(pack="hudu", services=("hudu.api",), ui=("hudu",)),

@@ -283,3 +283,35 @@ def test_modules_page_shows_env_disable_name(super_admin_context, monkeypatch):
     assert response.status_code == 200
     assert ">.env module name</th>" in response.text
     assert '<code>tacticalrmm</code>' in response.text
+
+
+def test_unifi_talk_contact_actions_render_and_sync_button_queues(super_admin_context, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services import audit as audit_service
+    from app.services import unifi_talk_contact_sync
+
+    module = {"slug": "unifi-talk", "name": "Unifi Talk", "description": "", "enabled": True, "settings": {}}
+
+    async def fake_list_modules():
+        return [module]
+
+    async def fake_get_module(slug, *, redact=True):
+        return module
+
+    requested = []
+    monkeypatch.setattr(modules_service, "list_modules", fake_list_modules)
+    monkeypatch.setattr(modules_service, "get_module", fake_get_module)
+    monkeypatch.setattr(unifi_talk_contact_sync, "request_sync", lambda **kw: requested.append(kw))
+    monkeypatch.setattr(audit_service, "record", AsyncMock())
+
+    with TestClient(app, follow_redirects=False) as client:
+        page = client.get("/admin/modules")
+        response = client.post("/admin/modules/unifi-talk/sync-contacts")
+
+    assert page.status_code == 200
+    assert 'href="/api/integration-modules/unifi-talk/contacts"' in page.text
+    assert 'href="/api/integration-modules/unifi-talk/contacts/sync-preview"' in page.text
+    assert 'action="/admin/modules/unifi-talk/sync-contacts"' in page.text
+    assert response.status_code == 303
+    assert requested == [{"automatic": False}]

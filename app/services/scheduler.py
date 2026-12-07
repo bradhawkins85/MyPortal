@@ -1882,6 +1882,16 @@ class SchedulerService:
                     elif module_status == "skipped":
                         status = "skipped"
                     log_info("Unifi Talk recordings sync completed", **result)
+                elif command == "sync_unifi_talk_contacts":
+                    from app.services import unifi_talk_contact_sync
+
+                    result = await unifi_talk_contact_sync.run_sync()
+                    details = json.dumps(result, default=str)
+                    if result.get("status") in {"skipped", "busy"}:
+                        status = "skipped"
+                    elif result.get("errors"):
+                        status = "failed"
+                    log_info("Unifi Talk contact sync completed", status=result.get("status"))
                 elif command == "bcp_notify_upcoming_training":
                     # Notify about upcoming BCP training sessions
                     from app.repositories import bcp as bcp_repo

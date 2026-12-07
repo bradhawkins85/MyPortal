@@ -591,6 +591,7 @@ TASK_COMMAND_LABELS: dict[str, str] = {
     "create_scheduled_ticket": "Create scheduled ticket",
     "sync_recordings": "Sync call recordings",
     "sync_unifi_talk_recordings": "Sync Unifi Talk recordings",
+    "sync_unifi_talk_contacts": "Sync Unifi Talk contacts",
     "queue_transcriptions": "Queue transcriptions",
     "process_transcription": "Process transcription",
     "sync_huntress": "Sync Huntress data",
@@ -633,7 +634,7 @@ _TASK_COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     )),
     ("Tickets", ("create_scheduled_ticket",)),
     ("Calls and transcription", (
-        "sync_recordings", "sync_unifi_talk_recordings", "queue_transcriptions", "process_transcription",
+        "sync_recordings", "sync_unifi_talk_recordings", "sync_unifi_talk_contacts", "queue_transcriptions", "process_transcription",
     )),
     ("AI knowledge", ("rag_",)),
     ("Security and monitoring", (
@@ -1696,6 +1697,7 @@ app.include_router(email_blocklist_api.router)
 app.include_router(automations_api.router)
 app.include_router(modules_api.router)
 app.include_router(unifi_talk_api.router)
+app.include_router(unifi_talk_api.admin_router)
 app.include_router(system.router)
 app.include_router(service_status_api.router)
 app.include_router(backup_jobs_api.router)
@@ -8841,7 +8843,7 @@ async def admin_scheduled_tasks(
         "sync_huntress", "lookup_asset_warranties", "lookup_cpu_release_dates", "sync_to_xero", "sync_to_xero_auto_send",
         "generate_invoice", "process_subscription_renewals",
         "unbill_time_entries", "send_price_change_notifications", "create_scheduled_ticket",
-        "sync_recordings", "sync_unifi_talk_recordings", "queue_transcriptions",
+        "sync_recordings", "sync_unifi_talk_recordings", "sync_unifi_talk_contacts", "queue_transcriptions",
         "process_transcription", "update_tray_icon_installer", "rag_index_start",
         "rag_index_stop", "rag_matching_pause", "rag_matching_resume",
         "rag_cleanup_stale_matches",

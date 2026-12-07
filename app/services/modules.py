@@ -1245,7 +1245,7 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
     {
         "slug": "unifi-talk",
         "name": "Unifi Talk",
-        "description": "Import call recordings from Unifi Talk server via SFTP. Downloads MP3 recordings to local storage for transcription processing.",
+        "description": "Import call recordings from Unifi Talk server via SFTP, and keep the Talk contact directory in step with enabled staff.",
         "icon": "📞",
         "settings": {
             "remote_host": "",
@@ -1258,6 +1258,7 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
             "console_username": "",
             "console_password": "",
             "console_verify_ssl": False,
+            "contact_sync_enabled": False,
         },
     },
     {
@@ -1670,6 +1671,7 @@ _ENV_BACKED_MODULE_FIELDS: dict[str, tuple[str, ...]] = {
         "console_username",
         "console_password",
         "console_verify_ssl",
+        "contact_sync_enabled",
     ),
     "uptimekuma": ("shared_secret_hash", "sync_service_status"),
     "whisperx": ("engine", "base_url", "api_key", "language", "stereo_split"),
@@ -2419,6 +2421,7 @@ def _coerce_settings(
                 "console_username": str(merged.get("console_username") or "").strip(),
                 "console_password": console_password,
                 "console_verify_ssl": _ensure_bool(merged.get("console_verify_ssl"), False),
+                "contact_sync_enabled": _ensure_bool(merged.get("contact_sync_enabled"), False),
             }
         )
         _env = os.getenv("UNIFI_TALK_CONSOLE_URL", "").strip()
@@ -2433,6 +2436,9 @@ def _coerce_settings(
         _env = os.getenv("UNIFI_TALK_CONSOLE_VERIFY_SSL", "").strip()
         if _env:
             merged["console_verify_ssl"] = _env.lower() not in ("false", "0", "no", "off")
+        _env = os.getenv("UNIFI_TALK_CONTACT_SYNC_ENABLED", "").strip()
+        if _env:
+            merged["contact_sync_enabled"] = _env.lower() not in ("false", "0", "no", "off")
     elif slug == "password-pusher":
         overrides = payload or {}
         api_key_override = overrides.get("api_key")
