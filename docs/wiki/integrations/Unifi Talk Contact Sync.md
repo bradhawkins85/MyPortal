@@ -43,6 +43,12 @@ a MyPortal staff member, such as contacts added directly in Talk before the
 sync was turned on. Super admins and helpdesk technicians can use it while
 the Unifi Talk module is on.
 
+A contact whose numbers are all already company phone numbers (a company's
+primary phone or one of its additional phone numbers) is treated as matched
+to that company: it is counted under **Company phone numbers** and not listed.
+A contact that also has a number of its own, such as a mobile, is still
+listed.
+
 Each contact shows a suggested match: a staff member who shares a phone
 number (or, failing that, the email), and a company. A company matches when
 any of the contact's numbers is the company's primary phone or one of its
