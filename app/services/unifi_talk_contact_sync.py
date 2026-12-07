@@ -34,7 +34,12 @@ _MATCH_DIGITS = 9
 _sync_lock = asyncio.Lock()
 _DB_LOCK_NAME = "unifi_talk_contact_sync"
 _DB_LOCK_WAIT_SECONDS = 120
-_rerun_requested = False
+
+
+class _RunState:
+    """Whether a run was requested while another was in progress in this worker."""
+
+    rerun_requested = False
 
 
 def build_contact(staff: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -269,7 +274,6 @@ async def run_sync(*, dry_run: bool = False, automatic: bool = True) -> dict[str
     again once finished, and a run waits for one in another worker, so changes
     made mid-run are not missed.
     """
-    global _rerun_requested
     from app.services import modules as modules_service
 
     module = await modules_service.get_module(MODULE_SLUG, redact=False)
@@ -281,18 +285,18 @@ async def run_sync(*, dry_run: bool = False, automatic: bool = True) -> dict[str
     if dry_run:
         return {"status": "ok", **await sync_contacts(settings, dry_run=True)}
     if _sync_lock.locked():
-        _rerun_requested = True
+        _RunState.rerun_requested = True
         return {"status": "queued", "reason": "A contact sync is already running"}
     async with _sync_lock:
         while True:
-            _rerun_requested = False
+            _RunState.rerun_requested = False
             # Web workers are separate processes; the database lock stops two
             # of them syncing at once and creating the same contact twice.
             async with db.acquire_lock(_DB_LOCK_NAME, timeout=_DB_LOCK_WAIT_SECONDS) as acquired:
                 if not acquired:
                     return {"status": "busy", "reason": "Another worker is syncing contacts"}
                 summary = await sync_contacts(settings)
-            if not _rerun_requested:
+            if not _RunState.rerun_requested:
                 return {"status": "ok", **summary}
 
 

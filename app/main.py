@@ -7,6 +7,7 @@ from importlib import import_module
 import json
 import re
 import secrets
+import sys
 from contextlib import suppress
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -1700,6 +1701,9 @@ app.include_router(modules_api.router)
 app.include_router(unifi_talk_api.router)
 app.include_router(unifi_talk_api.admin_router)
 app.include_router(unifi_talk_contacts_routes.router)
+# Page routers in app/api/routes use the portal's page helpers through
+# app.state rather than importing this module, which would be an import cycle.
+app.state.portal_pages = sys.modules[__name__]
 app.include_router(system.router)
 app.include_router(service_status_api.router)
 app.include_router(backup_jobs_api.router)

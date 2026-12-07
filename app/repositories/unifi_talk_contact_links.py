@@ -78,10 +78,7 @@ async def set_link_error(staff_id: int, error: str) -> None:
 
 
 async def delete_links(staff_ids: list[int]) -> None:
-    if not staff_ids:
-        return
-    placeholders = ", ".join(["%s"] * len(staff_ids))
-    await db.execute(
-        "DELETE FROM unifi_talk_contact_links WHERE staff_id IN (" + placeholders + ")",
-        tuple(staff_ids),
-    )
+    for staff_id in dict.fromkeys(staff_ids):
+        await db.execute(
+            "DELETE FROM unifi_talk_contact_links WHERE staff_id = %s", (staff_id,)
+        )

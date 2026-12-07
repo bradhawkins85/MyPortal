@@ -19,15 +19,14 @@ PAGE = "/talk-contacts"
 _TALK_ERRORS = (unifi_talk_api.UnifiTalkAPIError, unifi_talk_api.UnifiTalkConfigurationError)
 
 
-def _main():
-    from app import main as main_module
-
-    return main_module
+def _pages(request: Request) -> Any:
+    """The portal's page helpers (sign-in checks, template rendering), set by app.main."""
+    return request.app.state.portal_pages
 
 
 async def _context(request: Request) -> tuple[dict | None, dict | None, Any]:
     """The signed-in technician and the Unifi Talk settings, or a redirect."""
-    user, redirect = await _main()._require_helpdesk_page(request)
+    user, redirect = await _pages(request)._require_helpdesk_page(request)
     if redirect:
         return None, None, redirect
     module = await modules_service.get_module("unifi-talk", redact=False)
@@ -56,7 +55,7 @@ async def talk_contacts_page(request: Request):
     except _TALK_ERRORS as exc:
         logger.warning("Unifi Talk contacts could not be read", error=str(exc))
         error = str(exc)
-    return await _main()._render_template("unifi_talk/contacts.html", request, user, extra={
+    return await _pages(request)._render_template("unifi_talk/contacts.html", request, user, extra={
         "title": "Talk contacts",
         "review": review,
         "talk_error": error,

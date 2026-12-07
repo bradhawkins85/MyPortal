@@ -97,9 +97,7 @@ admin_router = APIRouter(tags=["Unifi Talk"], include_in_schema=False)
 
 @admin_router.post("/admin/modules/unifi-talk/sync-contacts", response_class=HTMLResponse)
 async def admin_run_contact_sync(request: Request):
-    from app import main as main_module
-
-    current_user, redirect = await main_module._require_super_admin_page(request)
+    current_user, redirect = await request.app.state.portal_pages._require_super_admin_page(request)
     if redirect:
         return redirect
     module = await modules_service.get_module("unifi-talk")
