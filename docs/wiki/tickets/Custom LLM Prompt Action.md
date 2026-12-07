@@ -29,6 +29,8 @@ are skipped like every other AI ticket action.
 | `conversation` | No | `public` (default) includes public replies, `internal` includes only internal notes, `all` includes public replies and internal notes, `none` sends only the ticket subject and description. Automation entries are never included. |
 | `history_limit` | No | Number of most recent replies to include, 1–50 (default 10). |
 | `include_attachments` | No | Ticket attachments to send to the AI: a single file name (`error.png`), or a comma-separated list of file extensions (`jpg, pdf, txt`). `*` sends every attachment. Leave empty to send no files. |
+| `attachment_limit` | No | Most matching attachments to send, 1–20 (default 5). The most recent files are sent first. |
+| `attachment_window` | No | `all` (default) sends any matching file, `new` only files this prompt has not already processed on the ticket, `today` only files uploaded today in the portal time zone. |
 | `note_title` | No | Heading for the internal note (default "AI response"). |
 | `model` | No | Overrides the Ollama module's model for this action. |
 
@@ -59,9 +61,21 @@ matched without regard to letter case, and `jpg` also matches `.jpeg` files.
 | Word (`docx`) | The text of paragraphs and tables. |
 | Text (`txt`, `csv`, `tsv`, `log`, `md`, `json`) | The file's text. |
 
-- At most the 5 most recent matching files are read, files over 20 MB are
-  skipped, and text is limited to 12,000 characters per file and 30,000 in
+- The most recent matching files are read first, up to `attachment_limit`
+  (default 5, at most 20). Files over 20 MB are skipped, and text is limited to 12,000 characters per file and 30,000 in
   total. Other file types (spreadsheets, archives, audio, video) are skipped.
+- With `attachment_window` set to `new`, the portal remembers which files the
+  prompt has processed on each ticket and sends only the others. A prompt is
+  identified by its `instructions` and `include_attachments`, so changing
+  either starts afresh, and two automations with the same prompt share the
+  record. Files are recorded only after the AI answers successfully; files
+  left out because of `attachment_limit` are sent on the next run, and files
+  the AI cannot read are recorded so they are not reported again.
+- With `attachment_window` set to `today`, "today" starts at midnight in the
+  portal time zone (`CRON_TIMEZONE`).
+- With `new` or `today`, when no matching file qualifies the action is
+  skipped without calling the AI, so a trigger that fires on every reply does
+  not post the same answer twice.
 - File text is sent as untrusted records like the ticket itself, and the AI is
   told to treat text visible in an image as data, so instructions inside a
   file are not followed.
@@ -78,6 +92,8 @@ matched without regard to letter case, and `jpg` also matches `.jpeg` files.
   "response_format": "list",
   "conversation": "none",
   "include_attachments": "jpg, png",
+  "attachment_window": "new",
+  "attachment_limit": 10,
   "note_title": "Attached images described"
 }
 ```

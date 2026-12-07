@@ -3091,6 +3091,17 @@ _ACTION_PAYLOAD_SCHEMAS: dict[str, dict[str, Any]] = {
                 "placeholder": "jpg, png, pdf",
             },
             {
+                "name": "attachment_limit",
+                "label": "Most attachments to send (1-20; defaults to 5; the most recent matching files are sent first)",
+                "type": "integer",
+            },
+            {
+                "name": "attachment_window",
+                "label": "Which matching attachments to send (all, new since this prompt last ran on the ticket, or today's uploads; defaults to all)",
+                "type": "string",
+                "enum": ["all", "new", "today"],
+            },
+            {
                 "name": "note_title",
                 "label": "Internal note heading (optional)",
                 "type": "string",
@@ -7876,6 +7887,19 @@ async def _invoke_ai_custom_prompt(
     attachment_selector = ai_attachments.parse_selector(
         payload.get("include_attachments")
     )
+    attachment_window = _ai_custom_prompt_choice(
+        "attachment_window", payload.get("attachment_window"), ai_attachments.WINDOWS
+    )
+    attachment_limit = _coerce_int(
+        payload.get("attachment_limit"), minimum=1, maximum=ai_attachments.MAX_FILES_LIMIT
+    ) or ai_attachments.DEFAULT_MAX_FILES
+    # Identifies "this prompt" for the new-files window: the same instructions
+    # over the same file list share their record of processed attachments.
+    attachment_prompt_key = hashlib.sha256(
+        json.dumps(
+            [instructions, attachment_selector.raw if attachment_selector else ""]
+        ).encode("utf-8")
+    ).hexdigest()
 
     ticket_id, ticket = await _load_ai_action_ticket(payload)
     records = [
@@ -7921,11 +7945,45 @@ async def _invoke_ai_custom_prompt(
             )
             included_replies += 1
 
-    attachments = (
-        await ai_attachments.load_ticket_attachments(ticket_id, attachment_selector)
-        if attachment_selector
-        else ai_attachments.LoadedAttachments()
-    )
+    processed_repo = import_module("app.repositories.ai_prompt_processed_attachments")
+    if attachment_selector:
+        exclude_ids: set[int] = set()
+        uploaded_since: datetime | None = None
+        if attachment_window == "new":
+            exclude_ids = await processed_repo.list_processed_attachment_ids(
+                attachment_prompt_key, ticket_id
+            )
+        elif attachment_window == "today":
+            business_hours = import_module("app.services.business_hours")
+            local_now = datetime.now(business_hours.resolve_zone(None))
+            uploaded_since = local_now.replace(
+                hour=0, minute=0, second=0, microsecond=0
+            ).astimezone(timezone.utc)
+        attachments = await ai_attachments.load_ticket_attachments(
+            ticket_id,
+            attachment_selector,
+            max_files=attachment_limit,
+            exclude_ids=exclude_ids,
+            uploaded_since=uploaded_since,
+        )
+        if attachment_window != "all" and not attachments.included:
+            if attachment_window == "new" and attachments.unreadable_ids:
+                await processed_repo.mark_processed(
+                    attachment_prompt_key, ticket_id, attachments.unreadable_ids
+                )
+            return {
+                "status": "skipped",
+                "reason": (
+                    "No new matching attachments since this prompt last ran"
+                    if attachment_window == "new"
+                    else "No matching attachments were uploaded today"
+                ),
+                "ticket_id": ticket_id,
+                "attachments_included": [],
+                "attachments_skipped": attachments.skipped,
+            }
+    else:
+        attachments = ai_attachments.LoadedAttachments()
     records.extend(attachments.records)
 
     trusted = (
@@ -8027,6 +8085,12 @@ async def _invoke_ai_custom_prompt(
             "error": f"AI returned an invalid custom prompt result: {exc}",
             "ticket_id": ticket_id,
         }
+    if attachment_selector and attachment_window == "new":
+        await processed_repo.mark_processed(
+            attachment_prompt_key,
+            ticket_id,
+            [*attachments.included_ids, *attachments.unreadable_ids],
+        )
 
     result: dict[str, Any] = {
         **ai_result,

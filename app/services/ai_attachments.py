@@ -12,6 +12,7 @@ import asyncio
 import base64
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePath
 from typing import Any, Mapping
@@ -22,7 +23,9 @@ from PIL import Image, UnidentifiedImageError
 from app.services.ai_prompt_security import UntrustedRecord
 
 SELECTOR_MAX_LENGTH = 500
-MAX_FILES = 5
+DEFAULT_MAX_FILES = 5
+MAX_FILES_LIMIT = 20
+WINDOWS = ("all", "new", "today")
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_SIDE = 1536
 MAX_TEXT_CHARS_PER_FILE = 12000
@@ -124,7 +127,25 @@ class LoadedAttachments:
     records: list[UntrustedRecord] = field(default_factory=list)
     images: list[dict[str, str]] = field(default_factory=list)
     included: list[str] = field(default_factory=list)
+    included_ids: list[int] = field(default_factory=list)
+    unreadable_ids: list[int] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)
+
+
+def _uploaded_at_utc(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _kind(name: str, mime_type: str) -> str | None:
@@ -191,9 +212,19 @@ def _extract_text(kind: str, contents: bytes, limit: int) -> str:
 
 
 async def load_ticket_attachments(
-    ticket_id: int, selector: AttachmentSelector
+    ticket_id: int,
+    selector: AttachmentSelector,
+    *,
+    max_files: int = DEFAULT_MAX_FILES,
+    exclude_ids: set[int] | frozenset[int] = frozenset(),
+    uploaded_since: datetime | None = None,
 ) -> LoadedAttachments:
-    """Read the ticket attachments matching ``selector`` for an LLM prompt."""
+    """Read the ticket attachments matching ``selector`` for an LLM prompt.
+
+    ``exclude_ids`` drops files already processed and ``uploaded_since``
+    (UTC) drops files uploaded before that moment; neither is reported as
+    skipped, because they are not candidates at all.
+    """
 
     from app.repositories import ticket_attachments as attachments_repo
     from app.services import ticket_attachments as attachments_service
@@ -204,20 +235,28 @@ async def load_ticket_attachments(
         name = str(attachment.get("original_filename") or attachment.get("filename") or "")
         if not selector.matches(name):
             continue
-
-        def skip(reason: str) -> None:
-            loaded.skipped.append({"filename": name, "reason": reason})
-
-        if len(loaded.included) >= MAX_FILES:
-            skip(f"only the {MAX_FILES} most recent matching files are read")
+        if attachment.get("id") is not None and int(attachment["id"]) in exclude_ids:
             continue
+        if uploaded_since is not None:
+            uploaded_at = _uploaded_at_utc(attachment.get("uploaded_at"))
+            if uploaded_at is None or uploaded_at < uploaded_since:
+                continue
+
+        def skip(reason: str, *, retry: bool = False) -> None:
+            loaded.skipped.append({"filename": name, "reason": reason})
+            if not retry and attachment.get("id") is not None:
+                loaded.unreadable_ids.append(int(attachment["id"]))
+
         mime_type = str(attachment.get("mime_type") or "").lower()
         kind = _kind(name, mime_type)
         if kind is None:
             skip("the AI cannot read this type of file")
             continue
+        if len(loaded.included) >= max_files:
+            skip(f"only the {max_files} most recent matching files are read", retry=True)
+            continue
         if kind != "image" and text_budget <= 0:
-            skip("the text limit for attachments was reached")
+            skip("the text limit for attachments was reached", retry=True)
             continue
         path = attachments_service.attachment_path(attachment)
         try:
@@ -233,7 +272,7 @@ async def load_ticket_attachments(
                     _extract_text, kind, contents, min(MAX_TEXT_CHARS_PER_FILE, text_budget)
                 )
         except OSError:
-            skip("the file could not be found in storage")
+            skip("the file could not be found in storage", retry=True)
             continue
         except (UnidentifiedImageError, Image.DecompressionBombError):
             skip("the image could not be read")
@@ -277,6 +316,8 @@ async def load_ticket_attachments(
             )
         )
         loaded.included.append(name)
+        if attachment.get("id") is not None:
+            loaded.included_ids.append(int(attachment["id"]))
     return loaded
 
 

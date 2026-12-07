@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 import base64
 import json
 from io import BytesIO
@@ -70,7 +71,8 @@ def test_selector_rejects_invalid_entries(value):
         ai_attachments.parse_selector(value)
 
 
-def _patch_ticket(monkeypatch, files, tmp_path):
+def _patch_ticket(monkeypatch, files, tmp_path, uploaded_at=None):
+    uploaded_at = uploaded_at or {}
     monkeypatch.setattr(
         "app.repositories.tickets.get_ticket", AsyncMock(return_value=TICKET)
     )
@@ -88,6 +90,7 @@ def _patch_ticket(monkeypatch, files, tmp_path):
                 "filename": stored.name,
                 "original_filename": name,
                 "mime_type": mime_type,
+                "uploaded_at": uploaded_at.get(name, "2026-01-01 00:00:00"),
             }
         )
     list_attachments = AsyncMock(return_value=rows)
@@ -190,7 +193,7 @@ def test_custom_prompt_limits_number_of_files(monkeypatch, tmp_path):
         )
     )
 
-    assert len(result["attachments_included"]) == ai_attachments.MAX_FILES
+    assert len(result["attachments_included"]) == ai_attachments.DEFAULT_MAX_FILES
     assert len(result["attachments_skipped"]) == 2
 
 
@@ -311,3 +314,154 @@ def test_chat_completion_request_carries_images(monkeypatch, provider):
             ],
         }
     ]
+
+
+class _ProcessedStore:
+    def __init__(self):
+        self.rows: set[tuple[str, int, int]] = set()
+
+    async def list_processed_attachment_ids(self, prompt_key, ticket_id):
+        return {a for key, t, a in self.rows if key == prompt_key and t == ticket_id}
+
+    async def mark_processed(self, prompt_key, ticket_id, attachment_ids):
+        self.rows.update((prompt_key, ticket_id, int(a)) for a in attachment_ids)
+
+
+@pytest.fixture
+def processed_store(monkeypatch):
+    store = _ProcessedStore()
+    monkeypatch.setattr(
+        "app.repositories.ai_prompt_processed_attachments.list_processed_attachment_ids",
+        store.list_processed_attachment_ids,
+    )
+    monkeypatch.setattr(
+        "app.repositories.ai_prompt_processed_attachments.mark_processed",
+        store.mark_processed,
+    )
+    return store
+
+
+def _run(payload):
+    return asyncio.run(
+        modules._invoke_ai_custom_prompt(
+            {}, {"ticket_id": 42, "instructions": "Summarise.", **payload}
+        )
+    )
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(2, 2), ("12", 7), (0, 1), (None, 5), (99, 7)])
+def test_attachment_limit_is_adjustable(monkeypatch, tmp_path, limit, expected):
+    files = [(f"log{i}.txt", "text/plain", f"line {i}".encode()) for i in range(7)]
+    _patch_ticket(monkeypatch, files, tmp_path)
+
+    result = _run({"include_attachments": "txt", "attachment_limit": limit})
+
+    assert len(result["attachments_included"]) == expected
+
+
+def test_new_window_only_sends_files_not_yet_processed(monkeypatch, tmp_path, processed_store):
+    files = [
+        ("a.txt", "text/plain", b"first"),
+        ("b.txt", "text/plain", b"second"),
+        ("c.txt", "text/plain", b"third"),
+        ("d.zip", "application/zip", b"PK"),
+    ]
+    _, invoke_ai, _ = _patch_ticket(monkeypatch, files, tmp_path)
+    payload = {"include_attachments": "txt, zip", "attachment_window": "new", "attachment_limit": 2}
+
+    first = _run(payload)
+    second = _run(payload)
+    third = _run(payload)
+
+    assert first["attachments_included"] == ["a.txt", "b.txt"]
+    assert second["attachments_included"] == ["c.txt"]
+    # The unreadable zip was recorded the first time, so it is not reported again.
+    assert [item["filename"] for item in second["attachments_skipped"]] == []
+    assert third["status"] == "skipped"
+    assert "No new matching attachments" in third["reason"]
+    assert invoke_ai.await_count == 2
+
+
+def test_new_window_is_tracked_per_prompt(monkeypatch, tmp_path, processed_store):
+    _patch_ticket(monkeypatch, [("a.txt", "text/plain", b"first")], tmp_path)
+    _run({"include_attachments": "txt", "attachment_window": "new"})
+
+    other = asyncio.run(
+        modules._invoke_ai_custom_prompt(
+            {},
+            {
+                "ticket_id": 42,
+                "instructions": "List serial numbers.",
+                "include_attachments": "txt",
+                "attachment_window": "new",
+            },
+        )
+    )
+
+    assert other["attachments_included"] == ["a.txt"]
+
+
+def test_new_window_does_not_record_files_when_the_ai_fails(monkeypatch, tmp_path, processed_store):
+    _, invoke_ai, _ = _patch_ticket(monkeypatch, [("a.txt", "text/plain", b"x")], tmp_path)
+    invoke_ai.return_value = {"status": "failed", "error": "offline"}
+
+    _run({"include_attachments": "txt", "attachment_window": "new"})
+
+    assert processed_store.rows == set()
+
+
+def test_today_window_uses_the_portal_time_zone(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(
+        "app.services.business_hours.default_timezone_name", lambda: "Australia/Brisbane"
+    )
+    now_utc = datetime.now(timezone.utc)
+    local_midnight = (
+        now_utc.astimezone(timezone(timedelta(hours=10)))
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(timezone.utc)
+        .replace(tzinfo=None)
+    )
+    files = [
+        ("today.txt", "text/plain", b"new"),
+        ("yesterday.txt", "text/plain", b"old"),
+    ]
+    _patch_ticket(
+        monkeypatch,
+        files,
+        tmp_path,
+        uploaded_at={
+            "today.txt": local_midnight + timedelta(minutes=1),
+            "yesterday.txt": (local_midnight - timedelta(minutes=1)).isoformat(sep=" "),
+        },
+    )
+
+    result = _run({"include_attachments": "txt", "attachment_window": "today"})
+    assert result["attachments_included"] == ["today.txt"]
+
+
+def test_today_window_skips_when_nothing_was_uploaded_today(monkeypatch, tmp_path):
+    _, invoke_ai, _ = _patch_ticket(
+        monkeypatch, [("old.txt", "text/plain", b"old")], tmp_path
+    )
+
+    result = _run({"include_attachments": "txt", "attachment_window": "today"})
+
+    assert result["status"] == "skipped"
+    invoke_ai.assert_not_awaited()
+
+
+def test_attachment_window_rejects_unknown_values(monkeypatch, tmp_path):
+    _patch_ticket(monkeypatch, [], tmp_path)
+    with pytest.raises(ValueError):
+        _run({"include_attachments": "txt", "attachment_window": "week"})
+
+
+def test_processed_attachments_migration():
+    sql = (Path(__file__).parent.parent / "migrations" / "627_ai_prompt_processed_attachments.sql").read_text()
+    assert "-- phase: expand" in sql
+    assert "CREATE TABLE IF NOT EXISTS ai_prompt_processed_attachments" in sql
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_prompt_processed_attachments" in sql
+    assert "(prompt_key, attachment_id)" in sql
+    assert "REFERENCES ticket_attachments(id) ON DELETE CASCADE" in sql
