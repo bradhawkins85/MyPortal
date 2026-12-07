@@ -13,12 +13,14 @@ from app.repositories import assets as assets_repo
 from app.repositories import companies as company_repo
 from app.repositories import company_addresses as company_addresses_repo
 from app.repositories import company_memberships as membership_repo
+from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import company_recurring_invoice_items as recurring_items_repo
 from app.repositories import staff as staff_repo
 from app.repositories import tray as tray_repo
 from app.schemas.assets import AssetResponse
 from app.schemas.companies import CompanyCreate, CompanyResponse, CompanyUpdate
 from app.schemas.company_addresses import CompanyAddressInput, CompanyAddressResponse
+from app.schemas.company_phone_numbers import CompanyPhoneNumberInput, CompanyPhoneNumberResponse
 from app.schemas.company_recurring_invoice_items import (
     RecurringItemConversionPreview,
     RecurringItemConversionRequest,
@@ -159,6 +161,61 @@ async def delete_company_address(
     """Delete one of a company's delivery addresses."""
     if not await company_addresses_repo.delete(company_id, address_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Address not found")
+    return None
+
+
+@router.get("/{company_id}/phone-numbers", response_model=list[CompanyPhoneNumberResponse])
+async def list_company_phone_numbers(
+    company_id: int,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """List a company's labelled phone numbers (sites, departments and so on)."""
+    await _require_company(company_id)
+    return await company_phone_numbers_repo.list_for_company(company_id)
+
+
+@router.post(
+    "/{company_id}/phone-numbers",
+    response_model=CompanyPhoneNumberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_company_phone_number(
+    company_id: int,
+    payload: CompanyPhoneNumberInput,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Add a labelled phone number to a company."""
+    await _require_company(company_id)
+    return await company_phone_numbers_repo.create(company_id, **payload.model_dump())
+
+
+@router.put("/{company_id}/phone-numbers/{phone_id}", response_model=CompanyPhoneNumberResponse)
+async def update_company_phone_number(
+    company_id: int,
+    phone_id: int,
+    payload: CompanyPhoneNumberInput,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Replace the label and number of one of a company's phone numbers."""
+    updated = await company_phone_numbers_repo.update(company_id, phone_id, **payload.model_dump())
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    return updated
+
+
+@router.delete("/{company_id}/phone-numbers/{phone_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_company_phone_number(
+    company_id: int,
+    phone_id: int,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """Delete one of a company's labelled phone numbers."""
+    if not await company_phone_numbers_repo.delete(company_id, phone_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
     return None
 
 

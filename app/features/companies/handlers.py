@@ -413,6 +413,7 @@ async def _render_company_edit_page(
     from app.repositories import billing_contacts as billing_contacts_repo
     from app.repositories import company_variables as company_variables_repo
     from app.repositories import company_addresses as company_addresses_repo
+    from app.repositories import company_phone_numbers as company_phone_numbers_repo
     from app.repositories import companies as company_repo
     from app.repositories import pending_staff_access as pending_staff_access_repo
     from app.repositories import company_recurring_invoice_items as recurring_items_repo
@@ -441,6 +442,7 @@ async def _render_company_edit_page(
             choco_sources_error = str(exc)
     company_variables = await company_variables_repo.list_for_company(company_id)
     company_addresses = await company_addresses_repo.list_for_company(company_id)
+    company_phone_numbers = await company_phone_numbers_repo.list_for_company(company_id)
 
     is_super_admin, managed_companies, _ = await _get_company_management_scope(
         request, user
@@ -1125,6 +1127,7 @@ async def _render_company_edit_page(
         "chocolatey_sources_error": choco_sources_error,
         "company_variables": company_variables,
         "company_addresses": company_addresses,
+        "company_phone_numbers": company_phone_numbers,
         "company_sla": await __import__("app.repositories.slas", fromlist=["slas"]).get_for_company(company_id),
         "sla_templates": await __import__("app.repositories.slas", fromlist=["slas"]).list_templates(),
     }
@@ -1513,6 +1516,59 @@ async def admin_delete_company_address(company_id: int, address_id: int, request
     if not await addresses_repo.delete(company_id, address_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Address not found")
     return _main()._company_edit_redirect(company_id=company_id, success="Address removed.")
+
+
+async def _company_phone_form_values(request: Request) -> dict[str, str]:
+    form = await request.form()
+    return {
+        "label": str(form.get("label") or "").strip()[:100],
+        "phone": str(form.get("phone") or "").strip()[:50],
+    }
+
+
+async def admin_create_company_phone_number(company_id: int, request: Request):
+    from app.repositories import companies as company_repo
+    from app.repositories import company_phone_numbers as phone_numbers_repo
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    if not await company_repo.get_company_by_id(company_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    values = await _company_phone_form_values(request)
+    if not values["label"] or not values["phone"]:
+        return _main()._company_edit_redirect(
+            company_id=company_id, error="A phone number needs both a label and a number."
+        )
+    await phone_numbers_repo.create(company_id, **values)
+    return _main()._company_edit_redirect(company_id=company_id, success="Phone number added.")
+
+
+async def admin_update_company_phone_number(company_id: int, phone_id: int, request: Request):
+    from app.repositories import company_phone_numbers as phone_numbers_repo
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    values = await _company_phone_form_values(request)
+    if not values["label"] or not values["phone"]:
+        return _main()._company_edit_redirect(
+            company_id=company_id, error="A phone number needs both a label and a number."
+        )
+    if not await phone_numbers_repo.update(company_id, phone_id, **values):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    return _main()._company_edit_redirect(company_id=company_id, success="Phone number updated.")
+
+
+async def admin_delete_company_phone_number(company_id: int, phone_id: int, request: Request):
+    from app.repositories import company_phone_numbers as phone_numbers_repo
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    if not await phone_numbers_repo.delete(company_id, phone_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    return _main()._company_edit_redirect(company_id=company_id, success="Phone number removed.")
 
 
 async def admin_create_company_variable(company_id: int, request: Request):

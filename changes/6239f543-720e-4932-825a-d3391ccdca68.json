@@ -1,0 +1,7 @@
+{
+  "guid": "6239f543-720e-4932-825a-d3391ccdca68",
+  "occurred_at": "2026-12-07T04:39Z",
+  "change_type": "Feature",
+  "summary": "Companies can now have several phone numbers, each with a label such as a site or department, added and edited from the new Phone numbers section of Edit company.",
+  "content_hash": "c67b71278f04e3aa7885752703307df822289edec3864d111bd0271268155f9e"
+}

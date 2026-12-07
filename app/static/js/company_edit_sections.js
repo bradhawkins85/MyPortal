@@ -490,6 +490,60 @@
     });
   }
 
+  function initPhoneEditor() {
+    const form = document.querySelector('[data-ce-phone-form]');
+    if (!form) {
+      return;
+    }
+    const title = form.querySelector('[data-ce-phone-title]');
+    const submit = form.querySelector('[data-ce-phone-submit]');
+    const inputs = {
+      label: form.querySelector('[data-ce-phone-input="label"]'),
+      phone: form.querySelector('[data-ce-phone-input="phone"]'),
+    };
+    const preview = {
+      label: form.querySelector('[data-ce-phone-preview="label"]'),
+      phone: form.querySelector('[data-ce-phone-preview="phone"]'),
+    };
+
+    function update() {
+      preview.label.textContent = inputs.label.value.trim() || 'Warehouse';
+      const phone = inputs.phone.value.trim();
+      if (phone) {
+        preview.phone.textContent = phone;
+      } else {
+        preview.phone.innerHTML = '<span class="text-muted">Enter the number</span>';
+      }
+    }
+
+    function load(action, heading, button, values) {
+      form.action = action;
+      title.textContent = heading;
+      submit.textContent = button;
+      Object.keys(inputs).forEach((key) => {
+        inputs[key].defaultValue = values[key] || '';
+        inputs[key].value = values[key] || '';
+      });
+      update();
+    }
+
+    document.querySelectorAll('[data-ce-phone-add]').forEach((button) => {
+      button.addEventListener('click', () => {
+        load(form.dataset.addAction, 'Add phone number', 'Add phone number', {});
+      });
+    });
+    document.querySelectorAll('[data-ce-phone-edit]').forEach((button) => {
+      button.addEventListener('click', () => {
+        load(button.dataset.cePhoneEdit, 'Edit phone number', 'Save phone number', {
+          label: button.dataset.label,
+          phone: button.dataset.phone,
+        });
+      });
+    });
+    Object.values(inputs).forEach((input) => input.addEventListener('input', update));
+    form.addEventListener('reset', () => window.setTimeout(update, 0));
+  }
+
   function initModals() {
     const focusable =
       'a[href], button:not([disabled]), textarea:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -500,7 +554,9 @@
 
       function hasTyped() {
         return form
-          ? Array.from(form.querySelectorAll('input:not([type="hidden"]), textarea')).some((input) => input.value.trim())
+          ? Array.from(form.querySelectorAll('input:not([type="hidden"]), textarea')).some(
+              (input) => input.value.trim() !== (input.defaultValue || '').trim(),
+            )
           : false;
       }
 
@@ -594,6 +650,7 @@
     initDomainPreview(workspace);
     initBusinessHours(workspace);
     initAddressPreview();
+    initPhoneEditor();
     initVariableName();
     initModals();
   });
