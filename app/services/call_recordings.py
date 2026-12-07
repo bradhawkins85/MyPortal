@@ -909,7 +909,7 @@ async def sync_recordings_from_filesystem(
         existing = await call_recordings_repo.get_call_recording_by_file_path(str(audio_file))
         if existing:
             updates: dict[str, Any] = {}
-            if transcription and transcription != existing.get("transcription"):
+            if transcription and redact_sensitive_text(transcription) != existing.get("transcription"):
                 updates["transcription"] = transcription
                 updates["transcription_status"] = transcription_status or "completed"
 
@@ -1066,7 +1066,7 @@ async def force_sync_recordings_from_filesystem(
                 updates["duration_seconds"] = duration
             
             # Update transcription only if found in filesystem and different
-            if transcription and transcription != existing.get("transcription"):
+            if transcription and redact_sensitive_text(transcription) != existing.get("transcription"):
                 updates["transcription"] = transcription
                 updates["transcription_status"] = transcription_status or "completed"
             

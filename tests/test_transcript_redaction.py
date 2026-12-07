@@ -113,7 +113,7 @@ def test_redaction_is_idempotent_and_handles_empty():
     assert redact_sensitive_text(None) is None
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio("asyncio")
 async def test_repository_redacts_before_saving(monkeypatch):
     from app.repositories import call_recordings as repo
 
@@ -154,7 +154,7 @@ async def test_repository_redacts_before_saving(monkeypatch):
         assert any(isinstance(p, str) and tr.CARD in p for p in params)
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio("asyncio")
 async def test_voice_monitor_transcript_redacted_before_saving(monkeypatch):
     from app.repositories import voice_monitor as repo
 

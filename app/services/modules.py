@@ -40,6 +40,7 @@ from app.repositories import webhook_events as webhook_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import llm_usage, module_dispatch
 from app.services.module_constants import ALWAYS_ON_TICKET_ACTION_MODULE_SLUGS
+from app.services.transcript_redaction import redact_sensitive_text
 from app.services.transcription import (
     TranscriptionSettings,
     build_asr_request,
@@ -8933,7 +8934,7 @@ async def _invoke_whisperx(
                         {
                             "attachment_id": attachment["id"],
                             "filename": original_name,
-                            "transcription": transcription,
+                            "transcription": redact_sensitive_text(transcription),
                         }
                     )
 

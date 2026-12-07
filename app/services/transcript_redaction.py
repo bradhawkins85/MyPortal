@@ -186,8 +186,7 @@ _CONTEXT_RULES: tuple[_ContextRule, ...] = (
     ),
     _ContextRule(_kw(r"passport"), _id_candidates, PASSPORT),
     _ContextRule(
-        _kw(r"driver'?s?\s+licen[cs]e|drivers?\s+licen[cs]e|driving\s+licen[cs]e|licen[cs]e\s+(?:number|no\.?|card)"
-            r"|dl\s+(?:number|no\.?)"),
+        _kw(r"driver'?s?\s+licen[cs]e|drivers?\s+licen[cs]e|driving\s+licen[cs]e|dl\s+(?:number|no\.?)"),
         _id_candidates,
         DRIVER_LICENCE,
         max_matches=2,
