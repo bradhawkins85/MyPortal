@@ -260,3 +260,93 @@ async def test_event_checks_round_trip_and_prune(checks_db):
     await checks_db.prune_event_checks(datetime.now(timezone.utc) - timedelta(days=30))
     rows = await checks_db.list_event_checks_for_ticket(42)
     assert [row["outcome"] for row in rows] == ["no_automations"]
+
+
+async def _no_gate(*_args, **_kwargs):
+    return None
+
+
+@pytest.mark.anyio
+async def test_automation_update_can_trigger_another_automation(monkeypatch, recorded):
+    """An automation that changes a ticket can start a different automation."""
+
+    async def fake_list(trigger_event, *, limit=None):
+        if trigger_event == "tickets.updated":
+            return [
+                {"id": 3, "name": "Rename", "trigger_filters": {"match": {"ticket.status": "rename_ticket"}}},
+            ]
+        return []
+
+    monkeypatch.setattr(automations_service.automation_repo, "list_event_automations", fake_list)
+    monkeypatch.setattr(automations_service, "_apply_business_hours_gate", _no_gate)
+
+    token = automations_service._automation_chain.set((1,))
+    try:
+        result = await automations_service.handle_event(
+            "tickets.updated", _ticket_context(status="rename_ticket")
+        )
+    finally:
+        automations_service._automation_chain.reset(token)
+
+    assert result == [{"automation_id": 3, "status": "queued"}]
+
+
+@pytest.mark.anyio
+async def test_automation_is_not_retriggered_by_its_own_run_chain(monkeypatch, recorded):
+    async def fake_list(trigger_event, *, limit=None):
+        if trigger_event == "tickets.updated":
+            return [{"id": 3, "name": "Rename", "trigger_filters": None}]
+        return []
+
+    monkeypatch.setattr(automations_service.automation_repo, "list_event_automations", fake_list)
+    monkeypatch.setattr(automations_service, "_apply_business_hours_gate", _no_gate)
+
+    token = automations_service._automation_chain.set((1, 3))
+    try:
+        result = await automations_service.handle_event("tickets.updated", _ticket_context())
+    finally:
+        automations_service._automation_chain.reset(token)
+
+    assert result == [{"automation_id": 3, "status": "skipped", "reason": "automation_loop"}]
+    assert recorded[0]["checks"][0]["outcome"] == "skipped_loop"
+
+
+@pytest.mark.anyio
+async def test_automation_chain_depth_is_capped(monkeypatch, recorded):
+    async def fake_list(trigger_event, *, limit=None):
+        if trigger_event == "tickets.updated":
+            return [{"id": 99, "name": "Deep", "trigger_filters": None}]
+        return []
+
+    monkeypatch.setattr(automations_service.automation_repo, "list_event_automations", fake_list)
+    monkeypatch.setattr(automations_service, "_apply_business_hours_gate", _no_gate)
+
+    chain = tuple(range(1, automations_service.MAX_AUTOMATION_CHAIN_DEPTH + 1))
+    token = automations_service._automation_chain.set(chain)
+    try:
+        result = await automations_service.handle_event("tickets.updated", _ticket_context())
+    finally:
+        automations_service._automation_chain.reset(token)
+
+    assert result[0]["status"] == "skipped"
+    assert recorded[0]["checks"][0]["outcome"] == "skipped_loop"
+
+
+@pytest.mark.anyio
+async def test_execute_automation_records_itself_in_the_chain(monkeypatch):
+    seen: list[tuple[int, ...]] = []
+
+    async def fake_inner(automation, *, context=None):
+        seen.append(automations_service._automation_chain.get())
+        return {"status": "ok"}
+
+    monkeypatch.setattr(automations_service, "_execute_automation_inner", fake_inner)
+
+    token = automations_service._automation_chain.set((1,))
+    try:
+        await automations_service._execute_automation({"id": 3})
+        assert automations_service._automation_chain.get() == (1,)
+    finally:
+        automations_service._automation_chain.reset(token)
+
+    assert seen == [(1, 3)]

@@ -232,6 +232,13 @@ AUTOMATION_AUDIT_AUTHOR = "Automation"
 # Identifies the automation run currently executing actions so audit notes
 # from separate actions in the same run are never collapsed together.
 _audit_run_id: ContextVar[str | None] = ContextVar("automation_audit_run_id", default=None)
+# IDs of the automations whose actions led to the event being handled, so an
+# automation that updates a ticket can start other automations without ever
+# re-triggering itself (directly or via another automation) in an endless loop.
+_automation_chain: ContextVar[tuple[int, ...]] = ContextVar(
+    "automation_chain", default=()
+)
+MAX_AUTOMATION_CHAIN_DEPTH = 5
 AUTOMATION_AUDIT_REFERENCE_PREFIX = tickets_repo.AUTOMATION_AUDIT_REFERENCE_PREFIX
 _AUDITED_ACTION_STATUSES = {"succeeded", "failed", "deferred"}
 _AUDIT_STATUS_LABELS = {
@@ -2119,9 +2126,13 @@ async def _execute_automation(
     context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     run_token = _audit_run_id.set(uuid.uuid4().hex[:16])
+    chain_token = _automation_chain.set(
+        (*_automation_chain.get(), int(automation.get("id")))
+    )
     try:
         return await _execute_automation_inner(automation, context=context)
     finally:
+        _automation_chain.reset(chain_token)
         _audit_run_id.reset(run_token)
 
 
@@ -2567,6 +2578,23 @@ async def handle_event(
             _check(automation, "conditions_not_met", reason)
             continue
         automation_id = int(automation.get("id"))
+        chain = _automation_chain.get()
+        if automation_id in chain or len(chain) >= MAX_AUTOMATION_CHAIN_DEPTH:
+            matched.append(
+                {
+                    "automation_id": automation_id,
+                    "status": "skipped",
+                    "reason": "automation_loop",
+                }
+            )
+            _check(
+                automation,
+                "skipped_loop",
+                "This change was made by an automation chain that already includes "
+                "this automation (or is too long), so it was not run again to "
+                "prevent a loop.",
+            )
+            continue
         if not _claim_reply_event_execution(automation_id, event_key, context):
             matched.append(
                 {
@@ -2691,6 +2719,7 @@ _EVENT_CHECK_OUTCOME_LABELS: dict[str, tuple[str, str]] = {
     "queued": ("Ran", "success"),
     "conditions_not_met": ("Conditions not met", "warning"),
     "skipped_duplicate": ("Skipped (duplicate)", "neutral"),
+    "skipped_loop": ("Skipped (loop prevention)", "neutral"),
     "business_hours": ("Business hours", "info"),
     "no_automations": ("No automations", "neutral"),
     "not_sent": ("Not sent to automations", "danger"),
