@@ -9,6 +9,7 @@ import pytest
 from app.services import unifi_talk_api
 
 from app.repositories import companies as companies_repo
+from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import staff as staff_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import audit as audit_service
@@ -56,6 +57,8 @@ def env(monkeypatch):
     state = {
         "links": {"u-linked": {"staff_id": 6, "talk_id": 11, "talk_uuid": "u-linked"}},
         "filled": [], "created": [], "landlines": [], "synced": 0, "paused": 0,
+        "companies": [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Other"}],
+        "company_phones": [], "added_phones": [],
     }
     console = FakeConsole([dict(c) for c in TALK])
 
@@ -72,10 +75,21 @@ def env(monkeypatch):
         return [dict(p) for p in STAFF]
 
     async def list_companies():
-        return [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Other"}]
+        return [dict(c) for c in state["companies"]]
 
     async def get_company_by_id(company_id):
-        return {"id": company_id} if company_id in (1, 2) else None
+        return next((dict(c) for c in state["companies"] if c["id"] == company_id), None)
+
+    async def list_all_phones():
+        return [dict(row) for row in state["company_phones"]]
+
+    async def list_phones_for_company(company_id):
+        return [dict(row) for row in state["company_phones"] if row["company_id"] == company_id]
+
+    async def create_phone(company_id, *, label, phone):
+        row = {"id": 50 + len(state["added_phones"]), "company_id": company_id, "label": label, "phone": phone}
+        state["added_phones"].append(row)
+        return row
 
     async def get_staff_by_id(staff_id):
         person = next((dict(p) for p in STAFF if p["id"] == staff_id), None)
@@ -112,6 +126,9 @@ def env(monkeypatch):
         (links_repo, "list_link_candidates", list_link_candidates),
         (companies_repo, "list_companies", list_companies),
         (companies_repo, "get_company_by_id", get_company_by_id),
+        (company_phone_numbers_repo, "list_all", list_all_phones),
+        (company_phone_numbers_repo, "list_for_company", list_phones_for_company),
+        (company_phone_numbers_repo, "create", create_phone),
         (staff_repo, "get_staff_by_id", get_staff_by_id),
         (staff_repo, "fill_blank_contact_fields", fill_blank_contact_fields),
         (staff_repo, "list_staff_by_email", list_staff_by_email),
@@ -143,6 +160,94 @@ async def test_load_review_lists_only_unmatched_contacts_with_suggestions(env):
     assert stranger["suggested_staff_id"] is None and stranger["suggested_company_id"] is None
     assert result["counts"] == {"talk": 3, "linked": 1, "unmatched": 2, "suggested": 1}
     assert {p["id"]: p["linked"] for p in result["staff"]} == {5: False, 6: True}
+
+
+@pytest.mark.asyncio
+async def test_company_matches_primary_phone_before_organization(env):
+    env["companies"][1]["phone"] = "(07) 5500 0000"  # Bob's work number, Organization says Acme
+
+    result = await review.load_review(SETTINGS, transport=env["console"].transport())
+
+    bob = next(c for c in result["contacts"] if c["uuid"] == "u-bob")
+    assert bob["suggested_company_id"] == 2
+    assert bob["suggested_company_reason"] == "phone"
+
+
+@pytest.mark.asyncio
+async def test_company_matches_additional_phone_numbers(env):
+    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "0400 000 009"})
+
+    result = await review.load_review(SETTINGS, transport=env["console"].transport())
+
+    stranger = next(c for c in result["contacts"] if c["uuid"] == "u-stranger")
+    assert stranger["suggested_company_id"] == 2
+    assert stranger["suggested_company_name"] == "Other"
+    assert stranger["suggested_company_reason"] == "phone"
+    bob = next(c for c in result["contacts"] if c["uuid"] == "u-bob")
+    assert bob["suggested_company_reason"] == "organization"
+
+
+@pytest.mark.asyncio
+async def test_add_suggested_uses_phone_matched_company(env):
+    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Reception", "phone": "+61400000009"})
+
+    result = await review.add_suggested(
+        SETTINGS, talk_uuids=["u-stranger"], user_id=1, transport=env["console"].transport(),
+    )
+
+    assert result == {"added": ["Sam Stranger"], "skipped": []}
+    assert env["created"][0]["company_id"] == 2
+
+
+@pytest.mark.asyncio
+async def test_add_company_phone_saves_contact_number_with_label(env):
+    result = await review.add_company_phone(
+        SETTINGS, talk_uuid="u-bob", company_id=1, number="+61755000000", label=" Reception ",
+        user_id=1, transport=env["console"].transport(),
+    )
+
+    assert env["added_phones"] == [
+        {"id": 50, "company_id": 1, "label": "Reception", "phone": "+61755000000"}
+    ]
+    assert result["company"]["name"] == "Acme"
+    env["audit"].assert_awaited_once()
+    assert env["audit"].await_args.kwargs["action"] == "company.phone_number_added_from_unifi_talk"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"label": "  "}, "Enter a label"),
+        ({"label": "x" * 101}, "100 characters"),
+        ({"company_id": 99}, "Choose the company"),
+        ({"number": "+61499999999"}, "one of the contact's"),
+        ({"talk_uuid": "u-gone"}, "no longer exists"),
+    ],
+)
+async def test_add_company_phone_refuses_bad_input(env, kwargs, message):
+    args = {"talk_uuid": "u-bob", "company_id": 1, "number": "+61755000000", "label": "Reception"}
+    args.update(kwargs)
+    with pytest.raises(review.ContactReviewError, match=message):
+        await review.add_company_phone(SETTINGS, user_id=1, transport=env["console"].transport(), **args)
+    assert env["added_phones"] == []
+
+
+@pytest.mark.asyncio
+async def test_add_company_phone_refuses_number_the_company_already_has(env):
+    env["companies"][0]["phone"] = "07 5500 0000"
+    with pytest.raises(review.ContactReviewError, match="already has"):
+        await review.add_company_phone(
+            SETTINGS, talk_uuid="u-bob", company_id=1, number="+61755000000", label="Main",
+            user_id=1, transport=env["console"].transport(),
+        )
+    env["company_phones"].append({"id": 9, "company_id": 2, "label": "Main", "phone": "+61755000000"})
+    with pytest.raises(review.ContactReviewError, match="already has"):
+        await review.add_company_phone(
+            SETTINGS, talk_uuid="u-bob", company_id=2, number="+61755000000", label="Main",
+            user_id=1, transport=env["console"].transport(),
+        )
+    assert env["added_phones"] == []
 
 
 @pytest.mark.asyncio
@@ -274,10 +379,10 @@ def page(monkeypatch):
         monkeypatch.setattr(target, name, AsyncMock(return_value=None))
     monkeypatch.setattr(main_module.settings, "enable_csrf", False)
 
-    async def fake_helpdesk(request):
-        return {"id": 1, "email": "tech@example.com", "is_super_admin": False}, None
+    state = {"enabled": True, "super_admin": False}
 
-    state = {"enabled": True}
+    async def fake_helpdesk(request):
+        return {"id": 1, "email": "tech@example.com", "is_super_admin": state["super_admin"]}, None
 
     async def fake_get_module(slug, *, redact=True):
         return {"slug": slug, "enabled": state["enabled"], "settings": SETTINGS}
@@ -285,7 +390,8 @@ def page(monkeypatch):
     async def base_context(request, user, *, extra=None):
         context = await main_module._build_public_context(request, extra=extra)
         context.update(
-            current_user=user, user=user, is_super_admin=False, is_helpdesk_technician=True,
+            current_user=user, user=user, is_super_admin=bool(user.get("is_super_admin")),
+            is_helpdesk_technician=True,
             has_admin_access=True, menu_access={}, current_path=request.url.path,
             module_enabled={"unifi-talk": state["enabled"]},
         )
@@ -329,6 +435,7 @@ def test_page_lists_unmatched_contacts_with_actions(page, monkeypatch):
     assert 'action="/talk-contacts/link"' in text
     assert 'action="/talk-contacts/add"' in text
     assert 'formaction="/talk-contacts/remove"' in text
+    assert 'action="/talk-contacts/add-company-phone"' not in text  # super admins only
     assert 'id="tcr-data"' in text
     assert 'href="/talk-contacts" aria-current="page"' in text
     # Sorting, column filters and the search box come from the shared table script.
@@ -385,6 +492,64 @@ def test_link_post_flashes_result(page, monkeypatch):
     assert ok.status_code == 303 and ok.headers["location"].startswith("/talk-contacts")
     assert calls == [("u-bob", 5, 1)]
     assert missing.status_code == 303
+
+
+def test_page_offers_add_number_to_company_to_super_admins(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    async def fake_load(settings, *, transport=None):
+        return {
+            "contacts": [{
+                "uuid": "u-rec", "id": 14, "first_name": "Acme", "last_name": "Reception",
+                "name": "Acme Reception", "email": "", "organization": "", "title": "",
+                "numbers": [{"did": "+61755000000", "label": "work"}],
+                "mobile": "", "landline": "+61755000000", "updated_at": None,
+                "suggested_staff_id": None, "suggested_staff_label": "",
+                "suggested_company_id": 1, "suggested_company_name": "Acme",
+                "suggested_company_reason": "phone",
+            }],
+            "counts": {"talk": 1, "linked": 0, "unmatched": 1, "suggested": 0},
+            "staff": [],
+            "companies": [{"id": 1, "name": "Acme"}],
+        }
+
+    page["super_admin"] = True
+    monkeypatch.setattr(review, "load_review", fake_load)
+    with TestClient(app) as client:
+        response = client.get("/talk-contacts")
+
+    assert response.status_code == 200
+    text = response.text
+    assert 'action="/talk-contacts/add-company-phone"' in text
+    assert 'data-tcr-open="company-phone"' in text
+    assert 'name="label"' in text
+    assert "Shares a phone number with this company" in text
+
+
+def test_add_company_phone_post_requires_super_admin(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    calls = []
+
+    async def fake_add(settings, *, talk_uuid, company_id, number, label, user_id):
+        calls.append((talk_uuid, company_id, number, label, user_id))
+        return {"company": {"name": "Acme"},
+                "phone_number": {"phone": number, "label": label}}
+
+    monkeypatch.setattr(review, "add_company_phone", fake_add)
+    data = {"talk_uuid": "u-bob", "company_id": "1", "number": "+61755000000", "label": "Reception"}
+    with TestClient(app, follow_redirects=False) as client:
+        denied = client.post("/talk-contacts/add-company-phone", data=data)
+        page["super_admin"] = True
+        ok = client.post("/talk-contacts/add-company-phone", data=data)
+
+    assert denied.status_code == 403
+    assert ok.status_code == 303 and ok.headers["location"].startswith("/talk-contacts")
+    assert calls == [("u-bob", 1, "+61755000000", "Reception", 1)]
 
 
 def test_remove_post_passes_every_selected_contact(page, monkeypatch):

@@ -128,6 +128,37 @@ async def add_talk_contact(request: Request):
     return flash_redirect(PAGE, f"Added {name} to MyPortal and linked their Talk contact.", "success")
 
 
+@router.post(PAGE + "/add-company-phone")
+async def add_talk_contact_company_phone(request: Request):
+    """Save a Talk contact's number as an additional phone number of a company."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    if not user.get("is_super_admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    form = await _form(request)
+    company_id = _int(form.get("company_id"))
+    talk_uuid = str(form.get("talk_uuid") or "").strip()
+    if not company_id or not talk_uuid:
+        return flash_redirect(PAGE, "Choose the company to add the phone number to.", "error")
+    try:
+        result = await review_service.add_company_phone(
+            settings, talk_uuid=talk_uuid, company_id=company_id,
+            number=str(form.get("number") or ""), label=str(form.get("label") or ""),
+            user_id=_user_id(user),
+        )
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(PAGE, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+    phone = result["phone_number"]
+    return flash_redirect(
+        PAGE,
+        f"Added {phone.get('phone')} ({phone.get('label')}) to {result['company'].get('name')}.",
+        "success",
+    )
+
+
 @router.post(PAGE + "/add-suggested")
 async def add_suggested_talk_contacts(request: Request):
     """Add the selected contacts to the company their Organization names."""
@@ -148,7 +179,7 @@ async def add_suggested_talk_contacts(request: Request):
     message = f"Added {added} contact{'' if added == 1 else 's'} to MyPortal."
     if skipped:
         message += (
-            f" {skipped} skipped: their Organization does not match a company, "
+            f" {skipped} skipped: they match no company by phone number or Organization, "
             "or the email is already a staff member there. Add those one at a time."
         )
     return flash_redirect(PAGE, message, "success" if added else "warning")

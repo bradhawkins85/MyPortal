@@ -44,7 +44,9 @@ sync was turned on. Super admins and helpdesk technicians can use it while
 the Unifi Talk module is on.
 
 Each contact shows a suggested match: a staff member who shares a phone
-number (or, failing that, the email), and the company whose name matches the
+number (or, failing that, the email), and a company. A company matches when
+any of the contact's numbers is the company's primary phone or one of its
+additional phone numbers; failing that, when the company's name matches the
 contact's Talk **Organization** (ignoring case). From the row's **Actions**
 menu:
 
@@ -57,11 +59,16 @@ menu:
   details (you can correct them first) in the company you choose, and links
   the contact to them. No onboarding request, accounts or licences are
   created.
+- **Add number to company…** (super admins) saves one of the contact's
+  numbers as an additional phone number on a company, with a label you enter
+  (such as *Reception*). Use it for shared lines that belong to a company
+  rather than a person; Talk contacts with that number then match the company.
 - **Remove from Talk…** deletes the contact from Unifi Talk. Nothing changes
   in MyPortal.
 
 Select several contacts to use **Bulk actions**: **Add to their suggested
-company** adds only the contacts whose Organization matches a company (and
+company** adds only the contacts that match a company by phone number or
+Organization (and
 skips any whose email is already a staff member there); **Remove from Talk**
 deletes them. Linked contacts are never removed from this page; disable their
 staff member instead. Every link, add and removal is written to the audit log.
