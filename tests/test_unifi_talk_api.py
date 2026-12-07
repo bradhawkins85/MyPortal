@@ -179,7 +179,9 @@ def test_contacts_route_returns_payload(monkeypatch):
     ("error", "status_code"),
     [
         (unifi_talk_api.UnifiTalkConfigurationError("not configured"), 400),
-        (unifi_talk_api.UnifiTalkAPIError("unreachable"), 502),
+        # Never 502/503/504: nginx swaps those for its "upgrade in progress"
+        # page on /api/, which hid the console's real answer.
+        (unifi_talk_api.UnifiTalkAPIError("unreachable"), 424),
     ],
 )
 def test_contacts_route_maps_errors(monkeypatch, error, status_code):
@@ -190,3 +192,16 @@ def test_contacts_route_maps_errors(monkeypatch, error, status_code):
     response = client.get("/api/integration-modules/unifi-talk/contacts")
     assert response.status_code == status_code
     assert response.json()["detail"] == str(error)
+
+
+@pytest.mark.asyncio
+async def test_fetch_contacts_reports_slow_console_as_api_error(monkeypatch):
+    import asyncio
+
+    async def slow_handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(unifi_talk_api, "OVERALL_TIMEOUT_SECONDS", 0.05)
+    with pytest.raises(unifi_talk_api.UnifiTalkAPIError, match="did not answer"):
+        await unifi_talk_api.fetch_contacts(SETTINGS, transport=httpx.MockTransport(slow_handler))

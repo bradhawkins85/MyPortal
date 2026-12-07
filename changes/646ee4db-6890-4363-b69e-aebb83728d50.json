@@ -1,0 +1,7 @@
+{
+  "guid": "646ee4db-6890-4363-b69e-aebb83728d50",
+  "occurred_at": "2026-12-06T23:44Z",
+  "change_type": "Fix",
+  "summary": "Read Talk contacts now shows the real reason the UniFi console could not be read, such as a rejected sign-in or a slow console, instead of a misleading \"upgrade in progress\" message.",
+  "content_hash": "adc414d9fb054e532493a550c9113b4aacfeb19dc0f67a43360b72ffc9af2e91"
+}
