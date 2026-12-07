@@ -113,6 +113,7 @@
       ['choice', 'The answer picked from your list (choice format)'],
       ['text', 'The written answer, or the reason for a choice'],
       ['items', 'The list of findings (list format)'],
+      ['attachments_included', 'Names of the attached files the AI read'],
     ],
     'ai-classify-ticket': [
       ['category', 'Category the AI chose'],

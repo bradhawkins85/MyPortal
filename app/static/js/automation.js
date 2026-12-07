@@ -473,6 +473,30 @@
           note_title: 'Draft resolution summary',
         }),
       },
+      {
+        label: 'Describe attached screenshots and photos',
+        value: toJsonTemplate({
+          ticket_id: '{{ ticket.id }}',
+          instructions: 'Describe what each attached image shows, including any error message, dialog text or equipment visible.',
+          desired_outcome: 'One item per image, starting with the file name, for example "screenshot.png: Outlook error 0x800CCC0E when sending".',
+          response_format: 'list',
+          conversation: 'none',
+          include_attachments: 'jpg, png, gif, webp',
+          note_title: 'Attached images described',
+        }),
+      },
+      {
+        label: 'Extract key details from attached documents',
+        value: toJsonTemplate({
+          ticket_id: '{{ ticket.id }}',
+          instructions: 'Extract the details from the attached documents that are relevant to resolving this ticket, such as account numbers, serial numbers, dates, error codes and names.',
+          desired_outcome: 'One item per detail in the form "Detail: value (file name)".',
+          response_format: 'list',
+          conversation: 'none',
+          include_attachments: 'pdf, docx, txt, csv',
+          note_title: 'Details from attachments',
+        }),
+      },
     ],
     'run-troubleshooting-bot': [
       {

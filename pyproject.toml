@@ -41,6 +41,7 @@ dependencies = [
     "mutagen",
     "phonenumbers",
     "python-docx>=1.1.0",
+    "pypdf>=6.0",
     "weasyprint>=68.1",
     "paramiko",
     "defusedxml",

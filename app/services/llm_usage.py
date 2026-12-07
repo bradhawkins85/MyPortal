@@ -388,7 +388,15 @@ def prompt_text(prompt: str | None, messages: Iterable[Any] | None = None) -> st
         for message in messages:
             if isinstance(message, Mapping):
                 content = message.get("content")
-                parts.append(content if isinstance(content, str) else str(content or ""))
+                if isinstance(content, list):
+                    # Multimodal content: count only the text parts, never image data.
+                    parts.extend(
+                        str(part.get("text") or "")
+                        for part in content
+                        if isinstance(part, Mapping) and part.get("type") == "text"
+                    )
+                else:
+                    parts.append(content if isinstance(content, str) else str(content or ""))
         if parts:
             return "\n".join(parts)
     return prompt or ""
