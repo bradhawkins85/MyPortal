@@ -15,6 +15,12 @@ async def list_for_company(company_id: int) -> list[dict[str, Any]]:
     )
 
 
+async def list_all() -> list[dict[str, Any]]:
+    return await db.fetch_all(
+        "SELECT id, company_id, label, phone FROM company_phone_numbers ORDER BY company_id, label, id"
+    )
+
+
 async def get_for_company(company_id: int, phone_id: int) -> dict[str, Any] | None:
     return await db.fetch_one(
         """SELECT id, company_id, label, phone

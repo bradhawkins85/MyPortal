@@ -94,7 +94,7 @@
                 <span class="status status--info" title="Shares a phone number or email with this staff member">Staff: {{ contact.suggested_staff_label }}</span>
                 {% endif %}
                 {% if contact.suggested_company_id %}
-                <span class="status status--neutral" title="The Talk Organization matches this company">Company: {{ contact.suggested_company_name }}</span>
+                <span class="status status--neutral" title="{% if contact.suggested_company_reason == 'phone' %}Shares a phone number with this company{% else %}The Talk Organization matches this company{% endif %}">Company: {{ contact.suggested_company_name }}</span>
                 {% endif %}
                 {% if not contact.suggested_staff_id and not contact.suggested_company_id %}
                 <span class="tcr-muted">No match</span>
@@ -107,6 +107,9 @@
                 <div class="tcr-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ contact.name }}">
                   <button type="button" class="tcr-menu__item" role="menuitem" data-tcr-open="link" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-link-modal">Link to staff member…</button>
                   <button type="button" class="tcr-menu__item" role="menuitem" data-tcr-open="add" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-add-modal">Add to MyPortal…</button>
+                  {% if is_super_admin %}
+                  <button type="button" class="tcr-menu__item" role="menuitem" data-tcr-open="company-phone" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-company-phone-modal"{% if not contact.numbers %} disabled{% endif %}>Add number to company…</button>
+                  {% endif %}
                   <button type="button" class="tcr-menu__item tcr-menu__item--danger" role="menuitem" data-tcr-open="remove" data-uuid="{{ contact.uuid }}" aria-haspopup="dialog" aria-controls="tcr-remove-modal">Remove from Talk…</button>
                 </div>
               </details>
@@ -121,7 +124,7 @@
           </div>
         </noscript>
       </form>
-      <p class="form-help">Adding to the suggested company only adds contacts whose Organization matches a MyPortal company name; add the others one at a time. Removing deletes the contact from Unifi Talk and cannot be undone.</p>
+      <p class="form-help">Adding to the suggested company only adds contacts that share a company phone number (primary or additional) or whose Organization matches a MyPortal company name; add the others one at a time. Removing deletes the contact from Unifi Talk and cannot be undone.</p>
       {% endif %}
     </div>
   </section>
@@ -194,7 +197,7 @@
             <option value="{{ company.id }}">{{ company.name }}</option>
             {% endfor %}
           </select>
-          <p class="form-help" data-tcr-company-help>Pre-selected when the Talk Organization matches a company name.</p>
+          <p class="form-help" data-tcr-company-help>Pre-selected when the contact shares a company phone number or the Talk Organization matches a company name.</p>
           <p class="form-help tcr-error" data-tcr-error role="alert" hidden>Choose the company and enter a first name.</p>
         </div>
         <div class="tcr-grid">
@@ -240,6 +243,58 @@
     </footer>
   </form>
 </div>
+
+{% if is_super_admin %}
+<div class="modal tcr-modal" id="tcr-company-phone-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-company-phone-title" aria-describedby="tcr-company-phone-subtitle" aria-hidden="true" hidden>
+  <form method="post" action="/talk-contacts/add-company-phone" class="modal__panel modal__panel--wide" data-tcr-form="company-phone">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
+    <header class="modal__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close add number to company"></button>
+      <div>
+        <p class="tcr-eyebrow">Company phone number</p>
+        <h2 class="modal__title" id="tcr-company-phone-title">Add <span data-tcr-name></span>'s number to a company</h2>
+        <p class="tcr-muted" id="tcr-company-phone-subtitle">Saves the number as an additional phone number on the company, so Talk contacts with it match that company.</p>
+      </div>
+    </header>
+    <div class="modal__body tcr-editor">
+      <div class="tcr-editor__main">
+        <div class="form-field">
+          <label class="form-label" for="tcr-phone-company">Company</label>
+          <select class="form-input" id="tcr-phone-company" name="company_id" required data-searchable="on" data-tcr-phone-company>
+            <option value="">Choose a company…</option>
+            {% for company in review.companies %}
+            <option value="{{ company.id }}">{{ company.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="tcr-phone-number">Phone number</label>
+          <select class="form-input" id="tcr-phone-number" name="number" required data-tcr-phone-number></select>
+          <p class="form-help">One of this contact's numbers in Talk.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="tcr-phone-label">Label</label>
+          <input class="form-input" id="tcr-phone-label" name="label" required maxlength="100" placeholder="e.g. Reception, Head office" data-tcr-phone-label>
+          <p class="form-help">What the number is for, shown on the company's phone numbers.</p>
+        </div>
+        <p class="form-help tcr-error" data-tcr-error role="alert" hidden>Choose the company and number, and enter a label.</p>
+      </div>
+      <aside class="tcr-preview" aria-labelledby="tcr-company-phone-preview-title">
+        <h3 class="tcr-preview__title" id="tcr-company-phone-preview-title">What happens</h3>
+        <div data-tcr-phone-preview role="status" aria-live="polite">
+          <p class="tcr-muted">Choose a company, number and label.</p>
+        </div>
+      </aside>
+    </div>
+    <footer class="modal__footer tcr-footer">
+      <span class="tcr-spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add phone number</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
 
 <div class="modal tcr-modal" id="tcr-remove-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-remove-title" aria-hidden="true" hidden>
   <form method="post" action="/talk-contacts/remove" class="modal__panel" data-tcr-form="remove">

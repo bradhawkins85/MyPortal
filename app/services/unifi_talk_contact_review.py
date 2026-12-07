@@ -14,6 +14,7 @@ from typing import Any
 
 from app.core.phone_utils import normalize_to_e164
 from app.repositories import companies as companies_repo
+from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import staff as staff_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import audit as audit_service
@@ -88,14 +89,46 @@ def _suggest_staff(view: Mapping[str, Any], staff: list[dict[str, Any]]) -> dict
     return ranked[0][2] if ranked and ranked[0][0] else None
 
 
-def _suggest_company(view: Mapping[str, Any], companies: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _phone_key(value: Any) -> str:
+    digits = _digits(value)
+    return digits[-_MATCH_DIGITS:] if len(digits) >= _MATCH_DIGITS else ""
+
+
+async def _companies_for_matching() -> list[dict[str, Any]]:
+    """Active companies, each with the match keys of its primary and additional phones."""
+    companies = await companies_repo.list_companies()
+    extra: dict[int, set[str]] = {}
+    for row in await company_phone_numbers_repo.list_all():
+        key = _phone_key(row.get("phone"))
+        if key and row.get("company_id") is not None:
+            extra.setdefault(int(row["company_id"]), set()).add(key)
+    for company in companies:
+        keys = set(extra.get(int(company["id"]), set())) if company.get("id") is not None else set()
+        primary = _phone_key(company.get("phone"))
+        if primary:
+            keys.add(primary)
+        company["phone_keys"] = keys
+    return companies
+
+
+def _suggest_company(
+    view: Mapping[str, Any], companies: list[dict[str, Any]]
+) -> tuple[dict[str, Any] | None, str]:
+    """The company sharing a phone number (primary or additional), else named by Organization."""
+    wanted = {key for key in (_phone_key(n["did"]) for n in view["numbers"]) if key}
+    if wanted:
+        by_phone = next((c for c in companies if wanted & c.get("phone_keys", set())), None)
+        if by_phone:
+            return by_phone, "phone"
     organization = view["organization"].casefold()
-    if not organization:
-        return None
-    return next(
-        (c for c in companies if str(c.get("name") or "").strip().casefold() == organization),
-        None,
-    )
+    if organization:
+        by_name = next(
+            (c for c in companies if str(c.get("name") or "").strip().casefold() == organization),
+            None,
+        )
+        if by_name:
+            return by_name, "organization"
+    return None, ""
 
 
 def staff_label(person: Mapping[str, Any]) -> str:
@@ -110,7 +143,7 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
     links = await links_repo.list_links()
     linked = {str(link["talk_uuid"]) for link in links}
     staff = await links_repo.list_link_candidates()
-    companies = await companies_repo.list_companies()
+    companies = await _companies_for_matching()
 
     rows = []
     for contact in talk_contacts:
@@ -118,11 +151,12 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
         if not view["uuid"] or view["uuid"] in linked:
             continue
         person = _suggest_staff(view, staff)
-        company = _suggest_company(view, companies)
+        company, company_reason = _suggest_company(view, companies)
         view["suggested_staff_id"] = int(person["id"]) if person else None
         view["suggested_staff_label"] = staff_label(person) if person else ""
         view["suggested_company_id"] = int(company["id"]) if company else None
         view["suggested_company_name"] = str(company["name"]) if company else ""
+        view["suggested_company_reason"] = company_reason
         rows.append(view)
     rows.sort(key=lambda row: (row["last_name"].casefold(), row["first_name"].casefold()))
 
@@ -316,8 +350,8 @@ async def add_suggested(
     user_id: int | None,
     transport: Any = None,
 ) -> dict[str, Any]:
-    """Add each selected contact whose Organization names a MyPortal company."""
-    companies = await companies_repo.list_companies()
+    """Add each selected contact whose phone number or Organization matches a company."""
+    companies = await _companies_for_matching()
     added: list[str] = []
     skipped: list[str] = []
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
@@ -326,7 +360,7 @@ async def add_suggested(
         for talk_uuid in dict.fromkeys(talk_uuids):
             contact = talk_contacts.get(talk_uuid)
             view = contact_view(contact) if contact else None
-            company = _suggest_company(view, companies) if view else None
+            company = _suggest_company(view, companies)[0] if view else None
             if not contact or not company or await links_repo.get_link_by_uuid(talk_uuid):
                 skipped.append(view["name"] if view else talk_uuid)
                 continue
@@ -340,6 +374,57 @@ async def add_suggested(
     if added:
         unifi_talk_contact_sync.request_sync()
     return {"added": added, "skipped": skipped}
+
+
+_PHONE_LABEL_MAX = 100
+
+
+async def add_company_phone(
+    settings: Mapping[str, Any],
+    *,
+    talk_uuid: str,
+    company_id: int,
+    number: str,
+    label: str,
+    user_id: int | None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Save one of a Talk contact's numbers as an additional company phone number."""
+    label = str(label or "").strip()
+    if not label:
+        raise ContactReviewError("Enter a label for the phone number, such as Reception.")
+    if len(label) > _PHONE_LABEL_MAX:
+        raise ContactReviewError(f"Keep the label to {_PHONE_LABEL_MAX} characters or fewer.")
+    company = await companies_repo.get_company_by_id(company_id)
+    if not company:
+        raise ContactReviewError("Choose the company to add the phone number to.")
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        contact = next(
+            (c for c in await session.list_contacts() if str(c.get("uuid") or "") == talk_uuid),
+            None,
+        )
+    if contact is None:
+        raise ContactReviewError("That contact no longer exists in Unifi Talk.")
+    view = contact_view(contact)
+    did = next((n["did"] for n in view["numbers"] if n["did"] == str(number or "").strip()), None)
+    if not did:
+        raise ContactReviewError("Choose one of the contact's Talk phone numbers.")
+    key = _phone_key(did)
+    held = {_phone_key(company.get("phone"))} | {
+        _phone_key(row.get("phone")) for row in await company_phone_numbers_repo.list_for_company(company_id)
+    }
+    if key and key in held:
+        raise ContactReviewError(f"{company.get('name') or 'That company'} already has the number {did}.")
+    phone = normalize_to_e164(did) or did
+    created = await company_phone_numbers_repo.create(company_id, label=label, phone=phone)
+    await audit_service.log_action(
+        action="company.phone_number_added_from_unifi_talk",
+        user_id=user_id,
+        entity_type="company",
+        entity_id=company_id,
+        metadata={"talk_uuid": talk_uuid, "label": label, "phone": phone},
+    )
+    return {"company": company, "phone_number": created}
 
 
 async def remove_contacts(

@@ -142,11 +142,66 @@ document.addEventListener('DOMContentLoaded', function () {
     var help = addModal.querySelector('[data-tcr-company-help]');
     if (help) {
       help.textContent = contact.suggested_company_id
-        ? 'Pre-selected because the Talk Organization is "' + contact.organization + '".'
+        ? (contact.suggested_company_reason === 'phone'
+          ? 'Pre-selected because this contact shares a phone number with ' + contact.suggested_company_name + '.'
+          : 'Pre-selected because the Talk Organization is "' + contact.organization + '".')
         : (contact.organization
           ? 'No company is named "' + contact.organization + '"; choose one.'
           : 'This contact has no Organization in Talk; choose a company.');
     }
+  }
+
+  // ---- Add number to company ----------------------------------------------
+  var phoneModal = document.getElementById('tcr-company-phone-modal');
+  var phoneCompany = phoneModal && phoneModal.querySelector('[data-tcr-phone-company]');
+  var phoneNumber = phoneModal && phoneModal.querySelector('[data-tcr-phone-number]');
+  var phoneLabel = phoneModal && phoneModal.querySelector('[data-tcr-phone-label]');
+  var phonePreview = phoneModal && phoneModal.querySelector('[data-tcr-phone-preview]');
+
+  function capitalise(text) {
+    text = String(text || '').trim();
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  }
+
+  function renderPhonePreview() {
+    if (!phonePreview) return;
+    phonePreview.textContent = '';
+    var option = phoneCompany && phoneCompany.selectedOptions[0];
+    var companyName = phoneCompany && phoneCompany.value && option ? option.textContent : '';
+    if (!companyName || !phoneNumber.value || !phoneLabel.value.trim()) {
+      phonePreview.appendChild(element('p', 'tcr-muted', 'Choose a company, number and label.'));
+      return;
+    }
+    var line = element('p');
+    line.appendChild(element('strong', null, phoneNumber.value));
+    line.appendChild(document.createTextNode(' is added to ' + companyName + ' as "' + phoneLabel.value.trim() + '".'));
+    phonePreview.appendChild(line);
+    phonePreview.appendChild(element('p', 'tcr-muted', 'Talk contacts with this number are then suggested for ' + companyName + '. The contact itself stays in Talk unchanged.'));
+  }
+
+  function preparePhone(contact) {
+    phoneNumber.textContent = '';
+    (contact.numbers || []).forEach(function (number) {
+      var option = document.createElement('option');
+      option.value = number.did;
+      option.textContent = number.did + (number.label ? ' (' + number.label + ')' : '');
+      option.setAttribute('data-label', number.label || '');
+      phoneNumber.appendChild(option);
+    });
+    var first = (contact.numbers || [])[0];
+    phoneLabel.value = first ? capitalise(first.label) : '';
+    setSelect(phoneCompany, contact.suggested_company_id);
+    renderPhonePreview();
+  }
+
+  if (phoneModal) {
+    phoneNumber.addEventListener('change', function () {
+      var option = phoneNumber.selectedOptions[0];
+      if (option && !phoneLabel.value.trim()) phoneLabel.value = capitalise(option.getAttribute('data-label'));
+      renderPhonePreview();
+    });
+    phoneCompany.addEventListener('change', renderPhonePreview);
+    phoneLabel.addEventListener('input', renderPhonePreview);
   }
 
   // ---- Remove -------------------------------------------------------------
@@ -178,6 +233,11 @@ document.addEventListener('DOMContentLoaded', function () {
       fill(addModal, contact);
       prepareAdd(contact);
       show(addModal, menu ? menu.querySelector('summary') : trigger, addModal.querySelector('[data-tcr-company]'));
+      current = contact;
+    } else if (kind === 'company-phone' && phoneModal) {
+      fill(phoneModal, contact);
+      preparePhone(contact);
+      show(phoneModal, menu ? menu.querySelector('summary') : trigger, phoneCompany);
       current = contact;
     } else if (kind === 'remove' && removeModal) {
       fill(removeModal, contact);
@@ -219,6 +279,9 @@ document.addEventListener('DOMContentLoaded', function () {
         var company = form.querySelector('[data-tcr-company]');
         var first = form.querySelector('[data-tcr-field="first_name"]');
         invalid = !company.value || !first.value.trim();
+      }
+      if (kind === 'company-phone') {
+        invalid = !phoneCompany.value || !phoneNumber.value || !phoneLabel.value.trim();
       }
       if (invalid) {
         event.preventDefault();
