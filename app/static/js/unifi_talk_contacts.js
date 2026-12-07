@@ -4,7 +4,7 @@ document.addEventListener('DOMContentLoaded', function () {
   var dataNode = document.getElementById('tcr-data');
   if (!root || !dataNode) return;
 
-  var data = { contacts: [], staff: [] };
+  var data;
   try {
     data = JSON.parse(dataNode.textContent || '{}');
   } catch (error) {
