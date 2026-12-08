@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from app.core.features import FeaturePack
 
+from app.services.sms_gate.registration import run_registration_loop
+
 from .webhook import router
 
 
@@ -17,6 +19,7 @@ PACK = FeaturePack(
     slug="sms_gateway",
     version="1.1.0",
     routers=(router,),
+    background_jobs=(run_registration_loop,),
     description="Receives signed SMS Gate webhooks for inbound SMS/MMS and delivery status.",
 )
 

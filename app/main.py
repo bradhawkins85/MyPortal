@@ -754,6 +754,7 @@ if settings.ip_whitelist_enabled and settings.ip_whitelist:
         "/api/webhooks",  # Webhooks use signature verification instead
         "/api/vault/shares",  # External shares use opaque tokens and verification codes
         "/api/integration-modules/xero/webhook",
+        "/api/integration-modules/sms-gate/webhook",  # HMAC X-Signature instead
         # Outlook clients load the signature add-in from users' networks; the
         # signature API authenticates each call with a Microsoft access token.
         "/outlook-addin/",

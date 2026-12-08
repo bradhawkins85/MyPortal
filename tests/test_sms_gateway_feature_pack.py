@@ -52,3 +52,9 @@ def test_sms_gateway_pack_loads_and_reloads_cleanly():
         await registry.unload_all()
 
     asyncio.run(_run())
+
+
+def test_sms_gateway_pack_runs_webhook_registration_job():
+    from app.services.sms_gate.registration import run_registration_loop
+
+    assert PACK.background_jobs == (run_registration_loop,)
