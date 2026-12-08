@@ -374,6 +374,54 @@ SMS stay as they are today (stored like customer email).
 - Onboarding wizard: SMS Gate feature entry alongside the others.
 - Change log entry.
 
+
+## Verified against SMS Gate source (2026-12-08)
+
+Read from `android-sms-gateway/server` (v1.54.0), `capcom6/android-sms-gateway`
+(app), `android-sms-gateway/client-py` and `android-sms-gateway/web-dashboard`
+(v0.7.1):
+
+- **Webhook signing:** headers `X-Signature` and `X-Timestamp` (Unix
+  seconds). Signature = lowercase hex HMAC-SHA256, key = signing key as UTF-8,
+  message = raw request body text + timestamp string. Signing key is set with
+  the server settings API (`webhooks.signing_key`).
+- **Envelope:** `{"id", "webhookId", "event", "deviceId", "payload"}`.
+  `sms:received` payload: `messageId, sender, recipient, simNumber, message,
+  receivedAt`. `mms:downloaded`: `messageId, sender, recipient, simNumber,
+  subject, body, attachments[{partId, contentType, name, size, data(base64
+  or null)}], receivedAt`. `sms:sent|delivered|failed`: `messageId,
+  recipient, sentAt|deliveredAt|failedAt`, `reason` on failure.
+- **Attachments over the inline limit:** server
+  `GET /api/3rdparty/v1/inbox/{messageId}/attachments/{partId}` (scope
+  `inbox:read`). The phone's inbox upload to the server is encrypted with the
+  E2E passphrase when one is set.
+- **E2E encryption:** passphrase scheme
+  `$aes-256-cbc/pbkdf2-sha1$i=<iterations>$<b64 salt>$<b64 ciphertext>`;
+  key = PBKDF2-HMAC-SHA1(passphrase, salt, iterations, 32 bytes), IV = salt
+  (16 bytes), PKCS7 padding. Test vector: passphrase `passphrase`,
+  `$aes-256-cbc/pbkdf2-sha1$i=75000$obSTW6ittQvTtdAxonQKIw==$g3QFAC9CtBcPxoKlouqsyQ==`
+  → `hello`. Send with `isEncrypted: true`; the phone decrypts text, numbers,
+  MMS subject, text, attachment names and data.
+- **Do not** set `encryption.passphrase` through the server settings API: it
+  would store the passphrase in the server database. The passphrase is typed
+  into the phone only.
+- **Relay:** the server pushes through the upstream relay only for devices
+  that registered a push token. The phone's notification channel `SSE_ONLY`
+  registers none. Belt and braces: `GATEWAY__UPSTREAM_URL` points at an
+  unroutable local address, and MyPortal's health check warns if the device
+  reports a push token.
+- **Releases:** server and dashboard publish goreleaser archives
+  (`server_Linux_x86_64.tar.gz`, `server_Linux_arm64.tar.gz`, plus checksums).
+  No Docker needed on bare metal.
+- **Web dashboard** is a separate Go binary (own port, `GATEWAY__URL`,
+  `WEBHOOKS__URL`, `HTTP__ADDRESS`), with no sub-path setting; it registers its
+  own `web-dashboard-*` webhooks while a browser stream is open. It shows
+  encrypted text for E2E messages (accepted). Exposure (sub-path vs own port)
+  is settled in the provisioning plan.
+- **Accounts:** in private mode, the phone registers with the private token
+  and the app shows the generated username/password; there is no third-party
+  API to create users, so the owner enters them in MyPortal once.
+
 ## Left to the builder
 
 - Confirm against SMS Gate docs/source: webhook signature headers and what is
