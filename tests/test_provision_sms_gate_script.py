@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -267,13 +268,16 @@ MARIADB_STUB = (
     # The server-type query is answered from "version" and not numbered.
     'if [[ "$stdin" == *"@@version_comment"* ]]; then echo "$*" >> "$dir/version-calls"\n'
     '  cat "$dir/version" 2>/dev/null || printf "mariadb.org binary distribution\\t10.11.14-MariaDB\\n"; exit 0; fi\n'
+    # So is the Aria probe: "no-aria" makes it fail as MySQL does.
+    'if [[ "$stdin" == *"@@aria_block_size"* ]]; then echo "$*" >> "$dir/version-calls"\n'
+    '  if [[ -f "$dir/no-aria" ]]; then cat "$dir/no-aria" >&2; exit 1; fi; echo 8192; exit 0; fi\n'
     'n=$(($(cat "$dir/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/n"\n'
     'echo "$*" > "$dir/argv.$n"; printf "%s\\n" "$stdin" > "$dir/stdin.$n"\n'
     'for arg in "$@"; do case "$arg" in --defaults-extra-file=*) f="${arg#*=}"\n'
     '  cp "$f" "$dir/defaults.$n"; stat -c %a "$f" > "$dir/defaults-mode.$n"; echo "$f" > "$dir/defaults-path.$n" ;; esac; done\n'
     'if [[ -f "$dir/answers/$n" ]]; then cat "$dir/answers/$n"\n'
     'elif grep -q "information_schema.SCHEMATA" "$dir/stdin.$n"; then echo 1\n'
-    'elif grep -q "SELECT DATABASE()" "$dir/stdin.$n"; then echo "${!#}"; fi\n'
+    'elif grep -q "SELECT DATABASE()" "$dir/stdin.$n"; then last="${!#}"; echo "${last#--database=}"; fi\n'
     'if [[ -f "$dir/errors/$n" ]]; then cat "$dir/errors/$n" >&2; exit 1; fi\n'
     '[[ ! -f "$dir/fail" ]] || exit 1\n'
     "exit 0\n"
@@ -723,7 +727,7 @@ def test_missing_database_is_created_by_the_sms_gate_account(tmp_path):
     assert "information_schema.SCHEMATA WHERE SCHEMA_NAME = 'sms_gate'" in (stub / "stdin.1").read_text()
     assert "CREATE DATABASE IF NOT EXISTS `sms_gate` CHARACTER SET utf8mb4" in (stub / "stdin.2").read_text()
     assert "SELECT DATABASE();" in (stub / "stdin.3").read_text()
-    assert (stub / "argv.3").read_text().split()[-1] == "sms_gate"
+    assert (stub / "argv.3").read_text().split()[-1] == "--database=sms_gate"
     for call in (1, 2, 3):
         options = (stub / f"defaults.{call}").read_text()
         for line in ('host="db.example.com"', 'port="3307"', 'user="sms_gate"', 'password="Sup3r\'secret"', 'protocol="tcp"'):
@@ -808,6 +812,7 @@ def test_sql_errors_are_shown_without_secrets(tmp_path, mode):
 # Oracle MySQL servers
 # ---------------------------------------------------------------------------
 MYSQL_VERSION = "MySQL Community Server - GPL\t8.0.46\n"
+NO_ARIA = "ERROR 1193 (HY000) at line 1: Unknown system variable 'aria_block_size'\n"
 
 
 def mysql_env(tmp_path: Path, **kwargs) -> dict[str, str]:
@@ -816,11 +821,81 @@ def mysql_env(tmp_path: Path, **kwargs) -> dict[str, str]:
     return env
 
 
+@pytest.mark.parametrize(
+    ("version", "aria_error", "is_mysql"),
+    [
+        ("MySQL Community Server - GPL\t8.0.46\n", None, True),
+        ("Percona Server (GPL), Release 30\t8.0.36-28\n", None, True),
+        ("(Ubuntu)\t8.0.46-0ubuntu0.24.04.6\n", NO_ARIA, True),
+        ("Source distribution\t8.0.46\n", NO_ARIA, True),
+        ("Source distribution\t10.11.6-MariaDB\n", None, False),
+        ("Source distribution\t10.11.6\n", None, False),
+        ("mariadb.org binary distribution\t10.11.14-MariaDB-0ubuntu0.24.04.1\n", None, False),
+        ("Source distribution\t8.0.46\n", "ERROR 2002 (HY000): Can't connect to local server\n", False),
+        ("", None, False),
+    ],
+)
+def test_server_type_defaults_to_mariadb(tmp_path, version, aria_error, is_mysql):
+    env = mariadb_env(tmp_path)
+    (tmp_path / "mariadb/version").write_text(version)
+    if aria_error:
+        (tmp_path / "mariadb/no-aria").write_text(aria_error)
+    result = run("database_is_mysql local && echo mysql || echo mariadb", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.stdout.strip() == ("mysql" if is_mysql else "mariadb"), result.stderr
+
+
+@pytest.mark.parametrize("name", ["sms-gate", "my$db"])
+def test_supplied_database_names_beyond_letters_are_quoted(tmp_path, name):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, answers=["0\n"])
+    contents = SUPPLIED_ENV.replace("SMS_GATE_DATABASE_NAME=sms_gate", f"SMS_GATE_DATABASE_NAME={name}")
+    result = run("ensure_database supplied", env_file(tmp_path, contents), env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["db.example.com", "3307", name, "sms_gate"]
+    stub = tmp_path / "mariadb"
+    assert f"WHERE SCHEMA_NAME = '{name}';" in (stub / "stdin.1").read_text()
+    assert f"CREATE DATABASE IF NOT EXISTS `{name}` CHARACTER SET" in (stub / "stdin.2").read_text()
+    assert (stub / "argv.3").read_text().split()[-1] == f"--database={name}"
+
+
+@pytest.mark.parametrize("name", ["a`b", "a'b", 'a"b', "a\\b", "x" * 65])
+def test_unusable_database_names_are_refused(tmp_path, name):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path)
+    contents = SUPPLIED_ENV.replace("SMS_GATE_DATABASE_NAME=sms_gate", f"SMS_GATE_DATABASE_NAME={name}")
+    result = run("ensure_database supplied", env_file(tmp_path, contents), env=env)
+    assert result.returncode == 1 and "SMS_GATE_DATABASE_NAME" in result.stderr
+    assert not (tmp_path / "mariadb/n").exists()
+
+
+@pytest.mark.parametrize("signal", ["TERM", "INT"])
+def test_interrupted_run_leaves_no_option_or_error_files(tmp_path, signal):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    # The client hangs while the option and error files exist; the run is then interrupted.
+    hang = 'cat >/dev/null; touch "$STUB_DIR/started"; sleep 30\n'
+    env = gate_env(tmp_path) | stub_bin(tmp_path, mariadb=hang)
+    env |= {"STUB_DIR": str(tmp_path), "TMPDIR": str(scratch), "SYSTEMCTL_LOG": str(tmp_path / "systemctl-log")}
+    path = env_file(tmp_path, SUPPLIED_ENV)
+    program = f"source {shlex.quote(str(SCRIPT))}\n" + MAIN_STUBS + "install_release() { :; }\n" + f"main {shlex.quote(str(path))}"
+    process = subprocess.Popen(["bash", "-c", program], env={**os.environ, **env}, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    for _ in range(200):
+        if (tmp_path / "started").exists():
+            break
+        time.sleep(0.05)
+    assert (tmp_path / "started").exists()
+    assert any(scratch.rglob("sms-gate.*"))
+    # As Ctrl-C or systemd would: the whole process group gets the signal.
+    os.killpg(process.pid, getattr(__import__("signal"), f"SIG{signal}"))
+    process.communicate(timeout=20)
+    assert process.returncode != 0
+    assert list(scratch.iterdir()) == []
+
+
 def test_api_unit_starts_after_a_local_mariadb_or_mysql_server(tmp_path):
     env = gate_env(tmp_path)
     assert run("write_units", env_file(tmp_path, GATE_ENV), env=env).returncode == 0
     lines = (tmp_path / "units/sms-gate.service").read_text().splitlines()
-    assert "After=network.target mariadb.service mysql.service" in lines
+    assert "After=network.target mariadb.service mysql.service mysqld.service" in lines
     assert not any(line.startswith(("Wants=", "Requires=")) for line in lines)
 
 

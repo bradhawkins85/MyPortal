@@ -456,6 +456,23 @@ database_password() {
   fi
 }
 
+temp_file() {
+  # A 0600 temporary file; inside main it lives in a private directory that is
+  # removed on exit or interruption, even if the run is killed part-way.
+  mktemp "${SMS_GATE_TMP:-${TMPDIR:-/tmp}}/sms-gate.XXXXXX"
+}
+
+remove_private_tmp() {
+  [[ -z "${SMS_GATE_TMP:-}" ]] || rm -rf "$SMS_GATE_TMP"
+}
+
+make_private_tmp() {
+  SMS_GATE_TMP=$(mktemp -d) || return 1
+  trap remove_private_tmp EXIT
+  trap 'remove_private_tmp; exit 130' INT
+  trap 'remove_private_tmp; exit 143' TERM
+}
+
 mariadb_bin() {
   command -v mariadb || command -v mysql
 }
@@ -465,7 +482,7 @@ write_defaults() {
   # 0600 option file and prints its path, so the password never appears in
   # process arguments. "tcp" forces a TCP connection, as SMS Gate makes.
   local file
-  file=$(mktemp) || return 1
+  file=$(temp_file) || return 1
   if ! SMS_GATE_CLIENT_HOST="$1" SMS_GATE_CLIENT_PORT="$2" SMS_GATE_CLIENT_USER="$3" \
       SMS_GATE_CLIENT_PASSWORD="$4" SMS_GATE_CLIENT_PROTOCOL="${5:-}" \
       python3 - "$file" <<'PY'
@@ -533,7 +550,7 @@ run_sql() {
   # Errors are reported by code and message only (see sql_errors).
   local mode="$1" client defaults="" errors rc=0
   client=$(mariadb_bin) || { warn "no MariaDB or MySQL client found."; return 1; }
-  errors=$(mktemp) || return 1
+  errors=$(temp_file) || return 1
   case "$mode" in
     local)
       "$client" --protocol=socket --batch --skip-column-names 2>"$errors" || rc=$?
@@ -579,6 +596,23 @@ print("FLUSH PRIVILEGES;")
 PY
 }
 
+usable_database_name() {
+  # usable_database_name NAME: 1-64 characters without quotes, backticks,
+  # backslashes or whitespace (the settings are passed space-separated).
+  [[ ${#1} -ge 1 && ${#1} -le 64 && "$1" != *[\`\'\"\\[:space:]]* ]]
+}
+
+sql_identifier() {
+  # sql_identifier NAME: NAME as a backtick-quoted SQL identifier.
+  printf '`%s`' "${1//\`/\`\`}"
+}
+
+sql_literal() {
+  # sql_literal VALUE: VALUE as a single-quoted SQL string.
+  local value="${1//\\/\\\\}"
+  printf "'%s'" "${value//\'/\'\'}"
+}
+
 account_sql() {
   # account_sql MODE [DATABASE]: runs the SQL on stdin as SMS Gate's own
   # account, over TCP to the host and port SMS Gate uses. Errors go to the
@@ -587,7 +621,8 @@ account_sql() {
   read -r host port name user <<<"$(database_settings "$mode")"
   client=$(mariadb_bin) || { echo "ERROR 0 (00000): no MariaDB or MySQL client found" >>"$SMS_GATE_SQL_ERRORS"; return 1; }
   defaults=$(write_defaults "$host" "$port" "$user" "$(database_password "$mode")" tcp) || return 1
-  "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names ${2:+"$2"} 2>>"$SMS_GATE_SQL_ERRORS" || rc=$?
+  "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names ${2:+"--database=$2"} \
+    2>>"$SMS_GATE_SQL_ERRORS" || rc=$?
   rm -f "$defaults"
   return "$rc"
 }
@@ -599,16 +634,16 @@ verify_database() {
   # privileges allow, as SMS Gate's migrations need it to exist.
   local mode="$1" host port name user count errors rc=0 hint
   read -r host port name user <<<"$(database_settings "$mode")"
-  if [[ ! "$name" =~ ^[A-Za-z0-9_]+$ ]]; then
-    warn "SMS Gate's database name '${name}' may contain only letters, numbers and underscores; SMS Gate was not started."
+  if ! usable_database_name "$name"; then
+    warn "SMS Gate's database name '${name}' must be 1 to 64 characters without quotes, backticks, backslashes or spaces; SMS Gate was not started. Correct SMS_GATE_DATABASE_NAME in ${ENV_FILE}."
     return 1
   fi
-  errors=$(mktemp) || return 1
+  errors=$(temp_file) || return 1
   export SMS_GATE_SQL_ERRORS="$errors"
-  count=$(account_sql "$mode" <<<"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${name}';") || rc=$?
+  count=$(account_sql "$mode" <<<"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = $(sql_literal "$name");") || rc=$?
   if ((rc == 0)) && [[ "$count" == 0 ]]; then
     info "Creating SMS Gate's database '${name}' on ${host}:${port} as '${user}'…"
-    account_sql "$mode" <<<"CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >/dev/null || rc=$?
+    account_sql "$mode" <<<"CREATE DATABASE IF NOT EXISTS $(sql_identifier "$name") CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >/dev/null || rc=$?
   fi
   if ((rc == 0)); then
     [[ "$(account_sql "$mode" "$name" <<<"SELECT DATABASE();")" == "$name" ]] || rc=1
@@ -617,7 +652,7 @@ verify_database() {
     case "$mode" in
       local) hint="Check that the database server MyPortal's installer reaches through its local socket is the one listening on ${host}:${port} (DB_PORT), then upgrade again." ;;
       remote) hint="Check that ${host}:${port} accepts the account from this host, then upgrade again." ;;
-      *) hint="Create the database ('CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;') and grant '${user}' all privileges on it, or correct SMS_GATE_DATABASE_* in ${ENV_FILE}, then upgrade again." ;;
+      *) hint="Create the database ('CREATE DATABASE $(sql_identifier "$name") CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;') and grant '${user}' all privileges on it, or correct SMS_GATE_DATABASE_* in ${ENV_FILE}, then upgrade again." ;;
     esac
     warn "SMS Gate cannot use its database '${name}' on ${host}:${port} as '${user}', so it was not started. ${hint}"
     sql_errors "$errors" | sed 's/^/  MySQL said: /' >&2 || true
@@ -779,7 +814,7 @@ write_unit() {
 write_units() {
   local server_env="CONFIG_PATH=${SMS_GATE_CONFIG}"
   mkdir -p "$SMS_GATE_UNIT_DIR"
-  write_unit sms-gate.service "SMS Gate server for MyPortal two-way SMS" "network.target mariadb.service mysql.service" \
+  write_unit sms-gate.service "SMS Gate server for MyPortal two-way SMS" "network.target mariadb.service mysql.service mysqld.service" \
     "$server_env" "${SMS_GATE_BIN} db:migrate up" "$SMS_GATE_BIN"
   write_unit sms-gate-worker.service "SMS Gate worker for MyPortal two-way SMS" "network.target sms-gate.service" \
     "${server_env} HTTP__LISTEN=127.0.0.1:3101" "" "${SMS_GATE_BIN} worker"
@@ -801,11 +836,17 @@ wait_for_sms_gate() {
 # Encryption at rest (local MariaDB only)
 # ---------------------------------------------------------------------------
 database_is_mysql() {
-  # database_is_mysql MODE: true only when the server reports that it is
-  # Oracle MySQL rather than MariaDB; an unknown server counts as MariaDB.
-  local version
-  version=$(run_sql "$1" <<<"SELECT @@version_comment, VERSION();" 2>/dev/null) || return 1
-  [[ -n "$version" && "${version,,}" != *mariadb* ]]
+  # database_is_mysql MODE: true only when the server is positively MySQL (or
+  # Percona): its version comment says so, or its version does not mention
+  # MariaDB and it has no Aria engine variable. Anything else, including a
+  # server that cannot be asked, counts as MariaDB.
+  local comment="" version="" errors
+  IFS=$'\t' read -r comment version < <(run_sql "$1" <<<"SELECT @@version_comment, VERSION();" 2>/dev/null) || true
+  [[ -n "$comment$version" ]] || return 1
+  [[ "${comment,,}${version,,}" != *mariadb* ]] || return 1
+  [[ ! "${comment,,}" =~ mysql|percona ]] || return 0
+  errors=$(run_sql "$1" <<<"SELECT @@aria_block_size;" 2>&1 >/dev/null) && return 1
+  [[ "$errors" == *"ERROR 1193 "* ]]
 }
 
 valid_keyfile() {
@@ -953,6 +994,7 @@ write_phone_setup() {
 
 main() {
   ENV_FILE="${1:?Usage: provision_sms_gate.sh ENV_FILE}"
+  make_private_tmp
   ensure_myportal_sms_keys
   if ! managed_sms_gate; then
     info "SMS Gate provisioning skipped: SMS_GATE_PROVISION is disabled or SMS_GATE_URL points to another server."
