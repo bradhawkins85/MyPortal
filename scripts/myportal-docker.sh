@@ -666,8 +666,11 @@ sms_gate_managed() {
 }
 
 sms_gate_needs_setup() {
-  # True while a managed SMS Gate has not been connected to MyPortal yet.
-  sms_gate_managed && [[ -z "$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")" ]]
+  # True while a managed SMS Gate has not been connected to MyPortal yet, or
+  # has not finished its first start (no phone setup file), so the next
+  # upgrade retries.
+  sms_gate_managed || return 1
+  [[ -z "$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")" || ! -f "$SMS_GATE_PHONE_FILE" ]]
 }
 
 phone_code() {
@@ -733,7 +736,15 @@ ensure_sms_gate_settings() {
     fill_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE "$(phone_code)" || return 1
   fi
 
-  [[ -f "$MARIADB_CONF_FILE" ]] || printf '%s' "$SMS_GATE_COMMENT_ONLY_CONF" >"$MARIADB_CONF_FILE" || return 1
+  if [[ ! -f "$MARIADB_CONF_FILE" ]]; then
+    # A key file means tables may already be encrypted, so never start
+    # MariaDB without the encryption settings that can read them.
+    if [[ -f "${MARIADB_KEY_DIR}/keyfile" ]]; then
+      sms_gate_encryption_conf >"$MARIADB_CONF_FILE" || return 1
+    else
+      printf '%s' "$SMS_GATE_COMMENT_ONLY_CONF" >"$MARIADB_CONF_FILE" || return 1
+    fi
+  fi
   chmod 0644 "$MARIADB_CONF_FILE"
   mkdir -p "$MARIADB_KEY_DIR" || return 1
   if [[ ! -s "$SMS_GATE_ENV" ]]; then
@@ -755,27 +766,36 @@ ensure_sms_gate_settings() {
 sms_gate_db_sql() {
   # Runs the SQL on stdin as the MariaDB administrator inside the db
   # container; its password is read there, so it never reaches this shell.
-  compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+  compose exec -T db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot'
 }
 
 sms_gate_db_query() {
   # As above, printing bare values without headers.
-  compose exec -T db sh -c 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -N -B'
+  compose exec -T db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot -N -B'
+}
+
+sql_literal() {
+  # A single-quoted SQL string literal (CREATE USER needs a literal, not an
+  # expression such as sql_string's).
+  local value="$1"
+  value=${value//\\/\\\\}
+  value=${value//\'/\'\'}
+  printf "'%s'" "$value"
 }
 
 ensure_sms_gate_database() {
-  # Values go through sql_string; the identifiers are fixed. The account is
-  # created without a password and given its password in the same batch,
-  # because CREATE USER only takes a literal.
-  local password account password_hash
+  # The password is escaped by sql_literal and sent on stdin; the identifiers
+  # are fixed. MariaDB's own error text could echo the statement, so it is
+  # discarded rather than logged.
+  local password account literal
   password=$(get_setting "$SMS_GATE_ENV" DATABASE__PASSWORD)
   [[ -n "$password" ]] || { warn "no SMS Gate database password in ${SMS_GATE_ENV}."; return 1; }
   account="'sms_gate'@'%'"
-  password_hash="PASSWORD($(sql_string "$password"))"
-  sms_gate_db_sql <<SQL
+  literal=$(sql_literal "$password")
+  sms_gate_db_sql 2>/dev/null <<SQL || { warn "could not create the SMS Gate database account."; return 1; }
 CREATE DATABASE IF NOT EXISTS \`sms_gate\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS ${account};
-SET PASSWORD FOR ${account} = ${password_hash};
+CREATE USER IF NOT EXISTS ${account} IDENTIFIED BY ${literal};
+ALTER USER ${account} IDENTIFIED BY ${literal};
 GRANT ALL PRIVILEGES ON \`sms_gate\`.* TO ${account};
 FLUSH PRIVILEGES;
 SQL
@@ -787,14 +807,19 @@ mariadb_encryption_active() {
 }
 
 restart_db_and_wait() {
-  compose restart db >&2 && wait_for_container_health db
+  compose restart --timeout 60 db >&2 && wait_for_container_health db
+}
+
+sms_gate_encryption_conf() {
+  printf '[mariadb]\nplugin_load_add = file_key_management\nfile_key_management_filename = /etc/mysql/encryption/keyfile\n'
+  printf 'innodb_encrypt_log = ON\ninnodb_encrypt_temporary_tables = ON\nencrypt_tmp_files = ON\n'
 }
 
 ensure_docker_mariadb_encryption() {
   # Turns on file-key MariaDB encryption for the SMS Gate tables. Key
   # management the operator already set up is left alone, and a MariaDB that
   # will not start with the new settings gets its previous settings back.
-  local keyfile="${MARIADB_KEY_DIR}/keyfile" container_keyfile=/etc/mysql/encryption/keyfile
+  local keyfile="${MARIADB_KEY_DIR}/keyfile"
   local key active previous wanted
   if ! grep -qs '^plugin_load_add' "$MARIADB_CONF_FILE"; then
     active=$(mariadb_encryption_active)
@@ -813,13 +838,8 @@ ensure_docker_mariadb_encryption() {
     chmod 0500 "$MARIADB_KEY_DIR"
     info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
   fi
-  wanted="[mariadb]
-plugin_load_add = file_key_management
-file_key_management_filename = ${container_keyfile}
-innodb_encrypt_log = ON
-innodb_encrypt_temporary_tables = ON
-encrypt_tmp_files = ON
-"
+  wanted=$(sms_gate_encryption_conf; printf x)
+  wanted=${wanted%x}
   previous=$(cat "$MARIADB_CONF_FILE" 2>/dev/null; printf x)
   previous=${previous%x}
   [[ "$previous" != "$wanted" ]] || return 0

@@ -220,7 +220,9 @@ def _upgrade_harness(tmp_path, *, installed: str, latest: str, published: bool) 
     project_env.write_text(f"MYPORTAL_VERSION={installed}\n", encoding="utf-8")
     app_env = tmp_path / "myportal.env"
     app_env.write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=connected\nSMS_GATE_URL=http://sms-gate:3000\n")
+    (tmp_path / "sms-gate-phone.txt").write_text("configured\n")
     return (
+        f'SMS_GATE_PHONE_FILE="{tmp_path}/sms-gate-phone.txt"\n'
         f'PROJECT_ENV="{project_env}"\n'
         f'APP_ENV="{app_env}"\n'
         "require_root() { :; }; require_installed() { :; }; ensure_docker() { :; }\n"
@@ -1310,14 +1312,57 @@ def test_sms_gate_database_sql_goes_to_the_db_container_on_stdin(tmp_path):
     assert result.returncode == 0, result.stderr
     argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[:5] == ["exec", "-T", "db", "sh", "-c"]
-    assert "pa'ss-word_1" not in "\n".join(argv) and "MARIADB_ROOT_PASSWORD" in argv[5]
+    assert "pa'ss-word_1" not in "\n".join(argv)
+    assert 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD"' in argv[5] and "-p" not in argv[5]
     sql = stdin_file.read_text()
     assert "CREATE DATABASE IF NOT EXISTS `sms_gate`" in sql
     assert "CREATE USER IF NOT EXISTS 'sms_gate'@'%'" in sql
     assert "GRANT ALL PRIVILEGES ON `sms_gate`.*" in sql
-    # The password only appears hex-encoded through sql_string.
-    assert "pa'ss-word_1" not in sql
-    assert "70612773732d776f72645f31" in sql
+    # An escaped string literal: CREATE USER takes no expression.
+    assert "IDENTIFIED BY 'pa''ss-word_1';" in sql
+    assert "ALTER USER 'sms_gate'@'%' IDENTIFIED BY 'pa''ss-word_1';" in sql
+    assert "PASSWORD(" not in sql and "UNHEX" not in sql
+
+
+def test_sms_gate_database_failure_never_logs_the_password(tmp_path):
+    sms_env = tmp_path / "sms-gate.env"
+    sms_env.write_text("DATABASE__PASSWORD=sekret-pw\n")
+    result = _run(
+        f'SMS_GATE_ENV="{sms_env}"\ncompose() {{ cat >/dev/null; echo "syntax near sekret-pw" >&2; return 1; }}\n'
+        "ensure_sms_gate_database"
+    )
+    assert result.returncode == 1
+    assert "sekret-pw" not in result.stdout + result.stderr
+    assert "could not create the SMS Gate database account" in result.stderr
+
+
+def test_sql_literal_escapes_quotes_and_backslashes():
+    result = _run("sql_literal \"a'b\\\\c\"")
+    assert result.stdout == "'a''b\\\\c'"
+
+
+def test_sms_gate_needs_setup_until_the_first_start_finishes(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text("SMS_GATE_URL=http://sms-gate:3000\n")
+    phone = tmp_path / "sms-gate-phone.txt"
+    prelude = f'APP_ENV="{app_env}"; SMS_GATE_PHONE_FILE="{phone}"\n'
+    assert _run(prelude + "sms_gate_needs_setup").returncode == 0
+    phone.write_text("x")
+    assert _run(prelude + "sms_gate_needs_setup").returncode != 0
+    app_env.write_text("SMS_GATE_PROVISION=false\n")
+    phone.unlink()
+    assert _run(prelude + "sms_gate_needs_setup").returncode != 0
+
+
+def test_docker_encryption_conf_is_recreated_when_only_the_keyfile_survives(tmp_path):
+    (tmp_path / "myportal.env").write_text("")
+    (tmp_path / ".env").write_text("")
+    keydir = tmp_path / "mariadb-encryption"
+    keydir.mkdir()
+    (keydir / "keyfile").write_text("1;" + "a" * 64 + "\n")
+    result = _run(_sms_gate_prelude(tmp_path) + "ensure_sms_gate_settings")
+    assert result.returncode == 0, result.stderr
+    assert "plugin_load_add = file_key_management" in (tmp_path / "mariadb-encryption.cnf").read_text()
 
 
 def _encryption_harness(tmp_path, *, fail_waits: int, active: str = "0") -> str:
@@ -1336,7 +1381,10 @@ def test_docker_encryption_rolls_back_when_db_will_not_start(tmp_path):
     result = _run(_encryption_harness(tmp_path, fail_waits=1) + "ensure_docker_mariadb_encryption || echo rc=$?")
     assert "rc=1" in result.stdout
     assert (tmp_path / "mariadb-encryption.cnf").read_text() == "# SMS Gate encryption at rest is off.\n"
-    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart db", "compose restart db"]
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "compose restart --timeout 60 db",
+        "compose restart --timeout 60 db",
+    ]
     assert "did not start with encryption at rest" in result.stderr
 
 
@@ -1347,7 +1395,7 @@ def test_docker_encryption_is_applied_once_and_the_key_is_private(tmp_path):
     conf = (tmp_path / "mariadb-encryption.cnf").read_text()
     assert "plugin_load_add = file_key_management" in conf
     assert "file_key_management_filename = /etc/mysql/encryption/keyfile" in conf
-    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart db"]
+    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart --timeout 60 db"]
     keyfile = tmp_path / "mariadb-encryption" / "keyfile"
     assert re.fullmatch(r"1;[0-9a-f]{64}\n", keyfile.read_text())
     assert keyfile.stat().st_mode & 0o777 == 0o400
@@ -1408,6 +1456,10 @@ def test_upgrade_on_current_release_sets_up_sms_gate_once(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "deploy v1" in result.stdout
     (tmp_path / "myportal.env").write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=x\nSMS_GATE_URL=http://sms-gate:3000\n")
+    (tmp_path / "sms-gate-phone.txt").unlink()
+    result = _run(harness + 'deploy_release() { echo "deploy $2"; }\ncmd_upgrade --yes')
+    assert "deploy v1" in result.stdout  # no phone setup file yet: the first start is retried
+    (tmp_path / "sms-gate-phone.txt").write_text("done\n")
     result = _run(harness + 'deploy_release() { echo "deploy $2"; }\ncmd_upgrade --yes')
     assert "deploy v1" not in result.stdout
 
