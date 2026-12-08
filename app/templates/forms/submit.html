@@ -67,7 +67,8 @@
           {% endif %}
           {% if field.field_type == 'audio' %}
           <div class="cf-audio-controls" data-cf-audio-controls hidden>
-            <button class="button button--ghost" type="button" data-cf-audio-record aria-describedby="cf-audio-status-{{ fid }}">Record audio</button>
+            <p class="form-help cf-audio-note" id="cf-audio-note-{{ fid }}" data-cf-audio-note>Keep your screen on while recording. If your phone locks or the screen turns off, it can stop the microphone and end the recording.</p>
+            <button class="button button--ghost" type="button" data-cf-audio-record aria-describedby="cf-audio-note-{{ fid }} cf-audio-status-{{ fid }}">Record audio</button>
             <button class="button button--ghost" type="button" data-cf-audio-stop hidden>Stop recording</button>
             <span class="cf-audio-timer" data-cf-audio-timer aria-hidden="true" hidden>0:00</span>
           </div>

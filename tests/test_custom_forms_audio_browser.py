@@ -45,6 +45,13 @@ window.MediaRecorder = class extends EventTarget {
   }
 };
 window.recordingType = 'audio/mp4';
+window.wakeLocks = [];
+Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {request: async (type) => {
+  const lock = new EventTarget(); lock.type = type; lock.released = false;
+  lock.release = async () => { if (!lock.released) { lock.released = true; lock.dispatchEvent(new Event('release')); } };
+  window.wakeLocks.push(lock);
+  return lock;
+}}});
 """
 
 
@@ -165,6 +172,28 @@ def test_required_recording_and_active_recording_block_submission(mount):
     assert wrap.locator('input[type="file"]').is_disabled()
 
 
+def test_screen_stays_awake_while_recording(mount):
+    page, _ = mount()
+    wrap = page.locator('[data-field-id="11"]')
+    note = wrap.locator("[data-cf-audio-note]")
+    assert note.is_visible() and "Keep your screen on while recording" in note.inner_text()
+    record_button = wrap.get_by_role("button", name="Record audio", exact=True)
+    assert note.bounding_box()["y"] < record_button.bounding_box()["y"]
+    assert "cf-audio-note-11" in record_button.get_attribute("aria-describedby").split()
+    wrap.get_by_role("button", name="Record audio", exact=True).click()
+    wrap.get_by_role("button", name="Stop recording").wait_for()
+    page.wait_for_function("() => wakeLocks.length === 1")
+    assert page.evaluate("wakeLocks[0].type === 'screen' && !wakeLocks[0].released")
+    # The browser drops the lock when the page is hidden; it comes back on return.
+    page.evaluate("wakeLocks[0].release(); document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("() => wakeLocks.length === 2 && !wakeLocks[1].released")
+    wrap.get_by_role("button", name="Stop recording").click()
+    wrap.locator("audio").wait_for()
+    assert page.evaluate("wakeLocks.every(lock => lock.released)")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert page.evaluate("wakeLocks.length") == 2
+
+
 def test_permission_denial_keeps_upload_available(mount):
     page, _ = mount()
     page.evaluate("window.denied = true")
@@ -223,6 +252,7 @@ def test_unsupported_browser_keeps_upload_and_submission(mount):
     page, submitted = mount(unsupported=True)
     wrap = page.locator('[data-field-id="11"]')
     assert wrap.locator('[data-cf-audio-controls]').is_hidden()
+    assert wrap.locator('[data-cf-audio-note]').is_hidden()
     assert "unavailable" in wrap.locator('[data-cf-audio-status]').inner_text()
     wrap.locator('input[type="file"]').set_input_files({"name": "fallback.wav", "mimeType": "audio/wav", "buffer": b"audio"})
     page.get_by_role("button", name="Submit request").click()
