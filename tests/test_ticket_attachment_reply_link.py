@@ -185,3 +185,21 @@ def test_timeline_renders_reply_attachments():
     template = (ROOT / "app" / "templates" / "admin" / "ticket_detail.html").read_text()
     assert "reply.attachments" in template
     assert "data-reply-attachments" in template
+
+
+def test_inbound_mms_new_ticket_ties_pick_lowest_id(monkeypatch, sms_stubs):
+    monkeypatch.setattr(
+        receive_sms_routes.tickets_service,
+        "create_ticket",
+        AsyncMock(return_value={"id": 55, "requester_id": None, "status": "new"}),
+    )
+    same = datetime(2026, 6, 16, 14, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        receive_sms_routes.tickets_repo,
+        "list_replies",
+        AsyncMock(return_value=[{"id": 72, "created_at": same}, {"id": 71, "created_at": same}]),
+    )
+
+    filed = asyncio.run(file_inbound_sms(_mms()))
+
+    assert filed.reply_id == 71

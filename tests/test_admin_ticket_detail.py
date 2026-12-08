@@ -379,7 +379,17 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_d
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(main.tickets_repo, "list_watchers", AsyncMock(return_value=[]))
-    monkeypatch.setattr(main.attachments_repo, "list_attachments", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        main.attachments_repo,
+        "list_attachments",
+        AsyncMock(
+            return_value=[
+                {"id": 8, "reply_id": 10, "original_filename": "b.pdf", "file_size": 3, "mime_type": "application/pdf"},
+                {"id": 7, "reply_id": 10, "original_filename": "a.png", "file_size": 2, "mime_type": "image/png"},
+                {"id": 6, "reply_id": None, "original_filename": "c.txt", "file_size": 1, "mime_type": "text/plain"},
+            ]
+        ),
+    )
     monkeypatch.setattr(main.tickets_repo, "list_ticket_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.tickets_repo, "list_ticket_suggested_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(
@@ -447,6 +457,7 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_d
     assert [entry["type"] for entry in timeline] == ["call_recording", "reply"]
     assert timeline[0]["id"] == 99
     assert timeline[1]["id"] == 10
+    assert [item["id"] for item in timeline[1]["attachments"]] == [7, 8]
     assert timeline[0]["call_date"] == datetime(2025, 1, 1, 11, 0, tzinfo=timezone.utc)
 
 

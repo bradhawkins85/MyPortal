@@ -407,11 +407,14 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
                 except Exception as exc:  # the ticket is filed; a retry would duplicate it
                     log_error("Failed to look up initial SMS reply", ticket_id=ticket_id, error=type(exc).__name__)
                     initial_replies = []
-                linked_reply_id = (
-                    int(initial_replies[0]["id"])
-                    if initial_replies and initial_replies[0].get("id") is not None
-                    else None
-                )
+                earliest = [
+                    item
+                    for item in initial_replies
+                    if item.get("id") is not None
+                    and item.get("created_at") == initial_replies[0].get("created_at")
+                ]
+                # Lowest id among the earliest replies keeps the choice deterministic.
+                linked_reply_id = min((int(item["id"]) for item in earliest), default=None)
             await _save_attachments(ticket_id, message, linked_reply_id)
             await _refresh_sms_ticket_ai(ticket_id)
             if reply is not None:
