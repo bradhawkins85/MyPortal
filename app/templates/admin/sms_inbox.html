@@ -20,12 +20,12 @@
 {% endblock %}
 
 {% block content %}
-{% set direction_labels = {"inbound": "Received", "outbound": "Sent by us"} %}
+{% set status_labels = {"received": "Received", "queued": "Sending", "sent": "Sent", "delivered": "Delivered", "failed": "Failed"} %}
 {% set filter_list = [
   {"name": "direction", "label": "Direction", "value": filters.direction,
    "options": [("", "All directions"), ("inbound", "Received"), ("outbound", "Sent by us")]},
   {"name": "status", "label": "Status", "value": filters.status,
-   "options": [("", "All statuses"), ("received", "Received"), ("queued", "Sending"), ("sent", "Sent"), ("delivered", "Delivered"), ("failed", "Failed")]},
+   "options": [("", "All statuses")] + status_labels.items() | list},
   {"name": "range", "label": "When", "value": filters.range,
    "options": [("any", "Any time"), ("24h", "Last 24 hours"), ("7d", "Last 7 days"), ("30d", "Last 30 days")]},
   {"name": "sort", "label": "Sort", "value": filters.sort,
@@ -79,7 +79,7 @@
   {% endif %}
 
   {% if rows %}
-    {% call data_table(columns, sortable=false, table_id="sms-messages", columns=columns, aria_label="SMS messages", caption="SMS messages, newest first by default") %}
+    {% call data_table(columns, sortable=false, table_id="sms-messages", columns=columns, aria_label="SMS messages", caption="Messages") %}
       {% for row in rows %}
         <tr data-sms-row="{{ row.id }}">
           <td data-column-key="time">{% if row.occurred_at %}<span data-utc="{{ row.occurred_at }}">{{ row.occurred_at }}</span>{% else %}—{% endif %}</td>
@@ -115,6 +115,7 @@
       {% endfor %}
     {% endcall %}
     {{ pagination(page, total_pages, page_size, "/admin/sms", preserve) }}
+  {% elif search_needs_keys %}
   {% elif has_filters %}
     <div class="sms-empty">{{ empty_state("No messages match", "Try a different search or clear the filters.") }}</div>
   {% else %}
@@ -135,7 +136,7 @@
     <div class="modal__body">
       <p class="sms-detail__state" role="status" aria-live="polite" data-sms-detail-state></p>
       <dl class="sms-detail__facts">
-        <div><dt>Status</dt><dd data-sms-detail-status></dd></div>
+        <div data-sms-detail-status-row hidden><dt>Status</dt><dd data-sms-detail-status></dd></div>
         <div data-sms-detail-ticket-row hidden><dt>Ticket</dt><dd><a class="sms-link" href="/admin/tickets" data-sms-detail-ticket></a></dd></div>
       </dl>
       <p class="sms-detail__error" data-sms-detail-error hidden></p>
@@ -146,9 +147,14 @@
       <button type="button" class="button button--secondary" data-modal-close>Close</button>
     </footer>
   </div>
+  <script type="application/json" data-sms-status-labels>{{ status_labels | tojson }}</script>
 </div>
 
-{% include "admin/_sms_new_message_modal.html" ignore missing %}
+{% include "admin/_sms_new_message_modal.html" %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ static_url('/static/js/sms_inbox.js') }}" defer></script>{% endblock %}
+{% block scripts %}
+<script src="{{ static_url('/static/js/sms_inbox.js') }}" defer></script>
+<script src="{{ static_url('/static/js/sms_message_utils.js') }}" defer></script>
+<script src="{{ static_url('/static/js/sms_compose.js') }}" defer></script>
+{% endblock %}

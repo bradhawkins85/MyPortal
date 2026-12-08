@@ -91,6 +91,7 @@
       title: modal.querySelector('[data-sms-detail-title]'),
       time: modal.querySelector('[data-sms-detail-time]'),
       state: modal.querySelector('[data-sms-detail-state]'),
+      statusRow: modal.querySelector('[data-sms-detail-status-row]'),
       status: modal.querySelector('[data-sms-detail-status]'),
       ticketRow: modal.querySelector('[data-sms-detail-ticket-row]'),
       ticket: modal.querySelector('[data-sms-detail-ticket]'),
@@ -105,6 +106,7 @@
     parts.title.textContent = 'Message';
     parts.time.textContent = '';
     parts.status.textContent = '';
+    parts.statusRow.hidden = true;
     parts.ticketRow.hidden = true;
     parts.error.hidden = true;
     parts.error.textContent = '';
@@ -127,6 +129,17 @@
     return typeof url === 'string' && url.charAt(0) === '/' && url.charAt(1) !== '/';
   }
 
+  function statusLabel(status) {
+    var holder = document.querySelector('[data-sms-status-labels]');
+    var labels = {};
+    try {
+      labels = JSON.parse((holder && holder.textContent) || '{}') || {};
+    } catch (error) {
+      labels = {};
+    }
+    return labels[status] || status.charAt(0).toUpperCase() + status.slice(1);
+  }
+
   function fillDetail(parts, data) {
     var outbound = data.direction === 'outbound';
     parts.direction.textContent = outbound ? 'Sent by us' : 'Received';
@@ -138,7 +151,10 @@
       parts.body.textContent = data.body || '';
     }
     parts.time.textContent = formatTime(data.occurred_at);
-    parts.status.textContent = data.status ? data.status.charAt(0).toUpperCase() + data.status.slice(1) : '';
+    if (data.status) {
+      parts.status.textContent = statusLabel(data.status);
+      parts.statusRow.hidden = false;
+    }
     if (data.error) {
       parts.error.textContent = data.error;
       parts.error.hidden = false;

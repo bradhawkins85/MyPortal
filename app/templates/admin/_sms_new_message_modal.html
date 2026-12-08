@@ -1,0 +1,73 @@
+<div class="modal" id="sms-new-modal" role="dialog" aria-modal="true" aria-labelledby="sms-new-modal-title"{% if not compose_open %} hidden{% endif %}
+     data-sms-compose
+     data-sms-max-chars="{{ compose.max_chars }}"
+     data-sms-max-pictures="{{ compose.max_pictures }}"
+     data-sms-max-picture-mb="{{ compose.max_picture_mb }}"
+     data-sms-max-recipients="{{ compose.max_recipients }}"
+     data-sms-image-types="{{ compose.image_types }}"
+     data-sms-can-send="{{ 'true' if compose.can_send else 'false' }}">
+  <div class="modal__content sms-compose">
+    <form class="sms-compose__form" method="post" action="/admin/sms/send" enctype="multipart/form-data" data-sms-compose-form>
+      {% include "partials/csrf.html" %}
+      <header class="modal__header">
+        <div>
+          <h2 class="modal__title" id="sms-new-modal-title">New message</h2>
+          <p class="sms-compose__subtitle">Send a text or picture message from your SMS Gate phone.</p>
+        </div>
+        <button type="button" class="modal__close" data-modal-close aria-label="Close new message"></button>
+      </header>
+
+      <div class="modal__body sms-compose__body">
+        {% if not compose.can_send %}
+          <p class="sms-compose__notice" role="note">SMS Gate isn't set up yet, so messages can't be sent. Ask an administrator to finish the SMS Gate setup.</p>
+        {% endif %}
+        <p class="sms-compose__error" data-sms-error role="alert" hidden></p>
+
+        <div class="sms-compose__layout">
+          <div class="sms-compose__main">
+            <div class="form-field">
+              <label class="form-label" for="sms-new-numbers">To</label>
+              <div class="sms-tags" data-sms-tags>
+                <ul class="sms-tags__list" data-sms-chips aria-label="Numbers added"></ul>
+                <input class="sms-tags__input" type="text" id="sms-new-numbers" name="numbers" inputmode="tel" autocomplete="off" required
+                       placeholder="+61 400 111 222" aria-describedby="sms-new-numbers-help sms-new-numbers-note">
+              </div>
+              <p class="sms-compose__help" id="sms-new-numbers-help">Separate numbers with a comma, semicolon or new line. Up to {{ compose.max_recipients }} numbers; each person gets their own message.</p>
+              <p class="sms-compose__fielderror" id="sms-new-numbers-note" data-sms-numbers-note hidden></p>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="sms-new-message">Message <span class="sms-compose__optional">optional with a picture</span></label>
+              <textarea class="form-input form-input--textarea sms-compose__text" id="sms-new-message" name="message" rows="5" aria-describedby="sms-new-count"></textarea>
+              <p class="sms-compose__count" id="sms-new-count" data-sms-count role="status" aria-live="polite">Up to {{ compose.max_chars }} characters.</p>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="sms-new-pictures">Pictures <span class="sms-compose__optional">optional</span></label>
+              <input class="sms-compose__file" type="file" id="sms-new-pictures" name="pictures" multiple accept="{{ compose.image_types }}" aria-describedby="sms-new-pictures-help">
+              <p class="sms-compose__help" id="sms-new-pictures-help">Up to {{ compose.max_pictures }} pictures, {{ compose.max_picture_mb }} MB each. Pictures over about 1 MB are resized.</p>
+              <p class="sms-compose__fielderror" data-sms-pictures-note role="status" aria-live="polite" hidden></p>
+              <ul class="sms-files" data-sms-files aria-label="Pictures attached"></ul>
+            </div>
+          </div>
+
+          <aside class="sms-compose__aside" aria-label="Preview and summary">
+            <h3 class="sms-compose__asidetitle">Preview</h3>
+            <div class="sms-bubble" data-sms-preview>
+              <p class="sms-bubble__empty" data-sms-preview-empty>Your message will appear here.</p>
+              <div class="sms-bubble__pictures" data-sms-preview-pictures></div>
+              <p class="sms-bubble__text" data-sms-preview-text></p>
+            </div>
+            <h3 class="sms-compose__asidetitle">Summary</h3>
+            <p class="sms-compose__summary" data-sms-summary role="status" aria-live="polite">Add a number and a message to see what will be sent.</p>
+          </aside>
+        </div>
+      </div>
+
+      <footer class="modal__footer">
+        <a class="button button--secondary" data-modal-close href="/admin/sms">Cancel</a>
+        <button type="submit" class="button button--primary" data-sms-send{% if not compose.can_send %} disabled{% endif %}>Send</button>
+      </footer>
+    </form>
+  </div>
+</div>

@@ -224,3 +224,326 @@
     max-width: none;
   }
 }
+
+/* New message modal */
+.sms-compose {
+  width: min(94vw, 56rem);
+  max-width: 100%;
+  padding: 0;
+}
+
+.sms-compose__form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sms-compose .modal__header {
+  padding: calc(var(--space-gap-roomy) * 1.25) calc(var(--space-gap-roomy) * 1.5) var(--space-gap-base);
+}
+
+.sms-compose__subtitle {
+  margin: 0.25rem 0 0;
+  color: var(--hf-muted);
+}
+
+.sms-compose__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  padding: var(--space-gap-base) calc(var(--space-gap-roomy) * 1.5) calc(var(--space-gap-roomy) * 1.25);
+}
+
+.sms-compose__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  gap: calc(var(--space-gap-roomy) * 1.5);
+  align-items: start;
+}
+
+.sms-compose__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  min-width: 0;
+}
+
+.sms-compose__aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  min-width: 0;
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+}
+
+.sms-compose__asidetitle {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sms-compose__notice {
+  margin: 0;
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-left: 0.3rem solid var(--hf-warning);
+  border-radius: var(--hf-radius-md);
+  color: var(--hf-copy);
+}
+
+.sms-compose__error {
+  margin: 0;
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--hf-danger);
+  border-radius: var(--hf-radius-md);
+  color: var(--hf-danger);
+  overflow-wrap: anywhere;
+}
+
+.sms-compose__error[hidden] {
+  display: none;
+}
+
+.sms-compose__help,
+.sms-compose__count,
+.sms-compose__optional {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.sms-compose__optional {
+  margin-left: var(--space-gap-tight);
+  font-weight: 400;
+}
+
+.sms-compose__count--over,
+.sms-compose__fielderror {
+  margin: 0;
+  color: var(--hf-danger);
+  font-size: 0.85rem;
+}
+
+.sms-compose__fielderror[hidden] {
+  display: none;
+}
+
+.sms-compose__text {
+  min-height: 7rem;
+  resize: vertical;
+}
+
+.sms-compose__file {
+  max-width: 100%;
+  color: var(--hf-copy);
+}
+
+.sms-compose__summary {
+  margin: 0;
+  color: var(--hf-copy);
+  overflow-wrap: anywhere;
+}
+
+.sms-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-tight) var(--space-gap-base);
+  border: 1px solid var(--hf-line-strong);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-bg-sunken);
+  cursor: text;
+}
+
+.sms-tags:focus-within {
+  border-color: var(--hf-accent);
+  box-shadow: 0 0 0 2px var(--hf-accent-ring);
+}
+
+.sms-tags--error {
+  border-color: var(--hf-danger);
+}
+
+.sms-tags__list {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sms-tags__input {
+  flex: 1 1 10rem;
+  min-width: 8rem;
+  padding: var(--space-compact) 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--hf-copy-strong);
+  font: inherit;
+}
+
+.sms-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-compact);
+  max-width: 100%;
+  padding: var(--space-compact) var(--space-gap-tight);
+  border: 1px solid var(--hf-line-strong);
+  border-radius: 999px;
+  background: var(--hf-accent-soft);
+  color: var(--hf-copy-strong);
+  font-size: 0.9rem;
+}
+
+.sms-chip--invalid {
+  border-color: var(--hf-danger);
+  background: color-mix(in srgb, var(--hf-danger) 16%, transparent);
+}
+
+.sms-chip__text {
+  overflow-wrap: anywhere;
+}
+
+.sms-chip__remove,
+.sms-file__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sms-chip__remove:hover,
+.sms-file__remove:hover {
+  background: var(--hf-line);
+}
+
+.sms-chip__remove:focus-visible,
+.sms-file__remove:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+
+.sms-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sms-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-base);
+  padding: var(--space-compact) var(--space-gap-tight);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+}
+
+.sms-file__thumb {
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--hf-radius-sm);
+  object-fit: cover;
+}
+
+.sms-file__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sms-file__size {
+  flex: 0 0 auto;
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+}
+
+.sms-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  align-self: flex-start;
+  max-width: 100%;
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border-radius: var(--hf-radius-md) var(--hf-radius-md) var(--hf-radius-sm) var(--hf-radius-md);
+  background: var(--hf-accent);
+  color: var(--hf-bg);
+}
+
+.sms-bubble__empty {
+  margin: 0;
+  opacity: 0.85;
+}
+
+.sms-bubble__empty[hidden] {
+  display: none;
+}
+
+.sms-bubble__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sms-bubble__text:empty,
+.sms-bubble__pictures:empty {
+  display: none;
+}
+
+.sms-bubble__pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.sms-bubble__picture {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: var(--hf-radius-sm);
+  object-fit: cover;
+}
+
+.sms-compose a.button {
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .sms-compose__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sms-tags,
+  .sms-chip__remove,
+  .sms-file__remove {
+    transition: none;
+  }
+}
+
+.sms-tags .sms-tags__input:focus,
+.sms-tags .sms-tags__input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}

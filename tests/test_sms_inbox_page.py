@@ -91,3 +91,57 @@ def test_script_wires_banner_and_detail():
     assert "/api/sms/messages/" in SCRIPT
     assert "select" in SCRIPT and "'change'" in SCRIPT and ".submit" in SCRIPT or "requestSubmit" in SCRIPT
     assert "MyPortalSmsInbox" in SCRIPT
+
+
+MODAL = (ROOT / "app/templates/admin/_sms_new_message_modal.html").read_text(encoding="utf-8")
+COMPOSE = (ROOT / "app/static/js/sms_compose.js").read_text(encoding="utf-8")
+
+
+def test_modal_markup_follows_guidelines():
+    for needle in (
+        'id="sms-new-modal"',
+        'role="dialog"',
+        'aria-modal="true"',
+        'aria-labelledby="sms-new-modal-title"',
+        '{% if not compose_open %} hidden{% endif %}',
+        'enctype="multipart/form-data"',
+        '{% include "partials/csrf.html" %}',
+        'name="numbers"',
+        'name="message"',
+        'name="pictures"',
+        "data-sms-count",
+        "data-sms-preview",
+        "data-sms-summary",
+        'data-sms-max-chars="{{ compose.max_chars }}"',
+        "New message",
+        "Send a text or picture message from your SMS Gate phone.",
+    ):
+        assert needle in MODAL, needle
+    assert re.search(r'<input[^>]*name="pictures"[^>]*\bmultiple\b[^>]*accept=', MODAL)
+    assert re.search(r'<[^>]*data-sms-error[^>]*role="alert"|<[^>]*role="alert"[^>]*data-sms-error', MODAL)
+    assert re.search(r'<a [^>]*data-modal-close[^>]*href="/admin/sms"[^>]*>Cancel</a>', MODAL)
+    assert re.search(r'<button type="submit"[^>]*>Send</button>', MODAL)
+    assert MODAL.index(">Cancel</a>") < MODAL.index(">Send</button>")
+    for banned in ("onclick=", "onchange=", 'style="', "<dialog"):
+        assert banned not in MODAL, banned
+
+
+def test_page_includes_modal_and_fixes_carry_overs():
+    assert 'include "admin/_sms_new_message_modal.html" %}' in TEMPLATE
+    assert "ignore missing" not in TEMPLATE
+    assert "sms_message_utils.js" in TEMPLATE and "sms_compose.js" in TEMPLATE
+    assert 'caption="Messages"' in TEMPLATE
+    assert "newest first by default" not in TEMPLATE
+    assert re.search(r"{% elif search_needs_keys %}\s*{% elif has_filters %}", TEMPLATE)
+    assert "data-sms-detail-status-row hidden" in TEMPLATE
+    assert "data-sms-status-labels" in TEMPLATE
+    assert "statusLabel(" in SCRIPT
+
+
+def test_compose_script_uses_text_nodes():
+    for banned in ("innerHTML", "insertAdjacentHTML", "outerHTML"):
+        assert banned not in COMPOSE, banned
+    assert "URL.createObjectURL" in COMPOSE and "revokeObjectURL" in COMPOSE
+    assert "Accept: 'application/json'" in COMPOSE
+    assert "new FormData(form)" in COMPOSE
+    assert "console." not in COMPOSE
