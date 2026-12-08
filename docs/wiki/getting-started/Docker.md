@@ -88,6 +88,12 @@ never switched, so users see no interruption. The upgrade tells you which
 backup to restore if a partial migration needs undoing. Unattended runs then
 skip that release until you retry it with `--version`.
 
+The first upgrade that adds SMS Gate recreates the database container once,
+to mount its encryption settings, and may restart it once more to turn on
+encryption at rest. The portal is briefly unavailable while the database
+restarts; later upgrades do not do this. SMS sending is unchanged until you
+connect the phone (see [SMS Gate](../integrations/SMS%20Gate.md)).
+
 Like the VM/LXC installation, this relies on each release's migrations
 working with the release before it, because both run against the same
 database for a moment.
