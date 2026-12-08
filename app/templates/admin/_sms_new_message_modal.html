@@ -18,7 +18,9 @@
       </header>
 
       <div class="modal__body sms-compose__body">
-        {% if not compose.can_send %}
+        {% if compose.module_off %}
+          <p class="sms-compose__notice" role="note">The SMS Gateway module is switched off, so messages can't be sent. Ask an administrator to switch it on.</p>
+        {% elif not compose.can_send %}
           <p class="sms-compose__notice" role="note">SMS Gate isn't set up yet, so messages can't be sent. Ask an administrator to finish the SMS Gate setup.</p>
         {% endif %}
         <p class="sms-compose__error" data-sms-error role="alert" hidden></p>

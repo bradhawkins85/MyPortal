@@ -26,6 +26,7 @@ from app.repositories import sms_message_attachments, sms_messages, ticket_attac
 from app.security.csrf import parse_csrf_form
 from app.security.flash import flash_redirect
 from app.security.sms_crypto import SMSCryptoNotConfigured
+from app.services import modules as modules_service
 from app.services.sms_gate import banner as banner_service
 from app.services.sms_gate import inbox as inbox_service
 from app.services.sms_gate import media as media_service
@@ -42,6 +43,9 @@ DEFAULT_PAGE_SIZE = 25
 MAX_QUERY_CHARS = 100
 IMAGE_TYPES = ",".join(sorted(ticket_replies.IMAGE_MIME_TYPES))
 MAX_PAGE = 10_000
+MAX_ROW_ID = 2**31 - 1
+HTTP_PAYLOAD_TOO_LARGE = 413
+ERR_SEND_REJECTED = "The message could not be sent. Check the numbers, text and pictures and try again."
 FORM_OVERHEAD_BYTES = 1_048_576
 ERR_REQUEST_TOO_LARGE = "The upload is too large. Attach fewer or smaller pictures."
 RANGES: dict[str, timedelta] = {
@@ -60,6 +64,21 @@ STATUS_LABELS: dict[str, tuple[str, str]] = {
 }
 PREVIEW_CHARS = 120
 _NUMBER_SPLIT = re.compile(r"[,;\r\n]+")
+_SAFE_SEND_ERRORS: dict[str, str] = {
+    message: message
+    for message in (
+        inbox_service.ERR_NO_NUMBERS,
+        inbox_service.ERR_BAD_NUMBER,
+        inbox_service.ERR_TOO_MANY_NUMBERS,
+        inbox_service.ERR_EMPTY,
+        inbox_service.ERR_TEXT_TOO_LONG,
+        inbox_service.ERR_TOO_MANY_PICTURES,
+        inbox_service.ERR_NOT_A_PICTURE,
+        inbox_service.ERR_PICTURE_TOO_BIG,
+        ticket_replies.TOO_LARGE_ERROR,
+        ticket_replies.PICTURE_DROPPED_ERROR,
+    )
+}
 _NO_STORE = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
 
 
@@ -138,6 +157,19 @@ def _parse_filters(request: Request) -> dict[str, Any]:
     }
 
 
+async def _module_enabled() -> bool:
+    module = await modules_service.get_module("sms-gateway")
+    return bool(module and module.get("enabled"))
+
+
+async def _can_send() -> bool:
+    return await _module_enabled() and sending.is_enabled()
+
+
+def _send_error_message(exc: inbox_service.InboxSendError) -> str:
+    return _SAFE_SEND_ERRORS.get(str(exc), ERR_SEND_REJECTED)
+
+
 @router.get(PAGE_URL, include_in_schema=False)
 async def sms_inbox_page(request: Request):
     user, redirect = await _main()._require_helpdesk_page(request)
@@ -180,7 +212,8 @@ async def sms_inbox_page(request: Request):
         "banner": banner_service.initial_banner(),
         "compose_open": request.query_params.get("compose") == "1",
         "compose": {
-            "can_send": sending.is_enabled(),
+            "can_send": await _can_send(),
+            "module_off": not await _module_enabled(),
             "max_chars": inbox_service.MAX_TEXT_CHARS,
             "max_pictures": inbox_service.MAX_PICTURES,
             "max_picture_mb": inbox_service.MAX_PICTURE_BYTES // (1024 * 1024),
@@ -238,7 +271,7 @@ async def send_sms_from_inbox(request: Request):
         if json_mode:
             return JSONResponse(
                 {"detail": ERR_REQUEST_TOO_LARGE},
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=HTTP_PAYLOAD_TOO_LARGE,
             )
         return flash_redirect(PAGE_URL, ERR_REQUEST_TOO_LARGE, "error")
     form = await parse_csrf_form(request)
@@ -259,9 +292,10 @@ async def send_sms_from_inbox(request: Request):
             )
         return flash_redirect(PAGE_URL, NOT_CONFIGURED_MESSAGE, "warning")
     except inbox_service.InboxSendError as exc:
+        safe_message = _send_error_message(exc)
         if json_mode:
-            return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
-        return flash_redirect(PAGE_URL, str(exc), "error")
+            return JSONResponse({"detail": safe_message}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT)
+        return flash_redirect(PAGE_URL, safe_message, "error")
 
     if result.status == "queued":
         count = len(result.log_ids)
@@ -301,6 +335,9 @@ class SMSMessageDetailModel(BaseModel):
     ticket_id: int | None = None
     readable: bool
     media: list[SMSMediaModel]
+    pictures_missing: bool = Field(
+        default=False, description="True when the message had pictures that were not kept."
+    )
 
 
 @router.get(
@@ -352,10 +389,13 @@ async def _detail_media(message: Mapping[str, Any]) -> list[SMSMediaModel]:
 )
 async def get_message_detail(message_id: int, response: Response) -> SMSMessageDetailModel:
     """Return the decrypted message and links to its pictures. Not cacheable."""
+    if not 1 <= message_id <= MAX_ROW_ID:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
     message = await sms_messages.get_message(message_id)
     if not message:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
     response.headers.update(_NO_STORE)
+    media = await _detail_media(message)
     return SMSMessageDetailModel(
         id=int(message["id"]),
         direction=str(message.get("direction") or ""),
@@ -367,7 +407,8 @@ async def get_message_detail(message_id: int, response: Response) -> SMSMessageD
         occurred_at=_iso_utc(message.get("occurred_at")),
         ticket_id=message.get("ticket_id"),
         readable=not message.get("decrypt_error"),
-        media=await _detail_media(message),
+        media=media,
+        pictures_missing=int(message.get("media_count") or 0) > len(media),
     )
 
 
@@ -381,6 +422,8 @@ async def get_message_detail(message_id: int, response: Response) -> SMSMessageD
 )
 async def get_message_media(message_id: int, attachment_id: int) -> Response:
     """Return one stored picture, decrypted. Not cacheable."""
+    if not (1 <= message_id <= MAX_ROW_ID and 1 <= attachment_id <= MAX_ROW_ID):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Picture not found")
     loaded = await media_service.load_picture(message_id, attachment_id)
     if loaded is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Picture not found")

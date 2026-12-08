@@ -80,6 +80,8 @@ def env(monkeypatch):
     monkeypatch.setattr(media, "load_picture", e.load)
     monkeypatch.setattr(routes, "_utcnow", lambda: NOW)
     monkeypatch.setattr(routes.sending, "is_enabled", lambda: True)
+    e.module = {"slug": "sms-gateway", "enabled": True}
+    monkeypatch.setattr(routes.modules_service, "get_module", AsyncMock(side_effect=lambda slug, **kw: e.module))
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[get_current_user] = lambda: e.user
@@ -294,9 +296,9 @@ def test_send_route_json_and_redirect(env):
     redirect = _post(env)
     assert redirect.status_code == 303 and redirect.headers["location"] == "/admin/sms"
 
-    env.send.side_effect = inbox_service.InboxSendError("x")
+    env.send.side_effect = inbox_service.InboxSendError(inbox_service.ERR_EMPTY)
     bad = _post(env, accept="application/json")
-    assert bad.status_code == 422 and bad.json() == {"detail": "x"}
+    assert bad.status_code == 422 and bad.json() == {"detail": inbox_service.ERR_EMPTY}
     assert _post(env).status_code == 303
 
     env.send.side_effect = SMSGateNotConfigured("off")
@@ -469,3 +471,67 @@ def test_send_requires_csrf_token(env):
     )
     assert accepted.status_code == 303
     env.send.assert_awaited_once()
+
+
+def test_unexpected_send_error_text_is_not_echoed(env):
+    env.send.side_effect = inbox_service.InboxSendError("secret detail +61400111222")
+    response = _post(env, accept="application/json")
+    assert response.status_code == 422
+    assert response.json() == {"detail": routes.ERR_SEND_REJECTED}
+    assert "secret" not in response.text
+
+
+def test_every_send_error_constant_is_passed_through():
+    for message in routes._SAFE_SEND_ERRORS:
+        assert routes._send_error_message(inbox_service.InboxSendError(message)) == message
+
+
+@pytest.mark.parametrize("module_on,configured,expected", [
+    (True, True, True), (False, True, False), (True, False, False)])
+def test_can_send_needs_module_and_credentials(env, monkeypatch, module_on, configured, expected):
+    env.module = {"slug": "sms-gateway", "enabled": module_on}
+    monkeypatch.setattr(routes.sending, "is_enabled", lambda: configured)
+    env.client.get("/admin/sms")
+    compose = _extra(env)["compose"]
+    assert compose["can_send"] is expected
+    assert compose["module_off"] is (not module_on)
+
+
+def test_missing_module_disables_send(env):
+    env.module = None
+    env.client.get("/admin/sms")
+    assert _extra(env)["compose"]["can_send"] is False
+
+
+def test_huge_ids_give_404_without_touching_the_database(env):
+    big = 2**63
+    assert env.client.get(f"/api/sms/messages/{big}").status_code == 404
+    assert env.client.get(f"/api/sms/messages/1/media/{big}").status_code == 404
+    assert env.client.get(f"/api/sms/messages/{big}/media/1").status_code == 404
+    assert env.client.get("/api/sms/messages/0").status_code == 404
+    env.get.assert_not_awaited()
+    env.load.assert_not_awaited()
+
+
+def test_detail_flags_pictures_that_were_not_kept(env, monkeypatch):
+    env.get.return_value = {
+        "id": 7, "direction": "inbound", "status": "received", "phone_number": NUMBER,
+        "contact_name": None, "body": "Hi", "occurred_at": NOW, "ticket_id": None,
+        "ticket_reply_id": None, "media_count": 2,
+    }
+    monkeypatch.setattr(
+        sms_message_attachments, "list_for_message",
+        AsyncMock(return_value=[{"id": 4, "filename": "p.jpg", "content_type": "image/jpeg"}]),
+    )
+    assert env.client.get("/api/sms/messages/7").json()["pictures_missing"] is True
+    env.get.return_value = {**env.get.return_value, "media_count": 1}
+    assert env.client.get("/api/sms/messages/7").json()["pictures_missing"] is False
+
+
+def test_page_past_the_last_page_reports_total(env):
+    env.list.return_value = sms_messages.MessagePage(
+        rows=[], total=3, page=9, page_size=25, name_scan_capped=False
+    )
+    env.client.get("/admin/sms?page=9")
+    extra = _extra(env)
+    assert extra["rows"] == [] and extra["total"] == 3 and extra["page"] == 9

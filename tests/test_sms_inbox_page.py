@@ -42,7 +42,7 @@ def test_template_follows_design_rules():
 def test_toolbar_has_required_filters():
     for name in ("direction", "status", "range", "sort"):
         assert f'"name": "{name}"' in TEMPLATE, name
-    assert "search_placeholder='Search by name or full number'" in TEMPLATE
+    assert "search_placeholder='Search by full number'" in TEMPLATE
     assert '"href": "/admin/sms?compose=1"' in TEMPLATE
     assert "data-sms-compose-open" in TEMPLATE
 
@@ -132,7 +132,7 @@ def test_page_includes_modal_and_fixes_carry_overs():
     assert "sms_message_utils.js" in TEMPLATE and "sms_compose.js" in TEMPLATE
     assert 'caption="Messages"' in TEMPLATE
     assert "newest first by default" not in TEMPLATE
-    assert re.search(r"{% elif search_needs_keys %}\s*{% elif has_filters %}", TEMPLATE)
+    assert re.search(r"{% elif search_needs_keys %}\s*{% elif page > 1 and total > 0 %}", TEMPLATE)
     assert "data-sms-detail-status-row hidden" in TEMPLATE
     assert "data-sms-status-labels" in TEMPLATE
     assert "statusLabel(" in SCRIPT
@@ -181,3 +181,73 @@ def test_change_log_entry_exists():
         if "SMS inbox" in json.loads(path.read_text(encoding="utf-8")).get("summary", "")
     ]
     assert len(entries) == 1
+
+
+def test_header_shows_message_count_and_past_last_page_state():
+    assert "data-sms-total" in _block("header_title")
+    assert "No messages on this page" in TEMPLATE
+    assert "Go to page 1" in TEMPLATE
+    assert re.search(r"page > 1 and total > 0.*?No messages on this page.*?No messages match", TEMPLATE, re.S)
+
+
+def test_modal_distinguishes_module_off_and_js_shows_missing_pictures():
+    modal = (ROOT / "app/templates/admin/_sms_new_message_modal.html").read_text(encoding="utf-8")
+    assert "compose.module_off" in modal and "switched off" in modal
+    js = (ROOT / "app/static/js/sms_inbox.js").read_text(encoding="utf-8")
+    assert "pictures_missing" in js and "Pictures weren't kept" in js
+
+
+def test_search_copy_and_wiki_say_search_by_full_number():
+    assert "Search by full number" in TEMPLATE
+    wiki = (ROOT / "docs/wiki/integrations/SMS Gate.md").read_text(encoding="utf-8")
+    assert "SMS_ENCRYPTION_KEYS" in wiki and "SMS_FINGERPRINT_KEY" in wiki
+    assert "only where one was" in wiki or "only for some messages" in wiki or "Contact names\nare only recorded" in wiki
+
+
+def test_status_danger_shares_the_status_error_rule():
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+    assert re.search(r"\.status--danger,\s*\.status--error\s*{", css)
+    assert css.count(".status--danger {") == 0
+
+
+def _render(**overrides):
+    from types import SimpleNamespace
+
+    from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, select_autoescape
+
+    stub_base = (
+        "{% block header_title %}{% endblock %}{% block header_actions %}{% endblock %}"
+        "{% block styles %}{% endblock %}{% block content %}{% endblock %}{% block scripts %}{% endblock %}"
+    )
+    env = Environment(
+        loader=ChoiceLoader([DictLoader({"base.html": stub_base}), FileSystemLoader(ROOT / "app/templates")]),
+        autoescape=select_autoescape(("html",)),
+    )
+    env.globals["static_url"] = lambda path: path
+    context = {
+        "rows": [], "total": 3, "page": 9, "total_pages": 1, "page_size": 25,
+        "filters": {"q": "", "direction": "", "status": "", "range": "any", "sort": "newest"},
+        "name_scan_capped": False, "search_needs_keys": False, "csrf_token": "tok",
+        "banner": SimpleNamespace(state="ok", message=""), "compose_open": False,
+        "compose": {
+            "can_send": False, "module_off": True, "max_chars": 1600, "max_pictures": 5,
+            "max_picture_mb": 10, "image_types": "image/jpeg", "max_recipients": 20,
+        },
+    }
+    context.update(overrides)
+    return env.get_template("admin/sms_inbox.html").render(**context)
+
+
+def test_render_page_past_last_shows_link_to_first_page_and_module_note():
+    body = _render()
+    assert "No messages on this page" in body
+    assert "No messages yet" not in body
+    assert 'href="/admin/sms?page=1&page_size=25"' in body
+    assert "3 messages" in body
+    assert "switched off" in body
+    assert "Search by full number" in body
+
+
+def test_render_empty_inbox_keeps_first_run_copy():
+    body = _render(total=0, page=1)
+    assert "No messages yet" in body and "only where one was recorded" in body

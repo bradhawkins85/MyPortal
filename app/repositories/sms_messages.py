@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.database import db
+from app.core.phone_utils import phone_match_variants
 from app.repositories.phone_contacts import MIN_NUMBER_DIGITS, phone_digits
 from app.security.sms_crypto import (
     SMSCryptoNotConfigured,
@@ -127,7 +128,7 @@ async def update_status(
         assignments.append("gateway_message_id = ?")
         params.append(gateway_message_id)
     params.append(message_id)
-    query = "UPDATE sms_messages SET " + ", ".join(assignments) + " WHERE id = ?"
+    query = "UPDATE sms_messages SET " + ", ".join(assignments) + " WHERE id = ?"  # nosec B608 - assignments are code literals; values bound
     await db.execute(query, tuple(params))
 
 
@@ -279,8 +280,9 @@ async def list_messages(
     if needle:
         digits = phone_digits(needle)
         if not any(ch.isalpha() for ch in needle) and len(digits) >= MIN_NUMBER_DIGITS:
-            clauses.append("phone_fingerprint = ?")
-            params.append(phone_fingerprint(needle))
+            fingerprints = sorted({phone_fingerprint(v) for v in phone_match_variants(needle)})
+            clauses.append("phone_fingerprint IN (" + ", ".join("?" for _ in fingerprints) + ")")
+            params.extend(fingerprints)
         else:
             name_search = True
 

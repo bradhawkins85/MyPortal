@@ -188,7 +188,8 @@ tickets). Open **SMS** in the sidebar, or go to `/admin/sms`. Customer roles
 get "forbidden" on the page and on every related address.
 
 **The list.** Each row shows the time, whether the message was received or
-sent by us, the number and contact name, a short preview of the text (with a
+sent by us, the number and contact name (names appear only where one was
+recorded), a short preview of the text (with a
 picture count when it has pictures), its status and the ticket it belongs to,
 if any. Statuses are *Received*, *Sending*, *Sent*, *Delivered* and *Failed*;
 hover over a status to see the reason for a failure. Choose **View** on a row
@@ -197,10 +198,13 @@ hide columns and the page size to show 25, 50 or 100 messages per page.
 
 **Filters and search.** Filter by direction, status and when (last 24 hours,
 7 days or 30 days), and sort by newest, oldest, status or direction. Search
-by the full phone number, or by part of a contact name. A name search looks
-only within the latest 500 messages that match the filters, whatever the sort,
-and the page tells you when older messages may have been left out; search by
-the full number to find older ones. The text of messages is not searched.
+by the full phone number. The search finds a number however it was written,
+so `0411 222 333` and `+61 411 222 333` find the same messages. Contact names
+are only recorded for some messages (for example those received through the
+older Tasker connection), and they are searchable only where one was
+recorded: such a name search looks only within the latest 500 messages that
+match the filters, whatever the sort, and the page tells you when older
+messages may have been left out. The text of messages is not searched.
 
 **Connection banner.** A banner under the header says whether the phone is
 reachable. It is checked after the page opens (the page itself never waits
@@ -222,16 +226,26 @@ The same details are available from the health endpoint (see *Connect
 MyPortal*), and Swagger (the API docs) lists `/api/sms/connection`, which the
 banner uses, along with the endpoints for a single message and its pictures.
 
-**Messages that can't be read.** Message text, numbers and contact names are
-stored encrypted. If a message was saved with an encryption key that is no
-longer available, its row shows *Can't be read* with the number shown as
-Unknown. The rest of the list is not affected. If no encryption key is set up
-on the server at all, the page explains that the list can't be shown yet.
+**Messages that can't be read.** In the SMS log, the message text, phone
+number, contact name and error text are stored encrypted. If a message was
+saved with an encryption key that is no longer available, its row shows
+*Can't be read* with the number shown as Unknown. The rest of the list is not
+affected. If no encryption key is set up on the server at all, every row shows
+*Can't be read*, and searching by number explains that the search can't run
+until the key is set up.
+
+**Pictures in received messages.** Pictures in a received message that is not
+filed to a ticket are stored encrypted and shown when you choose **View**. If
+a picture could not be kept (for example it was too large, not a picture type
+the inbox allows, or could not be fetched from the phone in time), **View**
+says "Pictures weren't kept for this message."
 
 **Send a new message.** Choose **+ New message**.
 
 - Enter up to 20 numbers, separated by commas, semicolons or line breaks.
-  Each number needs between 6 and 15 digits. Duplicates are sent once.
+  Each number needs between 6 and 15 digits. The same number written the
+  same way twice is sent once; the same number written two ways (for example
+  `0411 222 333` and `+61 411 222 333`) is treated as two numbers.
 - Write up to 1600 characters (a line break counts as one character), attach
   up to 5 pictures, or both. A message needs text or a picture.
 - Pictures can be JPEG, PNG, GIF or WebP (and HEIC or HEIF where the
@@ -248,9 +262,14 @@ Sending needs the **SMS Gateway** module to be enabled and SMS Gate to be set
 up. The list and message history stay readable when the module is switched
 off.
 
-**What is stored.** Message text, numbers, contact names and pictures are all
-stored encrypted. Pictures sent from the inbox are kept as encrypted files in
-`private_uploads/sms` on the server. Messages are never deleted by the page.
+**What is stored.** In the SMS log, the message text, phone number, contact
+name and error text are encrypted in the database, and only a keyed
+fingerprint of the number is kept for searching. Pictures sent from the inbox,
+and pictures in received messages that are not filed to a ticket, are kept as
+encrypted files (file name and contents) in `private_uploads/sms` on the
+server. Messages that are filed to a ticket are also kept as ticket replies
+and ticket attachments, which are not encrypted in the same way (like email).
+Messages are never deleted by the page.
 There is no "Create ticket" option from a message yet.
 
 ## Switch off "send SMS on technician reply" automations
@@ -264,6 +283,13 @@ Back up the MariaDB encryption key file: `/etc/mysql/encryption/keyfile` on bare
 metal, or `/opt/myportal-docker/mariadb-encryption/keyfile` for Docker. Without
 it the encrypted `sms_gate` tables cannot be read. Keep it somewhere separate
 from database backups.
+
+Also back up the SMS key ring: the keys in `SMS_ENCRYPTION_KEYS` (and
+`SMS_ENCRYPTION_ACTIVE_KEY_ID`) and `SMS_FINGERPRINT_KEY` in the portal's
+`.env`. Without them every stored message and picture in the SMS inbox shows
+*Can't be read* and number search stops finding old messages, and no new
+backup can bring them back. Back up `private_uploads` (which holds the
+encrypted pictures) with the database.
 
 The `sms_gate` database itself is deliberately not backed up. It holds only
 short-lived, encrypted data; if it is lost, register the phone again.

@@ -164,6 +164,12 @@
       parts.ticket.setAttribute('href', '/admin/tickets/' + encodeURIComponent(String(data.ticket_id)));
       parts.ticketRow.hidden = false;
     }
+    if (data.pictures_missing) {
+      var note = document.createElement('p');
+      note.className = 'sms-detail__note';
+      note.textContent = "Pictures weren't kept for this message.";
+      parts.media.appendChild(note);
+    }
     (data.media || []).forEach(function (item) {
       if (!item || !isSafeMediaUrl(item.url)) {
         return;

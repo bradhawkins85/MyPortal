@@ -29,7 +29,9 @@ from app.repositories import sms_messages
 from app.repositories.phone_contacts import phone_digits
 from app.security.sms_crypto import phone_fingerprint, redact_number
 from app.services import modules as modules_service
-from app.services.sms_gate.client import SMSGateClient
+from app.services.sms_gate import media as media_service
+from app.services.sms_gate import ticket_replies
+from app.services.sms_gate.client import OutboundAttachment, SMSGateClient
 from app.services.sms_gate.config import SMSGateConfig, SMSGateNotConfigured, require_config
 
 SIGNATURE_TOLERANCE_SECONDS = 300
@@ -176,10 +178,56 @@ async def _receive_sms_enabled() -> bool:
     return bool(module and module.get("enabled"))
 
 
-async def _log_unfiled(payload: _InboundPayload, text: str, received_at: datetime, sender: str) -> None:
+MAX_UNFILED_PICTURE_BYTES = 10_485_760
+
+
+async def _collect_unfiled_pictures(
+    config: SMSGateConfig, message_id: str, attachments: list[_Attachment]
+) -> list[OutboundAttachment]:
+    """Fetch the pictures of a message that is not filed to a ticket.
+
+    Never raises: a picture that cannot be fetched, is too large or is not an
+    allowed picture type is dropped (only ids and content types are logged),
+    so the text message is always recorded.
+    """
+    pictures: list[OutboundAttachment] = []
+    client: SMSGateClient | None = None
+    for attachment in attachments:
+        content_type = (attachment.contentType or "").split(";")[0].strip().lower()
+        if content_type not in ticket_replies.IMAGE_MIME_TYPES:
+            log_info("SMS Gate attachment not kept (not a picture type)", message_id=message_id, content_type=content_type[:64])
+            continue
+        try:
+            if attachment.data:
+                data = base64.b64decode(attachment.data, validate=True)
+            else:
+                client = client or SMSGateClient(config)
+                data = await client.get_inbox_attachment(message_id, attachment.partId)
+        except Exception as exc:
+            log_warning("SMS Gate picture could not be fetched", message_id=message_id, part_id=attachment.partId, error=type(exc).__name__)
+            continue
+        if not data or len(data) > MAX_UNFILED_PICTURE_BYTES:
+            log_info("SMS Gate picture not kept (empty or too large)", message_id=message_id, part_id=attachment.partId)
+            continue
+        pictures.append(
+            OutboundAttachment(filename=(attachment.name or "").strip() or "picture", content_type=content_type, data=data)
+        )
+    return pictures
+
+
+async def _store_unfiled_pictures(log_id: int, message_id: str, pictures: list[OutboundAttachment]) -> None:
+    if not pictures:
+        return
+    try:
+        await media_service.store_pictures([log_id], pictures)
+    except Exception as exc:
+        log_error("Failed to store SMS Gate pictures", message_id=message_id, log_id=log_id, error=type(exc).__name__)
+
+
+async def _log_unfiled(payload: _InboundPayload, text: str, received_at: datetime, sender: str) -> int:
     """Write an encrypted inbound log row with no ticket (also the dedupe record)."""
     try:
-        await sms_messages.create_message(
+        return await sms_messages.create_message(
             direction="inbound", phone_number=payload.sender, body=text, status="received",
             source="sms_gate", media_count=len(payload.attachments),
             gateway_message_id=payload.messageId, occurred_at=received_at,
@@ -219,9 +267,11 @@ async def _handle_inbound(config: SMSGateConfig, event: str, raw_payload: dict[s
             return {"status": "rejected", "reason": "empty"}
 
         if not await _receive_sms_enabled():
-            # Receive SMS is off: keep an encrypted record only.  Pictures are
-            # not kept, so they are not fetched; the count is recorded.
-            await _log_unfiled(payload, text, received_at, sender)
+            # Receive SMS is off: keep an encrypted record, with any pictures
+            # stored encrypted too. Picture problems never fail the webhook.
+            pictures = await _collect_unfiled_pictures(config, message_id, payload.attachments)
+            log_id = await _log_unfiled(payload, text, received_at, sender)
+            await _store_unfiled_pictures(log_id, message_id, pictures)
             log_info("SMS Gate message logged without filing", message_id=message_id, from_number=sender)
             return {"status": "logged", "ticket_id": None}
 

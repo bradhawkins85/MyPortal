@@ -122,9 +122,11 @@ async def test_number_search_uses_fingerprint(sms_settings, captured):
     calls, _ = captured
     await sms_messages.list_messages(MessageFilters(query="+61 400 111 222"))
     _, query, params = next(c for c in calls if c[0] == "fetch_all")
-    assert "phone_fingerprint = ?" in query
+    assert "phone_fingerprint IN (" in query
     assert "LIKE" not in query
     assert phone_fingerprint("+61400111222") in params
+    assert phone_fingerprint("0400111222") in params
+    assert query.count("?") == len(params)
 
 
 @pytest.mark.asyncio
@@ -232,7 +234,28 @@ async def test_number_search_count_query_uses_fingerprint(sms_settings, captured
     state["total"] = 4
     page = await sms_messages.list_messages(MessageFilters(query="0400 111 222"))
     _, query, params = next(c for c in calls if c[0] == "fetch_one")
-    assert "COUNT(*)" in query and "phone_fingerprint = ?" in query
+    assert "COUNT(*)" in query and "phone_fingerprint IN (" in query
     assert "LIKE" not in query
-    assert params == (phone_fingerprint("0400111222"),)
+    assert set(params) == {phone_fingerprint("0400111222"), phone_fingerprint("61400111222")}
+    assert query.count("?") == len(params)
     assert page.total == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored,searched", [("+61411222333", "0411222333"), ("0411222333", "+61 411 222 333")])
+async def test_number_search_matches_either_spelling(sms_settings, monkeypatch, stored, searched):
+    row_fp = phone_fingerprint(stored)
+
+    async def fake_count(query, params=()):
+        assert query.count("?") == len(params)
+        return {"total": 1 if row_fp in params else 0}
+
+    async def fake_all(query, params=()):
+        assert query.count("?") == len(params)
+        return [{"id": 1}] if row_fp in params else []
+
+    monkeypatch.setattr(db, "fetch_one", fake_count)
+    monkeypatch.setattr(db, "fetch_all", fake_all)
+    monkeypatch.setattr(sms_messages, "_decrypt_row", lambda r: r)
+    page = await sms_messages.list_messages(MessageFilters(query=searched))
+    assert page.total == 1 and page.rows == [{"id": 1}]

@@ -3,7 +3,7 @@
 {% from "macros/tables.html" import data_table, table_toolbar, pagination, empty_state %}
 
 {% block title %}SMS{% endblock %}
-{% block header_title %}SMS{% endblock %}
+{% block header_title %}<span class="header__title-text">SMS</span> <span class="header__meta" data-sms-total>{{ total }} message{{ '' if total == 1 else 's' }}</span>{% endblock %}
 
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/sms_inbox.css') }}">{% endblock %}
 
@@ -61,7 +61,7 @@
   <h2 class="visually-hidden" id="sms-messages-heading">Messages</h2>
   <div class="sms-toolbar">
     {{ table_toolbar("sms-messages",
-                     search_placeholder='Search by name or full number',
+                     search_placeholder='Search by full number',
                      search_value=filters.q,
                      filters=filter_list,
                      page_sizes=[25, 50, 100],
@@ -75,7 +75,7 @@
   {% if search_needs_keys %}
     <p class="form-help sms-note" role="note">Messages are encrypted, and the encryption key isn't set up on this server yet, so the list can't be shown. Ask an administrator to finish the SMS Gate setup.</p>
   {% elif filters.q and name_scan_capped %}
-    <p class="form-help sms-note" role="note">Name search looks through the latest 500 messages only. Search by the full number to find older ones.</p>
+    <p class="form-help sms-note" role="note">Contact names are only recorded for some messages, and the name search looks through the latest 500 messages only. Search by the full phone number to find older ones.</p>
   {% endif %}
 
   {% if rows %}
@@ -116,10 +116,15 @@
     {% endcall %}
     {{ pagination(page, total_pages, page_size, "/admin/sms", preserve) }}
   {% elif search_needs_keys %}
+  {% elif page > 1 and total > 0 %}
+    <div class="sms-empty">{{ empty_state("No messages on this page", "There are fewer pages than that. Go back to the first page to see your messages.") }}
+      {% set first_page_query %}{% for key, value in preserve.items() %}&{{ key }}={{ value }}{% endfor %}{% endset %}
+      <p><a class="sms-link" href="/admin/sms?page=1&page_size={{ page_size }}{{ first_page_query }}">Go to page 1</a></p>
+    </div>
   {% elif has_filters %}
     <div class="sms-empty">{{ empty_state("No messages match", "Try a different search or clear the filters.") }}</div>
   {% else %}
-    <div class="sms-empty">{{ empty_state("No messages yet", "Texts sent and received through your SMS Gate phone appear here. Connect a phone in the SMS Gate setup guide, then use + New message to send one.") }}</div>
+    <div class="sms-empty">{{ empty_state("No messages yet", "Texts sent and received through your SMS Gate phone appear here. Search by the full phone number; contact names show only where one was recorded. Connect a phone in the SMS Gate setup guide, then use + New message to send one.") }}</div>
   {% endif %}
 </section>
 

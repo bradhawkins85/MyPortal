@@ -98,6 +98,8 @@ def env(monkeypatch):
         "file_error": None,
         "create_error": None,
         "locks_seen": [],
+        "stored": [],
+        "store_error": None,
     }
     locks: dict[str, asyncio.Lock] = {}
 
@@ -138,6 +140,13 @@ def env(monkeypatch):
         assert slug == "receive-sms"
         return {"slug": slug, "enabled": state["receive_enabled"]}
 
+    async def store_pictures(message_ids, pictures):
+        if state["store_error"]:
+            raise state["store_error"]
+        state["stored"].append((list(message_ids), list(pictures)))
+        return len(pictures)
+
+    monkeypatch.setattr(webhook.media_service, "store_pictures", store_pictures)
     monkeypatch.setattr(webhook, "require_config", lambda: CFG)
     monkeypatch.setattr(webhook.db, "acquire_lock", acquire_lock)
     monkeypatch.setattr(webhook.sms_messages, "create_message", create_message)
@@ -581,17 +590,71 @@ def test_empty_mms_without_attachments_is_rejected(client, env):
     assert len(env["rows"]) == 1
 
 
-def test_disabled_receive_sms_does_not_fetch_mms_attachments(client, env):
+def test_unfiled_mms_pictures_are_stored(client, env):
     env["receive_enabled"] = False
-    env["client"] = FakeClient(data={3: b"x"})
+    env["client"] = FakeClient(data={3: b"jpegbytes"})
     attachments = [{"partId": 3, "contentType": "image/jpeg", "name": "a.jpg", "size": 1, "data": None}]
     body, headers = _request("mms:downloaded", _mms_payload(attachments))
     response = client.post(URL, content=body, headers=headers)
     assert response.status_code == 200
     assert response.json()["status"] == "logged"
-    assert env["client"].calls == []
+    assert env["client"].calls == [("mms-1", 3)]
     [row] = env["rows"]
     assert row["media_count"] == 1
+    [(ids, pictures)] = env["stored"]
+    assert ids == [1]
+    assert [(p.filename, p.content_type, p.data) for p in pictures] == [("a.jpg", "image/jpeg", b"jpegbytes")]
+
+
+def test_unfiled_mms_drops_non_picture_types_without_fetching(client, env):
+    env["receive_enabled"] = False
+    env["client"] = FakeClient(data={3: b"x", 4: b"png"})
+    attachments = [
+        {"partId": 3, "contentType": "application/pdf", "name": "a.pdf", "size": 1, "data": None},
+        {"partId": 4, "contentType": "IMAGE/PNG; charset=x", "name": "", "size": 1, "data": None},
+    ]
+    body, headers = _request("mms:downloaded", _mms_payload(attachments))
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert env["client"].calls == [("mms-1", 4)]
+    [(_, pictures)] = env["stored"]
+    assert [(p.content_type, p.filename) for p in pictures] == [("image/png", "picture")]
+    assert env["rows"][0]["media_count"] == 2
+
+
+def test_unfiled_mms_fetch_failure_keeps_text(client, env):
+    env["receive_enabled"] = False
+    env["client"] = FakeClient(error=RuntimeError("boom"))
+    attachments = [{"partId": 3, "contentType": "image/jpeg", "name": "a.jpg", "size": 1, "data": None}]
+    body, headers = _request("mms:downloaded", _mms_payload(attachments))
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["status"] == "logged"
+    assert env["stored"] == []
+    [row] = env["rows"]
+    assert row["body"] and row["media_count"] == 1
+
+
+def test_unfiled_mms_storage_failure_never_fails_webhook(client, env):
+    env["receive_enabled"] = False
+    env["client"] = FakeClient(data={3: b"jpeg"})
+    env["store_error"] = OSError("disk full")
+    attachments = [{"partId": 3, "contentType": "image/jpeg", "name": "a.jpg", "size": 1, "data": None}]
+    body, headers = _request("mms:downloaded", _mms_payload(attachments))
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["status"] == "logged"
+    assert len(env["rows"]) == 1
+
+
+def test_unfiled_mms_oversize_picture_is_dropped(client, env, monkeypatch):
+    env["receive_enabled"] = False
+    monkeypatch.setattr(webhook, "MAX_UNFILED_PICTURE_BYTES", 4)
+    env["client"] = FakeClient(data={3: b"toolarge"})
+    attachments = [{"partId": 3, "contentType": "image/jpeg", "name": "a.jpg", "size": 1, "data": None}]
+    body, headers = _request("mms:downloaded", _mms_payload(attachments))
+    assert client.post(URL, content=body, headers=headers).status_code == 200
+    assert env["stored"] == []
 
 
 def test_oversize_message_id_rejected_before_filing(client, env):
