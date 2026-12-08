@@ -460,13 +460,14 @@ mariadb_bin() {
   command -v mariadb || command -v mysql
 }
 
-write_client_defaults() {
-  # Writes MyPortal's own database login to a 0600 option file and prints its
-  # path, so the password never appears in process arguments.
+write_defaults() {
+  # write_defaults HOST PORT USER PASSWORD [tcp]: writes a database login to a
+  # 0600 option file and prints its path, so the password never appears in
+  # process arguments. "tcp" forces a TCP connection, as SMS Gate makes.
   local file
   file=$(mktemp) || return 1
-  if ! SMS_GATE_CLIENT_HOST=$(env_value DB_HOST) SMS_GATE_CLIENT_PORT=$(env_value DB_PORT) \
-      SMS_GATE_CLIENT_USER=$(env_value DB_USER) SMS_GATE_CLIENT_PASSWORD=$(env_value DB_PASSWORD) \
+  if ! SMS_GATE_CLIENT_HOST="$1" SMS_GATE_CLIENT_PORT="$2" SMS_GATE_CLIENT_USER="$3" \
+      SMS_GATE_CLIENT_PASSWORD="$4" SMS_GATE_CLIENT_PROTOCOL="${5:-}" \
       python3 - "$file" <<'PY'
 import os
 import sys
@@ -478,10 +479,12 @@ def quote(value: str) -> str:
 
 
 lines = ["[client]"]
-for option, name in (("host", "HOST"), ("port", "PORT"), ("user", "USER"), ("password", "PASSWORD")):
+for option, name in (("host", "HOST"), ("port", "PORT"), ("user", "USER"), ("password", "PASSWORD"), ("protocol", "PROTOCOL")):
     value = os.environ[f"SMS_GATE_CLIENT_{name}"]
     if value:
         lines.append(f"{option}={quote(value)}")
+if os.environ["SMS_GATE_CLIENT_PROTOCOL"]:
+    lines.append("connect-timeout=10")
 Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
   then
@@ -491,23 +494,62 @@ PY
   printf '%s' "$file"
 }
 
+write_client_defaults() {
+  # MyPortal's own database login, in a 0600 option file; prints its path.
+  write_defaults "$(env_value DB_HOST)" "$(env_value DB_PORT)" "$(env_value DB_USER)" "$(env_value DB_PASSWORD)"
+}
+
+sql_errors() {
+  # sql_errors FILE: prints only the client's "ERROR <code> (<state>): ..."
+  # lines from FILE with every known password removed. The client also echoes
+  # the failing statement, which can hold a password: that is never printed.
+  SMS_GATE_REDACT_1=$(env_value DB_PASSWORD) SMS_GATE_REDACT_2=$(env_value SMS_GATE_DATABASE_PASSWORD) \
+    SMS_GATE_REDACT_3=$(secret_value "$SMS_GATE_SECRETS" SMS_GATE_DB_PASSWORD) \
+    python3 - "$1" <<'PY'
+import os
+import re
+import sys
+from pathlib import Path
+
+secrets = [os.environ[f"SMS_GATE_REDACT_{n}"] for n in (1, 2, 3)]
+variants = set()
+for secret in filter(None, secrets):
+    variants.update({secret, secret.replace("\\", "\\\\").replace("'", "''"), secret.replace("'", "\\'")})
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    match = re.match(r"^ERROR \d+ \([0-9A-Z]{5}\)[^:]*: ", line)
+    if not match:
+        continue
+    # Syntax errors quote the statement after "near"; drop it.
+    line = re.sub(r" near '.*$", " near [statement hidden]", line)
+    for secret in sorted(variants, key=len, reverse=True):
+        line = line.replace(secret, "[redacted]")
+    print(line[:300])
+PY
+}
+
 run_sql() {
   # run_sql MODE: runs the SQL on stdin as a database administrator (local) or
   # as MyPortal's own database account (remote); prints rows without headers.
-  local mode="$1" client defaults rc=0
+  # Errors are reported by code and message only (see sql_errors).
+  local mode="$1" client defaults="" errors rc=0
   client=$(mariadb_bin) || { warn "no MariaDB or MySQL client found."; return 1; }
+  errors=$(mktemp) || return 1
   case "$mode" in
     local)
-      # MariaDB's error text can echo a statement holding a password.
-      "$client" --protocol=socket --batch --skip-column-names 2>/dev/null || rc=$?
+      "$client" --protocol=socket --batch --skip-column-names 2>"$errors" || rc=$?
       ;;
     remote)
-      defaults=$(write_client_defaults) || return 1
-      "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names || rc=$?
-      rm -f "$defaults"
+      if defaults=$(write_client_defaults); then
+        "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names 2>"$errors" || rc=$?
+      else
+        rc=1
+      fi
       ;;
-    *) return 1 ;;
+    *) rc=1 ;;
   esac
+  [[ -z "$defaults" ]] || rm -f "$defaults"
+  ((rc == 0)) || sql_errors "$errors" >&2 || true
+  rm -f "$errors"
   return "$rc"
 }
 
@@ -537,32 +579,89 @@ print("FLUSH PRIVILEGES;")
 PY
 }
 
+account_sql() {
+  # account_sql MODE [DATABASE]: runs the SQL on stdin as SMS Gate's own
+  # account, over TCP to the host and port SMS Gate uses. Errors go to the
+  # file named by $SMS_GATE_SQL_ERRORS.
+  local mode="$1" host port name user client defaults rc=0
+  read -r host port name user <<<"$(database_settings "$mode")"
+  client=$(mariadb_bin) || { echo "ERROR 0 (00000): no MariaDB or MySQL client found" >>"$SMS_GATE_SQL_ERRORS"; return 1; }
+  defaults=$(write_defaults "$host" "$port" "$user" "$(database_password "$mode")" tcp) || return 1
+  "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names ${2:+"$2"} 2>>"$SMS_GATE_SQL_ERRORS" || rc=$?
+  rm -f "$defaults"
+  return "$rc"
+}
+
+verify_database() {
+  # verify_database MODE: confirms SMS Gate can sign in to its database the
+  # way SMS Gate will (its account, over TCP, at the configured host and port).
+  # A database that is missing there is created with that account when its
+  # privileges allow, as SMS Gate's migrations need it to exist.
+  local mode="$1" host port name user count errors rc=0 hint
+  read -r host port name user <<<"$(database_settings "$mode")"
+  if [[ ! "$name" =~ ^[A-Za-z0-9_]+$ ]]; then
+    warn "SMS Gate's database name '${name}' may contain only letters, numbers and underscores; SMS Gate was not started."
+    return 1
+  fi
+  errors=$(mktemp) || return 1
+  export SMS_GATE_SQL_ERRORS="$errors"
+  count=$(account_sql "$mode" <<<"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${name}';") || rc=$?
+  if ((rc == 0)) && [[ "$count" == 0 ]]; then
+    info "Creating SMS Gate's database '${name}' on ${host}:${port} as '${user}'…"
+    account_sql "$mode" <<<"CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >/dev/null || rc=$?
+  fi
+  if ((rc == 0)); then
+    [[ "$(account_sql "$mode" "$name" <<<"SELECT DATABASE();")" == "$name" ]] || rc=1
+  fi
+  if ((rc != 0)); then
+    case "$mode" in
+      local) hint="Check that the database server MyPortal's installer reaches through its local socket is the one listening on ${host}:${port} (DB_PORT), then upgrade again." ;;
+      remote) hint="Check that ${host}:${port} accepts the account from this host, then upgrade again." ;;
+      *) hint="Create the database ('CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;') and grant '${user}' all privileges on it, or correct SMS_GATE_DATABASE_* in ${ENV_FILE}, then upgrade again." ;;
+    esac
+    warn "SMS Gate cannot use its database '${name}' on ${host}:${port} as '${user}', so it was not started. ${hint}"
+    sql_errors "$errors" | sed 's/^/  MySQL said: /' >&2 || true
+    [[ -s "$errors" ]] || info "  MySQL reported no error, but '${name}' is still not usable there."
+  fi
+  rm -f "$errors"
+  unset SMS_GATE_SQL_ERRORS
+  return "$rc"
+}
+
 ensure_database() {
   # ensure_database MODE: prints "host port name user". Status 2 means the
   # database account MyPortal uses cannot create SMS Gate's database.
   local mode="$1" sql
-  [[ "$mode" != supplied ]] || { database_settings supplied; return 0; }
-  if [[ -z "$(database_password "$mode")" ]]; then
-    warn "no SMS Gate database password in ${SMS_GATE_SECRETS}."
-    return 1
+  if [[ "$mode" != supplied ]]; then
+    if [[ -z "$(database_password "$mode")" ]]; then
+      warn "no SMS Gate database password in ${SMS_GATE_SECRETS}."
+      return 1
+    fi
+    case "$mode" in
+      local) sql=$(database_sql local localhost 127.0.0.1) || sql="" ;;
+      remote) sql=$(database_sql remote '%') || sql="" ;;
+      *) return 1 ;;
+    esac
+    if [[ "$sql" != *"CREATE DATABASE"* ]]; then
+      warn "could not prepare the SMS Gate database statements."
+      return 1
+    fi
+    case "$mode" in
+      local)
+        if ! run_sql local <<<"$sql"; then
+          warn "could not create the SMS Gate database on the local MariaDB server."
+          return 1
+        fi
+        ;;
+      remote)
+        if ! run_sql remote <<<"$sql"; then
+          info "SMS Gate needs its own database on $(env_value DB_HOST); MyPortal's database account cannot create it. Create a database and an account for SMS Gate there, set SMS_GATE_DATABASE_HOST, SMS_GATE_DATABASE_PORT, SMS_GATE_DATABASE_NAME, SMS_GATE_DATABASE_USER and SMS_GATE_DATABASE_PASSWORD in ${ENV_FILE}, then upgrade again."
+          return 2
+        fi
+        ;;
+    esac
   fi
-  case "$mode" in
-    local)
-      sql=$(database_sql local localhost 127.0.0.1)
-      if ! run_sql local <<<"$sql"; then
-        warn "could not create the SMS Gate database on the local MariaDB server."
-        return 1
-      fi
-      ;;
-    remote)
-      sql=$(database_sql remote '%')
-      if ! run_sql remote <<<"$sql"; then
-        info "SMS Gate needs its own database on $(env_value DB_HOST); MyPortal's database account cannot create it. Set SMS_GATE_DATABASE_HOST, SMS_GATE_DATABASE_PORT, SMS_GATE_DATABASE_NAME, SMS_GATE_DATABASE_USER and SMS_GATE_DATABASE_PASSWORD in ${ENV_FILE}, then upgrade again."
-        return 2
-      fi
-      ;;
-    *) return 1 ;;
-  esac
+  verify_database "$mode" || return 1
   database_settings "$mode"
 }
 

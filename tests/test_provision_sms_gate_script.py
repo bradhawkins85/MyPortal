@@ -258,21 +258,33 @@ def stub_bin(tmp_path: Path, **scripts: str) -> dict[str, str]:
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
-# Records argv, stdin and the call number; answers from answers/<n> when present.
+# Records argv, stdin, any option file (content and mode) and the call number;
+# answers from answers/<n> when present, else as a server where SMS Gate's
+# database exists. errors/<n> is written to stderr and makes that call fail.
 MARIADB_STUB = (
     'dir="${STUB_DIR:?}"; n=$(($(cat "$dir/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/n"\n'
     'echo "$*" > "$dir/argv.$n"; cat > "$dir/stdin.$n"\n'
-    '[[ -f "$dir/answers/$n" ]] && cat "$dir/answers/$n"\n'
+    'for arg in "$@"; do case "$arg" in --defaults-extra-file=*) f="${arg#*=}"\n'
+    '  cp "$f" "$dir/defaults.$n"; stat -c %a "$f" > "$dir/defaults-mode.$n"; echo "$f" > "$dir/defaults-path.$n" ;; esac; done\n'
+    'if [[ -f "$dir/answers/$n" ]]; then cat "$dir/answers/$n"\n'
+    'elif grep -q "information_schema.SCHEMATA" "$dir/stdin.$n"; then echo 1\n'
+    'elif grep -q "SELECT DATABASE()" "$dir/stdin.$n"; then echo "${!#}"; fi\n'
+    'if [[ -f "$dir/errors/$n" ]]; then cat "$dir/errors/$n" >&2; exit 1; fi\n'
     '[[ ! -f "$dir/fail" ]] || exit 1\n'
     "exit 0\n"
 )
 
 
-def mariadb_env(tmp_path: Path, answers: list[str] | None = None, fail: bool = False) -> dict[str, str]:
+def mariadb_env(
+    tmp_path: Path, answers: list[str] | None = None, fail: bool = False, errors: dict[int, str] | None = None
+) -> dict[str, str]:
     stub_dir = tmp_path / "mariadb"
     (stub_dir / "answers").mkdir(parents=True)
+    (stub_dir / "errors").mkdir()
     for number, answer in enumerate(answers or [], start=1):
         (stub_dir / "answers" / str(number)).write_text(answer)
+    for number, error in (errors or {}).items():
+        (stub_dir / "errors" / str(number)).write_text(error)
     if fail:
         (stub_dir / "fail").write_text("")
     return stub_bin(tmp_path, mariadb=MARIADB_STUB) | {"STUB_DIR": str(stub_dir)}
@@ -678,3 +690,110 @@ def test_local_sql_errors_never_reach_the_log(tmp_path):
     result = run("run_sql local <<<\"ALTER USER x IDENTIFIED BY 'sekret'\" || echo failed", env_file(tmp_path, GATE_ENV), env=env)
     assert "failed" in result.stdout
     assert "sekret" not in result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------------------
+# SMS Gate's database is checked the way SMS Gate connects to it
+# ---------------------------------------------------------------------------
+SECRET_FORMS = ("pa'ss\\word", "pa''ss\\\\word", "pa\\'ss", "Sup3r'secret", "Sup3r''secret", "dbpass")
+SUPPLIED_ENV = GATE_ENV.replace("DB_HOST=localhost", "DB_HOST=10.0.0.5") + (
+    "SMS_GATE_DATABASE_HOST=db.example.com\nSMS_GATE_DATABASE_PORT=3307\nSMS_GATE_DATABASE_NAME=sms_gate\n"
+    "SMS_GATE_DATABASE_USER=sms_gate\nSMS_GATE_DATABASE_PASSWORD=Sup3r'secret\n"
+)
+
+
+def assert_no_secret(text: str) -> None:
+    for secret in SECRET_FORMS:
+        assert secret not in text, secret
+
+
+def test_missing_database_is_created_by_the_sms_gate_account(tmp_path):
+    # Regression: an account with a grant on sms_gate.* but no sms_gate
+    # database made SMS Gate's migration fail with "Unknown database".
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, answers=["0\n"])
+    result = run("ensure_database supplied", env_file(tmp_path, SUPPLIED_ENV), env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["db.example.com", "3307", "sms_gate", "sms_gate"]
+    stub = tmp_path / "mariadb"
+    assert "information_schema.SCHEMATA WHERE SCHEMA_NAME = 'sms_gate'" in (stub / "stdin.1").read_text()
+    assert "CREATE DATABASE IF NOT EXISTS `sms_gate` CHARACTER SET utf8mb4" in (stub / "stdin.2").read_text()
+    assert "SELECT DATABASE();" in (stub / "stdin.3").read_text()
+    assert (stub / "argv.3").read_text().split()[-1] == "sms_gate"
+    for call in (1, 2, 3):
+        options = (stub / f"defaults.{call}").read_text()
+        for line in ('host="db.example.com"', 'port="3307"', 'user="sms_gate"', 'password="Sup3r\'secret"', 'protocol="tcp"'):
+            assert line in options
+        assert (stub / f"defaults-mode.{call}").read_text().strip() == "600"
+        assert not Path((stub / f"defaults-path.{call}").read_text().strip()).exists()
+        assert_no_secret((stub / f"argv.{call}").read_text())
+    assert_no_secret(result.stdout + result.stderr)
+
+
+def test_local_database_is_checked_over_tcp_as_sms_gate(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path)
+    result = run("ensure_database local", env_file(tmp_path, GATE_ENV + "DB_PORT=3307\n"), env=env)
+    assert result.returncode == 0, result.stderr
+    stub = tmp_path / "mariadb"
+    assert (stub / "n").read_text().strip() == "3"  # no CREATE as the account: it exists
+    options = (stub / "defaults.2").read_text()
+    assert 'host="127.0.0.1"' in options and 'port="3307"' in options and 'protocol="tcp"' in options
+    assert 'user="sms_gate"' in options and "dbpass" not in options
+
+
+def test_units_are_not_started_when_sms_gate_cannot_use_its_database(tmp_path):
+    echoed = (
+        "--------------\nALTER USER 'sms_gate'@'localhost' IDENTIFIED BY 'pa''ss\\\\word'\n--------------\n\n"
+        "ERROR 1045 (28000): Access denied for user 'sms_gate'@'localhost' (using password: YES)\n"
+    )
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, errors={2: echoed})
+    env |= {"SYSTEMCTL_LOG": str(tmp_path / "systemctl-log")}
+    path = env_file(tmp_path, GATE_ENV)
+    stubs = MAIN_STUBS + "install_release() { :; }\nensure_mariadb_encryption() { :; }\n"
+    result = run(stubs + f"main {shlex.quote(str(path))}", path, env=env)
+    assert result.returncode == 1
+    assert "SMS Gate cannot use its database 'sms_gate' on 127.0.0.1:3306" in result.stderr
+    assert "MySQL said: ERROR 1045 (28000): Access denied for user 'sms_gate'@'localhost'" in result.stderr
+    assert "ALTER USER" not in result.stderr
+    assert_no_secret(result.stdout + result.stderr)
+    assert not (tmp_path / "etc-sms-gate/config.yml").exists()
+    assert not (tmp_path / "units").exists()
+    assert not (tmp_path / "systemctl-log").exists()
+
+
+def test_supplied_database_the_account_cannot_create_is_reported(tmp_path):
+    denied = "ERROR 1044 (42000) at line 1: Access denied for user 'sms_gate'@'%' to database 'sms_gate'\n"
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, answers=["0\n"], errors={2: denied})
+    result = run("ensure_database supplied", env_file(tmp_path, SUPPLIED_ENV), env=env)
+    assert result.returncode == 1
+    assert "CREATE DATABASE `sms_gate`" in result.stderr and "SMS_GATE_DATABASE_" in result.stderr
+    assert "ERROR 1044 (42000)" in result.stderr
+    assert (tmp_path / "mariadb/n").read_text().strip() == "2"
+    assert_no_secret(result.stdout + result.stderr)
+
+
+def test_unprepared_database_statements_are_not_run(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path)
+    result = run("database_sql() { return 1; }\nensure_database local", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert "could not prepare" in result.stderr
+    assert not (tmp_path / "mariadb/n").exists()
+
+
+@pytest.mark.parametrize("mode", ["local", "remote"])
+def test_sql_errors_are_shown_without_secrets(tmp_path, mode):
+    errors = (
+        "--------------\nCREATE USER IF NOT EXISTS 'sms_gate'@'%' IDENTIFIED BY 'pa''ss\\\\word'\n--------------\n\n"
+        "ERROR 1227 (42000) at line 2: Access denied; you need the CREATE USER privilege(s) for this operation\n"
+        "ERROR 1064 (42000) at line 3: You have an error in your SQL syntax; near 'IDENTIFIED BY 'pa''ss\\\\word'' at line 1\n"
+        "ERROR 1396 (HY000) at line 4: Operation failed for dbpass\n"
+    )
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, errors={1: errors})
+    snippet = f"SMS_GATE_SECRETS={shlex.quote(env['MYPORTAL_SMS_GATE_CONFIG_DIR'])}/secrets.env\nrun_sql {mode} <<<'SELECT 1' || echo failed"
+    path = env_file(tmp_path, GATE_ENV.replace("DB_HOST=localhost", "DB_HOST=10.0.0.5"))
+    result = run(snippet, path, env=env)
+    assert "failed" in result.stdout
+    assert "ERROR 1227 (42000) at line 2: Access denied" in result.stderr
+    assert "ERROR 1064 (42000) at line 3: You have an error in your SQL syntax; near [statement hidden]" in result.stderr
+    assert "ERROR 1396 (HY000) at line 4: Operation failed for [redacted]" in result.stderr
+    assert "CREATE USER IF NOT EXISTS" not in result.stderr
+    assert_no_secret(result.stdout + result.stderr)

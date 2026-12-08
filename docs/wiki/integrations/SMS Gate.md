@@ -46,6 +46,12 @@ the MyPortal environment file and upgrade again:
 | `SMS_GATE_DATABASE_USER` | Account SMS Gate signs in with |
 | `SMS_GATE_DATABASE_PASSWORD` | That account's password |
 
+Before starting SMS Gate, the installer signs in as SMS Gate's account, the
+same way SMS Gate does, and creates SMS Gate's database if it is missing and
+the account is allowed to. If it still cannot use the database, it leaves
+SMS Gate stopped and prints the database server's error code and message
+(never a password), so the upgrade log says what to fix.
+
 ## Before you start
 
 The phone needs the portal's public `https://` address, and refuses webhook
