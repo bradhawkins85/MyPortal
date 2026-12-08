@@ -140,8 +140,9 @@ internal notes) when the **SMS Gateway** module is enabled, SMS Gate is set up
 **On or off by default.** The switch starts on when the ticket has SMS
 contact numbers and SMS is switched on for the ticket. SMS is switched on for a
 ticket when a technician sends a reply by SMS, saves a changed list of SMS
-contact numbers in Ticket details, or a text arrives from a new number that is
-added to the ticket. If SMS was switched off for the ticket, the switch is still
+contact numbers in Ticket details, or a text arrives from a number that is added
+to a ticket that had no SMS contact numbers yet. A text from a new number on a
+ticket that already has numbers adds the number but leaves SMS as it was. If SMS was switched off for the ticket, the switch is still
 shown but starts off; turn it on for that reply. There is no longer an "Enable
 SMS for this ticket" checkbox in Ticket details: to keep a reply off SMS, leave
 *Send as SMS* off. The switch is per reply, so it starts from the ticket's
