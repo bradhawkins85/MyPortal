@@ -849,6 +849,21 @@ database_is_mysql() {
   [[ "$errors" == *"ERROR 1193 "* ]]
 }
 
+write_marker() {
+  # write_marker FILE: creates FILE inside the read-only (0500) key directory.
+  # Root ignores the directory mode, another user does not, so the owner's
+  # write bit is added for the moment the file is created, then the
+  # directory's mode is put back.
+  local dir mode rc=0
+  : >"$1" 2>/dev/null && return 0
+  dir=$(dirname "$1")
+  mode=$(stat -c %a "$dir" 2>/dev/null) || return 1
+  chmod u+w "$dir" 2>/dev/null || return 1
+  : >"$1" 2>/dev/null || rc=1
+  chmod "$mode" "$dir" 2>/dev/null || rc=1
+  return "$rc"
+}
+
 valid_keyfile() {
   # valid_keyfile FILE: a file_key_management key file holding key 1, with
   # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
@@ -885,9 +900,14 @@ ensure_mariadb_encryption() {
     key=$(python3 -c 'import secrets; print(secrets.token_hex(32))') || key=""
     [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { warn "could not generate a MariaDB encryption key."; return 1; }
     mkdir -p "$SMS_GATE_ENCRYPTION_DIR"
-    tmp=$(umask 277 && mktemp "${keyfile}.XXXXXX") || return 1
-    printf '1;%s\n' "$key" >"$tmp"
-    chmod 0400 "$tmp"
+    # Write while the file is still 0600, then make it read-only: writing
+    # to a file that is already 0400 works only for root.
+    tmp=$(umask 077 && mktemp "${keyfile}.XXXXXX") || return 1
+    if ! printf '1;%s\n' "$key" >"$tmp" || ! chmod 0400 "$tmp"; then
+      rm -f "$tmp"
+      warn "could not write ${keyfile}."
+      return 1
+    fi
     mv -f "$tmp" "$keyfile"
     chown mysql:mysql "$SMS_GATE_ENCRYPTION_DIR" "$keyfile"
     chmod 0500 "$SMS_GATE_ENCRYPTION_DIR"
@@ -927,7 +947,7 @@ CNF
     else
       warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${SMS_GATE_ENCRYPTION_CONF}). Check 'journalctl -u mariadb' now."
     fi
-    if : >"$SMS_GATE_ENCRYPTION_DISABLED" 2>/dev/null; then
+    if write_marker "$SMS_GATE_ENCRYPTION_DISABLED"; then
       warn "Later upgrades will not try encryption at rest again while ${SMS_GATE_ENCRYPTION_DISABLED} exists; delete it to retry."
     else
       warn "could not write ${SMS_GATE_ENCRYPTION_DISABLED}; the next upgrade tries encryption at rest again."

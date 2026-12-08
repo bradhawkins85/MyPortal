@@ -652,7 +652,12 @@ def test_second_run_after_a_failed_restart_does_not_restart_mariadb(tmp_path):
     assert not (tmp_path / "systemctl-log").exists()
     assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
     assert str(marker) in second.stderr and "delete that file" in second.stderr
+    # The key directory stays read-only (0500); root, the operator, can delete
+    # the marker regardless, so the test opens it only for that step.
+    assert marker.parent.stat().st_mode & 0o777 == 0o500
+    marker.parent.chmod(0o700)
     marker.unlink()
+    marker.parent.chmod(0o500)
     third = run(_encryption_snippet(tmp_path, 0), path, env=env)
     assert third.returncode == 0 and third.stdout == "changed", third.stderr
     marker.parent.chmod(0o700)
