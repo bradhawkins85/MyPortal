@@ -1,0 +1,173 @@
+"""Encrypted SMS message log.
+
+Phone numbers, contact names, message text and errors are encrypted with the
+SMS key ring before they reach the database; only the keyed phone fingerprint
+is stored for matching. Nothing here writes plaintext.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from app.core.database import db
+from app.repositories.phone_contacts import phone_digits
+from app.security.sms_crypto import (
+    SMSCryptoNotConfigured,
+    decrypt_text,
+    encrypt_text,
+    phone_fingerprint,
+)
+
+Direction = Literal["inbound", "outbound"]
+Status = Literal["received", "queued", "sent", "delivered", "failed"]
+Source = Literal[
+    "sms_gate", "tasker", "automation", "notification", "ticket_reply", "inbox"
+]
+
+_SELECT_COLUMNS = (
+    "SELECT id, public_id, direction, phone_fingerprint, phone_number_enc, "
+    "contact_name_enc, body_enc, media_count, status, error_enc, source, "
+    "gateway_message_id, ticket_id, ticket_reply_id, sent_by_user_id, "
+    "occurred_at, status_at, created_at, updated_at FROM sms_messages "
+)
+
+
+def _utc_naive(value: datetime | None) -> datetime:
+    value = value or datetime.now(timezone.utc)
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+async def create_message(
+    *,
+    direction: Direction,
+    phone_number: str,
+    body: str,
+    status: Status,
+    source: Source,
+    contact_name: str | None = None,
+    media_count: int = 0,
+    gateway_message_id: str | None = None,
+    ticket_id: int | None = None,
+    ticket_reply_id: int | None = None,
+    sent_by_user_id: int | None = None,
+    occurred_at: datetime | None = None,
+) -> int:
+    """Insert an encrypted message and return its row id."""
+    if not phone_digits(phone_number):
+        raise ValueError("phone_number must contain at least one digit")
+    public_id = uuid.uuid4().hex
+    fingerprint = phone_fingerprint(phone_number)
+    number_enc = encrypt_text(phone_number, purpose="phone_number", record_id=public_id)
+    body_enc = encrypt_text(body or "", purpose="body", record_id=public_id)
+    name_enc = (
+        encrypt_text(contact_name, purpose="contact_name", record_id=public_id)
+        if contact_name
+        else None
+    )
+    occurred = _utc_naive(occurred_at)
+    query = (
+        "INSERT INTO sms_messages (public_id, direction, phone_fingerprint, "
+        "phone_number_enc, contact_name_enc, body_enc, media_count, status, "
+        "source, gateway_message_id, ticket_id, ticket_reply_id, "
+        "sent_by_user_id, occurred_at, status_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    params = (
+        public_id, direction, fingerprint, number_enc, name_enc, body_enc,
+        media_count, status, source, gateway_message_id, ticket_id,
+        ticket_reply_id, sent_by_user_id, occurred, occurred,
+    )
+    return int(await db.execute_returning_lastrowid(query, params))
+
+
+async def find_by_gateway_message(
+    direction: Direction,
+    gateway_message_id: str,
+    phone_fingerprint: str | None = None,
+) -> list[dict[str, Any]]:
+    """Rows (still encrypted) for a gateway message id, optionally for one number."""
+    query = _SELECT_COLUMNS + "WHERE direction = ? AND gateway_message_id = ?"
+    params: tuple[Any, ...] = (direction, gateway_message_id)
+    if phone_fingerprint:
+        query += " AND phone_fingerprint = ?"
+        params += (phone_fingerprint,)
+    query += " ORDER BY id ASC"
+    rows = await db.fetch_all(query, params)
+    return [dict(row) for row in rows]
+
+
+async def update_status(
+    message_id: int,
+    *,
+    status: Status,
+    error: str | None = None,
+    gateway_message_id: str | None = None,
+    at: datetime | None = None,
+) -> None:
+    """Record a delivery status change, encrypting any error text."""
+    assignments = ["status = ?", "status_at = ?", "updated_at = ?"]
+    now = _utc_naive(None)
+    params: list[Any] = [status, _utc_naive(at), now]
+    if error is not None:
+        row = await db.fetch_one(
+            "SELECT public_id FROM sms_messages WHERE id = ?", (message_id,)
+        )
+        if not row:
+            return
+        assignments.append("error_enc = ?")
+        params.append(
+            encrypt_text(error, purpose="error", record_id=row["public_id"])
+        )
+    if gateway_message_id is not None:
+        assignments.append("gateway_message_id = ?")
+        params.append(gateway_message_id)
+    params.append(message_id)
+    query = "UPDATE sms_messages SET " + ", ".join(assignments) + " WHERE id = ?"
+    await db.execute(query, tuple(params))
+
+
+async def link_ticket(
+    message_id: int, *, ticket_id: int, ticket_reply_id: int | None
+) -> None:
+    await db.execute(
+        "UPDATE sms_messages SET ticket_id = ?, ticket_reply_id = ? WHERE id = ?",
+        (ticket_id, ticket_reply_id, message_id),
+    )
+
+
+def _decrypt_field(row: dict[str, Any], column: str, purpose: str) -> tuple[str | None, bool]:
+    token = row.get(column)
+    if token is None:
+        return None, False
+    try:
+        return decrypt_text(token, purpose=purpose, record_id=row["public_id"]), False
+    except (ValueError, SMSCryptoNotConfigured):
+        return None, True
+
+
+async def get_message(message_id: int) -> dict[str, Any] | None:
+    """Fetch one message with decrypted fields.
+
+    A field that cannot be decrypted comes back as ``None`` with
+    ``decrypt_error`` set, so rendering a log never fails on one bad row.
+    """
+    row = await db.fetch_one(_SELECT_COLUMNS + "WHERE id = ?", (message_id,))
+    if not row:
+        return None
+    data = dict(row)
+    failed = False
+    for column, purpose, key in (
+        ("phone_number_enc", "phone_number", "phone_number"),
+        ("contact_name_enc", "contact_name", "contact_name"),
+        ("body_enc", "body", "body"),
+        ("error_enc", "error", "error"),
+    ):
+        data[key], bad = _decrypt_field(data, column, purpose)
+        failed = failed or bad
+        data.pop(column, None)
+    if failed:
+        data["decrypt_error"] = True
+    return data
