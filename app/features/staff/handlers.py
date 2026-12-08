@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from app import main as main_module
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import staff_onboarding_workflows as staff_workflow_repo
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import staff_requests as staff_requests_repo
 from app.schemas.staff_onboarding_workflows import (
     CompanyWorkflowPolicyCopySchema,
@@ -238,7 +239,37 @@ def _staff_edit_request_changes(
                     "requested": requested,
                 }
             )
+
+    requested_numbers = staff_phone_numbers_repo.normalise_entries(
+        _payload_value(payload, "phone_numbers", "phoneNumbers")
+    )
+    if requested_numbers is not None:
+        current_text = _format_phone_numbers(existing.get("phone_numbers"))
+        requested_text = _format_phone_numbers(requested_numbers)
+        if current_text != requested_text:
+            changes.append(
+                {
+                    "section": "Identity",
+                    "label": "Additional phone numbers",
+                    "current": current_text,
+                    "requested": requested_text,
+                }
+            )
     return changes
+
+
+def _format_phone_numbers(entries: Any) -> str:
+    if not isinstance(entries, list):
+        return ""
+    parts = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        label = str(entry.get("label") or "").strip()
+        phone = str(entry.get("phone") or "").strip()
+        if phone:
+            parts.append(f"{label}: {phone}" if label else phone)
+    return "; ".join(sorted(parts, key=str.lower))
 
 
 def _changed_workflow_lifecycle_fields(
@@ -499,7 +530,16 @@ async def staff_page(
                 execution_ids
             )
         )
+        phone_numbers_by_staff = (
+            await staff_phone_numbers_repo.list_for_company(int(company_id))
+            if staff_members
+            else {}
+        )
         for member in staff_members:
+            member["phone_numbers"] = [
+                {"id": row.get("id"), "label": row.get("label"), "phone": row.get("phone")}
+                for row in phone_numbers_by_staff.get(int(member.get("id") or 0), [])
+            ]
             execution = (
                 workflow_map.get(int(member["id"]))
                 if member.get("id") is not None
@@ -4296,6 +4336,11 @@ async def update_staff_member(staff_id: int, request: Request):
                 return payload[key]
         return None
 
+    existing["phone_numbers"] = await staff_phone_numbers_repo.list_for_staff(staff_id)
+    requested_phone_numbers = staff_phone_numbers_repo.normalise_entries(
+        get_value("phoneNumbers", "phone_numbers")
+    )
+
     if not is_super_admin:
         blocked_fields = _changed_workflow_lifecycle_fields(existing, payload)
         if blocked_fields:
@@ -4419,6 +4464,12 @@ async def update_staff_member(staff_id: int, request: Request):
         refreshed = await staff_repo.get_staff_by_id(staff_id)
         if refreshed:
             updated = refreshed
+    if requested_phone_numbers is not None:
+        updated["phone_numbers"] = await staff_phone_numbers_repo.replace_for_staff(
+            staff_id, requested_phone_numbers
+        )
+    else:
+        updated["phone_numbers"] = existing["phone_numbers"]
 
     requested_status = (
         str(get_value("onboardingStatus", "onboarding_status") or "").strip().lower()

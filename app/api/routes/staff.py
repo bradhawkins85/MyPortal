@@ -21,6 +21,7 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import staff as staff_repo
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import staff_onboarding_workflows as staff_workflow_repo
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import staff_requests as staff_requests_repo
 from app.schemas.staff import (
     StaffApprovalDecision,
@@ -37,6 +38,7 @@ from app.schemas.staff import (
     StaffResponse,
     StaffUpdate,
 )
+from app.schemas.staff_phone_numbers import StaffPhoneNumberInput, StaffPhoneNumberResponse
 from app.services import audit as audit_service
 from app.services import staff_field_config as staff_field_config_service
 from app.services import staff_onboarding_workflows as staff_onboarding_workflow_service
@@ -1560,6 +1562,100 @@ async def get_staff_workflow_history(
         "staffName": f"{staff.get('first_name', '')} {staff.get('last_name', '')}".strip(),
         "executions": items,
     }
+
+
+async def _require_staff_phone_reader(current_user: dict | None, api_key_record: dict | None) -> None:
+    if current_user is None and api_key_record is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if current_user is not None and not current_user.get("is_super_admin"):
+        try:
+            user_id_int = int(current_user.get("id"))
+        except (TypeError, ValueError):
+            user_id_int = None
+        if user_id_int is None or not await membership_repo.user_has_permission(
+            user_id_int, "helpdesk.technician"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to view staff",
+            )
+
+
+def _require_staff_phone_writer(current_user: dict | None, api_key_record: dict | None) -> None:
+    if current_user is None and api_key_record is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if current_user is not None and not current_user.get("is_super_admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
+
+
+async def _require_staff(staff_id: int) -> dict:
+    staff = await staff_repo.get_staff_by_id(staff_id)
+    if not staff:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
+    return staff
+
+
+@router.get("/{staff_id}/phone-numbers", response_model=list[StaffPhoneNumberResponse])
+async def list_staff_phone_numbers(
+    staff_id: int,
+    _: None = Depends(require_database),
+    current_user: dict | None = Depends(get_optional_user),
+    api_key_record: dict | None = Depends(get_optional_api_key),
+):
+    """List a staff member's labelled additional phone numbers (desk, direct line and so on)."""
+    await _require_staff_phone_reader(current_user, api_key_record)
+    await _require_staff(staff_id)
+    return await staff_phone_numbers_repo.list_for_staff(staff_id)
+
+
+@router.post(
+    "/{staff_id}/phone-numbers",
+    response_model=StaffPhoneNumberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_staff_phone_number(
+    staff_id: int,
+    payload: StaffPhoneNumberInput,
+    _: None = Depends(require_database),
+    current_user: dict | None = Depends(get_optional_user),
+    api_key_record: dict | None = Depends(get_optional_api_key),
+):
+    """Add a labelled phone number to a staff member."""
+    _require_staff_phone_writer(current_user, api_key_record)
+    await _require_staff(staff_id)
+    return await staff_phone_numbers_repo.create(staff_id, **payload.model_dump())
+
+
+@router.put("/{staff_id}/phone-numbers/{phone_id}", response_model=StaffPhoneNumberResponse)
+async def update_staff_phone_number(
+    staff_id: int,
+    phone_id: int,
+    payload: StaffPhoneNumberInput,
+    _: None = Depends(require_database),
+    current_user: dict | None = Depends(get_optional_user),
+    api_key_record: dict | None = Depends(get_optional_api_key),
+):
+    """Replace the label and number of one of a staff member's phone numbers."""
+    _require_staff_phone_writer(current_user, api_key_record)
+    updated = await staff_phone_numbers_repo.update(staff_id, phone_id, **payload.model_dump())
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    return updated
+
+
+@router.delete("/{staff_id}/phone-numbers/{phone_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_staff_phone_number(
+    staff_id: int,
+    phone_id: int,
+    _: None = Depends(require_database),
+    current_user: dict | None = Depends(get_optional_user),
+    api_key_record: dict | None = Depends(get_optional_api_key),
+):
+    """Delete one of a staff member's labelled phone numbers."""
+    _require_staff_phone_writer(current_user, api_key_record)
+    if not await staff_phone_numbers_repo.delete(staff_id, phone_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    return None
 
 
 @router.get("/{staff_id}", response_model=StaffResponse)
