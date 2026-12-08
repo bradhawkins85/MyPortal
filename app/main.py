@@ -12263,6 +12263,14 @@ async def _render_ticket_detail(
             raise
         ticket_approval_workflow = None
 
+    try:
+        from app.services.sms_gate import ticket_replies as sms_ticket_replies
+
+        ticket_reply_sms = await sms_ticket_replies.reply_sms_option(ticket)
+    except Exception as exc:  # pragma: no cover - the reply box works without SMS
+        log_error("Unable to work out the SMS option for the reply box", ticket_id=ticket_id, error_type=type(exc).__name__)
+        ticket_reply_sms = None
+
     sanitized_description = sanitize_rich_text(str(ticket.get("description") or ""))
     ticket = {
         **ticket,
@@ -12963,6 +12971,7 @@ async def _render_ticket_detail(
         ],
         "ticket_status_label_map": status_label_map,
         "ticket_public_status_map": public_status_map,
+        "ticket_reply_sms": ticket_reply_sms,
         "ticket_reply_default_status": reply_default_status,
         "ticket_company_options": companies,
         "ticket_user_options": technician_users,

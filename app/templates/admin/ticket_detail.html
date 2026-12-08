@@ -1555,7 +1555,7 @@
               {% endif %}
               <div class="ticket-reply-context" aria-label="Reply delivery details">
                 <span><strong>To:</strong> {{ ticket_requester_lookup_name or 'Requester' }}</span>
-                <span><strong>Channel:</strong> Email</span>
+                <span><strong>Channel:</strong> <span data-reply-channel>{% if ticket_reply_sms and ticket_reply_sms.default_on %}Email and SMS{% else %}Email{% endif %}</span></span>
                 <span data-reply-visibility><strong>Visibility:</strong> Public reply</span>
               </div>
               <div class="ticket-reply-compose-grid">
@@ -1703,6 +1703,20 @@
                 </div>
                 <p class="form-help" data-reply-email-recipients-help>Untick Watchers when the reply is only meant for the requester.</p>
               </fieldset>
+              {% if ticket_reply_sms and ticket_reply_sms.available %}
+              <div class="form-field ticket-reply-sms" data-reply-sms>
+                <label class="toggle" for="ticket-reply-send-sms">
+                  <input type="checkbox" id="ticket-reply-send-sms" name="sendSms" value="1"
+                    aria-describedby="ticket-reply-sms-help" data-reply-sms-toggle
+                    {% if ticket_reply_sms.default_on %}checked{% endif %} />
+                  <span>Send as SMS</span>
+                </label>
+                <p class="form-help" id="ticket-reply-sms-help">
+                  {% if ticket_reply_sms.default_on %}Texts this reply to {{ ticket_reply_sms.numbers | join(', ') }}. Pictures go as a picture message; formatting is removed.{% else %}SMS was switched off for this ticket. Turn this on to text this reply to {{ ticket_reply_sms.numbers | join(', ') }}.{% endif %}
+                </p>
+                <p class="form-help ticket-reply-sms__warning" role="status" aria-live="polite" data-reply-sms-skipped hidden></p>
+              </div>
+              {% endif %}
               <div class="form-field form-field--checkbox">
                 <label class="checkbox">
                   <input type="checkbox" name="isInternal" value="true" data-ticket-reply-cache-field />
@@ -2424,6 +2438,7 @@
   <script src="{{ static_url('/static/js/purify.min.js') }}" defer></script>
   <script src="{{ static_url('/static/js/rich_text_editor.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_reply_cache.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/ticket_reply_sms.js') }}" defer></script>
   {% if remote_control_providers %}<script src="{{ static_url('/static/js/rmm_remote_control.js') }}" defer></script>{% endif %}
   <script src="{{ static_url('/static/js/call_summary.js') }}" defer></script>
   <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}" defer></script>

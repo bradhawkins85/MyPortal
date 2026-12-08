@@ -14600,6 +14600,23 @@ a.service-card__ai-icon:hover {
   gap: 0.5rem;
 }
 
+.ticket-reply-sms {
+  display: grid;
+  gap: var(--space-gap-tight, 0.25rem);
+}
+
+.ticket-reply-sms[hidden] {
+  display: none;
+}
+
+.ticket-reply-flags .ticket-reply-sms .form-help {
+  margin-left: 0;
+}
+
+.ticket-reply-sms__warning {
+  color: var(--color-warning, #d97706);
+}
+
 .ticket-reply-flags .form-field--checkbox {
   gap: 0.2rem;
 }
