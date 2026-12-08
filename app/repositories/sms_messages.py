@@ -68,17 +68,18 @@ async def create_message(
         else None
     )
     occurred = _utc_naive(occurred_at)
+    now = _utc_naive(None)
     query = (
         "INSERT INTO sms_messages (public_id, direction, phone_fingerprint, "
         "phone_number_enc, contact_name_enc, body_enc, media_count, status, "
         "source, gateway_message_id, ticket_id, ticket_reply_id, "
-        "sent_by_user_id, occurred_at, status_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "sent_by_user_id, occurred_at, status_at, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     params = (
         public_id, direction, fingerprint, number_enc, name_enc, body_enc,
         media_count, status, source, gateway_message_id, ticket_id,
-        ticket_reply_id, sent_by_user_id, occurred, occurred,
+        ticket_reply_id, sent_by_user_id, occurred, occurred, now, now,
     )
     return int(await db.execute_returning_lastrowid(query, params))
 

@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS sms_messages (
   sent_by_user_id INT NULL,
   occurred_at DATETIME(6) NOT NULL,
   status_at DATETIME(6) NULL,
-  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+  created_at DATETIME(6) NOT NULL,
+  updated_at DATETIME(6) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sms_messages_public_id
