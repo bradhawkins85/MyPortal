@@ -643,14 +643,27 @@ wait_for_sms_gate() {
 # Encryption at rest (local MariaDB only)
 # ---------------------------------------------------------------------------
 ensure_mariadb_encryption() {
-  # Prints "changed" when MariaDB was reconfigured and restarted.
-  local keyfile="${SMS_GATE_ENCRYPTION_DIR}/keyfile" tmp
+  # Prints "changed" when MariaDB was reconfigured and restarted. Existing,
+  # operator-managed key management is left alone.
+  local keyfile="${SMS_GATE_ENCRYPTION_DIR}/keyfile" tmp backup="" key active
+  if [[ ! -f "$SMS_GATE_ENCRYPTION_CONF" ]]; then
+    active=$(run_sql local <<<"SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_TYPE = 'ENCRYPTION' AND PLUGIN_STATUS = 'ACTIVE'" 2>/dev/null || true)
+    if [[ "$active" =~ ^[0-9]+$ ]] && ((active > 0)); then
+      info "MariaDB already has encryption key management; SMS Gate's tables will use it."
+      return 0
+    fi
+  fi
   if [[ ! -f "$keyfile" ]]; then
+    key=$(python3 -c 'import secrets; print(secrets.token_hex(32))') || key=""
+    [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { warn "could not generate a MariaDB encryption key."; return 1; }
     mkdir -p "$SMS_GATE_ENCRYPTION_DIR"
-    (umask 277 && printf '1;%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >"$keyfile")
+    tmp=$(umask 277 && mktemp "${keyfile}.XXXXXX") || return 1
+    printf '1;%s\n' "$key" >"$tmp"
+    chmod 0400 "$tmp"
+    mv -f "$tmp" "$keyfile"
     chown mysql:mysql "$SMS_GATE_ENCRYPTION_DIR" "$keyfile"
     chmod 0500 "$SMS_GATE_ENCRYPTION_DIR"
-    chmod 0400 "$keyfile"
+    info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
   fi
   tmp=$(mktemp) || return 1
   cat >"$tmp" <<CNF
@@ -666,14 +679,26 @@ CNF
     return 0
   fi
   mkdir -p "$(dirname "$SMS_GATE_ENCRYPTION_CONF")"
+  if [[ -f "$SMS_GATE_ENCRYPTION_CONF" ]]; then
+    backup=$(mktemp) || return 1
+    cp -p "$SMS_GATE_ENCRYPTION_CONF" "$backup"
+  fi
   chmod 0644 "$tmp"
   mv -f "$tmp" "$SMS_GATE_ENCRYPTION_CONF"
   if ! systemctl restart mariadb; then
-    rm -f "$SMS_GATE_ENCRYPTION_CONF"
-    systemctl restart mariadb || true
-    warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
+    if [[ -n "$backup" ]]; then
+      mv -f "$backup" "$SMS_GATE_ENCRYPTION_CONF"
+    else
+      rm -f "$SMS_GATE_ENCRYPTION_CONF"
+    fi
+    if systemctl restart mariadb; then
+      warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
+    else
+      warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${SMS_GATE_ENCRYPTION_CONF}). Check 'journalctl -u mariadb' now."
+    fi
     return 1
   fi
+  rm -f "$backup"
   printf 'changed'
 }
 

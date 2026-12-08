@@ -338,10 +338,12 @@ def test_failed_upgrade_download_leaves_services_running(tmp_path):
         (home / f"{name}.version").write_text("0.0.1\n")
     path = env_file(tmp_path, GATE_ENV)
     result = run(MAIN_STUBS + "ensure_mariadb_encryption() { :; }\n" + f"main {shlex.quote(str(path))}", path, env=env)
+    assert result.returncode == 0, result.stderr
     assert "keeping SMS Gate" in result.stderr, result.stderr
     log = (tmp_path / "systemctl-log").read_text()
     assert "stop" not in log and "disable" not in log
     assert Path(env["MYPORTAL_SMS_GATE_BIN"]).read_text() == "old"
+    assert Path(env["MYPORTAL_SMS_GATE_DASHBOARD_BIN"]).read_text() == "old"
 
 
 def test_local_database_sql_goes_on_stdin(tmp_path):
@@ -495,3 +497,43 @@ def test_push_token_warning(tmp_path, count, warned):
     result = run("warn_if_push_relay_used", env_file(tmp_path, GATE_ENV), env=env)
     assert result.returncode == 0
     assert ("SSE only" in result.stderr) is warned
+
+
+def test_failed_restart_restores_the_previous_encryption_config(tmp_path):
+    env = gate_env(tmp_path)
+    conf = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"])
+    conf.parent.mkdir()
+    conf.write_text("[mariadb]\n# earlier version\n")
+    result = run(_encryption_snippet(tmp_path, 1), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert conf.read_text() == "[mariadb]\n# earlier version\n"
+    assert (tmp_path / "systemctl-log").read_text().splitlines() == ["restart mariadb"] * 2
+    assert "journalctl" not in result.stderr and "end-to-end encryption" in result.stderr
+    Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]).chmod(0o700)
+
+
+def test_mariadb_that_stays_down_is_reported_loudly(tmp_path):
+    env = gate_env(tmp_path)
+    result = run(_encryption_snippet(tmp_path, 2), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert "NOT running" in result.stderr and "journalctl -u mariadb" in result.stderr
+    Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]).chmod(0o700)
+
+
+def test_existing_key_management_is_left_alone(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, ["1\n"])
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0 and result.stdout == ""
+    assert "already has encryption key management" in result.stderr
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
+    assert not (tmp_path / "encryption").exists()
+    assert not (tmp_path / "systemctl-log").exists()
+
+
+def test_keyfile_location_is_reminded_without_its_content(tmp_path):
+    env = gate_env(tmp_path)
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    keyfile = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]) / "keyfile"
+    assert f"Back up {keyfile}" in result.stderr
+    assert keyfile.read_text().strip()[2:] not in result.stdout + result.stderr
+    keyfile.parent.chmod(0o700)
