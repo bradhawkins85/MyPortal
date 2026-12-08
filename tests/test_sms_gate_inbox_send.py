@@ -123,6 +123,7 @@ _BIG = OutboundAttachment(
         ([], "Hi", [], inbox.ERR_NO_NUMBERS),
         (["  "], "Hi", [], inbox.ERR_NO_NUMBERS),
         (["12"], "Hi", [], inbox.ERR_BAD_NUMBER),
+        (["0400 111 222 0400 333 444"], "Hi", [], inbox.ERR_BAD_NUMBER),
         ([f"+614001{i:05d}" for i in range(21)], "Hi", [], inbox.ERR_TOO_MANY_NUMBERS),
         (["+61400111222"], "", [], inbox.ERR_EMPTY),
         (["+61400111222"], "   ", [], inbox.ERR_EMPTY),
@@ -138,6 +139,23 @@ async def test_rejects_invalid_input(spies, numbers, text, pictures, error):
         await _send(numbers=numbers, text=text, pictures=pictures)
     assert str(excinfo.value) == error
     assert spies.sent == [] and spies.stored == []
+
+
+@pytest.mark.asyncio
+async def test_crlf_is_normalised_before_length_check_and_send(spies):
+    posted = "a\r\n" * 799 + "a"
+    assert len(posted) > inbox.MAX_TEXT_CHARS
+    await _send(text=posted)
+    assert spies.sent[0]["text"] == "a\n" * 799 + "a"
+    assert len(spies.sent[0]["text"]) == 1599
+    await _send(text="one\rtwo\r\nthree")
+    assert spies.sent[1]["text"] == "one\ntwo\nthree"
+
+
+@pytest.mark.asyncio
+async def test_accepts_fifteen_digit_number(spies):
+    await _send(numbers=["+123456789012345"])
+    assert spies.sent[0]["phone_numbers"] == ["+123456789012345"]
 
 
 @pytest.mark.asyncio

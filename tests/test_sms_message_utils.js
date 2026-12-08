@@ -49,3 +49,27 @@ test('splitNumbers rejects odd characters and short numbers', () => {
   assert.deepEqual(result.invalid, ['12345', '04x0011122']);
   assert.deepEqual(splitNumbers(''), { valid: [], invalid: [] });
 });
+
+test('countSegments boundaries at 306 and 307 GSM units', () => {
+  assert.equal(countSegments('a'.repeat(306)).segments, 2);
+  assert.equal(countSegments('a'.repeat(307)).segments, 3);
+});
+
+test('countSegments treats one emoji in GSM text as Unicode', () => {
+  const mixed = countSegments('hello 😀 world');
+  assert.equal(mixed.encoding, 'Unicode');
+  assert.equal(mixed.units, 14);
+  assert.equal(countSegments('a'.repeat(69) + '😀').segments, 2);
+});
+
+test('countSegments counts CRLF and CR as one newline', () => {
+  assert.equal(countSegments('a\r\nb').units, 3);
+  assert.equal(countSegments('a\rb').units, 3);
+  assert.equal(countSegments('a\nb').units, 3);
+});
+
+test('splitNumbers allows at most 15 digits', () => {
+  const result = splitNumbers('0400 111 222 0400 333 444, +123456789012345, +1234567890123456');
+  assert.deepEqual(result.valid, ['+123456789012345']);
+  assert.deepEqual(result.invalid, ['0400 111 222 0400 333 444', '+1234567890123456']);
+});

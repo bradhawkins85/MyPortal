@@ -19,11 +19,12 @@ from app.services.sms_gate.sending import SendResult, clean_numbers, is_enabled,
 
 MAX_RECIPIENTS = 20
 MAX_TEXT_CHARS = 1600
+MAX_NUMBER_DIGITS = 15
 MAX_PICTURES = 5
 MAX_PICTURE_BYTES = 10_485_760
 
 ERR_NO_NUMBERS = "Enter at least one phone number."
-ERR_BAD_NUMBER = f"Each phone number needs at least {MIN_NUMBER_DIGITS} digits."
+ERR_BAD_NUMBER = f"Each phone number needs between {MIN_NUMBER_DIGITS} and {MAX_NUMBER_DIGITS} digits."
 ERR_TOO_MANY_NUMBERS = f"You can send to at most {MAX_RECIPIENTS} numbers at once."
 ERR_EMPTY = "Write a message or attach a picture."
 ERR_TEXT_TOO_LONG = f"The message is too long (limit {MAX_TEXT_CHARS} characters)."
@@ -64,7 +65,10 @@ def _validate_numbers(numbers: Sequence[str]) -> list[str]:
     cleaned = clean_numbers(numbers)
     if not cleaned:
         raise InboxSendError(ERR_NO_NUMBERS)
-    if any(len(phone_digits(number)) < MIN_NUMBER_DIGITS for number in cleaned):
+    if any(
+        not MIN_NUMBER_DIGITS <= len(phone_digits(number)) <= MAX_NUMBER_DIGITS
+        for number in cleaned
+    ):
         raise InboxSendError(ERR_BAD_NUMBER)
     if len(cleaned) > MAX_RECIPIENTS:
         raise InboxSendError(ERR_TOO_MANY_NUMBERS)
@@ -95,7 +99,7 @@ async def send_inbox_message(
         raise SMSGateNotConfigured(ERR_NOT_CONFIGURED)
 
     recipients = _validate_numbers(numbers)
-    body = (text or "").strip()
+    body = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if len(body) > MAX_TEXT_CHARS:
         raise InboxSendError(ERR_TEXT_TOO_LONG)
     pictures = list(pictures)

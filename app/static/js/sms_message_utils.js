@@ -6,10 +6,15 @@
     'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
   var GSM_EXTENDED = '^{}\\[~]|€\f';
   var MIN_DIGITS = 6;
+  var MAX_DIGITS = 15;
   var NUMBER_CHARS = /^[+0-9 ().-]+$/;
 
+  function normaliseNewlines(text) {
+    return String(text || '').replace(/\r\n?/g, '\n');
+  }
+
   function countSegments(text) {
-    var value = typeof text === 'string' ? text : '';
+    var value = normaliseNewlines(text);
     var units = 0;
     var gsm = true;
     var index;
@@ -47,7 +52,8 @@
   }
 
   function isValidNumber(value) {
-    return NUMBER_CHARS.test(value) && digitsOf(value).length >= MIN_DIGITS;
+    var digits = digitsOf(value).length;
+    return NUMBER_CHARS.test(value) && digits >= MIN_DIGITS && digits <= MAX_DIGITS;
   }
 
   function splitNumbers(text) {
@@ -60,7 +66,7 @@
         if (!item) {
           return;
         }
-        var candidates = isValidNumber(item) ? [item] : item.split(/\s+/);
+        var candidates = isValidNumber(item) || NUMBER_CHARS.test(item) ? [item] : item.split(/\s+/);
         candidates.forEach(function (candidate) {
           if (isValidNumber(candidate)) {
             var key = digitsOf(candidate);
@@ -76,7 +82,12 @@
     return result;
   }
 
-  var api = { countSegments: countSegments, splitNumbers: splitNumbers, digitsOf: digitsOf };
+  var api = {
+    countSegments: countSegments,
+    splitNumbers: splitNumbers,
+    digitsOf: digitsOf,
+    normaliseNewlines: normaliseNewlines,
+  };
   root.MyPortalSms = api;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

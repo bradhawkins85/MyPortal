@@ -172,10 +172,16 @@
       pending.valid.forEach(function (value) {
         keys[digitsOf(value)] = true;
       });
-      var invalidChips = chips.length - validChips().length;
+      var invalidChips = chips.filter(function (chip) {
+        return !chip.valid;
+      });
       return {
         count: Object.keys(keys).length,
-        invalid: invalidChips + pending.invalid.length,
+        invalid: invalidChips.length,
+        invalidValues: invalidChips.map(function (chip) {
+          return chip.value;
+        }),
+        pendingInvalid: pending.invalid.length,
       };
     }
 
@@ -348,7 +354,7 @@
     }
 
     function update() {
-      var text = textarea.value;
+      var text = utils.normaliseNewlines ? utils.normaliseNewlines(textarea.value) : textarea.value;
       var recipients = recipientState();
       var tooMany = recipients.count > maxRecipients;
       var counted = countLabel(text);
@@ -361,7 +367,13 @@
 
       var problem = '';
       if (recipients.invalid) {
-        problem = 'Check the numbers marked in red. A number needs at least 6 digits and can only use digits, spaces and + - ( ) .';
+        problem =
+          plural(recipients.invalid, 'number', 'numbers') +
+          " can't be used: " +
+          recipients.invalidValues.join(', ') +
+          '. Remove or fix ' +
+          (recipients.invalid === 1 ? 'it' : 'them') +
+          '. A number needs 6 to 15 digits and can only use digits, spaces and + - ( ) .';
       } else if (tooMany) {
         problem = 'You can send to up to ' + plural(maxRecipients, 'number', 'numbers') + ' at once.';
       }
@@ -386,6 +398,7 @@
         !busy &&
         recipients.count >= 1 &&
         !recipients.invalid &&
+        !recipients.pendingInvalid &&
         !tooMany &&
         !counted.over &&
         (text.trim().length > 0 || files.length > 0);
@@ -475,6 +488,7 @@
       update();
       var formData = new FormData(form);
       var status = 0;
+      var redirected = false;
       fetch(form.getAttribute('action') || PAGE_URL + '/send', {
         method: 'POST',
         body: formData,
@@ -483,17 +497,20 @@
       })
         .then(function (response) {
           status = response.status;
+          redirected = response.redirected;
           return response.json().catch(function () {
             return null;
           });
         })
         .then(function (data) {
+          if (redirected || status === 401 || (status === 200 && !data)) {
+            showError('Your session has expired. Reload the page and sign in again.');
+            return;
+          }
           if (status === 200 && data && data.status === 'queued') {
             busy = false;
             closeCompose(true);
-            var url = new URL(window.location.href);
-            url.searchParams.delete('compose');
-            window.location.assign(url.toString());
+            window.location.reload();
             return;
           }
           showError(failureMessage(status, data));

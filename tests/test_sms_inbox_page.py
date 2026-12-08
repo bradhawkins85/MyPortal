@@ -145,3 +145,12 @@ def test_compose_script_uses_text_nodes():
     assert "Accept: 'application/json'" in COMPOSE
     assert "new FormData(form)" in COMPOSE
     assert "console." not in COMPOSE
+
+
+def test_compose_fix_round_behaviours():
+    assert "window.location.reload()" in COMPOSE
+    assert "location.assign" not in COMPOSE
+    assert "response.redirected" in COMPOSE or "redirected = response.redirected" in COMPOSE
+    assert "session has expired" in COMPOSE
+    assert "normaliseNewlines" in COMPOSE
+    assert re.search(r"data-sms-numbers-note role=\"alert\"", MODAL)
