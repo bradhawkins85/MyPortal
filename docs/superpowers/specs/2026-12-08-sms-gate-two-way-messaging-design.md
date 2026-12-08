@@ -1,7 +1,7 @@
 # SMS Gate: self-hosted two-way SMS and MMS — design
 
 Date: 2026-12-08
-Status: draft for approval
+Status: draft for approval (owner answers recorded)
 
 ## Intent and why
 
@@ -80,6 +80,7 @@ inbox page shows everything that went through the phone.
     `JWT__SECRET`, `DATABASE__*`, `CACHE__URL`/`PUBSUB__URL` (memory or redis).
   - Private mode reaches the phone through SSE, or push relayed via
     `GATEWAY__UPSTREAM_URL` (default `https://api.sms-gate.app/upstream/v1`).
+    We use SSE only (section 1).
   - API: `/api/3rdparty/v1/…` (messages, webhooks, inbox, settings, devices),
     Basic auth or JWT with scopes (`messages:send`, `inbox:read`,
     `webhooks:write`, …).
@@ -140,6 +141,14 @@ The owner picked **A**.
   `sms-gate-worker.service`. `HTTP__PROXIES=127.0.0.1`, private mode, a
   generated `GATEWAY__PRIVATE_TOKEN` and `JWT__SECRET`, Redis cache/pubsub
   when MyPortal's Redis is local, otherwise `memory://`.
+- **Direct connection only** (owner's decision): the SMS Gate cloud relay
+  (`api.sms-gate.app`) must not be used. Disable the upstream push relay in
+  the server config and have the phone hold its own SSE connection to
+  `<portal>/sms-gate`. The setup docs tell the owner to configure the app
+  for this (no cloud push) and to exempt the SMS Gate app from Android
+  battery optimisation so the connection survives. The builder confirms the
+  exact server setting and app option that turn the relay off, and checks
+  that nothing else in the server or app calls `api.sms-gate.app`.
 - nginx: `location /sms-gate/` proxies to the API with SSE-friendly settings
   (`proxy_buffering off`, long read timeout) and serves the web dashboard.
 - Write MyPortal settings: `SMS_GATE_URL=http://127.0.0.1:3100` (internal),
@@ -226,6 +235,7 @@ Extend the existing `sms-gateway` module (rename its display name to
   **Send as SMS** toggle, shown when the SMS Gate module is configured and the
   ticket has SMS contact numbers. On by default for public replies; hidden
   and forced off for internal notes.
+- Default state follows section 8.
 - When on, after the reply is saved MyPortal sends its plain text
   (`_sms_plain_text`) to every number in the ticket's SMS contact list.
   Image attachments on that reply go as MMS; non-image attachments are not
@@ -272,12 +282,21 @@ with ticket admin access:
 
 ### 8. Removing "Enable SMS for this ticket"
 
+Owner's decision (option 1a): tickets where a technician switched SMS off
+keep their opt-out.
+
 - Remove the checkbox (and `smsEnabledPresent` handling) from Ticket
   details. Keep the SMS contact numbers field.
-- `ticket.sms_enabled` for templates and automations becomes "the ticket has
-  at least one SMS contact number". Keep the `sms_enabled` column; a
-  migration sets it to match for existing rows, and code that writes numbers
-  keeps it in step, so no automation breaks.
+- Keep the `sms_enabled` column and its current values; **no migration flips
+  existing tickets on**. `ticket.sms_enabled`, `ticket.sms` and
+  `ticket.sms_numbers` keep their current meaning for templates and
+  automations.
+- `sms_enabled` becomes on when a technician sends an SMS reply from the
+  ticket, saves a change to the SMS contact numbers in Ticket details, or an
+  inbound SMS adds the first number (already the case today).
+- The reply box's **Send as SMS** toggle defaults to on only when the ticket
+  has numbers *and* `sms_enabled` is on; when the ticket has numbers but SMS
+  is off, the toggle is shown and defaults to off.
 
 ### 9. Documentation and configuration
 
@@ -300,6 +319,7 @@ with ticket admin access:
   between building from the tagged source with a pinned Go toolchain or
   extracting the binary from the pinned image without Docker; document the
   choice.
+- The server setting and app option that disable the cloud relay (SSE only).
 - Internal port numbers, unit names, nginx snippet details.
 - Which feature pack owns the webhook route.
 - Image scaling library/approach for outbound MMS.
