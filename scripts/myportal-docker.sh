@@ -666,11 +666,12 @@ sms_gate_managed() {
 }
 
 sms_gate_needs_setup() {
-  # True while a managed SMS Gate has not been connected to MyPortal yet, or
-  # has not finished its first start (no phone setup file), so the next
-  # upgrade retries.
+  # True while a managed SMS Gate has not been connected to MyPortal yet, has
+  # not finished its first start (no phone setup file), or its phone address
+  # no longer follows PORTAL_URL, so the next upgrade applies it.
   sms_gate_managed || return 1
-  [[ -z "$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")" || ! -f "$SMS_GATE_PHONE_FILE" ]]
+  [[ -z "$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")" || ! -f "$SMS_GATE_PHONE_FILE" ]] \
+    || sms_gate_public_url_outdated
 }
 
 phone_code() {
@@ -703,8 +704,61 @@ sms_gate_origin() {
   printf 'http://%s%s' "$(hostname -f 2>/dev/null || hostname)" "$([[ -z "$port" || "$port" == 80 ]] || printf ':%s' "$port")"
 }
 
+sms_gate_local_address() {
+  # sms_gate_local_address URL: true when URL's host is this machine
+  # (localhost, *.localhost, 127.0.0.1 or ::1).
+  local host
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*) ]] || return 1
+  host=${BASH_REMATCH[1]##*@}
+  if [[ "$host" == \[* ]]; then
+    host=${host#[}
+    host=${host%%]*}
+  else
+    host=${host%%:*}
+  fi
+  host=${host,,}
+  [[ "$host" == localhost || "$host" == *.localhost || "$host" == 127.0.0.1 || "$host" == ::1 ]]
+}
+
 sms_gate_public_url() {
-  printf '%s/sms-gate' "$(sms_gate_origin)"
+  # <PORTAL_URL scheme://host[:port]>/sms-gate; empty while PORTAL_URL is
+  # empty or names this machine, because the phone could not reach it.
+  local portal
+  portal=$(get_setting "$APP_ENV" PORTAL_URL | tr -d "\"'")
+  [[ "$portal" =~ ^https?://[^/]+ ]] || return 0
+  sms_gate_local_address "$portal" && return 0
+  printf '%s/sms-gate' "${BASH_REMATCH[0]}"
+}
+
+sms_gate_public_url_outdated() {
+  # True when ensure_sms_gate_public_url would write a new SMS_GATE_PUBLIC_URL.
+  local wanted current
+  wanted=$(sms_gate_public_url)
+  current=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
+  [[ -n "$wanted" && "$current" != "$wanted" ]] || return 1
+  [[ -z "$current" ]] || sms_gate_local_address "$current" \
+    || [[ "$current" == "$(get_setting "$PROJECT_ENV" SMS_GATE_PUBLIC_URL_WRITTEN)" ]]
+}
+
+ensure_sms_gate_public_url() {
+  # SMS_GATE_PUBLIC_URL follows PORTAL_URL: it is written when empty, when it
+  # names this machine, or when it still holds the value written last
+  # (SMS_GATE_PUBLIC_URL_WRITTEN in .env). Any other value was set by the
+  # operator and is kept.
+  local wanted current
+  wanted=$(sms_gate_public_url)
+  if [[ -z "$wanted" ]]; then
+    warn "PORTAL_URL is empty or names this machine, so the SMS Gate phone cannot reach MyPortal yet and SMS_GATE_PUBLIC_URL was not set. Set PORTAL_URL to your public https address and upgrade again."
+    return 0
+  fi
+  current=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
+  if sms_gate_public_url_outdated; then
+    set_setting "$APP_ENV" SMS_GATE_PUBLIC_URL "$wanted" || return 1
+    current="$wanted"
+  fi
+  if [[ "$current" == "$wanted" ]]; then
+    set_setting "$PROJECT_ENV" SMS_GATE_PUBLIC_URL_WRITTEN "$wanted" || return 1
+  fi
 }
 
 sms_gate_cache_url() {
@@ -732,7 +786,7 @@ ensure_sms_gate_settings() {
   fill_setting "$APP_ENV" SMS_GATE_WEBHOOK_SIGNING_KEY "$(random_secret 43)" || return 1
   if sms_gate_managed; then
     fill_setting "$APP_ENV" SMS_GATE_URL "$SMS_GATE_INTERNAL_URL" || return 1
-    fill_setting "$APP_ENV" SMS_GATE_PUBLIC_URL "$(sms_gate_public_url)" || return 1
+    ensure_sms_gate_public_url || return 1
     fill_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE "$(phone_code)" || return 1
   fi
 
@@ -815,12 +869,29 @@ sms_gate_encryption_conf() {
   printf 'innodb_encrypt_log = ON\ninnodb_encrypt_temporary_tables = ON\nencrypt_tmp_files = ON\n'
 }
 
+valid_keyfile() {
+  # valid_keyfile FILE: a file_key_management key file holding key 1, with
+  # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
+  [[ -s "$1" ]] || return 1
+  grep -Eq '^1;' "$1" || return 1
+  ! grep -Ev '^[[:space:]]*(#.*)?$' "$1" \
+    | grep -Evq '^[0-9]+;([0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})[[:space:]]*$'
+}
+
 ensure_docker_mariadb_encryption() {
   # Turns on file-key MariaDB encryption for the SMS Gate tables. Key
   # management the operator already set up is left alone, and a MariaDB that
   # will not start with the new settings gets its previous settings back.
-  local keyfile="${MARIADB_KEY_DIR}/keyfile"
+  local keyfile="${MARIADB_KEY_DIR}/keyfile" disabled="${MARIADB_KEY_DIR}/DISABLED-after-failed-restart"
   local key active previous wanted
+  if [[ -e "$disabled" ]]; then
+    warn "MariaDB encryption at rest stays off because MariaDB failed to start with it earlier (${disabled}). Fix the cause, then delete that file to try again on the next upgrade."
+    return 0
+  fi
+  if grep -qs '^plugin_load_add' "$MARIADB_CONF_FILE" && [[ ! -f "$keyfile" ]]; then
+    warn "MariaDB's encryption settings (${MARIADB_CONF_FILE}) name ${keyfile}, which is missing. Restore it from your backup before the database restarts: without it MariaDB cannot read its encrypted data. No new key was created."
+    return 1
+  fi
   if ! grep -qs '^plugin_load_add' "$MARIADB_CONF_FILE"; then
     active=$(mariadb_encryption_active)
     if [[ "$active" =~ ^[0-9]+$ ]] && ((active > 0)); then
@@ -837,6 +908,9 @@ ensure_docker_mariadb_encryption() {
     chown 999:999 "$MARIADB_KEY_DIR" "$keyfile" 2>/dev/null || warn "could not give the MariaDB user ownership of ${MARIADB_KEY_DIR}."
     chmod 0500 "$MARIADB_KEY_DIR"
     info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
+  elif ! valid_keyfile "$keyfile"; then
+    warn "${keyfile} is empty or not a MariaDB key file; encryption at rest was not turned on."
+    return 1
   fi
   wanted=$(sms_gate_encryption_conf; printf x)
   wanted=${wanted%x}
@@ -852,6 +926,11 @@ ensure_docker_mariadb_encryption() {
       warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
     else
       warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${MARIADB_CONF_FILE}). Inspect it with 'myportal-docker logs db' now."
+    fi
+    if : >"$disabled" 2>/dev/null; then
+      warn "Later upgrades will not try encryption at rest again while ${disabled} exists; delete it to retry."
+    else
+      warn "could not write ${disabled}; the next upgrade tries encryption at rest again."
     fi
     return 1
   fi
@@ -882,12 +961,13 @@ encrypt_docker_sms_gate_tables() {
 
 write_sms_gate_phone_file() {
   # The phone app's settings, in a root-only file; never printed.
-  local public tmp
+  local public address tmp
   public=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
-  [[ -n "$public" ]] || public=$(sms_gate_public_url)
+  address="not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again"
+  [[ -z "$public" ]] || address="${public%/}/api/mobile/v1"
   tmp=$(umask 077 && mktemp "${SMS_GATE_PHONE_FILE}.XXXXXX") || return 1
   {
-    printf 'server_address=%s/api/mobile/v1\n' "${public%/}"
+    printf 'server_address=%s\n' "$address"
     printf 'private_token=%s\n' "$(get_setting "$SMS_GATE_ENV" GATEWAY__PRIVATE_TOKEN)"
     printf 'encryption_passphrase=%s\n' "$(get_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE | tr -d "\"'")"
     printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
@@ -912,7 +992,9 @@ ensure_local_sms_gate() {
   fi
   encrypt_docker_sms_gate_tables
   write_sms_gate_phone_file || warn "could not write ${SMS_GATE_PHONE_FILE}."
-  [[ "$(sms_gate_origin)" == https://* ]] \
+  local public
+  public=$(sms_gate_public_url)
+  [[ -z "$public" || "$public" == https://* ]] \
     || warn "PORTAL_URL is not an https:// address; the SMS Gate phone app only accepts https:// webhook URLs. Set PORTAL_URL to your public https address."
 }
 

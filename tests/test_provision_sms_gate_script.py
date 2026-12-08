@@ -108,13 +108,57 @@ def test_public_url_follows_the_portal_address(tmp_path):
     cases = [
         ("https://portal.example.com/app", "https://portal.example.com/sms-gate"),
         ('"https://p.example.com:8443/"', "https://p.example.com:8443/sms-gate"),
-        ("", "http://myhost/sms-gate"),
+        ("", ""),
+        ("https://localhost:8000", ""),
+        ("https://LOCALHOST", ""),
+        ("http://127.0.0.1:8000/", ""),
+        ("https://[::1]:8443", ""),
+        ("https://portal.localhost", ""),
+        ("https://localhost.example.com", "https://localhost.example.com/sms-gate"),
     ]
     for portal, expected in cases:
         result = run("hostname() { echo myhost; }\npublic_url", env_file(tmp_path, f"PORTAL_URL={portal}\n"))
-        assert result.stdout == expected, result.stderr
-    result = run("phone_server_address", env_file(tmp_path, "PORTAL_URL=https://portal.example.com/app\n"))
-    assert result.stdout == "https://portal.example.com/sms-gate/api/mobile/v1"
+        assert result.stdout == expected, (portal, result.stderr)
+
+
+def test_phone_server_address_reads_the_stored_public_url(tmp_path):
+    path = env_file(tmp_path, "PORTAL_URL=https://new.example.com\nSMS_GATE_PUBLIC_URL=https://sms.example.com/gw/\n")
+    assert run("phone_server_address", path).stdout == "https://sms.example.com/gw/api/mobile/v1"
+    assert run("phone_server_address", env_file(tmp_path, "PORTAL_URL=https://new.example.com\n")).stdout == ""
+
+
+def _public_url(tmp_path: Path, contents: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    path = env_file(tmp_path, contents)
+    state = tmp_path / "public-url"
+    result = run("ensure_public_url", path, env={"MYPORTAL_SMS_GATE_PUBLIC_URL_STATE": str(state)})
+    return result, path
+
+
+@pytest.mark.parametrize("portal", ["", "https://localhost:8000", "http://127.0.0.1", "https://[::1]"])
+def test_placeholder_portal_url_stores_no_public_url(tmp_path, portal):
+    result, path = _public_url(tmp_path, f"PORTAL_URL={portal}\n")
+    assert result.returncode == 0, result.stderr
+    assert "SMS_GATE_PUBLIC_URL" not in values(path)
+    assert "PORTAL_URL is empty or names this machine" in result.stderr
+
+
+def test_public_url_moves_with_portal_url_but_keeps_an_operator_value(tmp_path):
+    result, path = _public_url(tmp_path, "PORTAL_URL=https://old.example.com\n")
+    assert result.returncode == 0, result.stderr
+    assert values(path)["SMS_GATE_PUBLIC_URL"] == "https://old.example.com/sms-gate"
+    text = path.read_text().replace("https://old.example.com\n", "https://new.example.com\n")
+    result, path = _public_url(tmp_path, text)
+    assert values(path)["SMS_GATE_PUBLIC_URL"] == "https://new.example.com/sms-gate"
+    operator = "PORTAL_URL=https://newer.example.com\nSMS_GATE_PUBLIC_URL=https://sms.example.com/sms-gate\n"
+    result, path = _public_url(tmp_path, operator)
+    assert values(path)["SMS_GATE_PUBLIC_URL"] == "https://sms.example.com/sms-gate"
+
+
+def test_localhost_public_url_is_replaced_once_portal_url_is_real(tmp_path):
+    contents = "PORTAL_URL=https://portal.example.com\nSMS_GATE_PUBLIC_URL=https://localhost:8000/sms-gate\n"
+    result, path = _public_url(tmp_path, contents)
+    assert result.returncode == 0, result.stderr
+    assert values(path)["SMS_GATE_PUBLIC_URL"] == "https://portal.example.com/sms-gate"
 
 
 def test_http_portal_url_is_warned_about(tmp_path):
@@ -159,7 +203,8 @@ def test_gateway_settings_fill_only_missing_values(tmp_path):
     path = env_file(tmp_path, "PORTAL_URL=https://portal.example.com\nSMS_GATE_E2E_PASSPHRASE=keep\n")
     secrets = tmp_path / "sms-gate" / "secrets.env"
     snippet = f"SMS_GATE_SECRETS={shlex.quote(str(secrets))}\nensure_gateway_settings\n"
-    result = run(snippet, path)
+    env = {"MYPORTAL_SMS_GATE_CONFIG_DIR": str(tmp_path / "sms-gate")}
+    result = run(snippet, path, env=env)
     assert result.returncode == 0, result.stderr
     found = values(path)
     assert found["SMS_GATE_URL"] == "http://127.0.0.1:3100"
@@ -171,7 +216,7 @@ def test_gateway_settings_fill_only_missing_values(tmp_path):
     assert PHONE_CODE.match(stored["SMS_GATE_PRIVATE_TOKEN"])
     assert stored["SMS_GATE_JWT_SECRET"] and stored["SMS_GATE_DB_PASSWORD"]
     env_before, secrets_before = path.read_bytes(), secrets.read_bytes()
-    second = run(snippet, path)
+    second = run(snippet, path, env=env)
     assert path.read_bytes() == env_before and secrets.read_bytes() == secrets_before
     for output in (result.stdout + result.stderr, second.stdout + second.stderr):
         assert not any(value in output for value in stored.values())
@@ -181,7 +226,7 @@ def test_operator_private_token_is_used(tmp_path):
     path = env_file(tmp_path, "SMS_GATE_PRIVATE_TOKEN=mine\n")
     secrets = tmp_path / "secrets.env"
     snippet = f"SMS_GATE_SECRETS={shlex.quote(str(secrets))}\nensure_gateway_settings\nprivate_token\n"
-    result = run(snippet, path)
+    result = run(snippet, path, env={"MYPORTAL_SMS_GATE_CONFIG_DIR": str(tmp_path / "sms-gate")})
     assert result.stdout == "mine", result.stderr
     assert "SMS_GATE_PRIVATE_TOKEN" not in values(secrets)
 
@@ -480,9 +525,21 @@ def test_tables_are_left_alone_when_encryption_is_not_active(tmp_path):
     assert not (tmp_path / "mariadb/stdin.2").exists()
 
 
+def test_phone_setup_without_a_public_url_says_what_to_set(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, "PORTAL_URL=https://localhost:8000\n")
+    result = run("hostname() { echo myhost; }\nwrite_phone_setup", path, env=env)
+    assert result.returncode == 0, result.stderr
+    setup = (Path(env["MYPORTAL_SMS_GATE_CONFIG_DIR"]) / "phone-setup").read_text().splitlines()
+    assert "server_address=not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again" in setup
+
+
 def test_phone_setup_is_root_only_and_never_printed(tmp_path):
     env = gate_env(tmp_path)
-    path = env_file(tmp_path, GATE_ENV + f"SMS_GATE_E2E_PASSPHRASE={PASSPHRASE}\n")
+    path = env_file(
+        tmp_path,
+        GATE_ENV + f"SMS_GATE_E2E_PASSPHRASE={PASSPHRASE}\nSMS_GATE_PUBLIC_URL=https://portal.example.com/sms-gate\n",
+    )
     result = run("hostname() { echo myhost; }\nwrite_phone_setup", path, env=env)
     assert result.returncode == 0, result.stderr
     setup = Path(env["MYPORTAL_SMS_GATE_CONFIG_DIR"]) / "phone-setup"
@@ -558,3 +615,66 @@ def test_baremetal_upgrade_provisions_sms_gate_without_blocking_and_nginx_serves
     start = nginx.index("location ^~ /sms-gate/ {")
     assert "return 404;" in nginx[start : nginx.index("}", start)]
     assert "3rdparty" not in nginx
+
+
+def test_second_run_after_a_failed_restart_does_not_restart_mariadb(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, GATE_ENV)
+    first = run(_encryption_snippet(tmp_path, 1), path, env=env)
+    assert first.returncode == 1
+    marker = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]) / "DISABLED-after-failed-restart"
+    assert marker.exists()
+    assert str(marker) in first.stderr and "delete it to retry" in first.stderr
+    (tmp_path / "systemctl-log").unlink()
+    second = run(_encryption_snippet(tmp_path, 0), path, env=env)
+    assert second.returncode == 0 and second.stdout == ""
+    assert not (tmp_path / "systemctl-log").exists()
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
+    assert str(marker) in second.stderr and "delete that file" in second.stderr
+    marker.unlink()
+    third = run(_encryption_snippet(tmp_path, 0), path, env=env)
+    assert third.returncode == 0 and third.stdout == "changed", third.stderr
+    marker.parent.chmod(0o700)
+
+
+def test_missing_keyfile_with_existing_conf_is_not_replaced(tmp_path):
+    env = gate_env(tmp_path)
+    conf = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"])
+    conf.parent.mkdir()
+    conf.write_text("[mariadb]\nplugin_load_add = file_key_management\n")
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert "missing" in result.stderr and "No new key was created" in result.stderr
+    assert not (Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]) / "keyfile").exists()
+    assert not (tmp_path / "systemctl-log").exists()
+    assert conf.read_text() == "[mariadb]\nplugin_load_add = file_key_management\n"
+
+
+@pytest.mark.parametrize("contents", ["", "\n", "not a key\n", "2;" + "a" * 64 + "\n", "1;" + "a" * 64 + "\nbad\n"])
+def test_invalid_existing_keyfile_is_not_used(tmp_path, contents):
+    env = gate_env(tmp_path)
+    keydir = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"])
+    keydir.mkdir()
+    (keydir / "keyfile").write_text(contents)
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert "not a MariaDB key file" in result.stderr
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
+    assert not (tmp_path / "systemctl-log").exists()
+    assert (keydir / "keyfile").read_text() == contents
+
+
+def test_valid_existing_keyfile_is_used(tmp_path):
+    env = gate_env(tmp_path)
+    keydir = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"])
+    keydir.mkdir()
+    (keydir / "keyfile").write_text("# operator key\n1;" + "A" * 64 + "\n2;" + "b" * 32 + "\n")
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0 and result.stdout == "changed", result.stderr
+
+
+def test_local_sql_errors_never_reach_the_log(tmp_path):
+    env = stub_bin(tmp_path, mariadb='cat >/dev/null; echo "ERROR near IDENTIFIED BY \'sekret\'" >&2; exit 1\n')
+    result = run("run_sql local <<<\"ALTER USER x IDENTIFIED BY 'sekret'\" || echo failed", env_file(tmp_path, GATE_ENV), env=env)
+    assert "failed" in result.stdout
+    assert "sekret" not in result.stdout + result.stderr

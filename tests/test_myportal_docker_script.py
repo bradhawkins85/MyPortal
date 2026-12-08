@@ -1503,3 +1503,103 @@ def test_phone_file_is_private_and_secrets_are_not_printed(tmp_path):
     assert token not in output and passphrase not in output
     password = _setting(tmp_path / "sms-gate.env", "DATABASE__PASSWORD")
     assert password not in output
+
+
+@pytest.mark.parametrize("portal", ["", "https://localhost:8000", "http://127.0.0.1:8080", "https://[::1]"])
+def test_docker_placeholder_portal_url_stores_no_public_url(tmp_path, portal):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text(f"PORTAL_URL={portal}\n")
+    (tmp_path / ".env").write_text("")
+    result = _run(_sms_gate_prelude(tmp_path) + "hostname() { echo box; }\nensure_sms_gate_settings")
+    assert result.returncode == 0, result.stderr
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") is None
+    assert "PORTAL_URL is empty or names this machine" in result.stderr
+    phone = _run(_sms_gate_prelude(tmp_path) + "hostname() { echo box; }\nwrite_sms_gate_phone_file")
+    assert phone.returncode == 0, phone.stderr
+    lines = (tmp_path / "sms-gate-phone.txt").read_text().splitlines()
+    assert "server_address=not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again" in lines
+
+
+def test_docker_public_url_and_phone_file_follow_portal_url(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text("PORTAL_URL=https://old.example.com\n")
+    (tmp_path / ".env").write_text("")
+    steps = _sms_gate_prelude(tmp_path) + "hostname() { echo box; }\nensure_sms_gate_settings && write_sms_gate_phone_file"
+    assert _run(steps).returncode == 0
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") == "https://old.example.com/sms-gate"
+    app_env.write_text(app_env.read_text().replace("https://old.example.com\n", "https://new.example.com\n", 1))
+    result = _run(steps)
+    assert result.returncode == 0, result.stderr
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") == "https://new.example.com/sms-gate"
+    phone = dict(line.split("=", 1) for line in (tmp_path / "sms-gate-phone.txt").read_text().splitlines())
+    assert phone["server_address"] == "https://new.example.com/sms-gate/api/mobile/v1"
+
+
+def test_docker_operator_public_url_is_kept_and_localhost_is_replaced(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    (tmp_path / ".env").write_text("")
+    app_env.write_text("PORTAL_URL=https://portal.example.com\nSMS_GATE_PUBLIC_URL=https://sms.example.com/sms-gate\n")
+    assert _run(_sms_gate_prelude(tmp_path) + "ensure_sms_gate_settings").returncode == 0
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") == "https://sms.example.com/sms-gate"
+    app_env.write_text("PORTAL_URL=https://portal.example.com\nSMS_GATE_PUBLIC_URL=http://localhost:8080/sms-gate\n")
+    assert _run(_sms_gate_prelude(tmp_path) + "ensure_sms_gate_settings").returncode == 0
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") == "https://portal.example.com/sms-gate"
+
+
+def test_docker_second_run_after_a_failed_restart_does_not_restart_the_db(tmp_path):
+    first = _run(_encryption_harness(tmp_path, fail_waits=1) + "ensure_docker_mariadb_encryption || echo rc=$?")
+    assert "rc=1" in first.stdout
+    marker = tmp_path / "mariadb-encryption" / "DISABLED-after-failed-restart"
+    assert marker.exists()
+    assert str(marker) in first.stderr and "delete it to retry" in first.stderr
+    (tmp_path / "calls").unlink()
+    second = _run(_encryption_harness(tmp_path, fail_waits=0) + "ensure_docker_mariadb_encryption")
+    assert second.returncode == 0, second.stderr
+    assert not (tmp_path / "calls").exists()
+    assert (tmp_path / "mariadb-encryption.cnf").read_text() == "# SMS Gate encryption at rest is off.\n"
+    assert str(marker) in second.stderr and "delete that file" in second.stderr
+    marker.unlink()
+    third = _run(_encryption_harness(tmp_path, fail_waits=0) + "ensure_docker_mariadb_encryption")
+    assert third.returncode == 0, third.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart --timeout 60 db"]
+
+
+def test_docker_missing_keyfile_with_encryption_conf_is_not_replaced(tmp_path):
+    harness = _encryption_harness(tmp_path, fail_waits=0)
+    harness += 'sms_gate_encryption_conf > "$MARIADB_CONF_FILE"\n'
+    result = _run(harness + "ensure_docker_mariadb_encryption || echo rc=$?")
+    assert "rc=1" in result.stdout
+    assert "No new key was created" in result.stderr
+    assert not (tmp_path / "mariadb-encryption" / "keyfile").exists()
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("contents", ["", "garbage\n", "1;abc\n"])
+def test_docker_invalid_existing_keyfile_is_not_used(tmp_path, contents):
+    keydir = tmp_path / "mariadb-encryption"
+    keydir.mkdir()
+    (keydir / "keyfile").write_text(contents)
+    result = _run(_encryption_harness(tmp_path, fail_waits=0) + "ensure_docker_mariadb_encryption || echo rc=$?")
+    assert "rc=1" in result.stdout
+    assert "not a MariaDB key file" in result.stderr
+    assert not (tmp_path / "calls").exists()
+    assert "plugin_load_add" not in (tmp_path / "mariadb-encryption.cnf").read_text()
+    assert (keydir / "keyfile").read_text() == contents
+
+
+def test_changed_portal_url_makes_the_upgrade_reapply_sms_gate(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    project_env = tmp_path / ".env"
+    phone = tmp_path / "sms-gate-phone.txt"
+    phone.write_text("done\n")
+    project_env.write_text("SMS_GATE_PUBLIC_URL_WRITTEN=https://old.example.com/sms-gate\n")
+    prelude = f'APP_ENV="{app_env}"; PROJECT_ENV="{project_env}"; SMS_GATE_PHONE_FILE="{phone}"\n'
+    base = "SMS_GATE_URL=http://sms-gate:3000\nSMS_GATE_PUBLIC_URL=https://old.example.com/sms-gate\n"
+    app_env.write_text(base + "PORTAL_URL=https://old.example.com\n")
+    assert _run(prelude + "sms_gate_needs_setup").returncode != 0
+    app_env.write_text(base + "PORTAL_URL=https://new.example.com\n")
+    assert _run(prelude + "sms_gate_needs_setup").returncode == 0
+    app_env.write_text(base.replace("old.example.com", "sms.example.com") + "PORTAL_URL=https://new.example.com\n")
+    assert _run(prelude + "sms_gate_needs_setup").returncode != 0
+    app_env.write_text(base + "PORTAL_URL=https://localhost:8000\n")
+    assert _run(prelude + "sms_gate_needs_setup").returncode != 0

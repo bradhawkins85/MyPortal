@@ -39,6 +39,10 @@ SMS_GATE_DB_NAME="sms_gate"
 SMS_GATE_DB_USER="sms_gate"
 SMS_GATE_ENCRYPTION_DIR="${MYPORTAL_SMS_GATE_ENCRYPTION_DIR:-/etc/mysql/encryption}"
 SMS_GATE_ENCRYPTION_CONF="${MYPORTAL_SMS_GATE_ENCRYPTION_CONF:-/etc/mysql/mariadb.conf.d/60-myportal-encryption.cnf}"
+# Present after MariaDB failed to start with encryption at rest; delete it to retry.
+SMS_GATE_ENCRYPTION_DISABLED="${SMS_GATE_ENCRYPTION_DIR}/DISABLED-after-failed-restart"
+# The SMS_GATE_PUBLIC_URL this script wrote last, so a later PORTAL_URL can replace it.
+SMS_GATE_PUBLIC_URL_STATE="${MYPORTAL_SMS_GATE_PUBLIC_URL_STATE:-${SMS_GATE_CONFIG_DIR}/public-url}"
 SMS_GATE_UNITS=(sms-gate.service sms-gate-worker.service sms-gate-dashboard.service)
 
 # From the releases' checksums.txt files, keyed <version>/<arch>.
@@ -209,12 +213,66 @@ portal_origin() {
   fi
 }
 
-public_url() { printf '%s%s' "$(portal_origin)" "$SMS_GATE_PUBLIC_PATH"; }
+local_address() {
+  # local_address URL: true when URL's host is this machine (localhost,
+  # *.localhost, 127.0.0.1 or ::1).
+  local host
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*) ]] || return 1
+  host=${BASH_REMATCH[1]##*@}
+  if [[ "$host" == \[* ]]; then
+    host=${host#[}
+    host=${host%%]*}
+  else
+    host=${host%%:*}
+  fi
+  host=${host,,}
+  [[ "$host" == localhost || "$host" == *.localhost || "$host" == 127.0.0.1 || "$host" == ::1 ]]
+}
 
-phone_server_address() { printf '%s/api/mobile/v1' "$(public_url)"; }
+public_url() {
+  # <PORTAL_URL scheme://host[:port]>/sms-gate; empty while PORTAL_URL is
+  # empty or names this machine, because the phone could not reach it.
+  local portal
+  portal=$(env_value PORTAL_URL)
+  [[ "$portal" =~ ^https?://[^/]+ ]] || return 0
+  local_address "$portal" && return 0
+  printf '%s%s' "${BASH_REMATCH[0]}" "$SMS_GATE_PUBLIC_PATH"
+}
+
+phone_server_address() {
+  # From the stored SMS_GATE_PUBLIC_URL, as the health check reports it.
+  local public
+  public=$(env_value SMS_GATE_PUBLIC_URL)
+  [[ -n "$public" ]] || return 0
+  printf '%s/api/mobile/v1' "${public%/}"
+}
+
+ensure_public_url() {
+  # SMS_GATE_PUBLIC_URL follows PORTAL_URL: it is written when empty, when it
+  # names this machine, or when it still holds the value this script wrote
+  # last. Any other value was set by the operator and is kept.
+  local wanted current replace=""
+  wanted=$(public_url)
+  if [[ -z "$wanted" ]]; then
+    warn "PORTAL_URL is empty or names this machine, so the SMS Gate phone cannot reach MyPortal yet and SMS_GATE_PUBLIC_URL was not set. Set PORTAL_URL to your public https address and upgrade again."
+    return 0
+  fi
+  current=$(env_value SMS_GATE_PUBLIC_URL)
+  if [[ -n "$current" ]] && { local_address "$current" \
+      || [[ "$current" == "$(cat "$SMS_GATE_PUBLIC_URL_STATE" 2>/dev/null)" ]]; }; then
+    replace="$current"
+  fi
+  env_default SMS_GATE_PUBLIC_URL "$wanted" "$replace"
+  if [[ "$(env_value SMS_GATE_PUBLIC_URL)" == "$wanted" ]]; then
+    mkdir -p "$(dirname "$SMS_GATE_PUBLIC_URL_STATE")"
+    printf '%s\n' "$wanted" >"$SMS_GATE_PUBLIC_URL_STATE"
+  fi
+}
 
 warn_unless_https() {
-  [[ "$(portal_origin)" == https://* ]] \
+  local public
+  public=$(public_url)
+  [[ -z "$public" || "$public" == https://* ]] \
     || warn "PORTAL_URL is not an https:// address; the SMS Gate phone app only accepts https:// webhook URLs. Set PORTAL_URL to your public https address."
 }
 
@@ -261,7 +319,7 @@ private_token() {
 ensure_gateway_settings() {
   managed_sms_gate || return 0
   env_default SMS_GATE_URL "$SMS_GATE_LOCAL_URL"
-  env_default SMS_GATE_PUBLIC_URL "$(public_url)"
+  ensure_public_url
   env_default SMS_GATE_E2E_PASSPHRASE "$(phone_code)"
   if [[ -z "$(env_value SMS_GATE_PRIVATE_TOKEN)" ]]; then
     secret_default "$SMS_GATE_SECRETS" SMS_GATE_PRIVATE_TOKEN "$(phone_code)"
@@ -440,7 +498,8 @@ run_sql() {
   client=$(mariadb_bin) || { warn "no MariaDB or MySQL client found."; return 1; }
   case "$mode" in
     local)
-      "$client" --protocol=socket --batch --skip-column-names || rc=$?
+      # MariaDB's error text can echo a statement holding a password.
+      "$client" --protocol=socket --batch --skip-column-names 2>/dev/null || rc=$?
       ;;
     remote)
       defaults=$(write_client_defaults) || return 1
@@ -642,10 +701,27 @@ wait_for_sms_gate() {
 # ---------------------------------------------------------------------------
 # Encryption at rest (local MariaDB only)
 # ---------------------------------------------------------------------------
+valid_keyfile() {
+  # valid_keyfile FILE: a file_key_management key file holding key 1, with
+  # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
+  [[ -s "$1" ]] || return 1
+  grep -Eq '^1;' "$1" || return 1
+  ! grep -Ev '^[[:space:]]*(#.*)?$' "$1" \
+    | grep -Evq '^[0-9]+;([0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})[[:space:]]*$'
+}
+
 ensure_mariadb_encryption() {
   # Prints "changed" when MariaDB was reconfigured and restarted. Existing,
   # operator-managed key management is left alone.
   local keyfile="${SMS_GATE_ENCRYPTION_DIR}/keyfile" tmp backup="" key active
+  if [[ -e "$SMS_GATE_ENCRYPTION_DISABLED" ]]; then
+    warn "MariaDB encryption at rest stays off because MariaDB failed to start with it earlier (${SMS_GATE_ENCRYPTION_DISABLED}). Fix the cause, then delete that file to try again on the next upgrade."
+    return 0
+  fi
+  if grep -qs 'file_key_management' "$SMS_GATE_ENCRYPTION_CONF" && [[ ! -f "$keyfile" ]]; then
+    warn "MariaDB's encryption settings (${SMS_GATE_ENCRYPTION_CONF}) name ${keyfile}, which is missing. Restore it from your backup before MariaDB restarts: without it MariaDB cannot read its encrypted data. No new key was created."
+    return 1
+  fi
   if [[ ! -f "$SMS_GATE_ENCRYPTION_CONF" ]]; then
     active=$(run_sql local <<<"SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_TYPE = 'ENCRYPTION' AND PLUGIN_STATUS = 'ACTIVE'" 2>/dev/null || true)
     if [[ "$active" =~ ^[0-9]+$ ]] && ((active > 0)); then
@@ -664,6 +740,9 @@ ensure_mariadb_encryption() {
     chown mysql:mysql "$SMS_GATE_ENCRYPTION_DIR" "$keyfile"
     chmod 0500 "$SMS_GATE_ENCRYPTION_DIR"
     info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
+  elif ! valid_keyfile "$keyfile"; then
+    warn "${keyfile} is empty or not a MariaDB key file; encryption at rest was not turned on."
+    return 1
   fi
   tmp=$(mktemp) || return 1
   cat >"$tmp" <<CNF
@@ -695,6 +774,11 @@ CNF
       warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
     else
       warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${SMS_GATE_ENCRYPTION_CONF}). Check 'journalctl -u mariadb' now."
+    fi
+    if : >"$SMS_GATE_ENCRYPTION_DISABLED" 2>/dev/null; then
+      warn "Later upgrades will not try encryption at rest again while ${SMS_GATE_ENCRYPTION_DISABLED} exists; delete it to retry."
+    else
+      warn "could not write ${SMS_GATE_ENCRYPTION_DISABLED}; the next upgrade tries encryption at rest again."
     fi
     return 1
   fi
@@ -739,11 +823,12 @@ warn_if_push_relay_used() {
 
 write_phone_setup() {
   # The phone app's settings, in a root-only file; never printed.
-  local tmp
+  local tmp address
+  address=$(phone_server_address)
   mkdir -p "$SMS_GATE_CONFIG_DIR"
   tmp=$(umask 077 && mktemp "${SMS_GATE_PHONE_SETUP}.XXXXXX") || return 1
   {
-    printf 'server_address=%s\n' "$(phone_server_address)"
+    printf 'server_address=%s\n' "${address:-not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again}"
     printf 'private_token=%s\n' "$(private_token)"
     printf 'encryption_passphrase=%s\n' "$(env_value SMS_GATE_E2E_PASSPHRASE)"
     printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
