@@ -98,6 +98,7 @@
 .cf-audio-controls[hidden] { display: none; }
 .cf-audio-controls .button, .cf-audio-list .button { min-height: 2.75rem; }
 .cf-audio-timer { font-variant-numeric: tabular-nums; }
+.cf-audio-note { flex-basis: 100%; margin: 0; }
 .cf-audio-list { display: flex; flex-direction: column; gap: var(--space-gap-roomy); margin-top: var(--space-gap-roomy); }
 .cf-audio-clip { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-gap-base); padding-block: var(--space-gap-roomy); border-bottom: 1px solid var(--hf-line); min-width: 0; }
 .cf-audio-clip p { margin: 0; overflow-wrap: anywhere; }

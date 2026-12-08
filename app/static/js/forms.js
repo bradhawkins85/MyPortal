@@ -207,7 +207,7 @@
     const maxBytes = 50 * 1024 * 1024;
     const supported = window.isSecureContext && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
     let clips = [], recorder = null, stream = null, interval = null;
-    let busy = false, generation = 0, sequence = 0;
+    let busy = false, generation = 0, sequence = 0, wakeLock = null;
     // Recorded clips live in memory and join uploads in FormData. Preserve native
     // required validation for the no-JavaScript fallback in the template.
     input.required = false;
@@ -222,7 +222,29 @@
       record.disabled = busy || submitting || clips.length >= maxClips;
       list.querySelectorAll('button').forEach((button) => { button.disabled = busy || submitting; });
     };
+    // Keep the screen on while recording: a sleeping device suspends the page and
+    // stops the recorder. Browsers drop the lock when the page is hidden, so it is
+    // requested again when the page becomes visible during a recording.
+    const recording = () => !!stream && !!recorder && recorder.state === 'recording';
+    const requestWakeLock = async () => {
+      if (wakeLock || !navigator.wakeLock || document.visibilityState !== 'visible' || !recording()) return;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (wakeLock || !recording()) { lock.release().catch(() => {}); return; }
+        wakeLock = lock;
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; }, { once: true });
+      } catch (error) { /* unsupported, denied or low battery: record without it */ }
+    };
+    const releaseWakeLock = () => {
+      const lock = wakeLock;
+      wakeLock = null;
+      if (lock) lock.release().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
+    });
     const releaseMicrophone = () => {
+      releaseWakeLock();
       clearInterval(interval);
       interval = null;
       if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -300,6 +322,7 @@
           reset(false); say('Recording failed. Try again or upload an audio file.', true);
         });
         current.start(1000);
+        requestWakeLock();
         const started = Date.now();
         timer.textContent = '0:00'; timer.hidden = false;
         interval = setInterval(() => {
