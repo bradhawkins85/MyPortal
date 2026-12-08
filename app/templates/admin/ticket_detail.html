@@ -558,22 +558,8 @@
                       aria-describedby="ticket-sms-contact-help"
                     />
                     <p class="form-help" id="ticket-sms-contact-help" style="margin-top: 4px;">
-                      One or more mobile numbers, separated by commas. Texts from these numbers are added to this ticket when the sender isn't a MyPortal contact.
+                      One or more mobile numbers, separated by commas. Texts from these numbers are added to this ticket when the sender isn't a MyPortal contact, and replies can be sent to them by SMS.
                     </p>
-                    <div class="form-field form-field--checkbox">
-                      <label class="checkbox" for="ticket-sms-enabled-detail">
-                        <input type="hidden" name="smsEnabledPresent" value="1" form="ticket-details-form" />
-                        <input
-                          id="ticket-sms-enabled-detail"
-                          type="checkbox"
-                          name="smsEnabled"
-                          value="1"
-                          form="ticket-details-form"
-                          {% if ticket.sms_enabled %}checked{% endif %}
-                        />
-                        <span>Enable SMS for this ticket</span>
-                      </label>
-                    </div>
                   </dd>
                 </div>
                 <div class="definition-list__item">
@@ -1555,7 +1541,7 @@
               {% endif %}
               <div class="ticket-reply-context" aria-label="Reply delivery details">
                 <span><strong>To:</strong> {{ ticket_requester_lookup_name or 'Requester' }}</span>
-                <span><strong>Channel:</strong> Email</span>
+                <span><strong>Channel:</strong> <span data-reply-channel>{% if ticket_reply_sms and ticket_reply_sms.default_on %}Email and SMS{% else %}Email{% endif %}</span></span>
                 <span data-reply-visibility><strong>Visibility:</strong> Public reply</span>
               </div>
               <div class="ticket-reply-compose-grid">
@@ -1703,6 +1689,20 @@
                 </div>
                 <p class="form-help" data-reply-email-recipients-help>Untick Watchers when the reply is only meant for the requester.</p>
               </fieldset>
+              {% if ticket_reply_sms and ticket_reply_sms.available %}
+              <div class="form-field ticket-reply-sms" data-reply-sms data-reply-sms-image-types="image/jpeg image/png image/gif image/webp image/heic image/heif">
+                <label class="toggle" for="ticket-reply-send-sms">
+                  <input type="checkbox" id="ticket-reply-send-sms" name="sendSms" value="1"
+                    aria-describedby="ticket-reply-sms-help" data-reply-sms-toggle
+                    {% if ticket_reply_sms.default_on %}checked{% endif %} />
+                  <span>Send as SMS</span>
+                </label>
+                <p class="form-help" id="ticket-reply-sms-help">
+                  {% if ticket_reply_sms.default_on %}Texts this reply to {{ ticket_reply_sms.numbers | join(', ') }}. Pictures go as a picture message; formatting is removed.{% else %}SMS was switched off for this ticket. Turn this on to text this reply to {{ ticket_reply_sms.numbers | join(', ') }}.{% endif %}
+                </p>
+                <p class="form-help ticket-reply-sms__warning" role="status" aria-live="polite" data-reply-sms-skipped hidden></p>
+              </div>
+              {% endif %}
               <div class="form-field form-field--checkbox">
                 <label class="checkbox">
                   <input type="checkbox" name="isInternal" value="true" data-ticket-reply-cache-field />
@@ -1848,7 +1848,7 @@
               </div>
               <p class="form-help">Toggle reply types to show or hide them. Your selection is saved across tickets in this browser. Select Billable or Non-billable minutes to show only matching time entries alongside the reply type filters.</p>
               {% if ticket_timeline_entries %}
-                <div class="timeline timeline--conversation" data-ticket-timeline data-ticket-id="{{ ticket.id }}">
+                <div class="timeline timeline--conversation" data-ticket-timeline data-ticket-id="{{ ticket.id }}" data-reply-sms-status-url="/api/tickets/{{ ticket.id }}/sms-status">
                   {% for timeline_entry in ticket_timeline_entries %}
                     {% if timeline_entry.type == 'call_recording' %}
                       {% set recording = timeline_entry %}
@@ -2009,6 +2009,10 @@
                                   {{ _badge_html|safe }}
                                 {% endif %}
                               {% endif %}
+                              {% set sms_status = ticket_reply_sms_statuses.get(reply.id) if ticket_reply_sms_statuses else none %}
+                              {% if sms_status %}
+                                <span class="status status--{{ sms_status.variant }}" data-reply-sms-status data-reply-id="{{ reply.id }}" data-state="{{ sms_status.state }}" title="{% for recipient in sms_status.recipients %}{{ recipient.masked_number }}: {{ recipient.state }}{% if recipient.error %} ({{ recipient.error }}){% endif %}{% if not loop.last %}&#10;{% endif %}{% endfor %}">{{ sms_status.label }}</span>
+                              {% endif %}
                             </span>
                             <span
                               class="timeline__meta timeline__meta-group"
@@ -2050,6 +2054,17 @@
                           </div>
                         </header>
                         <div class="timeline__body">
+                          {% if sms_status and sms_status.state == 'failed' %}
+                            <div class="timeline__sms-error" role="status" aria-live="polite" data-reply-sms-error data-reply-id="{{ reply.id }}">
+                              <span data-reply-sms-error-text>{{ sms_status.error or 'The SMS could not be sent.' }}</span>
+                              {% if sms_status.can_retry %}
+                                <form method="post" action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/sms/retry" data-reply-sms-retry>
+                                  <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
+                                  <button type="submit" class="button button--small button--secondary">Retry</button>
+                                </form>
+                              {% endif %}
+                            </div>
+                          {% endif %}
                           <div
                             class="timeline__message"
                             data-timeline-message
@@ -2072,6 +2087,28 @@
                           >
                             Expand message
                           </button>
+                          {% if reply.attachments %}
+                          <ul class="timeline__attachments" data-reply-attachments aria-label="Attachments">
+                            {% for a in reply.attachments %}
+                            <li class="timeline__attachment">
+                              {% if (a.mime_type or '').startswith('image/') %}
+                              <a href="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download" target="_blank" rel="noopener">
+                                <img
+                                  class="timeline__attachment-thumb"
+                                  src="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download?preview=true"
+                                  alt="{{ a.original_filename }}"
+                                  width="64"
+                                  height="64"
+                                  loading="lazy"
+                                >
+                              </a>
+                              {% else %}
+                              <a class="timeline__attachment-link" href="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download">{{ a.original_filename }}</a>
+                              {% endif %}
+                            </li>
+                            {% endfor %}
+                          </ul>
+                          {% endif %}
                         </div>
                       </article>
                     {% endif %}
@@ -2402,6 +2439,7 @@
   <script src="{{ static_url('/static/js/purify.min.js') }}" defer></script>
   <script src="{{ static_url('/static/js/rich_text_editor.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_reply_cache.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/ticket_reply_sms.js') }}" defer></script>
   {% if remote_control_providers %}<script src="{{ static_url('/static/js/rmm_remote_control.js') }}" defer></script>{% endif %}
   <script src="{{ static_url('/static/js/call_summary.js') }}" defer></script>
   <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}" defer></script>

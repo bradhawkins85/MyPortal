@@ -222,6 +222,7 @@ async def save_uploaded_file(
     file: UploadFile,
     access_level: str,
     uploaded_by_user_id: int | None,
+    reply_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Save an uploaded file and create database record.
@@ -231,6 +232,7 @@ async def save_uploaded_file(
         file: The uploaded file
         access_level: Access level (open, closed, restricted)
         uploaded_by_user_id: User ID of uploader
+        reply_id: Optional ticket reply the file belongs to
     
     Returns:
         The created attachment record
@@ -293,6 +295,7 @@ async def save_uploaded_file(
             mime_type=resolved_mime,
             access_level=access_level,
             uploaded_by_user_id=uploaded_by_user_id,
+            reply_id=reply_id,
         )
         return attachment
     except Exception as e:
@@ -311,6 +314,7 @@ async def save_file_bytes(
     mime_type: str | None,
     access_level: str,
     uploaded_by_user_id: int | None,
+    reply_id: int | None = None,
 ) -> dict[str, Any]:
     """Save raw file bytes and create a ticket attachment record."""
     upload_name = original_filename or "upload"
@@ -357,6 +361,7 @@ async def save_file_bytes(
             mime_type=resolved_mime,
             access_level=access_level,
             uploaded_by_user_id=uploaded_by_user_id,
+            reply_id=reply_id,
         )
     except Exception as e:
         log_error(f"Failed to create attachment record: {e}")

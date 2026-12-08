@@ -20,6 +20,10 @@ def _stub_helpers(monkeypatch):
     async def keep(ticket, *_a, **_k):
         return ticket
 
+    async def no_replies(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "list_replies", no_replies)
     monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", none)
     monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", none)

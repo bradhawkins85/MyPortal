@@ -379,7 +379,17 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_d
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(main.tickets_repo, "list_watchers", AsyncMock(return_value=[]))
-    monkeypatch.setattr(main.attachments_repo, "list_attachments", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        main.attachments_repo,
+        "list_attachments",
+        AsyncMock(
+            return_value=[
+                {"id": 8, "reply_id": 10, "original_filename": "b.pdf", "file_size": 3, "mime_type": "application/pdf"},
+                {"id": 7, "reply_id": 10, "original_filename": "a.png", "file_size": 2, "mime_type": "image/png"},
+                {"id": 6, "reply_id": None, "original_filename": "c.txt", "file_size": 1, "mime_type": "text/plain"},
+            ]
+        ),
+    )
     monkeypatch.setattr(main.tickets_repo, "list_ticket_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.tickets_repo, "list_ticket_suggested_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(
@@ -447,6 +457,7 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_d
     assert [entry["type"] for entry in timeline] == ["call_recording", "reply"]
     assert timeline[0]["id"] == 99
     assert timeline[1]["id"] == 10
+    assert [item["id"] for item in timeline[1]["attachments"]] == [7, 8]
     assert timeline[0]["call_date"] == datetime(2025, 1, 1, 11, 0, tzinfo=timezone.utc)
 
 
@@ -601,40 +612,87 @@ def _patch_details_update(monkeypatch):
     return update_mock
 
 
+def _patch_stored_sms(monkeypatch, *, sms_contact, sms_enabled):
+    monkeypatch.setattr(
+        main.tickets_repo,
+        "get_ticket",
+        AsyncMock(
+            return_value={
+                "id": 12,
+                "subject": "SMS",
+                "priority": "normal",
+                "status": "open",
+                "company_id": None,
+                "sms_contact": sms_contact,
+                "sms_enabled": sms_enabled,
+            }
+        ),
+    )
+
+
 @pytest.mark.anyio("asyncio")
-async def test_admin_update_ticket_details_saves_sms_contact_and_toggle(monkeypatch):
+async def test_admin_update_ticket_details_new_sms_contact_enables_sms(monkeypatch):
     update_mock = _patch_details_update(monkeypatch)
+    _patch_stored_sms(monkeypatch, sms_contact=None, sms_enabled=0)
     request = _details_request(
-        [
-            ("subject", "SMS"),
-            ("status", "open"),
-            ("priority", "normal"),
-            ("smsContact", "+61 400 000 000, 0400-111-222"),
-            ("smsEnabledPresent", "1"),
-            ("smsEnabled", "1"),
-        ]
+        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", "+61 400 000 000")]
     )
 
     response = await admin_routes.admin_update_ticket_details(12, request)
 
     assert response.status_code == status.HTTP_303_SEE_OTHER
     fields = update_mock.await_args.kwargs
-    assert fields["sms_contact"] == "+61400000000, 0400111222"
+    assert fields["sms_contact"] == "+61400000000"
     assert fields["sms_enabled"] == 1
 
 
 @pytest.mark.anyio("asyncio")
-async def test_admin_update_ticket_details_unchecked_sms_disables(monkeypatch):
+async def test_admin_update_ticket_details_unchanged_contact_keeps_opt_out(monkeypatch):
     update_mock = _patch_details_update(monkeypatch)
+    _patch_stored_sms(monkeypatch, sms_contact="+61400000000", sms_enabled=0)
     request = _details_request(
-        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", ""), ("smsEnabledPresent", "1")]
+        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", "+61 400-000-000")]
+    )
+
+    await admin_routes.admin_update_ticket_details(12, request)
+
+    fields = update_mock.await_args.kwargs
+    assert fields["sms_contact"] == "+61400000000"
+    assert "sms_enabled" not in fields
+
+
+@pytest.mark.anyio("asyncio")
+async def test_admin_update_ticket_details_ignores_legacy_sms_enabled_fields(monkeypatch):
+    update_mock = _patch_details_update(monkeypatch)
+    _patch_stored_sms(monkeypatch, sms_contact="+61400000000", sms_enabled=1)
+    request = _details_request(
+        [
+            ("subject", "SMS"),
+            ("status", "open"),
+            ("priority", "normal"),
+            ("smsContact", "+61400000000"),
+            ("smsEnabledPresent", "1"),
+        ]
+    )
+
+    await admin_routes.admin_update_ticket_details(12, request)
+
+    assert "sms_enabled" not in update_mock.await_args.kwargs
+
+
+@pytest.mark.anyio("asyncio")
+async def test_admin_update_ticket_details_clearing_contact_leaves_sms_enabled(monkeypatch):
+    update_mock = _patch_details_update(monkeypatch)
+    _patch_stored_sms(monkeypatch, sms_contact="+61400000000", sms_enabled=1)
+    request = _details_request(
+        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", "")]
     )
 
     await admin_routes.admin_update_ticket_details(12, request)
 
     fields = update_mock.await_args.kwargs
     assert fields["sms_contact"] is None
-    assert fields["sms_enabled"] == 0
+    assert "sms_enabled" not in fields
 
 
 @pytest.mark.anyio("asyncio")

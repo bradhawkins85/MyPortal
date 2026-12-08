@@ -63,6 +63,9 @@ def _failure_text(exc: Exception) -> str:
     return "SMS Gate unreachable"
 
 
+clean_numbers = _clean_numbers
+
+
 async def send_message(
     *,
     phone_numbers: Sequence[str],
@@ -73,6 +76,8 @@ async def send_message(
     ticket_reply_id: int | None = None,
     sent_by_user_id: int | None = None,
     client: SMSGateClient | None = None,
+    existing_log_ids: Sequence[int] | None = None,
+    note: str | None = None,
 ) -> SendResult:
     numbers = _clean_numbers(phone_numbers)
     if not numbers:
@@ -81,6 +86,8 @@ async def send_message(
     client = client or SMSGateClient(config)
 
     log_ids: list[int] = []
+    if existing_log_ids is not None and len(existing_log_ids) == len(numbers):
+        log_ids.extend(int(log_id) for log_id in existing_log_ids)
     try:
         return await _send_and_log(
             numbers=numbers,
@@ -93,6 +100,7 @@ async def send_message(
             config=config,
             client=client,
             log_ids=log_ids,
+            note=note,
         )
     except Exception:
         for log_id in log_ids:
@@ -122,21 +130,29 @@ async def _send_and_log(
     config: SMSGateConfig,
     client: SMSGateClient,
     log_ids: list[int],
+    note: str | None = None,
 ) -> SendResult:
-    for number in numbers:
-        log_ids.append(
-            await sms_messages.create_message(
-                direction="outbound",
-                phone_number=number,
-                body=text,
-                status="queued",
-                source=source,
-                media_count=len(attachments),
-                ticket_id=ticket_id,
-                ticket_reply_id=ticket_reply_id,
-                sent_by_user_id=sent_by_user_id,
+    if log_ids:
+        for log_id in log_ids:
+            await sms_messages.set_media_count(log_id, len(attachments))
+    else:
+        for number in numbers:
+            log_ids.append(
+                await sms_messages.create_message(
+                    direction="outbound",
+                    phone_number=number,
+                    body=text,
+                    status="queued",
+                    source=source,
+                    media_count=len(attachments),
+                    ticket_id=ticket_id,
+                    ticket_reply_id=ticket_reply_id,
+                    sent_by_user_id=sent_by_user_id,
+                )
             )
-        )
+    if note:
+        for log_id in log_ids:
+            await sms_messages.update_status(log_id, status="queued", error=note)
 
     event = await webhook_monitor.create_manual_event(
         name="module.sms-gateway.send" if source == "automation" else "sms-gate.send",

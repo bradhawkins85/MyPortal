@@ -12263,6 +12263,19 @@ async def _render_ticket_detail(
             raise
         ticket_approval_workflow = None
 
+    try:
+        from app.services.sms_gate import ticket_replies as sms_ticket_replies
+
+        ticket_reply_sms = await sms_ticket_replies.reply_sms_option(ticket)
+    except Exception as exc:  # pragma: no cover - the reply box works without SMS
+        log_error("Unable to work out the SMS option for the reply box", ticket_id=ticket_id, error_type=type(exc).__name__)
+        ticket_reply_sms = None
+    try:
+        ticket_reply_sms_statuses = await sms_ticket_replies.reply_sms_statuses(ticket_id)
+    except Exception as exc:  # pragma: no cover - the timeline works without SMS status
+        log_error("Unable to load SMS delivery status for ticket replies", ticket_id=ticket_id, error_type=type(exc).__name__)
+        ticket_reply_sms_statuses = {}
+
     sanitized_description = sanitize_rich_text(str(ticket.get("description") or ""))
     ticket = {
         **ticket,
@@ -12459,6 +12472,12 @@ async def _render_ticket_detail(
             }
         )
 
+    attachments_by_reply: dict[int, list[dict[str, Any]]] = {}
+    for formatted in sorted(formatted_attachments, key=lambda item: item.get("id") or 0):
+        linked_reply_id = formatted.get("reply_id")
+        if linked_reply_id is not None:
+            attachments_by_reply.setdefault(int(linked_reply_id), []).append(formatted)
+
     total_billable_minutes = 0
     total_non_billable_minutes = 0
     enriched_replies: list[dict[str, Any]] = []
@@ -12521,6 +12540,7 @@ async def _render_ticket_detail(
                 "is_email_delivered": is_email_delivered,
                 "is_email_bounced": is_email_bounced,
                 "recipient_count": recipient_count_for_reply,
+                "attachments": attachments_by_reply.get(int(reply["id"]), []) if reply.get("id") is not None else [],
                 "is_split_hidden": bool(reply.get("is_split_hidden")),
                 "split_to_ticket_id": reply.get("split_to_ticket_id"),
                 "split_to_ticket_number": reply.get("split_to_ticket_number"),
@@ -12956,6 +12976,8 @@ async def _render_ticket_detail(
         ],
         "ticket_status_label_map": status_label_map,
         "ticket_public_status_map": public_status_map,
+        "ticket_reply_sms": ticket_reply_sms,
+        "ticket_reply_sms_statuses": ticket_reply_sms_statuses,
         "ticket_reply_default_status": reply_default_status,
         "ticket_company_options": companies,
         "ticket_user_options": technician_users,

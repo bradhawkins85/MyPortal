@@ -213,3 +213,20 @@ def test_migration_defines_table():
     assert "CREATE TABLE IF NOT EXISTS sms_messages" in text
     assert "public_id CHAR(32) NOT NULL" in text
     Database()._migration_metadata(path)
+
+
+@pytest.mark.asyncio
+async def test_list_ticket_reply_messages_decrypts_and_binds(sms_settings, captured):
+    calls, state = captured
+    await sms_messages.create_message(
+        direction="outbound", phone_number="+61400123456", body="reply text",
+        status="queued", source="ticket_reply", ticket_id=12, ticket_reply_id=7,
+    )
+    state["rows"] = [_row_from_insert(calls[0][1], calls[0][2])]
+    rows = await sms_messages.list_ticket_reply_messages(12)
+    _, query, params = calls[-1]
+    assert "ticket_id = ?" in query and "ticket_reply_id IS NOT NULL" in query
+    assert query.rstrip().endswith("ORDER BY id ASC")
+    assert params == ("outbound", 12)
+    assert rows[0]["body"] == "reply text"
+    assert rows[0]["phone_number"] == "+61400123456"

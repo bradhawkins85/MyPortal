@@ -130,6 +130,13 @@ async def update_status(
     await db.execute(query, tuple(params))
 
 
+async def set_media_count(message_id: int, media_count: int) -> None:
+    await db.execute(
+        "UPDATE sms_messages SET media_count = ? WHERE id = ?",
+        (media_count, message_id),
+    )
+
+
 async def link_ticket(
     message_id: int, *, ticket_id: int, ticket_reply_id: int | None
 ) -> None:
@@ -149,15 +156,8 @@ def _decrypt_field(row: dict[str, Any], column: str, purpose: str) -> tuple[str 
         return None, True
 
 
-async def get_message(message_id: int) -> dict[str, Any] | None:
-    """Fetch one message with decrypted fields.
-
-    A field that cannot be decrypted comes back as ``None`` with
-    ``decrypt_error`` set, so rendering a log never fails on one bad row.
-    """
-    row = await db.fetch_one(_SELECT_COLUMNS + "WHERE id = ?", (message_id,))
-    if not row:
-        return None
+def _decrypt_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Decrypt a log row; undecryptable fields become ``None`` with ``decrypt_error``."""
     data = dict(row)
     failed = False
     for column, purpose, key in (
@@ -172,3 +172,26 @@ async def get_message(message_id: int) -> dict[str, Any] | None:
     if failed:
         data["decrypt_error"] = True
     return data
+
+
+async def get_message(message_id: int) -> dict[str, Any] | None:
+    """Fetch one message with decrypted fields.
+
+    A field that cannot be decrypted comes back as ``None`` with
+    ``decrypt_error`` set, so rendering a log never fails on one bad row.
+    """
+    row = await db.fetch_one(_SELECT_COLUMNS + "WHERE id = ?", (message_id,))
+    if not row:
+        return None
+    return _decrypt_row(dict(row))
+
+
+async def list_ticket_reply_messages(ticket_id: int) -> list[dict[str, Any]]:
+    """Outbound messages sent for a ticket's replies, decrypted, oldest first."""
+    rows = await db.fetch_all(
+        _SELECT_COLUMNS
+        + "WHERE direction = ? AND ticket_id = ? AND ticket_reply_id IS NOT NULL "
+        "ORDER BY id ASC",
+        ("outbound", ticket_id),
+    )
+    return [_decrypt_row(dict(row)) for row in rows]

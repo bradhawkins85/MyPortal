@@ -170,7 +170,9 @@ def test_ticket_sms_migration_adds_columns_and_backfills():
 def test_ticket_details_form_has_sms_fields():
     template = Path("app/templates/admin/ticket_detail.html").read_text()
     assert 'name="smsContact"' in template
-    assert 'name="smsEnabled"' in template
+    assert 'name="smsEnabled"' not in template
+    assert "Enable SMS for this ticket" not in template
+    assert "smsEnabledPresent" not in template
     flow = Path("app/static/js/automation_flow.js").read_text()
     assert "'ticket.sms_enabled'" in flow
     assert "'ticket.sms_contact'" in flow

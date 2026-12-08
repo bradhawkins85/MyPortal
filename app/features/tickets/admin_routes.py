@@ -34,7 +34,7 @@ import re
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -76,6 +76,8 @@ from app.services import rag_index as rag_index_service
 from app.services import rag_retrieval
 from app.services import tickets as tickets_service
 from app.services import ticket_sms
+from app.services.sms_gate import config as sms_gate_config
+from app.services.sms_gate import ticket_replies as ticket_reply_sms
 from app.services import ticket_reply_suggestions as reply_suggestion_service
 from app.services import ticket_shipment_tracking as shipment_watch_service
 from app.services import message_templates as message_template_service
@@ -1676,9 +1678,6 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     category_value = _clean_text(form.get("category")) or None
     external_reference = _clean_text(form.get("externalReference")) or None
     sms_contact_raw = form.get("smsContact")
-    sms_enabled_value: bool | None = None
-    if form.get("smsEnabledPresent") is not None:
-        sms_enabled_value = ticket_sms.is_sms_enabled(_clean_text(form.get("smsEnabled")))
     sms_contact_value: str | None = None
     if sms_contact_raw is not None:
         try:
@@ -1925,8 +1924,13 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     }
     if sms_contact_raw is not None:
         update_fields["sms_contact"] = sms_contact_value
-    if sms_enabled_value is not None:
-        update_fields["sms_enabled"] = 1 if sms_enabled_value else 0
+        if sms_contact_value:
+            try:
+                stored_sms_contact = ticket_sms.normalise_sms_contact(ticket.get("sms_contact"))
+            except ValueError:
+                stored_sms_contact = None
+            if sms_contact_value != stored_sms_contact:
+                update_fields["sms_enabled"] = 1
 
     raw_asset_values = form.getlist("assetIds") if hasattr(form, "getlist") else []
     selected_asset_ids: list[int] = []
@@ -2530,6 +2534,73 @@ def _reply_email_choice(form: Any, field: str) -> bool:
     return str(form.get(field, "")).lower() in {"1", "true", "on", "yes"}
 
 
+_SMS_SKIPPED_PREFIX = "Reply posted, but it wasn't sent by SMS: "
+
+
+async def _send_reply_by_sms(
+    ticket: Mapping[str, Any],
+    *,
+    reply_id: int,
+    reply_html: str,
+    attachments: Sequence[Mapping[str, Any]],
+    sent_by_user_id: int | None,
+) -> tuple[str, bool]:
+    """Schedule the SMS for a saved reply; returns ``(flash text, is_warning)``.
+
+    The reply is already stored, so any problem here becomes a warning and
+    never an error response. No numbers or message text are logged.
+    """
+
+    ticket_id = int(ticket["id"])
+    try:
+        option = await ticket_reply_sms.reply_sms_option(ticket)
+        if not option.available:
+            return (
+                _SMS_SKIPPED_PREFIX + "this ticket has no SMS numbers or SMS Gate isn't set up.",
+                True,
+            )
+        try:
+            sms_gate_config.require_config()
+        except sms_gate_config.SMSGateNotConfigured:
+            return _SMS_SKIPPED_PREFIX + "SMS Gate isn't fully set up.", True
+        from app.services.modules import _sms_plain_text
+
+        text = _sms_plain_text(reply_html)
+        pictures, not_sent = ticket_reply_sms.split_pictures(attachments)
+        if not text and not pictures:
+            return "Reply posted, but there was nothing to send by SMS.", True
+        pending_log_ids = await ticket_reply_sms.queue_reply_sms(
+            ticket_id=ticket_id,
+            reply_id=reply_id,
+            text=text,
+            phone_numbers=option.numbers,
+            sent_by_user_id=sent_by_user_id,
+        )
+        ticket_reply_sms.schedule_reply_sms(
+            ticket_id=ticket_id,
+            reply_id=reply_id,
+            text=text,
+            phone_numbers=option.numbers,
+            attachment_ids=[int(item["id"]) for item in attachments if item.get("id") is not None],
+            sent_by_user_id=sent_by_user_id,
+            pending_log_ids=pending_log_ids,
+        )
+        if not ticket.get("sms_enabled"):
+            await tickets_repo.update_ticket(ticket_id, sms_enabled=1)
+    except Exception as exc:
+        log_error(
+            "Failed to send ticket reply by SMS",
+            ticket_id=ticket_id,
+            error_type=type(exc).__name__,
+        )
+        return _SMS_SKIPPED_PREFIX + "something went wrong while sending.", True
+    message = "Reply posted and sending by SMS."
+    names = [str(item.get("original_filename") or "file") for item in not_sent]
+    if names:
+        message += " These files stay on the ticket only: " + ", ".join(names) + "."
+    return message, False
+
+
 @router.post("/admin/tickets/{ticket_id:int}/replies", response_class=HTMLResponse)
 async def admin_create_ticket_reply(ticket_id: int, request: Request):
     main_module = _main()
@@ -2544,6 +2615,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
     is_not_resolution_step = str(form.get("isNotResolutionStep", "")).lower() in {"1", "true", "on", "yes"}
     if is_not_resolution_step:
         is_resolution_step = False
+    send_sms = not is_internal and str(form.get("sendSms", "")).lower() in {"1", "true", "on", "yes"}
     email_requester = _reply_email_choice(form, "emailRequester")
     email_watchers = _reply_email_choice(form, "emailWatchers")
     minutes_input_raw = form.get("minutesSpent", "")
@@ -2672,7 +2744,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
                 author_id_for_inline = int(author_id_for_inline)
             except (TypeError, ValueError, AttributeError):
                 author_id_for_inline = None
-        body_raw, _inline_attachments = await attachments_service.persist_inline_images_for_ticket_body(
+        body_raw, inline_attachments = await attachments_service.persist_inline_images_for_ticket_body(
             ticket_id,
             body_raw,
             access_level="closed",
@@ -2698,6 +2770,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
         )
 
     has_failed_attachments = False
+    sms_note: tuple[str, bool] | None = None
     try:
         author_id = current_user.get("id")
         if not isinstance(author_id, int):
@@ -2716,6 +2789,12 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             is_resolution_step=is_resolution_step,
             is_not_resolution_step=is_not_resolution_step,
         )
+        created_reply_id = created_reply.get("id") if created_reply else None
+        if created_reply_id is not None and inline_attachments:
+            await attachments_repo.link_to_reply(
+                [int(item["id"]) for item in inline_attachments if item.get("id") is not None],
+                int(created_reply_id),
+            )
         mentioned_user_ids = await _valid_mentioned_user_ids(ticket, _parse_mentioned_user_ids(form))
         if mentioned_user_ids:
             await tickets_repo.bulk_add_watchers(ticket_id, mentioned_user_ids)
@@ -2731,6 +2810,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
                             file=attachment,
                             access_level="closed",
                             uploaded_by_user_id=author_id,
+                            reply_id=int(created_reply_id) if created_reply_id is not None else None,
                         )
                         if saved_attachment:
                             reply_attachments.append(saved_attachment)
@@ -2772,6 +2852,14 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             actor=current_user,
             reply=reply_event_payload,
         )
+        if send_sms and created_reply_id is not None:
+            sms_note = await _send_reply_by_sms(
+                ticket,
+                reply_id=int(created_reply_id),
+                reply_html=sanitized_body.html,
+                attachments=[*inline_attachments, *reply_attachments],
+                sent_by_user_id=author_id,
+            )
     except Exception as exc:  # pragma: no cover - defensive logging
         log_error("Failed to create ticket reply", error=str(exc))
         return await main_module._render_ticket_detail(
@@ -2782,9 +2870,17 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
     message_text = "Reply posted."
-    if has_failed_attachments:
+    variant: Literal["success", "warning"] = "success"
+    if sms_note is not None:
+        note_text, note_is_warning = sms_note
+        message_text = note_text
+        if note_is_warning:
+            variant = "warning"
+        if has_failed_attachments:
+            message_text += " Some attachments also failed to upload."
+    elif has_failed_attachments:
         message_text = "Reply posted, but some attachments failed to upload."
-    return flash_redirect(f"/admin/tickets/{ticket_id}", message_text, "success")
+    return flash_redirect(f"/admin/tickets/{ticket_id}", message_text, variant)
 
 
 # ---------------------------------------------------------------------------
