@@ -199,11 +199,14 @@ try {
                 $session = New-Object -ComObject Microsoft.Update.Session
                 $session.ClientApplicationID = 'MyPortal Patch Management'
                 $searcher = $session.CreateUpdateSearcher()
+                # Driver updates are only searched for when the policy installs them.
+                $includeDrivers = @($plan.windows.categories) -contains 'Drivers'
+                $typeFilter = if ($includeDrivers) { '' } else { " and Type='Software'" }
                 if ($plan.feature_upgrade) {
                     # Include optional and hidden offers for route selection. Hidden
                     # and optional quality updates are still excluded from policy installs.
-                    $found = Search-MyPortalFeatureOffers $searcher "IsInstalled=0 and Type='Software'"
-                } else { $found = $searcher.Search("IsInstalled=0 and IsHidden=0 and Type='Software'") }
+                    $found = Search-MyPortalFeatureOffers $searcher "IsInstalled=0$typeFilter"
+                } else { $found = $searcher.Search("IsInstalled=0 and IsHidden=0$typeFilter") }
                 $updates = New-Object -ComObject Microsoft.Update.UpdateColl
                 $cutoff = (Get-Date).ToUniversalTime().AddDays(-[int]$plan.windows.deferral_days)
                 # Stable category IDs avoid localized Windows category names.
@@ -213,6 +216,7 @@ try {
                     'Update Rollups' = '28bc880e-0592-4cbf-8f95-c79b17911d5f'
                     'Updates' = 'cd5ffd1e-e932-4e3a-bf74-18bf0b1bbd83'
                     'Definition Updates' = 'e0789628-ce08-4437-be74-2495b842f43b'
+                    'Drivers' = 'ebfc1fc5-71a4-4f7b-9aca-3b9a503104a0'
                 }
                 $allowed = @($plan.windows.categories | ForEach-Object { $ids[$_] })
                 $blocks = Get-MyPortalUpdateBlocks
@@ -237,7 +241,9 @@ try {
                         if (Test-MyPortalUpdateBlocked $update $blocks) { Write-Output "Blocked in MyPortal, skipped: $($update.Title)"; continue }
                         if ($update.IsHidden -or $update.DeploymentAction -eq 4 -or
                             (Test-MyPortalFeatureUpdate $update $myPortalFeatureReleases)) { continue }
-                        $match = @($update.Categories | Where-Object { $allowed -contains $_.CategoryID }).Count -gt 0
+                        # Driver offers (update type 2) do not always carry the Drivers classification.
+                        $match = @($update.Categories | Where-Object { $allowed -contains $_.CategoryID }).Count -gt 0 -or
+                            ($includeDrivers -and [int]$update.Type -eq 2)
                         if ($match -and $update.LastDeploymentChangeTime.ToUniversalTime() -le $cutoff -and
                             -not $update.InstallationBehavior.CanRequestUserInput) {
                             if (-not $update.EulaAccepted) { $update.AcceptEula() }
@@ -257,7 +263,8 @@ try {
                 $session = New-Object -ComObject Microsoft.Update.Session
                 $session.ClientApplicationID = 'MyPortal Patch Management'
                 # A technician may choose an update someone hid on the device; blocked ones are never installed.
-                $found = $session.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Software'")
+                # Drivers are included so a technician can install a driver update listed on the asset page.
+                $found = $session.CreateUpdateSearcher().Search("IsInstalled=0")
                 $updates = New-Object -ComObject Microsoft.Update.UpdateColl
                 $blocks = Get-MyPortalUpdateBlocks
                 foreach ($update in $found.Updates) {

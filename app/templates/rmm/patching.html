@@ -189,8 +189,8 @@
               {% if errors.get('target_release') %}<p class="form-help form-help--error" id="patch-release-error">{{ errors.target_release }}</p>{% endif %}
             </div>
             <fieldset aria-describedby="patch-categories-help">
-              <legend class="form-label">Quality update categories</legend>
-              <p class="form-help" id="patch-categories-help">With a target release selected, leave these unchecked to install only feature updates and their prerequisites.</p>
+              <legend class="form-label">Update categories</legend>
+              <p class="form-help" id="patch-categories-help">Select <strong>Drivers</strong> to also install driver updates Windows Update offers the device. With a target release selected, leave these unchecked to install only feature updates and their prerequisites.</p>
               {% for category in categories %}<label class="checkbox"><input type="checkbox" name="categories" value="{{ category }}" {% if category in e.categories %}checked{% endif %}><span>{{ category }}</span></label>{% endfor %}
             </fieldset>
             <div class="ce-form-grid">
