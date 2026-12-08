@@ -133,11 +133,17 @@ Examples:
 * **Large customer Windows fleet**: company active agent count at least `25`, a
   company variable `ServiceTier` equal to `Premium`, RAM at least `16` GB, and
   recorded asset IP in `10.50.0.0/16`, all joined with AND.
+* **Only run where the device is**: WAN country code in `AU`, `NZ`, or WAN IPv4
+  address in `203.0.113.0/24` for devices connected from a specific office. A device
+  whose Tray Agent has not reported its WAN details matches neither positive nor
+  negative conditions; use **Is not set** to select those devices.
 
 Fields cover company identity, VIP status, tags and variables; asset identity,
 catalogue type, tags and custom fields; hardware manufacturer/model, CPU and core
 counts, RAM and storage; OS name/version/build; agent architecture/version and
-check-in IP; recorded device IPs; and installed software names, versions and
+check-in IP; recorded device IPs; the asset's WAN details reported by the Tray
+Agent (WAN IPv4 and IPv6 address, country code such as `AU`, region code and
+city); and installed software names, versions and
 publishers; **Installed app has available update** (installed apps on Windows
 devices whose matched Chocolatey package has a newer version, judged as the
 one-off *Upgrade* action on the asset page does: one machine-wide installation, a

@@ -29,7 +29,7 @@ _ASSET_FIELDS = (
     "os_name", "cpu_name", "ram_gb", "form_factor", "last_user", "hdd_size",
     "approx_age", "performance_score", "warranty_status", "warranty_end_date",
     "criticality", "owner", "support_contact", "review_status", "last_sync",
-    "boot_time",
+    "boot_time", "wan_ipv4", "wan_ipv6", "wan_country", "wan_region_code", "wan_city",
 )
 _AGENT_FIELDS = (
     "id", "hostname", "os", "os_version", "status", "last_ip", "last_seen_utc",
