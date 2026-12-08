@@ -1,0 +1,7 @@
+{
+  "guid": "3bb7ad8f-8aaa-48bf-9e25-4e3fbcf22a0c",
+  "occurred_at": "2026-12-08T08:43Z",
+  "change_type": "Fix",
+  "summary": "SMS Gate: safer failure handling and SMS privacy fixes",
+  "content_hash": "806f510d0fa30d99cc470a7e7e961e89b82262a2e6f011e913794014031a3763"
+}

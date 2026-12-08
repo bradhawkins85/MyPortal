@@ -193,3 +193,14 @@ def test_require_config_reraises_crypto_not_configured(monkeypatch):
             gate_config.require_config()
     finally:
         get_settings.cache_clear()
+
+
+def test_inbox_attachment_quotes_message_id():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["raw_path"] = request.url.raw_path
+        return httpx.Response(200, content=b"x")
+
+    asyncio.run(_client(handler).get_inbox_attachment("a/../b?x=1", 0))
+    assert b"a%2F..%2Fb%3Fx%3D1" in seen["raw_path"]

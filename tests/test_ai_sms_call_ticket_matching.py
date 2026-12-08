@@ -704,3 +704,52 @@ def test_sms_appended_to_linked_ticket_keeps_requester(monkeypatch, sms_route):
     result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
 
     assert result["ticket_id"] == 20
+
+
+def test_sms_matching_requests_redacted_monitoring(monkeypatch, no_reply_lookup):
+    seen = {}
+
+    async def fake_trigger(slug, payload, **kwargs):
+        seen.update(payload)
+        return {"status": "succeeded", "response": {"response": '{"ticket_id": null, "reason": "x"}'}}
+
+    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
+    asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", [{"id": 1, "subject": "s"}]))
+    assert seen["monitor_redacted"] is True
+
+
+def test_ai_matched_sms_log_has_no_reason_and_route_omits_ai_reason(monkeypatch):
+    logged = {}
+
+    async def allowed(contact):
+        return True
+
+    async def candidates(**kwargs):
+        return [{"id": 1}]
+
+    async def decision(*args, **kwargs):
+        return {"ticket_id": None, "reason": "PRIVATE-REASON"}
+
+    monkeypatch.setattr(receive_sms_routes, "ai_sms_matching_enabled", lambda: True)
+    monkeypatch.setattr(receive_sms_routes, "_ai_allowed_for_contact", allowed)
+    monkeypatch.setattr(receive_sms_routes.ai_ticket_matching, "find_open_ticket_candidates", candidates)
+    monkeypatch.setattr(receive_sms_routes.ai_ticket_matching, "match_sms_to_ticket", decision)
+    monkeypatch.setattr(receive_sms_routes, "log_info", lambda *a, **kw: logged.update(kw))
+    asyncio.run(receive_sms_routes._ai_select_sms_ticket("hi", "0400", {"requester_id": 1}, None))
+    assert "reason" not in logged and "PRIVATE-REASON" not in str(logged)
+    assert "ai_reason" not in Path(receive_sms_routes.__file__).read_text()
+
+
+def test_attachment_value_error_logs_type_name_only(monkeypatch):
+    logged = {}
+
+    async def bad_save(*args, **kwargs):
+        raise ValueError("secret-file-name.pdf is bad")
+
+    monkeypatch.setattr(receive_sms_routes.ticket_attachments, "save_file_bytes", bad_save)
+    monkeypatch.setattr(receive_sms_routes, "log_warning", lambda *a, **kw: logged.update(kw))
+    att = type("A", (), {"data": b"x", "content_type": "image/png", "filename": "secret-file-name.pdf", "name": "secret-file-name.pdf"})()
+    msg = type("M", (), {"attachments": [att], "from_number": "+61400000001"})()
+    asyncio.run(receive_sms_routes._save_attachments(1, msg))
+    assert logged["error"] == "ValueError"
+    assert "secret" not in str(logged)

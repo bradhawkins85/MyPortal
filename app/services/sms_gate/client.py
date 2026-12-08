@@ -6,6 +6,7 @@ import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -92,7 +93,7 @@ class SMSGateClient:
             raise SMSGateError("SMS Gate response did not include a message id") from exc
 
     async def get_inbox_attachment(self, message_id: str, part_id: int) -> bytes:
-        response = await self._request("GET", f"/inbox/{message_id}/attachments/{part_id}")
+        response = await self._request("GET", f"/inbox/{quote(message_id, safe='')}/attachments/{part_id}")
         content = response.content
         if content.startswith(_ENCRYPTED_PREFIX):
             try:

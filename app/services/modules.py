@@ -4019,6 +4019,7 @@ async def _invoke_ollama_once(
 ) -> dict[str, Any]:
     on_delta = payload.get("on_delta")
     streaming = callable(on_delta)
+    monitor_redacted = bool(payload.get("monitor_redacted"))
     provider = (
         str(payload.get("provider") or settings.get("provider") or "ollama")
         .strip()
@@ -4096,12 +4097,18 @@ async def _invoke_ollama_once(
         if api_key:
             request_headers["Authorization"] = f"Bearer {api_key}"
 
+    # Opt-in privacy mode: keep the prompt and reply out of the webhook monitor.
+    monitor_body: Any = (
+        {"model": model, "characters": len(prompt), "redacted": True}
+        if monitor_redacted
+        else body
+    )
     event = await _webhook_monitor().create_manual_event(
         name=f"module.ollama.{provider}.generate",
         target_url=endpoint,
         # Store the exact JSON body sent to the provider so a retry from the
         # webhook monitor replays a valid request.
-        payload=body,
+        payload=monitor_body,
         headers={
             k: ("********" if k.lower() == "authorization" else v)
             for k, v in request_headers.items()
@@ -4136,6 +4143,7 @@ async def _invoke_ollama_once(
             webhook_event_id=event_id,
         )
 
+    actual_response_body: str | None = None
     recorded_headers = {
         k: ("********" if k.lower() == "authorization" else v)
         for k, v in request_headers.items()
@@ -4146,6 +4154,7 @@ async def _invoke_ollama_once(
                 response = await client.post(endpoint, json=body, headers=request_headers)
                 response.raise_for_status()
                 response_body = response.text
+                actual_response_body = response_body
                 try:
                     parsed_response = json.loads(response_body)
                 except (TypeError, ValueError):
@@ -4189,8 +4198,13 @@ async def _invoke_ollama_once(
                 response_body = json.dumps(
                     {"response": complete_text, "message": complete_text}
                 )
+                actual_response_body = response_body
     except httpx.HTTPStatusError as exc:
-        response_body = exc.response.text if exc.response is not None else None
+        response_body = (
+            None
+            if monitor_redacted
+            else (exc.response.text if exc.response is not None else None)
+        )
         updated_event = await _record_failure(
             event_id,
             attempt_number=attempt_number,
@@ -4201,7 +4215,7 @@ async def _invoke_ollama_once(
             response_status=exc.response.status_code if exc.response else None,
             response_body=response_body,
             request_headers=recorded_headers,
-            request_body=body,
+            request_body=monitor_body,
         )
         await _record_usage("failed")
         return _build_event_result(
@@ -4217,7 +4231,7 @@ async def _invoke_ollama_once(
             response_status=None,
             response_body=None,
             request_headers=recorded_headers,
-            request_body=body,
+            request_body=monitor_body,
         )
         await _record_usage("error")
         return _build_event_result(
@@ -4230,14 +4244,25 @@ async def _invoke_ollama_once(
         event_id,
         attempt_number=attempt_number,
         response_status=response.status_code,
-        response_body=response_body,
+        response_body=(
+            json.dumps({"redacted": True}) if monitor_redacted else response_body
+        ),
         request_headers=recorded_headers,
-        request_body=body,
+        request_body=monitor_body,
     )
-    return _build_event_result(
+    result = _build_event_result(
         updated_event,
         extra={"model": model, "endpoint": endpoint, "provider": provider},
     )
+    if monitor_redacted and actual_response_body is not None:
+        # The caller still gets the reply in memory; it is never stored.
+        try:
+            result["response"] = _normalise_ai_response_payload(
+                json.loads(actual_response_body)
+            )
+        except json.JSONDecodeError:
+            result["response"] = actual_response_body
+    return result
 
 
 async def _invoke_smtp(
@@ -5086,16 +5111,30 @@ async def _invoke_sms_gateway(
     event_future: asyncio.Future[int | None] | None = None,
 ) -> dict[str, Any]:
     from app.services.sms_gate import sending as sms_gate_sending
+    from app.services.sms_gate.config import SMSGateNotConfigured
 
     if sms_gate_sending.is_enabled():
         raw_numbers = payload.get("phoneNumbers") or payload.get("phone_numbers") or []
         if not isinstance(raw_numbers, list):
             raw_numbers = [str(raw_numbers)]
-        send_result = await sms_gate_sending.send_message(
-            phone_numbers=[str(number) for number in raw_numbers],
-            text=_sms_plain_text(payload.get("message")),
-            source="automation",
-        )
+        try:
+            send_result = await sms_gate_sending.send_message(
+                phone_numbers=[str(number) for number in raw_numbers],
+                text=_sms_plain_text(payload.get("message")),
+                source="automation",
+            )
+        except (SMSGateNotConfigured, ValueError) as exc:
+            logger.warning("SMS Gate send skipped", reason=type(exc).__name__)
+            return {
+                "status": "failed",
+                "event_status": "failed",
+                "last_error": (
+                    str(exc)
+                    if isinstance(exc, SMSGateNotConfigured)
+                    else "No usable phone numbers were provided"
+                ),
+                "phone_count": 0,
+            }
         failed = send_result.status == "failed"
         result: dict[str, Any] = {
             "status": "failed" if failed else "succeeded",

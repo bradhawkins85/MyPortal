@@ -208,11 +208,10 @@ async def _ai_select_sms_ticket(
             "AI matched inbound SMS",
             ticket_id=decision.get("ticket_id"),
             candidates=len(candidates),
-            reason=decision.get("reason"),
         )
         return {"ticket": ticket, "reason": decision.get("reason") or ""}
     except Exception as exc:  # AI matching must never block SMS intake
-        log_error("AI SMS ticket matching failed; using sender threading", error=str(exc))
+        log_error("AI SMS ticket matching failed; using sender threading", error=type(exc).__name__)
         return None
 
 
@@ -314,7 +313,7 @@ async def _save_attachments(ticket_id: int, message: InboundSMS) -> None:
                 "Skipped inbound SMS attachment",
                 ticket_id=ticket_id,
                 from_number=redact_number(message.from_number),
-                error=str(exc),
+                error=type(exc).__name__,
             )
         except Exception as exc:  # the message is already filed; a retry would duplicate it
             log_error(
@@ -446,7 +445,6 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
     result: dict[str, Any] = {"status": filed.action, "ticket_id": filed.ticket_id, "sms_date": filed.sms_day.isoformat()}
     if filed.ai_choice is not None:
         result["ai_matched"] = filed.ai_choice["ticket"] is not None
-        result["ai_reason"] = filed.ai_choice["reason"]
     return result
 
 
