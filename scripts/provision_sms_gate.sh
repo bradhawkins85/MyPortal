@@ -704,12 +704,12 @@ CNF
 
 encrypt_sms_gate_tables() {
   # Encrypts SMS Gate's InnoDB tables, including any a new release adds.
-  local mode status name
+  local mode active name
   local -a tables=() statements=()
   mode=$(database_mode)
   [[ "$mode" == local || "$mode" == remote ]] || return 0
-  status=$(run_sql "$mode" <<<"SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'file_key_management'") || true
-  if [[ "$status" != ACTIVE ]]; then
+  active=$(run_sql "$mode" <<<"SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_TYPE = 'ENCRYPTION' AND PLUGIN_STATUS = 'ACTIVE'") || true
+  if ! [[ "$active" =~ ^[0-9]+$ ]] || ((active == 0)); then
     warn "MariaDB encryption at rest is not active; SMS Gate's tables were not encrypted."
     return 0
   fi

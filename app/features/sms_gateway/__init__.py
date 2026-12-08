@@ -17,7 +17,7 @@ from .webhook import router
 
 PACK = FeaturePack(
     slug="sms_gateway",
-    version="1.1.1",
+    version="1.2.0",
     routers=(router,),
     background_jobs=(run_registration_loop,),
     description="Receives signed SMS Gate webhooks for inbound SMS/MMS and delivery status.",

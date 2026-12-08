@@ -103,6 +103,20 @@ def test_catalogue_choices_and_conditions_are_consistent():
             assert keys[setting.required_when].kind == "bool"
 
 
+def test_sms_gate_wizard_generates_keys():
+    import base64
+
+    feature = next(f for f in wizard.FEATURES if f.key == "sms_gateway")
+    settings = {s.key: s for s in feature.settings}
+    assert settings["SMS_GATE_PUBLIC_URL"].kind == "url"
+    keys = settings["SMS_ENCRYPTION_KEYS"].generate()
+    assert keys.startswith("k1:") and len(base64.b64decode(keys[3:])) == 32
+    assert len(base64.b64decode(settings["SMS_FINGERPRINT_KEY"].generate())) == 32
+    code = re.compile(r"^[a-hjkmnp-z2-9]{5}(-[a-hjkmnp-z2-9]{5}){5}$")
+    assert code.match(settings["SMS_GATE_E2E_PASSPHRASE"].generate())
+    assert settings["SMS_ENCRYPTION_ACTIVE_KEY_ID"].default == "k1"
+
+
 # -- Env file handling ------------------------------------------------------
 @pytest.mark.parametrize(
     "value",

@@ -1187,6 +1187,20 @@ provision_gitea_for_revision() {
   return "$status"
 }
 
+provision_sms_gate_for_revision() {
+  # The control checkout may be pinned or locally edited. Use the same
+  # fetched revision as the application, without modifying those local files.
+  local revision="$1" helper status=0
+  helper=$(mktemp "${UPDATER_STATE_DIR}/provision-sms-gate.XXXXXX") || return 1
+  if ! git show "${revision}:scripts/provision_sms_gate.sh" >"$helper"; then
+    rm -f "$helper"
+    return 1
+  fi
+  bash "$helper" "$ENV_FILE" || status=$?
+  rm -f "$helper"
+  return "$status"
+}
+
 configure_mariadb_for_revision() {
   # Apply the target release's tuning even if the control checkout is pinned.
   local revision="$1" helper status=0
@@ -1421,6 +1435,9 @@ bash "${SCRIPT_DIR}/provision_redis.sh" "$ENV_FILE"
 # retried by the next upgrade, never blocks this one.
 provision_gitea_for_revision "$TARGET_REVISION" \
   || echo "Warning: Gitea for RMM scripts was not set up or upgraded; the next upgrade retries." >&2
+# The self-hosted SMS Gate server is optional in the same way.
+provision_sms_gate_for_revision "$TARGET_REVISION" \
+  || echo "Warning: SMS Gate was not set up or upgraded; the next upgrade retries." >&2
 redis_env_after=$(sha256sum "$ENV_FILE")
 UPGRADE_STARTED_AT=$(date --iso-8601=seconds)
 PREVIOUS_RELEASE=$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)

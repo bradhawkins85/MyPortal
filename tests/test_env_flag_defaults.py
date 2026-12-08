@@ -43,3 +43,23 @@ def test_install_environment_seeds_auto_refresh() -> None:
     assert 'ensure_env_default "ENABLE_AUTO_REFRESH" "false"' in contents
     assert 'ensure_env_default "DISABLED_FEATURE_PACKS" ""' in contents
     assert 'ensure_env_default "DISABLED_MODULES" ""' in contents
+
+
+def test_install_environment_development_disables_sms_gate_provisioning() -> None:
+    contents = (PROJECT_ROOT / "scripts" / "install_environment.sh").read_text(encoding="utf-8")
+    development = contents[contents.index("ensure_virtualenv\n  install_dependencies") :]
+    disable = development.index('ensure_env_default "SMS_GATE_PROVISION" "false"')
+    assert disable < development.index("provision_sms_gate.sh")
+
+
+def test_env_example_documents_sms_gate_provisioning() -> None:
+    contents = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    lines = contents.splitlines()
+    for prefix in (
+        "SMS_GATE_PROVISION=", "SMS_GATE_PUBLIC_URL=", "SMS_GATE_PRIVATE_TOKEN=",
+        "SMS_GATE_DATABASE_HOST=", "SMS_GATE_DATABASE_PORT=", "SMS_GATE_DATABASE_NAME=",
+        "SMS_GATE_DATABASE_USER=", "SMS_GATE_DATABASE_PASSWORD=",
+        "# MYPORTAL_SMS_GATE_VERSION=", "# MYPORTAL_SMS_GATE_IMAGE=",
+    ):
+        assert any(line.startswith(prefix) for line in lines), prefix
+    assert "from stage 2" not in contents

@@ -459,7 +459,7 @@ def test_encryption_config_unchanged_means_no_restart(tmp_path):
 
 
 def test_tables_are_encrypted_by_name_only(tmp_path):
-    env = gate_env(tmp_path) | mariadb_env(tmp_path, ["ACTIVE\n", "devices\nmessages\nbad-name\n"])
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, ["1\n", "devices\nmessages\nbad-name\n"])
     result = run("encrypt_sms_gate_tables", env_file(tmp_path, GATE_ENV), env=env)
     assert result.returncode == 0, result.stderr
     sql = (tmp_path / "mariadb/stdin.3").read_text()
@@ -467,6 +467,10 @@ def test_tables_are_encrypted_by_name_only(tmp_path):
     assert "ALTER TABLE `sms_gate`.`messages` ENCRYPTED=YES" in sql
     assert "bad-name" not in sql
     assert "bad-name" in result.stderr
+    # Any active encryption plugin counts, not only file_key_management.
+    check = (tmp_path / "mariadb/stdin.1").read_text()
+    assert "PLUGIN_TYPE = 'ENCRYPTION'" in check and "PLUGIN_STATUS = 'ACTIVE'" in check
+    assert "file_key_management" not in check
 
 
 def test_tables_are_left_alone_when_encryption_is_not_active(tmp_path):
@@ -537,3 +541,20 @@ def test_keyfile_location_is_reminded_without_its_content(tmp_path):
     assert f"Back up {keyfile}" in result.stderr
     assert keyfile.read_text().strip()[2:] not in result.stdout + result.stderr
     keyfile.parent.chmod(0o700)
+
+
+def test_baremetal_upgrade_provisions_sms_gate_without_blocking_and_nginx_serves_only_the_phone_api():
+    upgrade = (ROOT / "scripts/upgrade.sh").read_text()
+    call = upgrade.index(
+        'provision_sms_gate_for_revision "$TARGET_REVISION" \\\n'
+        '  || echo "Warning: SMS Gate was not set up or upgraded; the next upgrade retries." >&2'
+    )
+    assert upgrade.index('provision_gitea_for_revision "$TARGET_REVISION"') < call < upgrade.index("redis_env_after=")
+    nginx = (ROOT / "deploy/nginx/myportal-bluegreen.conf").read_text()
+    start = nginx.index("location ^~ /sms-gate/api/mobile/v1/ {")
+    phone = nginx[start : nginx.index("}", start)]
+    for line in ("proxy_buffering off;", "proxy_read_timeout 3600s;", "proxy_pass http://127.0.0.1:3100/api/mobile/v1/;"):
+        assert line in phone
+    start = nginx.index("location ^~ /sms-gate/ {")
+    assert "return 404;" in nginx[start : nginx.index("}", start)]
+    assert "3rdparty" not in nginx

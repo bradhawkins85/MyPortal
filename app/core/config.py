@@ -148,6 +148,7 @@ class Settings(BaseSettings):
     sms_encryption_active_key_id: str = Field(default="", validation_alias="SMS_ENCRYPTION_ACTIVE_KEY_ID")
     sms_fingerprint_key: str = Field(default="", validation_alias="SMS_FINGERPRINT_KEY")
     sms_gate_url: str = Field(default="", validation_alias="SMS_GATE_URL")
+    sms_gate_public_url: str = Field(default="", validation_alias="SMS_GATE_PUBLIC_URL")
     sms_gate_username: str = Field(default="", validation_alias="SMS_GATE_USERNAME")
     sms_gate_password: str = Field(default="", validation_alias="SMS_GATE_PASSWORD")
     sms_gate_webhook_signing_key: str = Field(default="", validation_alias="SMS_GATE_WEBHOOK_SIGNING_KEY")

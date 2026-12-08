@@ -830,6 +830,12 @@ if [[ "$ENVIRONMENT" == "production" ]]; then
     echo "Fail2ban status snapshot timer installed and enabled."
   fi
 
+  sms_gate_note=""
+  if [[ -f /etc/sms-gate/phone-setup ]]; then
+    sms_gate_note="SMS Gate (phone):  sudo cat /etc/sms-gate/phone-setup
+
+"
+  fi
   gitea_note=""
   if [[ -f /etc/gitea/admin-credentials ]]; then
     gitea_note="Scripts (Gitea):  http://$(hostname -f 2>/dev/null || hostname)/gitea/
@@ -844,7 +850,7 @@ MyPortal production environment is ready.
 - Serving release:  $(readlink -f "${DEPLOY_ROOT}/current" 2>/dev/null || echo "<unknown>")
 - Portal URL:       http://$(hostname -f 2>/dev/null || hostname)/
 
-${gitea_note}Open the portal URL and register the first account; it becomes the super
+${gitea_note}${sms_gate_note}Open the portal URL and register the first account; it becomes the super
 administrator. Apply future updates from the portal (Administration > System
 Updates) or with:
   sudo myportal-upgrade
@@ -860,6 +866,9 @@ else
   install_dependencies
   run_migrations
   install_development_service
+  # Developers get the keys but not a phone server on their workstation.
+  ensure_env_default "SMS_GATE_PROVISION" "false"
+  bash "${SCRIPT_DIR}/provision_sms_gate.sh" "$ENV_FILE" || true
 
   cat <<MESSAGE
 MyPortal development environment is ready.
