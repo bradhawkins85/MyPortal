@@ -529,3 +529,66 @@ def test_webhook_is_exempt_from_session_csrf():
 
     csrf = next(m for m in main_app.user_middleware if m.cls is CSRFMiddleware)
     assert "/api/integration-modules/sms-gate/webhook" in csrf.kwargs.get("exempt_paths", ())
+
+
+# --- permanently unfileable messages (ruling R6) ---------------------------
+
+
+def test_alphanumeric_sender_is_rejected_with_200_and_not_stored(client, env, monkeypatch):
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(webhook, "log_warning", lambda message, **meta: warnings.append((message, meta)))
+    payload = {**_sms_payload(text="Your code is 123456"), "sender": "MYBANK"}
+    body, headers = _request("sms:received", payload)
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"status": "rejected", "reason": "no_sender_number"}
+    assert env["filed"] == [] and env["rows"] == []
+    [(_, meta)] = warnings
+    assert meta["message_id"] == "m-1"
+    assert meta["event"] == "sms:received"
+    assert "123456" not in repr(warnings) and "MYBANK" not in repr(warnings)
+
+
+def test_empty_sms_is_rejected_logged_and_deduped(client, env, monkeypatch):
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(webhook, "log_warning", lambda message, **meta: warnings.append((message, meta)))
+    body, headers = _request("sms:received", _sms_payload(text="   "))
+    first = client.post(URL, content=body, headers=headers)
+    assert first.status_code == 200
+    assert first.json() == {"status": "rejected", "reason": "empty"}
+    assert env["filed"] == []
+    [row] = env["rows"]
+    assert row["direction"] == "inbound"
+    assert row["status"] == "received"
+    assert row["gateway_message_id"] == "m-1"
+    assert row.get("ticket_id") is None
+    assert env["locks_seen"] == ["sms_gate_m-1"]
+    [(_, meta)] = warnings
+    assert meta["message_id"] == "m-1" and meta["event"] == "sms:received"
+    assert meta["from_number"] == "…456"
+
+    retry = client.post(URL, content=body, headers=headers)
+    assert retry.json() == {"status": "duplicate"}
+    assert len(env["rows"]) == 1
+
+
+def test_empty_mms_without_attachments_is_rejected(client, env):
+    body, headers = _request("mms:downloaded", _mms_payload([], subject="", body=None))
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"status": "rejected", "reason": "empty"}
+    assert env["filed"] == []
+    assert len(env["rows"]) == 1
+
+
+def test_disabled_receive_sms_does_not_fetch_mms_attachments(client, env):
+    env["receive_enabled"] = False
+    env["client"] = FakeClient(data={3: b"x"})
+    attachments = [{"partId": 3, "contentType": "image/jpeg", "name": "a.jpg", "size": 1, "data": None}]
+    body, headers = _request("mms:downloaded", _mms_payload(attachments))
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["status"] == "logged"
+    assert env["client"].calls == []
+    [row] = env["rows"]
+    assert row["media_count"] == 1

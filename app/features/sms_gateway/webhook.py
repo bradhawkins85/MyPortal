@@ -176,11 +176,30 @@ async def _receive_sms_enabled() -> bool:
     return bool(module and module.get("enabled"))
 
 
+async def _log_unfiled(payload: _InboundPayload, text: str, received_at: datetime, sender: str) -> None:
+    """Write an encrypted inbound log row with no ticket (also the dedupe record)."""
+    try:
+        await sms_messages.create_message(
+            direction="inbound", phone_number=payload.sender, body=text, status="received",
+            source="sms_gate", media_count=len(payload.attachments),
+            gateway_message_id=payload.messageId, occurred_at=received_at,
+        )
+    except Exception as exc:
+        log_error("Failed to log SMS Gate message", message_id=payload.messageId, from_number=sender, error=type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to record inbound SMS") from None
+
+
 async def _handle_inbound(config: SMSGateConfig, event: str, raw_payload: dict[str, Any]) -> dict[str, Any]:
     payload: _InboundPayload = _parse(_InboundPayload, raw_payload)
-    if not phone_digits(payload.sender):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Sender phone number is required")
     message_id = payload.messageId
+    if not phone_digits(payload.sender):
+        # Alphanumeric sender IDs can never be filed or stored (the log needs
+        # digits). Answer 200 so the phone stops retrying; only 5xx retries.
+        log_warning(
+            "Rejected SMS Gate message without a sender number",
+            message_id=message_id, event=event, from_number=redact_number(payload.sender),
+        )
+        return {"status": "rejected", "reason": "no_sender_number"}
     received_at = _utc(payload.receivedAt)
     text = _inbound_text(event, payload)
     sender = redact_number(payload.sender)
@@ -193,18 +212,16 @@ async def _handle_inbound(config: SMSGateConfig, event: str, raw_payload: dict[s
             log_info("Duplicate SMS Gate message ignored", message_id=message_id, from_number=sender)
             return {"status": "duplicate"}
 
+        if not text.strip() and not payload.attachments:
+            # Nothing to file, ever. Record it so retries dedupe, answer 200.
+            await _log_unfiled(payload, text, received_at, sender)
+            log_warning("Rejected empty SMS Gate message", message_id=message_id, event=event, from_number=sender)
+            return {"status": "rejected", "reason": "empty"}
+
         if not await _receive_sms_enabled():
             # Receive SMS is off: keep an encrypted record only.  Pictures are
             # not kept, so they are not fetched; the count is recorded.
-            try:
-                await sms_messages.create_message(
-                    direction="inbound", phone_number=payload.sender, body=text, status="received",
-                    source="sms_gate", media_count=len(payload.attachments),
-                    gateway_message_id=message_id, occurred_at=received_at,
-                )
-            except Exception as exc:
-                log_error("Failed to log SMS Gate message", message_id=message_id, from_number=sender, error=type(exc).__name__)
-                raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to record inbound SMS") from None
+            await _log_unfiled(payload, text, received_at, sender)
             log_info("SMS Gate message logged without filing", message_id=message_id, from_number=sender)
             return {"status": "logged", "ticket_id": None}
 
