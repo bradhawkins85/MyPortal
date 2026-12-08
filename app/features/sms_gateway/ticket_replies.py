@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.dependencies.auth import require_helpdesk_technician
+from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.modules import require_module_enabled
 from app.repositories import tickets as tickets_repo
 from app.security.csrf import parse_csrf_form
@@ -25,6 +25,15 @@ def _main():
     from app import main as main_module
 
     return main_module
+
+
+async def require_admin_technician(
+    request: Request, current_user: dict = Depends(get_current_user)
+) -> dict:
+    """Same access as the technician ticket pages (not the portal's menu.tickets mapping)."""
+    if not await _main()._has_admin_technician_access(current_user, request):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    return current_user
 
 
 class ReplySMSRecipientModel(BaseModel):
@@ -82,7 +91,7 @@ def _to_model(item: ticket_replies.ReplySMSStatus) -> ReplySMSStatusModel:
     tags=["SMS Gate"],
     summary="SMS delivery status of a ticket's replies",
     response_model=TicketReplySMSStatusResponse,
-    dependencies=[Depends(require_helpdesk_technician)],
+    dependencies=[Depends(require_admin_technician)],
 )
 async def get_ticket_reply_sms_status(ticket_id: int) -> TicketReplySMSStatusResponse:
     """Return the SMS delivery state of every reply on the ticket that was sent by SMS."""

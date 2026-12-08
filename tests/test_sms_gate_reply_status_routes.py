@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import FormData
 
 from app import main
-from app.api.dependencies.auth import require_helpdesk_technician
+from app.api.dependencies.auth import get_current_user
 from app.features.sms_gateway import ticket_replies as routes
 from app.services.sms_gate import ticket_replies
 from app.services.sms_gate.config import SMSGateNotConfigured
@@ -40,7 +40,7 @@ def _status() -> ticket_replies.ReplySMSStatus:
 def _client(monkeypatch) -> TestClient:
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[require_helpdesk_technician] = lambda: {"id": 5}
+    app.dependency_overrides[get_current_user] = lambda: {"id": 5, "is_super_admin": True}
     return TestClient(app)
 
 
@@ -165,3 +165,73 @@ def test_timeline_template_has_sms_pill_and_retry():
     portal = (ROOT / "app/templates/tickets/detail.html")
     if portal.exists():
         assert "data-reply-sms" not in portal.read_text(encoding="utf-8")
+
+
+def _permissions(monkeypatch, granted: set[str]):
+    async def has_permission(user_id: int, permission: str) -> bool:
+        return permission in granted
+
+    monkeypatch.setattr(main.membership_repo, "user_has_permission", has_permission)
+
+
+def _auth_client(monkeypatch, user: dict, granted: set[str]) -> TestClient:
+    _permissions(monkeypatch, granted)
+    monkeypatch.setattr(routes.tickets_repo, "get_ticket", AsyncMock(return_value={"id": 12}))
+    statuses = AsyncMock(return_value={81: _status()})
+    monkeypatch.setattr(ticket_replies, "reply_sms_statuses", statuses)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[get_current_user] = lambda: user
+    for dep in routes.router.dependencies:
+        app.dependency_overrides[dep.dependency] = lambda: {}
+    client = TestClient(app)
+    client.statuses = statuses  # type: ignore[attr-defined]
+    return client
+
+
+@pytest.mark.parametrize(
+    "granted",
+    [{"helpdesk.technician"}, set()],
+    ids=["customer-with-menu-tickets-mapping", "non-technician"],
+)
+def test_status_endpoint_refuses_non_technicians(monkeypatch, granted):
+    client = _auth_client(monkeypatch, {"id": 7}, granted)
+    response = client.get("/api/tickets/12/sms-status")
+    assert response.status_code == 403
+    client.statuses.assert_not_awaited()
+    assert "222" not in response.text
+
+
+def test_status_endpoint_allows_real_technician(monkeypatch):
+    client = _auth_client(monkeypatch, {"id": 8}, {"company.switch_all"})
+    assert client.get("/api/tickets/12/sms-status").status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("granted", [{"helpdesk.technician"}, set()])
+async def test_retry_refuses_non_technicians(monkeypatch, granted):
+    from fastapi import HTTPException
+
+    _permissions(monkeypatch, granted)
+    monkeypatch.setattr(main, "_require_authenticated_user", AsyncMock(return_value=({"id": 7}, None)))
+    retry = AsyncMock()
+    monkeypatch.setattr(ticket_replies, "retry_reply_sms", retry)
+    request = type("R", (), {"state": type("S", (), {})(), "headers": {}})()
+    with pytest.raises(HTTPException) as caught:
+        await routes.retry_ticket_reply_sms(12, 81, request)
+    assert caught.value.status_code == 403
+    retry.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_retry_allows_real_technician(monkeypatch):
+    _permissions(monkeypatch, {"company.switch_all"})
+    monkeypatch.setattr(main, "_require_authenticated_user", AsyncMock(return_value=({"id": 8}, None)))
+    monkeypatch.setattr(routes, "parse_csrf_form", AsyncMock(return_value=FormData()))
+    monkeypatch.setattr(routes.tickets_repo, "get_reply_by_id", AsyncMock(return_value={"id": 81, "ticket_id": 12}))
+    retry = AsyncMock(return_value=SendResult("queued", "g", [1], None))
+    monkeypatch.setattr(ticket_replies, "retry_reply_sms", retry)
+    request = type("R", (), {"state": type("S", (), {})(), "headers": {"accept": "application/json"}})()
+    response = await routes.retry_ticket_reply_sms(12, 81, request)
+    assert response.status_code == 200
+    retry.assert_awaited_once()
