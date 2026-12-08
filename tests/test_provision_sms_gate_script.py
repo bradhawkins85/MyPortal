@@ -261,9 +261,14 @@ def stub_bin(tmp_path: Path, **scripts: str) -> dict[str, str]:
 # Records argv, stdin, any option file (content and mode) and the call number;
 # answers from answers/<n> when present, else as a server where SMS Gate's
 # database exists. errors/<n> is written to stderr and makes that call fail.
+# The server says it is MariaDB unless a "version" file says otherwise.
 MARIADB_STUB = (
-    'dir="${STUB_DIR:?}"; n=$(($(cat "$dir/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/n"\n'
-    'echo "$*" > "$dir/argv.$n"; cat > "$dir/stdin.$n"\n'
+    'dir="${STUB_DIR:?}"; stdin=$(cat)\n'
+    # The server-type query is answered from "version" and not numbered.
+    'if [[ "$stdin" == *"@@version_comment"* ]]; then echo "$*" >> "$dir/version-calls"\n'
+    '  cat "$dir/version" 2>/dev/null || printf "mariadb.org binary distribution\\t10.11.14-MariaDB\\n"; exit 0; fi\n'
+    'n=$(($(cat "$dir/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/n"\n'
+    'echo "$*" > "$dir/argv.$n"; printf "%s\\n" "$stdin" > "$dir/stdin.$n"\n'
     'for arg in "$@"; do case "$arg" in --defaults-extra-file=*) f="${arg#*=}"\n'
     '  cp "$f" "$dir/defaults.$n"; stat -c %a "$f" > "$dir/defaults-mode.$n"; echo "$f" > "$dir/defaults-path.$n" ;; esac; done\n'
     'if [[ -f "$dir/answers/$n" ]]; then cat "$dir/answers/$n"\n'
@@ -797,3 +802,57 @@ def test_sql_errors_are_shown_without_secrets(tmp_path, mode):
     assert "ERROR 1396 (HY000) at line 4: Operation failed for [redacted]" in result.stderr
     assert "CREATE USER IF NOT EXISTS" not in result.stderr
     assert_no_secret(result.stdout + result.stderr)
+
+
+# ---------------------------------------------------------------------------
+# Oracle MySQL servers
+# ---------------------------------------------------------------------------
+MYSQL_VERSION = "MySQL Community Server - GPL\t8.0.46\n"
+
+
+def mysql_env(tmp_path: Path, **kwargs) -> dict[str, str]:
+    env = mariadb_env(tmp_path, **kwargs)
+    (tmp_path / "mariadb/version").write_text(MYSQL_VERSION)
+    return env
+
+
+def test_api_unit_starts_after_a_local_mariadb_or_mysql_server(tmp_path):
+    env = gate_env(tmp_path)
+    assert run("write_units", env_file(tmp_path, GATE_ENV), env=env).returncode == 0
+    lines = (tmp_path / "units/sms-gate.service").read_text().splitlines()
+    assert "After=network.target mariadb.service mysql.service" in lines
+    assert not any(line.startswith(("Wants=", "Requires=")) for line in lines)
+
+
+def test_mysql_server_gets_no_mariadb_encryption_setup(tmp_path):
+    env = gate_env(tmp_path) | mysql_env(tmp_path)
+    result = run(_encryption_snippet(tmp_path, 0), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0 and result.stdout == "", result.stderr
+    assert "the local database server is MySQL" in result.stderr
+    assert "docs/wiki/integrations/SMS Gate.md" in result.stderr
+    assert "NOT running" not in result.stderr and "Warning" not in result.stderr
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]).exists()
+    assert not (tmp_path / "systemctl-log").exists()
+    assert not (tmp_path / "mariadb/n").exists()
+
+
+def test_mysql_tables_are_not_encrypted(tmp_path):
+    env = gate_env(tmp_path) | mysql_env(tmp_path)
+    result = run("encrypt_sms_gate_tables", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0 and result.stderr == ""
+    assert not (tmp_path / "mariadb/n").exists()
+
+
+def test_mysql_install_starts_sms_gate_without_touching_mariadb(tmp_path):
+    env = gate_env(tmp_path) | mysql_env(tmp_path) | {"SYSTEMCTL_LOG": str(tmp_path / "systemctl-log")}
+    path = env_file(tmp_path, GATE_ENV)
+    stubs = MAIN_STUBS.replace("encrypt_sms_gate_tables() { :; }\n", "") + "install_release() { :; }\n"
+    result = run(stubs + f"main {shlex.quote(str(path))}", path, env=env)
+    assert result.returncode == 0, result.stderr
+    log = (tmp_path / "systemctl-log").read_text()
+    assert "mariadb" not in log and "restart sms-gate.service" in log
+    assert "the local database server is MySQL" in result.stderr
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]).exists()
+    statements = "".join(file.read_text() for file in (tmp_path / "mariadb").glob("stdin.*"))
+    assert "ENCRYPTED=YES" not in statements and "information_schema.PLUGINS" not in statements

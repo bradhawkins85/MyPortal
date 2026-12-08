@@ -21,6 +21,13 @@ Bare-metal installs (and every upgrade) set up:
 - end-to-end encrypted message text and a 24-hour retention limit: the server
   deletes messages after one day, since MyPortal keeps its own encrypted copy
 
+If MyPortal's database server is MySQL rather than MariaDB, the installer does
+not set up encryption at rest for the `sms_gate` tables: it uses MariaDB's
+file-key encryption, which MySQL does not have, so it leaves MySQL's settings
+and service alone and says so in the upgrade log. SMS Gate's end-to-end
+encryption and 24-hour retention still apply. To encrypt the tables at rest on
+MySQL, set up MySQL's own keyring and table encryption yourself.
+
 Docker installs run the same three parts as three containers beside MyPortal.
 
 Installing SMS Gate does not change how MyPortal sends SMS. Notifications and

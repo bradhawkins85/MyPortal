@@ -1,0 +1,7 @@
+{
+  "guid": "69675392-b55e-470f-9543-d042422f01f3",
+  "occurred_at": "2026-12-08T13:57Z",
+  "change_type": "Fix",
+  "summary": "On servers that use MySQL instead of MariaDB, upgrades no longer try to restart MariaDB or warn that it is not running; SMS Gate also waits for MySQL to start after a reboot.",
+  "content_hash": "0b2dd674dcdbc107e8925be71bb2f12cfa893bf2fabacb9dd682328c84d5c9c0"
+}

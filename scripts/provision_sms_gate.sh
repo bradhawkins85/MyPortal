@@ -779,7 +779,7 @@ write_unit() {
 write_units() {
   local server_env="CONFIG_PATH=${SMS_GATE_CONFIG}"
   mkdir -p "$SMS_GATE_UNIT_DIR"
-  write_unit sms-gate.service "SMS Gate server for MyPortal two-way SMS" "network.target mariadb.service" \
+  write_unit sms-gate.service "SMS Gate server for MyPortal two-way SMS" "network.target mariadb.service mysql.service" \
     "$server_env" "${SMS_GATE_BIN} db:migrate up" "$SMS_GATE_BIN"
   write_unit sms-gate-worker.service "SMS Gate worker for MyPortal two-way SMS" "network.target sms-gate.service" \
     "${server_env} HTTP__LISTEN=127.0.0.1:3101" "" "${SMS_GATE_BIN} worker"
@@ -800,6 +800,14 @@ wait_for_sms_gate() {
 # ---------------------------------------------------------------------------
 # Encryption at rest (local MariaDB only)
 # ---------------------------------------------------------------------------
+database_is_mysql() {
+  # database_is_mysql MODE: true only when the server reports that it is
+  # Oracle MySQL rather than MariaDB; an unknown server counts as MariaDB.
+  local version
+  version=$(run_sql "$1" <<<"SELECT @@version_comment, VERSION();" 2>/dev/null) || return 1
+  [[ -n "$version" && "${version,,}" != *mariadb* ]]
+}
+
 valid_keyfile() {
   # valid_keyfile FILE: a file_key_management key file holding key 1, with
   # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
@@ -813,6 +821,10 @@ ensure_mariadb_encryption() {
   # Prints "changed" when MariaDB was reconfigured and restarted. Existing,
   # operator-managed key management is left alone.
   local keyfile="${SMS_GATE_ENCRYPTION_DIR}/keyfile" tmp backup="" key active
+  if database_is_mysql local; then
+    info "Encryption at rest for SMS Gate's tables was not set up: the local database server is MySQL, and this uses MariaDB's file key management. SMS Gate's end-to-end encryption and 24-hour retention still apply; see docs/wiki/integrations/SMS Gate.md."
+    return 0
+  fi
   if [[ -e "$SMS_GATE_ENCRYPTION_DISABLED" ]]; then
     warn "MariaDB encryption at rest stays off because MariaDB failed to start with it earlier (${SMS_GATE_ENCRYPTION_DISABLED}). Fix the cause, then delete that file to try again on the next upgrade."
     return 0
@@ -891,6 +903,8 @@ encrypt_sms_gate_tables() {
   local -a tables=() statements=()
   mode=$(database_mode)
   [[ "$mode" == local || "$mode" == remote ]] || return 0
+  # MySQL has no ENCRYPTED=YES table option; see ensure_mariadb_encryption.
+  ! database_is_mysql "$mode" || return 0
   active=$(run_sql "$mode" <<<"SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_TYPE = 'ENCRYPTION' AND PLUGIN_STATUS = 'ACTIVE'") || true
   if ! [[ "$active" =~ ^[0-9]+$ ]] || ((active == 0)); then
     warn "MariaDB encryption at rest is not active; SMS Gate's tables were not encrypted."
