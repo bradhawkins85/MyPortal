@@ -23,7 +23,7 @@ def test_sms_gateway_pack_manifest_mounts_webhook_router():
 
     from app.features.sms_gateway.ticket_replies import router as replies_router
 
-    assert PACK.version == "1.3.0"
+    assert PACK.version == "1.4.0"
     from app.features.sms_gateway.inbox import router as inbox_router
 
     assert PACK.routers == (router, health_router, replies_router, inbox_router)

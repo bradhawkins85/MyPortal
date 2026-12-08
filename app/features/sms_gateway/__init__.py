@@ -20,12 +20,12 @@ from .webhook import router
 
 PACK = FeaturePack(
     slug="sms_gateway",
-    version="1.3.0",
+    version="1.4.0",
     routers=(router, health_router, ticket_replies_router, inbox_router),
     background_jobs=(run_registration_loop,),
     description=(
         "Receives signed SMS Gate webhooks for inbound SMS/MMS and delivery status, "
-        "and shows ticket-reply SMS delivery status with Retry."
+        "shows ticket-reply SMS delivery status with Retry, and provides the SMS inbox page."
     ),
 )
 

@@ -165,6 +165,8 @@ picture stays on the ticket only. If that was the only picture and the reply has
 no text, no empty message is sent and the pill shows *SMS failed* with the
 reason. To get a HEIC photo to the customer, attach it as a JPEG instead.
 
+HEIC and HEIF pictures can't be resized, so a HEIC or HEIF picture over 1 MB may not go out. Use a JPEG for large photos.
+
 Other files (documents, archives and so on) are not texted; they stay
 on the ticket, and the reply box warns you which files will not go by SMS.
 
@@ -175,6 +177,81 @@ only the last digits are shown. The status updates on its own while a message is
 in progress. When a message fails, the reason is shown under the reply with a
 **Retry** button that sends it again to the numbers that failed. Status and Retry
 are available to admin technicians only.
+
+## SMS inbox
+
+The SMS inbox lists every text and picture message MyPortal has sent or
+received through SMS Gate, and lets technicians send new ones.
+
+**Who can open it.** Admin technicians (the same people who can reply to
+tickets). Open **SMS** in the sidebar, or go to `/admin/sms`. Customer roles
+get "forbidden" on the page and on every related address.
+
+**The list.** Each row shows the time, whether the message was received or
+sent by us, the number and contact name, a short preview of the text (with a
+picture count when it has pictures), its status and the ticket it belongs to,
+if any. Statuses are *Received*, *Sending*, *Sent*, *Delivered* and *Failed*;
+hover over a status to see the reason for a failure. Choose **View** on a row
+to open the full message with all of its text and pictures. Use *Columns* to
+hide columns and the page size to show 25, 50 or 100 messages per page.
+
+**Filters and search.** Filter by direction, status and when (last 24 hours,
+7 days or 30 days), and sort by newest, oldest, status or direction. Search
+by the full phone number, or by part of a contact name. A name search looks
+only within the latest 500 messages that match the filters, whatever the sort,
+and the page tells you when older messages may have been left out; search by
+the full number to find older ones. The text of messages is not searched.
+
+**Connection banner.** A banner under the header says whether the phone is
+reachable. It is checked after the page opens (the page itself never waits
+for the phone) and the answer is kept for a minute. It stays hidden while the
+phone is connected. The other states are:
+
+- *SMS Gate isn't set up yet*: the phone's username and password have not been
+  entered (see *Connect MyPortal*).
+- *MyPortal couldn't reach the SMS Gate server*: the SMS Gate service is
+  stopped or unreachable.
+- *The phone hasn't connected recently, so messages may be delayed*: the
+  phone is offline or has not been seen recently.
+- *SMS Gate needs attention*: the health check found another problem; the
+  banner shows the first one.
+- *Couldn't check the connection to your phone*: the check itself failed.
+  Try again in a minute.
+
+The same details are available from the health endpoint (see *Connect
+MyPortal*), and Swagger (the API docs) lists `/api/sms/connection`, which the
+banner uses, along with the endpoints for a single message and its pictures.
+
+**Messages that can't be read.** Message text, numbers and contact names are
+stored encrypted. If a message was saved with an encryption key that is no
+longer available, its row shows *Can't be read* with the number shown as
+Unknown. The rest of the list is not affected. If no encryption key is set up
+on the server at all, the page explains that the list can't be shown yet.
+
+**Send a new message.** Choose **+ New message**.
+
+- Enter up to 20 numbers, separated by commas, semicolons or line breaks.
+  Each number needs between 6 and 15 digits. Duplicates are sent once.
+- Write up to 1600 characters (a line break counts as one character), attach
+  up to 5 pictures, or both. A message needs text or a picture.
+- Pictures can be JPEG, PNG, GIF or WebP (and HEIC or HEIF where the
+  portal supports them), up to 10 MB each. Files that are not pictures are
+  refused even if they are named like one. All pictures in one message must
+  fit in about 1 MB together, so larger ones are resized automatically; if
+  they can't be made to fit, or one can't be read or resized, nothing is sent
+  and you see why. If the whole request is too large for the portal to
+  accept, it is refused with a message to attach fewer or smaller pictures.
+- The message goes out from the connected phone. It appears in the list as
+  *Sending*, then *Sent* and *Delivered*, or *Failed* with a reason.
+
+Sending needs the **SMS Gateway** module to be enabled and SMS Gate to be set
+up. The list and message history stay readable when the module is switched
+off.
+
+**What is stored.** Message text, numbers, contact names and pictures are all
+stored encrypted. Pictures sent from the inbox are kept as encrypted files in
+`private_uploads/sms` on the server. Messages are never deleted by the page.
+There is no "Create ticket" option from a message yet.
 
 ## Switch off "send SMS on technician reply" automations
 
@@ -212,6 +289,7 @@ running version is left untouched and the next upgrade retries.
   passphrase entered in the phone app.
 - **"The phone cannot reach MyPortal yet"**: set `PORTAL_URL` (or
   `PUBLIC_BASE_URL`) to the portal's public `https://` address and upgrade.
+- **The SMS inbox shows a banner or *Can't be read*.** The banner states are explained in *SMS inbox*. *Can't be read* means the message was saved with an encryption key that is no longer available; restore that key if you still have it.
 - **Encryption at rest is off after an upgrade**: if MariaDB would not start
   with the encryption settings, the installer restored the previous settings
   and created `DISABLED-after-failed-restart` in the key folder

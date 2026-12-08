@@ -154,3 +154,30 @@ def test_compose_fix_round_behaviours():
     assert "session has expired" in COMPOSE
     assert "normaliseNewlines" in COMPOSE
     assert re.search(r"data-sms-numbers-note role=\"alert\"", MODAL)
+
+
+def test_wiki_documents_sms_inbox():
+    wiki = (ROOT / "docs/wiki/integrations/SMS Gate.md").read_text(encoding="utf-8")
+    assert "## SMS inbox" in wiki
+    for needle in (
+        "/admin/sms",
+        "Can't be read",
+        "latest 500",
+        "20 numbers",
+        "1600 characters",
+        "5 pictures",
+        "encrypted",
+        "/api/sms/connection",
+    ):
+        assert needle in wiki, needle
+
+
+def test_change_log_entry_exists():
+    import json
+
+    entries = [
+        path
+        for path in (ROOT / "changes").glob("*.json")
+        if "SMS inbox" in json.loads(path.read_text(encoding="utf-8")).get("summary", "")
+    ]
+    assert len(entries) == 1
