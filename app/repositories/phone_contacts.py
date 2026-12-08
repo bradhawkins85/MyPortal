@@ -17,6 +17,7 @@ from app.core.database import db
 from app.core.phone_utils import phone_match_variants
 
 NATIONAL_NUMBER_DIGITS = 9
+MIN_NUMBER_DIGITS = 6
 
 
 def phone_digits(value: Any) -> str:

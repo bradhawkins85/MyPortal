@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.database import db
-from app.repositories.phone_contacts import phone_digits
+from app.repositories.phone_contacts import MIN_NUMBER_DIGITS, phone_digits
 from app.security.sms_crypto import (
     SMSCryptoNotConfigured,
     decrypt_text,
@@ -207,7 +207,6 @@ SORTS: dict[str, str] = {
 NAME_SCAN_LIMIT = 500
 _DIRECTIONS = ("inbound", "outbound")
 _STATUSES = ("received", "queued", "sent", "delivered", "failed")
-MIN_NUMBER_SEARCH_DIGITS = 6
 
 
 @dataclass(frozen=True)
@@ -228,6 +227,19 @@ class MessagePage:
     name_scan_capped: bool
 
 
+def _sort_matches(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    """Order in-memory rows like the matching ``SORTS`` entry."""
+    if sort == "oldest":
+        return sorted(rows, key=lambda r: (r["occurred_at"], r["id"]))
+    if sort == "status":
+        by_id = sorted(rows, key=lambda r: r["id"], reverse=True)
+        return sorted(by_id, key=lambda r: r["status"])
+    if sort == "direction":
+        by_id = sorted(rows, key=lambda r: r["id"], reverse=True)
+        return sorted(by_id, key=lambda r: r["direction"])
+    return sorted(rows, key=lambda r: (r["occurred_at"], r["id"]), reverse=True)
+
+
 async def list_messages(
     filters: MessageFilters,
     *,
@@ -238,9 +250,10 @@ async def list_messages(
     """One page of decrypted messages matching ``filters``.
 
     A query of digits only (at least six) matches the keyed phone fingerprint.
-    Any other query is a case-insensitive contact-name search over the newest
-    ``NAME_SCAN_LIMIT`` matching rows, decrypted in memory; encrypted columns
-    are never searched in SQL.
+    Any other query is a case-insensitive contact-name search: the newest
+    ``NAME_SCAN_LIMIT`` rows (by ``created_at``, whatever ``sort`` is) that
+    match the other filters are decrypted in memory, and the matches are then
+    ordered by ``sort``. Encrypted columns are never searched in SQL.
     """
     order_by = SORTS.get(sort, SORTS["newest"])
     page = page if page >= 1 else 1
@@ -265,18 +278,19 @@ async def list_messages(
     name_search = False
     if needle:
         digits = phone_digits(needle)
-        if not any(ch.isalpha() for ch in needle) and len(digits) >= MIN_NUMBER_SEARCH_DIGITS:
+        if not any(ch.isalpha() for ch in needle) and len(digits) >= MIN_NUMBER_DIGITS:
             clauses.append("phone_fingerprint = ?")
             params.append(phone_fingerprint(needle))
         else:
             name_search = True
 
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    select = _SELECT_COLUMNS + where + " ORDER BY " + order_by
+    select = _SELECT_COLUMNS + where + " ORDER BY " + order_by  # nosec B608 - literal fragments and SORTS allowlist; values bound
 
     if name_search:
         rows = await db.fetch_all(
-            select + " LIMIT ?", tuple(params) + (NAME_SCAN_LIMIT,)
+            _SELECT_COLUMNS + where + " ORDER BY created_at DESC, id DESC LIMIT ?",  # nosec B608 - literal fragments only; values bound
+            tuple(params) + (NAME_SCAN_LIMIT,),
         )
         scanned = [dict(row) for row in rows]
         folded = needle.casefold()
@@ -286,6 +300,7 @@ async def list_messages(
             name = decoded.get("contact_name")
             if name and folded in name.casefold():
                 matches.append(decoded)
+        matches = _sort_matches(matches, sort if sort in SORTS else "newest")
         start = (page - 1) * page_size
         return MessagePage(
             rows=matches[start:start + page_size],
@@ -296,7 +311,8 @@ async def list_messages(
         )
 
     count_row = await db.fetch_one(
-        "SELECT COUNT(*) AS total FROM sms_messages" + where, tuple(params)
+        "SELECT COUNT(*) AS total FROM sms_messages" + where,  # nosec B608 - WHERE joined from literal fragments; values bound
+        tuple(params),
     )
     total = int(count_row["total"]) if count_row else 0
     rows = await db.fetch_all(

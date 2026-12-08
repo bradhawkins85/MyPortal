@@ -14,10 +14,13 @@ import re
 from typing import Any
 
 from app.core.database import db
-from app.repositories.phone_contacts import NATIONAL_NUMBER_DIGITS, phone_digits
+from app.repositories.phone_contacts import (
+    MIN_NUMBER_DIGITS,
+    NATIONAL_NUMBER_DIGITS,
+    phone_digits,
+)
 
 SMS_CONTACT_MAX_LENGTH = 255
-MIN_NUMBER_DIGITS = 6
 MAX_NUMBER_DIGITS = 15
 
 _SEPARATORS = re.compile(r"[,;\n]+")

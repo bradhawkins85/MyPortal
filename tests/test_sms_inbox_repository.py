@@ -189,3 +189,50 @@ async def test_attachment_filename_is_encrypted(sms_settings, captured):
     _, get_query, get_params = calls[-1]
     assert "id = ? AND message_id = ?" in get_query
     assert get_params == (attachment_id, 5)
+
+
+@pytest.mark.asyncio
+async def test_name_search_scans_newest_created_then_sorts(sms_settings, captured):
+    calls, state = captured
+    first = await _encrypted_row(calls, 1, "Anna One")
+    second = await _encrypted_row(calls, 2, "Anna Two")
+    first["occurred_at"] = datetime(2026, 1, 1)
+    second["occurred_at"] = datetime(2026, 1, 2)
+    state["rows"] = [second, first]
+    page = await sms_messages.list_messages(MessageFilters(query="anna"), sort="oldest")
+    _, query, params = next(c for c in calls if c[0] == "fetch_all")
+    assert "ORDER BY created_at DESC, id DESC LIMIT ?" in query
+    assert params[-1] == NAME_SCAN_LIMIT
+    assert [r["id"] for r in page.rows] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_name_search_skips_unreadable_rows(sms_settings, captured):
+    calls, state = captured
+    good = await _encrypted_row(calls, 1, "Anna")
+    bad = dict(await _encrypted_row(calls, 2, "Anna"), contact_name_enc="v1:gone:AAAA:AAAA")
+    state["rows"] = [bad, good]
+    page = await sms_messages.list_messages(MessageFilters(query="anna"))
+    assert [r["id"] for r in page.rows] == [1]
+    assert page.total == 1
+
+
+@pytest.mark.asyncio
+async def test_name_search_page_past_last_match(sms_settings, captured):
+    calls, state = captured
+    state["rows"] = [await _encrypted_row(calls, 1, "Anna")]
+    page = await sms_messages.list_messages(MessageFilters(query="anna"), page=3)
+    assert page.rows == []
+    assert page.total == 1
+
+
+@pytest.mark.asyncio
+async def test_number_search_count_query_uses_fingerprint(sms_settings, captured):
+    calls, state = captured
+    state["total"] = 4
+    page = await sms_messages.list_messages(MessageFilters(query="0400 111 222"))
+    _, query, params = next(c for c in calls if c[0] == "fetch_one")
+    assert "COUNT(*)" in query and "phone_fingerprint = ?" in query
+    assert "LIKE" not in query
+    assert params == (phone_fingerprint("0400111222"),)
+    assert page.total == 4
