@@ -869,6 +869,21 @@ sms_gate_encryption_conf() {
   printf 'innodb_encrypt_log = ON\ninnodb_encrypt_temporary_tables = ON\nencrypt_tmp_files = ON\n'
 }
 
+write_marker() {
+  # write_marker FILE: creates FILE inside the read-only (0500) key directory.
+  # Root ignores the directory mode, another user does not, so the owner's
+  # write bit is added for the moment the file is created, then the
+  # directory's mode is put back.
+  local dir mode rc=0
+  : >"$1" 2>/dev/null && return 0
+  dir=$(dirname "$1")
+  mode=$(stat -c %a "$dir" 2>/dev/null) || return 1
+  chmod u+w "$dir" 2>/dev/null || return 1
+  : >"$1" 2>/dev/null || rc=1
+  chmod "$mode" "$dir" 2>/dev/null || rc=1
+  return "$rc"
+}
+
 valid_keyfile() {
   # valid_keyfile FILE: a file_key_management key file holding key 1, with
   # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
@@ -903,8 +918,9 @@ ensure_docker_mariadb_encryption() {
     key=$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
     [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { warn "could not generate a MariaDB encryption key."; return 1; }
     mkdir -p "$MARIADB_KEY_DIR" || return 1
-    ( umask 277; printf '1;%s\n' "$key" >"$keyfile" ) || return 1
-    chmod 0400 "$keyfile"
+    # Written while 0600, then made read-only.
+    ( umask 077; printf '1;%s\n' "$key" >"$keyfile" ) || return 1
+    chmod 0400 "$keyfile" || return 1
     chown 999:999 "$MARIADB_KEY_DIR" "$keyfile" 2>/dev/null || warn "could not give the MariaDB user ownership of ${MARIADB_KEY_DIR}."
     chmod 0500 "$MARIADB_KEY_DIR"
     info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
@@ -927,7 +943,7 @@ ensure_docker_mariadb_encryption() {
     else
       warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${MARIADB_CONF_FILE}). Inspect it with 'myportal-docker logs db' now."
     fi
-    if : >"$disabled" 2>/dev/null; then
+    if write_marker "$disabled"; then
       warn "Later upgrades will not try encryption at rest again while ${disabled} exists; delete it to retry."
     else
       warn "could not write ${disabled}; the next upgrade tries encryption at rest again."

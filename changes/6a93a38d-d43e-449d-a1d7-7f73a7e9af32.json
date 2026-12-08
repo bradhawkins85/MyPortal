@@ -1,0 +1,7 @@
+{
+  "guid": "6a93a38d-d43e-449d-a1d7-7f73a7e9af32",
+  "occurred_at": "2026-12-08T13:54Z",
+  "change_type": "Fix",
+  "summary": "SMS Gate no longer fails to start with \"Unknown database 'sms_gate'\": upgrades now create SMS Gate's database with its own account when it is missing, check SMS Gate can sign in before starting it, and report the database error without exposing passwords.",
+  "content_hash": "6e1f79d4fd071cf1e1d716f011a95c9d6bb0614537bc47a99f691f2d89bd2ab0"
+}

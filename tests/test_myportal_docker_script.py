@@ -1558,7 +1558,12 @@ def test_docker_second_run_after_a_failed_restart_does_not_restart_the_db(tmp_pa
     assert not (tmp_path / "calls").exists()
     assert (tmp_path / "mariadb-encryption.cnf").read_text() == "# SMS Gate encryption at rest is off.\n"
     assert str(marker) in second.stderr and "delete that file" in second.stderr
+    # The key directory stays read-only (0500); root, the operator, can delete
+    # the marker regardless, so the test opens it only for that step.
+    assert marker.parent.stat().st_mode & 0o777 == 0o500
+    marker.parent.chmod(0o700)
     marker.unlink()
+    marker.parent.chmod(0o500)
     third = _run(_encryption_harness(tmp_path, fail_waits=0) + "ensure_docker_mariadb_encryption")
     assert third.returncode == 0, third.stderr
     assert (tmp_path / "calls").read_text().splitlines() == ["compose restart --timeout 60 db"]

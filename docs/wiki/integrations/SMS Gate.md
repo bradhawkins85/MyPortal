@@ -21,6 +21,13 @@ Bare-metal installs (and every upgrade) set up:
 - end-to-end encrypted message text and a 24-hour retention limit: the server
   deletes messages after one day, since MyPortal keeps its own encrypted copy
 
+If MyPortal's database server is MySQL rather than MariaDB, the installer does
+not set up encryption at rest for the `sms_gate` tables: it uses MariaDB's
+file-key encryption, which MySQL does not have, so it leaves MySQL's settings
+and service alone and says so in the upgrade log. SMS Gate's end-to-end
+encryption and 24-hour retention still apply. To encrypt the tables at rest on
+MySQL, set up MySQL's own keyring and table encryption yourself.
+
 Docker installs run the same three parts as three containers beside MyPortal.
 
 Installing SMS Gate does not change how MyPortal sends SMS. Notifications and
@@ -45,6 +52,12 @@ the MyPortal environment file and upgrade again:
 | `SMS_GATE_DATABASE_NAME` | SMS Gate's database (for example `sms_gate`) |
 | `SMS_GATE_DATABASE_USER` | Account SMS Gate signs in with |
 | `SMS_GATE_DATABASE_PASSWORD` | That account's password |
+
+Before starting SMS Gate, the installer signs in as SMS Gate's account, the
+same way SMS Gate does, and creates SMS Gate's database if it is missing and
+the account is allowed to. If it still cannot use the database, it leaves
+SMS Gate stopped and prints the database server's error code and message
+(never a password), so the upgrade log says what to fix.
 
 ## Before you start
 
