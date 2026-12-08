@@ -1,0 +1,226 @@
+/* SMS inbox page. Built on the shared --hf-* and --space-gap-* tokens. */
+
+.sms-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin-bottom: var(--space-gap-roomy);
+  padding: var(--space-gap-roomy) calc(var(--space-gap-roomy) * 1.5);
+  border: 1px solid var(--hf-line);
+  border-left-width: 0.3rem;
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-accent-soft);
+  color: var(--hf-copy);
+}
+
+.sms-banner[hidden] {
+  display: none;
+}
+
+.sms-banner[data-state="not_configured"],
+.sms-banner[data-state="unknown"] {
+  border-left-color: var(--hf-accent);
+}
+
+.sms-banner[data-state="phone_offline"],
+.sms-banner[data-state="attention"] {
+  border-left-color: var(--hf-warning);
+  background: color-mix(in srgb, var(--hf-warning) 14%, transparent);
+}
+
+.sms-banner[data-state="unreachable"] {
+  border-left-color: var(--hf-danger);
+  background: color-mix(in srgb, var(--hf-danger) 14%, transparent);
+}
+
+.sms-banner__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sms-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-gap-base);
+}
+
+.sms-toolbar > [data-table-toolbar] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sms-toolbar-bar {
+  flex-direction: row;
+  align-items: flex-end;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sms-toolbar-bar .table-toolbar__filters {
+  flex: 1 1 32rem;
+}
+
+.sms-empty .empty-state {
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  text-align: center;
+}
+
+.sms-empty .empty-state__title,
+.sms-empty .empty-state__subtitle {
+  margin: 0;
+}
+
+.sms-empty .empty-state__subtitle {
+  max-width: 36rem;
+}
+
+.sms-apply {
+  flex: 0 0 auto;
+}
+
+.sms-pill {
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.sms-link {
+  color: var(--hf-accent-strong);
+}
+
+.sms-note {
+  margin: 0;
+}
+
+.sms-contact__number {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sms-contact__name {
+  display: block;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
+.sms-preview {
+  display: block;
+  max-width: 36rem;
+  overflow-wrap: anywhere;
+}
+
+.sms-media-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: var(--space-gap-tight);
+  color: var(--hf-muted);
+  vertical-align: middle;
+}
+
+.sms-unreadable {
+  display: inline-block;
+  padding: var(--space-compact) var(--space-gap-base);
+  border: 1px dashed var(--hf-line-strong);
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-muted);
+  font-style: italic;
+}
+
+.sms-view {
+  margin-top: var(--space-gap-tight);
+}
+
+.sms-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+  width: min(92vw, 40rem);
+  max-width: 100%;
+}
+
+.sms-detail__eyebrow {
+  margin: 0;
+  color: var(--hf-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.75rem;
+}
+
+.sms-detail__subtitle {
+  margin: 0.25rem 0 0;
+  color: var(--hf-muted);
+}
+
+.sms-detail__state:empty,
+.sms-detail__error:empty {
+  display: none;
+}
+
+.sms-detail__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-roomy);
+  margin: 0 0 var(--space-gap-roomy);
+}
+
+.sms-detail__facts dt {
+  color: var(--hf-muted);
+}
+
+.sms-detail__facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.sms-detail__error {
+  margin: 0 0 var(--space-gap-roomy);
+  color: var(--hf-danger);
+}
+
+.sms-detail__text {
+  margin: 0;
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sms-detail__text:empty {
+  display: none;
+}
+
+.sms-detail__media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base);
+  margin-top: var(--space-gap-roomy);
+}
+
+.sms-detail__media:empty {
+  display: none;
+}
+
+.sms-detail__picture {
+  max-width: 100%;
+  max-height: 18rem;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+}
+
+.sms-modal-open {
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .sms-apply {
+    width: 100%;
+  }
+
+  .sms-preview {
+    max-width: none;
+  }
+}
