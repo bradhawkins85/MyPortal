@@ -1,19 +1,23 @@
-"""SMS Gateway feature pack.
+"""SMS Gate feature pack.
 
-This pack makes the ``sms-gateway`` integration-module action a
-first-class hot-reloadable feature-pack unit. Delivery is handled by
-``app.services.modules._invoke_sms_gateway``, so no standalone routes
-are required in this pack.
+This pack owns the signed SMS Gate webhook
+(``POST /api/integration-modules/sms-gate/webhook``) that receives inbound
+SMS/MMS and delivery status from the SMS Gate Android app.  Outbound delivery
+is handled by ``app.services.modules._invoke_sms_gateway``.
 """
 
 from __future__ import annotations
 
 from app.core.features import FeaturePack
 
+from .webhook import router
+
 
 PACK = FeaturePack(
     slug="sms_gateway",
-    version="1.0.0",
+    version="1.1.0",
+    routers=(router,),
+    description="Receives signed SMS Gate webhooks for inbound SMS/MMS and delivery status.",
 )
 
 

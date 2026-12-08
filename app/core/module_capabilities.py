@@ -44,7 +44,7 @@ MODULE_CAPABILITIES: dict[str, ModuleCapabilities] = {
     "chatgpt-mcp": _c(pack="chatgpt_mcp", routes=("mcp.chatgpt",), services=("chatgpt.mcp",), ui=("ai.chatgpt_mcp",)),
     "ollama-mcp": _c(routes=("mcp.ollama",), services=("ollama.mcp",), ui=("ai.ollama_mcp",)),
     "xero": _c(pack="xero", commands=("sync_to_xero", "sync_to_xero_auto_send", "refresh_company_ids"), routes=("webhooks.xero", "oauth.xero"), services=("xero.api",), ui=("xero",)),
-    "sms-gateway": _c(pack="sms_gateway", services=("sms_gateway.delivery",), ui=("modules.sms_gateway",)),
+    "sms-gateway": _c(pack="sms_gateway", routes=("webhooks.sms_gate",), services=("sms_gateway.delivery",), ui=("modules.sms_gateway",)),
     "m365-admin": _c(pack="m365_admin", commands=("sync_m365_data", "sync_o365", "sync_m365_email_domains", "sync_m365_licenses", "sync_m365_contacts", "refresh_m365_consent_status", "refresh_company_ids"), services=("m365_admin.graph",), ui=("m365.admin",)),
     "call-recordings": _c(pack="call_recordings", commands=("sync_recordings", "queue_transcriptions"), services=("call_recordings.discovery", "call_recordings.import"), ui=("call_recordings",)),
     "whisperx": _c(commands=("queue_transcriptions", "process_transcription"), services=("whisperx.transcription",), ui=("whisperx",)),

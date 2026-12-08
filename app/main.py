@@ -955,6 +955,8 @@ app.add_middleware(
         "/api/integration-modules/uptimekuma/alerts",
         "/api/integration-modules/trello/webhook",
         "/api/integration-modules/xero/webhook",
+        # SMS Gate phones authenticate with the HMAC X-Signature header.
+        "/api/integration-modules/sms-gate/webhook",
         "/api/backup-status",
         "/api/tray/enrol",
         "/api/tray/popup-chat",
