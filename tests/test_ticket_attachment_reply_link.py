@@ -31,9 +31,9 @@ def test_link_to_reply_binds_each_id(monkeypatch):
     monkeypatch.setattr(attachments_repo.db, "execute", execute)
 
     asyncio.run(attachments_repo.link_to_reply([4, 5], 9))
-    sql, params = execute.await_args.args
-    assert sql.endswith("WHERE id IN (?, ?)")
-    assert params == (9, 4, 5)
+    calls = [call.args for call in execute.await_args_list]
+    assert [params for _sql, params in calls] == [(9, 4), (9, 5)]
+    assert all(sql.endswith("WHERE id = ?") for sql, _params in calls)
 
     execute.reset_mock()
     asyncio.run(attachments_repo.link_to_reply([], 9))
