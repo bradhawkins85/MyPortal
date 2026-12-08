@@ -7,6 +7,7 @@ is stored for matching. Nothing here writes plaintext.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -195,3 +196,117 @@ async def list_ticket_reply_messages(ticket_id: int) -> list[dict[str, Any]]:
         ("outbound", ticket_id),
     )
     return [_decrypt_row(dict(row)) for row in rows]
+
+
+SORTS: dict[str, str] = {
+    "newest": "occurred_at DESC, id DESC",
+    "oldest": "occurred_at ASC, id ASC",
+    "status": "status ASC, id DESC",
+    "direction": "direction ASC, id DESC",
+}
+NAME_SCAN_LIMIT = 500
+_DIRECTIONS = ("inbound", "outbound")
+_STATUSES = ("received", "queued", "sent", "delivered", "failed")
+MIN_NUMBER_SEARCH_DIGITS = 6
+
+
+@dataclass(frozen=True)
+class MessageFilters:
+    direction: Direction | None = None
+    status: Status | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    query: str = ""
+
+
+@dataclass(frozen=True)
+class MessagePage:
+    rows: list[dict[str, Any]]
+    total: int
+    page: int
+    page_size: int
+    name_scan_capped: bool
+
+
+async def list_messages(
+    filters: MessageFilters,
+    *,
+    sort: str = "newest",
+    page: int = 1,
+    page_size: int = 25,
+) -> MessagePage:
+    """One page of decrypted messages matching ``filters``.
+
+    A query of digits only (at least six) matches the keyed phone fingerprint.
+    Any other query is a case-insensitive contact-name search over the newest
+    ``NAME_SCAN_LIMIT`` matching rows, decrypted in memory; encrypted columns
+    are never searched in SQL.
+    """
+    order_by = SORTS.get(sort, SORTS["newest"])
+    page = page if page >= 1 else 1
+    page_size = max(1, min(int(page_size), 100))
+
+    clauses: list[str] = []
+    params: list[Any] = []
+    if filters.direction in _DIRECTIONS:
+        clauses.append("direction = ?")
+        params.append(filters.direction)
+    if filters.status in _STATUSES:
+        clauses.append("status = ?")
+        params.append(filters.status)
+    if filters.since is not None:
+        clauses.append("occurred_at >= ?")
+        params.append(_utc_naive(filters.since))
+    if filters.until is not None:
+        clauses.append("occurred_at < ?")
+        params.append(_utc_naive(filters.until))
+
+    needle = (filters.query or "").strip()
+    name_search = False
+    if needle:
+        digits = phone_digits(needle)
+        if not any(ch.isalpha() for ch in needle) and len(digits) >= MIN_NUMBER_SEARCH_DIGITS:
+            clauses.append("phone_fingerprint = ?")
+            params.append(phone_fingerprint(needle))
+        else:
+            name_search = True
+
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    select = _SELECT_COLUMNS + where + " ORDER BY " + order_by
+
+    if name_search:
+        rows = await db.fetch_all(
+            select + " LIMIT ?", tuple(params) + (NAME_SCAN_LIMIT,)
+        )
+        scanned = [dict(row) for row in rows]
+        folded = needle.casefold()
+        matches = []
+        for raw in scanned:
+            decoded = _decrypt_row(raw)
+            name = decoded.get("contact_name")
+            if name and folded in name.casefold():
+                matches.append(decoded)
+        start = (page - 1) * page_size
+        return MessagePage(
+            rows=matches[start:start + page_size],
+            total=len(matches),
+            page=page,
+            page_size=page_size,
+            name_scan_capped=len(scanned) >= NAME_SCAN_LIMIT,
+        )
+
+    count_row = await db.fetch_one(
+        "SELECT COUNT(*) AS total FROM sms_messages" + where, tuple(params)
+    )
+    total = int(count_row["total"]) if count_row else 0
+    rows = await db.fetch_all(
+        select + " LIMIT ? OFFSET ?",
+        tuple(params) + (page_size, (page - 1) * page_size),
+    )
+    return MessagePage(
+        rows=[_decrypt_row(dict(row)) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        name_scan_capped=False,
+    )

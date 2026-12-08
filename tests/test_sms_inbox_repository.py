@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from app.core.config import get_settings
+from app.core.database import db
+from app.repositories import sms_message_attachments, sms_messages
+from app.repositories.sms_messages import MessageFilters, NAME_SCAN_LIMIT
+from app.security.sms_crypto import phone_fingerprint
+
+MIGRATION = Path(__file__).resolve().parents[1] / "migrations" / "632_sms_message_attachments.sql"
+
+
+def _key(byte: bytes) -> str:
+    return base64.b64encode(byte * 32).decode()
+
+
+@pytest.fixture
+def sms_settings(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "sms_encryption_keys", f"k1:{_key(b'a')}")
+    monkeypatch.setattr(settings, "sms_encryption_active_key_id", "k1")
+    monkeypatch.setattr(settings, "sms_fingerprint_key", _key(b"c"))
+    return settings
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    calls: list[tuple[str, str, tuple]] = []
+    state: dict = {"rows": [], "row": None, "total": 0}
+
+    async def fake_insert(query, params=()):
+        calls.append(("insert", query, tuple(params)))
+        return 7
+
+    async def fake_fetch_one(query, params=()):
+        calls.append(("fetch_one", query, tuple(params)))
+        if "COUNT(*)" in query:
+            return {"total": state["total"]}
+        return state["row"]
+
+    async def fake_fetch_all(query, params=()):
+        calls.append(("fetch_all", query, tuple(params)))
+        return state["rows"]
+
+    monkeypatch.setattr(db, "execute_returning_lastrowid", fake_insert)
+    monkeypatch.setattr(db, "fetch_one", fake_fetch_one)
+    monkeypatch.setattr(db, "fetch_all", fake_fetch_all)
+    return calls, state
+
+
+_COLUMNS = (
+    "id", "public_id", "direction", "phone_fingerprint", "phone_number_enc",
+    "contact_name_enc", "body_enc", "media_count", "status", "error_enc",
+    "source", "gateway_message_id", "ticket_id", "ticket_reply_id",
+    "sent_by_user_id", "occurred_at", "status_at", "created_at", "updated_at",
+)
+
+
+async def _encrypted_row(calls, row_id: int, name: str | None, body: str = "hello") -> dict:
+    await sms_messages.create_message(
+        direction="inbound", phone_number="+61400111222", body=body,
+        status="received", source="sms_gate", contact_name=name,
+    )
+    _, query, params = calls.pop()
+    cols = [c.strip() for c in query.split("(", 1)[1].split(")", 1)[0].split(",")]
+    row = {c: None for c in _COLUMNS}
+    row.update(dict(zip(cols, params)))
+    row["id"] = row_id
+    return row
+
+
+def test_migration_creates_attachments_table():
+    sql = MIGRATION.read_text()
+    assert "-- phase: expand" in sql
+    assert "CREATE TABLE IF NOT EXISTS sms_message_attachments" in sql
+    assert "filename_enc" in sql
+    assert "CREATE INDEX IF NOT EXISTS idx_sms_message_attachments_message" in sql
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_sms_message_attachments_public_id" in sql
+    assert "FOREIGN KEY" not in sql
+
+
+@pytest.mark.asyncio
+async def test_list_messages_binds_filters(sms_settings, captured):
+    calls, _ = captured
+    since = datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)
+    await sms_messages.list_messages(
+        MessageFilters(direction="inbound", status="failed", since=since),
+        page=2, page_size=50,
+    )
+    kinds = {kind: (query, params) for kind, query, params in calls}
+    query, params = kinds["fetch_all"]
+    assert "direction = ? AND status = ? AND occurred_at >= ?" in query
+    assert query.endswith("LIMIT ? OFFSET ?")
+    assert params == ("inbound", "failed", datetime(2026, 1, 2, 3, 4), 50, 50)
+    assert "failed" not in query
+    count_query, count_params = kinds["fetch_one"]
+    assert "direction = ? AND status = ? AND occurred_at >= ?" in count_query
+    assert count_params == params[:3]
+
+
+@pytest.mark.asyncio
+async def test_sort_allowlist_rejects_unknown(sms_settings, captured):
+    calls, _ = captured
+    await sms_messages.list_messages(
+        MessageFilters(direction="x"),  # type: ignore[arg-type]
+        sort="id; DROP TABLE sms_messages", page=-3, page_size=10_000,
+    )
+    _, query, params = next(c for c in calls if c[0] == "fetch_all")
+    assert "ORDER BY occurred_at DESC, id DESC" in query
+    assert "DROP" not in query
+    assert "direction = ?" not in query
+    assert params[-2:] == (100, 0)
+
+
+@pytest.mark.asyncio
+async def test_number_search_uses_fingerprint(sms_settings, captured):
+    calls, _ = captured
+    await sms_messages.list_messages(MessageFilters(query="+61 400 111 222"))
+    _, query, params = next(c for c in calls if c[0] == "fetch_all")
+    assert "phone_fingerprint = ?" in query
+    assert "LIKE" not in query
+    assert phone_fingerprint("+61400111222") in params
+
+
+@pytest.mark.asyncio
+async def test_name_search_scans_decrypted_window(sms_settings, captured):
+    calls, state = captured
+    state["rows"] = [
+        await _encrypted_row(calls, 1, "Anna Lee"),
+        await _encrypted_row(calls, 2, "Bob"),
+        await _encrypted_row(calls, 3, None),
+    ]
+    page = await sms_messages.list_messages(MessageFilters(query="ANN"))
+    assert [r["contact_name"] for r in page.rows] == ["Anna Lee"]
+    assert page.total == 1
+    assert page.name_scan_capped is False
+    _, query, params = next(c for c in calls if c[0] == "fetch_all")
+    assert "LIKE" not in query
+    assert params[-1] == NAME_SCAN_LIMIT
+
+    row = state["rows"][0]
+    state["rows"] = [dict(row, id=i) for i in range(NAME_SCAN_LIMIT)]
+    capped = await sms_messages.list_messages(MessageFilters(query="ann"), page_size=100)
+    assert capped.name_scan_capped is True
+    assert capped.total == NAME_SCAN_LIMIT
+    assert len(capped.rows) == 100
+
+
+@pytest.mark.asyncio
+async def test_unreadable_row_does_not_fail_listing(sms_settings, captured):
+    calls, state = captured
+    good = await _encrypted_row(calls, 1, "Anna")
+    bad = dict(await _encrypted_row(calls, 2, "Bob"), body_enc="v1:gone:AAAA:AAAA")
+    state["rows"] = [bad, good]
+    state["total"] = 2
+    page = await sms_messages.list_messages(MessageFilters())
+    assert page.rows[0]["decrypt_error"] is True
+    assert page.rows[0]["body"] is None
+    assert page.rows[1]["body"] == "hello"
+    assert "decrypt_error" not in page.rows[1]
+
+
+@pytest.mark.asyncio
+async def test_attachment_filename_is_encrypted(sms_settings, captured):
+    calls, state = captured
+    attachment_id = await sms_message_attachments.create_attachment(
+        message_id=4, storage_name="x.bin", filename="secret.jpg",
+        content_type="image/jpeg", size_bytes=10,
+    )
+    assert attachment_id == 7
+    _, query, params = calls.pop()
+    assert "secret.jpg" not in " ".join(str(p) for p in params)
+    columns = [
+        c.strip() for c in query.split("(", 1)[1].split(")", 1)[0].split(",")
+    ]
+    row = dict(zip(columns, params), id=attachment_id)
+    state["rows"] = [row]
+    listed = await sms_message_attachments.list_for_message(4)
+    assert listed[0]["filename"] == "secret.jpg"
+    assert "filename_enc" not in listed[0]
+
+    state["row"] = None  # the id/message pair does not match in SQL
+    assert await sms_message_attachments.get_attachment(5, attachment_id) is None
+    _, get_query, get_params = calls[-1]
+    assert "id = ? AND message_id = ?" in get_query
+    assert get_params == (attachment_id, 5)
