@@ -153,8 +153,19 @@ plain text (formatting is removed). The reply is also posted to the ticket as us
 
 **Pictures and other files.** Pictures attached to the reply (JPEG, PNG, GIF,
 WebP, HEIC and HEIF) go as a picture message (MMS). All pictures in one message
-together are limited to about 1 MB; larger pictures are resized automatically
-to fit. Other files (documents, archives and so on) are not texted; they stay
+together are limited to about 1 MB; larger JPEG, PNG, GIF and WebP pictures
+are resized automatically to fit. HEIC and HEIF pictures can't be resized, so
+they only go out when all the pictures together are under 1 MB.
+
+If the pictures are still too large after resizing, the reply's status pill shows
+*SMS failed* with the reason, and nothing is sent. If one picture can't be read or
+resized (for example a HEIC over 1 MB) but the reply has text, the text is sent,
+the pill shows *SMS sent* (or *SMS delivered*) with "picture left out", and the
+picture stays on the ticket only. If that was the only picture and the reply has
+no text, no empty message is sent and the pill shows *SMS failed* with the
+reason. To get a HEIC photo to the customer, attach it as a JPEG instead.
+
+Other files (documents, archives and so on) are not texted; they stay
 on the ticket, and the reply box warns you which files will not go by SMS.
 
 **Delivery status and Retry.** Each reply sent by SMS shows a status pill in the

@@ -13,13 +13,28 @@
     if (!(toggle instanceof HTMLInputElement)) return;
 
     let checkedBeforeInternal = toggle.checked;
+    const imageTypes = String(
+      (wrapper instanceof HTMLElement && wrapper.dataset.replySmsImageTypes) || '',
+    )
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    const extensionTypes = { heic: 'image/heic', heif: 'image/heif' };
+    const goesBySms = (file) => {
+      let type = String(file.type || '').toLowerCase();
+      if (!type) {
+        const extension = String(file.name || '').split('.').pop().toLowerCase();
+        type = extensionTypes[extension] || '';
+      }
+      return imageTypes.includes(type);
+    };
 
     const updateSkipped = () => {
       if (!(skipped instanceof HTMLElement)) return;
       const names = [];
       if (toggle.checked && !toggle.disabled && files instanceof HTMLInputElement && files.files) {
         Array.from(files.files).forEach((file) => {
-          if (!String(file.type || '').toLowerCase().startsWith('image/')) names.push(file.name);
+          if (!goesBySms(file)) names.push(file.name);
         });
       }
       skipped.textContent = names.length

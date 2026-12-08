@@ -2569,6 +2569,13 @@ async def _send_reply_by_sms(
         pictures, not_sent = ticket_reply_sms.split_pictures(attachments)
         if not text and not pictures:
             return "Reply posted, but there was nothing to send by SMS.", True
+        pending_log_ids = await ticket_reply_sms.queue_reply_sms(
+            ticket_id=ticket_id,
+            reply_id=reply_id,
+            text=text,
+            phone_numbers=option.numbers,
+            sent_by_user_id=sent_by_user_id,
+        )
         ticket_reply_sms.schedule_reply_sms(
             ticket_id=ticket_id,
             reply_id=reply_id,
@@ -2576,10 +2583,11 @@ async def _send_reply_by_sms(
             phone_numbers=option.numbers,
             attachment_ids=[int(item["id"]) for item in attachments if item.get("id") is not None],
             sent_by_user_id=sent_by_user_id,
+            pending_log_ids=pending_log_ids,
         )
         if not ticket.get("sms_enabled"):
             await tickets_repo.update_ticket(ticket_id, sms_enabled=1)
-    except Exception as exc:  # pragma: no cover - the reply is already saved
+    except Exception as exc:
         log_error(
             "Failed to send ticket reply by SMS",
             ticket_id=ticket_id,

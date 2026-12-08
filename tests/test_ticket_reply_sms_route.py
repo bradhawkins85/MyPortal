@@ -65,6 +65,8 @@ def _setup(monkeypatch, *, sms_enabled: bool = False, available: bool = True):
     monkeypatch.setattr(ticket_replies, "reply_sms_option", AsyncMock(return_value=option))
     schedule_mock = MagicMock()
     monkeypatch.setattr(ticket_replies, "schedule_reply_sms", schedule_mock)
+    queue_mock = AsyncMock(return_value=[41])
+    monkeypatch.setattr(ticket_replies, "queue_reply_sms", queue_mock)
     monkeypatch.setattr(sms_config, "require_config", MagicMock(return_value=object()))
     return update_mock, schedule_mock
 
@@ -99,6 +101,8 @@ async def test_send_as_sms_schedules_send_and_enables_sms(monkeypatch):
     assert kwargs["text"] == "Hello there"
     assert kwargs["phone_numbers"] == ("+61400000001",)
     assert sorted(kwargs["attachment_ids"]) == [701, 702]
+    assert kwargs["pending_log_ids"] == [41]
+    ticket_replies.queue_reply_sms.assert_awaited_once()
     update_mock.assert_awaited_once_with(9, sms_enabled=1)
     messages = _messages(response)
     assert any("sending by SMS" in m and "b.pdf" in m for m in messages)
@@ -180,3 +184,40 @@ def test_template_has_send_as_sms_toggle():
     script = (ROOT / "app/static/js/ticket_reply_sms.js").read_text(encoding="utf-8")
     assert "isInternal" in script
     assert "data-reply-sms-skipped" in script
+
+
+@pytest.mark.anyio("asyncio")
+async def test_unexpected_sms_error_still_saves_reply_and_logs_no_details(monkeypatch):
+    from loguru import logger
+
+    update_mock, schedule_mock = _setup(monkeypatch)
+    monkeypatch.setattr(
+        ticket_replies,
+        "reply_sms_option",
+        AsyncMock(side_effect=RuntimeError("0400111222 Hello customer secret")),
+    )
+    create_reply = main.tickets_repo.create_reply
+    captured: list[str] = []
+    sink_id = logger.add(lambda message: captured.append(str(message)), level="DEBUG")
+    form = FormData([("body", "<p>Hello customer secret</p>"), ("sendSms", "1")])
+    try:
+        response = await admin_routes.admin_create_ticket_reply(9, _Request(form))
+    finally:
+        logger.remove(sink_id)
+
+    assert response.status_code == status.HTTP_303_SEE_OTHER
+    create_reply.assert_awaited_once()
+    schedule_mock.assert_not_called()
+    messages = _messages(response)
+    assert any("wasn't sent by SMS" in m for m in messages)
+    joined = "\n".join(captured)
+    assert "RuntimeError" in joined
+    assert "0400111222" not in joined and "Hello customer secret" not in joined
+    assert "+61400000001" not in joined
+
+
+def test_template_image_types_match_server_whitelist():
+    template = (ROOT / "app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    marker = 'data-reply-sms-image-types="'
+    listed = template.split(marker, 1)[1].split('"', 1)[0].split()
+    assert set(listed) == set(ticket_replies.IMAGE_MIME_TYPES)

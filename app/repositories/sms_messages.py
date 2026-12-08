@@ -130,6 +130,13 @@ async def update_status(
     await db.execute(query, tuple(params))
 
 
+async def set_media_count(message_id: int, media_count: int) -> None:
+    await db.execute(
+        "UPDATE sms_messages SET media_count = ? WHERE id = ?",
+        (media_count, message_id),
+    )
+
+
 async def link_ticket(
     message_id: int, *, ticket_id: int, ticket_reply_id: int | None
 ) -> None:

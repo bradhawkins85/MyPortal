@@ -21,7 +21,7 @@ from app.services import ticket_attachments as attachments_service
 from app.security.sms_crypto import redact_number
 from app.services import ticket_sms
 from app.services.sms_gate.client import OutboundAttachment
-from app.services.sms_gate.sending import SendResult, is_enabled, send_message
+from app.services.sms_gate.sending import SendResult, clean_numbers, is_enabled, send_message
 
 MMS_MAX_TOTAL_BYTES = 1_048_576
 MAX_IMAGE_PIXELS = 40_000_000
@@ -38,6 +38,13 @@ IMAGE_MIME_TYPES: frozenset[str] = frozenset(
 TOO_LARGE_ERROR = (
     "The pictures are too large to send by MMS, even after resizing (limit about 1 MB)."
 )
+PICTURE_DROPPED_ERROR = (
+    "The picture could not be read or resized to fit, so nothing was sent "
+    "(HEIC pictures over 1 MB can't be sent by MMS)."
+)
+PICTURE_NOTE = "A picture could not be included"
+PICTURE_NOTE_LABEL = "picture left out"
+NOTHING_TO_SEND_ERROR = "There was nothing to send by SMS."
 _EDGES = (1600, 1280, 1024, 800, 640, 480)
 _QUALITIES = (80, 65)
 
@@ -124,19 +131,20 @@ def _shrink_one(picture: OutboundAttachment, limit: int) -> OutboundAttachment:
     raise MMSTooLarge("Picture is still too large after resizing")
 
 
-def shrink_pictures(
+def shrink_pictures_report(
     pictures: Sequence[OutboundAttachment], *, budget: int = MMS_MAX_TOTAL_BYTES
-) -> list[OutboundAttachment]:
-    """Resize pictures so that together they fit the MMS budget.
+) -> tuple[list[OutboundAttachment], list[str]]:
+    """Resize pictures to fit the MMS budget; returns ``(kept, dropped content types)``.
 
     A picture that cannot be decoded (or is absurdly large in pixels) is left
-    out; one that cannot be made small enough raises ``MMSTooLarge``.
+    out and reported; one that cannot be made small enough raises ``MMSTooLarge``.
     """
     pictures = list(pictures)
     if sum(len(p.data) for p in pictures) <= budget:
-        return pictures
+        return pictures, []
     share = budget // len(pictures)
     result: list[OutboundAttachment] = []
+    dropped: list[str] = []
     for picture in pictures:
         if len(picture.data) <= share:
             result.append(picture)
@@ -144,8 +152,14 @@ def shrink_pictures(
         try:
             result.append(_shrink_one(picture, share))
         except _UnusablePicture:
-            continue
-    return result
+            dropped.append(picture.content_type)
+    return result, dropped
+
+
+def shrink_pictures(
+    pictures: Sequence[OutboundAttachment], *, budget: int = MMS_MAX_TOTAL_BYTES
+) -> list[OutboundAttachment]:
+    return shrink_pictures_report(pictures, budget=budget)[0]
 
 
 def _read_file(path: Any) -> bytes:
@@ -184,10 +198,16 @@ async def _record_failure(
     reply_id: int,
     text: str,
     phone_numbers: Sequence[str],
-    media_count: int,
     sent_by_user_id: int | None,
+    error: str = TOO_LARGE_ERROR,
+    pending_log_ids: Sequence[int] | None = None,
 ) -> SendResult:
-    log_ids: list[int] = []
+    if pending_log_ids is not None and len(pending_log_ids) == len(phone_numbers):
+        log_ids = [int(log_id) for log_id in pending_log_ids]
+        for log_id in log_ids:
+            await sms_messages.update_status(log_id, status="failed", error=error)
+        return SendResult("failed", None, log_ids, error)
+    log_ids = []
     for number in phone_numbers:
         log_id = await sms_messages.create_message(
             direction="outbound",
@@ -195,14 +215,51 @@ async def _record_failure(
             body=text,
             status="failed",
             source="ticket_reply",
-            media_count=media_count,
+            media_count=0,
             ticket_id=ticket_id,
             ticket_reply_id=reply_id,
             sent_by_user_id=sent_by_user_id,
         )
-        await sms_messages.update_status(log_id, status="failed", error=TOO_LARGE_ERROR)
+        await sms_messages.update_status(log_id, status="failed", error=error)
         log_ids.append(log_id)
-    return SendResult("failed", None, log_ids, TOO_LARGE_ERROR)
+    return SendResult("failed", None, log_ids, error)
+
+
+async def queue_reply_sms(
+    *,
+    ticket_id: int,
+    reply_id: int,
+    text: str,
+    phone_numbers: Sequence[str],
+    sent_by_user_id: int | None,
+) -> list[int]:
+    """Create the ``queued`` log rows now so the reply shows a pill at once."""
+    log_ids: list[int] = []
+    try:
+        for number in clean_numbers(phone_numbers):
+            log_ids.append(
+                await sms_messages.create_message(
+                    direction="outbound",
+                    phone_number=number,
+                    body=text,
+                    status="queued",
+                    source="ticket_reply",
+                    media_count=0,
+                    ticket_id=ticket_id,
+                    ticket_reply_id=reply_id,
+                    sent_by_user_id=sent_by_user_id,
+                )
+            )
+    except Exception:
+        for log_id in log_ids:
+            try:
+                await sms_messages.update_status(
+                    log_id, status="failed", error="SMS send failed unexpectedly"
+                )
+            except Exception:
+                pass
+        raise
+    return log_ids
 
 
 async def send_reply_sms(
@@ -213,22 +270,41 @@ async def send_reply_sms(
     phone_numbers: Sequence[str],
     attachment_ids: Sequence[int],
     sent_by_user_id: int | None,
+    pending_log_ids: Sequence[int] | None = None,
 ) -> SendResult:
-    media_count = 0
+    dropped: list[str] = []
+    phone_numbers = clean_numbers(phone_numbers)
     try:
         pictures = await _load_pictures(
             attachment_ids, ticket_id=ticket_id, reply_id=reply_id
         )
-        media_count = len(pictures)
-        pictures = await asyncio.to_thread(shrink_pictures, pictures)
+        pictures, dropped = await asyncio.to_thread(shrink_pictures_report, pictures)
     except (MMSTooLarge, OSError):
         return await _record_failure(
             ticket_id=ticket_id,
             reply_id=reply_id,
             text=text,
             phone_numbers=phone_numbers,
-            media_count=media_count,
             sent_by_user_id=sent_by_user_id,
+            pending_log_ids=pending_log_ids,
+        )
+    for content_type in sorted(set(dropped)):
+        logger.warning(
+            "Ticket reply picture left out",
+            ticket_id=ticket_id,
+            reply_id=reply_id,
+            content_type=content_type,
+            count=dropped.count(content_type),
+        )
+    if not pictures and not text.strip():
+        return await _record_failure(
+            ticket_id=ticket_id,
+            reply_id=reply_id,
+            text=text,
+            phone_numbers=phone_numbers,
+            sent_by_user_id=sent_by_user_id,
+            error=PICTURE_DROPPED_ERROR if dropped else NOTHING_TO_SEND_ERROR,
+            pending_log_ids=pending_log_ids,
         )
     return await send_message(
         phone_numbers=phone_numbers,
@@ -238,6 +314,8 @@ async def send_reply_sms(
         ticket_id=ticket_id,
         ticket_reply_id=reply_id,
         sent_by_user_id=sent_by_user_id,
+        existing_log_ids=pending_log_ids,
+        note=PICTURE_NOTE if dropped else None,
     )
 
 
@@ -251,6 +329,13 @@ async def _send_logged(**kwargs: Any) -> None:
             ticket_id=kwargs.get("ticket_id"),
             reply_id=kwargs.get("reply_id"),
         )
+        for log_id in kwargs.get("pending_log_ids") or ():
+            try:
+                await sms_messages.update_status(
+                    int(log_id), status="failed", error="SMS send failed unexpectedly"
+                )
+            except Exception:
+                pass
 
 
 def schedule_reply_sms(
@@ -261,6 +346,7 @@ def schedule_reply_sms(
     phone_numbers: Sequence[str],
     attachment_ids: Sequence[int],
     sent_by_user_id: int | None,
+    pending_log_ids: Sequence[int] | None = None,
 ) -> asyncio.Task[None]:
     task = asyncio.create_task(
         _send_logged(
@@ -270,6 +356,7 @@ def schedule_reply_sms(
             phone_numbers=list(phone_numbers),
             attachment_ids=list(attachment_ids),
             sent_by_user_id=sent_by_user_id,
+            pending_log_ids=list(pending_log_ids) if pending_log_ids is not None else None,
         ),
         name=f"ticket-reply-sms:{reply_id}",
     )
@@ -300,6 +387,7 @@ class ReplySMSStatus:
     error: str | None
     can_retry: bool
     recipients: tuple[ReplySMSRecipient, ...]
+    note: str | None = None
 
 
 def _row_state(row: Mapping[str, Any]) -> State:
@@ -348,8 +436,12 @@ def _build_status(reply_id: int, latest: Mapping[str, Mapping[str, Any]]) -> Rep
         state, label, variant = "sent", "SMS sent", "neutral"
     else:
         state, label, variant = "delivered", "SMS delivered", "success"
+    note: str | None = None
     if state != "failed":
         error = None
+        if any(r.error == PICTURE_NOTE for r in recipients):
+            note = PICTURE_NOTE
+            label = f"{label}, {PICTURE_NOTE_LABEL}"
     return ReplySMSStatus(
         reply_id=reply_id,
         state=state,  # type: ignore[arg-type]
@@ -360,6 +452,7 @@ def _build_status(reply_id: int, latest: Mapping[str, Mapping[str, Any]]) -> Rep
             r.state == "failed" and r.phone_number and not r.unreadable for r in recipients
         ),
         recipients=tuple(recipients),
+        note=note,
     )
 
 

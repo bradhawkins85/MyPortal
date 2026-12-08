@@ -1690,7 +1690,7 @@
                 <p class="form-help" data-reply-email-recipients-help>Untick Watchers when the reply is only meant for the requester.</p>
               </fieldset>
               {% if ticket_reply_sms and ticket_reply_sms.available %}
-              <div class="form-field ticket-reply-sms" data-reply-sms>
+              <div class="form-field ticket-reply-sms" data-reply-sms data-reply-sms-image-types="image/jpeg image/png image/gif image/webp image/heic image/heif">
                 <label class="toggle" for="ticket-reply-send-sms">
                   <input type="checkbox" id="ticket-reply-send-sms" name="sendSms" value="1"
                     aria-describedby="ticket-reply-sms-help" data-reply-sms-toggle

@@ -154,7 +154,7 @@ async def test_too_large_pictures_record_failure(monkeypatch, tmp_path):
     def boom(pictures):
         raise tr.MMSTooLarge("x")
 
-    monkeypatch.setattr(tr, "shrink_pictures", boom)
+    monkeypatch.setattr(tr, "shrink_pictures_report", boom)
     sent = []
     created, updated = [], []
 
@@ -179,7 +179,7 @@ async def test_too_large_pictures_record_failure(monkeypatch, tmp_path):
     assert not sent
     assert result.status == "failed" and result.log_ids == [1, 2]
     assert [c["status"] for c in created] == ["failed", "failed"]
-    assert [c["media_count"] for c in created] == [1, 1]
+    assert [c["media_count"] for c in created] == [0, 0]
     assert all(c["source"] == "ticket_reply" and c["ticket_reply_id"] == 81 for c in created)
     assert [u[1]["error"] for u in updated] == [tr.TOO_LARGE_ERROR] * 2
 
@@ -412,3 +412,145 @@ async def test_schedule_reply_sms_logs_without_details(monkeypatch):
     await asyncio.sleep(0)
     assert logged == [("Ticket reply SMS failed", {"error": "RuntimeError", "ticket_id": 1, "reply_id": 9})]
     assert not tr._BACKGROUND_TASKS
+
+
+def _picture(name="a.heic", ctype="image/heic", size=900_000):
+    return OutboundAttachment(filename=name, content_type=ctype, data=b"\x00" * size)
+
+
+def _patch_send_env(monkeypatch, tmp_path, rows, files):
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    _patch_attachments(monkeypatch, rows, tmp_path)
+    calls, updated, created, warnings = [], [], [], []
+
+    async def fake_send(**kwargs):
+        calls.append(kwargs)
+        return SendResult("queued", "g1", [1], None)
+
+    async def update_status(message_id, **kwargs):
+        updated.append((message_id, kwargs))
+
+    async def create_message(**kwargs):
+        created.append(kwargs)
+        return 100 + len(created)
+
+    monkeypatch.setattr(tr, "send_message", fake_send)
+    monkeypatch.setattr(tr.sms_messages, "update_status", update_status)
+    monkeypatch.setattr(tr.sms_messages, "create_message", create_message)
+    monkeypatch.setattr(tr.logger, "warning", lambda msg, **kw: warnings.append((msg, kw)))
+    return calls, updated, created, warnings
+
+
+def test_shrink_report_lists_dropped_content_types():
+    kept, dropped = tr.shrink_pictures_report(
+        [_picture("a.heic"), _picture("b.heif", "image/heif")], budget=1_000_000
+    )
+    assert kept == [] and dropped == ["image/heic", "image/heif"]
+
+
+@pytest.mark.asyncio
+async def test_dropped_picture_with_text_sends_text_with_note_and_logs(monkeypatch, tmp_path):
+    rows = {
+        1: {"id": 1, "ticket_id": 5, "filename": "a.heic", "mime_type": "image/heic"},
+        2: {"id": 2, "ticket_id": 5, "filename": "b.png", "mime_type": "image/png"},
+    }
+    calls, updated, created, warnings = _patch_send_env(
+        monkeypatch, tmp_path, rows, {"a.heic": b"\x00" * 900_000, "b.png": _png(300)}
+    )
+    result = await tr.send_reply_sms(
+        ticket_id=5, reply_id=81, text="secret text",
+        phone_numbers=["0400111222"], attachment_ids=[1, 2], sent_by_user_id=3,
+        pending_log_ids=[7],
+    )
+    assert result.status == "queued"
+    (call,) = calls
+    assert [a.filename for a in call["attachments"]] == ["b.png"]
+    assert call["note"] == tr.PICTURE_NOTE and call["existing_log_ids"] == [7]
+    assert warnings == [
+        ("Ticket reply picture left out",
+         {"ticket_id": 5, "reply_id": 81, "content_type": "image/heic", "count": 1})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_only_picture_dropped_and_no_text_fails_without_sending(monkeypatch, tmp_path):
+    rows = {1: {"id": 1, "ticket_id": 5, "filename": "a.heic", "mime_type": "image/heic"}}
+    calls, updated, created, warnings = _patch_send_env(
+        monkeypatch, tmp_path, rows, {"a.heic": b"\x00" * 1_500_000}
+    )
+    result = await tr.send_reply_sms(
+        ticket_id=5, reply_id=81, text="  ",
+        phone_numbers=["0400111222"], attachment_ids=[1], sent_by_user_id=3,
+        pending_log_ids=[7],
+    )
+    assert calls == []
+    assert result.status == "failed" and result.error == tr.PICTURE_DROPPED_ERROR
+    assert updated == [(7, {"status": "failed", "error": tr.PICTURE_DROPPED_ERROR})]
+    assert created == []
+    assert len(warnings) == 1
+
+
+@pytest.mark.asyncio
+async def test_only_picture_dropped_without_pending_rows_creates_failed_rows(monkeypatch, tmp_path):
+    rows = {1: {"id": 1, "ticket_id": 5, "filename": "a.heic", "mime_type": "image/heic"}}
+    calls, updated, created, _ = _patch_send_env(
+        monkeypatch, tmp_path, rows, {"a.heic": b"\x00" * 1_500_000}
+    )
+    result = await tr.send_reply_sms(
+        ticket_id=5, reply_id=81, text="",
+        phone_numbers=["0400111222"], attachment_ids=[1], sent_by_user_id=3,
+    )
+    assert calls == [] and result.status == "failed"
+    assert [c["status"] for c in created] == ["failed"] and created[0]["media_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_queue_reply_sms_creates_queued_rows(monkeypatch):
+    created = []
+
+    async def create_message(**kwargs):
+        created.append(kwargs)
+        return len(created)
+
+    monkeypatch.setattr(tr.sms_messages, "create_message", create_message)
+    ids = await tr.queue_reply_sms(
+        ticket_id=5, reply_id=81, text="hi",
+        phone_numbers=["0400111222", "0400 111 222", "0400333444"], sent_by_user_id=3,
+    )
+    assert ids == [1, 2]
+    assert [c["status"] for c in created] == ["queued", "queued"]
+    assert all(c["ticket_reply_id"] == 81 and c["source"] == "ticket_reply" for c in created)
+
+
+@pytest.mark.asyncio
+async def test_queued_row_gives_sending_status_immediately(monkeypatch):
+    _patch_rows(monkeypatch, [_row(1, 9, "a", "queued")])
+    status = (await tr.reply_sms_statuses(1))[9]
+    assert status.state == "sending" and status.label == "SMS sending"
+
+
+@pytest.mark.asyncio
+async def test_picture_note_shows_in_sent_label(monkeypatch):
+    _patch_rows(monkeypatch, [_row(1, 9, "a", "sent", error=tr.PICTURE_NOTE)])
+    status = (await tr.reply_sms_statuses(1))[9]
+    assert status.state == "sent" and status.error is None
+    assert status.label == "SMS sent, picture left out" and status.note == tr.PICTURE_NOTE
+
+
+@pytest.mark.asyncio
+async def test_send_logged_marks_pending_rows_failed_on_unexpected_error(monkeypatch):
+    async def boom(**kwargs):
+        raise RuntimeError("secret 0400111222")
+
+    updated = []
+
+    async def update_status(message_id, **kwargs):
+        updated.append((message_id, kwargs))
+
+    monkeypatch.setattr(tr, "send_reply_sms", boom)
+    monkeypatch.setattr(tr.sms_messages, "update_status", update_status)
+    monkeypatch.setattr(tr.logger, "error", lambda *a, **k: None)
+    await tr._send_logged(ticket_id=1, reply_id=9, pending_log_ids=[4, 5])
+    assert [u[0] for u in updated] == [4, 5]
+    assert all(u[1]["status"] == "failed" for u in updated)

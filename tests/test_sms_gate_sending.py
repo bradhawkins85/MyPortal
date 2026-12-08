@@ -472,3 +472,47 @@ def test_invoke_sms_gateway_partial_setup_does_not_use_custom_gateway(monkeypatc
     )
     assert result["status"] == "failed"
     assert "SMS_GATE_E2E_PASSPHRASE" in result["last_error"]
+
+
+def test_send_message_reuses_existing_rows_and_records_note(env, monkeypatch):
+    counts = []
+
+    async def set_media_count(message_id, media_count):
+        counts.append((message_id, media_count))
+
+    monkeypatch.setattr(sending.sms_messages, "set_media_count", set_media_count)
+    client = FakeClient("g1")
+    result = asyncio.run(
+        sending.send_message(
+            phone_numbers=["+61400000001", "+61400000002"],
+            text="Hello",
+            source="ticket_reply",
+            client=client,
+            existing_log_ids=[11, 12],
+            note="A picture could not be included",
+        )
+    )
+    assert result.status == "queued" and result.log_ids == [11, 12]
+    assert env["rows"] == []
+    assert counts == [(11, 0), (12, 0)]
+    notes = [u for u in env["updates"] if u.get("error") == "A picture could not be included"]
+    assert [u["id"] for u in notes] == [11, 12]
+
+
+def test_send_message_failure_marks_existing_rows_failed(env, monkeypatch):
+    async def set_media_count(message_id, media_count):
+        return None
+
+    monkeypatch.setattr(sending.sms_messages, "set_media_count", set_media_count)
+    result = asyncio.run(
+        sending.send_message(
+            phone_numbers=["+61400000001"],
+            text="Hello",
+            source="ticket_reply",
+            client=FakeClient(error=SMSGateError("down")),
+            existing_log_ids=[11],
+            note="A picture could not be included",
+        )
+    )
+    assert result.status == "failed"
+    assert env["updates"][-1]["status"] == "failed" and env["updates"][-1]["id"] == 11
