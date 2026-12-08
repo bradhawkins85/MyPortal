@@ -32,6 +32,7 @@ ERR_NOT_A_PICTURE = "Only pictures (JPEG, PNG, GIF, WebP or HEIC) can be attache
 ERR_PICTURE_TOO_BIG = "A picture is too large (limit 10 MB per picture)."
 ERR_NOT_CONFIGURED = "SMS Gate is not set up or the SMS Gateway module is disabled."
 
+_DECODE_FORMATS = ("JPEG", "PNG", "GIF", "WEBP")
 _HEIC_BRANDS = frozenset(
     {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1", b"msf1"}
 )
@@ -49,7 +50,7 @@ def looks_like_picture(picture: OutboundAttachment) -> bool:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(data)) as opened:
+            with Image.open(BytesIO(data), formats=_DECODE_FORMATS) as opened:
                 width, height = opened.size
                 if width * height > ticket_replies.MAX_IMAGE_PIXELS:
                     return False

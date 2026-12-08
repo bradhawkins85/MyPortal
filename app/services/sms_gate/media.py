@@ -57,19 +57,34 @@ async def store_pictures(
     """
     directory = _storage_dir()
     written = 0
-    for picture in pictures:
-        storage_name = f"{uuid.uuid4().hex}.bin"
-        await asyncio.to_thread(_write_encrypted, directory, storage_name, picture.data)
-        written += 1
-        for message_id in message_ids:
-            await sms_message_attachments.create_attachment(
-                message_id=int(message_id),
-                storage_name=storage_name,
-                filename=picture.filename,
-                content_type=picture.content_type,
-                size_bytes=len(picture.data),
-            )
+    created: list[str] = []
+    try:
+        for picture in pictures:
+            storage_name = f"{uuid.uuid4().hex}.bin"
+            created.append(storage_name)
+            await asyncio.to_thread(_write_encrypted, directory, storage_name, picture.data)
+            written += 1
+            for message_id in message_ids:
+                await sms_message_attachments.create_attachment(
+                    message_id=int(message_id),
+                    storage_name=storage_name,
+                    filename=picture.filename,
+                    content_type=picture.content_type,
+                    size_bytes=len(picture.data),
+                )
+    except Exception:
+        await asyncio.to_thread(_remove_files, directory, created)
+        raise
     return written
+
+
+def _remove_files(directory: Path, storage_names: Sequence[str]) -> None:
+    for name in storage_names:
+        for candidate in (directory / name, directory / f"{name}.tmp"):
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("SMS picture cleanup failed", error=type(exc).__name__)
 
 
 async def load_picture(

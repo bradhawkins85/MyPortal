@@ -280,3 +280,40 @@ async def test_storage_failure_does_not_fail_send(monkeypatch, spies):
     args, kwargs = warnings[0]
     assert kwargs == {"error": "OSError", "log_ids": [7, 8]}
     assert "passport" not in repr(warnings)
+
+
+def _other_format(fmt: str) -> bytes:
+    if fmt == "EPS":
+        return b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n"
+    return _image_bytes(fmt)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fmt", ["BMP", "TIFF", "EPS"])
+async def test_non_web_formats_labelled_jpeg_are_refused(spies, fmt):
+    picture = OutboundAttachment("a.jpg", "image/jpeg", _other_format(fmt))
+    assert not inbox.looks_like_picture(picture)
+    with pytest.raises(inbox.InboxSendError) as excinfo:
+        await _send(pictures=[picture])
+    assert str(excinfo.value) == inbox.ERR_NOT_A_PICTURE
+    assert spies.sent == [] and spies.stored == []
+
+
+@pytest.mark.parametrize("fmt", ["BMP", "TIFF", "EPS"])
+def test_shrink_refuses_non_web_formats(fmt):
+    picture = OutboundAttachment("a.jpg", "image/jpeg", _other_format(fmt))
+    kept, dropped = ticket_replies.shrink_pictures_report([picture], budget=1)
+    assert kept == [] and dropped == ["image/jpeg"]
+
+
+@pytest.mark.asyncio
+async def test_store_failure_cleans_up_files(monkeypatch, tmp_path, sms_keys):
+    monkeypatch.setattr(media, "_storage_dir", lambda: tmp_path)
+
+    async def failing_create(**kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(media.sms_message_attachments, "create_attachment", failing_create)
+    with pytest.raises(RuntimeError):
+        await media.store_pictures([7], [_jpeg()])
+    assert list(tmp_path.iterdir()) == []
