@@ -127,11 +127,47 @@ updates are not available because the dashboard is deliberately not published.
 The Tasker endpoint keeps working. Switch the phone to SMS Gate, confirm
 messages flow, then retire the Tasker profile.
 
+## Reply by SMS from a ticket
+
+Technicians can text a customer straight from a ticket's reply box.
+
+**When *Send as SMS* appears.** The switch is shown on public replies (never on
+internal notes) when the **SMS Gateway** module is enabled, SMS Gate is set up
+(see *Connect MyPortal*) and the ticket has at least one number in its
+**SMS contact** (Ticket details). The reply box also shows the channel as
+"Email" or "Email and SMS".
+
+**On or off by default.** The switch starts on when the ticket has SMS
+contact numbers and SMS is switched on for the ticket. SMS is switched on for a
+ticket when a technician sends a reply by SMS, saves a changed list of SMS
+contact numbers in Ticket details, or a text arrives from a new number that is
+added to the ticket. If SMS was switched off for the ticket, the switch is still
+shown but starts off; turn it on for that reply. There is no longer an "Enable
+SMS for this ticket" checkbox in Ticket details: to keep a reply off SMS, leave
+*Send as SMS* off. The switch is per reply, so it starts from the ticket's
+default each time.
+
+**What is sent.** The reply is texted to every number in the SMS contact as
+plain text (formatting is removed). The reply is also posted to the ticket as usual.
+
+**Pictures and other files.** Pictures attached to the reply (JPEG, PNG, GIF,
+WebP, HEIC and HEIF) go as a picture message (MMS). All pictures in one message
+together are limited to about 1 MB; larger pictures are resized automatically
+to fit. Other files (documents, archives and so on) are not texted; they stay
+on the ticket, and the reply box warns you which files will not go by SMS.
+
+**Delivery status and Retry.** Each reply sent by SMS shows a status pill in the
+ticket conversation: *SMS sending*, *SMS sent*, *SMS delivered* or *SMS failed*.
+Hover over the pill to see the status of each number; numbers are masked so
+only the last digits are shown. The status updates on its own while a message is
+in progress. When a message fails, the reason is shown under the reply with a
+**Retry** button that sends it again to the numbers that failed. Status and Retry
+are available to admin technicians only.
+
 ## Switch off "send SMS on technician reply" automations
 
-Turn off any automation that sends an SMS when a technician replies. Once
-two-way messaging ships, MyPortal sends those replies itself, so the automation
-would send every message twice.
+SMS replies are now sent from the ticket reply box. Turn off any automation
+that sends an SMS when a technician replies, or customers get each reply twice.
 
 ## Backups
 

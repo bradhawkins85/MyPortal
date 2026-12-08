@@ -1,9 +1,11 @@
 """SMS contact numbers stored on a ticket.
 
 A ticket's ``sms_contact`` holds one or more phone numbers separated by
-commas, and ``sms_enabled`` says whether SMS is switched on for it. Both are
-editable in Ticket details and exposed to ticket automations. Inbound SMS from
-a number with no MyPortal contact are threaded by these numbers.
+commas, and ``sms_enabled`` says whether replies are texted by default. The
+numbers are editable in Ticket details (saving a changed list switches SMS on);
+technicians choose per reply with *Send as SMS*. Both are exposed to ticket
+automations. Inbound SMS from a number with no MyPortal contact are threaded by
+these numbers.
 """
 
 from __future__ import annotations

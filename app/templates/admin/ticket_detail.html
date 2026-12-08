@@ -558,22 +558,8 @@
                       aria-describedby="ticket-sms-contact-help"
                     />
                     <p class="form-help" id="ticket-sms-contact-help" style="margin-top: 4px;">
-                      One or more mobile numbers, separated by commas. Texts from these numbers are added to this ticket when the sender isn't a MyPortal contact.
+                      One or more mobile numbers, separated by commas. Texts from these numbers are added to this ticket when the sender isn't a MyPortal contact, and replies can be sent to them by SMS.
                     </p>
-                    <div class="form-field form-field--checkbox">
-                      <label class="checkbox" for="ticket-sms-enabled-detail">
-                        <input type="hidden" name="smsEnabledPresent" value="1" form="ticket-details-form" />
-                        <input
-                          id="ticket-sms-enabled-detail"
-                          type="checkbox"
-                          name="smsEnabled"
-                          value="1"
-                          form="ticket-details-form"
-                          {% if ticket.sms_enabled %}checked{% endif %}
-                        />
-                        <span>Enable SMS for this ticket</span>
-                      </label>
-                    </div>
                   </dd>
                 </div>
                 <div class="definition-list__item">

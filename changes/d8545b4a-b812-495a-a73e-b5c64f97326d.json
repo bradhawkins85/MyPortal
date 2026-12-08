@@ -1,0 +1,7 @@
+{
+  "guid": "d8545b4a-b812-495a-a73e-b5c64f97326d",
+  "occurred_at": "2026-12-08T14:49Z",
+  "change_type": "Feature",
+  "summary": "Reply to a ticket by SMS: turn on Send as SMS in the reply box to text the reply (pictures go as MMS) and see when it is delivered \u2014 switch off any automation that texts technician replies so customers don't get them twice.",
+  "content_hash": "b016bcc592435ca5e7450437d8ed4d34f597bbbfed6cfbc4050aacb3a4b656f6"
+}

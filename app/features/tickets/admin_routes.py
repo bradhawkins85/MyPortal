@@ -1678,9 +1678,6 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     category_value = _clean_text(form.get("category")) or None
     external_reference = _clean_text(form.get("externalReference")) or None
     sms_contact_raw = form.get("smsContact")
-    sms_enabled_value: bool | None = None
-    if form.get("smsEnabledPresent") is not None:
-        sms_enabled_value = ticket_sms.is_sms_enabled(_clean_text(form.get("smsEnabled")))
     sms_contact_value: str | None = None
     if sms_contact_raw is not None:
         try:
@@ -1927,8 +1924,13 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     }
     if sms_contact_raw is not None:
         update_fields["sms_contact"] = sms_contact_value
-    if sms_enabled_value is not None:
-        update_fields["sms_enabled"] = 1 if sms_enabled_value else 0
+        if sms_contact_value:
+            try:
+                stored_sms_contact = ticket_sms.normalise_sms_contact(ticket.get("sms_contact"))
+            except ValueError:
+                stored_sms_contact = None
+            if sms_contact_value != stored_sms_contact:
+                update_fields["sms_enabled"] = 1
 
     raw_asset_values = form.getlist("assetIds") if hasattr(form, "getlist") else []
     selected_asset_ids: list[int] = []
