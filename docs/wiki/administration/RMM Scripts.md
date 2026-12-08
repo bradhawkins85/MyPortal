@@ -139,13 +139,32 @@ you connect yourself keeps its own accounts.
    | `GITEA_SCRIPTS_BRANCH` | Branch to load (default `main`) |
    | `GITEA_SCRIPTS_PATH` | Optional folder inside the repository that holds `Common` and `Companies`; leave blank for the repository root |
    | `GITEA_VERIFY_SSL` | `false` only for a self-signed test server |
+   | `GITEA_WEBHOOK_URL` | Optional: MyPortal's address as your Gitea server reaches it, for push webhooks; defaults to `PORTAL_URL` |
 
-3. On the Scripts page, a super admin chooses **Sync from Gitea**.
+3. On the Scripts page, a super admin chooses **Sync from Gitea** once. After that, changes load
+   on their own (see *Automatic updates* below).
 
 Sync loads every `.ps1`, `.sh`, `.bash` and `.zsh` file (up to 1 MB) in the folders below.
 Subfolders become groups in the library. Unchanged files are skipped, and a script deleted from
 Gitea disappears from the library while its past runs keep the exact version that ran.
 Sync also refreshes the list of `Private-Files` files offered by a script's **Add file** editor.
+
+### Automatic updates
+
+MyPortal registers a push webhook on the scripts repository and on `Private-Files`, so adding,
+editing or deleting a script, or uploading, moving or deleting a stored file, updates MyPortal a
+few seconds later without **Sync from Gitea**. Pushes that arrive together share one refresh.
+The webhooks are checked every ten minutes and recreated if someone removes them, and only
+pushes to the configured branch count. `Public-Files` needs no webhook: its downloads are served
+straight from Gitea.
+
+Gitea signs each delivery with a secret derived from `SESSION_SECRET`; MyPortal ignores unsigned
+or wrongly signed requests. The webhook needs `PORTAL_URL` (or `GITEA_WEBHOOK_URL`) to be set.
+The bundled Gitea is configured on install and upgrade to allow webhooks to the portal's own
+address (`[webhook] ALLOWED_HOST_LIST`); the Docker installer points it at its internal proxy.
+For a Gitea server you manage yourself, allow MyPortal's host in its `ALLOWED_HOST_LIST` if it
+resolves to a private address. **Sync from Gitea** still works at any time, for example if a
+delivery was missed while MyPortal was offline.
 
 ### Repository layout
 
@@ -201,9 +220,10 @@ company folder.
 
 Open a script in **Scripts**, then use its **Files** section to add a `Private-Files` file and
 an absolute endpoint file path, including the filename. The editor lists the files this script
-can use from the `Private-Files` list loaded by the last **Sync from Gitea**, so it opens quickly
-even on large repositories. After adding or moving files in `Private-Files`, a super admin runs
-**Sync from Gitea** to refresh the list; sync also creates any missing `Private-Files` folders.
+can use from the stored `Private-Files` list, so it opens quickly even on large repositories.
+The list refreshes by itself when files are added, moved or deleted in `Private-Files` (see
+*Automatic updates*); **Sync from Gitea** refreshes it on demand and also creates any missing
+`Private-Files` folders.
 Queueing a run still checks each file in Gitea. **Script editing → Write** permission
 is required to add, edit or remove these associations. They are stored in MyPortal and kept
 when the script is synced again.

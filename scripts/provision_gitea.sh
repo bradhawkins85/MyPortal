@@ -287,6 +287,19 @@ configure_uploads() {
   ini_set repository.upload FILE_MAX_SIZE 1024
 }
 
+configure_webhooks() {
+  # MyPortal registers push webhooks so script and Private-Files changes show
+  # up without a manual sync. Gitea blocks webhooks to private addresses by
+  # default, so also allow loopback and the portal's own host, which may
+  # resolve to a private address. Prints "changed" when app.ini was modified.
+  local hosts="external,loopback" portal
+  portal=$(env_value PORTAL_URL)
+  if [[ "$portal" =~ ^https?://([^/:]+) ]]; then
+    hosts+=",${BASH_REMATCH[1]}"
+  fi
+  ini_set webhook ALLOWED_HOST_LIST "$hosts"
+}
+
 configure_sign_in() {
   # MyPortal sign-in: nginx sends who is signed in to MyPortal in these
   # headers, which Gitea accepts only from this host (it listens on
@@ -506,6 +519,7 @@ main() {
   changed+=$(ini_set server ROOT_URL "$(root_url)")
   changed+=$(configure_sign_in)
   changed+=$(configure_uploads)
+  changed+=$(configure_webhooks)
   changed+=$(ini_set service REQUIRE_SIGNIN_VIEW false)
   changed+=$(write_unit)
 

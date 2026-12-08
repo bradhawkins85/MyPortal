@@ -46,6 +46,7 @@ from app.security import device_tokens
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import gitea
 from app.services import gitea_sign_in
+from app.services import gitea_webhooks
 from app.services import rmm_agent_key
 from app.services import rmm_script_parser as parser
 from app.services.rmm_output import readable_output
@@ -233,6 +234,10 @@ async def _ensure_folders_once() -> None:
         await gitea_sign_in.protect_company_links()
     except gitea.GiteaError as exc:
         log_info("Company link files not protected", reason=str(exc))
+    try:
+        await gitea_webhooks.ensure_webhooks()
+    except gitea.GiteaError as exc:
+        log_info("Gitea webhooks not checked", reason=str(exc))
 
 
 async def folder_maintenance_loop() -> None:

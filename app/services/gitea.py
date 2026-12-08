@@ -474,3 +474,46 @@ async def protect_branch(settings: GiteaSettings, writers: Iterable[str], open_p
         raise GiteaError(f"Could not reach Gitea: {exc.__class__.__name__}") from exc
     _raise_for(response, action)
     return True
+
+
+async def ensure_push_hook(settings: GiteaSettings, url: str, secret: str, *, match: str) -> bool:
+    """Make the repository send push events for its branch to ``url``, signed
+    with ``secret``. A hook whose address contains ``match`` is MyPortal's own:
+    it is updated when its address differs and any duplicates are removed.
+    Returns whether a hook was created or changed."""
+
+    wanted: dict[str, Any] = {
+        "config": {"url": url, "content_type": "json", "secret": secret},
+        "events": ["push"],
+        "active": True,
+        "branch_filter": settings.branch,
+    }
+    collection = _repo_url(settings) + "/hooks"
+    action = "registering the " + settings.repo + " webhook"
+    try:
+        async with _client(settings) as client:
+            current = await client.get(collection)
+            _raise_for(current, action)
+            ours = [
+                hook for hook in (current.json() or [])
+                if isinstance(hook, dict) and match in str((hook.get("config") or {}).get("url") or "")
+            ]
+            for extra in ours[1:]:
+                removed = await client.delete(collection + "/" + str(int(extra["id"])))
+                _raise_for(removed, action)
+            if not ours:
+                response = await client.post(collection, json={"type": "gitea", **wanted})
+            else:
+                hook = ours[0]
+                if (
+                    (hook.get("config") or {}).get("url") == url
+                    and hook.get("active")
+                    and list(hook.get("events") or []) == ["push"]
+                    and (hook.get("branch_filter") or "") == settings.branch
+                ):
+                    return len(ours) > 1
+                response = await client.patch(collection + "/" + str(int(hook["id"])), json=wanted)
+    except httpx.HTTPError as exc:
+        raise GiteaError(f"Could not reach Gitea: {exc.__class__.__name__}") from exc
+    _raise_for(response, action)
+    return True

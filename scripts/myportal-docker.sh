@@ -606,8 +606,9 @@ connect_gitea() {
   rename_public_repository "$token"
   ensure_gitea_repository "$token" Public-Files false || return 1
   ensure_gitea_repository "$token" Private-Files true || return 1
-  for key in GITEA_BASE_URL GITEA_PUBLIC_URL GITEA_SCRIPTS_REPOSITORY GITEA_SCRIPTS_BRANCH; do
+  for key in GITEA_BASE_URL GITEA_PUBLIC_URL GITEA_SCRIPTS_REPOSITORY GITEA_SCRIPTS_BRANCH GITEA_WEBHOOK_URL; do
     case "$key" in
+      GITEA_WEBHOOK_URL) value="http://proxy:8080" ;;
       GITEA_BASE_URL) value="$GITEA_INTERNAL_URL" ;;
       GITEA_PUBLIC_URL) value="/gitea" ;;
       GITEA_SCRIPTS_REPOSITORY) value="${GITEA_ADMIN_USER}/${GITEA_REPOSITORY}" ;;
@@ -687,6 +688,8 @@ services:
       GITEA__repository_0X2E_upload__ENABLED: "true"
       GITEA__repository_0X2E_upload__ALLOWED_TYPES: "*/*"
       GITEA__repository_0X2E_upload__FILE_MAX_SIZE: "1024"
+      # MyPortal's push webhooks reach it through the proxy container.
+      GITEA__webhook__ALLOWED_HOST_LIST: external,loopback,proxy
       GITEA__openid__ENABLE_OPENID_SIGNIN: "false"
       GITEA__openid__ENABLE_OPENID_SIGNUP: "false"
       GITEA__mailer__ENABLED: "false"
