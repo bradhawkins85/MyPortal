@@ -89,11 +89,11 @@ async def link_to_reply(attachment_ids: Sequence[int], reply_id: int) -> None:
     ids = tuple(int(attachment_id) for attachment_id in attachment_ids)
     if not ids:
         return
-    placeholders = ", ".join("?" for _ in ids)
-    await db.execute(
-        "UPDATE ticket_attachments SET reply_id = ? WHERE id IN (" + placeholders + ")",
-        (int(reply_id), *ids),
-    )
+    for attachment_id in ids:
+        await db.execute(
+            "UPDATE ticket_attachments SET reply_id = ? WHERE id = ?",
+            (int(reply_id), attachment_id),
+        )
 
 
 async def list_reply_attachments(reply_id: int) -> list[dict[str, Any]]:
