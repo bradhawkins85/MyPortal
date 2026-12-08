@@ -1203,8 +1203,8 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
     },
     {
         "slug": "sms-gateway",
-        "name": "Send SMS",
-        "description": "Send SMS messages via HTTP POST to a custom gateway endpoint.",
+        "name": "SMS Gate",
+        "description": "Send and receive SMS and MMS through your SMS Gate phone.",
         "icon": "📱",
         "settings": {
             "gateway_url": "",
@@ -5085,6 +5085,28 @@ async def _invoke_sms_gateway(
     *,
     event_future: asyncio.Future[int | None] | None = None,
 ) -> dict[str, Any]:
+    from app.services.sms_gate import sending as sms_gate_sending
+
+    if sms_gate_sending.is_enabled():
+        raw_numbers = payload.get("phoneNumbers") or payload.get("phone_numbers") or []
+        if not isinstance(raw_numbers, list):
+            raw_numbers = [str(raw_numbers)]
+        send_result = await sms_gate_sending.send_message(
+            phone_numbers=[str(number) for number in raw_numbers],
+            text=_sms_plain_text(payload.get("message")),
+            source="automation",
+        )
+        failed = send_result.status == "failed"
+        result: dict[str, Any] = {
+            "status": "failed" if failed else "succeeded",
+            "event_status": "failed" if failed else "succeeded",
+            "gateway_message_id": send_result.gateway_message_id,
+            "phone_count": len(send_result.log_ids),
+        }
+        if send_result.error:
+            result["last_error"] = send_result.error
+        return result
+
     gateway_url = str(settings.get("gateway_url") or "").strip()
     if not gateway_url:
         raise ValueError("SMS Gateway URL is not configured")
@@ -5118,7 +5140,12 @@ async def _invoke_sms_gateway(
     event = await _webhook_monitor().create_manual_event(
         name="module.sms-gateway.send",
         target_url=gateway_url,
-        payload=request_body,
+        payload={
+            "recipients": len(phone_numbers),
+            "characters": len(message),
+            "attachments": 0,
+            "encrypted": False,
+        },
         headers=headers,
         max_attempts=1,
         backoff_seconds=60,

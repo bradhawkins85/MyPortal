@@ -45,6 +45,7 @@ async def test_authentication_rejection_is_logged_once_and_redacted(monkeypatch)
         await send({"type": "http.response.body", "body": b'{"detail":"invalid key"}'})
 
     middleware = incoming_webhooks.IncomingWebhookMonitorMiddleware(rejected)
+    request_body = b'{"from_number":"0400000000","message":"private text","token":"body-secret"}'
     await _invoke(
         middleware,
         _scope(
@@ -55,7 +56,7 @@ async def test_authentication_rejection_is_logged_once_and_redacted(monkeypatch)
                 (b"authorization", b"Bearer top-secret"),
             ],
         ),
-        b'{"from_number":"0400000000","message":"private text","token":"body-secret"}',
+        request_body,
     )
 
     recorded.assert_awaited_once()
@@ -65,9 +66,8 @@ async def test_authentication_rejection_is_logged_once_and_redacted(monkeypatch)
     assert values["response_status"] == 401
     assert "query-secret" not in values["source_url"]
     assert values["headers"]["authorization"] == REDACTED
-    assert values["payload"]["from_number"] == REDACTED
-    assert values["payload"]["message"] == REDACTED
-    assert values["payload"]["token"] == REDACTED
+    # The Receive SMS route stores no request body at all (it carries SMS text).
+    assert values["payload"] == {"redacted": True, "bytes": len(request_body)}
 
 
 @pytest.mark.asyncio
@@ -118,6 +118,7 @@ def test_registered_routes_and_tray_exclusion_are_explicit():
     expected = {
         "/phonewebhook/token/": "Phone",
         "/api/integration-modules/receive-sms/inbound": "Receive SMS",
+        "/api/integration-modules/sms-gate/webhook": "SMS Gate",
         "/api/voice-monitor/provider/callback": "Voice Monitor",
         "/api/webhooks/smtp2go/events": "SMTP2Go",
         "/api/integration-modules/uptimekuma/alerts": "Uptime Kuma",
@@ -137,3 +138,23 @@ def test_body_limit_is_documented_and_applied():
     body = incoming_webhooks.sanitise_body("x" * (MONITOR_BODY_LIMIT + 50))
     assert len(body) == MONITOR_BODY_LIMIT
     assert body.endswith("...")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    ["/api/integration-modules/receive-sms/inbound", "/api/integration-modules/sms-gate/webhook"],
+)
+async def test_sms_routes_store_no_request_body(monkeypatch, path):
+    recorded = AsyncMock()
+    monkeypatch.setattr(webhook_monitor, "log_incoming_webhook", recorded)
+
+    async def endpoint(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    middleware = incoming_webhooks.IncomingWebhookMonitorMiddleware(endpoint)
+    body = b'{"message":"secret text","from":"+61400123456"}'
+    await _invoke(middleware, _scope(path), body)
+
+    assert recorded.await_args.kwargs["payload"] == {"redacted": True, "bytes": len(body)}

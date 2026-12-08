@@ -15,10 +15,13 @@ from app.features.sms_gateway import PACK
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_sms_gateway_pack_manifest_is_routeless():
+def test_sms_gateway_pack_manifest_mounts_webhook_router():
+    from app.features.sms_gateway.webhook import router
+
     assert PACK.slug == "sms_gateway"
-    assert PACK.version
-    assert PACK.routers == ()
+    assert PACK.version == "1.1.0"
+    assert PACK.routers == (router,)
+    assert any(route.path == "/api/integration-modules/sms-gate/webhook" for route in router.routes)
 
 
 def test_sms_gateway_pack_is_enabled_by_default():
@@ -38,14 +41,20 @@ def test_sms_gateway_pack_loads_and_reloads_cleanly():
         loaded = registry.get("sms_gateway")
         assert loaded is not None
         assert loaded.pack.slug == "sms_gateway"
-        assert not loaded.mounted_routes
+        assert loaded.mounted_routes
 
         await registry.reload("sms_gateway")
         reloaded = registry.get("sms_gateway")
         assert reloaded is not None
         assert reloaded.pack.slug == "sms_gateway"
-        assert not reloaded.mounted_routes
+        assert reloaded.mounted_routes
 
         await registry.unload_all()
 
     asyncio.run(_run())
+
+
+def test_sms_gateway_pack_runs_webhook_registration_job():
+    from app.services.sms_gate.registration import run_registration_loop
+
+    assert PACK.background_jobs == (run_registration_loop,)

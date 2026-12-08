@@ -1,0 +1,7 @@
+{
+  "guid": "f797d97e-ed29-4bd7-9614-cb72c1f6d35e",
+  "occurred_at": "2026-12-08T07:03Z",
+  "change_type": "Feature",
+  "summary": "Receive SMS and MMS from an SMS Gate phone straight into tickets, with every message encrypted in MyPortal's SMS log and delivery status tracked.",
+  "content_hash": "f7c3b94f4bf3fed5b604fc974f580d074fdc4c8d317e4ed74b3a24abec271208"
+}
