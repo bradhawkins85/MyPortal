@@ -92,6 +92,10 @@ Until both are public `https://` addresses, the health check reports a problem.
 4. Set the notification channel to **SSE only**.
 5. Enter the encryption passphrase in the app's encryption settings. Never
    enter it in the web dashboard.
+   Also enter the **webhook signing key** from the same file under
+   **Settings → Webhooks → Signing Key**. SMS Gate does not let a program set
+   this key through its server, so it has to be typed into the phone; without
+   it the phone sends no signature and MyPortal refuses every incoming message.
 6. Exempt the app from battery optimisation so Android keeps it running.
 7. The app shows a username and password for the phone. Keep them for the next
    section.
@@ -313,6 +317,13 @@ running version is left untouched and the next upgrade retries.
   Connect the phone, then follow *Connect MyPortal* above. If the message asks
   for the encryption passphrase instead, set `SMS_GATE_E2E_PASSPHRASE` to the
   passphrase entered in the phone app.
+- **Texts send but nothing arrives, and the health endpoint lists all five
+  webhooks as missing.** Webhooks are registered by MyPortal every 15 minutes.
+  The health list shows why the last attempt failed. Incoming messages are only
+  accepted when the phone has the same webhook signing key as MyPortal
+  (`SMS_GATE_WEBHOOK_SIGNING_KEY`, also written as `webhook_signing_key` in the
+  phone setup file): enter it in the app under **Settings → Webhooks → Signing
+  Key**.
 - **"The phone cannot reach MyPortal yet"**: set `PORTAL_URL` (or
   `PUBLIC_BASE_URL`) to the portal's public `https://` address and upgrade.
 - **The SMS inbox shows a banner or *Can't be read*.** The banner states are explained in *SMS inbox*. *Can't be read* means the message was saved with an encryption key that is no longer available; restore that key if you still have it.

@@ -106,9 +106,6 @@ class SMSGateClient:
     async def upsert_webhook(self, webhook_id: str, url: str, event: str) -> None:
         await self._request("POST", "/webhooks", json={"id": webhook_id, "url": url, "event": event})
 
-    async def set_webhook_signing_key(self, key: str) -> None:
-        await self._request("PATCH", "/settings", json={"webhooks": {"signing_key": key}})
-
     async def list_devices(self) -> list[dict[str, Any]]:
         response = await self._request("GET", "/devices")
         data = response.json()

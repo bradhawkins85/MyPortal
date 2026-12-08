@@ -20,9 +20,6 @@ class FakeClient:
     def __init__(self):
         self.calls = []
 
-    async def set_webhook_signing_key(self, key):
-        self.calls.append(("key", key))
-
     async def upsert_webhook(self, webhook_id, url, event):
         self.calls.append(("upsert", webhook_id, url, event))
 
@@ -47,8 +44,8 @@ def test_register_webhooks_ids_and_url(monkeypatch):
         "myportal-sms-delivered",
         "myportal-sms-failed",
     ]
-    assert client.calls[0] == ("key", "sign")
-    upserts = client.calls[1:]
+    assert not any(call[0] == "key" for call in client.calls)
+    upserts = client.calls
     assert [c[3] for c in upserts] == list(registration.WEBHOOK_EVENTS)
     for call in upserts:
         assert call[2] == "https://portal.example.com/api/integration-modules/sms-gate/webhook"
@@ -58,7 +55,7 @@ def test_public_base_url_takes_precedence(monkeypatch):
     _patch(monkeypatch, public_base_url="https://public.example.com//", portal_url="https://portal.example.com")
     client = FakeClient()
     asyncio.run(registration.register_webhooks(client))
-    assert client.calls[1][2] == "https://public.example.com/api/integration-modules/sms-gate/webhook"
+    assert client.calls[0][2] == "https://public.example.com/api/integration-modules/sms-gate/webhook"
 
 
 def test_register_skips_when_not_configured(monkeypatch):
@@ -108,3 +105,33 @@ def test_sms_gate_webhook_is_ip_whitelist_exempt():
     start = source.index("exempt_paths = [")
     end = source.index("]", start)
     assert '"/api/integration-modules/sms-gate/webhook"' in source[start:end]
+
+
+def test_registration_never_sends_the_signing_key_to_the_server(monkeypatch):
+    """SMS Gate rejects a signing key set through its API (HTTP 400); the key is typed into the phone."""
+
+    _patch(monkeypatch, portal_url="https://portal.example.com")
+    client = FakeClient()
+    asyncio.run(registration.register_webhooks(client))
+    assert all(call[0] == "upsert" for call in client.calls)
+    assert len(client.calls) == len(registration.WEBHOOK_EVENTS)
+
+
+def test_registration_failure_is_remembered_without_secrets(monkeypatch):
+    from app.services.sms_gate.client import SMSGateError
+
+    _patch(monkeypatch, portal_url="https://portal.example.com")
+
+    class Failing(FakeClient):
+        async def upsert_webhook(self, webhook_id, url, event):
+            raise SMSGateError("SMS Gate returned HTTP 400 for POST /webhooks", 400)
+
+    monkeypatch.setattr(registration, "SMSGateClient", lambda config: Failing())
+    registration._last_error = None
+    with pytest.raises(SMSGateError):
+        asyncio.run(registration._register_once.__wrapped__())
+    assert registration.last_error() == "SMS Gate returned HTTP 400 for POST /webhooks"
+    ok = FakeClient()
+    monkeypatch.setattr(registration, "SMSGateClient", lambda config: ok)
+    asyncio.run(registration._register_once.__wrapped__())
+    assert registration.last_error() is None

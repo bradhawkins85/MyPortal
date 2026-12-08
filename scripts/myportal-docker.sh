@@ -986,6 +986,7 @@ write_sms_gate_phone_file() {
     printf 'server_address=%s\n' "$address"
     printf 'private_token=%s\n' "$(get_setting "$SMS_GATE_ENV" GATEWAY__PRIVATE_TOKEN)"
     printf 'encryption_passphrase=%s\n' "$(get_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE | tr -d "\"'")"
+    printf 'webhook_signing_key=%s\n' "$(get_setting "$APP_ENV" SMS_GATE_WEBHOOK_SIGNING_KEY | tr -d "\"'")"
     printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
   } >"$tmp"
   chmod 0600 "$tmp"

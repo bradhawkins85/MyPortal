@@ -1499,8 +1499,10 @@ def test_phone_file_is_private_and_secrets_are_not_printed(tmp_path):
     token = _setting(tmp_path / "sms-gate.env", "GATEWAY__PRIVATE_TOKEN")
     passphrase = _setting(tmp_path / "myportal.env", "SMS_GATE_E2E_PASSPHRASE")
     assert values["private_token"] == token and values["encryption_passphrase"] == passphrase
+    signing = _setting(tmp_path / "myportal.env", "SMS_GATE_WEBHOOK_SIGNING_KEY")
+    assert signing and values["webhook_signing_key"] == signing
     output = result.stdout + result.stderr
-    assert token not in output and passphrase not in output
+    assert token not in output and passphrase not in output and signing not in output
     password = _setting(tmp_path / "sms-gate.env", "DATABASE__PASSWORD")
     assert password not in output
 

@@ -1005,6 +1005,7 @@ write_phone_setup() {
     printf 'server_address=%s\n' "${address:-not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again}"
     printf 'private_token=%s\n' "$(private_token)"
     printf 'encryption_passphrase=%s\n' "$(env_value SMS_GATE_E2E_PASSPHRASE)"
+    printf 'webhook_signing_key=%s\n' "$(env_value SMS_GATE_WEBHOOK_SIGNING_KEY)"
     printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
   } >"$tmp"
   chmod 0600 "$tmp"

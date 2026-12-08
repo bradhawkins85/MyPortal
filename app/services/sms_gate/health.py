@@ -10,7 +10,7 @@ from app.core.config import get_settings
 
 from .client import SMSGateClient, SMSGateError
 from .config import load_config
-from .registration import WEBHOOK_EVENTS, _webhook_url
+from .registration import WEBHOOK_EVENTS, _webhook_url, last_error
 
 DEVICE_STALE_AFTER = timedelta(hours=1)
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -170,6 +170,9 @@ async def check_health(
                     problems.append(
                         "MyPortal's webhooks are not registered with SMS Gate yet; they are retried every 15 minutes."
                     )
+                    reason = last_error()
+                    if reason:
+                        problems.append(f"The last registration attempt failed: {reason}.")
 
     problems.extend(_webhook_problems())
 

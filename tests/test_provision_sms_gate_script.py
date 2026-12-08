@@ -237,6 +237,7 @@ def test_operator_private_token_is_used(tmp_path):
 # ---------------------------------------------------------------------------
 TOKEN = "abcde-fghjk-mnpqr-stuvw-xyz23-45678"
 PASSPHRASE = "bcdef-ghjkm-npqrs-tuvwx-yz234-56789"
+SIGNING = "signing-key-for-the-phone-0123456789"
 GATE_ENV = "DB_HOST=localhost\nDB_USER=myportal\nDB_PASSWORD=dbpass\nDB_NAME=myportal\nPORTAL_URL=https://portal.example.com\n"
 
 
@@ -559,7 +560,9 @@ def test_phone_setup_is_root_only_and_never_printed(tmp_path):
     env = gate_env(tmp_path)
     path = env_file(
         tmp_path,
-        GATE_ENV + f"SMS_GATE_E2E_PASSPHRASE={PASSPHRASE}\nSMS_GATE_PUBLIC_URL=https://portal.example.com/sms-gate\n",
+        GATE_ENV
+        + f"SMS_GATE_E2E_PASSPHRASE={PASSPHRASE}\nSMS_GATE_WEBHOOK_SIGNING_KEY={SIGNING}\n"
+        + "SMS_GATE_PUBLIC_URL=https://portal.example.com/sms-gate\n",
     )
     result = run("hostname() { echo myhost; }\nwrite_phone_setup", path, env=env)
     assert result.returncode == 0, result.stderr
@@ -568,9 +571,10 @@ def test_phone_setup_is_root_only_and_never_printed(tmp_path):
     lines = setup.read_text().splitlines()
     assert "server_address=https://portal.example.com/sms-gate/api/mobile/v1" in lines
     assert f"private_token={TOKEN}" in lines and f"encryption_passphrase={PASSPHRASE}" in lines
+    assert f"webhook_signing_key={SIGNING}" in lines
     assert "dashboard=ssh -L 3102:127.0.0.1:3102 myhost, then open http://127.0.0.1:3102/" in lines
     output = result.stdout + result.stderr
-    assert str(setup) in output and TOKEN not in output and PASSPHRASE not in output
+    assert str(setup) in output and TOKEN not in output and PASSPHRASE not in output and SIGNING not in output
 
 
 @pytest.mark.parametrize(("count", "warned"), [("1\n", True), ("0\n", False)])

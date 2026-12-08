@@ -1,0 +1,7 @@
+{
+  "guid": "13d5f279-5bea-4453-8814-f581cd5fd0f5",
+  "occurred_at": "2026-12-08T22:56Z",
+  "change_type": "Fix",
+  "summary": "SMS Gate: incoming texts now work. MyPortal no longer tries to set the webhook signing key on the SMS Gate server (which rejected it, so no webhooks were registered); enter the key from the phone setup file in the phone app under Settings > Webhooks > Signing Key.",
+  "content_hash": "7720bad7bc52ba84022f3834c7aed93b9fcfcbeb6c28e85e440078d48cd88d8f"
+}
