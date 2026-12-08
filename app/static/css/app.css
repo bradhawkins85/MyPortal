@@ -14614,7 +14614,7 @@ a.service-card__ai-icon:hover {
 }
 
 .ticket-reply-sms__warning {
-  color: var(--color-warning, #d97706);
+  color: var(--hf-warning);
 }
 
 .ticket-reply-flags .form-field--checkbox {
