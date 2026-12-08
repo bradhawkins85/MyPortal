@@ -18,6 +18,7 @@ from app.repositories import sms_messages
 from app.repositories import ticket_attachments as attachments_repo
 from app.services import modules as modules_service
 from app.services import ticket_attachments as attachments_service
+from app.security.sms_crypto import redact_number
 from app.services import ticket_sms
 from app.services.sms_gate.client import OutboundAttachment
 from app.services.sms_gate.sending import SendResult, is_enabled, send_message
@@ -284,6 +285,10 @@ class ReplySMSRecipient:
     error: str | None
     at: datetime | None
     unreadable: bool = False
+
+    @property
+    def masked_number(self) -> str:
+        return redact_number(self.phone_number) if self.phone_number else ""
 
 
 @dataclass(frozen=True)

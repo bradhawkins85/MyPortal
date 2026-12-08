@@ -4717,6 +4717,23 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   color: var(--color-danger);
 }
 
+.timeline__sms-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin-bottom: var(--space-gap-base);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-danger);
+  border-radius: 0.5rem;
+  color: var(--color-danger);
+  font-size: 0.9rem;
+}
+
+.timeline__sms-error form {
+  margin: 0;
+}
+
 .timeline__timestamp {
   font-weight: 600;
   color: rgba(226, 232, 240, 0.85);

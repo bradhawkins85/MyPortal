@@ -21,8 +21,13 @@ def test_sms_gateway_pack_manifest_mounts_webhook_router():
     assert PACK.slug == "sms_gateway"
     from app.features.sms_gateway.health import router as health_router
 
-    assert PACK.version == "1.2.0"
-    assert PACK.routers == (router, health_router)
+    from app.features.sms_gateway.ticket_replies import router as replies_router
+
+    assert PACK.version == "1.3.0"
+    assert PACK.routers == (router, health_router, replies_router)
+    paths = {route.path for route in replies_router.routes}
+    assert "/api/tickets/{ticket_id}/sms-status" in paths
+    assert "/admin/tickets/{ticket_id:int}/replies/{reply_id:int}/sms/retry" in paths
     assert any(route.path == "/api/integration-modules/sms-gate/health" for route in health_router.routes)
     assert any(route.path == "/api/integration-modules/sms-gate/webhook" for route in router.routes)
 
