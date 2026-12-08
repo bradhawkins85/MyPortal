@@ -316,6 +316,13 @@ async def _save_attachments(ticket_id: int, message: InboundSMS) -> None:
                 from_number=redact_number(message.from_number),
                 error=str(exc),
             )
+        except Exception as exc:  # the message is already filed; a retry would duplicate it
+            log_error(
+                "Failed to save inbound SMS attachment",
+                ticket_id=ticket_id,
+                from_number=redact_number(message.from_number),
+                error=type(exc).__name__,
+            )
 
 
 async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
@@ -405,7 +412,7 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
                     reply=reply,
                 )
         except Exception as exc:
-            log_error("Failed to process inbound SMS", error=str(exc), from_number=redact_number(message.from_number))
+            log_error("Failed to process inbound SMS", error=type(exc).__name__, from_number=redact_number(message.from_number))
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process inbound SMS") from exc
         return FiledSMS(
             action=action,  # type: ignore[arg-type]

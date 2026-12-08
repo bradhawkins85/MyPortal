@@ -148,3 +148,39 @@ def test_redacted_incoming_routes_store_no_body():
     assert incoming_webhooks.route_redacts_body("/api/integration-modules/sms-gate/webhook")
     assert not incoming_webhooks.route_redacts_body("/api/backup-status")
     assert incoming_webhooks.route_provider("/api/integration-modules/sms-gate/webhook") == "SMS Gate"
+
+
+def test_attachment_io_error_does_not_fail_or_skip_events(monkeypatch):
+    emitted: list[str] = []
+
+    async def existing(*_a, **_k):
+        return {"id": 77, "requester_id": None, "status": "open"}
+
+    async def reply(**_k):
+        return {"id": 9}
+
+    async def replied(*_a, **_k):
+        emitted.append("replied")
+
+    async def updated(*_a, **_k):
+        emitted.append("updated")
+
+    async def disk_full(*_a, **_k):
+        raise OSError("disk full")
+
+    async def keep(ticket, *_a, **_k):
+        return ticket
+
+    monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", existing)
+    monkeypatch.setattr(receive_sms_routes, "_link_ticket_to_contact", keep)
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "create_reply", reply)
+    monkeypatch.setattr(receive_sms_routes.tickets_service, "emit_ticket_replied_event", replied)
+    monkeypatch.setattr(receive_sms_routes.tickets_service, "emit_ticket_updated_event", updated)
+    monkeypatch.setattr(receive_sms_routes.ticket_attachments, "save_file_bytes", disk_full)
+    attachment = InboundAttachment(filename="p.jpg", content_type="image/jpeg", data=b"x")
+
+    filed = asyncio.run(file_inbound_sms(_mms(text="hi", attachments=(attachment,))))
+
+    assert filed.action == "appended"
+    assert filed.reply_id == 9
+    assert emitted == ["replied", "updated"]
