@@ -21,6 +21,33 @@ SMS_GATE_LOCAL_URL="http://127.0.0.1:3100"
 SMS_GATE_PUBLIC_PATH="/sms-gate"
 SMS_GATE_CONFIG_DIR="${MYPORTAL_SMS_GATE_CONFIG_DIR:-/etc/sms-gate}"
 SMS_GATE_SECRETS="${MYPORTAL_SMS_GATE_SECRETS:-${SMS_GATE_CONFIG_DIR}/secrets.env}"
+SMS_GATE_CONFIG="${SMS_GATE_CONFIG_DIR}/config.yml"
+SMS_GATE_PHONE_SETUP="${MYPORTAL_SMS_GATE_PHONE_SETUP:-${SMS_GATE_CONFIG_DIR}/phone-setup}"
+SMS_GATE_HOME="${MYPORTAL_SMS_GATE_HOME:-/var/lib/sms-gate}"
+SMS_GATE_ACCOUNT="smsgate"
+SMS_GATE_BIN="${MYPORTAL_SMS_GATE_BIN:-/usr/local/bin/sms-gateway}"
+SMS_GATE_DASHBOARD_BIN="${MYPORTAL_SMS_GATE_DASHBOARD_BIN:-/usr/local/bin/sms-gate-dashboard}"
+SMS_GATE_UNIT_DIR="${MYPORTAL_SMS_GATE_UNIT_DIR:-/etc/systemd/system}"
+SMS_GATE_VERSION="${MYPORTAL_SMS_GATE_VERSION:-1.54.0}"
+SMS_GATE_DASHBOARD_VERSION="${MYPORTAL_SMS_GATE_DASHBOARD_VERSION:-0.7.1}"
+SMS_GATE_DOWNLOAD_URL="${MYPORTAL_SMS_GATE_DOWNLOAD_URL:-https://github.com/android-sms-gateway/server/releases/download}"
+SMS_GATE_DASHBOARD_DOWNLOAD_URL="${MYPORTAL_SMS_GATE_DASHBOARD_DOWNLOAD_URL:-https://github.com/android-sms-gateway/web-dashboard/releases/download}"
+# Needed only for a version that is not pinned below.
+SMS_GATE_SHA256="${MYPORTAL_SMS_GATE_SHA256:-}"
+SMS_GATE_DASHBOARD_SHA256="${MYPORTAL_SMS_GATE_DASHBOARD_SHA256:-}"
+SMS_GATE_DB_NAME="sms_gate"
+SMS_GATE_DB_USER="sms_gate"
+SMS_GATE_ENCRYPTION_DIR="${MYPORTAL_SMS_GATE_ENCRYPTION_DIR:-/etc/mysql/encryption}"
+SMS_GATE_ENCRYPTION_CONF="${MYPORTAL_SMS_GATE_ENCRYPTION_CONF:-/etc/mysql/mariadb.conf.d/60-myportal-encryption.cnf}"
+SMS_GATE_UNITS=(sms-gate.service sms-gate-worker.service sms-gate-dashboard.service)
+
+# From the releases' checksums.txt files, keyed <version>/<arch>.
+declare -A SMS_GATE_PINNED_SHA256=(
+  ["1.54.0/x86_64"]="1168a698a8309f90e2cf04f0fda890fe73a27de61f3bc718d90f32cb9d34dcbb"
+  ["1.54.0/arm64"]="c0537302384d640a4e555ca409514311152f3076f11b67432f4a162f69199bd2"
+  ["0.7.1/x86_64"]="874f4035152f136d46628312fc9ecd6f0d9a4a693f1cb88c0d44e39841bcbb2f"
+  ["0.7.1/arm64"]="779c13915894fb168e1ecb9746d847e6f7ca5c2c4c115385683fc0aea4c6f7dc"
+)
 
 info() { printf '%s\n' "$*" >&2; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
@@ -243,6 +270,464 @@ ensure_gateway_settings() {
   secret_default "$SMS_GATE_SECRETS" SMS_GATE_DB_PASSWORD "$(urlsafe_secret 32)"
 }
 
+# ---------------------------------------------------------------------------
+# Binaries and account
+# ---------------------------------------------------------------------------
+sms_gate_arch() {
+  case "$(uname -m)" in
+    x86_64|amd64) printf 'x86_64' ;;
+    aarch64|arm64) printf 'arm64' ;;
+    *) return 1 ;;
+  esac
+}
+
+pinned_version() {
+  case "$1" in
+    server) printf '%s' "$SMS_GATE_VERSION" ;;
+    dashboard) printf '%s' "$SMS_GATE_DASHBOARD_VERSION" ;;
+  esac
+}
+
+release_binary() {
+  case "$1" in
+    server) printf '%s' "$SMS_GATE_BIN" ;;
+    dashboard) printf '%s' "$SMS_GATE_DASHBOARD_BIN" ;;
+  esac
+}
+
+installed_version() {
+  # installed_version NAME: empty when the release is not installed.
+  local binary
+  binary=$(release_binary "$1")
+  [[ -n "$binary" && -x "$binary" && -f "${SMS_GATE_HOME}/$1.version" ]] || return 0
+  tr -d '[:space:]' <"${SMS_GATE_HOME}/$1.version"
+}
+
+install_release() {
+  # install_release server|dashboard: downloads the pinned release and installs
+  # it only when its checksum matches; any failure leaves the target untouched.
+  local name="$1" version base prefix target override arch asset url workdir expected actual
+  case "$name" in
+    server)
+      version="$SMS_GATE_VERSION" base="$SMS_GATE_DOWNLOAD_URL" prefix=server
+      target="$SMS_GATE_BIN" override="$SMS_GATE_SHA256" ;;
+    dashboard)
+      version="$SMS_GATE_DASHBOARD_VERSION" base="$SMS_GATE_DASHBOARD_DOWNLOAD_URL" prefix=web-dashboard
+      target="$SMS_GATE_DASHBOARD_BIN" override="$SMS_GATE_DASHBOARD_SHA256" ;;
+    *) warn "unknown SMS Gate release '${name}'."; return 1 ;;
+  esac
+  arch=$(sms_gate_arch) || { warn "SMS Gate has no build for $(uname -m)."; return 1; }
+  expected="${override:-${SMS_GATE_PINNED_SHA256["${version}/${arch}"]:-}}"
+  if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "no pinned checksum for SMS Gate ${name} ${version} (${arch}); not installing it."
+    return 1
+  fi
+  asset="${prefix}_Linux_${arch}.tar.gz"
+  url="${base}/v${version}/${asset}"
+  workdir=$(mktemp -d) || return 1
+  info "Downloading SMS Gate ${name} ${version}…"
+  if ! curl -fsSL --retry 3 -o "${workdir}/${asset}" "$url"; then
+    rm -rf "$workdir"
+    warn "could not download SMS Gate ${name} ${version}."
+    return 1
+  fi
+  actual=$(sha256sum "${workdir}/${asset}" | awk '{print $1}')
+  if [[ "$expected" != "$actual" ]]; then
+    rm -rf "$workdir"
+    warn "the SMS Gate ${name} ${version} download failed its checksum; not installing it."
+    return 1
+  fi
+  if ! tar -xzf "${workdir}/${asset}" -C "$workdir" --no-same-owner "$prefix" 2>/dev/null \
+      || [[ ! -f "${workdir}/${prefix}" ]]; then
+    rm -rf "$workdir"
+    warn "the SMS Gate ${name} ${version} archive does not contain '${prefix}'."
+    return 1
+  fi
+  if ! mkdir -p "$(dirname "$target")" "$SMS_GATE_HOME" \
+      || ! install -m 0755 "${workdir}/${prefix}" "$target" \
+      || ! printf '%s\n' "$version" >"${SMS_GATE_HOME}/${name}.version"; then
+    rm -rf "$workdir"
+    warn "could not install SMS Gate ${name} ${version}."
+    return 1
+  fi
+  rm -rf "$workdir"
+}
+
+ensure_account() {
+  id -u "$SMS_GATE_ACCOUNT" >/dev/null 2>&1 \
+    || useradd --system --user-group --home-dir "$SMS_GATE_HOME" --shell /usr/sbin/nologin "$SMS_GATE_ACCOUNT"
+  install -d -o "$SMS_GATE_ACCOUNT" -g "$SMS_GATE_ACCOUNT" -m 0750 "$SMS_GATE_HOME"
+  install -d -o root -g "$SMS_GATE_ACCOUNT" -m 0750 "$SMS_GATE_CONFIG_DIR"
+}
+
+have_systemd() {
+  command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]
+}
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+database_settings() {
+  # database_settings MODE: prints "host port name user".
+  local host port name user
+  case "$1" in
+    supplied)
+      host=$(env_value SMS_GATE_DATABASE_HOST)
+      port=$(env_value SMS_GATE_DATABASE_PORT)
+      name=$(env_value SMS_GATE_DATABASE_NAME)
+      user=$(env_value SMS_GATE_DATABASE_USER)
+      ;;
+    remote)
+      host=$(env_value DB_HOST)
+      port=$(env_value DB_PORT)
+      ;;
+    *)
+      host=127.0.0.1
+      port=$(env_value DB_PORT)
+      ;;
+  esac
+  printf '%s %s %s %s\n' "$host" "${port:-3306}" "${name:-$SMS_GATE_DB_NAME}" "${user:-$SMS_GATE_DB_USER}"
+}
+
+database_password() {
+  # database_password MODE: the SMS Gate database account's password.
+  if [[ "$1" == supplied ]]; then
+    env_value SMS_GATE_DATABASE_PASSWORD
+  else
+    secret_value "$SMS_GATE_SECRETS" SMS_GATE_DB_PASSWORD
+  fi
+}
+
+mariadb_bin() {
+  command -v mariadb || command -v mysql
+}
+
+write_client_defaults() {
+  # Writes MyPortal's own database login to a 0600 option file and prints its
+  # path, so the password never appears in process arguments.
+  local file
+  file=$(mktemp) || return 1
+  if ! SMS_GATE_CLIENT_HOST=$(env_value DB_HOST) SMS_GATE_CLIENT_PORT=$(env_value DB_PORT) \
+      SMS_GATE_CLIENT_USER=$(env_value DB_USER) SMS_GATE_CLIENT_PASSWORD=$(env_value DB_PASSWORD) \
+      python3 - "$file" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+lines = ["[client]"]
+for option, name in (("host", "HOST"), ("port", "PORT"), ("user", "USER"), ("password", "PASSWORD")):
+    value = os.environ[f"SMS_GATE_CLIENT_{name}"]
+    if value:
+        lines.append(f"{option}={quote(value)}")
+Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  then
+    rm -f "$file"
+    return 1
+  fi
+  printf '%s' "$file"
+}
+
+run_sql() {
+  # run_sql MODE: runs the SQL on stdin as a database administrator (local) or
+  # as MyPortal's own database account (remote); prints rows without headers.
+  local mode="$1" client defaults rc=0
+  client=$(mariadb_bin) || { warn "no MariaDB or MySQL client found."; return 1; }
+  case "$mode" in
+    local)
+      "$client" --protocol=socket --batch --skip-column-names || rc=$?
+      ;;
+    remote)
+      defaults=$(write_client_defaults) || return 1
+      "$client" "--defaults-extra-file=${defaults}" --batch --skip-column-names || rc=$?
+      rm -f "$defaults"
+      ;;
+    *) return 1 ;;
+  esac
+  return "$rc"
+}
+
+database_sql() {
+  # database_sql MODE HOST...: statements that create the database and the
+  # account for each HOST. The password is quoted here; identifiers are fixed.
+  local mode="$1"
+  shift
+  SMS_GATE_SQL_PASSWORD=$(database_password "$mode") python3 - "$@" <<'PY'
+import os
+import sys
+
+
+def sql_string(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+password = sql_string(os.environ["SMS_GATE_SQL_PASSWORD"])
+user = sql_string("sms_gate")
+print("CREATE DATABASE IF NOT EXISTS `sms_gate` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
+for host in sys.argv[1:]:
+    account = f"{user}@{sql_string(host)}"
+    print(f"CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {password};")
+    print(f"ALTER USER {account} IDENTIFIED BY {password};")
+    print(f"GRANT ALL PRIVILEGES ON `sms_gate`.* TO {account};")
+print("FLUSH PRIVILEGES;")
+PY
+}
+
+ensure_database() {
+  # ensure_database MODE: prints "host port name user". Status 2 means the
+  # database account MyPortal uses cannot create SMS Gate's database.
+  local mode="$1" sql
+  [[ "$mode" != supplied ]] || { database_settings supplied; return 0; }
+  if [[ -z "$(database_password "$mode")" ]]; then
+    warn "no SMS Gate database password in ${SMS_GATE_SECRETS}."
+    return 1
+  fi
+  case "$mode" in
+    local)
+      sql=$(database_sql local localhost 127.0.0.1)
+      if ! run_sql local <<<"$sql"; then
+        warn "could not create the SMS Gate database on the local MariaDB server."
+        return 1
+      fi
+      ;;
+    remote)
+      sql=$(database_sql remote '%')
+      if ! run_sql remote <<<"$sql"; then
+        info "SMS Gate needs its own database on $(env_value DB_HOST); MyPortal's database account cannot create it. Set SMS_GATE_DATABASE_HOST, SMS_GATE_DATABASE_PORT, SMS_GATE_DATABASE_NAME, SMS_GATE_DATABASE_USER and SMS_GATE_DATABASE_PASSWORD in ${ENV_FILE}, then upgrade again."
+        return 2
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  database_settings "$mode"
+}
+
+# ---------------------------------------------------------------------------
+# Configuration and units
+# ---------------------------------------------------------------------------
+portal_host() {
+  local origin
+  origin=$(portal_origin)
+  printf '%s' "${origin#*://}"
+}
+
+replace_if_changed() {
+  # replace_if_changed TMP DEST MODE [OWNER]: installs TMP over DEST when they
+  # differ and prints "changed"; TMP is always consumed.
+  local tmp="$1" dest="$2" mode="$3" owner="${4:-}"
+  if cmp -s "$tmp" "$dest" 2>/dev/null; then
+    rm -f "$tmp"
+    return 0
+  fi
+  chmod "$mode" "$tmp"
+  [[ -z "$owner" ]] || chown "$owner" "$tmp"
+  mv -f "$tmp" "$dest"
+  printf 'changed'
+}
+
+render_config() {
+  # render_config MODE: prints "changed" when config.yml was written.
+  local mode="$1" host port name user token tmp
+  read -r host port name user <<<"$(database_settings "$mode")"
+  token=$(private_token)
+  [[ -n "$token" ]] || { warn "no SMS Gate private token; not writing ${SMS_GATE_CONFIG}."; return 1; }
+  mkdir -p "$SMS_GATE_CONFIG_DIR"
+  tmp=$(umask 077 && mktemp "${SMS_GATE_CONFIG}.XXXXXX") || return 1
+  if ! SMS_GATE_CFG_HOST="$host" SMS_GATE_CFG_PORT="$port" SMS_GATE_CFG_NAME="$name" SMS_GATE_CFG_USER="$user" \
+      SMS_GATE_CFG_PASSWORD=$(database_password "$mode") SMS_GATE_CFG_TOKEN="$token" \
+      SMS_GATE_CFG_JWT=$(secret_value "$SMS_GATE_SECRETS" SMS_GATE_JWT_SECRET) \
+      SMS_GATE_CFG_CACHE=$(cache_url) SMS_GATE_CFG_PORTAL_HOST=$(portal_host) \
+      python3 - "$tmp" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+env = os.environ
+
+
+def q(value: str) -> str:
+    return json.dumps(value)
+
+
+port = env["SMS_GATE_CFG_PORT"]
+lines = [
+    "# Written by scripts/provision_sms_gate.sh; changes are replaced on upgrade.",
+    "database:",
+    f"  host: {q(env['SMS_GATE_CFG_HOST'])}",
+    f"  port: {port if port.isdigit() else q(port)}",
+    f"  user: {q(env['SMS_GATE_CFG_USER'])}",
+    f"  password: {q(env['SMS_GATE_CFG_PASSWORD'])}",
+    f"  database: {q(env['SMS_GATE_CFG_NAME'])}",
+    f"  timezone: {q('UTC')}",
+    "gateway:",
+    f"  mode: {q('private')}",
+    f"  private_token: {q(env['SMS_GATE_CFG_TOKEN'])}",
+    f"  upstream_url: {q('http://127.0.0.1:9/upstream/v1')}",
+    "http:",
+    f"  listen: {q('127.0.0.1:3100')}",
+    f"  proxies: [{q('127.0.0.1')}]",
+    "  api:",
+    f"    host: {q(env['SMS_GATE_CFG_PORTAL_HOST'])}",
+    f"    path: {q('/sms-gate/api')}",
+    "  openapi:",
+    "    enabled: false",
+    "jwt:",
+    f"  secret: {q(env['SMS_GATE_CFG_JWT'])}",
+    "cache:",
+    f"  url: {q(env['SMS_GATE_CFG_CACHE'])}",
+    "pubsub:",
+    f"  url: {q(env['SMS_GATE_CFG_CACHE'])}",
+    "tasks:",
+    "  messages_cleanup:",
+    f"    interval: {q('1h')}",
+    f"    max_age: {q('24h')}",
+    "  inbox_cleanup:",
+    f"    interval: {q('1h')}",
+    f"    max_age: {q('24h')}",
+    "  messages_hashing:",
+    f"    interval: {q('1h')}",
+]
+Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  then
+    rm -f "$tmp"
+    return 1
+  fi
+  replace_if_changed "$tmp" "$SMS_GATE_CONFIG" 0640 "root:${SMS_GATE_ACCOUNT}"
+}
+
+write_unit() {
+  # write_unit FILE DESCRIPTION AFTER ENVIRONMENT PRE_START EXEC: prints "changed".
+  local file="$1" description="$2" after="$3" environment="$4" pre_start="$5" exec_start="$6" tmp
+  tmp=$(mktemp) || return 1
+  {
+    printf '[Unit]\nDescription=%s\nAfter=%s\n\n' "$description" "$after"
+    printf '[Service]\nType=simple\nUser=%s\nGroup=%s\n' "$SMS_GATE_ACCOUNT" "$SMS_GATE_ACCOUNT"
+    printf 'WorkingDirectory=%s\nEnvironment=%s\n' "$SMS_GATE_HOME" "$environment"
+    [[ -z "$pre_start" ]] || printf 'ExecStartPre=%s\n' "$pre_start"
+    printf 'ExecStart=%s\nRestart=always\nRestartSec=5\n' "$exec_start"
+    printf 'NoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nReadWritePaths=%s\n\n' "$SMS_GATE_HOME"
+    printf '[Install]\nWantedBy=multi-user.target\n'
+  } >"$tmp"
+  replace_if_changed "$tmp" "${SMS_GATE_UNIT_DIR}/${file}" 0644
+}
+
+write_units() {
+  local server_env="CONFIG_PATH=${SMS_GATE_CONFIG}"
+  mkdir -p "$SMS_GATE_UNIT_DIR"
+  write_unit sms-gate.service "SMS Gate server for MyPortal two-way SMS" "network.target mariadb.service" \
+    "$server_env" "${SMS_GATE_BIN} db:migrate up" "$SMS_GATE_BIN"
+  write_unit sms-gate-worker.service "SMS Gate worker for MyPortal two-way SMS" "network.target sms-gate.service" \
+    "${server_env} HTTP__LISTEN=127.0.0.1:3101" "" "${SMS_GATE_BIN} worker"
+  write_unit sms-gate-dashboard.service "SMS Gate dashboard for MyPortal two-way SMS" "network.target sms-gate.service" \
+    "HTTP__ADDRESS=127.0.0.1:3102 GATEWAY__URL=http://127.0.0.1:3100/api/3rdparty/v1 WEBHOOKS__URL=http://127.0.0.1:3102/api/webhooks/callback HTTP__OPENAPI__ENABLED=false CACHE__URL=memory://" \
+    "" "$SMS_GATE_DASHBOARD_BIN"
+}
+
+wait_for_sms_gate() {
+  local waited=0
+  until curl -fsS --max-time 5 "${SMS_GATE_LOCAL_URL}/health/ready" >/dev/null 2>&1; do
+    ((waited < 90)) || return 1
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Encryption at rest (local MariaDB only)
+# ---------------------------------------------------------------------------
+ensure_mariadb_encryption() {
+  # Prints "changed" when MariaDB was reconfigured and restarted.
+  local keyfile="${SMS_GATE_ENCRYPTION_DIR}/keyfile" tmp
+  if [[ ! -f "$keyfile" ]]; then
+    mkdir -p "$SMS_GATE_ENCRYPTION_DIR"
+    (umask 277 && printf '1;%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >"$keyfile")
+    chown mysql:mysql "$SMS_GATE_ENCRYPTION_DIR" "$keyfile"
+    chmod 0500 "$SMS_GATE_ENCRYPTION_DIR"
+    chmod 0400 "$keyfile"
+  fi
+  tmp=$(mktemp) || return 1
+  cat >"$tmp" <<CNF
+[mariadb]
+plugin_load_add = file_key_management
+file_key_management_filename = ${keyfile}
+innodb_encrypt_log = ON
+innodb_encrypt_temporary_tables = ON
+encrypt_tmp_files = ON
+CNF
+  if cmp -s "$tmp" "$SMS_GATE_ENCRYPTION_CONF" 2>/dev/null; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mkdir -p "$(dirname "$SMS_GATE_ENCRYPTION_CONF")"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$SMS_GATE_ENCRYPTION_CONF"
+  if ! systemctl restart mariadb; then
+    rm -f "$SMS_GATE_ENCRYPTION_CONF"
+    systemctl restart mariadb || true
+    warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
+    return 1
+  fi
+  printf 'changed'
+}
+
+encrypt_sms_gate_tables() {
+  # Encrypts SMS Gate's InnoDB tables, including any a new release adds.
+  local mode status name
+  local -a tables=() statements=()
+  mode=$(database_mode)
+  [[ "$mode" == local || "$mode" == remote ]] || return 0
+  status=$(run_sql "$mode" <<<"SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'file_key_management'") || true
+  if [[ "$status" != ACTIVE ]]; then
+    warn "MariaDB encryption at rest is not active; SMS Gate's tables were not encrypted."
+    return 0
+  fi
+  mapfile -t tables < <(run_sql "$mode" <<<"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'sms_gate' AND ENGINE = 'InnoDB' AND CREATE_OPTIONS NOT LIKE '%ENCRYPTED%=YES%'" || true)
+  for name in "${tables[@]}"; do
+    [[ -n "$name" ]] || continue
+    if [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]; then
+      statements+=("ALTER TABLE \`sms_gate\`.\`${name}\` ENCRYPTED=YES;")
+    else
+      warn "not encrypting SMS Gate table '${name}': unexpected name."
+    fi
+  done
+  ((${#statements[@]})) || return 0
+  printf '%s\n' "${statements[@]}" | run_sql "$mode" >/dev/null \
+    || warn "could not encrypt every SMS Gate table; the next upgrade retries."
+}
+
+warn_if_push_relay_used() {
+  local mode count
+  mode=$(database_mode)
+  [[ "$mode" == local || "$mode" == remote ]] || return 0
+  count=$(run_sql "$mode" <<<"SELECT COUNT(*) FROM sms_gate.devices WHERE push_token IS NOT NULL" 2>/dev/null) || return 0
+  if [[ "$count" =~ ^[0-9]+$ ]] && ((count > 0)); then
+    warn 'A phone registered a push token; set its notification channel to "SSE only" so SMS Gate never uses the cloud relay.'
+  fi
+}
+
+write_phone_setup() {
+  # The phone app's settings, in a root-only file; never printed.
+  local tmp
+  mkdir -p "$SMS_GATE_CONFIG_DIR"
+  tmp=$(umask 077 && mktemp "${SMS_GATE_PHONE_SETUP}.XXXXXX") || return 1
+  {
+    printf 'server_address=%s\n' "$(phone_server_address)"
+    printf 'private_token=%s\n' "$(private_token)"
+    printf 'encryption_passphrase=%s\n' "$(env_value SMS_GATE_E2E_PASSPHRASE)"
+    printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
+  } >"$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$SMS_GATE_PHONE_SETUP"
+  info "Phone setup details for SMS Gate: ${SMS_GATE_PHONE_SETUP} (root only)."
+}
+
 main() {
   ENV_FILE="${1:?Usage: provision_sms_gate.sh ENV_FILE}"
   ensure_myportal_sms_keys
@@ -250,10 +735,56 @@ main() {
     info "SMS Gate provisioning skipped: SMS_GATE_PROVISION is disabled or SMS_GATE_URL points to another server."
     exit 0
   fi
-  if [[ "$(database_mode)" == sqlite ]]; then
+  local mode
+  mode=$(database_mode)
+  if [[ "$mode" == sqlite ]]; then
     info "SMS Gate needs MySQL or MariaDB; MyPortal uses SQLite, so SMS Gate was not installed."
     exit 0
   fi
+  if ! have_systemd; then
+    warn "SMS Gate needs systemd; skipping it. Set SMS_GATE_* in ${ENV_FILE} to use another SMS Gate server."
+    exit 1
+  fi
+  ensure_gateway_settings
+  warn_unless_https
+
+  local changed="" name current pinned status=0
+  for name in server dashboard; do
+    pinned=$(pinned_version "$name")
+    current=$(installed_version "$name")
+    [[ "$current" != "$pinned" ]] || continue
+    if install_release "$name"; then
+      changed=yes
+    elif [[ -z "$current" ]]; then
+      exit 1
+    else
+      warn "keeping SMS Gate ${name} ${current}."
+    fi
+  done
+  ensure_account
+  ensure_database "$mode" >/dev/null || status=$?
+  if ((status == 2)); then
+    exit 0
+  elif ((status != 0)); then
+    exit 1
+  fi
+  if [[ "$mode" == local ]]; then
+    changed+=$(ensure_mariadb_encryption || true)
+  fi
+  changed+=$(render_config "$mode")
+  changed+=$(write_units)
+
+  systemctl daemon-reload
+  if [[ -n "$changed" ]]; then
+    systemctl enable "${SMS_GATE_UNITS[@]}" >/dev/null 2>&1
+    systemctl restart "${SMS_GATE_UNITS[@]}"
+  else
+    systemctl enable --now "${SMS_GATE_UNITS[@]}" >/dev/null 2>&1
+  fi
+  wait_for_sms_gate || { warn "SMS Gate did not start; see 'journalctl -u sms-gate'."; exit 1; }
+  encrypt_sms_gate_tables
+  warn_if_push_relay_used
+  write_phone_setup
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

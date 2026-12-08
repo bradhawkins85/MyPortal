@@ -7,10 +7,13 @@ the files the script writes.
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import os
 import re
 import shlex
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -181,3 +184,314 @@ def test_operator_private_token_is_used(tmp_path):
     result = run(snippet, path)
     assert result.stdout == "mine", result.stderr
     assert "SMS_GATE_PRIVATE_TOKEN" not in values(secrets)
+
+
+# ---------------------------------------------------------------------------
+# Install, database, encryption and units (host commands are stubbed)
+# ---------------------------------------------------------------------------
+TOKEN = "abcde-fghjk-mnpqr-stuvw-xyz23-45678"
+PASSPHRASE = "bcdef-ghjkm-npqrs-tuvwx-yz234-56789"
+GATE_ENV = "DB_HOST=localhost\nDB_USER=myportal\nDB_PASSWORD=dbpass\nDB_NAME=myportal\nPORTAL_URL=https://portal.example.com\n"
+
+
+def archive(member: str, payload: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        info = tarfile.TarInfo(member)
+        info.size = len(payload)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+def stub_bin(tmp_path: Path, **scripts: str) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in scripts.items():
+        (bin_dir / name).write_text("#!/usr/bin/env bash\n" + body)
+        (bin_dir / name).chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+# Records argv, stdin and the call number; answers from answers/<n> when present.
+MARIADB_STUB = (
+    'dir="${STUB_DIR:?}"; n=$(($(cat "$dir/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$dir/n"\n'
+    'echo "$*" > "$dir/argv.$n"; cat > "$dir/stdin.$n"\n'
+    '[[ -f "$dir/answers/$n" ]] && cat "$dir/answers/$n"\n'
+    '[[ ! -f "$dir/fail" ]] || exit 1\n'
+    "exit 0\n"
+)
+
+
+def mariadb_env(tmp_path: Path, answers: list[str] | None = None, fail: bool = False) -> dict[str, str]:
+    stub_dir = tmp_path / "mariadb"
+    (stub_dir / "answers").mkdir(parents=True)
+    for number, answer in enumerate(answers or [], start=1):
+        (stub_dir / "answers" / str(number)).write_text(answer)
+    if fail:
+        (stub_dir / "fail").write_text("")
+    return stub_bin(tmp_path, mariadb=MARIADB_STUB) | {"STUB_DIR": str(stub_dir)}
+
+
+def gate_env(tmp_path: Path) -> dict[str, str]:
+    config_dir = tmp_path / "etc-sms-gate"
+    config_dir.mkdir(exist_ok=True)
+    secrets = config_dir / "secrets.env"
+    secrets.write_text(
+        f"SMS_GATE_PRIVATE_TOKEN={TOKEN}\nSMS_GATE_JWT_SECRET=jwt-secret\nSMS_GATE_DB_PASSWORD=pa'ss\\word\n"
+    )
+    secrets.chmod(0o600)
+    return {
+        "MYPORTAL_SMS_GATE_CONFIG_DIR": str(config_dir),
+        "MYPORTAL_SMS_GATE_HOME": str(tmp_path / "home"),
+        "MYPORTAL_SMS_GATE_BIN": str(tmp_path / "usr/sms-gateway"),
+        "MYPORTAL_SMS_GATE_DASHBOARD_BIN": str(tmp_path / "usr/sms-gate-dashboard"),
+        "MYPORTAL_SMS_GATE_UNIT_DIR": str(tmp_path / "units"),
+        "MYPORTAL_SMS_GATE_ENCRYPTION_DIR": str(tmp_path / "encryption"),
+        "MYPORTAL_SMS_GATE_ENCRYPTION_CONF": str(tmp_path / "conf.d/60-encryption.cnf"),
+    }
+
+
+def curl_serving(tmp_path: Path, payload: bytes | None) -> dict[str, str]:
+    served = tmp_path / "served.tar.gz"
+    if payload is not None:
+        served.write_bytes(payload)
+    body = (
+        'out=""; url=""\n'
+        'while (($#)); do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done\n'
+        'echo "$url" >> "$CALLS"\n'
+    ) + (f'cp {shlex.quote(str(served))} "$out"\n' if payload is not None else "exit 22\n")
+    return stub_bin(tmp_path, curl=body) | {"CALLS": str(tmp_path / "curl-calls")}
+
+
+def test_release_is_installed_when_its_checksum_matches(tmp_path):
+    payload = archive("server", b"#!/bin/sh\necho server\n")
+    env = gate_env(tmp_path) | curl_serving(tmp_path, payload) | {
+        "MYPORTAL_SMS_GATE_VERSION": "9.9.9",
+        "MYPORTAL_SMS_GATE_SHA256": hashlib.sha256(payload).hexdigest(),
+    }
+    result = run("uname() { echo x86_64; }\ninstall_release server && installed_version server", env_file(tmp_path, ""), env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "9.9.9"
+    target = Path(env["MYPORTAL_SMS_GATE_BIN"])
+    assert target.read_bytes() == b"#!/bin/sh\necho server\n" and os.access(target, os.X_OK)
+    assert (tmp_path / "curl-calls").read_text().strip().endswith("/v9.9.9/server_Linux_x86_64.tar.gz")
+
+
+def test_pinned_checksums_cover_both_architectures(tmp_path):
+    result = run('for k in "${!SMS_GATE_PINNED_SHA256[@]}"; do echo "$k ${SMS_GATE_PINNED_SHA256[$k]}"; done', env_file(tmp_path, ""))
+    assert dict(line.split() for line in result.stdout.splitlines()) == {
+        "1.54.0/x86_64": "1168a698a8309f90e2cf04f0fda890fe73a27de61f3bc718d90f32cb9d34dcbb",
+        "1.54.0/arm64": "c0537302384d640a4e555ca409514311152f3076f11b67432f4a162f69199bd2",
+        "0.7.1/x86_64": "874f4035152f136d46628312fc9ecd6f0d9a4a693f1cb88c0d44e39841bcbb2f",
+        "0.7.1/arm64": "779c13915894fb168e1ecb9746d847e6f7ca5c2c4c115385683fc0aea4c6f7dc",
+    }
+
+
+def test_checksum_mismatch_keeps_the_installed_binary(tmp_path):
+    env = gate_env(tmp_path) | curl_serving(tmp_path, archive("server", b"new")) | {
+        "MYPORTAL_SMS_GATE_VERSION": "9.9.9",
+        "MYPORTAL_SMS_GATE_SHA256": "0" * 64,
+    }
+    target, marker = Path(env["MYPORTAL_SMS_GATE_BIN"]), Path(env["MYPORTAL_SMS_GATE_HOME"]) / "server.version"
+    target.parent.mkdir()
+    marker.parent.mkdir()
+    target.write_text("old")
+    target.chmod(0o755)
+    marker.write_text("1.0.0\n")
+    result = run("uname() { echo x86_64; }\ninstall_release server", env_file(tmp_path, ""), env=env)
+    assert result.returncode != 0
+    assert target.read_text() == "old" and marker.read_text() == "1.0.0\n"
+    assert "checksum" in result.stderr
+
+
+def test_unpinned_version_without_checksum_is_refused(tmp_path):
+    env = gate_env(tmp_path) | curl_serving(tmp_path, archive("server", b"x")) | {"MYPORTAL_SMS_GATE_VERSION": "9.9.9"}
+    result = run("uname() { echo x86_64; }\ninstall_release server", env_file(tmp_path, ""), env=env)
+    assert result.returncode != 0
+    assert not (tmp_path / "curl-calls").exists()
+    assert "no pinned checksum" in result.stderr
+
+
+MAIN_STUBS = """\
+have_systemd() { return 0; }
+ensure_account() { :; }
+systemctl() { echo "$*" >> "$SYSTEMCTL_LOG"; }
+wait_for_sms_gate() { return 0; }
+encrypt_sms_gate_tables() { :; }
+warn_if_push_relay_used() { :; }
+write_phone_setup() { :; }
+chown() { :; }
+uname() { echo x86_64; }
+"""
+
+
+def test_failed_upgrade_download_leaves_services_running(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path) | curl_serving(tmp_path, None)
+    env |= {"SYSTEMCTL_LOG": str(tmp_path / "systemctl-log")}
+    home = Path(env["MYPORTAL_SMS_GATE_HOME"])
+    home.mkdir()
+    for name, binary in (("server", "MYPORTAL_SMS_GATE_BIN"), ("dashboard", "MYPORTAL_SMS_GATE_DASHBOARD_BIN")):
+        Path(env[binary]).parent.mkdir(exist_ok=True)
+        Path(env[binary]).write_text("old")
+        Path(env[binary]).chmod(0o755)
+        (home / f"{name}.version").write_text("0.0.1\n")
+    path = env_file(tmp_path, GATE_ENV)
+    result = run(MAIN_STUBS + "ensure_mariadb_encryption() { :; }\n" + f"main {shlex.quote(str(path))}", path, env=env)
+    assert "keeping SMS Gate" in result.stderr, result.stderr
+    log = (tmp_path / "systemctl-log").read_text()
+    assert "stop" not in log and "disable" not in log
+    assert Path(env["MYPORTAL_SMS_GATE_BIN"]).read_text() == "old"
+
+
+def test_local_database_sql_goes_on_stdin(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path)
+    result = run("ensure_database local", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["127.0.0.1", "3306", "sms_gate", "sms_gate"]
+    argv = (tmp_path / "mariadb/argv.1").read_text()
+    assert "--protocol=socket" in argv and "pa" not in argv and "dbpass" not in argv
+    sql = (tmp_path / "mariadb/stdin.1").read_text()
+    assert "CREATE DATABASE IF NOT EXISTS `sms_gate`" in sql
+    assert "'sms_gate'@'localhost'" in sql and "'sms_gate'@'127.0.0.1'" in sql
+    assert "IDENTIFIED BY 'pa''ss\\\\word'" in sql
+
+
+def test_remote_database_without_privileges_skips_cleanly(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, fail=True) | {"SYSTEMCTL_LOG": str(tmp_path / "systemctl-log")}
+    path = env_file(tmp_path, GATE_ENV.replace("DB_HOST=localhost", "DB_HOST=10.0.0.5"))
+    stubs = MAIN_STUBS.replace("ensure_account() { :; }\n", "ensure_account() { :; }\ninstall_release() { :; }\n")
+    result = run(stubs + f"main {shlex.quote(str(path))}", path, env=env)
+    assert result.returncode == 0, result.stderr
+    for variable in ("HOST", "PORT", "NAME", "USER", "PASSWORD"):
+        assert f"SMS_GATE_DATABASE_{variable}" in result.stderr
+    assert "10.0.0.5" in result.stderr
+    assert not (tmp_path / "etc-sms-gate/config.yml").exists()
+    assert not (tmp_path / "units").exists()
+    assert "dbpass" not in (tmp_path / "mariadb/argv.1").read_text()
+
+
+def test_config_disables_the_cloud_relay_and_sets_retention(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, GATE_ENV + "REDIS_URL=redis://127.0.0.1:6379/0\n")
+    first = run("chown() { :; }\nrender_config local", path, env=env)
+    assert first.returncode == 0, first.stderr
+    assert first.stdout == "changed"
+    config = Path(env["MYPORTAL_SMS_GATE_CONFIG_DIR"]) / "config.yml"
+    text = config.read_text()
+    for expected in (
+        '"private"', '"http://127.0.0.1:9/upstream/v1"', '"127.0.0.1:3100"', '"/sms-gate/api"',
+        '"portal.example.com"', '"redis://127.0.0.1:6379/3"', f'"{TOKEN}"', '"jwt-secret"', '"pa\'ss\\\\word"',
+    ):
+        assert expected in text
+    for section in ("messages_cleanup", "inbox_cleanup"):
+        assert f'  {section}:\n    interval: "1h"\n    max_age: "24h"\n' in text
+    assert config.stat().st_mode & 0o777 == 0o640
+    assert TOKEN not in first.stdout + first.stderr
+    second = run("chown() { :; }\nrender_config local", path, env=env)
+    assert second.stdout == "" and second.returncode == 0
+    for folder in ("scripts", "deploy"):
+        for file in (ROOT / folder).rglob("*"):
+            if file.is_file() and file.stat().st_size < 2_000_000:
+                assert "api.sms-gate.app" not in file.read_text(errors="ignore"), file
+
+
+def test_units_run_the_api_worker_and_dashboard_on_localhost(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, GATE_ENV)
+    first = run("write_units", path, env=env)
+    assert first.returncode == 0, first.stderr
+    assert first.stdout == "changed" * 3
+    units = tmp_path / "units"
+    api, worker, dashboard = (
+        (units / name).read_text() for name in ("sms-gate.service", "sms-gate-worker.service", "sms-gate-dashboard.service")
+    )
+    assert f"ExecStartPre={env['MYPORTAL_SMS_GATE_BIN']} db:migrate up" in api
+    assert "HTTP__LISTEN=127.0.0.1:3101" in worker and f"ExecStart={env['MYPORTAL_SMS_GATE_BIN']} worker" in worker
+    assert "HTTP__ADDRESS=127.0.0.1:3102" in dashboard
+    assert "GATEWAY__URL=http://127.0.0.1:3100/api/3rdparty/v1" in dashboard
+    for text in (api, worker, dashboard):
+        for line in ("User=smsgate", "Restart=always", "NoNewPrivileges=true", "PrivateTmp=true", "ProtectSystem=strict"):
+            assert line in text.splitlines()
+        assert f"ReadWritePaths={env['MYPORTAL_SMS_GATE_HOME']}" in text.splitlines()
+        assert "api.sms-gate.app" not in text
+    assert run("write_units", path, env=env).stdout == ""
+
+
+def _encryption_snippet(tmp_path: Path, failures: int) -> str:
+    return (
+        "chown() { :; }\n"
+        f'systemctl() {{ echo "$*" >> "{tmp_path}/systemctl-log"; '
+        f'if [[ "$*" == "restart mariadb" ]] && (($(grep -c "^restart mariadb" "{tmp_path}/systemctl-log") <= {failures})); then return 1; fi; }}\n'
+        "ensure_mariadb_encryption"
+    )
+
+
+def test_encryption_config_rolls_back_when_mariadb_will_not_start(tmp_path):
+    env = gate_env(tmp_path)
+    result = run(_encryption_snippet(tmp_path, 1), env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 1
+    assert "end-to-end encryption" in result.stderr
+    assert not Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).exists()
+    assert (tmp_path / "systemctl-log").read_text().splitlines() == ["restart mariadb", "restart mariadb"]
+    keyfile = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"]) / "keyfile"
+    assert keyfile.stat().st_mode & 0o777 == 0o400
+    assert re.fullmatch(r"1;[0-9a-f]{64}\n", keyfile.read_text())
+    keyfile.parent.chmod(0o700)
+
+
+def test_encryption_config_unchanged_means_no_restart(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, GATE_ENV)
+    first = run(_encryption_snippet(tmp_path, 0), path, env=env)
+    assert first.returncode == 0 and first.stdout == "changed", first.stderr
+    conf = Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_CONF"]).read_text().splitlines()
+    for line in ("[mariadb]", "plugin_load_add = file_key_management", "innodb_encrypt_log = ON",
+                 "innodb_encrypt_temporary_tables = ON", "encrypt_tmp_files = ON"):
+        assert line in conf
+    (tmp_path / "systemctl-log").unlink()
+    again = run(_encryption_snippet(tmp_path, 0), path, env=env)
+    assert again.returncode == 0 and again.stdout == ""
+    assert not (tmp_path / "systemctl-log").exists()
+    (Path(env["MYPORTAL_SMS_GATE_ENCRYPTION_DIR"])).chmod(0o700)
+
+
+def test_tables_are_encrypted_by_name_only(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, ["ACTIVE\n", "devices\nmessages\nbad-name\n"])
+    result = run("encrypt_sms_gate_tables", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0, result.stderr
+    sql = (tmp_path / "mariadb/stdin.3").read_text()
+    assert "ALTER TABLE `sms_gate`.`devices` ENCRYPTED=YES" in sql
+    assert "ALTER TABLE `sms_gate`.`messages` ENCRYPTED=YES" in sql
+    assert "bad-name" not in sql
+    assert "bad-name" in result.stderr
+
+
+def test_tables_are_left_alone_when_encryption_is_not_active(tmp_path):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, [""])
+    result = run("encrypt_sms_gate_tables", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0 and "not active" in result.stderr
+    assert not (tmp_path / "mariadb/stdin.2").exists()
+
+
+def test_phone_setup_is_root_only_and_never_printed(tmp_path):
+    env = gate_env(tmp_path)
+    path = env_file(tmp_path, GATE_ENV + f"SMS_GATE_E2E_PASSPHRASE={PASSPHRASE}\n")
+    result = run("hostname() { echo myhost; }\nwrite_phone_setup", path, env=env)
+    assert result.returncode == 0, result.stderr
+    setup = Path(env["MYPORTAL_SMS_GATE_CONFIG_DIR"]) / "phone-setup"
+    assert setup.stat().st_mode & 0o777 == 0o600
+    lines = setup.read_text().splitlines()
+    assert "server_address=https://portal.example.com/sms-gate/api/mobile/v1" in lines
+    assert f"private_token={TOKEN}" in lines and f"encryption_passphrase={PASSPHRASE}" in lines
+    assert "dashboard=ssh -L 3102:127.0.0.1:3102 myhost, then open http://127.0.0.1:3102/" in lines
+    output = result.stdout + result.stderr
+    assert str(setup) in output and TOKEN not in output and PASSPHRASE not in output
+
+
+@pytest.mark.parametrize(("count", "warned"), [("1\n", True), ("0\n", False)])
+def test_push_token_warning(tmp_path, count, warned):
+    env = gate_env(tmp_path) | mariadb_env(tmp_path, [count])
+    result = run("warn_if_push_relay_used", env_file(tmp_path, GATE_ENV), env=env)
+    assert result.returncode == 0
+    assert ("SSE only" in result.stderr) is warned
