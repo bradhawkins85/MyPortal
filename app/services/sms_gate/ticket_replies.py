@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from dataclasses import dataclass
+from enum import Enum
 from datetime import datetime
 from io import BytesIO
 from pathlib import PurePath
@@ -21,6 +23,7 @@ from app.services.sms_gate.client import OutboundAttachment
 from app.services.sms_gate.sending import SendResult, is_enabled, send_message
 
 MMS_MAX_TOTAL_BYTES = 1_048_576
+MAX_IMAGE_PIXELS = 40_000_000
 IMAGE_MIME_TYPES: frozenset[str] = frozenset(
     {
         "image/jpeg",
@@ -73,16 +76,41 @@ def split_pictures(
     return pictures, not_sent
 
 
+class _UnusablePicture(ValueError):
+    """The picture cannot be decoded or is too big to decode safely."""
+
+
+def _flatten_to_rgb(image: Image.Image) -> Image.Image:
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+    return image.convert("RGB")
+
+
 def _shrink_one(picture: OutboundAttachment, limit: int) -> OutboundAttachment:
     try:
-        with Image.open(BytesIO(picture.data)) as opened:
-            image = ImageOps.exif_transpose(opened).convert("RGB")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(BytesIO(picture.data)) as opened:
+                width, height = opened.size
+                if width * height > MAX_IMAGE_PIXELS:
+                    raise _UnusablePicture("Picture has too many pixels")
+                if opened.format == "JPEG":
+                    opened.draft("RGB", (_EDGES[0], _EDGES[0]))
+                base = _flatten_to_rgb(ImageOps.exif_transpose(opened))
+    except _UnusablePicture:
+        raise
     except Exception as exc:
-        raise MMSTooLarge("Picture could not be decoded") from exc
+        raise _UnusablePicture("Picture could not be decoded") from exc
+    base.thumbnail((_EDGES[0], _EDGES[0]))
     stem = PurePath(picture.filename).stem or "picture"
     for edge in _EDGES:
-        candidate = image.copy()
-        candidate.thumbnail((edge, edge))
+        candidate = base
+        if max(base.size) > edge:
+            candidate = base.copy()
+            candidate.thumbnail((edge, edge))
         for quality in _QUALITIES:
             buffer = BytesIO()
             candidate.save(buffer, format="JPEG", quality=quality, optimize=True)
@@ -98,15 +126,25 @@ def _shrink_one(picture: OutboundAttachment, limit: int) -> OutboundAttachment:
 def shrink_pictures(
     pictures: Sequence[OutboundAttachment], *, budget: int = MMS_MAX_TOTAL_BYTES
 ) -> list[OutboundAttachment]:
-    """Resize pictures so that together they fit the MMS budget."""
+    """Resize pictures so that together they fit the MMS budget.
+
+    A picture that cannot be decoded (or is absurdly large in pixels) is left
+    out; one that cannot be made small enough raises ``MMSTooLarge``.
+    """
     pictures = list(pictures)
     if sum(len(p.data) for p in pictures) <= budget:
         return pictures
     share = budget // len(pictures)
-    return [
-        picture if len(picture.data) <= share else _shrink_one(picture, share)
-        for picture in pictures
-    ]
+    result: list[OutboundAttachment] = []
+    for picture in pictures:
+        if len(picture.data) <= share:
+            result.append(picture)
+            continue
+        try:
+            result.append(_shrink_one(picture, share))
+        except _UnusablePicture:
+            continue
+    return result
 
 
 def _read_file(path: Any) -> bytes:
@@ -114,12 +152,17 @@ def _read_file(path: Any) -> bytes:
         return handle.read()
 
 
-async def _load_pictures(attachment_ids: Sequence[int]) -> list[OutboundAttachment]:
+async def _load_pictures(
+    attachment_ids: Sequence[int], *, ticket_id: int, reply_id: int
+) -> list[OutboundAttachment]:
     rows: list[Mapping[str, Any]] = []
     for attachment_id in attachment_ids:
         row = await attachments_repo.get_attachment(int(attachment_id))
-        if row:
-            rows.append(row)
+        if not row or row.get("ticket_id") != ticket_id:
+            continue
+        if row.get("reply_id") not in (None, reply_id):
+            continue
+        rows.append(row)
     pictures, _ = split_pictures(rows)
     loaded: list[OutboundAttachment] = []
     for row in pictures:
@@ -170,8 +213,12 @@ async def send_reply_sms(
     attachment_ids: Sequence[int],
     sent_by_user_id: int | None,
 ) -> SendResult:
+    media_count = 0
     try:
-        pictures = await _load_pictures(attachment_ids)
+        pictures = await _load_pictures(
+            attachment_ids, ticket_id=ticket_id, reply_id=reply_id
+        )
+        media_count = len(pictures)
         pictures = await asyncio.to_thread(shrink_pictures, pictures)
     except (MMSTooLarge, OSError):
         return await _record_failure(
@@ -179,7 +226,7 @@ async def send_reply_sms(
             reply_id=reply_id,
             text=text,
             phone_numbers=phone_numbers,
-            media_count=len(attachment_ids),
+            media_count=media_count,
             sent_by_user_id=sent_by_user_id,
         )
     return await send_message(
@@ -236,6 +283,7 @@ class ReplySMSRecipient:
     state: State
     error: str | None
     at: datetime | None
+    unreadable: bool = False
 
 
 @dataclass(frozen=True)
@@ -283,6 +331,7 @@ def _build_status(reply_id: int, latest: Mapping[str, Mapping[str, Any]]) -> Rep
                 state=state,
                 error=row_error,
                 at=row.get("status_at"),
+                unreadable=bool(row.get("decrypt_error")) or row.get("body") is None,
             )
         )
     states = {r.state for r in recipients}
@@ -302,7 +351,9 @@ def _build_status(reply_id: int, latest: Mapping[str, Mapping[str, Any]]) -> Rep
         label=label,
         variant=variant,  # type: ignore[arg-type]
         error=error,
-        can_retry=state == "failed",
+        can_retry=any(
+            r.state == "failed" and r.phone_number and not r.unreadable for r in recipients
+        ),
         recipients=tuple(recipients),
     )
 
@@ -315,29 +366,42 @@ async def reply_sms_statuses(ticket_id: int) -> dict[int, ReplySMSStatus]:
     }
 
 
+class RetryOutcome(Enum):
+    BUSY = "busy"
+    NOTHING_TO_RETRY = "nothing_to_retry"
+
+
+_RETRY_LOCKS: dict[int, asyncio.Lock] = {}
+
+
 async def retry_reply_sms(
     *, ticket_id: int, reply_id: int, sent_by_user_id: int | None
-) -> SendResult | None:
-    lock_name = f"sms_reply_retry_{reply_id}"[:64]
-    async with db.acquire_lock(lock_name, timeout=30) as acquired:
-        if not acquired:
-            return None
-        rows = await sms_messages.list_ticket_reply_messages(ticket_id)
-        latest = _latest_per_number(rows).get(reply_id, {})
-        failed = [
-            row for row in latest.values()
-            if _row_state(row) == "failed" and row.get("phone_number") and row.get("body") is not None
-        ]
-        if not failed:
-            return None
-        text = str(failed[0].get("body") or "")
-        attachments = await attachments_repo.list_reply_attachments(reply_id)
-        pictures, _ = split_pictures(attachments)
-        return await send_reply_sms(
-            ticket_id=ticket_id,
-            reply_id=reply_id,
-            text=text,
-            phone_numbers=[str(row["phone_number"]) for row in failed],
-            attachment_ids=[int(p["id"]) for p in pictures],
-            sent_by_user_id=sent_by_user_id,
-        )
+) -> SendResult | RetryOutcome:
+    # The database lock is a no-op on SQLite, so also serialise in-process.
+    process_lock = _RETRY_LOCKS.setdefault(reply_id, asyncio.Lock())
+    async with process_lock:
+        lock_name = f"sms_reply_retry_{reply_id}"[:64]
+        async with db.acquire_lock(lock_name, timeout=30) as acquired:
+            if not acquired:
+                return RetryOutcome.BUSY
+            rows = await sms_messages.list_ticket_reply_messages(ticket_id)
+            latest = _latest_per_number(rows).get(reply_id, {})
+            failed = [
+                row for row in latest.values()
+                if _row_state(row) == "failed"
+                and row.get("phone_number")
+                and row.get("body") is not None
+            ]
+            if not failed:
+                return RetryOutcome.NOTHING_TO_RETRY
+            text = str(failed[0].get("body") or "")
+            attachments = await attachments_repo.list_reply_attachments(reply_id)
+            pictures, _ = split_pictures(attachments)
+            return await send_reply_sms(
+                ticket_id=ticket_id,
+                reply_id=reply_id,
+                text=text,
+                phone_numbers=[str(row["phone_number"]) for row in failed],
+                attachment_ids=[int(p["id"]) for p in pictures],
+                sent_by_user_id=sent_by_user_id,
+            )
