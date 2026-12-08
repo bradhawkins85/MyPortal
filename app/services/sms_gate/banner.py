@@ -31,7 +31,14 @@ class ConnectionBanner:
     message: str
 
 
-_cache: tuple[float, ConnectionBanner] | None = None
+class _BannerCache:
+    """The last checked banner and when it was checked."""
+
+    checked_at: float | None = None
+    banner: ConnectionBanner | None = None
+
+
+_cache = _BannerCache()
 _lock: asyncio.Lock | None = None
 _lock_loop: asyncio.AbstractEventLoop | None = None
 
@@ -48,8 +55,8 @@ def initial_banner() -> ConnectionBanner:
 
 
 def reset_cache() -> None:
-    global _cache
-    _cache = None
+    _cache.checked_at = None
+    _cache.banner = None
 
 
 def _get_lock() -> asyncio.Lock:
@@ -72,20 +79,27 @@ def _from_health(report: health_service.SMSGateHealth) -> ConnectionBanner:
     return ConnectionBanner("attention", report.problems[0] if report.problems else MESSAGE_ATTENTION)
 
 
+def _fresh() -> ConnectionBanner | None:
+    if _cache.banner is not None and _cache.checked_at is not None:
+        if _monotonic() - _cache.checked_at < BANNER_TTL_SECONDS:
+            return _cache.banner
+    return None
+
+
 async def connection_banner() -> ConnectionBanner:
     """Current connection state, checked at most once per ``BANNER_TTL_SECONDS``."""
-    global _cache
-    cached = _cache
-    if cached and _monotonic() - cached[0] < BANNER_TTL_SECONDS:
-        return cached[1]
+    cached = _fresh()
+    if cached is not None:
+        return cached
     async with _get_lock():
-        cached = _cache
-        if cached and _monotonic() - cached[0] < BANNER_TTL_SECONDS:
-            return cached[1]
+        cached = _fresh()
+        if cached is not None:
+            return cached
         try:
             banner = _from_health(await health_service.check_health())
         except Exception as exc:
             logger.warning("SMS connection check failed", error=type(exc).__name__)
             banner = ConnectionBanner("unknown", MESSAGE_UNKNOWN)
-        _cache = (_monotonic(), banner)
+        _cache.banner = banner
+        _cache.checked_at = _monotonic()
         return banner
