@@ -12,13 +12,14 @@ from app.core.features import FeaturePack
 
 from app.services.sms_gate.registration import run_registration_loop
 
+from .health import router as health_router
 from .webhook import router
 
 
 PACK = FeaturePack(
     slug="sms_gateway",
     version="1.2.0",
-    routers=(router,),
+    routers=(router, health_router),
     background_jobs=(run_registration_loop,),
     description="Receives signed SMS Gate webhooks for inbound SMS/MMS and delivery status.",
 )
