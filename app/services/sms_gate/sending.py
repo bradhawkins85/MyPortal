@@ -87,8 +87,13 @@ async def send_message(
                 await sms_messages.update_status(
                     log_id, status="failed", error="SMS send failed unexpectedly"
                 )
-            except Exception:
-                pass
+            except Exception as mark_exc:
+                # Best effort: the original send error is re-raised below.
+                logger.warning(
+                    "Could not mark SMS log row failed",
+                    log_id=log_id,
+                    error=type(mark_exc).__name__,
+                )
         raise
 
 
