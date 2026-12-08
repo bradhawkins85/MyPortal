@@ -1,0 +1,7 @@
+{
+  "guid": "7bc3c60e-8dbc-4427-9671-f5c9e0552d23",
+  "occurred_at": "2026-12-08T10:35Z",
+  "change_type": "Feature",
+  "summary": "MyPortal now installs and upgrades its own private SMS Gate server, so an Android phone can connect directly to the portal to send and receive SMS and MMS without any cloud relay.",
+  "content_hash": "1073fde0b9bbac53425912ab1f3b5a91181b5cc5244b1e824a8cb68f66ecf021"
+}

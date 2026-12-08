@@ -90,6 +90,9 @@ The installer:
      `http://<server>/gitea/`, and MyPortal is connected to a new `myportal/rmm-scripts`
      repository. Every upgrade repeats this, moving Gitea to the version the release ships with.
      See [RMM Scripts](../administration/RMM%20Scripts.md)
+   - sets up a private SMS Gate server for two-way SMS (`scripts/provision_sms_gate.sh`; three
+     services on localhost, the phone API served by nginx at `/sms-gate/api/mobile/v1/`). Set
+     `SMS_GATE_PROVISION=false` to skip it. See [SMS Gate](../integrations/SMS%20Gate.md)
 6. Installs `/etc/cron.d/myportal-update`, which applies updates requested from
    the admin UI.
 
@@ -205,6 +208,8 @@ is serving, it removes `myportal.service`.
 | `/var/log/myportal-updater.log` | Log of the root update cron job (`process_update_flag.sh`) |
 | `/var/lib/myportal-updater` | Root-only working directory of the update coordinator (deployment plan, locks, captured output) |
 | `/var/lib/gitea`, `/etc/gitea` | Gitea data and configuration for the RMM script library; `/etc/gitea/admin-credentials` holds the `myportal` administrator's sign-in |
+| `/etc/sms-gate`, `/var/lib/sms-gate` | SMS Gate configuration and data; `/etc/sms-gate/phone-setup` (root-only) holds the settings to type into the phone app |
+| `/etc/mysql/encryption` | MariaDB encryption key file for the `sms_gate` database; back it up |
 
 Check health with `curl http://localhost/readyz`, and view logs with
 `journalctl -u 'myportal@*'`.
