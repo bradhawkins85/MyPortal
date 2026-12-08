@@ -24,7 +24,12 @@ def _no_ai_matching_or_db(monkeypatch):
 
     monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", no_ai)
     monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
+    async def keep_ticket(ticket, *_args, **_kwargs):
+        return ticket
+
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", no_link)
+    monkeypatch.setattr(receive_sms_routes, "_find_ticket_by_sms_contact", no_link)
+    monkeypatch.setattr(receive_sms_routes, "_ensure_sms_contact", keep_ticket)
 
 
 def test_receive_sms_pack_metadata_and_default_enabled():

@@ -27,6 +27,32 @@ ticket, or reopen the ticket from the same day.
 The webhook response includes `ai_matched` and `ai_reason` whenever the AI made
 the decision.
 
+### Senders who aren't MyPortal contacts
+
+When the number doesn't belong to a portal user or staff contact, the AI is not
+used. MyPortal instead looks for an open ticket whose **SMS contact** lists the
+number and adds the message to it, so a burst of texts from one unknown number
+becomes one ticket. Numbers match in either form (`+61400000000` or
+`0400 000 000`). Messages from the same number are handled one at a time, so
+texts that arrive together cannot open separate tickets.
+
+### SMS contact and Enable SMS
+
+Every ticket's **Ticket details** has:
+
+- **SMS contact** — one or more mobile numbers separated by commas. A new SMS
+  ticket starts with the sender's number, and a sender's number is added when
+  their message joins an existing ticket. Add a number here to have texts from
+  that number filed into this ticket.
+- **Enable SMS for this ticket** — switched on for tickets opened by SMS.
+
+Both are available to ticket automations as `ticket.sms_contact` (the numbers as
+text), `ticket.sms_numbers` (a list), `ticket.sms_enabled` (`true`/`false`) and
+`ticket.sms.recipient` (the first number). For example, an automation with the
+condition *ticket.sms_enabled is true* can text updates to
+`{{ ticket.sms.recipient }}`, or *ticket.sms_contact contains 0400111222* can
+alert someone when a particular number is on a ticket.
+
 ## Call recordings
 
 After the scheduled **Process One Transcription** task transcribes a call,

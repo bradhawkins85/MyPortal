@@ -17,6 +17,7 @@ from app.repositories import phone_contacts
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent
 from app.services import ai_ticket_matching
+from app.services import ticket_sms
 from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
 
@@ -225,6 +226,31 @@ async def _ensure_sms_link(ticket_id: int, from_number: str, normalised_phone: s
     )
 
 
+def _has_contact(contact: dict[str, Any]) -> bool:
+    return bool(contact.get("requester_id") or contact.get("requester_staff_id"))
+
+
+async def _find_ticket_by_sms_contact(normalised_phone: str) -> dict[str, Any] | None:
+    """The sender's open ticket, matched on the ticket's SMS contact numbers."""
+
+    ticket_id = await ticket_sms.find_open_ticket_id_by_sms_contact(normalised_phone)
+    if ticket_id is None:
+        return None
+    return await tickets_repo.get_ticket(ticket_id)
+
+
+async def _ensure_sms_contact(ticket: dict[str, Any], normalised_phone: str) -> dict[str, Any]:
+    """Add the sender to the ticket's SMS contact numbers when it is missing."""
+
+    updated_contact = ticket_sms.add_number(ticket.get("sms_contact"), normalised_phone)
+    if updated_contact is None:
+        return ticket
+    fields: dict[str, Any] = {"sms_contact": updated_contact}
+    if not ticket.get("sms_contact"):
+        fields["sms_enabled"] = 1
+    return await tickets_repo.update_ticket(int(ticket["id"]), **fields) or ticket
+
+
 async def _refresh_sms_ticket_ai(ticket_id: int) -> None:
     """Run the same AI enrichment pipeline used by standard ticket creation/reply flows."""
 
@@ -252,11 +278,36 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
         requester_staff_id=contact.get("requester_staff_id"),
         company_id=contact.get("company_id"),
     )
-    ai_choice = await _ai_select_sms_ticket(message_text, normalised_phone, contact, payload.name)
-    if ai_choice is not None:
-        ticket = ai_choice["ticket"]
+    # Serialise messages from one sender so a burst of SMS cannot race into
+    # several new tickets before the first one is saved.
+    async with db.acquire_lock(f"receive_sms_{normalised_phone}"[:64], timeout=30):
+        return await _file_inbound_sms(
+            payload, body, message_text, normalised_phone, sms_at, sms_day, contact
+        )
+
+
+async def _file_inbound_sms(
+    payload: ReceiveSMSPayload,
+    body: str,
+    message_text: str,
+    normalised_phone: str,
+    sms_at: datetime,
+    sms_day: date,
+    contact: dict[str, Any],
+) -> dict[str, Any]:
+    ai_choice: dict[str, Any] | None = None
+    if _has_contact(contact):
+        ai_choice = await _ai_select_sms_ticket(message_text, normalised_phone, contact, payload.name)
+        if ai_choice is not None:
+            ticket = ai_choice["ticket"]
+        else:
+            ticket = await _find_sms_ticket(normalised_phone, sms_day)
     else:
-        ticket = await _find_sms_ticket(normalised_phone, sms_day)
+        # No MyPortal contact: thread on the ticket's SMS contact numbers so
+        # every message from this number lands in the same open ticket.
+        ticket = await _find_ticket_by_sms_contact(normalised_phone)
+        if ticket is None:
+            ticket = await _find_sms_ticket(normalised_phone, sms_day)
     action = "created"
     reply: dict[str, Any] | None = None
     try:
@@ -268,6 +319,7 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
             else:
                 action = "appended"
             ticket = await _link_ticket_to_contact(ticket, contact)
+            ticket = await _ensure_sms_contact(ticket, normalised_phone)
             author_id = ticket.get("requester_id")
             if author_id is None:
                 author_id = contact.get("requester_id")
@@ -285,6 +337,7 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
                 company_id=contact.get("company_id"), assigned_user_id=None, priority="normal", status=status_value,
                 category="SMS", module_slug="receive_sms", external_reference=f"sms:{normalised_phone}:{sms_day.isoformat()}",
                 trigger_automations=True, initial_reply_author_id=contact.get("requester_id"),
+                sms_contact=normalised_phone, sms_enabled=True,
             )
         ticket_id = int(ticket["id"])
         await _ensure_sms_link(ticket_id, payload.from_number, normalised_phone, sms_day)

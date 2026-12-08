@@ -681,13 +681,19 @@ def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
     result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
 
     assert result == {"status": "appended", "ticket_id": 31, "sms_date": "2026-06-16"}
-    assert updates == [(31, {"requester_id": 5, "company_id": 7})]
+    assert updates == [
+        (31, {"requester_id": 5, "company_id": 7}),
+        (31, {"sms_contact": "61400123456", "sms_enabled": 1}),
+    ]
     assert sms_route["replies"][0]["author_id"] == 5
 
 
 def test_sms_appended_to_linked_ticket_keeps_requester(monkeypatch, sms_route):
     async def fake_select(*_args, **_kwargs):
-        return {"ticket": {"id": 20, "requester_id": 8, "company_id": 2, "status": "open"}, "reason": "Same issue"}
+        return {
+            "ticket": {"id": 20, "requester_id": 8, "company_id": 2, "status": "open", "sms_contact": "0400 123 456"},
+            "reason": "Same issue",
+        }
 
     async def fail_update(*_args, **_kwargs):
         raise AssertionError("ticket already linked")
