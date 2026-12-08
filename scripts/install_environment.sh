@@ -212,6 +212,9 @@ ensure_env_file() {
     # /var/log/myportal belongs to the production service account; log to the
     # console (and so the journal) instead.
     set_env_value APP_LOG_PATH ""
+    # The template enables SMS Gate for production; a developer's workstation
+    # does not run a phone server unless they opt in.
+    set_env_value SMS_GATE_PROVISION false
   fi
 }
 
@@ -868,7 +871,8 @@ else
   install_development_service
   # Developers get the keys but not a phone server on their workstation.
   ensure_env_default "SMS_GATE_PROVISION" "false"
-  bash "${SCRIPT_DIR}/provision_sms_gate.sh" "$ENV_FILE" || true
+  bash "${SCRIPT_DIR}/provision_sms_gate.sh" "$ENV_FILE" \
+    || echo "Warning: SMS Gate keys were not set up; run scripts/provision_sms_gate.sh again." >&2
 
   cat <<MESSAGE
 MyPortal development environment is ready.

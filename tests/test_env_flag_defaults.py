@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 
@@ -63,3 +64,34 @@ def test_env_example_documents_sms_gate_provisioning() -> None:
     ):
         assert any(line.startswith(prefix) for line in lines), prefix
     assert "from stage 2" not in contents
+
+
+def _run_ensure_env_file(tmp_path: Path, environment: str, existing: str | None) -> str:
+    script = (PROJECT_ROOT / "scripts" / "install_environment.sh").read_text(encoding="utf-8")
+    start = script.index("ensure_env_file() {")
+    end = script.index("ensure_env_default() {")
+    env_file = tmp_path / "app.env"
+    if existing is not None:
+        env_file.write_text(existing, encoding="utf-8")
+    program = (
+        f'ENVIRONMENT={environment}\nENV_FILE="{env_file}"\nPROJECT_ROOT="{tmp_path}"\n'
+        f'ENV_TEMPLATE="{PROJECT_ROOT / ".env.example"}"\nSYSTEM_PYTHON=python3\n'
+        + script[start:end] + "\nensure_env_file\n"
+    )
+    subprocess.run(["bash", "-c", program], check=True, capture_output=True, text=True)
+    return env_file.read_text(encoding="utf-8")
+
+
+def test_fresh_development_env_file_disables_sms_gate_provisioning(tmp_path) -> None:
+    lines = _run_ensure_env_file(tmp_path, "development", None).splitlines()
+    assert "SMS_GATE_PROVISION=false" in lines
+    assert "SMS_GATE_PROVISION=true" not in lines
+
+
+def test_fresh_production_env_file_keeps_sms_gate_provisioning_on(tmp_path) -> None:
+    assert "SMS_GATE_PROVISION=true" in _run_ensure_env_file(tmp_path, "production", None).splitlines()
+
+
+def test_existing_development_env_file_keeps_an_explicit_sms_gate_opt_in(tmp_path) -> None:
+    text = _run_ensure_env_file(tmp_path, "development", "SMS_GATE_PROVISION=true\n")
+    assert text == "SMS_GATE_PROVISION=true\n"
