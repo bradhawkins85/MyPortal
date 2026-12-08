@@ -64,7 +64,7 @@ def test_send_mms_shape():
     assert base64.b64decode(e2e.decrypt(entry["data"], "secret-pass")) == b"\x89PNG\x00\x01"
 
 
-def test_upsert_webhook_and_signing_key():
+def test_upsert_webhook_and_no_signing_key_call():
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -73,13 +73,13 @@ def test_upsert_webhook_and_signing_key():
 
     client = _client(handler)
     asyncio.run(client.upsert_webhook("portal", "https://p.example.com/hook", "sms:received"))
-    asyncio.run(client.set_webhook_signing_key("k1"))
     assert calls[0] == (
         "POST",
         "/api/3rdparty/v1/webhooks",
         {"id": "portal", "url": "https://p.example.com/hook", "event": "sms:received"},
     )
-    assert calls[1] == ("PATCH", "/api/3rdparty/v1/settings", {"webhooks": {"signing_key": "k1"}})
+    assert not hasattr(client, "set_webhook_signing_key")
+    assert len(calls) == 1
     assert all("passphrase" not in json.dumps(c[2]) for c in calls)
 
 

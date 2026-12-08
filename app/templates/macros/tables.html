@@ -20,12 +20,13 @@
 #}
 
 {% macro data_table(headers, sortable=true, sticky_header=true, aria_label="Data table",
-                    table_id=None, columns=None) %}
+                    table_id=None, columns=None, caption=None) %}
 {% set effective_columns = columns or headers %}
 <div class="table-container">
   <table class="data-table{% if sticky_header %} data-table--sticky{% endif %}"
          role="table" aria-label="{{ aria_label }}"
          {% if table_id %}data-table data-table-id="{{ table_id }}"{% endif %}>
+    {% if caption %}<caption class="visually-hidden">{{ caption }}</caption>{% endif %}
     <thead>
       <tr role="row">
         {% for header in effective_columns %}

@@ -92,6 +92,10 @@ Until both are public `https://` addresses, the health check reports a problem.
 4. Set the notification channel to **SSE only**.
 5. Enter the encryption passphrase in the app's encryption settings. Never
    enter it in the web dashboard.
+   Also enter the **webhook signing key** from the same file under
+   **Settings → Webhooks → Signing Key**. SMS Gate does not let a program set
+   this key through its server, so it has to be typed into the phone; without
+   it the phone sends no signature and MyPortal refuses every incoming message.
 6. Exempt the app from battery optimisation so Android keeps it running.
 7. The app shows a username and password for the phone. Keep them for the next
    section.
@@ -165,6 +169,8 @@ picture stays on the ticket only. If that was the only picture and the reply has
 no text, no empty message is sent and the pill shows *SMS failed* with the
 reason. To get a HEIC photo to the customer, attach it as a JPEG instead.
 
+HEIC and HEIF pictures can't be resized, so a HEIC or HEIF picture over 1 MB may not go out. Use a JPEG for large photos.
+
 Other files (documents, archives and so on) are not texted; they stay
 on the ticket, and the reply box warns you which files will not go by SMS.
 
@@ -175,6 +181,100 @@ only the last digits are shown. The status updates on its own while a message is
 in progress. When a message fails, the reason is shown under the reply with a
 **Retry** button that sends it again to the numbers that failed. Status and Retry
 are available to admin technicians only.
+
+## SMS inbox
+
+The SMS inbox lists every text and picture message MyPortal has sent or
+received through SMS Gate, and lets technicians send new ones.
+
+**Who can open it.** Admin technicians (the same people who can reply to
+tickets). Open **SMS** in the sidebar, or go to `/admin/sms`. Customer roles
+get "forbidden" on the page and on every related address.
+
+**The list.** Each row shows the time, whether the message was received or
+sent by us, the number and contact name (names appear only where one was
+recorded), a short preview of the text (with a
+picture count when it has pictures), its status and the ticket it belongs to,
+if any. Statuses are *Received*, *Sending*, *Sent*, *Delivered* and *Failed*;
+hover over a status to see the reason for a failure. Choose **View** on a row
+to open the full message with all of its text and pictures. Use *Columns* to
+hide columns and the page size to show 25, 50 or 100 messages per page.
+
+**Filters and search.** Filter by direction, status and when (last 24 hours,
+7 days or 30 days), and sort by newest, oldest, status or direction. Search
+by the full phone number. The search finds a number however it was written,
+so `0411 222 333` and `+61 411 222 333` find the same messages. Contact names
+are only recorded for some messages (for example those received through the
+older Tasker connection), and they are searchable only where one was
+recorded: such a name search looks only within the latest 500 messages that
+match the filters, whatever the sort, and the page tells you when older
+messages may have been left out. The text of messages is not searched.
+
+**Connection banner.** A banner under the header says whether the phone is
+reachable. It is checked after the page opens (the page itself never waits
+for the phone) and the answer is kept for a minute. It stays hidden while the
+phone is connected. The other states are:
+
+- *SMS Gate isn't set up yet*: the phone's username and password have not been
+  entered (see *Connect MyPortal*).
+- *MyPortal couldn't reach the SMS Gate server*: the SMS Gate service is
+  stopped or unreachable.
+- *The phone hasn't connected recently, so messages may be delayed*: the
+  phone is offline or has not been seen recently.
+- *SMS Gate needs attention*: the health check found another problem; the
+  banner shows the first one.
+- *Couldn't check the connection to your phone*: the check itself failed.
+  Try again in a minute.
+
+The same details are available from the health endpoint (see *Connect
+MyPortal*), and Swagger (the API docs) lists `/api/sms/connection`, which the
+banner uses, along with the endpoints for a single message and its pictures.
+
+**Messages that can't be read.** In the SMS log, the message text, phone
+number, contact name and error text are stored encrypted. If a message was
+saved with an encryption key that is no longer available, its row shows
+*Can't be read* with the number shown as Unknown. The rest of the list is not
+affected. If no encryption key is set up on the server at all, every row shows
+*Can't be read*, and searching by number explains that the search can't run
+until the key is set up.
+
+**Pictures in received messages.** Pictures in a received message that is not
+filed to a ticket are stored encrypted and shown when you choose **View**. If
+a picture could not be kept (for example it was too large, not a picture type
+the inbox allows, or could not be fetched from the phone in time), **View**
+says "Pictures weren't kept for this message."
+
+**Send a new message.** Choose **+ New message**.
+
+- Enter up to 20 numbers, separated by commas, semicolons or line breaks.
+  Each number needs between 6 and 15 digits. The same number written the
+  same way twice is sent once; the same number written two ways (for example
+  `0411 222 333` and `+61 411 222 333`) is treated as two numbers.
+- Write up to 1600 characters (a line break counts as one character), attach
+  up to 5 pictures, or both. A message needs text or a picture.
+- Pictures can be JPEG, PNG, GIF or WebP (and HEIC or HEIF where the
+  portal supports them), up to 10 MB each. Files that are not pictures are
+  refused even if they are named like one. All pictures in one message must
+  fit in about 1 MB together, so larger ones are resized automatically; if
+  they can't be made to fit, or one can't be read or resized, nothing is sent
+  and you see why. If the whole request is too large for the portal to
+  accept, it is refused with a message to attach fewer or smaller pictures.
+- The message goes out from the connected phone. It appears in the list as
+  *Sending*, then *Sent* and *Delivered*, or *Failed* with a reason.
+
+Sending needs the **SMS Gateway** module to be enabled and SMS Gate to be set
+up. The list and message history stay readable when the module is switched
+off.
+
+**What is stored.** In the SMS log, the message text, phone number, contact
+name and error text are encrypted in the database, and only a keyed
+fingerprint of the number is kept for searching. Pictures sent from the inbox,
+and pictures in received messages that are not filed to a ticket, are kept as
+encrypted files (file name and contents) in `private_uploads/sms` on the
+server. Messages that are filed to a ticket are also kept as ticket replies
+and ticket attachments, which are not encrypted in the same way (like email).
+Messages are never deleted by the page.
+There is no "Create ticket" option from a message yet.
 
 ## Switch off "send SMS on technician reply" automations
 
@@ -187,6 +287,13 @@ Back up the MariaDB encryption key file: `/etc/mysql/encryption/keyfile` on bare
 metal, or `/opt/myportal-docker/mariadb-encryption/keyfile` for Docker. Without
 it the encrypted `sms_gate` tables cannot be read. Keep it somewhere separate
 from database backups.
+
+Also back up the SMS key ring: the keys in `SMS_ENCRYPTION_KEYS` (and
+`SMS_ENCRYPTION_ACTIVE_KEY_ID`) and `SMS_FINGERPRINT_KEY` in the portal's
+`.env`. Without them every stored message and picture in the SMS inbox shows
+*Can't be read* and number search stops finding old messages, and no new
+backup can bring them back. Back up `private_uploads` (which holds the
+encrypted pictures) with the database.
 
 The `sms_gate` database itself is deliberately not backed up. It holds only
 short-lived, encrypted data; if it is lost, register the phone again.
@@ -210,8 +317,16 @@ running version is left untouched and the next upgrade retries.
   Connect the phone, then follow *Connect MyPortal* above. If the message asks
   for the encryption passphrase instead, set `SMS_GATE_E2E_PASSPHRASE` to the
   passphrase entered in the phone app.
+- **Texts send but nothing arrives, and the health endpoint lists all five
+  webhooks as missing.** Webhooks are registered by MyPortal every 15 minutes.
+  The health list shows why the last attempt failed. Incoming messages are only
+  accepted when the phone has the same webhook signing key as MyPortal
+  (`SMS_GATE_WEBHOOK_SIGNING_KEY`, also written as `webhook_signing_key` in the
+  phone setup file): enter it in the app under **Settings → Webhooks → Signing
+  Key**.
 - **"The phone cannot reach MyPortal yet"**: set `PORTAL_URL` (or
   `PUBLIC_BASE_URL`) to the portal's public `https://` address and upgrade.
+- **The SMS inbox shows a banner or *Can't be read*.** The banner states are explained in *SMS inbox*. *Can't be read* means the message was saved with an encryption key that is no longer available; restore that key if you still have it.
 - **Encryption at rest is off after an upgrade**: if MariaDB would not start
   with the encryption settings, the installer restored the previous settings
   and created `DISABLED-after-failed-restart` in the key folder

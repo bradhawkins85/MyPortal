@@ -45,6 +45,7 @@ PICTURE_DROPPED_ERROR = (
 PICTURE_NOTE = "A picture could not be included"
 PICTURE_NOTE_LABEL = "picture left out"
 NOTHING_TO_SEND_ERROR = "There was nothing to send by SMS."
+PICTURE_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "HEIF")
 _EDGES = (1600, 1280, 1024, 800, 640, 480)
 _QUALITIES = (80, 65)
 
@@ -101,7 +102,7 @@ def _shrink_one(picture: OutboundAttachment, limit: int) -> OutboundAttachment:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(picture.data)) as opened:
+            with Image.open(BytesIO(picture.data), formats=PICTURE_FORMATS) as opened:
                 width, height = opened.size
                 if width * height > MAX_IMAGE_PIXELS:
                     raise _UnusablePicture("Picture has too many pixels")

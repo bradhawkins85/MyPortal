@@ -7,11 +7,13 @@ is stored for matching. Nothing here writes plaintext.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.database import db
-from app.repositories.phone_contacts import phone_digits
+from app.core.phone_utils import phone_match_variants
+from app.repositories.phone_contacts import MIN_NUMBER_DIGITS, phone_digits
 from app.security.sms_crypto import (
     SMSCryptoNotConfigured,
     decrypt_text,
@@ -126,7 +128,7 @@ async def update_status(
         assignments.append("gateway_message_id = ?")
         params.append(gateway_message_id)
     params.append(message_id)
-    query = "UPDATE sms_messages SET " + ", ".join(assignments) + " WHERE id = ?"
+    query = "UPDATE sms_messages SET " + ", ".join(assignments) + " WHERE id = ?"  # nosec B608 - assignments are code literals; values bound
     await db.execute(query, tuple(params))
 
 
@@ -195,3 +197,134 @@ async def list_ticket_reply_messages(ticket_id: int) -> list[dict[str, Any]]:
         ("outbound", ticket_id),
     )
     return [_decrypt_row(dict(row)) for row in rows]
+
+
+SORTS: dict[str, str] = {
+    "newest": "occurred_at DESC, id DESC",
+    "oldest": "occurred_at ASC, id ASC",
+    "status": "status ASC, id DESC",
+    "direction": "direction ASC, id DESC",
+}
+NAME_SCAN_LIMIT = 500
+_DIRECTIONS = ("inbound", "outbound")
+_STATUSES = ("received", "queued", "sent", "delivered", "failed")
+
+
+@dataclass(frozen=True)
+class MessageFilters:
+    direction: Direction | None = None
+    status: Status | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    query: str = ""
+
+
+@dataclass(frozen=True)
+class MessagePage:
+    rows: list[dict[str, Any]]
+    total: int
+    page: int
+    page_size: int
+    name_scan_capped: bool
+
+
+def _sort_matches(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    """Order in-memory rows like the matching ``SORTS`` entry."""
+    if sort == "oldest":
+        return sorted(rows, key=lambda r: (r["occurred_at"], r["id"]))
+    if sort == "status":
+        by_id = sorted(rows, key=lambda r: r["id"], reverse=True)
+        return sorted(by_id, key=lambda r: r["status"])
+    if sort == "direction":
+        by_id = sorted(rows, key=lambda r: r["id"], reverse=True)
+        return sorted(by_id, key=lambda r: r["direction"])
+    return sorted(rows, key=lambda r: (r["occurred_at"], r["id"]), reverse=True)
+
+
+async def list_messages(
+    filters: MessageFilters,
+    *,
+    sort: str = "newest",
+    page: int = 1,
+    page_size: int = 25,
+) -> MessagePage:
+    """One page of decrypted messages matching ``filters``.
+
+    A query of digits only (at least six) matches the keyed phone fingerprint.
+    Any other query is a case-insensitive contact-name search: the newest
+    ``NAME_SCAN_LIMIT`` rows (by ``created_at``, whatever ``sort`` is) that
+    match the other filters are decrypted in memory, and the matches are then
+    ordered by ``sort``. Encrypted columns are never searched in SQL.
+    """
+    order_by = SORTS.get(sort, SORTS["newest"])
+    page = page if page >= 1 else 1
+    page_size = max(1, min(int(page_size), 100))
+
+    clauses: list[str] = []
+    params: list[Any] = []
+    if filters.direction in _DIRECTIONS:
+        clauses.append("direction = ?")
+        params.append(filters.direction)
+    if filters.status in _STATUSES:
+        clauses.append("status = ?")
+        params.append(filters.status)
+    if filters.since is not None:
+        clauses.append("occurred_at >= ?")
+        params.append(_utc_naive(filters.since))
+    if filters.until is not None:
+        clauses.append("occurred_at < ?")
+        params.append(_utc_naive(filters.until))
+
+    needle = (filters.query or "").strip()
+    name_search = False
+    if needle:
+        digits = phone_digits(needle)
+        if not any(ch.isalpha() for ch in needle) and len(digits) >= MIN_NUMBER_DIGITS:
+            fingerprints = sorted({phone_fingerprint(v) for v in phone_match_variants(needle)})
+            clauses.append("phone_fingerprint IN (" + ", ".join("?" for _ in fingerprints) + ")")
+            params.extend(fingerprints)
+        else:
+            name_search = True
+
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    select = _SELECT_COLUMNS + where + " ORDER BY " + order_by  # nosec B608 - literal fragments and SORTS allowlist; values bound
+
+    if name_search:
+        rows = await db.fetch_all(
+            _SELECT_COLUMNS + where + " ORDER BY created_at DESC, id DESC LIMIT ?",  # nosec B608 - literal fragments only; values bound
+            tuple(params) + (NAME_SCAN_LIMIT,),
+        )
+        scanned = [dict(row) for row in rows]
+        folded = needle.casefold()
+        matches = []
+        for raw in scanned:
+            decoded = _decrypt_row(raw)
+            name = decoded.get("contact_name")
+            if name and folded in name.casefold():
+                matches.append(decoded)
+        matches = _sort_matches(matches, sort if sort in SORTS else "newest")
+        start = (page - 1) * page_size
+        return MessagePage(
+            rows=matches[start:start + page_size],
+            total=len(matches),
+            page=page,
+            page_size=page_size,
+            name_scan_capped=len(scanned) >= NAME_SCAN_LIMIT,
+        )
+
+    count_row = await db.fetch_one(
+        "SELECT COUNT(*) AS total FROM sms_messages" + where,  # nosec B608 - WHERE joined from literal fragments; values bound
+        tuple(params),
+    )
+    total = int(count_row["total"]) if count_row else 0
+    rows = await db.fetch_all(
+        select + " LIMIT ? OFFSET ?",
+        tuple(params) + (page_size, (page - 1) * page_size),
+    )
+    return MessagePage(
+        rows=[_decrypt_row(dict(row)) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+        name_scan_capped=False,
+    )

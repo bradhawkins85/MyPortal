@@ -5020,6 +5020,7 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   color: #bfdbfe;
 }
 
+.status--danger,
 .status--error {
   background: rgba(248, 113, 113, 0.22);
   color: #fecaca;

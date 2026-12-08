@@ -9,13 +9,27 @@ from loguru import logger
 from app.core.config import get_settings
 from app.services.singleton_jobs import singleton_run
 
-from .client import SMSGateClient
+from .client import SMSGateClient, SMSGateError
 from .config import load_config
 
 WEBHOOK_EVENTS = ("sms:received", "mms:downloaded", "sms:sent", "sms:delivered", "sms:failed")
 WEBHOOK_PATH = "/api/integration-modules/sms-gate/webhook"
 DEFAULT_INTERVAL_SECONDS = 900
 STARTUP_DELAY_SECONDS = 10
+
+_last_error: str | None = None
+
+
+def last_error() -> str | None:
+    """Why the latest registration attempt failed (no secrets), or None."""
+
+    return _last_error
+
+
+def _describe(exc: Exception) -> str:
+    if isinstance(exc, SMSGateError):
+        return str(exc)
+    return f"{type(exc).__name__}"
 
 
 def _webhook_url() -> str | None:
@@ -39,7 +53,6 @@ async def register_webhooks(client: SMSGateClient | None = None) -> list[str]:
         logger.warning("SMS Gate webhook registration skipped: neither PUBLIC_BASE_URL nor PORTAL_URL is set")
         return []
     client = client or SMSGateClient(config)
-    await client.set_webhook_signing_key(config.signing_key)
     registered: list[str] = []
     for event in WEBHOOK_EVENTS:
         webhook_id = f"myportal-{event.replace(':', '-')}"
@@ -50,7 +63,15 @@ async def register_webhooks(client: SMSGateClient | None = None) -> list[str]:
 
 @singleton_run("sms_gate_webhook_registration", ttl_seconds=DEFAULT_INTERVAL_SECONDS)
 async def _register_once() -> None:
-    registered = await register_webhooks()
+    global _last_error
+    try:
+        registered = await register_webhooks()
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _last_error = _describe(exc)
+        raise
+    _last_error = None
     if registered:
         logger.info("Registered SMS Gate webhooks", count=len(registered))
 
@@ -64,8 +85,8 @@ async def run_registration_loop(interval_seconds: int = DEFAULT_INTERVAL_SECONDS
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("SMS Gate webhook registration failed: {error}", error=type(exc).__name__)
+            logger.warning("SMS Gate webhook registration failed: {error}", error=_describe(exc))
         await asyncio.sleep(interval_seconds)
 
 
-__all__ = ["WEBHOOK_EVENTS", "register_webhooks", "run_registration_loop"]
+__all__ = ["WEBHOOK_EVENTS", "last_error", "register_webhooks", "run_registration_loop"]
