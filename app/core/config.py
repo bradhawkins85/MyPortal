@@ -410,6 +410,8 @@ class Settings(BaseSettings):
     )
     sms_auth: str | None = Field(default=None, validation_alias="SMS_AUTH")
     portal_url: AnyHttpUrl | None = Field(default=None, validation_alias="PORTAL_URL")
+    # MyPortal's address as Gitea reaches it, for push webhooks; PORTAL_URL when unset.
+    gitea_webhook_url: AnyHttpUrl | None = Field(default=None, validation_alias="GITEA_WEBHOOK_URL")
     passkey_rp_id: str = Field(default="", validation_alias="PASSKEY_RP_ID")
     passkey_rp_name: str = Field(default="", validation_alias="PASSKEY_RP_NAME")
     passkey_allowed_origins: str = Field(
@@ -1531,6 +1533,7 @@ class Settings(BaseSettings):
         "syncro_webhook_url",
         "verify_webhook_url",
         "portal_url",
+        "gitea_webhook_url",
         "licenses_webhook_url",
         "shop_webhook_url",
         "sms_endpoint",

@@ -46,6 +46,7 @@ from app.security import device_tokens
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import gitea
 from app.services import gitea_sign_in
+from app.services import gitea_webhooks
 from app.services import rmm_agent_key
 from app.services import rmm_script_parser as parser
 from app.services.rmm_output import readable_output
@@ -233,6 +234,10 @@ async def _ensure_folders_once() -> None:
         await gitea_sign_in.protect_company_links()
     except gitea.GiteaError as exc:
         log_info("Company link files not protected", reason=str(exc))
+    try:
+        await gitea_webhooks.ensure_webhooks()
+    except gitea.GiteaError as exc:
+        log_info("Gitea webhooks not checked", reason=str(exc))
 
 
 async def folder_maintenance_loop() -> None:
@@ -327,6 +332,46 @@ async def sync_from_gitea() -> SyncSummary:
     await _sync_private_files(settings, summary)
     log_info("RMM scripts synced from Gitea", **summary.to_dict())
     return summary
+
+
+# Pushes that arrive close together (a multi-file upload, a merge) share one sync.
+PUSH_SYNC_DELAY_SECONDS = 3.0
+_push_sync: dict[str, Any] = {"pending": set(), "task": None}
+
+
+def queue_push_sync(target: str) -> asyncio.Task[None]:
+    """Refresh scripts (``gitea_webhooks.SCRIPTS``) or the Private-Files list
+    (``gitea_webhooks.FILES``) in the background after a Gitea push."""
+
+    _push_sync["pending"].add(target)
+    task = _push_sync["task"]
+    if task is None or task.done():
+        task = _push_sync["task"] = asyncio.create_task(_run_push_syncs())
+    return task
+
+
+async def _run_push_syncs() -> None:
+    from app.services import rmm_script_files
+
+    pending: set[str] = _push_sync["pending"]
+    await asyncio.sleep(PUSH_SYNC_DELAY_SECONDS)
+    while pending:
+        targets = set(pending)
+        pending.clear()
+        try:
+            if gitea_webhooks.SCRIPTS in targets:
+                # Also refreshes the Private-Files list.
+                summary = await sync_from_gitea()
+                log_info("Scripts refreshed after a Gitea push", **summary.to_dict())
+            else:
+                stored, _created, warning = await rmm_script_files.sync_file_list(await gitea.load_settings())
+                log_info("Private-Files list refreshed after a Gitea push", files=stored, warning=warning or "")
+        except asyncio.CancelledError:
+            raise
+        except gitea.GiteaError as exc:
+            log_warning("Gitea push not applied", targets=sorted(targets), error=str(exc))
+        except Exception as exc:  # pragma: no cover - logged; the next push or manual sync retries
+            log_warning("Gitea push sync failed", targets=sorted(targets), error=str(exc))
 
 
 async def _sync_private_files(settings: gitea.GiteaSettings, summary: SyncSummary) -> None:

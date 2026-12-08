@@ -16,6 +16,8 @@ Technician side (company scoped, ``menu.rmm_scripts``; write access runs scripts
 * ``POST /rmm/scripts/sync`` load scripts from Gitea (super admin)
 * ``GET /api/rmm/gitea/identity`` who to sign in to Gitea as (asked by nginx
   for every ``/gitea/`` request; ``menu.rmm_script_editing``)
+* ``POST /api/webhooks/gitea`` Gitea push webhook (signed); refreshes the
+  script library or the Private-Files list in the background
 
 Schedules and onboarding live in :mod:`.automation_routes`.
 
@@ -50,6 +52,7 @@ from app.security.flash import flash_redirect
 from app.services import audit as audit_service
 from app.services import gitea
 from app.services import gitea_sign_in
+from app.services import gitea_webhooks
 from app.services import rmm_agent_deploy
 from app.services import rmm_agent_key
 from app.services import rmm_agent_uninstall
@@ -391,6 +394,35 @@ async def gitea_identity(request: Request) -> Response:
         if account.full_name:
             headers["X-MyPortal-Gitea-Name"] = account.full_name
     return Response(status_code=204, headers=headers)
+
+
+@router.post(
+    gitea_webhooks.WEBHOOK_PATH,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Gitea push webhook",
+    description=(
+        "Called by Gitea when scripts or Private-Files change. The body must be "
+        "signed in the X-Gitea-Signature header; MyPortal registers the hook itself."
+    ),
+)
+async def gitea_push_webhook(request: Request) -> JSONResponse:
+    body = await request.body()
+    if len(body) > gitea_webhooks.MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Payload too large")
+    if not gitea_webhooks.signature_valid(body, request.headers.get(gitea_webhooks.SIGNATURE_HEADER)):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
+    payload = gitea_webhooks.parse_payload(body)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload")
+    try:
+        settings = await gitea.load_settings()
+    except gitea.GiteaError:
+        return JSONResponse({"status": "ignored", "reason": "Gitea is not configured"}, status_code=status.HTTP_202_ACCEPTED)
+    target = gitea_webhooks.push_target(payload, settings)
+    if target is None:
+        return JSONResponse({"status": "ignored"}, status_code=status.HTTP_202_ACCEPTED)
+    rmm_scripts.queue_push_sync(target)
+    return JSONResponse({"status": "queued", "target": target}, status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.get("/api/rmm/scripts", summary="List RMM scripts")
