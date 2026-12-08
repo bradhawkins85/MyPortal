@@ -27,7 +27,20 @@ class SendResult:
 
 
 def is_enabled() -> bool:
-    return bool((get_settings().sms_gate_url or "").strip())
+    """True once the owner has entered the SMS Gate credentials.
+
+    The installer fills ``SMS_GATE_URL`` on managed hosts before a phone is
+    connected, so the URL alone must not divert sending away from the legacy
+    ``SMS_ENDPOINT`` or the module's custom gateway. With URL and credentials
+    set, a missing passphrase or encryption key still fails closed in
+    ``require_config``.
+    """
+
+    settings = get_settings()
+    return all(
+        (value or "").strip()
+        for value in (settings.sms_gate_url, settings.sms_gate_username, settings.sms_gate_password)
+    )
 
 
 def _clean_numbers(phone_numbers: Sequence[str]) -> list[str]:

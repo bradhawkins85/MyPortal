@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from app.core.config import get_settings
 
@@ -12,6 +13,7 @@ from .config import load_config
 from .registration import WEBHOOK_EVENTS, _webhook_url
 
 DEVICE_STALE_AFTER = timedelta(hours=1)
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,43 @@ def _phone_server_address() -> str:
     return public_url.rstrip("/") + "/api/mobile/v1" if public_url else ""
 
 
+def _is_local_host(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOCAL_HOSTS or host.endswith(".localhost")
+
+
+def _webhook_problems() -> list[str]:
+    webhook_url = _webhook_url()
+    if webhook_url is None or _is_local_host(webhook_url):
+        return [
+            "The phone cannot reach MyPortal yet; set PUBLIC_BASE_URL or PORTAL_URL "
+            "to the portal's public https address."
+        ]
+    if not webhook_url.lower().startswith("https://"):
+        return [
+            "The phone only delivers messages to an https:// address; "
+            "set PUBLIC_BASE_URL or PORTAL_URL to the portal's https address."
+        ]
+    return []
+
+
+def _not_set_up_problem() -> str:
+    settings = get_settings()
+    has_credentials = all(
+        str(getattr(settings, name, "") or "").strip()
+        for name in ("sms_gate_url", "sms_gate_username", "sms_gate_password")
+    )
+    if has_credentials:
+        return (
+            "SMS Gate is not set up: enter the end-to-end encryption passphrase "
+            "shown in the phone app (SMS_GATE_E2E_PASSPHRASE)."
+        )
+    return "SMS Gate is not set up: enter the SMS Gate username and password shown in the phone app."
+
+
 async def check_health(
     client: SMSGateClient | None = None, *, now: datetime | None = None
 ) -> SMSGateHealth:
@@ -73,7 +112,7 @@ async def check_health(
             devices=(),
             missing_webhooks=(),
             phone_server_address=address,
-            problems=("SMS Gate is not set up: enter the SMS Gate username and password shown in the phone app.",),
+            problems=(_not_set_up_problem(), *_webhook_problems()),
         )
     client = client or SMSGateClient(config)
     now = now or datetime.now(timezone.utc)
@@ -132,12 +171,7 @@ async def check_health(
                         "MyPortal's webhooks are not registered with SMS Gate yet; they are retried every 15 minutes."
                     )
 
-    webhook_url = _webhook_url()
-    if webhook_url is not None and not webhook_url.lower().startswith("https://"):
-        problems.append(
-            "The phone only delivers messages to an https:// address; "
-            "set PUBLIC_BASE_URL or PORTAL_URL to the portal's https address."
-        )
+    problems.extend(_webhook_problems())
 
     return SMSGateHealth(
         configured=True,
