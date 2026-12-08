@@ -23,17 +23,19 @@ from app.services.monitored_http import sanitise_body, sanitise_headers, sanitis
 class IncomingRoute:
     pattern: re.Pattern[str]
     provider: str
+    redact_body: bool = False
 
 
-def _route(pattern: str, provider: str) -> IncomingRoute:
-    return IncomingRoute(re.compile(pattern), provider)
+def _route(pattern: str, provider: str, *, redact_body: bool = False) -> IncomingRoute:
+    return IncomingRoute(re.compile(pattern), provider, redact_body)
 
 
 # Keep exact and anchored. Broad ``/api`` or ``webhook`` matching risks logging
 # MyPortal/Tray traffic and makes additions impossible to audit.
 INCOMING_ROUTES: tuple[IncomingRoute, ...] = (
     _route(r"^/phonewebhook/[^/]+/?$", "Phone"),
-    _route(r"^/api/integration-modules/receive-sms/inbound$", "Receive SMS"),
+    _route(r"^/api/integration-modules/receive-sms/inbound$", "Receive SMS", redact_body=True),
+    _route(r"^/api/integration-modules/sms-gate/webhook$", "SMS Gate", redact_body=True),
     _route(r"^/api/voice-monitor/provider/callback$", "Voice Monitor"),
     _route(r"^/api/webhooks/smtp2go/events$", "SMTP2Go"),
     _route(r"^/api/integration-modules/uptimekuma/alerts$", "Uptime Kuma"),
@@ -68,6 +70,10 @@ def route_provider(path: str) -> str | None:
     if path.startswith(TRAY_PREFIXES):
         return None
     return next((item.provider for item in INCOMING_ROUTES if item.pattern.fullmatch(path)), None)
+
+
+def route_redacts_body(path: str) -> bool:
+    return any(item.redact_body for item in INCOMING_ROUTES if item.pattern.fullmatch(path))
 
 
 def current_context() -> IncomingMonitorContext | None:
@@ -184,7 +190,11 @@ class IncomingWebhookMonitorMiddleware:
                 integration=context.provider,
                 method=str(scope.get("method") or ""),
                 source_url=sanitise_url(url),
-                payload=sanitise_body(request_body, headers.get("content-type", "")),
+                payload=(
+                    {"redacted": True, "bytes": len(request_body)}
+                    if route_redacts_body(path)
+                    else sanitise_body(request_body, headers.get("content-type", ""))
+                ),
                 headers=sanitise_headers(headers),
                 source_ip=str(client[0]) if client else None,
                 response_status=status,

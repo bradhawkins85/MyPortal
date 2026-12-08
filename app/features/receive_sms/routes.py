@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import base64
+import mimetypes
 import os
 import re
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -12,11 +14,15 @@ from pydantic import BaseModel, Field
 from app.api.dependencies.api_keys import require_api_key
 from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
-from app.core.logging import log_error, log_info
+from app.core.logging import log_error, log_info, log_warning
 from app.repositories import phone_contacts
+from app.repositories import sms_messages
 from app.repositories import tickets as tickets_repo
+from app.security import sms_crypto
+from app.security.sms_crypto import redact_number
 from app.services import ai_consent
 from app.services import ai_ticket_matching
+from app.services import ticket_attachments
 from app.services import ticket_sms
 from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
@@ -257,23 +263,81 @@ async def _refresh_sms_ticket_ai(ticket_id: int) -> None:
     tickets_service.schedule_ticket_ai_refresh(ticket_id)
 
 
-@router.post("/inbound", status_code=status.HTTP_201_CREATED)
-async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_record: dict = Depends(require_api_key)) -> dict[str, Any]:
-    if payload.type != "SMSIn":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported SMS webhook type")
-    message_text = _decode_message(payload.message).strip()
-    if not message_text:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Decoded message cannot be empty")
-    sms_at, sms_day = _parse_sms_datetime(payload.date, payload.time)
-    normalised_phone = _normalise_phone(payload.from_number)
+@dataclass(frozen=True)
+class InboundAttachment:
+    filename: str
+    content_type: str
+    data: bytes
+
+
+@dataclass(frozen=True)
+class InboundSMS:
+    from_number: str
+    sender_name: str | None
+    text: str
+    received_at: datetime
+    attachments: tuple[InboundAttachment, ...] = ()
+
+
+@dataclass
+class FiledSMS:
+    action: Literal["created", "appended", "reopened"]
+    ticket_id: int
+    reply_id: int | None
+    sms_day: date
+    ai_choice: dict[str, Any] | None
+
+
+def _attachment_name(attachment: InboundAttachment, index: int) -> str:
+    name = (attachment.filename or "").strip()
+    if name:
+        return name
+    ext = mimetypes.guess_extension((attachment.content_type or "").split(";")[0].strip()) or ".bin"
+    if ext == ".jpe":
+        ext = ".jpg"
+    return f"picture-{index}{ext}"
+
+
+async def _save_attachments(ticket_id: int, message: InboundSMS) -> None:
+    for index, attachment in enumerate(message.attachments, start=1):
+        try:
+            await ticket_attachments.save_file_bytes(
+                ticket_id,
+                contents=attachment.data,
+                original_filename=_attachment_name(attachment, index),
+                mime_type=attachment.content_type,
+                access_level="closed",
+                uploaded_by_user_id=None,
+            )
+        except ValueError as exc:
+            log_warning(
+                "Skipped inbound SMS attachment",
+                ticket_id=ticket_id,
+                from_number=redact_number(message.from_number),
+                error=str(exc),
+            )
+
+
+async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
+    """File an inbound SMS/MMS into a ticket, serialised per sender."""
+
+    normalised_phone = _normalise_phone(message.from_number)
     if not normalised_phone:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Sender phone number is required")
-
-    body = sanitize_rich_text(message_text).html
-    contact = await _find_contact(payload.from_number)
+    sms_day = message.received_at.astimezone(timezone.utc).date()
+    text = (message.text or "").strip()
+    if text:
+        body = sanitize_rich_text(text).html
+    elif message.attachments:
+        body = "Picture message"
+        text = body
+    else:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Message cannot be empty")
+    message = replace(message, text=text)
+    contact = await _find_contact(message.from_number)
     log_info(
         "Inbound SMS contact lookup",
-        from_number=payload.from_number,
+        from_number=redact_number(message.from_number),
         requester_id=contact.get("requester_id"),
         requester_staff_id=contact.get("requester_staff_id"),
         company_id=contact.get("company_id"),
@@ -281,83 +345,126 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
     # Serialise messages from one sender so a burst of SMS cannot race into
     # several new tickets before the first one is saved.
     async with db.acquire_lock(f"receive_sms_{normalised_phone}"[:64], timeout=30):
-        return await _file_inbound_sms(
-            payload, body, message_text, normalised_phone, sms_at, sms_day, contact
+        ai_choice: dict[str, Any] | None = None
+        if _has_contact(contact):
+            ai_choice = await _ai_select_sms_ticket(message.text, normalised_phone, contact, message.sender_name)
+            if ai_choice is not None:
+                ticket = ai_choice["ticket"]
+            else:
+                ticket = await _find_sms_ticket(normalised_phone, sms_day)
+        else:
+            # No MyPortal contact: thread on the ticket's SMS contact numbers so
+            # every message from this number lands in the same open ticket.
+            ticket = await _find_ticket_by_sms_contact(normalised_phone)
+            if ticket is None:
+                ticket = await _find_sms_ticket(normalised_phone, sms_day)
+        action = "created"
+        reply: dict[str, Any] | None = None
+        try:
+            if ticket:
+                if str(ticket.get("status") or "").lower() in {"closed", "resolved"}:
+                    reopened_status = await tickets_service.resolve_status_or_default("open")
+                    ticket = await tickets_repo.set_ticket_status(int(ticket["id"]), reopened_status)
+                    action = "reopened"
+                else:
+                    action = "appended"
+                ticket = await _link_ticket_to_contact(ticket, contact)
+                ticket = await _ensure_sms_contact(ticket, normalised_phone)
+                author_id = ticket.get("requester_id")
+                if author_id is None:
+                    author_id = contact.get("requester_id")
+                reply = await tickets_repo.create_reply(
+                    ticket_id=int(ticket["id"]), author_id=author_id, body=body,
+                    is_internal=False, external_reference=f"sms:{normalised_phone}:{message.received_at.isoformat()}", created_at=message.received_at,
+                    author_display_name=(message.sender_name or message.from_number) if author_id is None else None,
+                )
+            else:
+                status_value = await tickets_service.resolve_status_or_default(None)
+                subject_name = (message.sender_name or message.from_number).strip()
+                ticket = await tickets_service.create_ticket(
+                    subject=f"SMS from {subject_name}", description=body,
+                    requester_id=contact.get("requester_id"), requester_staff_id=contact.get("requester_staff_id"),
+                    company_id=contact.get("company_id"), assigned_user_id=None, priority="normal", status=status_value,
+                    category="SMS", module_slug="receive_sms", external_reference=f"sms:{normalised_phone}:{sms_day.isoformat()}",
+                    trigger_automations=True, initial_reply_author_id=contact.get("requester_id"),
+                    sms_contact=normalised_phone, sms_enabled=True,
+                )
+            ticket_id = int(ticket["id"])
+            await _ensure_sms_link(ticket_id, message.from_number, normalised_phone, sms_day)
+            await _save_attachments(ticket_id, message)
+            await _refresh_sms_ticket_ai(ticket_id)
+            if reply is not None:
+                await tickets_service.emit_ticket_replied_event(
+                    ticket,
+                    actor_type="requester",
+                    reply=reply,
+                )
+                await tickets_service.emit_ticket_updated_event(
+                    ticket,
+                    actor_type="requester",
+                    reply=reply,
+                )
+        except Exception as exc:
+            log_error("Failed to process inbound SMS", error=str(exc), from_number=redact_number(message.from_number))
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process inbound SMS") from exc
+        return FiledSMS(
+            action=action,  # type: ignore[arg-type]
+            ticket_id=ticket_id,
+            reply_id=int(reply["id"]) if reply is not None and reply.get("id") is not None else None,
+            sms_day=sms_day,
+            ai_choice=ai_choice,
         )
 
 
-async def _file_inbound_sms(
-    payload: ReceiveSMSPayload,
-    body: str,
-    message_text: str,
-    normalised_phone: str,
-    sms_at: datetime,
-    sms_day: date,
-    contact: dict[str, Any],
-) -> dict[str, Any]:
-    ai_choice: dict[str, Any] | None = None
-    if _has_contact(contact):
-        ai_choice = await _ai_select_sms_ticket(message_text, normalised_phone, contact, payload.name)
-        if ai_choice is not None:
-            ticket = ai_choice["ticket"]
-        else:
-            ticket = await _find_sms_ticket(normalised_phone, sms_day)
-    else:
-        # No MyPortal contact: thread on the ticket's SMS contact numbers so
-        # every message from this number lands in the same open ticket.
-        ticket = await _find_ticket_by_sms_contact(normalised_phone)
-        if ticket is None:
-            ticket = await _find_sms_ticket(normalised_phone, sms_day)
-    action = "created"
-    reply: dict[str, Any] | None = None
-    try:
-        if ticket:
-            if str(ticket.get("status") or "").lower() in {"closed", "resolved"}:
-                reopened_status = await tickets_service.resolve_status_or_default("open")
-                ticket = await tickets_repo.set_ticket_status(int(ticket["id"]), reopened_status)
-                action = "reopened"
-            else:
-                action = "appended"
-            ticket = await _link_ticket_to_contact(ticket, contact)
-            ticket = await _ensure_sms_contact(ticket, normalised_phone)
-            author_id = ticket.get("requester_id")
-            if author_id is None:
-                author_id = contact.get("requester_id")
-            reply = await tickets_repo.create_reply(
-                ticket_id=int(ticket["id"]), author_id=author_id, body=body,
-                is_internal=False, external_reference=f"sms:{normalised_phone}:{sms_at.isoformat()}", created_at=sms_at,
-                author_display_name=(payload.name or payload.from_number) if author_id is None else None,
-            )
-        else:
-            status_value = await tickets_service.resolve_status_or_default(None)
-            subject_name = (payload.name or payload.from_number).strip()
-            ticket = await tickets_service.create_ticket(
-                subject=f"SMS from {subject_name}", description=body,
-                requester_id=contact.get("requester_id"), requester_staff_id=contact.get("requester_staff_id"),
-                company_id=contact.get("company_id"), assigned_user_id=None, priority="normal", status=status_value,
-                category="SMS", module_slug="receive_sms", external_reference=f"sms:{normalised_phone}:{sms_day.isoformat()}",
-                trigger_automations=True, initial_reply_author_id=contact.get("requester_id"),
-                sms_contact=normalised_phone, sms_enabled=True,
-            )
-        ticket_id = int(ticket["id"])
-        await _ensure_sms_link(ticket_id, payload.from_number, normalised_phone, sms_day)
-        await _refresh_sms_ticket_ai(ticket_id)
-        if reply is not None:
-            await tickets_service.emit_ticket_replied_event(
-                ticket,
-                actor_type="requester",
-                reply=reply,
-            )
-            await tickets_service.emit_ticket_updated_event(
-                ticket,
-                actor_type="requester",
-                reply=reply,
-            )
-    except Exception as exc:
-        log_error("Failed to process inbound SMS", error=str(exc), from_number=payload.from_number)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process inbound SMS") from exc
-    result: dict[str, Any] = {"status": action, "ticket_id": ticket.get("id"), "sms_date": sms_day.isoformat()}
-    if ai_choice is not None:
-        result["ai_matched"] = ai_choice["ticket"] is not None
-        result["ai_reason"] = ai_choice["reason"]
+@router.post("/inbound", status_code=status.HTTP_201_CREATED)
+async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_record: dict = Depends(require_api_key)) -> dict[str, Any]:
+    if payload.type != "SMSIn":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported SMS webhook type")
+    message_text = _decode_message(payload.message).strip()
+    if not message_text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Decoded message cannot be empty")
+    sms_at, _sms_day = _parse_sms_datetime(payload.date, payload.time)
+    if not _normalise_phone(payload.from_number):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Sender phone number is required")
+
+    filed = await file_inbound_sms(
+        InboundSMS(
+            from_number=payload.from_number,
+            sender_name=payload.name,
+            text=message_text,
+            received_at=sms_at,
+        )
+    )
+    await _log_tasker_message(payload, message_text, sms_at, filed)
+    result: dict[str, Any] = {"status": filed.action, "ticket_id": filed.ticket_id, "sms_date": filed.sms_day.isoformat()}
+    if filed.ai_choice is not None:
+        result["ai_matched"] = filed.ai_choice["ticket"] is not None
+        result["ai_reason"] = filed.ai_choice["reason"]
     return result
+
+
+async def _log_tasker_message(
+    payload: ReceiveSMSPayload, text: str, received_at: datetime, filed: FiledSMS
+) -> None:
+    try:
+        sms_crypto.ensure_configured()
+    except sms_crypto.SMSCryptoNotConfigured:
+        return
+    try:
+        await sms_messages.create_message(
+            direction="inbound",
+            phone_number=payload.from_number,
+            body=text,
+            status="received",
+            source="tasker",
+            contact_name=payload.name,
+            ticket_id=filed.ticket_id,
+            ticket_reply_id=filed.reply_id,
+            occurred_at=received_at,
+        )
+    except Exception as exc:  # the ticket is already filed; never fail the request
+        log_error(
+            "Failed to log inbound Tasker SMS",
+            error=type(exc).__name__,
+            from_number=redact_number(payload.from_number),
+        )
