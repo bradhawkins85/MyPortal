@@ -136,6 +136,8 @@
     ['ticket.status', 'Status'],
     ['ticket.priority', 'Priority'],
     ['ticket.category', 'Category'],
+    ['ticket.sms_enabled', 'SMS enabled (true or false)'],
+    ['ticket.sms_contact', 'SMS contact numbers'],
     ['ticket.body', 'Message that triggered the event'],
     ['ticket.initial_body', 'Original request'],
     ['ticket.requester.email', 'Requester email'],

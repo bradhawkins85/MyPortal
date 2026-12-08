@@ -291,6 +291,8 @@ def _normalise_ticket(row: dict[str, Any]) -> TicketRecord:
     ):
         if key in record:
             record[key] = _make_aware(record.get(key))
+    if "sms_enabled" in record:
+        record["sms_enabled"] = bool(record.get("sms_enabled"))
     record["ai_tags"] = _deserialise_tags(record.get("ai_tags"))
     record["ai_tags_updated_at"] = _make_aware(record.get("ai_tags_updated_at"))
     return record

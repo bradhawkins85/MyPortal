@@ -75,6 +75,7 @@ from app.repositories import ticket_custom_fields as ticket_custom_fields_repo
 from app.services import rag_index as rag_index_service
 from app.services import rag_retrieval
 from app.services import tickets as tickets_service
+from app.services import ticket_sms
 from app.services import ticket_reply_suggestions as reply_suggestion_service
 from app.services import ticket_shipment_tracking as shipment_watch_service
 from app.services import message_templates as message_template_service
@@ -1674,6 +1675,22 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     company_raw = form.get("companyId")
     category_value = _clean_text(form.get("category")) or None
     external_reference = _clean_text(form.get("externalReference")) or None
+    sms_contact_raw = form.get("smsContact")
+    sms_enabled_value: bool | None = None
+    if form.get("smsEnabledPresent") is not None:
+        sms_enabled_value = ticket_sms.is_sms_enabled(_clean_text(form.get("smsEnabled")))
+    sms_contact_value: str | None = None
+    if sms_contact_raw is not None:
+        try:
+            sms_contact_value = ticket_sms.normalise_sms_contact(_clean_text(sms_contact_raw))
+        except ValueError as exc:
+            return await main_module._render_ticket_detail(
+                request,
+                current_user,
+                ticket_id=ticket_id,
+                error_message=f"SMS contact: {exc}",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
     shipment_tracking_url = _clean_text(form.get("shipmentTrackingUrl")) or None
     shipment_poll_interval_raw = _clean_text(form.get("shipmentPollIntervalSeconds"))
     shipment_public_comments_raw = (_clean_text(form.get("shipmentPublicCommentsEnabled")) or "").lower()
@@ -1906,6 +1923,10 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
         "external_reference": external_reference,
         "review_date": review_date_value,
     }
+    if sms_contact_raw is not None:
+        update_fields["sms_contact"] = sms_contact_value
+    if sms_enabled_value is not None:
+        update_fields["sms_enabled"] = 1 if sms_enabled_value else 0
 
     raw_asset_values = form.getlist("assetIds") if hasattr(form, "getlist") else []
     selected_asset_ids: list[int] = []

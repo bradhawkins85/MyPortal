@@ -568,6 +568,91 @@ async def test_admin_update_ticket_details_persists_shipment_public_comments_fla
     assert upsert_watch_mock.await_args.kwargs["public_comments_enabled"] is True
 
 
+def _details_request(fields):
+    form_data = FormData(fields)
+
+    class DummyRequest:
+        url = type("url", (), {"path": "/admin/tickets/12/details"})()
+
+        async def form(self):
+            return form_data
+
+    return DummyRequest()
+
+
+def _patch_details_update(monkeypatch):
+    monkeypatch.setattr(
+        main, "_require_helpdesk_page", AsyncMock(return_value=({"id": 9, "is_super_admin": True}, None))
+    )
+    monkeypatch.setattr(
+        main.tickets_repo,
+        "get_ticket",
+        AsyncMock(return_value={"id": 12, "subject": "SMS", "priority": "normal", "status": "open", "company_id": None}),
+    )
+    monkeypatch.setattr(main.tickets_service, "validate_status_choice", AsyncMock(return_value="open"))
+    update_mock = AsyncMock(return_value=None)
+    monkeypatch.setattr(main.tickets_repo, "update_ticket", update_mock)
+    monkeypatch.setattr(main.tickets_repo, "set_ticket_status", AsyncMock(return_value=None))
+    monkeypatch.setattr(main.tickets_repo, "replace_ticket_assets", AsyncMock(return_value=None))
+    monkeypatch.setattr(admin_routes.shipment_watch_service, "set_watch_active", AsyncMock(return_value=None))
+    monkeypatch.setattr(main.tickets_service, "schedule_ticket_ai_refresh", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(main.tickets_service, "broadcast_ticket_event", AsyncMock(return_value=None))
+    monkeypatch.setattr(main.tickets_service, "emit_ticket_details_updated_event", AsyncMock(return_value=None))
+    return update_mock
+
+
+@pytest.mark.anyio("asyncio")
+async def test_admin_update_ticket_details_saves_sms_contact_and_toggle(monkeypatch):
+    update_mock = _patch_details_update(monkeypatch)
+    request = _details_request(
+        [
+            ("subject", "SMS"),
+            ("status", "open"),
+            ("priority", "normal"),
+            ("smsContact", "+61 400 000 000, 0400-111-222"),
+            ("smsEnabledPresent", "1"),
+            ("smsEnabled", "1"),
+        ]
+    )
+
+    response = await admin_routes.admin_update_ticket_details(12, request)
+
+    assert response.status_code == status.HTTP_303_SEE_OTHER
+    fields = update_mock.await_args.kwargs
+    assert fields["sms_contact"] == "+61400000000, 0400111222"
+    assert fields["sms_enabled"] == 1
+
+
+@pytest.mark.anyio("asyncio")
+async def test_admin_update_ticket_details_unchecked_sms_disables(monkeypatch):
+    update_mock = _patch_details_update(monkeypatch)
+    request = _details_request(
+        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", ""), ("smsEnabledPresent", "1")]
+    )
+
+    await admin_routes.admin_update_ticket_details(12, request)
+
+    fields = update_mock.await_args.kwargs
+    assert fields["sms_contact"] is None
+    assert fields["sms_enabled"] == 0
+
+
+@pytest.mark.anyio("asyncio")
+async def test_admin_update_ticket_details_rejects_invalid_sms_contact(monkeypatch):
+    update_mock = _patch_details_update(monkeypatch)
+    render_mock = AsyncMock(return_value="rendered")
+    monkeypatch.setattr(main, "_render_ticket_detail", render_mock)
+    request = _details_request(
+        [("subject", "SMS"), ("status", "open"), ("priority", "normal"), ("smsContact", "not a number")]
+    )
+
+    result = await admin_routes.admin_update_ticket_details(12, request)
+
+    assert result == "rendered"
+    assert "SMS contact" in render_mock.await_args.kwargs["error_message"]
+    update_mock.assert_not_awaited()
+
+
 @pytest.mark.anyio("asyncio")
 async def test_admin_reply_uses_last_duplicate_reply_status(monkeypatch):
     """A selected split-button status should win over the primary default status."""

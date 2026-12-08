@@ -38,7 +38,9 @@ paths now available include:
 - `ticket.latest_customer_reply.body`, `ticket.latest_customer_reply.author_email`,
   and `ticket.latest_customer_reply.author_display_name` for the most recent
   public reply from the requester or a ticket watcher
-- `ticket.sms.recipient` for the mobile number parsed from an SMS ticket external reference
+- `ticket.sms.recipient` for the ticket's first SMS contact number, or the mobile number parsed from an SMS ticket external reference
+- `ticket.sms_contact` for the ticket's SMS contact numbers, comma-separated, and `ticket.sms_numbers` for the same numbers as a list
+- `ticket.sms_enabled` for whether SMS is switched on for the ticket (`true`/`false`)
 - `ticket_update.actor_type` to identify whether the update originated from the
   system, an automation, the requester, a watcher, or a technician
 - `ticket_update.actor_user_email` / `ticket_update.actor_user_display_name`

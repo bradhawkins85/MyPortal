@@ -1,0 +1,7 @@
+{
+  "guid": "250b43b9-6d6a-4b87-89b2-575ab9780ecb",
+  "occurred_at": "2026-12-08T03:49Z",
+  "change_type": "Fix",
+  "summary": "Text messages from a number that isn't a MyPortal contact now go into one ticket instead of opening a new ticket for each message, and every ticket's details gain an SMS contact (one or more numbers) and an Enable SMS switch that ticket automations can use.",
+  "content_hash": "d392adef4a872edfd510fa789872f97400986926e64ba8411f8fdb61ce0b308e"
+}

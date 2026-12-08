@@ -26,6 +26,7 @@ from app.services import ai_consent
 from app.services import automation_dispatch as automations_service
 from app.services import module_dispatch as modules_service
 from app.services import ai_text_learning
+from app.services import ticket_sms
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt
 from app.services.ai_text_learning import EMPTY as _NO_LEARNING, TextLearning
 from app.repositories import users as user_repo
@@ -612,8 +613,25 @@ def _extract_sms_recipient_from_external_reference(value: Any) -> str | None:
 
 
 def _attach_sms_context(ticket: TicketRecord) -> None:
-    recipient = _extract_sms_recipient_from_external_reference(ticket.get("external_reference"))
-    ticket["sms"] = {"recipient": recipient} if recipient else None
+    """Expose the ticket's SMS settings to templates and automations.
+
+    ``ticket.sms_numbers`` lists the SMS contact numbers and
+    ``ticket.sms_enabled`` says whether SMS is on. ``ticket.sms.recipient`` is
+    the first SMS contact number, falling back to the number in an SMS
+    ticket's external reference.
+    """
+    numbers = ticket_sms.sms_contact_numbers(ticket.get("sms_contact"))
+    enabled = ticket_sms.is_sms_enabled(ticket.get("sms_enabled"))
+    ticket["sms_contact"] = ", ".join(numbers)
+    ticket["sms_numbers"] = numbers
+    ticket["sms_enabled"] = enabled
+    recipient = numbers[0] if numbers else _extract_sms_recipient_from_external_reference(
+        ticket.get("external_reference")
+    )
+    if recipient or enabled:
+        ticket["sms"] = {"recipient": recipient, "numbers": numbers, "enabled": enabled}
+    else:
+        ticket["sms"] = None
 
 
 def _is_workflow_technician_reply(reply: Mapping[str, Any]) -> bool:
@@ -2084,11 +2102,15 @@ async def create_ticket(
     send_creation_notification: bool = True,
     record_initial_reply: bool = True,
     asset_ids: Sequence[int] | None = None,
+    sms_contact: str | None = None,
+    sms_enabled: bool = False,
 ) -> TicketRecord:
     """Create a ticket and emit the corresponding automation event.
 
     ``asset_ids`` are linked before the event fires so ticket automations
-    (such as Run Troubleshooting Bot) see the ticket's assets.
+    (such as Run Troubleshooting Bot) see the ticket's assets. ``sms_contact``
+    and ``sms_enabled`` are stored before the event fires too, so automations
+    can act on them.
     """
 
     _ = send_creation_notification
@@ -2117,6 +2139,10 @@ async def create_ticket(
     )
 
     ticket_id = ticket.get("id") if isinstance(ticket, Mapping) else None
+    if (sms_contact or sms_enabled) and isinstance(ticket_id, int):
+        ticket = await tickets_repo.update_ticket(
+            ticket_id, sms_contact=sms_contact or None, sms_enabled=1 if sms_enabled else 0
+        ) or ticket
     if asset_ids and isinstance(ticket_id, int):
         await tickets_repo.replace_ticket_assets(ticket_id, list(asset_ids))
     author_id: int | None = None

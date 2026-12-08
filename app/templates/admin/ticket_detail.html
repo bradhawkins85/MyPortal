@@ -542,6 +542,41 @@
                   </dd>
                 </div>
                 <div class="definition-list__item">
+                  <dt><label class="form-label" for="ticket-sms-contact-detail">SMS contact <span class="field-optional">optional</span></label></dt>
+                  <dd>
+                    <input
+                      id="ticket-sms-contact-detail"
+                      name="smsContact"
+                      form="ticket-details-form"
+                      class="form-input"
+                      type="text"
+                      inputmode="tel"
+                      autocomplete="off"
+                      maxlength="255"
+                      value="{{ ticket.sms_contact or '' }}"
+                      placeholder="+61400000000, 0400 111 222"
+                      aria-describedby="ticket-sms-contact-help"
+                    />
+                    <p class="form-help" id="ticket-sms-contact-help" style="margin-top: 4px;">
+                      One or more mobile numbers, separated by commas. Texts from these numbers are added to this ticket when the sender isn't a MyPortal contact.
+                    </p>
+                    <div class="form-field form-field--checkbox">
+                      <label class="checkbox" for="ticket-sms-enabled-detail">
+                        <input type="hidden" name="smsEnabledPresent" value="1" form="ticket-details-form" />
+                        <input
+                          id="ticket-sms-enabled-detail"
+                          type="checkbox"
+                          name="smsEnabled"
+                          value="1"
+                          form="ticket-details-form"
+                          {% if ticket.sms_enabled %}checked{% endif %}
+                        />
+                        <span>Enable SMS for this ticket</span>
+                      </label>
+                    </div>
+                  </dd>
+                </div>
+                <div class="definition-list__item">
                   <dt><label class="form-label" for="ticket-shipment-tracking-url">Shipment tracking URL</label></dt>
                   <dd>
                     <input
