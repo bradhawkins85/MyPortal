@@ -219,7 +219,7 @@ def _upgrade_harness(tmp_path, *, installed: str, latest: str, published: bool) 
     project_env = tmp_path / ".env"
     project_env.write_text(f"MYPORTAL_VERSION={installed}\n", encoding="utf-8")
     app_env = tmp_path / "myportal.env"
-    app_env.write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=connected\n")
+    app_env.write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=connected\nSMS_GATE_URL=http://sms-gate:3000\n")
     return (
         f'PROJECT_ENV="{project_env}"\n'
         f'APP_ENV="{app_env}"\n'
@@ -336,8 +336,14 @@ def test_compose_file_publishes_the_port_only_on_the_proxy(tmp_path):
     result = _run(f'COMPOSE_FILE="{compose_file}"; write_compose_file')
     assert result.returncode == 0, result.stderr
     services = yaml.safe_load(compose_file.read_text(encoding="utf-8"))["services"]
-    assert set(services) == {"db", "redis", "gitea", "app_blue", "app_green", "proxy"}
+    assert set(services) == {
+        "db", "redis", "gitea", "sms-gate", "sms-gate-worker", "sms-gate-dashboard", "app_blue", "app_green", "proxy",
+    }
     assert services["proxy"]["ports"] == ["${HTTP_BIND}:${HTTP_PORT}:8080"]
+    # The only other published port is the dashboard's, on loopback.
+    published = {name: svc["ports"] for name, svc in services.items() if "ports" in svc and name != "proxy"}
+    assert set(published) == {"sms-gate-dashboard"}
+    assert all(port.startswith("127.0.0.1:") for port in published["sms-gate-dashboard"])
     for slot in ("blue", "green"):
         app = services[f"app_{slot}"]
         assert "ports" not in app
@@ -467,6 +473,8 @@ def _deploy_harness(tmp_path, *, ready: bool) -> str:
         f'PROJECT_ENV="{project_env}"; COMPOSE_FILE="{tmp_path}/docker-compose.yml"\n'
         f'APP_ENV="{tmp_path}/myportal.env"; PROXY_DIR="{tmp_path}/proxy"; MYPORTAL_DRAIN_SECONDS=0\n'
         f'GITEA_ENV="{tmp_path}/gitea.env"; GITEA_ADMIN_FILE="{tmp_path}/gitea-admin.txt"\n'
+        f'SMS_GATE_ENV="{tmp_path}/sms-gate.env"; SMS_GATE_PHONE_FILE="{tmp_path}/sms-gate-phone.txt"\n'
+        f'MARIADB_CONF_FILE="{tmp_path}/mariadb-encryption.cnf"; MARIADB_KEY_DIR="{tmp_path}/mariadb-encryption"\n'
         f'compose() {{ echo "compose $*" >> "{calls}"; }}\n'
         f'switch_proxy() {{ echo "switch_proxy $*" >> "{calls}"; }}\n'
         "refresh_app_trusted_proxies() { :; }\n"
@@ -1003,6 +1011,8 @@ def _refresh_harness(tmp_path, *, settings: str, image_present: bool = True, db_
     return (
         f'PROJECT_ENV="{tmp_path}/.env"; COMPOSE_FILE="{tmp_path}/docker-compose.yml"\n'
         f'APP_ENV="{tmp_path}/myportal.env"; PROXY_DIR="{tmp_path}/proxy"; GITEA_ENV="{tmp_path}/gitea.env"\n'
+        f'SMS_GATE_ENV="{tmp_path}/sms-gate.env"; SMS_GATE_PHONE_FILE="{tmp_path}/sms-gate-phone.txt"\n'
+        f'MARIADB_CONF_FILE="{tmp_path}/mariadb-encryption.cnf"; MARIADB_KEY_DIR="{tmp_path}/mariadb-encryption"\n'
         "require_root() { :; }; require_installed() { :; }; ensure_docker() { :; }; take_deploy_lock() { :; }\n"
         f'docker() {{ echo "docker $*" >> "{calls}"; {"true" if image_present else "false"}; }}\n'
         "running_services() { printf 'app_blue\\ndb\\ngitea\\nproxy\\nredis\\n'; }\n"
@@ -1142,3 +1152,302 @@ def test_process_requests_timestamps_upgrade_output():
     assert '| timestamp_lines >"$log"' in contents
     assert 'upgrade --yes 2>&1 | timestamp_lines >>"$log"' in contents
     assert "status=${PIPESTATUS[0]}" in contents
+
+
+# ---------------------------------------------------------------------------
+# SMS Gate
+# ---------------------------------------------------------------------------
+PHONE_CODE = r"^[a-hjkmnp-z2-9]{5}(-[a-hjkmnp-z2-9]{5}){5}$"
+
+
+def _sms_gate_prelude(tmp_path) -> str:
+    return (
+        f'APP_ENV="{tmp_path}/myportal.env"; PROJECT_ENV="{tmp_path}/.env"\n'
+        f'SMS_GATE_ENV="{tmp_path}/sms-gate.env"; SMS_GATE_PHONE_FILE="{tmp_path}/sms-gate-phone.txt"\n'
+        f'MARIADB_CONF_FILE="{tmp_path}/mariadb-encryption.cnf"; MARIADB_KEY_DIR="{tmp_path}/mariadb-encryption"\n'
+        f'COMPOSE_FILE="{tmp_path}/docker-compose.yml"; PROXY_DIR="{tmp_path}/proxy"\n'
+    )
+
+
+def _setting(path, key):
+    for line in path.read_text().splitlines():
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1]
+    return None
+
+
+@pytest.mark.parametrize(
+    ("contents", "managed"),
+    [
+        ("", True),
+        ("SMS_GATE_URL=\n", True),
+        ("SMS_GATE_URL=http://sms-gate:3000\n", True),
+        ("SMS_GATE_PROVISION=no\n", False),
+        ("SMS_GATE_PROVISION=OFF\n", False),
+        ("SMS_GATE_URL=https://sms.example.com\n", False),
+    ],
+)
+def test_sms_gate_runs_only_when_not_disabled_or_external(tmp_path, contents, managed):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text(contents)
+    assert (_run(f'APP_ENV="{app_env}"; sms_gate_managed').returncode == 0) is managed
+
+
+def test_phone_code_and_b64_key_formats():
+    code = _run("phone_code")
+    assert code.returncode == 0, code.stderr
+    assert re.fullmatch(PHONE_CODE, code.stdout)
+    key = _run("b64_key")
+    import base64
+
+    assert len(base64.b64decode(key.stdout, validate=True)) == 32
+
+
+def test_sms_gate_settings_generate_secrets_once(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text("PORTAL_URL=https://portal.example.com\nREDIS_URL=redis://redis:6379/0\n")
+    app_env.chmod(0o600)
+    project_env = tmp_path / ".env"
+    project_env.write_text("HTTP_PORT=8080\n")
+    prelude = _sms_gate_prelude(tmp_path)
+    assert _run(prelude + "ensure_sms_gate_settings").returncode == 0
+    first = (tmp_path / "sms-gate.env").read_text()
+    first_app = app_env.read_text()
+    result = _run(prelude + "ensure_sms_gate_settings")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "sms-gate.env").read_text() == first
+    assert app_env.read_text() == first_app
+    assert (tmp_path / "sms-gate.env").stat().st_mode & 0o777 == 0o600
+    secrets = dict(line.split("=", 1) for line in first.splitlines())
+    assert set(secrets) == {"DATABASE__PASSWORD", "GATEWAY__PRIVATE_TOKEN", "JWT__SECRET"}
+    assert re.fullmatch(PHONE_CODE, secrets["GATEWAY__PRIVATE_TOKEN"])
+    assert _setting(app_env, "SMS_GATE_URL") == "http://sms-gate:3000"
+    assert _setting(app_env, "SMS_GATE_PUBLIC_URL") == "https://portal.example.com/sms-gate"
+    assert re.fullmatch(PHONE_CODE, _setting(app_env, "SMS_GATE_E2E_PASSPHRASE"))
+    import base64
+
+    key_id, _, key = _setting(app_env, "SMS_ENCRYPTION_KEYS").partition(":")
+    assert key_id == "k1" and len(base64.b64decode(key, validate=True)) == 32
+    assert _setting(app_env, "SMS_ENCRYPTION_ACTIVE_KEY_ID") == "k1"
+    assert _setting(app_env, "SMS_FINGERPRINT_KEY") and _setting(app_env, "SMS_GATE_WEBHOOK_SIGNING_KEY")
+    assert _setting(project_env, "SMS_GATE_CACHE_URL") == "redis://redis:6379/3"
+    assert _setting(project_env, "SMS_GATE_API_HOST") == "portal.example.com"
+    assert _setting(project_env, "SMS_GATE_IMAGE") == "ghcr.io/android-sms-gateway/server:v1.54.0"
+    assert _setting(project_env, "SMS_GATE_DASHBOARD_IMAGE") == "ghcr.io/android-sms-gateway/web-dashboard:v0.7.1"
+    assert (tmp_path / "mariadb-encryption").is_dir()
+    assert "plugin_load_add" not in (tmp_path / "mariadb-encryption.cnf").read_text()
+
+
+def test_sms_gate_settings_keep_existing_values_and_use_an_owner_token(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text(
+        'SMS_ENCRYPTION_KEYS="k9:abc"\nSMS_ENCRYPTION_ACTIVE_KEY_ID=\nSMS_FINGERPRINT_KEY=keep\n'
+        "SMS_GATE_PRIVATE_TOKEN=owner-token\nSMS_GATE_E2E_PASSPHRASE='mine'\n"
+    )
+    (tmp_path / ".env").write_text("")
+    result = _run(_sms_gate_prelude(tmp_path) + "ensure_sms_gate_settings")
+    assert result.returncode == 0
+    assert "only one of SMS_ENCRYPTION_KEYS" in result.stderr
+    assert 'SMS_ENCRYPTION_KEYS="k9:abc"' in app_env.read_text()
+    assert _setting(app_env, "SMS_ENCRYPTION_ACTIVE_KEY_ID") == ""
+    assert _setting(app_env, "SMS_FINGERPRINT_KEY") == "keep"
+    assert _setting(app_env, "SMS_GATE_E2E_PASSPHRASE") == "'mine'"
+    assert "GATEWAY__PRIVATE_TOKEN=owner-token" in (tmp_path / "sms-gate.env").read_text()
+    assert _setting(tmp_path / ".env", "SMS_GATE_CACHE_URL") == "memory://"
+
+
+def test_unmanaged_sms_gate_still_gets_myportal_keys_and_an_inert_db_config(tmp_path):
+    app_env = tmp_path / "myportal.env"
+    app_env.write_text("SMS_GATE_URL=https://sms.example.com\n")
+    (tmp_path / ".env").write_text("")
+    result = _run(_sms_gate_prelude(tmp_path) + "ensure_sms_gate_settings")
+    assert result.returncode == 0, result.stderr
+    assert _setting(app_env, "SMS_ENCRYPTION_KEYS", ) and _setting(app_env, "SMS_FINGERPRINT_KEY")
+    assert _setting(app_env, "SMS_GATE_E2E_PASSPHRASE") is None
+    assert _setting(app_env, "SMS_GATE_URL") == "https://sms.example.com"
+    conf = (tmp_path / "mariadb-encryption.cnf").read_text()
+    assert "plugin_load_add" not in conf and conf.startswith("#")
+
+
+def test_compose_defines_sms_gate_services_without_the_cloud_relay(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    compose_file = tmp_path / "docker-compose.yml"
+    assert _run(f'COMPOSE_FILE="{compose_file}"; write_compose_file').returncode == 0
+    services = yaml.safe_load(compose_file.read_text(encoding="utf-8"))["services"]
+    for name in ("sms-gate", "sms-gate-worker", "sms-gate-dashboard"):
+        assert services[name]["profiles"] == ["local-sms-gate"]
+        assert services[name]["restart"] == "unless-stopped"
+    server, worker, dashboard = services["sms-gate"], services["sms-gate-worker"], services["sms-gate-dashboard"]
+    assert "ports" not in server and "ports" not in worker
+    assert server["env_file"] == "sms-gate.env" and worker["env_file"] == "sms-gate.env"
+    assert server["image"] == "${SMS_GATE_IMAGE}" and worker["image"] == "${SMS_GATE_IMAGE}"
+    assert server["environment"]["GATEWAY__UPSTREAM_URL"] == "http://127.0.0.1:9/upstream/v1"
+    assert server["environment"]["GATEWAY__MODE"] == "private"
+    assert server["environment"]["DATABASE__DATABASE"] == "sms_gate"
+    assert server["environment"]["HTTP__API__PATH"] == "/sms-gate/api"
+    assert worker["command"] == ["/app/app", "worker"]
+    assert worker["environment"]["DATABASE__DATABASE"] == "sms_gate"
+    assert worker["environment"]["TASKS__INBOX_CLEANUP__MAX_AGE"] == "24h"
+    assert worker["environment"]["TASKS__MESSAGES_CLEANUP__MAX_AGE"] == "24h"
+    assert server["depends_on"]["db"]["condition"] == "service_healthy"
+    assert dashboard["image"] == "${SMS_GATE_DASHBOARD_IMAGE}"
+    assert dashboard["environment"]["GATEWAY__URL"] == "http://sms-gate:3000/api/3rdparty/v1"
+    assert dashboard["ports"] == ["127.0.0.1:3102:3000"]
+    assert "./mariadb-encryption.cnf:/etc/mysql/conf.d/60-myportal-encryption.cnf:ro" in services["db"]["volumes"]
+    assert "./mariadb-encryption:/etc/mysql/encryption:ro" in services["db"]["volumes"]
+    assert "api.sms-gate.app" not in SCRIPT.read_text(encoding="utf-8")
+
+
+def test_sms_gate_database_sql_goes_to_the_db_container_on_stdin(tmp_path):
+    sms_env = tmp_path / "sms-gate.env"
+    sms_env.write_text("DATABASE__PASSWORD=pa'ss-word_1\nGATEWAY__PRIVATE_TOKEN=x\n")
+    stdin_file = tmp_path / "stdin"
+    result = _run(
+        f'SMS_GATE_ENV="{sms_env}"\n'
+        f'compose() {{ printf "%s\\n" "$@" > "{tmp_path}/argv"; cat > "{stdin_file}"; }}\n'
+        "ensure_sms_gate_database"
+    )
+    assert result.returncode == 0, result.stderr
+    argv = (tmp_path / "argv").read_text().splitlines()
+    assert argv[:5] == ["exec", "-T", "db", "sh", "-c"]
+    assert "pa'ss-word_1" not in "\n".join(argv) and "MARIADB_ROOT_PASSWORD" in argv[5]
+    sql = stdin_file.read_text()
+    assert "CREATE DATABASE IF NOT EXISTS `sms_gate`" in sql
+    assert "CREATE USER IF NOT EXISTS 'sms_gate'@'%'" in sql
+    assert "GRANT ALL PRIVILEGES ON `sms_gate`.*" in sql
+    # The password only appears hex-encoded through sql_string.
+    assert "pa'ss-word_1" not in sql
+    assert "70612773732d776f72645f31" in sql
+
+
+def _encryption_harness(tmp_path, *, fail_waits: int, active: str = "0") -> str:
+    (tmp_path / "waits").write_text(str(fail_waits))
+    return (
+        _sms_gate_prelude(tmp_path)
+        + f'printf "# SMS Gate encryption at rest is off.\\n" > "$MARIADB_CONF_FILE"\n'
+        f'compose() {{ echo "compose $*" >> "{tmp_path}/calls"; }}\n'
+        f"mariadb_encryption_active() {{ echo {active}; }}\n"
+        f'wait_for_container_health() {{ local n; n=$(cat "{tmp_path}/waits"); '
+        f'if ((n > 0)); then echo $((n - 1)) > "{tmp_path}/waits"; return 1; fi; }}\n'
+    )
+
+
+def test_docker_encryption_rolls_back_when_db_will_not_start(tmp_path):
+    result = _run(_encryption_harness(tmp_path, fail_waits=1) + "ensure_docker_mariadb_encryption || echo rc=$?")
+    assert "rc=1" in result.stdout
+    assert (tmp_path / "mariadb-encryption.cnf").read_text() == "# SMS Gate encryption at rest is off.\n"
+    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart db", "compose restart db"]
+    assert "did not start with encryption at rest" in result.stderr
+
+
+def test_docker_encryption_is_applied_once_and_the_key_is_private(tmp_path):
+    harness = _encryption_harness(tmp_path, fail_waits=0)
+    result = _run(harness + "ensure_docker_mariadb_encryption; ensure_docker_mariadb_encryption")
+    assert result.returncode == 0, result.stderr
+    conf = (tmp_path / "mariadb-encryption.cnf").read_text()
+    assert "plugin_load_add = file_key_management" in conf
+    assert "file_key_management_filename = /etc/mysql/encryption/keyfile" in conf
+    assert (tmp_path / "calls").read_text().splitlines() == ["compose restart db"]
+    keyfile = tmp_path / "mariadb-encryption" / "keyfile"
+    assert re.fullmatch(r"1;[0-9a-f]{64}\n", keyfile.read_text())
+    assert keyfile.stat().st_mode & 0o777 == 0o400
+    assert keyfile.read_text().strip() not in result.stdout + result.stderr
+
+
+def test_docker_encryption_leaves_operator_managed_key_management_alone(tmp_path):
+    result = _run(_encryption_harness(tmp_path, fail_waits=0, active="1") + "ensure_docker_mariadb_encryption")
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "calls").exists()
+    assert not (tmp_path / "mariadb-encryption" / "keyfile").exists()
+    assert "plugin_load_add" not in (tmp_path / "mariadb-encryption.cnf").read_text()
+
+
+def test_sms_gate_table_encryption_validates_names(tmp_path):
+    result = _run(
+        _sms_gate_prelude(tmp_path)
+        + "mariadb_encryption_active() { echo 1; }\n"
+        f'sms_gate_db_query() {{ cat >/dev/null; printf "messages\\nbad name;x\\ndevices\\n"; }}\n'
+        f'sms_gate_db_sql() {{ cat > "{tmp_path}/alter"; }}\n'
+        "encrypt_docker_sms_gate_tables"
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "alter").read_text().splitlines() == [
+        "ALTER TABLE `sms_gate`.`messages` ENCRYPTED=YES;",
+        "ALTER TABLE `sms_gate`.`devices` ENCRYPTED=YES;",
+    ]
+    assert "unexpected name" in result.stderr
+
+
+def test_sms_gate_failure_does_not_block_the_deploy(tmp_path):
+    (tmp_path / "myportal.env").write_text("")
+    result = _run(_sms_gate_prelude(tmp_path) + "compose() { return 1; }\nensure_local_sms_gate; echo continued")
+    assert result.returncode == 0
+    assert result.stdout.strip() == "continued"
+    assert "SMS Gate did not start" in result.stderr
+
+
+def test_external_sms_gate_is_never_started(tmp_path):
+    (tmp_path / "myportal.env").write_text("SMS_GATE_URL=https://sms.example.com\n")
+    result = _run(_sms_gate_prelude(tmp_path) + "compose() { exit 99; }\nensure_local_sms_gate")
+    assert result.returncode == 0, result.stderr
+
+
+def test_deploy_starts_sms_gate_before_the_new_slot(tmp_path):
+    result = _run(_deploy_harness(tmp_path, ready=True) + "deploy_release img:v2 v2")
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert calls.index("compose up -d --pull missing --wait sms-gate sms-gate-worker sms-gate-dashboard") < calls.index(
+        "compose up -d --no-deps --force-recreate app_green"
+    )
+
+
+def test_upgrade_on_current_release_sets_up_sms_gate_once(tmp_path):
+    harness = _upgrade_harness(tmp_path, installed="v1", latest="v1", published=True)
+    (tmp_path / "myportal.env").write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=x\n")
+    result = _run(harness + 'deploy_release() { echo "deploy $2"; }\ncmd_upgrade --yes')
+    assert result.returncode == 0, result.stderr
+    assert "deploy v1" in result.stdout
+    (tmp_path / "myportal.env").write_text("REDIS_URL=redis://redis:6379/0\nGITEA_API_TOKEN=x\nSMS_GATE_URL=http://sms-gate:3000\n")
+    result = _run(harness + 'deploy_release() { echo "deploy $2"; }\ncmd_upgrade --yes')
+    assert "deploy v1" not in result.stdout
+
+
+def test_proxy_serves_only_the_sms_gate_phone_api(tmp_path):
+    proxy_dir = tmp_path / "proxy"
+    result = _run(f'APP_ENV="{tmp_path}/none"; PROXY_DIR="{proxy_dir}"; write_proxy_config blue')
+    assert result.returncode == 0, result.stderr
+    config = (proxy_dir / "myportal.conf").read_text(encoding="utf-8")
+    assert "location ^~ /sms-gate/api/mobile/v1/ {" in config
+    block = config.split("location ^~ /sms-gate/api/mobile/v1/ {", 1)[1].split("}", 1)[0]
+    assert "rewrite ^/sms-gate(/.*)$ $1 break;" in block
+    assert "set $myportal_sms_gate sms-gate:3000;" in block
+    assert "proxy_pass http://$myportal_sms_gate;" in block
+    assert "proxy_read_timeout 3600s;" in block
+    rest = config.split("location ^~ /sms-gate/ {", 1)[1].split("}", 1)[0]
+    assert "return 404;" in rest
+
+
+def test_phone_file_is_private_and_secrets_are_not_printed(tmp_path):
+    (tmp_path / "myportal.env").write_text("PORTAL_URL=https://portal.example.com\nREDIS_URL=redis://redis:6379/0\n")
+    (tmp_path / ".env").write_text("")
+    harness = (
+        _sms_gate_prelude(tmp_path)
+        + "ensure_sms_gate_settings\n"
+        + 'compose() { cat >/dev/null 2>&1 || true; }\nwait_for_container_health() { :; }\n'
+        + "mariadb_encryption_active() { echo 1; }\nrestart_db_and_wait() { :; }\n"
+        + "hostname() { echo box; }\nensure_local_sms_gate"
+    )
+    result = _run(harness)
+    assert result.returncode == 0, result.stderr
+    phone = tmp_path / "sms-gate-phone.txt"
+    assert phone.stat().st_mode & 0o777 == 0o600
+    values = dict(line.split("=", 1) for line in phone.read_text().splitlines())
+    assert values["server_address"] == "https://portal.example.com/sms-gate/api/mobile/v1"
+    assert values["dashboard"].startswith("ssh -L 3102:127.0.0.1:3102 box")
+    token = _setting(tmp_path / "sms-gate.env", "GATEWAY__PRIVATE_TOKEN")
+    passphrase = _setting(tmp_path / "myportal.env", "SMS_GATE_E2E_PASSPHRASE")
+    assert values["private_token"] == token and values["encryption_passphrase"] == passphrase
+    output = result.stdout + result.stderr
+    assert token not in output and passphrase not in output
+    password = _setting(tmp_path / "sms-gate.env", "DATABASE__PASSWORD")
+    assert password not in output
