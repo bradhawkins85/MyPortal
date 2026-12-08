@@ -256,8 +256,12 @@ async def queue_reply_sms(
                 await sms_messages.update_status(
                     log_id, status="failed", error="SMS send failed unexpectedly"
                 )
-            except Exception:
-                pass
+            except Exception as status_exc:
+                logger.warning(
+                    "Could not mark reply SMS as failed",
+                    sms_log_id=log_id,
+                    error=type(status_exc).__name__,
+                )
         raise
     return log_ids
 
@@ -334,8 +338,12 @@ async def _send_logged(**kwargs: Any) -> None:
                 await sms_messages.update_status(
                     int(log_id), status="failed", error="SMS send failed unexpectedly"
                 )
-            except Exception:
-                pass
+            except Exception as status_exc:
+                logger.warning(
+                    "Could not mark reply SMS as failed",
+                    sms_log_id=log_id,
+                    error=type(status_exc).__name__,
+                )
 
 
 def schedule_reply_sms(
