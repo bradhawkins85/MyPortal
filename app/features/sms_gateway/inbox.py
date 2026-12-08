@@ -29,7 +29,7 @@ from app.security.sms_crypto import SMSCryptoNotConfigured
 from app.services.sms_gate import banner as banner_service
 from app.services.sms_gate import inbox as inbox_service
 from app.services.sms_gate import media as media_service
-from app.services.sms_gate import sending
+from app.services.sms_gate import sending, ticket_replies
 from app.services.sms_gate.client import OutboundAttachment
 from app.services.sms_gate.config import SMSGateNotConfigured
 
@@ -40,7 +40,10 @@ TEMPLATE = "admin/sms_inbox.html"
 PAGE_SIZES = (25, 50, 100)
 DEFAULT_PAGE_SIZE = 25
 MAX_QUERY_CHARS = 100
-IMAGE_TYPES = "image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif"
+IMAGE_TYPES = ",".join(sorted(ticket_replies.IMAGE_MIME_TYPES))
+MAX_PAGE = 10_000
+FORM_OVERHEAD_BYTES = 1_048_576
+ERR_REQUEST_TOO_LARGE = "The upload is too large. Attach fewer or smaller pictures."
 RANGES: dict[str, timedelta] = {
     "24h": timedelta(days=1),
     "7d": timedelta(days=7),
@@ -130,7 +133,7 @@ def _parse_filters(request: Request) -> dict[str, Any]:
         "status": state if state in STATUSES else "",
         "range": range_key if range_key in RANGES else "any",
         "sort": sort if sort in sms_messages.SORTS else "newest",
-        "page": page if page >= 1 else 1,
+        "page": page if 1 <= page <= MAX_PAGE else 1,
         "page_size": page_size if page_size in PAGE_SIZES else DEFAULT_PAGE_SIZE,
     }
 
@@ -212,13 +215,33 @@ def _form_text(form: Any, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _max_request_bytes() -> int:
+    return (
+        inbox_service.MAX_PICTURES * inbox_service.MAX_PICTURE_BYTES + FORM_OVERHEAD_BYTES
+    )
+
+
+def _declared_length(request: Request) -> int:
+    try:
+        return int(request.headers.get("content-length", "0"))
+    except ValueError:
+        return 0
+
+
 @router.post(PAGE_URL + "/send", include_in_schema=False)
 async def send_sms_from_inbox(request: Request):
     user, redirect = await _main()._require_helpdesk_page(request)
     if redirect:
         return redirect
-    form = await parse_csrf_form(request)
     json_mode = _wants_json(request)
+    if _declared_length(request) > _max_request_bytes():
+        if json_mode:
+            return JSONResponse(
+                {"detail": ERR_REQUEST_TOO_LARGE},
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+        return flash_redirect(PAGE_URL, ERR_REQUEST_TOO_LARGE, "error")
+    form = await parse_csrf_form(request)
     try:
         pictures = await _read_pictures(form)
         numbers = [part.strip() for part in _NUMBER_SPLIT.split(_form_text(form, "numbers"))]
@@ -304,9 +327,10 @@ async def _detail_media(message: Mapping[str, Any]) -> list[SMSMediaModel]:
                 id=int(item["id"]),
                 filename=str(item.get("original_filename") or item.get("filename") or "Picture"),
                 content_type=str(item.get("mime_type") or "application/octet-stream"),
-                url=f"/api/tickets/{ticket_id}/attachments/{int(item['id'])}/download",
+                url=f"/api/tickets/{int(item['ticket_id'])}/attachments/{int(item['id'])}/download",
             )
             for item in await ticket_attachments.list_reply_attachments(int(reply_id))
+            if item.get("ticket_id") == ticket_id
         ]
     return [
         SMSMediaModel(
@@ -361,8 +385,14 @@ async def get_message_media(message_id: int, attachment_id: int) -> Response:
     if loaded is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Picture not found")
     row, data = loaded
+    stored_type = str(row.get("content_type") or "").strip().lower()
+    safe = stored_type in ticket_replies.IMAGE_MIME_TYPES
     return Response(
         content=data,
-        media_type=str(row.get("content_type") or "application/octet-stream"),
-        headers={**_NO_STORE, "X-Content-Type-Options": "nosniff"},
+        media_type=stored_type if safe else "application/octet-stream",
+        headers={
+            **_NO_STORE,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": ('inline; filename="picture"' if safe else 'attachment; filename="picture"'),
+        },
     )

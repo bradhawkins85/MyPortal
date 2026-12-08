@@ -36,6 +36,10 @@ _lock: asyncio.Lock | None = None
 _lock_loop: asyncio.AbstractEventLoop | None = None
 
 
+def _monotonic() -> float:
+    return time.monotonic()
+
+
 def initial_banner() -> ConnectionBanner:
     """Banner for the first paint; never touches the network."""
     if load_config() is None:
@@ -72,16 +76,16 @@ async def connection_banner() -> ConnectionBanner:
     """Current connection state, checked at most once per ``BANNER_TTL_SECONDS``."""
     global _cache
     cached = _cache
-    if cached and time.monotonic() - cached[0] < BANNER_TTL_SECONDS:
+    if cached and _monotonic() - cached[0] < BANNER_TTL_SECONDS:
         return cached[1]
     async with _get_lock():
         cached = _cache
-        if cached and time.monotonic() - cached[0] < BANNER_TTL_SECONDS:
+        if cached and _monotonic() - cached[0] < BANNER_TTL_SECONDS:
             return cached[1]
         try:
             banner = _from_health(await health_service.check_health())
         except Exception as exc:
             logger.warning("SMS connection check failed", error=type(exc).__name__)
             banner = ConnectionBanner("unknown", MESSAGE_UNKNOWN)
-        _cache = (time.monotonic(), banner)
+        _cache = (_monotonic(), banner)
         return banner

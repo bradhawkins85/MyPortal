@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+from loguru import logger
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -163,6 +164,15 @@ def test_hostile_params_fall_back(env):
     )
 
 
+def test_huge_page_falls_back_to_first_page(env):
+    assert env.client.get("/admin/sms?page=99999999999999999999").status_code == 200
+    assert env.list.await_args.kwargs["page"] == 1
+    env.client.get("/admin/sms?page=10000")
+    assert env.list.await_args.kwargs["page"] == 10_000
+    env.client.get("/admin/sms?page=10001")
+    assert env.list.await_args.kwargs["page"] == 1
+
+
 def test_number_search_without_keys_is_reported(env):
     env.list.side_effect = SMSCryptoNotConfigured("no keys")
     assert env.client.get("/admin/sms?q=0400111222").status_code == 200
@@ -216,11 +226,13 @@ def test_connection_endpoint_maps_health(env, report, state):
 
 
 def test_connection_endpoint_caches_for_a_minute(env, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(banner, "_monotonic", lambda: now[0])
     assert env.client.get("/api/sms/connection").json()["state"] == "ok"
+    now[0] += banner.BANNER_TTL_SECONDS - 1
     assert env.client.get("/api/sms/connection").json()["state"] == "ok"
     assert env.health.await_count == 1
-    clock = iter([10_000.0])
-    monkeypatch.setattr(banner.time, "monotonic", lambda: next(clock, 10_000.0))
+    now[0] += 2
     env.client.get("/api/sms/connection")
     assert env.health.await_count == 2
 
@@ -267,7 +279,9 @@ def _post(env, *, accept=None, files=None, data=None):
     )
 
 
-def test_send_route_json_and_redirect(env, caplog):
+def test_send_route_json_and_redirect(env):
+    captured: list[str] = []
+    sink = logger.add(lambda m: captured.append(str(m)), level="DEBUG")
     response = _post(env, accept="application/json")
     assert response.status_code == 200
     assert response.json() == {"status": "queued", "count": 2}
@@ -301,7 +315,8 @@ def test_send_route_json_and_redirect(env, caplog):
         assert NUMBER not in response.text
         assert NUMBER not in str(response.headers)
         assert base64.b64encode(NUMBER.encode()).decode() not in str(response.headers)
-    assert NUMBER not in caplog.text
+    logger.remove(sink)
+    assert not any(NUMBER in m or "+61400333444" in m or "Hi" in m.split("|")[-1] for m in captured)
 
 
 def test_send_route_rejects_oversized_picture_without_sending(env, monkeypatch):
@@ -363,7 +378,12 @@ def test_detail_and_media_endpoints(env, monkeypatch):
     monkeypatch.setattr(
         ticket_attachments,
         "list_reply_attachments",
-        AsyncMock(return_value=[{"id": 33, "original_filename": "t.png", "mime_type": "image/png"}]),
+        AsyncMock(
+            return_value=[
+                {"id": 33, "ticket_id": 12, "original_filename": "t.png", "mime_type": "image/png"},
+                {"id": 34, "ticket_id": 99, "original_filename": "o.png", "mime_type": "image/png"},
+            ]
+        ),
     )
     media_items = env.client.get("/api/sms/messages/7").json()["media"]
     assert media_items == [
@@ -380,6 +400,12 @@ def test_detail_and_media_endpoints(env, monkeypatch):
     assert picture.headers["content-type"] == "image/jpeg"
     assert picture.headers["cache-control"] == "private, no-store"
     assert picture.headers["x-content-type-options"] == "nosniff"
+    assert picture.headers["content-disposition"] == 'inline; filename="picture"'
+    env.load.return_value = ({"content_type": "text/html", "filename": "evil.html"}, b"<script>")
+    hostile = env.client.get("/api/sms/messages/7/media/4")
+    assert hostile.headers["content-type"] == "application/octet-stream"
+    assert hostile.headers["content-disposition"] == 'attachment; filename="picture"'
+    assert "evil" not in str(hostile.headers)
     env.load.return_value = None
     assert env.client.get("/api/sms/messages/7/media/9").status_code == 404
 
@@ -406,3 +432,40 @@ def test_openapi_documents_sms_endpoints(env):
         operation = schema[path]["get"]
         assert operation["tags"] == ["SMS Gate"] and operation["summary"]
     assert "/admin/sms/send" not in schema
+
+
+def test_image_types_come_from_the_validator():
+    from app.services.sms_gate import ticket_replies
+
+    assert set(routes.IMAGE_TYPES.split(",")) == set(ticket_replies.IMAGE_MIME_TYPES)
+
+
+def test_oversized_request_is_refused_before_parsing(env, monkeypatch):
+    parse = AsyncMock()
+    monkeypatch.setattr(routes, "parse_csrf_form", parse)
+    big = {"numbers": NUMBER, "message": "x" * (routes.FORM_OVERHEAD_BYTES + 6 * 10_485_760)}
+    response = _post(env, accept="application/json", data=big, files=[])
+    assert response.status_code == 413
+    assert response.json() == {"detail": routes.ERR_REQUEST_TOO_LARGE}
+    flashed = _post(env, data=big, files=[])
+    assert flashed.status_code == 303 and flashed.headers["location"] == "/admin/sms"
+    parse.assert_not_awaited()
+    env.send.assert_not_awaited()
+
+
+def test_send_requires_csrf_token(env):
+    from app.security.csrf import CSRFMiddleware
+    from tests.test_csrf_middleware import _dummy_manager
+
+    env.app.add_middleware(CSRFMiddleware, manager=_dummy_manager)
+    client = TestClient(env.app)
+    refused = client.post("/admin/sms/send", data={"numbers": NUMBER, "message": "Hi"})
+    assert refused.status_code == 403
+    env.send.assert_not_awaited()
+    accepted = client.post(
+        "/admin/sms/send",
+        data={"numbers": NUMBER, "message": "Hi", "_csrf": "test-token"},
+        follow_redirects=False,
+    )
+    assert accepted.status_code == 303
+    env.send.assert_awaited_once()
