@@ -506,3 +506,35 @@ def test_unknown_update_availability_never_matches(context, rule):
     context["updatable_software"] = None
     context["vulnerability"] = {"has_vulnerable_software": True, "has_updatable_vulnerable_software": None}
     assert not matches_rules(group(rule), context)
+
+
+def test_wan_details_are_network_fields_with_ip_and_text_operators():
+    by_key = {item["key"]: item for item in field_catalogue()}
+    for key in ("asset.wan_ipv4", "asset.wan_ipv6"):
+        assert by_key[key]["type"] == "ip" and by_key[key]["category"] == "Network"
+        assert "in_subnet" in by_key[key]["operators"]
+    for key in ("asset.wan_country", "asset.wan_region_code", "asset.wan_city"):
+        assert by_key[key]["type"] == "text" and by_key[key]["category"] == "Network"
+        assert "in" in by_key[key]["operators"]
+
+
+def test_rules_match_on_wan_country_and_wan_ip(context):
+    context["asset"].update({"wan_ipv4": "203.0.113.10", "wan_ipv6": "2001:db8:1::5",
+                             "wan_country": "AU", "wan_region_code": "QLD", "wan_city": "Brisbane"})
+    assert matches_rules(group(condition("asset.wan_country", "equals", "au")), context)
+    assert matches_rules(group(condition("asset.wan_country", "in", ["NZ", "AU"])), context)
+    assert not matches_rules(group(condition("asset.wan_country", "not_in", ["AU"])), context)
+    assert matches_rules(group(condition("asset.wan_ipv4", "equals", "203.0.113.10")), context)
+    assert matches_rules(group(condition("asset.wan_ipv4", "in_subnet", "203.0.113.0/24")), context)
+    assert not matches_rules(group(condition("asset.wan_ipv4", "in_subnet", "198.51.100.0/24")), context)
+    assert matches_rules(group(condition("asset.wan_ipv6", "in_subnet", "2001:db8:1::/48")), context)
+    assert matches_rules(group(condition("asset.wan_region_code", "equals", "QLD"),
+                               condition("asset.wan_city", "starts_with", "bris")), context)
+
+
+def test_unknown_wan_details_match_neither_positive_nor_negative_rules(context):
+    context["asset"].update({"wan_country": None, "wan_ipv4": "not-an-ip"})
+    assert not matches_rules(group(condition("asset.wan_country", "equals", "AU")), context)
+    assert not matches_rules(group(condition("asset.wan_country", "not_equals", "AU")), context)
+    assert matches_rules(group(condition("asset.wan_country", "is_not_set")), context)
+    assert not matches_rules(group(condition("asset.wan_ipv4", "not_in_subnet", "10.0.0.0/8")), context)

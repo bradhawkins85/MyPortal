@@ -504,3 +504,18 @@ async def test_catalogue_failure_leaves_update_availability_unknown(inventory_db
     assert context["updatable_software"] is None
     assert context["vulnerability"] == {"has_vulnerable_software": True,
                                         "has_updatable_vulnerable_software": None}
+
+
+@pytest.mark.asyncio
+async def test_asset_wan_details_are_available_to_device_rules(inventory_db):
+    for column in ("wan_ipv4", "wan_ipv6", "wan_country", "wan_region_code", "wan_city"):
+        inventory_db.connection.execute(f"ALTER TABLE assets ADD COLUMN {column} TEXT")
+    inventory_db.connection.execute(
+        "UPDATE assets SET wan_ipv4='203.0.113.10', wan_ipv6='2001:db8:1::5', wan_country='AU', "
+        "wan_region_code='QLD', wan_city='Brisbane' WHERE id=10")
+    expected = {"wan_ipv4": "203.0.113.10", "wan_ipv6": "2001:db8:1::5", "wan_country": "AU",
+                "wan_region_code": "QLD", "wan_city": "Brisbane"}
+    agent_asset = (await targeting.contexts_for_agents([_agent()]))[1]["asset"]
+    tray_asset = (await targeting.context_for_asset(1, 10))["asset"]
+    for asset in (agent_asset, tray_asset):
+        assert {key: asset[key] for key in expected} == expected
