@@ -2672,7 +2672,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
                 author_id_for_inline = int(author_id_for_inline)
             except (TypeError, ValueError, AttributeError):
                 author_id_for_inline = None
-        body_raw, _inline_attachments = await attachments_service.persist_inline_images_for_ticket_body(
+        body_raw, inline_attachments = await attachments_service.persist_inline_images_for_ticket_body(
             ticket_id,
             body_raw,
             access_level="closed",
@@ -2716,6 +2716,12 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             is_resolution_step=is_resolution_step,
             is_not_resolution_step=is_not_resolution_step,
         )
+        created_reply_id = created_reply.get("id") if created_reply else None
+        if created_reply_id is not None and inline_attachments:
+            await attachments_repo.link_to_reply(
+                [int(item["id"]) for item in inline_attachments if item.get("id") is not None],
+                int(created_reply_id),
+            )
         mentioned_user_ids = await _valid_mentioned_user_ids(ticket, _parse_mentioned_user_ids(form))
         if mentioned_user_ids:
             await tickets_repo.bulk_add_watchers(ticket_id, mentioned_user_ids)
@@ -2731,6 +2737,7 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
                             file=attachment,
                             access_level="closed",
                             uploaded_by_user_id=author_id,
+                            reply_id=int(created_reply_id) if created_reply_id is not None else None,
                         )
                         if saved_attachment:
                             reply_attachments.append(saved_attachment)

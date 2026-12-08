@@ -297,7 +297,7 @@ def _attachment_name(attachment: InboundAttachment, index: int) -> str:
     return f"picture-{index}{ext}"
 
 
-async def _save_attachments(ticket_id: int, message: InboundSMS) -> None:
+async def _save_attachments(ticket_id: int, message: InboundSMS, reply_id: int | None = None) -> None:
     for index, attachment in enumerate(message.attachments, start=1):
         try:
             await ticket_attachments.save_file_bytes(
@@ -307,6 +307,7 @@ async def _save_attachments(ticket_id: int, message: InboundSMS) -> None:
                 mime_type=attachment.content_type,
                 access_level="closed",
                 uploaded_by_user_id=None,
+                reply_id=reply_id,
             )
         except ValueError as exc:
             log_warning(
@@ -397,7 +398,21 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
                 )
             ticket_id = int(ticket["id"])
             await _ensure_sms_link(ticket_id, message.from_number, normalised_phone, sms_day)
-            await _save_attachments(ticket_id, message)
+            if reply is not None and reply.get("id") is not None:
+                linked_reply_id: int | None = int(reply["id"])
+            else:
+                # A created ticket records its first message as the initial public reply.
+                try:
+                    initial_replies = await tickets_repo.list_replies(ticket_id, include_internal=False)
+                except Exception as exc:  # the ticket is filed; a retry would duplicate it
+                    log_error("Failed to look up initial SMS reply", ticket_id=ticket_id, error=type(exc).__name__)
+                    initial_replies = []
+                linked_reply_id = (
+                    int(initial_replies[0]["id"])
+                    if initial_replies and initial_replies[0].get("id") is not None
+                    else None
+                )
+            await _save_attachments(ticket_id, message, linked_reply_id)
             await _refresh_sms_ticket_ai(ticket_id)
             if reply is not None:
                 await tickets_service.emit_ticket_replied_event(
@@ -416,7 +431,7 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
         return FiledSMS(
             action=action,  # type: ignore[arg-type]
             ticket_id=ticket_id,
-            reply_id=int(reply["id"]) if reply is not None and reply.get("id") is not None else None,
+            reply_id=linked_reply_id,
             sms_day=sms_day,
             ai_choice=ai_choice,
         )

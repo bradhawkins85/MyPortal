@@ -11707,6 +11707,7 @@ async def _render_portal_ticket_detail(
                 "has_email_tracking": has_tracking,
                 "is_email_opened": is_email_opened,
                 "recipient_count": recipient_count_for_reply,
+                "attachments": attachments_by_reply.get(int(reply["id"]), []) if reply.get("id") is not None else [],
                 "is_split_hidden": bool(reply.get("is_split_hidden")),
                 "split_to_ticket_id": reply.get("split_to_ticket_id"),
                 "split_to_ticket_number": reply.get("split_to_ticket_number"),
@@ -12458,6 +12459,12 @@ async def _render_ticket_detail(
                 "file_size": file_size,
             }
         )
+
+    attachments_by_reply: dict[int, list[dict[str, Any]]] = {}
+    for formatted in sorted(formatted_attachments, key=lambda item: item.get("id") or 0):
+        linked_reply_id = formatted.get("reply_id")
+        if linked_reply_id is not None:
+            attachments_by_reply.setdefault(int(linked_reply_id), []).append(formatted)
 
     total_billable_minutes = 0
     total_non_billable_minutes = 0

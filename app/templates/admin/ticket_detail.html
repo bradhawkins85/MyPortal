@@ -2072,6 +2072,28 @@
                           >
                             Expand message
                           </button>
+                          {% if reply.attachments %}
+                          <ul class="timeline__attachments" data-reply-attachments aria-label="Attachments">
+                            {% for a in reply.attachments %}
+                            <li class="timeline__attachment">
+                              {% if (a.mime_type or '').startswith('image/') %}
+                              <a href="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download" target="_blank" rel="noopener">
+                                <img
+                                  class="timeline__attachment-thumb"
+                                  src="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download?preview=true"
+                                  alt="{{ a.original_filename }}"
+                                  width="64"
+                                  height="64"
+                                  loading="lazy"
+                                >
+                              </a>
+                              {% else %}
+                              <a class="timeline__attachment-link" href="/api/tickets/{{ ticket.id }}/attachments/{{ a.id }}/download">{{ a.original_filename }}</a>
+                              {% endif %}
+                            </li>
+                            {% endfor %}
+                          </ul>
+                          {% endif %}
                         </div>
                       </article>
                     {% endif %}

@@ -1,7 +1,7 @@
 """Repository for ticket attachments data access."""
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from app.core.database import db
 from app.core.logging import log_debug
@@ -15,14 +15,15 @@ async def create_attachment(
     mime_type: str | None,
     access_level: str,
     uploaded_by_user_id: int | None,
+    reply_id: int | None = None,
 ) -> dict[str, Any]:
     """Create a new ticket attachment record."""
     query = """
         INSERT INTO ticket_attachments 
-        (ticket_id, filename, original_filename, file_size, mime_type, access_level, uploaded_by_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (ticket_id, filename, original_filename, file_size, mime_type, access_level, uploaded_by_user_id, reply_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """
-    params = (ticket_id, filename, original_filename, file_size, mime_type, access_level, uploaded_by_user_id)
+    params = (ticket_id, filename, original_filename, file_size, mime_type, access_level, uploaded_by_user_id, reply_id)
     attachment_id = await db.execute_returning_lastrowid(query, params)
     
     log_debug(f"Created attachment {attachment_id} for ticket {ticket_id}")
@@ -34,7 +35,7 @@ async def get_attachment(attachment_id: int) -> dict[str, Any] | None:
     """Get an attachment by ID."""
     query = """
         SELECT id, ticket_id, filename, original_filename, file_size, 
-               mime_type, access_level, uploaded_by_user_id, uploaded_at
+               mime_type, access_level, uploaded_by_user_id, uploaded_at, reply_id
         FROM ticket_attachments
         WHERE id = ?
     """
@@ -46,7 +47,7 @@ async def get_attachment_by_filename(ticket_id: int, filename: str) -> dict[str,
     """Get an attachment by ticket ID and filename."""
     query = """
         SELECT id, ticket_id, filename, original_filename, file_size, 
-               mime_type, access_level, uploaded_by_user_id, uploaded_at
+               mime_type, access_level, uploaded_by_user_id, uploaded_at, reply_id
         FROM ticket_attachments
         WHERE ticket_id = ? AND filename = ?
     """
@@ -65,7 +66,7 @@ async def list_attachments(
     allowed_access_levels = tuple(access_levels) if access_levels else ()
     query = """
         SELECT id, ticket_id, filename, original_filename, file_size, 
-               mime_type, access_level, uploaded_by_user_id, uploaded_at
+               mime_type, access_level, uploaded_by_user_id, uploaded_at, reply_id
         FROM ticket_attachments
         WHERE ticket_id = ?
     """
@@ -80,6 +81,29 @@ async def list_attachments(
     query += " ORDER BY uploaded_at DESC, id DESC"
 
     rows = await db.fetch_all(query, tuple(params))
+    return [dict(row) for row in rows]
+
+
+async def link_to_reply(attachment_ids: Sequence[int], reply_id: int) -> None:
+    """Attach existing files to a ticket reply."""
+    ids = tuple(int(attachment_id) for attachment_id in attachment_ids)
+    if not ids:
+        return
+    placeholders = ", ".join("?" for _ in ids)
+    await db.execute(
+        "UPDATE ticket_attachments SET reply_id = ? WHERE id IN (" + placeholders + ")",
+        (int(reply_id), *ids),
+    )
+
+
+async def list_reply_attachments(reply_id: int) -> list[dict[str, Any]]:
+    """List the files attached to one reply, oldest first."""
+    rows = await db.fetch_all(
+        """SELECT id, ticket_id, filename, original_filename, file_size,
+                  mime_type, access_level, uploaded_by_user_id, uploaded_at, reply_id
+           FROM ticket_attachments WHERE reply_id = ? ORDER BY id ASC""",
+        (reply_id,),
+    )
     return [dict(row) for row in rows]
 
 
@@ -120,7 +144,7 @@ async def list_all_attachments() -> list[dict[str, Any]]:
     """List attachment records across tickets for super-admin storage cleanup."""
     rows = await db.fetch_all(
         """SELECT id, ticket_id, filename, original_filename, file_size,
-                  mime_type, access_level, uploaded_by_user_id, uploaded_at
+                  mime_type, access_level, uploaded_by_user_id, uploaded_at, reply_id
            FROM ticket_attachments ORDER BY id"""
     )
     return [dict(row) for row in rows]
