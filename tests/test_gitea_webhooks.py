@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.features.rmm import routes as rmm_routes
 from app.services import gitea
 from app.services import gitea_webhooks
+from app.services import rmm_scripts
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def settings():
 def app_settings(monkeypatch):
     fake = SimpleNamespace(secret_key="test-secret", portal_url="https://portal.example.com/", gitea_webhook_url=None)
     monkeypatch.setattr(gitea_webhooks, "get_settings", lambda: fake)
-    gitea_webhooks._pending.clear()
+    rmm_scripts._push_sync["pending"].clear()
     return fake
 
 
@@ -85,7 +86,7 @@ def client(monkeypatch, settings):
         return settings
 
     monkeypatch.setattr(gitea, "load_settings", load_settings)
-    monkeypatch.setattr(gitea_webhooks, "request_sync", queued.append)
+    monkeypatch.setattr(rmm_scripts, "queue_push_sync", queued.append)
     app = FastAPI()
     app.include_router(rmm_routes.router)
     test_client = TestClient(app)
@@ -134,7 +135,7 @@ def test_route_rejects_invalid_json(client):
 
 @pytest.mark.anyio
 async def test_pushes_close_together_share_one_sync(monkeypatch):
-    from app.services import rmm_script_files, rmm_scripts
+    from app.services import rmm_script_files
 
     calls = []
 
@@ -149,18 +150,16 @@ async def test_pushes_close_together_share_one_sync(monkeypatch):
     async def load_settings():
         return None
 
-    monkeypatch.setattr(gitea_webhooks, "DEBOUNCE_SECONDS", 0.01)
+    monkeypatch.setattr(rmm_scripts, "PUSH_SYNC_DELAY_SECONDS", 0.01)
     monkeypatch.setattr(rmm_scripts, "sync_from_gitea", sync_from_gitea)
     monkeypatch.setattr(rmm_script_files, "sync_file_list", sync_file_list)
     monkeypatch.setattr(gitea, "load_settings", load_settings)
-    gitea_webhooks.request_sync(gitea_webhooks.SCRIPTS)
-    gitea_webhooks.request_sync(gitea_webhooks.FILES)
-    gitea_webhooks.request_sync(gitea_webhooks.SCRIPTS)
-    await gitea_webhooks._runner
+    rmm_scripts.queue_push_sync(gitea_webhooks.SCRIPTS)
+    rmm_scripts.queue_push_sync(gitea_webhooks.FILES)
+    await rmm_scripts.queue_push_sync(gitea_webhooks.SCRIPTS)
     assert calls == ["scripts"]  # A script sync refreshes Private-Files too.
 
-    gitea_webhooks.request_sync(gitea_webhooks.FILES)
-    await gitea_webhooks._runner
+    await rmm_scripts.queue_push_sync(gitea_webhooks.FILES)
     assert calls == ["scripts", "files"]
 
 

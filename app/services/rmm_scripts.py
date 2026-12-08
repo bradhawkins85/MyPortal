@@ -334,6 +334,46 @@ async def sync_from_gitea() -> SyncSummary:
     return summary
 
 
+# Pushes that arrive close together (a multi-file upload, a merge) share one sync.
+PUSH_SYNC_DELAY_SECONDS = 3.0
+_push_sync: dict[str, Any] = {"pending": set(), "task": None}
+
+
+def queue_push_sync(target: str) -> asyncio.Task[None]:
+    """Refresh scripts (``gitea_webhooks.SCRIPTS``) or the Private-Files list
+    (``gitea_webhooks.FILES``) in the background after a Gitea push."""
+
+    _push_sync["pending"].add(target)
+    task = _push_sync["task"]
+    if task is None or task.done():
+        task = _push_sync["task"] = asyncio.create_task(_run_push_syncs())
+    return task
+
+
+async def _run_push_syncs() -> None:
+    from app.services import rmm_script_files
+
+    pending: set[str] = _push_sync["pending"]
+    await asyncio.sleep(PUSH_SYNC_DELAY_SECONDS)
+    while pending:
+        targets = set(pending)
+        pending.clear()
+        try:
+            if gitea_webhooks.SCRIPTS in targets:
+                # Also refreshes the Private-Files list.
+                summary = await sync_from_gitea()
+                log_info("Scripts refreshed after a Gitea push", **summary.to_dict())
+            else:
+                stored, _created, warning = await rmm_script_files.sync_file_list(await gitea.load_settings())
+                log_info("Private-Files list refreshed after a Gitea push", files=stored, warning=warning or "")
+        except asyncio.CancelledError:
+            raise
+        except gitea.GiteaError as exc:
+            log_warning("Gitea push not applied", targets=sorted(targets), error=str(exc))
+        except Exception as exc:  # pragma: no cover - logged; the next push or manual sync retries
+            log_warning("Gitea push sync failed", targets=sorted(targets), error=str(exc))
+
+
 async def _sync_private_files(settings: gitea.GiteaSettings, summary: SyncSummary) -> None:
     """Store the Private-Files list so the Add file editor does not list the
     repository from Gitea each time it opens."""

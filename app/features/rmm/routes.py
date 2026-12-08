@@ -421,7 +421,7 @@ async def gitea_push_webhook(request: Request) -> JSONResponse:
     target = gitea_webhooks.push_target(payload, settings)
     if target is None:
         return JSONResponse({"status": "ignored"}, status_code=status.HTTP_202_ACCEPTED)
-    gitea_webhooks.request_sync(target)
+    rmm_scripts.queue_push_sync(target)
     return JSONResponse({"status": "queued", "target": target}, status_code=status.HTTP_202_ACCEPTED)
 
 
