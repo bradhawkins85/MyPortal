@@ -46,7 +46,7 @@ def test_validation_rejects_unsafe_inputs_and_global_access():
                       (payload(active_start=8, active_end=8), 'active_end'),
                       (payload(reboot_delay_minutes=0), 'reboot_delay_minutes'),
                       (payload(cron='invalid'), 'cron'), (payload(timezone='invalid'), 'timezone'),
-                      (payload(categories=['Drivers']), 'categories'),
+                      (payload(categories=['Firmware']), 'categories'),
                       (payload(categories=[]), 'categories'),
                       (payload(target_release='26H1'), 'target_release'),
                       (payload(target_release='26H2'), 'reboot_mode')]:
@@ -430,3 +430,17 @@ def test_policy_editor_shows_the_deployment_window():
     assert 'name="deployment_window_minutes"' in html
     assert '<option value="90" selected>90 minutes</option>' in html
     assert patch.window_label(120) == '2 hours' and patch.window_label(90) == '1 hour 30 minutes'
+
+
+def test_drivers_are_an_opt_in_policy_category_searched_by_the_device():
+    settings = patch.validate(payload(categories=['Security Updates', 'Drivers']), 1, False)
+    assert settings['settings']['categories'] == ['Security Updates', 'Drivers']
+    assert 'Drivers' not in patch.POLICY_TEMPLATES['workstation-maintenance']['values']['categories']
+    assert 'Drivers' not in patch.DEFAULTS['categories']
+    script = (ROOT / 'app/services/rmm_builtin/patch.ps1').read_text()
+    assert "'Drivers' = 'ebfc1fc5-71a4-4f7b-9aca-3b9a503104a0'" in script
+    assert "$includeDrivers -and [int]$update.Type -eq 2" in script
+    # Technicians can install a driver listed on the asset page.
+    assert 'CreateUpdateSearcher().Search("IsInstalled=0")' in script
+    scan = (ROOT / 'app/services/rmm_builtin/windows_updates.ps1').read_text()
+    assert '$searcher.Search("IsInstalled=0")' in scan and "Type='Software'" not in scan

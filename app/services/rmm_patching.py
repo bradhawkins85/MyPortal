@@ -18,7 +18,9 @@ from app.services import chocolatey_sources
 
 PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 UPDATE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-CATEGORIES = {"Security Updates", "Critical Updates", "Update Rollups", "Updates", "Definition Updates"}
+QUALITY_CATEGORIES = ("Security Updates", "Critical Updates", "Update Rollups", "Updates", "Definition Updates")
+# Driver updates are opt-in: a policy installs them only when "Drivers" is selected.
+CATEGORIES = {*QUALITY_CATEGORIES, "Drivers"}
 DEFAULTS = {"name": "", "scope": "company", "kind": "windows", "package_id": "", "display_name": "",
             "cron": "0 2 * * 0", "timezone": "", "target_mode": "all", "target_rules": None,
             "is_enabled": True, "categories": ["Security Updates", "Critical Updates"], "deferral_days": 0,
@@ -56,7 +58,7 @@ POLICY_TEMPLATES = {
     "workstation-maintenance": {
         "name": "Workstation maintenance",
         "description": "Install quality updates weekly after a 7-day deferral. Restart after hours when no one is signed in.",
-        "values": {"categories": sorted(CATEGORIES), "deferral_days": 7, "reboot_mode": "no_users"},
+        "values": {"categories": sorted(QUALITY_CATEGORIES), "deferral_days": 7, "reboot_mode": "no_users"},
     },
     "windows-feature-rollout": {
         "name": "Windows 11 feature rollout",

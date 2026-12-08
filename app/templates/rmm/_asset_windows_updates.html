@@ -32,7 +32,7 @@
     {% elif wu.missing %}
     <form method="post" action="/rmm/assets/{{ asset.id }}/windows-updates/install" class="rmm-updates__form" data-rmm-updates-install data-max="{{ wu.max_selected }}">
       {% include "partials/csrf.html" %}
-      <p class="text-muted">Last checked <span data-utc="{{ scan.missing_checked_at }}">{{ scan.missing_checked_at }}</span>. Drivers are not listed; blocked updates are listed under <a href="#rmm-updates-blocked">Blocked updates</a>.</p>
+      <p class="text-muted">Last checked <span data-utc="{{ scan.missing_checked_at }}">{{ scan.missing_checked_at }}</span>. Driver updates are listed with the classification <em>Drivers</em>; blocked updates are listed under <a href="#rmm-updates-blocked">Blocked updates</a>.</p>
       <label class="visually-hidden" for="rmm-updates-missing-filter">Find missing updates</label>
       <input type="search" id="rmm-updates-missing-filter" class="form-input rmm-inventory__filter" placeholder="Find an update or KB…" autocomplete="off" data-rmm-updates-filter="rmm-updates-missing-table">
       <div class="table-wrapper rmm-inventory__software"><table class="table table--stack-mobile" id="rmm-updates-missing-table">

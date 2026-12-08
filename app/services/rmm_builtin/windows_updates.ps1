@@ -58,6 +58,11 @@ function Get-MyPortalWindowsUpdateState {
         }
         return $null
     }
+    function Get-UpdateClassification($update) {
+        $classification = Get-Classification $update.Categories
+        if (-not $classification -and [int]$update.Type -eq 2) { return 'Drivers' }
+        return $classification
+    }
     $errors = New-Object System.Collections.Generic.List[string]
     $blocks = Get-MyPortalUpdateBlocks
     $hid = New-Object System.Collections.Generic.List[string]
@@ -83,7 +88,8 @@ function Get-MyPortalWindowsUpdateState {
     if ($searcher) {
         try {
             # Hidden updates are included so blocked updates stay listed in MyPortal.
-            $found = $searcher.Search("IsInstalled=0 and Type='Software'")
+            # Driver updates are included so patch policies and technicians can install them.
+            $found = $searcher.Search("IsInstalled=0")
             $missing = New-Object System.Collections.Generic.List[object]
             foreach ($update in $found.Updates) {
                 $optional = $false
@@ -101,7 +107,7 @@ function Get-MyPortalWindowsUpdateState {
                     revision = [int]$update.Identity.RevisionNumber
                     title = [string]$update.Title
                     kb = (@($update.KBArticleIDs) | Where-Object { $_ } | ForEach-Object { 'KB' + $_ }) -join ','
-                    classification = Get-Classification $update.Categories
+                    classification = Get-UpdateClassification $update
                     severity = [string]$update.MsrcSeverity
                     size_bytes = [int64]$update.MaxDownloadSize
                     released = Format-Time $update.LastDeploymentChangeTime 'yyyy-MM-dd'
