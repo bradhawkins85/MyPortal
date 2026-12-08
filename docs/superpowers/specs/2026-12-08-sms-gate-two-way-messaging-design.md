@@ -52,6 +52,8 @@ inbox page shows everything that went through the phone.
   rejected with a non-2xx so the phone retries.
 - Filing the same message twice when SMS Gate retries a webhook.
 - Accepting unsigned or forged webhook calls.
+- SMS text, phone numbers or MMS pictures readable in the SMS Gate database,
+  MyPortal's SMS log, the webhook monitor or the logs.
 - Installing Docker on bare-metal hosts just for SMS Gate.
 - A second design system: the new page and controls follow the Design
   Guidelines and gold-standard pages.
@@ -252,8 +254,8 @@ Extend the existing `sms-gateway` module (rename its display name to
 ### 7. Message log and SMS inbox page
 
 New table `sms_messages` (migration via `/new-migration`):
-id, direction (`inbound`/`outbound`), phone_number, phone_normalized,
-contact display name, body, has_media, status (`received`, `queued`,
+id, direction (`inbound`/`outbound`), phone_number, phone_fingerprint,
+contact display name, body (these encrypted — see section 9), has_media, status (`received`, `queued`,
 `sent`, `delivered`, `failed`), error, gateway_message_id (unique when
 set), gateway_event_id (unique when set, for de-duplication), ticket_id,
 ticket_reply_id, sent_by_user_id, source (`sms_gate`, `tasker`,
@@ -298,13 +300,76 @@ keep their opt-out.
   has numbers *and* `sms_enabled` is on; when the ticket has numbers but SMS
   is off, the toggle is shown and defaults to off.
 
-### 9. Documentation and configuration
+### 9. Encryption at rest for SMS data
+
+Owner's requirement: customers may text sensitive information, so SMS data
+in the new SMS Gate database and in MyPortal's SMS log must not be readable
+from the database. Owner's decision (option a): encrypt SMS Gate's storage
+and MyPortal's SMS log; ticket replies and ticket attachments created from
+SMS stay as they are today (stored like customer email).
+
+**SMS Gate database**
+
+- Use SMS Gate's end-to-end encryption for everything MyPortal sends: the
+  message text and recipient numbers are encrypted by MyPortal with a
+  passphrase before they reach the server, and only the phone decrypts them.
+  The installer generates `SMS_GATE_E2E_PASSPHRASE` (secret) and prints it
+  once with the server address and token for entry in the phone app.
+- Inbound content must not be stored by the server: incoming messages reach
+  MyPortal only through the phone's webhooks. Disable the phone's inbox
+  upload to the server if the app allows it; otherwise ensure uploaded
+  content is end-to-end encrypted too. Set the server's message retention
+  and hashing tasks to the shortest practical interval (builder proposes,
+  e.g. 24h) so even ciphertext and metadata do not accumulate.
+- Disk encryption for the `sms_gate` database (*designer's call*, when
+  MyPortal's MariaDB is local): enable MariaDB's `file_key_management`
+  plugin with a root-only key file under `/etc/mysql/encryption/`, and after
+  SMS Gate applies its migrations the provision script sets every table in
+  `sms_gate` to `ENCRYPTED=YES` (re-applied on each upgrade for new tables),
+  plus encrypted redo/temp files where supported. MyPortal's own tables are
+  not switched to encrypted by this (that was option b, not chosen). If the
+  database is remote or a MySQL server without a keyring, the installer
+  warns and relies on end-to-end encryption and short retention.
+- Consequence the owner accepted: the SMS Gate web dashboard shows encrypted
+  text; messages are read on MyPortal's SMS page.
+
+**MyPortal SMS log (`sms_messages`, `sms_message_attachments`)**
+
+- Body, phone number, contact display name, error text and stored MMS files
+  are encrypted with AES-256-GCM using a dedicated key ring
+  (`SMS_ENCRYPTION_KEYS` as `key-id:base64` entries plus
+  `SMS_ENCRYPTION_ACTIVE_KEY_ID`, modelled on `app/security/vault.py`, not the
+  TOTP key domain), with the row id/purpose as associated data and the key id
+  stored per row for rotation. The installer generates the key; `.env.example`
+  documents it; startup refuses to enable SMS Gate without it.
+- Phone lookups and threading use a keyed fingerprint (HMAC-SHA256 of the
+  normalised number with a key derived from the SMS key ring) stored in
+  `phone_fingerprint`; no plaintext number column.
+- SMS page search runs on decrypted rows for the current page window and on
+  number fingerprints, not SQL `LIKE` over ciphertext. Builder picks how to
+  keep this fast enough (e.g. filters by date/direction/status first).
+- Media belonging to a ticket is not duplicated in the log: the log row points
+  at the ticket attachment.
+
+**No plaintext side copies**
+
+- The webhook monitor currently stores the full Send SMS request payload
+  (message and numbers) in plain text (`_invoke_sms_gateway` →
+  `create_manual_event`). For SMS Gate sends and the inbound webhook, store a
+  redacted payload (message length, number count, gateway ids) instead.
+- Logs (`log_info`/`log_error`) for SMS paths must not include message text
+  or full phone numbers; use the fingerprint or last three digits.
+- The legacy Tasker path keeps working but its log row is written encrypted
+  like any other.
+
+### 10. Documentation and configuration
 
 - Wiki page: setting up SMS Gate (installer output, installing the app,
   entering the server address and token, entering the account in MyPortal,
   moving off Tasker, switching off "SMS on reply" automations).
 - `.env.example`: `SMS_GATE_PROVISION`, `SMS_GATE_URL`,
-  `SMS_GATE_PUBLIC_URL`, `SMS_GATE_PRIVATE_TOKEN`, `MYPORTAL_SMS_GATE_VERSION`,
+  `SMS_GATE_PUBLIC_URL`, `SMS_GATE_PRIVATE_TOKEN`, `SMS_GATE_E2E_PASSPHRASE`,
+  `SMS_ENCRYPTION_KEYS`, `SMS_ENCRYPTION_ACTIVE_KEY_ID`, `MYPORTAL_SMS_GATE_VERSION`,
   `MYPORTAL_SMS_GATE_IMAGE`.
 - Onboarding wizard: SMS Gate feature entry alongside the others.
 - Change log entry.
@@ -320,6 +385,11 @@ keep their opt-out.
   extracting the binary from the pinned image without Docker; document the
   choice.
 - The server setting and app option that disable the cloud relay (SSE only).
+- Confirm SMS Gate's end-to-end encryption scheme and passphrase format (so
+  MyPortal can encrypt compatibly), whether it covers MMS attachments, and
+  how to stop the phone uploading inbound messages to the server. Report
+  back before building if outbound MMS pictures or inbound content would be
+  stored unencrypted on the server.
 - Internal port numbers, unit names, nginx snippet details.
 - Which feature pack owns the webhook route.
 - Image scaling library/approach for outbound MMS.
