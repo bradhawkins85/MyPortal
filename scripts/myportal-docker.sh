@@ -8,7 +8,7 @@
 #
 # It installs Docker Engine and the Compose plugin when they are missing,
 # writes a docker-compose.yml (MyPortal + MariaDB + Redis + Gitea for RMM
-# scripts) with generated secrets, and
+# scripts + SMS Gate for two-way SMS) with generated secrets, and
 # deploys the latest published GitHub release. Upgrades only ever move to a
 # published GitHub release; they back up the database first and roll back to
 # the previous release if the new one does not become healthy.
@@ -33,6 +33,10 @@ MYPORTAL_REDIS_IMAGE="${MYPORTAL_REDIS_IMAGE:-redis:7-alpine}"
 # Gitea holds the RMM script library and is served at /gitea. Applied on every
 # install and upgrade, so a release that raises it upgrades Gitea too.
 MYPORTAL_GITEA_IMAGE="${MYPORTAL_GITEA_IMAGE:-gitea/gitea:1.24.6}"
+# SMS Gate (self-hosted SMS gateway): the API server and worker share an image;
+# the dashboard is separate. Applied on every install and upgrade.
+MYPORTAL_SMS_GATE_IMAGE="${MYPORTAL_SMS_GATE_IMAGE:-ghcr.io/android-sms-gateway/server:v1.54.0}"
+MYPORTAL_SMS_GATE_DASHBOARD_IMAGE="${MYPORTAL_SMS_GATE_DASHBOARD_IMAGE:-ghcr.io/android-sms-gateway/web-dashboard:v0.7.1}"
 # Optional: base image for local builds, and a CA bundle for networks that
 # inspect TLS (passed to the build as a secret, never stored in the image).
 MYPORTAL_BASE_IMAGE="${MYPORTAL_BASE_IMAGE:-}"
@@ -63,6 +67,10 @@ APP_ENV="${MYPORTAL_DIR}/myportal.env"        # application configuration
 DB_ENV="${MYPORTAL_DIR}/mariadb.env"          # database container credentials
 GITEA_ENV="${MYPORTAL_DIR}/gitea.env"         # Gitea secrets
 GITEA_ADMIN_FILE="${MYPORTAL_DIR}/gitea-admin.txt"  # Gitea administrator sign-in
+SMS_GATE_ENV="${MYPORTAL_DIR}/sms-gate.env"   # SMS Gate secrets
+SMS_GATE_PHONE_FILE="${MYPORTAL_DIR}/sms-gate-phone.txt"  # settings to type into the phone app
+MARIADB_CONF_FILE="${MYPORTAL_DIR}/mariadb-encryption.cnf"  # MariaDB encryption settings
+MARIADB_KEY_DIR="${MYPORTAL_DIR}/mariadb-encryption"  # MariaDB encryption key file
 BACKUP_DIR="${MYPORTAL_DIR}/backups"
 PROXY_DIR="${MYPORTAL_DIR}/proxy"             # nginx configuration (generated)
 # Matches "name:" in the compose file; used to find containers by label.
@@ -103,9 +111,10 @@ Commands:
                        myportal.env).
   refresh [--yes]      Recreate all running containers on the installed
                        release, so they pick up changes to any configuration
-                       file (myportal.env, mariadb.env, gitea.env, .env and
-                       docker-compose.override.yml). The portal is briefly
-                       unavailable while the database restarts.
+                       file (myportal.env, mariadb.env, gitea.env,
+                       sms-gate.env, .env and docker-compose.override.yml).
+                       The portal is briefly unavailable while the database
+                       restarts.
   setup [--check | --list | --feature NAME]
         Run the onboarding wizard: choose which feature packs and modules are
         enabled and configure their settings in myportal.env. Re-run it at any
@@ -136,6 +145,10 @@ Commands:
   user verify USERNAME Mark a user's email address as verified and activate the
                        account, bypassing the emailed verification link.
   help                 Show this help.
+
+SMS Gate (two-way SMS) runs beside MyPortal unless SMS_GATE_PROVISION=false in
+myportal.env. Its secrets are in ${SMS_GATE_ENV}; the settings to type into the
+phone app are in ${SMS_GATE_PHONE_FILE}.
 
 Installation directory: ${MYPORTAL_DIR} (override with MYPORTAL_DIR).
 EOF
@@ -630,6 +643,361 @@ ensure_local_gitea() {
   connect_gitea || warn "Gitea is running but MyPortal is not connected to it yet; the next upgrade or restart retries."
 }
 
+# ---------------------------------------------------------------------------
+# SMS Gate (self-hosted two-way SMS)
+#
+# Three containers (the API server, its worker and the web dashboard) run
+# beside MyPortal and talk to the phone directly; the SMS Gate cloud is never
+# used. The proxy serves only the phone's own API at /sms-gate/api/mobile/v1/.
+# The server's tables live in an "sms_gate" database inside the MariaDB
+# container and are encrypted at rest when MariaDB allows it. Installations
+# with SMS_GATE_PROVISION=false, or whose SMS_GATE_URL names another server,
+# are left alone. A problem here never blocks a MyPortal deploy.
+# ---------------------------------------------------------------------------
+SMS_GATE_INTERNAL_URL="http://sms-gate:3000"
+SMS_GATE_COMMENT_ONLY_CONF=$'# SMS Gate encryption at rest is off.\n'
+
+sms_gate_managed() {
+  local provision url
+  provision=$(get_setting "$APP_ENV" SMS_GATE_PROVISION | tr -d "\"'" | tr '[:upper:]' '[:lower:]')
+  case "$provision" in false|0|no|off) return 1 ;; esac
+  url=$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")
+  [[ -z "$url" || "${url%/}" == "$SMS_GATE_INTERNAL_URL" ]]
+}
+
+sms_gate_needs_setup() {
+  # True while a managed SMS Gate has not been connected to MyPortal yet, has
+  # not finished its first start (no phone setup file), or its phone address
+  # no longer follows PORTAL_URL, so the next upgrade applies it.
+  sms_gate_managed || return 1
+  [[ -z "$(get_setting "$APP_ENV" SMS_GATE_URL | tr -d "\"'")" || ! -f "$SMS_GATE_PHONE_FILE" ]] \
+    || sms_gate_public_url_outdated
+}
+
+phone_code() {
+  # Six groups of five characters that are easy to type on a phone.
+  local chars
+  chars=$(LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' </dev/urandom | head -c 30 || true)
+  [[ ${#chars} == 30 ]] || return 1
+  printf '%s-%s-%s-%s-%s-%s' "${chars:0:5}" "${chars:5:5}" "${chars:10:5}" "${chars:15:5}" "${chars:20:5}" "${chars:25:5}"
+}
+
+b64_key() {
+  # 32 random bytes, base64.
+  head -c 32 /dev/urandom | base64 | tr -d '\n'
+}
+
+fill_setting() {
+  # fill_setting FILE KEY VALUE: sets KEY only while it is empty or missing.
+  [[ -n "$(get_setting "$1" "$2" | tr -d "\"'")" ]] || set_setting "$1" "$2" "$3"
+}
+
+sms_gate_origin() {
+  # scheme://host[:port] of PORTAL_URL, else this host and the HTTP port.
+  local portal port
+  portal=$(get_setting "$APP_ENV" PORTAL_URL | tr -d "\"'")
+  if [[ "$portal" =~ ^https?://[^/]+ ]]; then
+    printf '%s' "${BASH_REMATCH[0]}"
+    return
+  fi
+  port=$(get_setting "$PROJECT_ENV" HTTP_PORT)
+  printf 'http://%s%s' "$(hostname -f 2>/dev/null || hostname)" "$([[ -z "$port" || "$port" == 80 ]] || printf ':%s' "$port")"
+}
+
+sms_gate_local_address() {
+  # sms_gate_local_address URL: true when URL's host is this machine
+  # (localhost, *.localhost, 127.0.0.1 or ::1).
+  local host
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*) ]] || return 1
+  host=${BASH_REMATCH[1]##*@}
+  if [[ "$host" == \[* ]]; then
+    host=${host#[}
+    host=${host%%]*}
+  else
+    host=${host%%:*}
+  fi
+  host=${host,,}
+  [[ "$host" == localhost || "$host" == *.localhost || "$host" == 127.0.0.1 || "$host" == ::1 ]]
+}
+
+sms_gate_public_url() {
+  # <PORTAL_URL scheme://host[:port]>/sms-gate; empty while PORTAL_URL is
+  # empty or names this machine, because the phone could not reach it.
+  local portal
+  portal=$(get_setting "$APP_ENV" PORTAL_URL | tr -d "\"'")
+  [[ "$portal" =~ ^https?://[^/]+ ]] || return 0
+  sms_gate_local_address "$portal" && return 0
+  printf '%s/sms-gate' "${BASH_REMATCH[0]}"
+}
+
+sms_gate_public_url_outdated() {
+  # True when ensure_sms_gate_public_url would write a new SMS_GATE_PUBLIC_URL.
+  local wanted current
+  wanted=$(sms_gate_public_url)
+  current=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
+  [[ -n "$wanted" && "$current" != "$wanted" ]] || return 1
+  [[ -z "$current" ]] || sms_gate_local_address "$current" \
+    || [[ "$current" == "$(get_setting "$PROJECT_ENV" SMS_GATE_PUBLIC_URL_WRITTEN)" ]]
+}
+
+ensure_sms_gate_public_url() {
+  # SMS_GATE_PUBLIC_URL follows PORTAL_URL: it is written when empty, when it
+  # names this machine, or when it still holds the value written last
+  # (SMS_GATE_PUBLIC_URL_WRITTEN in .env). Any other value was set by the
+  # operator and is kept.
+  local wanted current
+  wanted=$(sms_gate_public_url)
+  if [[ -z "$wanted" ]]; then
+    warn "PORTAL_URL is empty or names this machine, so the SMS Gate phone cannot reach MyPortal yet and SMS_GATE_PUBLIC_URL was not set. Set PORTAL_URL to your public https address and upgrade again."
+    return 0
+  fi
+  current=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
+  if sms_gate_public_url_outdated; then
+    set_setting "$APP_ENV" SMS_GATE_PUBLIC_URL "$wanted" || return 1
+    current="$wanted"
+  fi
+  if [[ "$current" == "$wanted" ]]; then
+    set_setting "$PROJECT_ENV" SMS_GATE_PUBLIC_URL_WRITTEN "$wanted" || return 1
+  fi
+}
+
+sms_gate_cache_url() {
+  # SMS Gate's cache shares the bundled Redis (database 3), else stays in memory.
+  case "$(redis_connection_url 2>/dev/null | tr -d "\"'")" in
+    redis://redis:*|redis://redis/*|redis://redis) printf 'redis://redis:6379/3' ;;
+    *) printf 'memory://' ;;
+  esac
+}
+
+ensure_sms_gate_settings() {
+  # The compose file names these files and variables whether or not SMS Gate
+  # runs, so they always exist. Secrets are generated once and never replaced.
+  local keys active origin token
+  keys=$(get_setting "$APP_ENV" SMS_ENCRYPTION_KEYS | tr -d "\"'")
+  active=$(get_setting "$APP_ENV" SMS_ENCRYPTION_ACTIVE_KEY_ID | tr -d "\"'")
+  if [[ -z "$keys" && -z "$active" ]]; then
+    keys="k1:$(b64_key)" || return 1
+    set_setting "$APP_ENV" SMS_ENCRYPTION_KEYS "$keys" || return 1
+    set_setting "$APP_ENV" SMS_ENCRYPTION_ACTIVE_KEY_ID k1 || return 1
+  elif [[ -z "$keys" || -z "$active" ]]; then
+    warn "only one of SMS_ENCRYPTION_KEYS and SMS_ENCRYPTION_ACTIVE_KEY_ID is set in ${APP_ENV}; set both so SMS content can be encrypted."
+  fi
+  fill_setting "$APP_ENV" SMS_FINGERPRINT_KEY "$(b64_key)" || return 1
+  fill_setting "$APP_ENV" SMS_GATE_WEBHOOK_SIGNING_KEY "$(random_secret 43)" || return 1
+  if sms_gate_managed; then
+    fill_setting "$APP_ENV" SMS_GATE_URL "$SMS_GATE_INTERNAL_URL" || return 1
+    ensure_sms_gate_public_url || return 1
+    fill_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE "$(phone_code)" || return 1
+  fi
+
+  if [[ ! -f "$MARIADB_CONF_FILE" ]]; then
+    # A key file means tables may already be encrypted, so never start
+    # MariaDB without the encryption settings that can read them.
+    if [[ -f "${MARIADB_KEY_DIR}/keyfile" ]]; then
+      sms_gate_encryption_conf >"$MARIADB_CONF_FILE" || return 1
+    else
+      printf '%s' "$SMS_GATE_COMMENT_ONLY_CONF" >"$MARIADB_CONF_FILE" || return 1
+    fi
+  fi
+  chmod 0644 "$MARIADB_CONF_FILE"
+  mkdir -p "$MARIADB_KEY_DIR" || return 1
+  if [[ ! -s "$SMS_GATE_ENV" ]]; then
+    token=$(get_setting "$APP_ENV" SMS_GATE_PRIVATE_TOKEN | tr -d "\"'")
+    [[ -n "$token" ]] || token=$(phone_code) || return 1
+    ( umask 077
+      printf 'DATABASE__PASSWORD=%s\nGATEWAY__PRIVATE_TOKEN=%s\nJWT__SECRET=%s\n' \
+        "$(random_secret 32)" "$token" "$(random_secret 64)" >"$SMS_GATE_ENV" ) || return 1
+  fi
+  chmod 0600 "$SMS_GATE_ENV"
+
+  origin=$(sms_gate_origin)
+  set_setting "$PROJECT_ENV" SMS_GATE_IMAGE "$MYPORTAL_SMS_GATE_IMAGE" || return 1
+  set_setting "$PROJECT_ENV" SMS_GATE_DASHBOARD_IMAGE "$MYPORTAL_SMS_GATE_DASHBOARD_IMAGE" || return 1
+  set_setting "$PROJECT_ENV" SMS_GATE_CACHE_URL "$(sms_gate_cache_url)" || return 1
+  set_setting "$PROJECT_ENV" SMS_GATE_API_HOST "${origin#*://}"
+}
+
+sms_gate_db_sql() {
+  # Runs the SQL on stdin as the MariaDB administrator inside the db
+  # container; its password is read there, so it never reaches this shell.
+  compose exec -T db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot'
+}
+
+sms_gate_db_query() {
+  # As above, printing bare values without headers.
+  compose exec -T db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot -N -B'
+}
+
+sql_literal() {
+  # A single-quoted SQL string literal (CREATE USER needs a literal, not an
+  # expression such as sql_string's).
+  local value="$1"
+  value=${value//\\/\\\\}
+  value=${value//\'/\'\'}
+  printf "'%s'" "$value"
+}
+
+ensure_sms_gate_database() {
+  # The password is escaped by sql_literal and sent on stdin; the identifiers
+  # are fixed. MariaDB's own error text could echo the statement, so it is
+  # discarded rather than logged.
+  local password account literal
+  password=$(get_setting "$SMS_GATE_ENV" DATABASE__PASSWORD)
+  [[ -n "$password" ]] || { warn "no SMS Gate database password in ${SMS_GATE_ENV}."; return 1; }
+  account="'sms_gate'@'%'"
+  literal=$(sql_literal "$password")
+  sms_gate_db_sql 2>/dev/null <<SQL || { warn "could not create the SMS Gate database account."; return 1; }
+CREATE DATABASE IF NOT EXISTS \`sms_gate\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS ${account} IDENTIFIED BY ${literal};
+ALTER USER ${account} IDENTIFIED BY ${literal};
+GRANT ALL PRIVILEGES ON \`sms_gate\`.* TO ${account};
+FLUSH PRIVILEGES;
+SQL
+}
+
+mariadb_encryption_active() {
+  # Prints the number of active MariaDB encryption plugins (empty if unknown).
+  sms_gate_db_query <<<"SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_TYPE = 'ENCRYPTION' AND PLUGIN_STATUS = 'ACTIVE'" 2>/dev/null || true
+}
+
+restart_db_and_wait() {
+  compose restart --timeout 60 db >&2 && wait_for_container_health db
+}
+
+sms_gate_encryption_conf() {
+  printf '[mariadb]\nplugin_load_add = file_key_management\nfile_key_management_filename = /etc/mysql/encryption/keyfile\n'
+  printf 'innodb_encrypt_log = ON\ninnodb_encrypt_temporary_tables = ON\nencrypt_tmp_files = ON\n'
+}
+
+valid_keyfile() {
+  # valid_keyfile FILE: a file_key_management key file holding key 1, with
+  # every other line "<id>;<128, 192 or 256-bit hex key>" or a comment.
+  [[ -s "$1" ]] || return 1
+  grep -Eq '^1;' "$1" || return 1
+  ! grep -Ev '^[[:space:]]*(#.*)?$' "$1" \
+    | grep -Evq '^[0-9]+;([0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})[[:space:]]*$'
+}
+
+ensure_docker_mariadb_encryption() {
+  # Turns on file-key MariaDB encryption for the SMS Gate tables. Key
+  # management the operator already set up is left alone, and a MariaDB that
+  # will not start with the new settings gets its previous settings back.
+  local keyfile="${MARIADB_KEY_DIR}/keyfile" disabled="${MARIADB_KEY_DIR}/DISABLED-after-failed-restart"
+  local key active previous wanted
+  if [[ -e "$disabled" ]]; then
+    warn "MariaDB encryption at rest stays off because MariaDB failed to start with it earlier (${disabled}). Fix the cause, then delete that file to try again on the next upgrade."
+    return 0
+  fi
+  if grep -qs '^plugin_load_add' "$MARIADB_CONF_FILE" && [[ ! -f "$keyfile" ]]; then
+    warn "MariaDB's encryption settings (${MARIADB_CONF_FILE}) name ${keyfile}, which is missing. Restore it from your backup before the database restarts: without it MariaDB cannot read its encrypted data. No new key was created."
+    return 1
+  fi
+  if ! grep -qs '^plugin_load_add' "$MARIADB_CONF_FILE"; then
+    active=$(mariadb_encryption_active)
+    if [[ "$active" =~ ^[0-9]+$ ]] && ((active > 0)); then
+      info "MariaDB already has encryption key management; SMS Gate's tables will use it."
+      return 0
+    fi
+  fi
+  if [[ ! -f "$keyfile" ]]; then
+    key=$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
+    [[ "$key" =~ ^[0-9a-f]{64}$ ]] || { warn "could not generate a MariaDB encryption key."; return 1; }
+    mkdir -p "$MARIADB_KEY_DIR" || return 1
+    ( umask 277; printf '1;%s\n' "$key" >"$keyfile" ) || return 1
+    chmod 0400 "$keyfile"
+    chown 999:999 "$MARIADB_KEY_DIR" "$keyfile" 2>/dev/null || warn "could not give the MariaDB user ownership of ${MARIADB_KEY_DIR}."
+    chmod 0500 "$MARIADB_KEY_DIR"
+    info "Back up ${keyfile}: without it MariaDB cannot read its encrypted data."
+  elif ! valid_keyfile "$keyfile"; then
+    warn "${keyfile} is empty or not a MariaDB key file; encryption at rest was not turned on."
+    return 1
+  fi
+  wanted=$(sms_gate_encryption_conf; printf x)
+  wanted=${wanted%x}
+  previous=$(cat "$MARIADB_CONF_FILE" 2>/dev/null; printf x)
+  previous=${previous%x}
+  [[ "$previous" != "$wanted" ]] || return 0
+  # Written in place: the container mounts this one file, so a replaced file
+  # would leave it looking at the old contents.
+  printf '%s' "$wanted" >"$MARIADB_CONF_FILE" || return 1
+  if ! restart_db_and_wait; then
+    printf '%s' "${previous:-$SMS_GATE_COMMENT_ONLY_CONF}" >"$MARIADB_CONF_FILE"
+    if restart_db_and_wait; then
+      warn "MariaDB did not start with encryption at rest; SMS Gate relies on end-to-end encryption and 24-hour retention."
+    else
+      warn "MariaDB is NOT running: it failed to restart with and without the new encryption settings (${MARIADB_CONF_FILE}). Inspect it with 'myportal-docker logs db' now."
+    fi
+    if : >"$disabled" 2>/dev/null; then
+      warn "Later upgrades will not try encryption at rest again while ${disabled} exists; delete it to retry."
+    else
+      warn "could not write ${disabled}; the next upgrade tries encryption at rest again."
+    fi
+    return 1
+  fi
+}
+
+encrypt_docker_sms_gate_tables() {
+  # Encrypts SMS Gate's InnoDB tables, including any a new release adds.
+  local active name
+  local -a tables=() statements=()
+  active=$(mariadb_encryption_active)
+  if ! [[ "$active" =~ ^[0-9]+$ ]] || ((active == 0)); then
+    warn "MariaDB encryption at rest is not active; SMS Gate's tables were not encrypted."
+    return 0
+  fi
+  mapfile -t tables < <(sms_gate_db_query <<<"SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'sms_gate' AND ENGINE = 'InnoDB' AND CREATE_OPTIONS NOT LIKE '%ENCRYPTED%=YES%'" || true)
+  for name in "${tables[@]}"; do
+    [[ -n "$name" ]] || continue
+    if [[ "$name" =~ ^[A-Za-z0-9_]+$ ]]; then
+      statements+=("ALTER TABLE \`sms_gate\`.\`${name}\` ENCRYPTED=YES;")
+    else
+      warn "not encrypting SMS Gate table '${name}': unexpected name."
+    fi
+  done
+  ((${#statements[@]})) || return 0
+  printf '%s\n' "${statements[@]}" | sms_gate_db_sql >/dev/null \
+    || warn "could not encrypt every SMS Gate table; the next upgrade retries."
+}
+
+write_sms_gate_phone_file() {
+  # The phone app's settings, in a root-only file; never printed.
+  local public address tmp
+  public=$(get_setting "$APP_ENV" SMS_GATE_PUBLIC_URL | tr -d "\"'")
+  address="not known yet: set PORTAL_URL to the public https address of MyPortal, then upgrade again"
+  [[ -z "$public" ]] || address="${public%/}/api/mobile/v1"
+  tmp=$(umask 077 && mktemp "${SMS_GATE_PHONE_FILE}.XXXXXX") || return 1
+  {
+    printf 'server_address=%s\n' "$address"
+    printf 'private_token=%s\n' "$(get_setting "$SMS_GATE_ENV" GATEWAY__PRIVATE_TOKEN)"
+    printf 'encryption_passphrase=%s\n' "$(get_setting "$APP_ENV" SMS_GATE_E2E_PASSPHRASE | tr -d "\"'")"
+    printf 'dashboard=ssh -L 3102:127.0.0.1:3102 %s, then open http://127.0.0.1:3102/\n' "$(hostname -f 2>/dev/null || hostname)"
+  } >"$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$SMS_GATE_PHONE_FILE"
+  info "Phone setup details for SMS Gate: ${SMS_GATE_PHONE_FILE} (root only)."
+}
+
+ensure_local_sms_gate() {
+  # Starts (or upgrades) the managed SMS Gate. A problem here never blocks a
+  # MyPortal deploy; the next one retries.
+  sms_gate_managed || return 0
+  info "Starting SMS Gate for two-way SMS…"
+  local failed="SMS Gate did not start; MyPortal runs without it. Inspect it with 'myportal-docker logs sms-gate'."
+  wait_for_container_health db || { warn "$failed"; return 0; }
+  ensure_docker_mariadb_encryption || true
+  ensure_sms_gate_database || { warn "$failed"; return 0; }
+  if ! compose up -d --pull missing --wait sms-gate sms-gate-worker sms-gate-dashboard >&2; then
+    warn "$failed"
+    return 0
+  fi
+  encrypt_docker_sms_gate_tables
+  write_sms_gate_phone_file || warn "could not write ${SMS_GATE_PHONE_FILE}."
+  local public
+  public=$(sms_gate_public_url)
+  [[ -z "$public" || "$public" == https://* ]] \
+    || warn "PORTAL_URL is not an https:// address; the SMS Gate phone app only accepts https:// webhook URLs. Set PORTAL_URL to your public https address."
+}
+
 write_compose_file() {
   cat >"$COMPOSE_FILE" <<'YAML'
 # Generated by myportal-docker.sh; rewritten on every upgrade. Put local
@@ -702,6 +1070,69 @@ services:
       retries: 60
     # Accessible only on the Compose network and through the proxy.
 
+  # SMS Gate, the self-hosted SMS gateway for two-way messaging. Started by
+  # name, so installations that use another SMS Gate server never run it. It
+  # never uses the SMS Gate cloud: the upstream address below is unroutable.
+  # Only the proxy's phone API route and the dashboard's loopback port are
+  # reachable from outside the Compose network.
+  sms-gate:
+    image: ${SMS_GATE_IMAGE}
+    profiles: [local-sms-gate]
+    restart: unless-stopped
+    env_file: sms-gate.env
+    environment: &sms_gate_environment
+      GATEWAY__MODE: private
+      GATEWAY__UPSTREAM_URL: http://127.0.0.1:9/upstream/v1
+      HTTP__LISTEN: 0.0.0.0:3000
+      HTTP__PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      HTTP__API__HOST: ${SMS_GATE_API_HOST}
+      HTTP__API__PATH: /sms-gate/api
+      HTTP__OPENAPI__ENABLED: "false"
+      DATABASE__HOST: db
+      DATABASE__PORT: "3306"
+      DATABASE__USER: sms_gate
+      DATABASE__DATABASE: sms_gate
+      DATABASE__TIMEZONE: UTC
+      CACHE__URL: ${SMS_GATE_CACHE_URL}
+      PUBSUB__URL: ${SMS_GATE_CACHE_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  sms-gate-worker:
+    image: ${SMS_GATE_IMAGE}
+    profiles: [local-sms-gate]
+    restart: unless-stopped
+    command: ["/app/app", "worker"]
+    env_file: sms-gate.env
+    environment:
+      <<: *sms_gate_environment
+      # Messages and received messages are kept for a day, then deleted.
+      TASKS__MESSAGES_CLEANUP__INTERVAL: 1h
+      TASKS__MESSAGES_CLEANUP__MAX_AGE: 24h
+      TASKS__INBOX_CLEANUP__INTERVAL: 1h
+      TASKS__INBOX_CLEANUP__MAX_AGE: 24h
+      TASKS__MESSAGES_HASHING__INTERVAL: 1h
+    depends_on:
+      db:
+        condition: service_healthy
+
+  sms-gate-dashboard:
+    image: ${SMS_GATE_DASHBOARD_IMAGE}
+    profiles: [local-sms-gate]
+    restart: unless-stopped
+    environment:
+      HTTP__ADDRESS: 0.0.0.0:3000
+      GATEWAY__URL: http://sms-gate:3000/api/3rdparty/v1
+      WEBHOOKS__URL: http://127.0.0.1:3102/api/webhooks/callback
+      HTTP__OPENAPI__ENABLED: "false"
+    # Loopback only: reach it with an SSH tunnel (see sms-gate-phone.txt).
+    ports:
+      - "127.0.0.1:3102:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
   db:
     image: ${DB_IMAGE}
     restart: unless-stopped
@@ -711,6 +1142,9 @@ services:
       - --collation-server=utf8mb4_unicode_ci
     volumes:
       - db_data:/var/lib/mysql
+      # Encryption at rest for SMS Gate's tables; comment-only when off.
+      - ./mariadb-encryption.cnf:/etc/mysql/conf.d/60-myportal-encryption.cnf:ro
+      - ./mariadb-encryption:/etc/mysql/encryption:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
@@ -1113,6 +1547,28 @@ NGINX
         proxy_read_timeout 600s;
     }
 
+    # SMS Gate: only what the phone calls (including its event stream) is
+    # served; the rest of SMS Gate stays on the Compose network. Resolved per
+    # request, so the proxy runs whether or not this installation runs it.
+    location ^~ /sms-gate/api/mobile/v1/ {
+        set $myportal_sms_gate sms-gate:3000;
+        rewrite ^/sms-gate(/.*)$ $1 break;
+        proxy_pass http://$myportal_sms_gate;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $myportal_forwarded_proto;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location ^~ /sms-gate/ {
+        return 404;
+    }
+
     location = /myportal-unavailable.html {
         internal;
         root /etc/nginx/conf.d;
@@ -1221,11 +1677,13 @@ deploy_release() {
   write_compose_file || return 1
   ensure_redis_settings || return 1
   ensure_gitea_settings || return 1
+  ensure_sms_gate_settings || return 1
   ensure_slot_settings || return 1
   write_proxy_config "$idle" || return 1
   compose up -d db >&2 || return 1
   ensure_local_redis || return 1
   ensure_local_gitea
+  ensure_local_sms_gate
   refresh_app_trusted_proxies || return 1
   set_setting "$PROJECT_ENV" "$idle_image_key" "$image" || return 1
   # Recreated even when the image is unchanged, so 'restart' applies
@@ -1628,9 +2086,9 @@ cmd_upgrade() {
     self_update "$version" upgrade "${original_args[@]}"
     local redis_url
     redis_url=$(redis_connection_url) || die "could not read Redis configuration."
-    if [[ -z "$redis_url" ]] || gitea_needs_setup; then
+    if [[ -z "$redis_url" ]] || gitea_needs_setup || sms_gate_needs_setup; then
       deploy_release "$(get_setting "$PROJECT_ENV" MYPORTAL_IMAGE)" "$current" \
-        || die "could not apply local Redis and Gitea defaults to the installed release."
+        || die "could not apply local Redis, Gitea and SMS Gate defaults to the installed release."
     fi
     info "MyPortal ${current} is already the latest release."
     return 0
@@ -1906,6 +2364,7 @@ cmd_refresh() {
   write_compose_file
   ensure_redis_settings
   ensure_gitea_settings
+  ensure_sms_gate_settings
   ensure_slot_settings
   write_proxy_config "$(active_slot)"
   # The database goes first, with time to shut down cleanly, and is healthy

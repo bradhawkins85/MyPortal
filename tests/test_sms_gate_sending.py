@@ -250,13 +250,146 @@ def test_send_message_marks_rows_failed_on_unexpected_error(env):
     assert env["updates"][-1]["status"] == "failed"
 
 
-def test_is_enabled_only_needs_url(monkeypatch):
+def test_is_enabled_needs_url_and_credentials(monkeypatch):
     settings = sending.get_settings()
-    monkeypatch.setattr(settings, "sms_gate_url", "https://gate.example.com")
+    monkeypatch.setattr(settings, "sms_gate_url", "http://127.0.0.1:3100")
+    monkeypatch.setattr(settings, "sms_gate_username", "")
+    monkeypatch.setattr(settings, "sms_gate_password", "")
     monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "")
+    assert sending.is_enabled() is False
+    monkeypatch.setattr(settings, "sms_gate_username", "u")
+    assert sending.is_enabled() is False
+    monkeypatch.setattr(settings, "sms_gate_password", "  ")
+    assert sending.is_enabled() is False
+    monkeypatch.setattr(settings, "sms_gate_password", "p")
     assert sending.is_enabled() is True
     monkeypatch.setattr(settings, "sms_gate_url", "  ")
     assert sending.is_enabled() is False
+
+
+def _managed_url_without_credentials(monkeypatch):
+    settings = sending.get_settings()
+    monkeypatch.setattr(settings, "sms_gate_url", "http://127.0.0.1:3100")
+    monkeypatch.setattr(settings, "sms_gate_username", "")
+    monkeypatch.setattr(settings, "sms_gate_password", "")
+    monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "abcde-fghjk-mnpqr-stuvw-xyz23-45678")
+    return settings
+
+
+def test_send_sms_managed_url_without_credentials_uses_legacy_endpoint(monkeypatch):
+    from app.services import sms as sms_service
+
+    settings = _managed_url_without_credentials(monkeypatch)
+    monkeypatch.setattr(settings, "sms_endpoint", "https://legacy.example.com/send")
+    monkeypatch.setattr(settings, "sms_auth", "dXNlcjpwYXNz")
+    queued = {}
+
+    async def enqueue(**kwargs):
+        queued.update(kwargs)
+        return {"id": 5, "status": "succeeded"}
+
+    async def gate_send(**kwargs):
+        raise AssertionError("SMS Gate path used")
+
+    monkeypatch.setattr(sms_service.webhook_monitor, "enqueue_event", enqueue)
+    monkeypatch.setattr(sending, "send_message", gate_send)
+    assert asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["+61400000001"])) is True
+    assert queued["target_url"] == "https://legacy.example.com/send"
+    assert queued["payload"]["phoneNumbers"] == ["+61400000001"]
+
+
+def test_invoke_sms_gateway_managed_url_without_credentials_uses_custom_gateway(monkeypatch):
+    _managed_url_without_credentials(monkeypatch)
+    posted = {}
+
+    async def fake_create(**kwargs):
+        return {"id": 1, "status": "pending"}
+
+    async def fake_ok(event_id, **kwargs):
+        return {"id": event_id, "status": "succeeded"}
+
+    async def gate_send(**kwargs):
+        raise AssertionError("SMS Gate path used")
+
+    class Resp:
+        status_code = 200
+        text = "{}"
+
+        def raise_for_status(self):
+            return None
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            posted["url"] = url
+            posted["json"] = json
+            return Resp()
+
+    monkeypatch.setattr(sending, "send_message", gate_send)
+    monkeypatch.setattr(modules._webhook_monitor(), "create_manual_event", fake_create)
+    monkeypatch.setattr(modules, "_record_success", fake_ok)
+    monkeypatch.setattr(modules.httpx, "AsyncClient", Client)
+    asyncio.run(
+        modules._invoke_sms_gateway(
+            {"gateway_url": "http://custom.example.com/send", "authorization": "Basic a"},
+            {"message": "Hi", "phoneNumbers": ["+61400000001"]},
+        )
+    )
+    assert posted["url"] == "http://custom.example.com/send"
+    assert posted["json"] == {"message": "Hi", "phoneNumbers": ["+61400000001"]}
+
+
+def test_credentials_without_passphrase_fail_closed_on_every_path(monkeypatch):
+    from app.services import sms as sms_service
+
+    settings = _managed_url_without_credentials(monkeypatch)
+    monkeypatch.setattr(settings, "sms_gate_username", "u")
+    monkeypatch.setattr(settings, "sms_gate_password", "p")
+    monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "")
+    monkeypatch.setattr(settings, "sms_endpoint", "https://legacy.example.com/send")
+    monkeypatch.setattr(settings, "sms_auth", "dXNlcjpwYXNz")
+
+    async def legacy(**kwargs):
+        raise AssertionError("legacy path used")
+
+    async def custom(*a, **kw):
+        raise AssertionError("custom gateway used")
+
+    monkeypatch.setattr(sms_service.webhook_monitor, "enqueue_event", legacy)
+    monkeypatch.setattr(modules, "_webhook_monitor", custom)
+    assert asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["+61400000001"])) is False
+    result = asyncio.run(
+        modules._invoke_sms_gateway(
+            {"gateway_url": "http://custom.example.com/send", "authorization": "Basic a"},
+            {"phoneNumbers": ["+61400000001"], "message": "Hi"},
+        )
+    )
+    assert result["status"] == "failed"
+    assert "SMS_GATE_E2E_PASSPHRASE" in result["last_error"]
+
+
+def test_credentials_without_encryption_keys_fail_closed(monkeypatch):
+    from app.security import sms_crypto
+
+    settings = _managed_url_without_credentials(monkeypatch)
+    monkeypatch.setattr(settings, "sms_gate_username", "u")
+    monkeypatch.setattr(settings, "sms_gate_password", "p")
+
+    def not_configured():
+        raise sms_crypto.SMSCryptoNotConfigured("SMS encryption keys are not configured")
+
+    monkeypatch.setattr(gate_config.sms_crypto, "ensure_configured", not_configured)
+    assert sending.is_enabled() is True
+    with pytest.raises(gate_config.SMSGateNotConfigured):
+        gate_config.require_config()
 
 
 def test_require_config_names_missing_settings_only(monkeypatch):

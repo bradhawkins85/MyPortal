@@ -26,7 +26,8 @@ The installer:
    `ghcr.io/bradhawkins85/myportal:<release>`. If the image can't be pulled,
    it builds the image locally from that release's source archive.
 3. Creates `/opt/myportal-docker` containing `docker-compose.yml` (MariaDB
-   11.4, Redis 7 with a persistent volume, Gitea for the RMM script library, the blue and green
+   11.4, Redis 7 with a persistent volume, Gitea for the RMM script library, SMS Gate (server, worker
+   and dashboard), the blue and green
    MyPortal slots and an nginx proxy) and the configuration files, with generated secrets and
    database passwords.
 4. Starts the stack. It waits until `/readyz` reports the new release;
@@ -34,7 +35,9 @@ The installer:
 5. Starts Gitea at `http://<host>/gitea/`, creates its `myportal` administrator (password in
    `/opt/myportal-docker/gitea-admin.txt`) and the `myportal/rmm-scripts` repository, and
    connects MyPortal to it (see [RMM Scripts](../administration/RMM%20Scripts.md)).
-6. Installs itself as `/usr/local/bin/myportal-docker`.
+6. Sets up SMS Gate for two-way SMS (unless `SMS_GATE_PROVISION=false`); the settings to type into
+   the phone app are in `/opt/myportal-docker/sms-gate-phone.txt` (see [SMS Gate](../integrations/SMS%20Gate.md)).
+7. Installs itself as `/usr/local/bin/myportal-docker`.
 
 Optionally run `sudo myportal-docker setup` to choose which features are
 enabled and configure their settings (see [Onboarding Wizard](Onboarding%20Wizard.md)),
@@ -84,6 +87,12 @@ If the new release doesn't become healthy, it is stopped and the proxy is
 never switched, so users see no interruption. The upgrade tells you which
 backup to restore if a partial migration needs undoing. Unattended runs then
 skip that release until you retry it with `--version`.
+
+The first upgrade that adds SMS Gate recreates the database container once,
+to mount its encryption settings, and may restart it once more to turn on
+encryption at rest. The portal is briefly unavailable while the database
+restarts; later upgrades do not do this. SMS sending is unchanged until you
+connect the phone (see [SMS Gate](../integrations/SMS%20Gate.md)).
 
 Like the VM/LXC installation, this relies on each release's migrations
 working with the release before it, because both run against the same
@@ -156,7 +165,7 @@ the portal with a reminder to run `web-upgrades on`.
 | `myportal-docker logs [--tail 100]` | Application logs (follows by default) |
 | `sudo myportal-docker setup` | Onboarding wizard: enable features and configure `myportal.env` (`--check` to verify it). See [Onboarding Wizard](Onboarding%20Wizard.md) |
 | `sudo myportal-docker restart` | Apply changes made to `myportal.env`, without downtime (the idle slot starts with them, then takes over) |
-| `sudo myportal-docker refresh` | Recreate every running container (database, Redis, Gitea, proxy and MyPortal) on the installed release, so changes to any configuration file apply: `myportal.env`, `mariadb.env`, `gitea.env`, `.env` or `docker-compose.override.yml`. The portal is unavailable for a short time while the database restarts |
+| `sudo myportal-docker refresh` | Recreate every running container (database, Redis, Gitea, proxy and MyPortal) on the installed release, so changes to any configuration file apply: `myportal.env`, `mariadb.env`, `gitea.env`, `sms-gate.env`, `.env` or `docker-compose.override.yml`. The portal is unavailable for a short time while the database restarts |
 | `sudo myportal-docker rollback` | Switch back to the release before the last upgrade |
 | `sudo myportal-docker backup` | Database dump plus uploaded files |
 | `sudo myportal-docker restore-db FILE` | Restore a database backup |

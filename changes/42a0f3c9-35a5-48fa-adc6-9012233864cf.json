@@ -1,0 +1,7 @@
+{
+  "guid": "42a0f3c9-35a5-48fa-adc6-9012233864cf",
+  "occurred_at": "2026-12-08T11:05Z",
+  "change_type": "Feature",
+  "summary": "MyPortal now installs and upgrades its own private SMS Gate server, so an Android phone can connect directly to the portal to send and receive SMS and MMS without any cloud relay; SMS keeps going through your existing gateway until you enter the phone's SMS Gate username and password, and on Docker the first upgrade restarts the database once, briefly interrupting the portal.",
+  "content_hash": "41775f3779e42ea8ff45b39f42722048b90879d44153e250dee9ac0fed97fefe"
+}

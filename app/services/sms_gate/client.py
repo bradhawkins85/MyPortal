@@ -113,3 +113,18 @@ class SMSGateClient:
         response = await self._request("GET", "/devices")
         data = response.json()
         return data if isinstance(data, list) else []
+
+    async def list_webhooks(self) -> list[dict[str, Any]]:
+        response = await self._request("GET", "/webhooks")
+        data = response.json()
+        return data if isinstance(data, list) else []
+
+    async def server_ready(self) -> bool:
+        """Unauthenticated liveness probe; never raises."""
+
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as http:
+                response = await http.get(f"{self._config.base_url}/health/ready")
+        except httpx.HTTPError:
+            return False
+        return response.is_success

@@ -84,6 +84,15 @@ def _fernet_key() -> str:
     return base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
 
 
+def _b64_key() -> str:
+    return base64.b64encode(os.urandom(32)).decode("ascii")
+
+
+def _phone_code() -> str:
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(5)) for _ in range(6))
+
+
 def _vault_key() -> str:
     return "k1:" + base64.b64encode(os.urandom(32)).decode("ascii")
 
@@ -631,13 +640,14 @@ FEATURES: tuple[Feature, ...] = (
         group=_TELEPHONY,
         settings=(
             S("SMS_GATE_URL", "SMS Gate server URL", "url"),
+            S("SMS_GATE_PUBLIC_URL", "Address the phone connects to", "url"),
             S("SMS_GATE_USERNAME", "SMS Gate username"),
             S("SMS_GATE_PASSWORD", "SMS Gate password", "secret"),
             S("SMS_GATE_WEBHOOK_SIGNING_KEY", "Webhook signing key", "secret", generate=_token(32)),
-            S("SMS_GATE_E2E_PASSPHRASE", "End-to-end encryption passphrase", "secret"),
-            S("SMS_ENCRYPTION_KEYS", "SMS log encryption keys (id:base64-32-bytes)", "secret"),
-            S("SMS_ENCRYPTION_ACTIVE_KEY_ID", "Active SMS encryption key id"),
-            S("SMS_FINGERPRINT_KEY", "SMS fingerprint key (base64, 32 bytes)", "secret"),
+            S("SMS_GATE_E2E_PASSPHRASE", "End-to-end encryption passphrase", "secret", generate=_phone_code),
+            S("SMS_ENCRYPTION_KEYS", "SMS log encryption keys (id:base64-32-bytes)", "secret", generate=_vault_key),
+            S("SMS_ENCRYPTION_ACTIVE_KEY_ID", "Active SMS encryption key id", default="k1"),
+            S("SMS_FINGERPRINT_KEY", "SMS fingerprint key (base64, 32 bytes)", "secret", generate=_b64_key),
             S("SMS_GATEWAY_URL", "Custom gateway URL", "url"),
             S("SMS_GATEWAY_AUTH", "Custom gateway Authorization header value", "secret"),
         ),

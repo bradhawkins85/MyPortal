@@ -1338,6 +1338,36 @@ def test_gitea_provisioning_uses_target_revision_with_dirty_control_checkout(tmp
     assert (control / "upgrade.sh").read_text() == "local edits\n"
 
 
+def test_sms_gate_provisioning_uses_target_revision_with_dirty_control_checkout(tmp_path):
+    origin, control, _target = _control_checkouts(tmp_path)
+    helper = origin / "scripts/provision_sms_gate.sh"
+    helper.parent.mkdir()
+    helper.write_text('printf "target settings\\n" > "$1"\nexit "${HELPER_STATUS:-0}"\n')
+    subprocess.run(["git", "add", "."], cwd=origin, check=True)
+    subprocess.run(["git", "commit", "-qm", "new SMS Gate settings"], cwd=origin, check=True)
+    subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=control, check=True)
+    stale_helper = control / "scripts/provision_sms_gate.sh"
+    stale_helper.parent.mkdir()
+    stale_helper.write_text('echo "stale helper ran" >&2\nexit 99\n')
+    (control / "upgrade.sh").write_text("local edits\n")
+    state = tmp_path / "private-state"
+    state.mkdir(mode=0o700)
+    config = tmp_path / "config"
+    function = SCRIPT[SCRIPT.index("provision_sms_gate_for_revision() {") : SCRIPT.index("\nverify_release_sources()")]
+    for status in (0, 17):
+        result = subprocess.run(
+            ["bash", "-c", 'set -Eeuo pipefail\n' + function + '\nprovision_sms_gate_for_revision origin/main'],
+            cwd=control, text=True, capture_output=True, check=False,
+            env={**os.environ, "UPDATER_STATE_DIR": str(state), "ENV_FILE": str(config), "HELPER_STATUS": str(status)},
+        )
+        assert result.returncode == status, result.stderr
+        assert config.read_text() == "target settings\n"
+        assert not list(state.iterdir())
+        assert "stale helper ran" not in result.stderr
+    assert stale_helper.read_text() == 'echo "stale helper ran" >&2\nexit 99\n'
+    assert (control / "upgrade.sh").read_text() == "local edits\n"
+
+
 def test_upstream_never_marks_the_only_live_slot_failed(tmp_path):
     """The other slot is down, so failure accounting on the live one would turn
     one failed request into seconds of 502s for every request (and for the
