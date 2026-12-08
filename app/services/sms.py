@@ -7,6 +7,7 @@ from loguru import logger
 from app.core.config import get_settings
 from app.services import webhook_monitor
 from app.services.sms_gate import sending as sms_gate_sending
+from app.services.sms_gate.config import SMSGateNotConfigured
 
 
 class SMSDispatchError(Exception):
@@ -49,9 +50,15 @@ async def send_sms(
         return False
 
     if sms_gate_sending.is_enabled():
-        result = await sms_gate_sending.send_message(
-            phone_numbers=recipients, text=message, source="notification"
-        )
+        try:
+            result = await sms_gate_sending.send_message(
+                phone_numbers=recipients, text=message, source="notification"
+            )
+        except (SMSGateNotConfigured, ValueError) as exc:
+            logger.warning("SMS delivery skipped", reason=type(exc).__name__)
+            return False
+        except Exception as exc:
+            raise SMSDispatchError(type(exc).__name__) from exc
         return result.status == "queued"
 
     settings = get_settings()

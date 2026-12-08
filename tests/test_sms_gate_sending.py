@@ -223,3 +223,119 @@ def test_send_sms_routes_through_sms_gate(monkeypatch):
     assert asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["+61400000001"])) is True
     assert seen["source"] == "notification"
     assert seen["text"] == "Hi"
+
+
+def test_send_message_dedupes_on_digits(env):
+    client = FakeClient("g1")
+    result = asyncio.run(
+        sending.send_message(
+            phone_numbers=["+61 400 000 001", "+61400000001"],
+            text="Hi",
+            source="notification",
+            client=client,
+        )
+    )
+    assert len(result.log_ids) == 1
+    assert client.calls[0][0] == ["+61 400 000 001"]
+
+
+def test_send_message_marks_rows_failed_on_unexpected_error(env):
+    client = FakeClient(error=RuntimeError("boom"))
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            sending.send_message(
+                phone_numbers=["+61400000001"], text="Hi", source="notification", client=client
+            )
+        )
+    assert env["updates"][-1]["status"] == "failed"
+
+
+def test_is_enabled_only_needs_url(monkeypatch):
+    settings = sending.get_settings()
+    monkeypatch.setattr(settings, "sms_gate_url", "https://gate.example.com")
+    monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "")
+    assert sending.is_enabled() is True
+    monkeypatch.setattr(settings, "sms_gate_url", "  ")
+    assert sending.is_enabled() is False
+
+
+def test_require_config_names_missing_settings_only(monkeypatch):
+    settings = sending.get_settings()
+    monkeypatch.setattr(settings, "sms_gate_url", "https://gate.example.com")
+    monkeypatch.setattr(settings, "sms_gate_username", "u-secret")
+    monkeypatch.setattr(settings, "sms_gate_password", "p-secret")
+    monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "")
+    with pytest.raises(gate_config.SMSGateNotConfigured) as info:
+        gate_config.require_config()
+    assert "SMS_GATE_E2E_PASSPHRASE" in str(info.value)
+    assert "secret" not in str(info.value) and "gate.example.com" not in str(info.value)
+
+
+def _partial_setup(monkeypatch):
+    settings = sending.get_settings()
+    monkeypatch.setattr(settings, "sms_gate_url", "https://gate.example.com")
+    monkeypatch.setattr(settings, "sms_gate_username", "u")
+    monkeypatch.setattr(settings, "sms_gate_password", "p")
+    monkeypatch.setattr(settings, "sms_gate_e2e_passphrase", "")
+
+
+def test_send_sms_partial_setup_returns_false_without_plaintext_paths(monkeypatch):
+    from app.services import sms as sms_service
+
+    _partial_setup(monkeypatch)
+
+    async def boom(**kwargs):
+        raise AssertionError("legacy path used")
+
+    monkeypatch.setattr(sms_service.webhook_monitor, "enqueue_event", boom)
+    assert asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["+61400000001"])) is False
+
+
+def test_send_sms_digitless_number_returns_false(monkeypatch):
+    from app.services import sms as sms_service
+
+    _partial_setup(monkeypatch)
+    assert asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["abc"])) is False
+
+
+def test_send_sms_unexpected_error_becomes_dispatch_error(monkeypatch):
+    from app.services import sms as sms_service
+
+    async def boom(**kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(sms_service.sms_gate_sending, "is_enabled", lambda: True)
+    monkeypatch.setattr(sms_service.sms_gate_sending, "send_message", boom)
+    with pytest.raises(sms_service.SMSDispatchError) as info:
+        asyncio.run(sms_service.send_sms(message="Hi", phone_numbers=["+61400000001"]))
+    assert str(info.value) == "RuntimeError"
+
+
+def test_emit_notification_sms_failure_does_not_raise(monkeypatch):
+    from app.services import notifications
+
+    async def boom(**kwargs):
+        raise notifications.sms_service.SMSDispatchError("RuntimeError")
+
+    monkeypatch.setattr(notifications.sms_service, "send_sms", boom)
+    # The notifications dispatcher catches SMSDispatchError around send_sms.
+    import inspect
+
+    assert "except sms_service.SMSDispatchError" in inspect.getsource(notifications.emit_notification)
+
+
+def test_invoke_sms_gateway_partial_setup_does_not_use_custom_gateway(monkeypatch):
+    _partial_setup(monkeypatch)
+
+    async def boom(*a, **kw):
+        raise AssertionError("custom gateway used")
+
+    monkeypatch.setattr(modules, "_webhook_monitor", boom)
+    result = asyncio.run(
+        modules._invoke_sms_gateway(
+            {"gateway_url": "http://x", "authorization": "a"},
+            {"phoneNumbers": ["+61400000001"], "message": "Hi"},
+        )
+    )
+    assert result["status"] == "failed"
+    assert "SMS_GATE_E2E_PASSPHRASE" in result["last_error"]

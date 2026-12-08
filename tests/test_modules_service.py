@@ -1317,3 +1317,52 @@ def test_ollama_request_timeout_env(monkeypatch, raw, expected):
     timeout = modules.ollama_request_timeout()
     assert timeout.read == expected
     assert timeout.connect == 5.0
+
+
+def test_invoke_ollama_monitor_redacted_keeps_prompt_and_reply_out_of_events(monkeypatch):
+    created: list[dict[str, object]] = []
+    attempts: list[dict[str, object]] = []
+    state: dict[str, object] = {"id": 1, "status": "pending"}
+
+    async def fake_create(**kwargs):
+        created.append(kwargs)
+        return {"id": 1, "status": "pending"}
+
+    async def fake_record_attempt(**kwargs):
+        attempts.append(kwargs)
+
+    async def fake_completed(event_id, *, attempt_number, response_status, response_body):
+        state.update(status="succeeded", response_body=response_body)
+        attempts.append({"completed_body": response_body})
+
+    async def fake_get_event(event_id):
+        return dict(state)
+
+    class FakeResponse:
+        status_code = 200
+        text = json.dumps({"response": "SECRET-REPLY"})
+        request = httpx.Request("POST", "http://example.com")
+
+        def raise_for_status(self):
+            return None
+
+    from app.services import webhook_monitor
+
+    monkeypatch.setattr(webhook_monitor, "create_manual_event", fake_create)
+    monkeypatch.setattr(modules.webhook_repo, "record_attempt", fake_record_attempt)
+    monkeypatch.setattr(modules.webhook_repo, "mark_event_completed", fake_completed)
+    monkeypatch.setattr(modules.webhook_repo, "mark_event_failed", _noop)
+    monkeypatch.setattr(modules.webhook_repo, "get_event", fake_get_event)
+    monkeypatch.setattr(modules.httpx, "AsyncClient", lambda *a, **kw: _AsyncClientFactory(FakeResponse()))
+
+    result = asyncio.run(
+        modules._invoke_ollama_once(
+            {"base_url": "http://127.0.0.1:11434", "model": "m"},
+            {"prompt": "SECRET-PROMPT", "monitor_redacted": True},
+        )
+    )
+
+    assert created[0]["payload"] == {"model": "m", "characters": len("SECRET-PROMPT"), "redacted": True}
+    stored = json.dumps([created, attempts], default=str)
+    assert "SECRET-PROMPT" not in stored and "SECRET-REPLY" not in stored
+    assert result["response"] == {"response": "SECRET-REPLY"}

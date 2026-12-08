@@ -592,3 +592,10 @@ def test_disabled_receive_sms_does_not_fetch_mms_attachments(client, env):
     assert env["client"].calls == []
     [row] = env["rows"]
     assert row["media_count"] == 1
+
+
+def test_oversize_message_id_rejected_before_filing(client, env):
+    body, headers = _request("sms:received", {**_sms_payload(), "messageId": "m" * 129})
+    response = client.post(URL, content=body, headers=headers)
+    assert response.status_code == 422
+    assert env["filed"] == [] and env["rows"] == []

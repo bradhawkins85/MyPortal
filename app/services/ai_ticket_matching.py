@@ -229,11 +229,14 @@ def _extract_response(module_result: Mapping[str, Any]) -> Mapping[str, Any] | N
         return None
 
 
-async def _ask_ai(instructions: str, records: list[UntrustedRecord]) -> Mapping[str, Any] | None:
+async def _ask_ai(
+    instructions: str, records: list[UntrustedRecord], *, monitor_redacted: bool = False
+) -> Mapping[str, Any] | None:
     try:
         result = await modules_service.trigger_module(
             "ollama",
             {
+                "monitor_redacted": monitor_redacted,
                 "prompt": build_prompt(instructions, records),
                 "messages": build_messages(instructions, records),
                 "format": "json",
@@ -344,7 +347,7 @@ async def match_sms_to_ticket(
         ),
         *await _candidate_records(candidates),
     ]
-    parsed = await _ask_ai(_SMS_INSTRUCTIONS, records)
+    parsed = await _ask_ai(_SMS_INSTRUCTIONS, records, monitor_redacted=True)
     if parsed is None:
         return None
     raw_ticket_id = parsed.get("ticket_id")

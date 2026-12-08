@@ -10,9 +10,10 @@ from loguru import logger
 from app.repositories import sms_messages
 from app.repositories.phone_contacts import phone_digits
 from app.security.sms_crypto import redact_number
+from app.core.config import get_settings
 from app.services import webhook_monitor
 from app.services.sms_gate.client import OutboundAttachment, SMSGateClient, SMSGateError
-from app.services.sms_gate.config import load_config, require_config
+from app.services.sms_gate.config import SMSGateConfig, require_config
 
 Source = sms_messages.Source
 
@@ -26,17 +27,19 @@ class SendResult:
 
 
 def is_enabled() -> bool:
-    return load_config() is not None
+    return bool((get_settings().sms_gate_url or "").strip())
 
 
 def _clean_numbers(phone_numbers: Sequence[str]) -> list[str]:
     cleaned: list[str] = []
+    seen: set[str] = set()
     for number in phone_numbers:
         value = str(number or "").strip()
-        if not value or not phone_digits(value):
+        digits = phone_digits(value) if value else ""
+        if not digits or digits in seen:
             continue
-        if value not in cleaned:
-            cleaned.append(value)
+        seen.add(digits)
+        cleaned.append(value)
     return cleaned
 
 
@@ -65,6 +68,43 @@ async def send_message(
     client = client or SMSGateClient(config)
 
     log_ids: list[int] = []
+    try:
+        return await _send_and_log(
+            numbers=numbers,
+            text=text,
+            source=source,
+            attachments=attachments,
+            ticket_id=ticket_id,
+            ticket_reply_id=ticket_reply_id,
+            sent_by_user_id=sent_by_user_id,
+            config=config,
+            client=client,
+            log_ids=log_ids,
+        )
+    except Exception:
+        for log_id in log_ids:
+            try:
+                await sms_messages.update_status(
+                    log_id, status="failed", error="SMS send failed unexpectedly"
+                )
+            except Exception:
+                pass
+        raise
+
+
+async def _send_and_log(
+    *,
+    numbers: list[str],
+    text: str,
+    source: Source,
+    attachments: Sequence[OutboundAttachment],
+    ticket_id: int | None,
+    ticket_reply_id: int | None,
+    sent_by_user_id: int | None,
+    config: SMSGateConfig,
+    client: SMSGateClient,
+    log_ids: list[int],
+) -> SendResult:
     for number in numbers:
         log_ids.append(
             await sms_messages.create_message(

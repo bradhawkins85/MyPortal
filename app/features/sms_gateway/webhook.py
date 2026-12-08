@@ -72,7 +72,7 @@ class _Attachment(BaseModel):
 class _InboundPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    messageId: str = Field(min_length=1)
+    messageId: str = Field(min_length=1, max_length=128)
     sender: str
     recipient: str | None = None
     simNumber: int | None = None
@@ -86,7 +86,7 @@ class _InboundPayload(BaseModel):
 class _StatusPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    messageId: str = Field(min_length=1)
+    messageId: str = Field(min_length=1, max_length=128)
     sender: str | None = None
     recipient: str | None = None
     simNumber: int | None = None
