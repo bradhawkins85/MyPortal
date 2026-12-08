@@ -1,0 +1,7 @@
+{
+  "guid": "ea294669-4e6c-4efe-badc-ec588f6ca389",
+  "occurred_at": "2026-12-08T00:23Z",
+  "change_type": "Fix",
+  "summary": "Custom forms now keep the screen on while an audio clip is recording, and remind people above the Record audio button to keep their screen on so the phone does not stop the microphone.",
+  "content_hash": "0cfcb6b248542d98ea24bb112ecee38108c577a50b1de227298a7f8b62a66ad9"
+}
