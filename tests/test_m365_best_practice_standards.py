@@ -94,7 +94,7 @@ async def test_apply_maps_remediation_outcome(monkeypatch, success, status):
 
 @pytest.mark.asyncio
 async def test_run_single_check_still_requires_enabled_by_default(monkeypatch):
-    async def enabled():
+    async def enabled(company_id=None):
         return set()
 
     monkeypatch.setattr(best_practices, "get_enabled_check_ids", enabled)

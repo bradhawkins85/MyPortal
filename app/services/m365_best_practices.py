@@ -316,6 +316,14 @@ _INTERNAL_KEYS = frozenset({"source", "source_type", "remediation_cmdlet", "reme
 # contradictory plan before it makes the first write.
 _DEFAULT_POLICY_PROFILES: dict[str, str] = {
     "teams_global_lobby": "strict_invited_users",
+    "entra_user_consent": "no_user_consent",
+}
+
+# Plain-language names for alternative groups, shown where a company can
+# override the globally selected profile.
+POLICY_GROUP_LABELS: dict[str, str] = {
+    "teams_global_lobby": "Teams meeting lobby",
+    "entra_user_consent": "User consent to apps",
 }
 
 
@@ -877,6 +885,24 @@ async def _remediate_it_contact_baseline(exo_token: str, tenant_id: str) -> tupl
 
 _REPORT_SETTINGS_URL = "https://graph.microsoft.com/v1.0/admin/reportSettings"
 _AUTHORIZATION_POLICY_URL = "https://graph.microsoft.com/v1.0/policies/authorizationPolicy"
+# Built-in Entra consent policy behind "Allow user consent for apps from
+# verified publishers, for selected permissions": users may consent only to
+# permissions classified as low impact, for verified or in-tenant apps.
+_USER_CONSENT_LOW_IMPACT_POLICY = "ManagePermissionGrantsForSelf.microsoft-user-default-low"
+_USER_CONSENT_SELF_PREFIX = "ManagePermissionGrantsForSelf."
+_MS_GRAPH_SP_URL = (
+    "https://graph.microsoft.com/v1.0/servicePrincipals(appId='00000003-0000-0000-c000-000000000000')"
+    "?$select=id,oauth2PermissionScopes"
+)
+# Microsoft Graph delegated permissions classified as low impact, the only
+# permissions users may consent to under the verified-publishers profile.
+LOW_IMPACT_USER_CONSENT_PERMISSIONS: tuple[str, ...] = (
+    "openid",
+    "email",
+    "profile",
+    "User.Read",
+    "offline_access",
+)
 # guestUserRoleId: Guest user (most restrictive) – no directory read access
 _GUEST_ROLE_ID_MOST_RESTRICTIVE = "10dae51f-b6af-4016-8d66-8c2a99b929b3"
 
@@ -2941,6 +2967,85 @@ async def _check_user_consent_disallowed(token: str) -> dict[str, Any]:
             f"User consent to apps is allowed via permission grant policies: {policies}.",
         )
     return _result(check_id, check_name, STATUS_PASS, "User consent to apps is not granted by default.")
+
+
+def _self_consent_policies(auth: Mapping[str, Any]) -> list[str]:
+    """Return the user (self) consent policies assigned in the authorization policy."""
+    assigned = (auth.get("defaultUserRolePermissions") or {}).get(
+        "permissionGrantPoliciesAssigned"
+    ) or []
+    return [
+        str(policy) for policy in assigned
+        if str(policy).lower().startswith(_USER_CONSENT_SELF_PREFIX.lower())
+    ]
+
+
+def _low_impact_classification_drift(
+    classifications: list[Mapping[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Return ``(missing, unexpected)`` low-impact Graph permission names."""
+    approved = {name.lower(): name for name in LOW_IMPACT_USER_CONSENT_PERMISSIONS}
+    low = {
+        str(item.get("permissionName") or "").lower(): str(item.get("permissionName") or "")
+        for item in classifications
+        if str(item.get("classification") or "").lower() == "low"
+    }
+    missing = [approved[key] for key in approved if key not in low]
+    unexpected = sorted(low[key] for key in low if key not in approved)
+    return missing, unexpected
+
+
+async def _check_user_consent_verified_publishers_low_impact(token: str) -> dict[str, Any]:
+    check_id = "bp_user_consent_verified_publishers_low_impact"
+    check_name = (
+        "User consent is allowed only for apps from verified publishers, "
+        "for low impact permissions"
+    )
+    auth = await _safe_graph_get(token, _AUTHORIZATION_POLICY_URL)
+    if auth is None:
+        return _result(check_id, check_name, STATUS_UNKNOWN, "Unable to read authorization policy.")
+    self_policies = _self_consent_policies(auth)
+    if [p.lower() for p in self_policies] != [_USER_CONSENT_LOW_IMPACT_POLICY.lower()]:
+        current = ", ".join(self_policies) if self_policies else "Do not allow user consent"
+        return _result(
+            check_id, check_name, STATUS_FAIL,
+            "User consent setting should be 'Allow user consent for apps from verified "
+            f"publishers, for selected permissions'; currently: {current}.",
+        )
+    graph_sp = await _safe_graph_get(token, _MS_GRAPH_SP_URL)
+    if not graph_sp or not graph_sp.get("id"):
+        return _result(
+            check_id, check_name, STATUS_UNKNOWN,
+            "Unable to read the Microsoft Graph service principal.",
+        )
+    classifications = await _safe_graph_get_all(
+        token,
+        f"https://graph.microsoft.com/v1.0/servicePrincipals/{graph_sp['id']}"
+        "/delegatedPermissionClassifications",
+    )
+    if classifications is None:
+        return _result(
+            check_id, check_name, STATUS_UNKNOWN,
+            "Unable to read the permission classifications.",
+        )
+    missing, unexpected = _low_impact_classification_drift(classifications)
+    if missing or unexpected:
+        problems: list[str] = []
+        if missing:
+            problems.append("not classified as low impact: " + ", ".join(missing))
+        if unexpected:
+            problems.append("unapproved low impact permissions: " + ", ".join(unexpected))
+        return _result(
+            check_id, check_name, STATUS_FAIL,
+            "User consent is limited to verified publishers, but the Microsoft Graph "
+            "permission classifications differ from the approved list ("
+            + "; ".join(problems) + ").",
+        )
+    return _result(
+        check_id, check_name, STATUS_PASS,
+        "Users can consent only to apps from verified publishers requesting the approved "
+        "low impact permissions: " + ", ".join(LOW_IMPACT_USER_CONSENT_PERMISSIONS) + ".",
+    )
 
 
 async def _check_users_cannot_create_security_groups(token: str) -> dict[str, Any]:
@@ -5355,6 +5460,40 @@ _BEST_PRACTICES: list[dict[str, Any]] = [
         "remediation_payload": {
             "defaultUserRolePermissions": {"permissionGrantPoliciesAssigned": []}
         },
+        "alternative_group": "entra_user_consent",
+        "policy_profile": "no_user_consent",
+        "policy_profile_label": "Do not allow user consent",
+        "desired_settings": [{"resource": "graph:authorizationPolicy", "property": "userConsentPolicies", "value": "none"}],
+    },
+    {
+        "id": "bp_user_consent_verified_publishers_low_impact",
+        "name": (
+            "User consent is allowed only for apps from verified publishers, "
+            "for low impact permissions"
+        ),
+        "description": (
+            "Users may consent only to apps from verified publishers (or registered "
+            "in the tenant) that request the approved low impact Microsoft Graph "
+            "permissions: " + ", ".join(LOW_IMPACT_USER_CONSENT_PERMISSIONS) + ". "
+            "Everything else needs an administrator. An alternative to "
+            "'Do not allow user consent'."
+        ),
+        "remediation": (
+            "Entra portal → Enterprise applications → Consent and permissions → "
+            "User consent settings → Allow user consent for apps from verified "
+            "publishers, for selected permissions; then Permission classifications → "
+            "classify only " + ", ".join(LOW_IMPACT_USER_CONSENT_PERMISSIONS)
+            + " (Microsoft Graph) as low impact."
+        ),
+        "source": _check_user_consent_verified_publishers_low_impact,
+        "source_type": "graph",
+        "default_enabled": False,
+        "has_remediation": True,
+        "remediation_type": "user_consent_low_impact",
+        "alternative_group": "entra_user_consent",
+        "policy_profile": "verified_publishers_low_impact",
+        "policy_profile_label": "Allow user consent for apps from verified publishers, for selected permissions",
+        "desired_settings": [{"resource": "graph:authorizationPolicy", "property": "userConsentPolicies", "value": _USER_CONSENT_LOW_IMPACT_POLICY}],
     },
     {
         "id": "bp_users_cannot_create_security_groups",
@@ -6460,6 +6599,7 @@ _BEST_PRACTICES: list[dict[str, Any]] = [
         "requires_licenses": [CAP_TEAMS],
         "alternative_group": "teams_global_lobby",
         "policy_profile": "organisation_only",
+        "policy_profile_label": "Only people in my org can bypass the lobby",
         "desired_settings": [{"resource": "teams:meetingPolicy:Global", "property": "AutoAdmittedUsers", "value": "EveryoneInCompany"}],
     },
     {
@@ -6479,6 +6619,7 @@ _BEST_PRACTICES: list[dict[str, Any]] = [
         "requires_licenses": [CAP_TEAMS],
         "alternative_group": "teams_global_lobby",
         "policy_profile": "strict_invited_users",
+        "policy_profile_label": "Only invited users are admitted automatically",
         "desired_settings": [{"resource": "teams:meetingPolicy:Global", "property": "AutoAdmittedUsers", "value": "InvitedUsers"}],
     },
     {
@@ -7266,11 +7407,13 @@ def get_remediation(check_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def get_enabled_check_ids() -> set[str]:
-    """Return the set of best-practice check_ids currently enabled globally.
+async def get_enabled_check_ids(company_id: int | None = None) -> set[str]:
+    """Return the set of best-practice check_ids currently enabled.
 
     Checks that have never been recorded in the settings table fall back to
-    their ``default_enabled`` value from the catalog.
+    their ``default_enabled`` value from the catalog.  When ``company_id`` is
+    given, that company's policy profile overrides replace the globally
+    selected control of each overridden alternative group.
     """
     settings = await bp_repo.get_settings_map()
     enabled: set[str] = set()
@@ -7281,7 +7424,83 @@ async def get_enabled_check_ids() -> set[str]:
                 enabled.add(check_id)
         elif bp.get("default_enabled", True):
             enabled.add(check_id)
-    return enabled
+    if company_id is None:
+        return enabled
+    try:
+        overrides = await bp_repo.get_company_policy_profiles(company_id)
+    except Exception as exc:  # noqa: BLE001 – overrides must never break evaluation
+        log_error(
+            "M365 best practices: company policy profile lookup failed",
+            company_id=company_id,
+            error=str(exc),
+        )
+        return enabled
+    return _apply_policy_profile_overrides(enabled, overrides)
+
+
+def _policy_group_members() -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for bp in _BEST_PRACTICES:
+        group = str(bp.get("alternative_group") or "")
+        if group and bp.get("policy_profile"):
+            groups.setdefault(group, []).append(bp)
+    return groups
+
+
+def _apply_policy_profile_overrides(
+    enabled: set[str], overrides: Mapping[str, str]
+) -> set[str]:
+    """Swap each overridden group's enabled control for the company's choice."""
+    result = set(enabled)
+    for group, members in _policy_group_members().items():
+        profile = overrides.get(group)
+        chosen = next((bp["id"] for bp in members if bp["policy_profile"] == profile), None)
+        if chosen is None:
+            continue
+        result.difference_update(bp["id"] for bp in members)
+        result.add(chosen)
+    return result
+
+
+async def list_policy_groups(company_id: int | None = None) -> list[dict[str, Any]]:
+    """Describe each alternative group: its options, global choice and company override."""
+    enabled = await get_enabled_check_ids()
+    overrides = (
+        await bp_repo.get_company_policy_profiles(company_id) if company_id is not None else {}
+    )
+    out: list[dict[str, Any]] = []
+    for group, members in _policy_group_members().items():
+        options = [
+            {
+                "profile": bp["policy_profile"],
+                "label": bp.get("policy_profile_label") or bp["name"],
+                "check_id": bp["id"],
+            }
+            for bp in members
+        ]
+        global_option = next((o for o in options if o["check_id"] in enabled), None)
+        company_profile = overrides.get(group, "")
+        if company_profile not in {o["profile"] for o in options}:
+            company_profile = ""
+        out.append({
+            "group": group,
+            "label": POLICY_GROUP_LABELS.get(group, group.replace("_", " ").capitalize()),
+            "options": options,
+            "global_label": global_option["label"] if global_option else "Not checked",
+            "company_profile": company_profile,
+        })
+    return out
+
+
+async def save_company_policy_profiles(company_id: int, profiles: Mapping[str, str]) -> None:
+    """Persist a company's policy profile overrides, ignoring unknown choices."""
+    groups = _policy_group_members()
+    valid: dict[str, str] = {}
+    for group, profile in profiles.items():
+        members = groups.get(group)
+        if members and any(bp["policy_profile"] == profile for bp in members):
+            valid[group] = profile
+    await bp_repo.set_company_policy_profiles(company_id, valid)
 
 
 async def get_auto_remediate_check_ids() -> set[str]:
@@ -7317,7 +7536,7 @@ async def get_create_ticket_on_fail_check_ids() -> set[str]:
 
 async def reset_enabled_results_to_unknown(company_id: int) -> int:
     """Set all enabled (non-excluded) checks to Unknown for ``company_id``."""
-    enabled = await get_enabled_check_ids()
+    enabled = await get_enabled_check_ids(company_id)
     excluded = await bp_repo.get_company_exclusions(company_id)
     run_at = datetime.now(timezone.utc).replace(tzinfo=None)
     reset_count = 0
@@ -7860,7 +8079,7 @@ async def run_best_practices(
                 company_id, force_client_credentials=True
             )
 
-    enabled = await get_enabled_check_ids()
+    enabled = await get_enabled_check_ids(company_id)
     auto_remediate_ids = await get_auto_remediate_check_ids()
     create_ticket_on_fail_ids = await get_create_ticket_on_fail_check_ids()
     try:
@@ -8123,7 +8342,7 @@ async def run_single_check(
     if not bp:
         raise ValueError(f"Unknown best-practice check '{check_id}'")
 
-    if require_enabled and check_id not in await get_enabled_check_ids():
+    if require_enabled and check_id not in await get_enabled_check_ids(company_id):
         raise ValueError(f"Best-practice check '{check_id}' is not enabled")
     create_ticket_on_fail_ids = (
         await get_create_ticket_on_fail_check_ids() if emit_ticket_on_fail else set()
@@ -8352,7 +8571,7 @@ async def get_last_results(company_id: int) -> list[dict[str, Any]]:
     guidance for failed checks and with the catalog metadata.
     """
     rows = await bp_repo.list_results(company_id)
-    enabled = await get_enabled_check_ids()
+    enabled = await get_enabled_check_ids(company_id)
     excluded = await bp_repo.get_company_exclusions(company_id)
     catalog = _catalog_map()
 
@@ -9440,6 +9659,85 @@ async def _remediate_laps_enabled(graph_token: str) -> tuple[bool, str]:
     )
 
 
+async def _remediate_user_consent_low_impact(graph_token: str) -> tuple[bool, str]:
+    """Limit user consent to verified publishers and the approved low impact permissions.
+
+    The Microsoft Graph permission classifications are corrected first, so the
+    consent setting never allows more than the approved list.  Consent policies
+    for resources users own (group and team consent) are left unchanged.
+    """
+    graph_sp = await _graph_get(graph_token, _MS_GRAPH_SP_URL)
+    sp_id = str(graph_sp.get("id") or "")
+    if not sp_id:
+        return False, "Unable to find the Microsoft Graph service principal in this tenant."
+    scope_ids = {
+        str(scope.get("value") or "").lower(): str(scope.get("id") or "")
+        for scope in graph_sp.get("oauth2PermissionScopes") or []
+        if scope.get("value") and scope.get("id")
+    }
+    unknown = [
+        name for name in LOW_IMPACT_USER_CONSENT_PERMISSIONS if name.lower() not in scope_ids
+    ]
+    if unknown:
+        return False, (
+            "Microsoft Graph does not expose these delegated permissions in this tenant: "
+            + ", ".join(unknown) + "."
+        )
+
+    classifications_url = (
+        f"https://graph.microsoft.com/v1.0/servicePrincipals/{sp_id}"
+        "/delegatedPermissionClassifications"
+    )
+    existing = await _graph_get_all(graph_token, classifications_url)
+    approved = {name.lower() for name in LOW_IMPACT_USER_CONSENT_PERMISSIONS}
+    classified_low: set[str] = set()
+    removed: list[str] = []
+    for item in existing:
+        name = str(item.get("permissionName") or "")
+        level = str(item.get("classification") or "").lower()
+        if name.lower() in approved and level == "low":
+            classified_low.add(name.lower())
+            continue
+        if name.lower() in approved or level == "low":
+            await _graph_delete(graph_token, f"{classifications_url}/{item['id']}")
+            if name.lower() not in approved:
+                removed.append(name)
+    added: list[str] = []
+    for name in LOW_IMPACT_USER_CONSENT_PERMISSIONS:
+        if name.lower() in classified_low:
+            continue
+        await _graph_post(graph_token, classifications_url, {
+            "permissionId": scope_ids[name.lower()],
+            "permissionName": name,
+            "classification": "low",
+        })
+        added.append(name)
+
+    auth = await _graph_get(graph_token, _AUTHORIZATION_POLICY_URL)
+    assigned = (auth.get("defaultUserRolePermissions") or {}).get(
+        "permissionGrantPoliciesAssigned"
+    ) or []
+    kept = [
+        str(policy) for policy in assigned
+        if not str(policy).lower().startswith(_USER_CONSENT_SELF_PREFIX.lower())
+    ]
+    await _graph_patch(graph_token, _AUTHORIZATION_POLICY_URL, {
+        "defaultUserRolePermissions": {
+            "permissionGrantPoliciesAssigned": kept + [_USER_CONSENT_LOW_IMPACT_POLICY]
+        }
+    })
+
+    details = [
+        "Set user consent to 'Allow user consent for apps from verified publishers, "
+        "for selected permissions'."
+    ]
+    if added:
+        details.append("Classified as low impact: " + ", ".join(added) + ".")
+    if removed:
+        details.append("Removed from low impact: " + ", ".join(sorted(removed)) + ".")
+    return True, " ".join(details)
+
+
 def _exo_row_identity(row: Mapping[str, Any]) -> str:
     return str(row.get("Identity") or row.get("Name") or "").strip()
 
@@ -9836,8 +10134,8 @@ async def remediate_check(company_id: int, check_id: str) -> dict[str, Any]:
       ``remediation_get_cmdlet``; ``safe_links_policy_exo``, ``dkim_enabled_exo``
       and ``audit_log_search_exo`` run their dedicated helpers.
     * ``source_type="graph"`` with ``remediation_type`` ``security_defaults``,
-      ``conditional_access_policy``, ``domain_password_never_expire`` or
-      ``laps_enabled`` – dedicated Graph helpers, retried once after repairing
+      ``conditional_access_policy``, ``domain_password_never_expire``,
+      ``laps_enabled`` or ``user_consent_low_impact`` – dedicated Graph helpers, retried once after repairing
       missing app permissions on 403.
     * ``source_type="teams"`` – runs the ``_TEAMS_REMEDIATIONS`` cmdlet through
       the Teams provider when it is enabled for the company.
@@ -10315,10 +10613,13 @@ async def remediate_check(company_id: int, check_id: str) -> dict[str, Any]:
             "conditional_access_policy",
             "domain_password_never_expire",
             "laps_enabled",
+            "user_consent_low_impact",
         }:
             remediation_type = bp.get("remediation_type")
 
             async def _graph_action(token: str) -> tuple[bool, str]:
+                if remediation_type == "user_consent_low_impact":
+                    return await _remediate_user_consent_low_impact(token)
                 if remediation_type == "security_defaults":
                     return await _remediate_security_defaults(token, check_id)
                 if remediation_type == "conditional_access_policy":
@@ -10455,6 +10756,9 @@ __all__ = [
     "set_enabled_checks",
     "get_company_exclusions",
     "save_company_exclusions",
+    "list_policy_groups",
+    "save_company_policy_profiles",
+    "LOW_IMPACT_USER_CONSENT_PERMISSIONS",
     "run_best_practices",
     "run_single_check",
     "get_last_results",

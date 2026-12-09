@@ -400,3 +400,42 @@ async def set_account_exclusion(
             "DELETE FROM m365_best_practice_account_exclusions WHERE company_id = %s AND check_id = %s AND account_id = %s",
             (company_id, check_id, account_id),
         )
+
+
+# ---------------------------------------------------------------------------
+# Per-company policy profile overrides
+# ---------------------------------------------------------------------------
+
+
+async def get_company_policy_profiles(company_id: int) -> dict[str, str]:
+    """Return ``policy_group → policy_profile`` overrides for ``company_id``."""
+    rows = await db.fetch_all(
+        """
+        SELECT policy_group, policy_profile
+        FROM m365_best_practice_company_policy_profiles
+        WHERE company_id = %s
+        """,
+        (company_id,),
+    )
+    return {str(row["policy_group"]): str(row["policy_profile"]) for row in rows}
+
+
+async def set_company_policy_profiles(company_id: int, profiles: dict[str, str]) -> None:
+    """Replace every policy profile override for ``company_id``."""
+    await db.execute(
+        "DELETE FROM m365_best_practice_company_policy_profiles WHERE company_id = %s",
+        (company_id,),
+    )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    for policy_group, policy_profile in profiles.items():
+        await db.execute(
+            """
+            INSERT INTO m365_best_practice_company_policy_profiles
+                (company_id, policy_group, policy_profile, updated_at)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                policy_profile = VALUES(policy_profile),
+                updated_at = VALUES(updated_at)
+            """,
+            (company_id, policy_group, policy_profile, now),
+        )

@@ -25,6 +25,32 @@
     border-spacing: 0;
   }
 
+  .m365-policy-choices {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .m365-policy-choices__title {
+    margin: 0 0 var(--space-2, 0.5rem);
+    font-size: var(--font-size-md, 0.95rem);
+    font-weight: 600;
+  }
+
+  .m365-policy-choices__help {
+    margin: 0 0 var(--space-3, 0.75rem);
+  }
+
+  .m365-policy-choices__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+    gap: var(--space-3, 0.75rem);
+  }
+
+  .m365-policy-choices__item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1, 0.25rem);
+  }
+
   .m365-best-practices-settings .table thead th {
     position: sticky;
     top: 0;
@@ -52,6 +78,33 @@
     <form method="post" action="/m365/best-practices/settings">
       {% if csrf_token %}
       <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
+      {% endif %}
+
+      {% if policy_groups %}
+      <section class="panel__body m365-policy-choices" aria-labelledby="m365-policy-choices-title">
+        <h3 id="m365-policy-choices-title" class="m365-policy-choices__title">Policy choices</h3>
+        <p class="text-muted m365-policy-choices__help">
+          Some best practices are alternatives: tick <strong>Enabled</strong> on one of them in the table below to choose it for every company.
+          If this company needs a different choice, pick it here; other companies keep the global choice.
+        </p>
+        <div class="m365-policy-choices__list">
+          {% for group in policy_groups %}
+          <div class="form-field m365-policy-choices__item">
+            <label for="policy-profile-{{ group.group }}">{{ group.label }} <span class="text-muted">for this company</span></label>
+            <select id="policy-profile-{{ group.group }}" name="policy_profile__{{ group.group }}" aria-describedby="policy-profile-{{ group.group }}-help">
+              <option value="" {% if not group.company_profile %}selected{% endif %}>Use the global choice ({{ group.global_label }})</option>
+              {% for option in group.options %}
+              <option value="{{ option.profile }}" {% if group.company_profile == option.profile %}selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
+            <small id="policy-profile-{{ group.group }}-help" class="text-muted">
+              Global choice: {{ group.global_label }}.
+              {% if group.company_profile %}<span class="status status--info">Overridden for this company</span>{% endif %}
+            </small>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
       {% endif %}
 
       {# ---------------------------------------------------------------- #}
@@ -128,6 +181,9 @@
                 <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
                 {% endif %}
                 <br /><small class="text-muted">{{ bp.id }}</small>
+                {% if bp.alternative_group %}
+                <br /><small class="text-muted">Alternative: enable only one option for this policy</small>
+                {% endif %}
                 {% if bp.requires_licenses_display %}
                 <br /><small class="text-muted" title="Tenants without these licenses will see this check marked Not Applicable">Requires: {{ bp.requires_licenses_display }}</small>
                 {% endif %}
