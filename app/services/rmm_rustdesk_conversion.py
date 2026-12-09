@@ -150,3 +150,97 @@ async def process(now: datetime | None = None) -> None:
             await _start(row, now)
         except Exception as exc:  # noqa: BLE001
             log_error("RustDesk conversion could not start", agent_id=row.get("agent_id"), error=str(exc))
+
+
+CHOCOLATEY_OUTCOMES = {"managed", "converted"}
+
+
+def conversion_blocked_reason() -> str | None:
+    """Why a conversion would change nothing, when ``RUSTDESK_INSTALLER_URL`` keeps the legacy installer."""
+
+    if (get_settings().rustdesk_installer_url or "").strip():
+        return ("RUSTDESK_INSTALLER_URL is set in the .env file, so devices keep the RustDesk installer it points to. "
+                "Remove it to move devices to Chocolatey.")
+    return None
+
+
+def _describe(row: Mapping[str, Any]) -> dict[str, Any]:
+    item = dict(row)
+    outcome = item.get("outcome")
+    status = item.get("conversion_status")
+    is_windows = str(item.get("os") or "").lower() == "windows"
+    item["installation"] = "chocolatey" if outcome in CHOCOLATEY_OUTCOMES else "legacy"
+    item["installation_label"] = "Chocolatey" if item["installation"] == "chocolatey" else "Legacy"
+    item["version_label"] = (item.get("version") or "").strip() or "Unknown"
+    item["name"] = item.get("asset_name") or item.get("hostname") or f"Agent {item['agent_id']}"
+    if not is_windows:
+        state, variant = "Windows only", "neutral"
+    elif status == "running":
+        state, variant = "Converting", "info"
+    elif status == "done" and outcome in CHOCOLATEY_OUTCOMES:
+        state, variant = ("Converted" if outcome == "converted" else "Already on Chocolatey"), "success"
+    elif status == "done" and outcome == "unmanaged-by-choice":
+        state, variant = "Kept by RUSTDESK_INSTALLER_URL", "neutral"
+    elif status == "pending" and item.get("last_error"):
+        state, variant = "Retrying", "warning"
+    elif status == "pending":
+        state, variant = "Waiting to convert", "neutral"
+    else:
+        state, variant = "Not checked yet", "neutral"
+    item["conversion_label"], item["conversion_variant"] = state, variant
+    item["can_convert"] = is_windows and status != "running" and item["installation"] == "legacy"
+    return item
+
+
+def _version_key(version: str) -> tuple:
+    parts = re.split(r"[.\-+]", version)
+    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in parts)
+
+
+async def list_installations() -> dict[str, Any]:
+    """RustDesk installs on active agents, grouped by version for the installations page."""
+
+    items = [_describe(row) for row in await repo.list_installations()]
+    versions: dict[str, dict[str, Any]] = {}
+    for item in items:
+        group = versions.setdefault(item["version_label"], {"version": item["version_label"], "total": 0,
+                                                            "chocolatey": 0, "legacy": 0})
+        group["total"] += 1
+        group[item["installation"]] += 1
+    known = sorted((group for group in versions.values() if group["version"] != "Unknown"),
+                   key=lambda group: _version_key(group["version"]), reverse=True)
+    ordered = known + [group for group in versions.values() if group["version"] == "Unknown"]
+    return {
+        "devices": items,
+        "versions": ordered,
+        "total": len(items),
+        "chocolatey": sum(1 for item in items if item["installation"] == "chocolatey"),
+        "legacy": sum(1 for item in items if item["installation"] == "legacy"),
+        "converting": sum(1 for item in items if item.get("conversion_status") == "running"),
+    }
+
+
+async def convert_now(agent_ids: list[int], now: datetime | None = None) -> dict[str, list[int]]:
+    """Queue the conversion straight away on each active Windows agent; report what was skipped."""
+
+    now = now or _utcnow()
+    wanted, skipped = [], []
+    for agent_id in dict.fromkeys(int(agent_id) for agent_id in agent_ids):
+        agent = await rmm_repo.get_agent(agent_id)
+        if not agent or agent.get("status") != "active" or str(agent.get("os") or "").lower() != "windows":
+            skipped.append(agent_id)
+            continue
+        wanted.append(agent_id)
+    await repo.request_now(wanted, now)
+    queued = []
+    for agent_id in wanted:
+        row = await repo.get(agent_id)
+        if not row or row.get("status") != "pending":
+            skipped.append(agent_id)
+            continue
+        try:
+            await _start(row, now)
+        except Exception as exc:  # noqa: BLE001 - one device never stops the rest
+            log_error("RustDesk conversion could not start", agent_id=agent_id, error=str(exc))
+        queued.append(agent_id)
+    return {"queued": queued, "skipped": skipped}

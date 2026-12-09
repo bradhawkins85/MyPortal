@@ -2,6 +2,9 @@
 
 * ``GET /rmm/remote-control`` and ``POST /rmm/remote-control/{provider}``
   each provider's activation script and connection settings (super admin)
+* ``GET /rmm/remote-control/rustdesk-installs`` RustDesk installs by version,
+  legacy or Chocolatey, and ``POST /rmm/remote-control/rustdesk-installs/convert``
+  to move the chosen devices to Chocolatey now (super admin)
 * ``POST /api/rmm/assets/{id}/remote-control`` run the activation script on a
   device (``menu.rmm_scripts`` with write access for the device's company, so
   it works from a ticket whatever company the technician has selected); for
@@ -24,6 +27,7 @@ from app.repositories import rmm_remote_control as remote_repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
 from app.services import rmm_remote_control as remote_control
+from app.services import rmm_rustdesk_conversion as rustdesk_conversion
 from app.services import rmm_scripts
 
 from .routes import PERMISSION, _assets_routes, _context
@@ -31,6 +35,7 @@ from .routes import PERMISSION, _assets_routes, _context
 router = APIRouter(tags=["RMM remote control"])
 
 SETTINGS_PATH = "/rmm/remote-control"
+INSTALLS_PATH = SETTINGS_PATH + "/rustdesk-installs"
 
 
 async def _super_admin_context(request: Request):
@@ -63,6 +68,58 @@ async def settings_page(request: Request):
             "variables": await rmm_scripts.available_variables(),
         },
     )
+
+
+@router.get(INSTALLS_PATH, response_class=HTMLResponse, summary="RustDesk installations")
+async def installs_page(request: Request):
+    context = await _super_admin_context(request)
+    if isinstance(context, RedirectResponse):
+        return context
+    return await _assets_routes()._main()._render_template(
+        "rmm/rustdesk_installs.html",
+        request,
+        context[0],
+        extra={
+            "title": "RustDesk installations",
+            "report": await rustdesk_conversion.list_installations(),
+            "blocked_reason": rustdesk_conversion.conversion_blocked_reason(),
+        },
+    )
+
+
+@router.post(INSTALLS_PATH + "/convert", response_class=HTMLResponse, summary="Convert RustDesk installs to Chocolatey")
+async def convert_installs(request: Request):
+    context = await _super_admin_context(request)
+    if isinstance(context, RedirectResponse):
+        return context
+    user = context[0]
+    blocked = rustdesk_conversion.conversion_blocked_reason()
+    if blocked:
+        return flash_redirect(INSTALLS_PATH, blocked, "error")
+    form = await request.form()
+    agent_ids = []
+    for value in form.getlist("agent_id"):
+        try:
+            agent_ids.append(int(str(value)))
+        except ValueError:
+            continue
+    if not agent_ids:
+        return flash_redirect(INSTALLS_PATH, "Choose at least one device to convert.", "error")
+    result = await rustdesk_conversion.convert_now(agent_ids)
+    await audit_service.record(
+        action="rmm.remote_control.rustdesk_convert",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="rmm_rustdesk_conversion",
+        metadata={"queued": result["queued"], "skipped": result["skipped"]},
+    )
+    queued, skipped = len(result["queued"]), len(result["skipped"])
+    if not queued:
+        return flash_redirect(INSTALLS_PATH, "No device could be converted: only active Windows devices that are not already converting can be.", "error")
+    message = f"Moving {queued} device{'' if queued == 1 else 's'} to Chocolatey. Devices that are offline or in use are tried again later."
+    if skipped:
+        message += f" {skipped} skipped: not an active Windows device or already converting."
+    return flash_redirect(INSTALLS_PATH, message, "success")
 
 
 @router.post(SETTINGS_PATH + "/{provider}", response_class=HTMLResponse, summary="Save a remote control provider")

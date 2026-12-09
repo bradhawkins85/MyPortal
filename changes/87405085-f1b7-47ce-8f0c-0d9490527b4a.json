@@ -1,0 +1,7 @@
+{
+  "guid": "87405085-f1b7-47ce-8f0c-0d9490527b4a",
+  "occurred_at": "2026-12-09T07:11Z",
+  "change_type": "Feature",
+  "summary": "Remote control's Actions menu now opens a RustDesk installations page that lists every device's RustDesk version, shows whether it is a Legacy or Chocolatey install, and lets you convert one device or a selection of devices to Chocolatey straight away.",
+  "content_hash": "a8132125b640fb6342154b1a73f56b6d5aabee5455dd35b46110b59c4558108a"
+}

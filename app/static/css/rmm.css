@@ -1450,3 +1450,45 @@ body.navigation--top .rmm-library {
 @media (prefers-reduced-motion: reduce) {
   .rmm-step-picker__option { transition: none; }
 }
+
+/* RustDesk installations (/rmm/remote-control/rustdesk-installs) */
+.rdi-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+.rdi-versions__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.rdi-versions__button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rdi-versions__button[aria-pressed="true"] .rdi-versions__name { text-decoration: underline; }
+.rdi-versions__name { font-weight: 600; }
+.rdi-versions__count { color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.rdi-error { margin: var(--space-1) 0 0; max-width: 32rem; }
+.rdi-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.rdi-toolbar > .table-toolbar { flex: 1 1 auto; }
