@@ -128,13 +128,11 @@ async def request_now(agent_ids: list[int], now: datetime | None = None) -> None
                 "VALUES (%s, 'pending', 0, %s)",
                 (agent_id, now),
             )
-    placeholders = ", ".join(["%s"] * len(agent_ids))
-    await db.execute(
-        "UPDATE rmm_rustdesk_conversions SET status = 'pending', attempts = 0, next_attempt_at = %s, "
-        "outcome = NULL, last_error = NULL, updated_at = %s "
-        "WHERE status <> 'running' AND agent_id IN (" + placeholders + ")",
-        (now, now, *agent_ids),
-    )
+        await db.execute(
+            "UPDATE rmm_rustdesk_conversions SET status = 'pending', attempts = 0, next_attempt_at = %s, "
+            "outcome = NULL, last_error = NULL, updated_at = %s WHERE status <> 'running' AND agent_id = %s",
+            (now, now, agent_id),
+        )
 
 
 async def get(agent_id: int) -> dict[str, Any] | None:
