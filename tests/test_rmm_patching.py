@@ -1,4 +1,5 @@
 """Policy persistence, tenant boundaries, dynamic targeting and actual queued jobs."""
+import hashlib
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -165,6 +166,21 @@ async def test_jobs_pin_policy_and_cancel_on_edit(patch_db):
     assert not await patch.job_is_current(agent, job)
     assert await rmm_scripts.claim_jobs(agent) == []
     assert (await rmm_repo.get_run(run))['status'] == 'cancelled'
+
+
+@pytest.mark.anyio
+async def test_dispatch_sends_the_current_patch_script_not_the_queued_copy(patch_db):
+    # A run queued (or retried) before an update must not resend a broken script.
+    _, agent = await _enrol(patch_db)
+    policy = await save()
+    run = await patch.queue(agent, [policy], {policy['id']}, patch.utcnow() + timedelta(minutes=15))
+    await patch_db.execute(
+        "UPDATE rmm_script_runs SET script_content = 'old (', content_sha256 = 'x' WHERE id = ?", (run,))
+    jobs = await rmm_scripts.claim_jobs(agent)
+    current = patch.script_content()
+    assert [job['id'] for job in jobs] == [run]
+    assert jobs[0]['script'] == current
+    assert jobs[0]['sha256'] == hashlib.sha256(current.encode('utf-8')).hexdigest()
 
 
 @pytest.mark.anyio
