@@ -15,9 +15,17 @@ def _utcnow() -> datetime:
 async def seed(now: datetime | None = None) -> None:
     """Add a pending row for every active Windows agent that has RustDesk."""
 
-    insert = "INSERT OR IGNORE" if db.is_sqlite() else "INSERT IGNORE"
+    if db.is_sqlite():
+        await db.execute(
+            "INSERT OR IGNORE INTO rmm_rustdesk_conversions (agent_id, status, attempts, next_attempt_at) "
+            "SELECT a.id, 'pending', 0, %s FROM rmm_agents a WHERE a.status = 'active' AND LOWER(a.os) = 'windows' "
+            "AND (EXISTS (SELECT 1 FROM rmm_device_software s WHERE s.agent_id = a.id AND LOWER(s.name) LIKE 'rustdesk%%') "
+            "OR EXISTS (SELECT 1 FROM rmm_remote_sessions r WHERE r.agent_id = a.id AND r.provider = 'rustdesk'))",
+            (now or _utcnow(),),
+        )
+        return
     await db.execute(
-        insert + " INTO rmm_rustdesk_conversions (agent_id, status, attempts, next_attempt_at) "
+        "INSERT IGNORE INTO rmm_rustdesk_conversions (agent_id, status, attempts, next_attempt_at) "
         "SELECT a.id, 'pending', 0, %s FROM rmm_agents a WHERE a.status = 'active' AND LOWER(a.os) = 'windows' "
         "AND (EXISTS (SELECT 1 FROM rmm_device_software s WHERE s.agent_id = a.id AND LOWER(s.name) LIKE 'rustdesk%%') "
         "OR EXISTS (SELECT 1 FROM rmm_remote_sessions r WHERE r.agent_id = a.id AND r.provider = 'rustdesk'))",
