@@ -440,6 +440,16 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        if not self._scheduler.get_job("rustdesk-conversion"):
+            self._scheduler.add_job(
+                self._run_rustdesk_conversion,
+                "interval",
+                minutes=5,
+                id="rustdesk-conversion",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("webhook-cleanup"):
             self._scheduler.add_job(
                 self._run_webhook_cleanup,
@@ -822,6 +832,19 @@ class SchedulerService:
                 return
             await webhook_monitor.fail_stalled_events(timeout_seconds=600)
             await webhook_monitor.process_pending_events()
+
+    async def _run_rustdesk_conversion(self) -> None:
+        """Move RustDesk installs under Chocolatey, retrying failed devices with backoff."""
+        async with db.acquire_lock("rustdesk_conversion", timeout=1) as lock_acquired:
+            if not lock_acquired:
+                log_info("RustDesk conversion already running on another worker, skipping")
+                return
+            from app.services import rmm_rustdesk_conversion
+
+            try:
+                await rmm_rustdesk_conversion.process()
+            except Exception as exc:  # pragma: no cover - defensive logging
+                log_error("RustDesk conversion pass failed", error=str(exc))
 
     async def _run_webhook_cleanup(self) -> None:
         """Run webhook cleanup with distributed lock to prevent duplicate execution."""

@@ -19,18 +19,18 @@ server config to MyPortal's `.env` file:
 ```bash
 # RustDesk > Settings > Network > Export server config
 RUSTDESK_CFG=0nI9...
-# Optional overrides: leave blank to use the latest stable GitHub release
+# Optional overrides: leave blank to install with Chocolatey (Windows) or the latest GitHub release (macOS)
 RUSTDESK_INSTALLER_URL=https://downloads.example.com/rustdesk-x86_64.exe
 RUSTDESK_MACOS_INSTALLER_URL=https://downloads.example.com/rustdesk-aarch64.dmg
 ```
 
 When a technician starts a RustDesk session, the RMM agent:
 
-1. checks for an existing RustDesk installation; if missing on Windows or macOS, downloads
-   the latest stable release from `rustdesk/rustdesk` on GitHub for the device architecture
-   (`x86_64`, `x86` or `aarch64` on Windows; Intel or Apple silicon on macOS) and installs it
-   silently (`RUSTDESK_INSTALLER_URL` overrides the Windows `.exe` download and
-   `RUSTDESK_MACOS_INSTALLER_URL` the macOS `.dmg`);
+1. checks for an existing RustDesk installation; if it is missing on Windows, installs the
+   `rustdesk` package with Chocolatey, so application patch policies keep it up to date
+   (`RUSTDESK_INSTALLER_URL` makes Windows download that `.exe` instead). On macOS it downloads
+   the latest stable release from `rustdesk/rustdesk` on GitHub for the Mac's processor
+   (`RUSTDESK_MACOS_INSTALLER_URL` overrides the `.dmg`). An existing installation is used as it is;
 2. installs the RustDesk service when it is missing (on macOS, the same launch daemon and
    launch agent that RustDesk's own **Install** button creates);
 3. applies `RUSTDESK_CFG` (`rustdesk --config`), so the device uses your RustDesk server;
@@ -44,6 +44,24 @@ password, so an earlier session's password stops working. The built-in script ru
 RustDesk server settings. Windows and macOS downloads and client commands have time limits,
 so a failed installation or configuration returns an error instead of waiting indefinitely.
 Linux still requires RustDesk to be installed beforehand.
+
+### Moving existing Windows installs to Chocolatey
+
+Windows devices where RustDesk was installed from the GitHub `.exe` are moved to Chocolatey
+automatically, because Chocolatey's installer cannot install over them (it fails with MSI error
+1603). Every five minutes MyPortal finds Windows devices with RustDesk, then for each one:
+
+- waits while the device is busy with another script or someone has a RustDesk session open;
+- backs up the current install, removes it, installs the Chocolatey `rustdesk` package, restores
+  the device's RustDesk ID and keys, and re-applies `RUSTDESK_CFG` and `RUSTDESK_OPTIONS`. If the
+  Chocolatey install fails, the previous install is put back so remote access keeps working;
+- stops without changing anything while a restart is pending, and tries again later.
+
+A device that fails is retried after 15 minutes, then 30 minutes, 1 hour and so on up to once a day,
+until it succeeds. Offline devices and busy devices are retried without increasing the delay. The
+last error is kept per device in `rmm_rustdesk_conversions`. Devices that do not have RustDesk are
+finished without changes. Setting `RUSTDESK_INSTALLER_URL` leaves existing installs as they are.
+The conversion uses the Chocolatey sources already configured on the device.
 
 ### macOS permissions
 
