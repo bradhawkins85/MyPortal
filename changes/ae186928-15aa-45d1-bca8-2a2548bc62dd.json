@@ -1,0 +1,7 @@
+{
+  "guid": "ae186928-15aa-45d1-bca8-2a2548bc62dd",
+  "occurred_at": "2026-12-09T07:05Z",
+  "change_type": "Fix",
+  "summary": "Patch runs that were waiting or retried when MyPortal updated now use the latest patch script, so a script fix takes effect straight away instead of the run failing with the old error.",
+  "content_hash": "9b65de90a97808f959277230d8e59b17285047e005d5fb32fe42f2fe605df2b0"
+}
