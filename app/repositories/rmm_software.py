@@ -69,6 +69,14 @@ async def create_deployment(*, package: dict[str, Any], company_id: int, action:
     )
 
 
+async def move_target_run(old_run_id: int, new_run_id: int) -> None:
+    """Point a deployment target at the run that retried its failed run."""
+
+    await db.execute(
+        "UPDATE rmm_software_deployment_targets SET run_id = %s WHERE run_id = %s", (new_run_id, old_run_id)
+    )
+
+
 async def add_target(deployment_id: int, *, agent_id: int | None, asset_id: int | None, device_name: str,
                      manager: str | None, run_id: int | None, skipped_reason: str | None) -> None:
     await db.execute(

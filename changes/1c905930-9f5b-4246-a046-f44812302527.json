@@ -1,0 +1,7 @@
+{
+  "guid": "1c905930-9f5b-4246-a046-f44812302527",
+  "occurred_at": "2026-12-09T06:56Z",
+  "change_type": "Feature",
+  "summary": "Recent runs on the Scripts page now offers Run now / Run next, and failed built-in actions such as commands, software deployments, patching and printer jobs can be retried with one click.",
+  "content_hash": "46e1258e29d159f52c50fc414e18c772a4b018450e6ffd8bfcc7d0dc00f29f93"
+}

@@ -1511,6 +1511,62 @@ async def reconcile_runs(agent: Mapping[str, Any], executing: Iterable[int]) -> 
     return lost
 
 
+# The automation tick clears values kept for Retry at most this often.
+REPLAY_PURGE_INTERVAL = timedelta(hours=1)
+_last_replay_purge: datetime | None = None
+
+
+async def purge_replay_values(now: datetime | None = None) -> None:
+    """Automation tick job: clear failed built-in runs' values past their retry window."""
+
+    global _last_replay_purge
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    if _last_replay_purge is not None and now - _last_replay_purge < REPLAY_PURGE_INTERVAL:
+        return
+    _last_replay_purge = now
+    await rmm_repo.purge_replay_values(now)
+
+
+# Built-in jobs a device runs one at a time: a retry waits until none is pending.
+_SINGLE_RUN_SOURCES = {"patch", "update_scan", "printer_scan", "tray_repair", "agent_uninstall"}
+
+
+async def retry_builtin_run(run: Mapping[str, Any], *, requested_by_user_id: int | None) -> int:
+    """Queue a failed built-in run (no saved script) again, exactly as it was sent.
+
+    Raises :class:`RunRequestError` when it cannot be retried."""
+
+    if not run.get("can_replay"):
+        raise RunRequestError({"run": "This run can no longer be retried. Start the action again instead."})
+    agent = await rmm_repo.get_agent(int(run["agent_id"])) if run.get("agent_id") is not None else None
+    if (
+        not agent
+        or str(agent.get("status") or "active") != "active"
+        or agent.get("company_id") is None
+        or int(agent["company_id"]) != int(run["company_id"])
+    ):
+        raise RunRequestError({"device": "The device's RMM agent is no longer active."})
+    source = str(run.get("run_source") or "")
+    if source in _SINGLE_RUN_SOURCES and await rmm_repo.has_active_source_run(int(agent["id"]), run_source=source):
+        raise RunRequestError({"run": "The same action is already waiting or running on this device."})
+    wait = int(run.get("queue_timeout_seconds") or 0)
+    expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + (
+        timedelta(seconds=wait) if wait else QUEUE_LIFETIME
+    )
+    run_id = await rmm_repo.replay_run(
+        int(run["id"]), requested_by_user_id=requested_by_user_id, expires_at=expires_at
+    )
+    if run_id is None:
+        raise RunRequestError({"run": "This run can no longer be retried. Start the action again instead."})
+    if source == "software":
+        from app.repositories import rmm_software as software_repo
+
+        # The deployment follows the retry, so its page shows the new attempt.
+        await software_repo.move_target_run(int(run["id"]), run_id)
+    notify_agent(int(agent["id"]))
+    return run_id
+
+
 async def abort_run(run: Mapping[str, Any], *, aborted_by: str | None) -> bool:
     """Stop a collected run now. The run is closed straight away, so the
     device's queue moves on, and its agent is told to end the script."""

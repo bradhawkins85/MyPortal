@@ -813,10 +813,12 @@
     if (companyRow && event.target.closest('button')) {
       config.asset_id = Number(companyRow.getAttribute('data-rmm-run-row-asset')) || null;
     }
-    const action = event.target.closest('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id], [data-rmm-run-next-id]');
+    const action = event.target.closest('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id], [data-rmm-run-next-id], [data-rmm-replay-run-id]');
     if (action && config.can_run) {
       event.preventDefault();
-      if (action.hasAttribute('data-rmm-run-next-id')) {
+      if (action.hasAttribute('data-rmm-replay-run-id')) {
+        replayRun(action.getAttribute('data-rmm-replay-run-id'), action);
+      } else if (action.hasAttribute('data-rmm-run-next-id')) {
         runNext(action.getAttribute('data-rmm-run-next-id'), action);
       } else if (action.hasAttribute('data-rmm-cancel-run-id')) {
         cancelRun(action.getAttribute('data-rmm-cancel-run-id'), action);
@@ -1285,6 +1287,24 @@
       }
       actionError(button, error.message);
     } finally {
+      button.disabled = false;
+    }
+  }
+
+  // Built-in actions (commands, deployments, patching…) are sent again as they were.
+  async function replayRun(runId, button) {
+    if (button.disabled) return;
+    const question = button.getAttribute('data-rmm-replay-confirm');
+    if (question && !window.confirm(question)) return;
+    button.disabled = true;
+    actionError(button, '');
+    try {
+      await api(forAsset('/api/rmm/runs/' + encodeURIComponent(runId) + '/replay'), { method: 'POST' });
+      button.hidden = true;
+      // The new attempt appears at the top of the list.
+      window.location.reload();
+    } catch (error) {
+      actionError(button, error.message);
       button.disabled = false;
     }
   }

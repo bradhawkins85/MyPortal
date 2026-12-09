@@ -294,7 +294,10 @@ async def scripts_page(request: Request, script: int | None = Query(default=None
     await rmm_repo.expire_stale_runs()
     scripts = await rmm_repo.list_scripts(company_id=company_id)
     agents = await rmm_repo.list_company_agents(company_id)
-    runs = [_serialise(run) for run in await rmm_repo.list_runs(company_id=company_id, limit=200)]
+    runs = [
+        _serialise(run)
+        for run in rmm_scripts.mark_run_next(await rmm_repo.list_runs(company_id=company_id, limit=200))
+    ]
     is_super_admin = bool(user.get("is_super_admin"))
     selected = await _script_detail(script, company_id, is_super_admin=is_super_admin) if script else None
     if selected:
@@ -992,6 +995,30 @@ async def run_next_api(run_id: int, request: Request, asset_id: int | None = Que
         entity_id=run_id, metadata={"company_id": company_id, "was_scheduled_for": _iso(run.get("scheduled_for"))},
     )
     return {"run": _serialise(await rmm_repo.get_run(run_id))}
+
+
+@router.post(
+    "/api/rmm/runs/{run_id:int}/replay",
+    summary="Retry a failed built-in run",
+    description=(
+        "Queues a failed, timed out, expired or aborted built-in run (a command, software deployment, patch, "
+        "Windows Update or printer job, tray repair or agent uninstall) again with the values it was sent with. "
+        "Each failure can be retried once, within 7 days. Saved scripts are retried through the run editor."
+    ),
+)
+async def replay_run_api(run_id: int, request: Request, asset_id: int | None = Query(default=None, ge=1)):
+    user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    run = await _company_run(run_id, company_id)
+    try:
+        new_run_id = await rmm_scripts.retry_builtin_run(run, requested_by_user_id=user.get("id"))
+    except rmm_scripts.RunRequestError as exc:
+        return JSONResponse({"detail": "; ".join(exc.errors.values()), "errors": exc.errors}, status_code=409)
+    await audit_service.record(
+        action="rmm.script.retry", request=request, user_id=user.get("id"), entity_type="rmm_script_run",
+        entity_id=new_run_id,
+        metadata={"company_id": company_id, "retried_run_id": run_id, "run_source": run.get("run_source")},
+    )
+    return {"run": _serialise(await rmm_repo.get_run(new_run_id)), "retried_run_id": run_id}
 
 
 @router.post("/api/rmm/runs/{run_id:int}/abort", summary="Abort a run, stopping the script if the device is running it")
