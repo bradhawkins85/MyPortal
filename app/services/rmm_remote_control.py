@@ -76,7 +76,7 @@ from app.repositories import assets as assets_repo
 from app.repositories import companies as companies_repo
 from app.core.config import get_settings
 from app.security.encryption import decrypt_secret, encrypt_secret
-from app.services import rmm_scripts, rmm_script_files
+from app.services import chocolatey_sources, rmm_scripts, rmm_script_files
 from app.services import meshcentral
 
 PROVIDERS = remote_repo.PROVIDERS
@@ -419,26 +419,39 @@ def _builtin_content(name: str) -> str:
     return (_BUILTIN_DIR / name).read_text(encoding="utf-8")
 
 
+def _windows_rustdesk_content(name: str) -> str:
+    """A Windows RustDesk script with the Chocolatey and RustDesk helpers it relies on."""
+
+    return "\n".join([chocolatey_sources.script(), _builtin_content("rustdesk_common.ps1"), _builtin_content(name)])
+
+
+def _rustdesk_script(name: str, label: str, language: str, content: str) -> dict[str, Any]:
+    return {
+        "id": None,
+        "name": label,
+        "path": f"builtin/{name}",
+        "language": language,
+        "content": content,
+        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+    }
+
+
 def builtin_rustdesk_script(agent: Mapping[str, Any]) -> dict[str, Any]:
     """MyPortal's own RustDesk activation script for the agent's operating system."""
 
     os_name = str(agent.get("os") or "windows").lower()
-    windows = os_name in {"windows", ""}
-    if windows:
+    if os_name in {"windows", ""}:
         name = "rustdesk_activate.ps1"
-    elif os_name in {"darwin", "macos"}:
-        name = "rustdesk_activate_macos.sh"
-    else:
-        name = "rustdesk_activate.sh"
-    content = _builtin_content(name)
-    return {
-        "id": None,
-        "name": "RustDesk (built-in)",
-        "path": f"builtin/{name}",
-        "language": "powershell" if windows else "bash",
-        "content": content,
-        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-    }
+        return _rustdesk_script(name, "RustDesk (built-in)", "powershell", _windows_rustdesk_content(name))
+    name = "rustdesk_activate_macos.sh" if os_name in {"darwin", "macos"} else "rustdesk_activate.sh"
+    return _rustdesk_script(name, "RustDesk (built-in)", "bash", _builtin_content(name))
+
+
+def builtin_rustdesk_conversion_script() -> dict[str, Any]:
+    """The Windows script that moves an existing RustDesk install under Chocolatey."""
+
+    name = "rustdesk_choco_convert.ps1"
+    return _rustdesk_script(name, "RustDesk to Chocolatey (built-in)", "powershell", _windows_rustdesk_content(name))
 
 
 def builtin_meshcentral_script(agent: Mapping[str, Any]) -> dict[str, Any]:
@@ -462,19 +475,27 @@ def builtin_meshcentral_script(agent: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _queue_builtin_rustdesk(agent: Mapping[str, Any], password: str, user_id: int | None) -> int:
-    script = rmm_scripts.always_run(builtin_rustdesk_script(agent), agent)
-    problem = rmm_scripts.device_problem(script, agent)
-    if problem:
-        raise RemoteControlError(problem)
+def _rustdesk_env() -> dict[str, str]:
+    """The server config and options every RustDesk script applies, from the .env file."""
+
     config = get_settings()
-    env = {"MYPORTAL_RUSTDESK_PASSWORD": password}
+    env: dict[str, str] = {}
     if (config.rustdesk_cfg or "").strip():
         env["RUSTDESK_CFG"] = config.rustdesk_cfg.strip()
     options = rustdesk_options()
     if options:
         # One key=value per line; each script applies them with --option.
         env["RUSTDESK_OPTIONS"] = "\n".join(f"{key}={value}" for key, value in options)
+    return env
+
+
+async def _queue_builtin_rustdesk(agent: Mapping[str, Any], password: str, user_id: int | None) -> int:
+    script = rmm_scripts.always_run(builtin_rustdesk_script(agent), agent)
+    problem = rmm_scripts.device_problem(script, agent)
+    if problem:
+        raise RemoteControlError(problem)
+    config = get_settings()
+    env = {"MYPORTAL_RUSTDESK_PASSWORD": password, **_rustdesk_env()}
     # Each script reads its own platform's installer override.
     installer_url = {
         "builtin/rustdesk_activate.ps1": config.rustdesk_installer_url,

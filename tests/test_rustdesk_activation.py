@@ -12,7 +12,9 @@ import pytest
 
 SHELL = shutil.which("pwsh") or shutil.which("powershell")
 pytestmark = pytest.mark.skipif(SHELL is None, reason="PowerShell is required")
-SCRIPT = Path(__file__).resolve().parents[1] / "app/services/rmm_builtin/rustdesk_activate.ps1"
+from app.services import rmm_remote_control
+
+CHOCO = "C:/mock/choco.exe-mock"
 
 MOCKS = r'''
 $global:testevents = [Collections.Generic.List[string]]::new()
@@ -25,7 +27,10 @@ $env:ProgramW6432 = $env:TEST_PROGRAMFILES
 ${env:ProgramFiles(x86)} = ''
 $global:testexe = Join-Path $env:ProgramFiles 'RustDesk/rustdesk.exe'
 function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) }
-function Get-Command { param($Name, $ErrorAction) }
+function Get-Command {
+    param($Name, $ErrorAction)
+    if ($Name -eq 'choco.exe') { return [pscustomobject]@{ Source = 'C:/mock/choco.exe-mock' } }
+}
 function Test-Path {
     param($LiteralPath)
     return $global:testinstalled -and $LiteralPath -eq $global:testexe
@@ -33,16 +38,6 @@ function Test-Path {
 function Start-Sleep {
     param($Seconds)
     if ($global:testserviceStatus -eq 'StartPending') { $global:testserviceStatus = 'Running' }
-}
-function Invoke-RestMethod {
-    param($Uri, $Headers, $TimeoutSec)
-    $global:testevents.Add('release')
-    if ($Uri -ne 'https://api.github.com/repos/rustdesk/rustdesk/releases/latest') { throw 'Wrong release endpoint' }
-    $assets = @('x86_64', 'x86', 'aarch64') | ForEach-Object {
-        [pscustomobject]@{ name = "rustdesk-9.8.7-$_.exe"; browser_download_url = "https://github.com/rustdesk/rustdesk/releases/download/9.8.7/rustdesk-9.8.7-$_.exe" }
-    }
-    if ($env:TEST_SCENARIO -eq 'missing-asset') { $assets = @() }
-    return [pscustomobject]@{ tag_name = '9.8.7'; assets = $assets }
 }
 function Invoke-WebRequest {
     param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec)
@@ -53,6 +48,17 @@ function Invoke-WebRequest {
 function Start-Process {
     param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, $RedirectStandardOutput, $RedirectStandardError)
     $action = $ArgumentList[0].Trim('"')
+    if ($FilePath -like '*choco.exe-mock') {
+        $global:testevents.Add("choco-$action")
+        $global:testinstalled = $true
+        if ($env:TEST_SCENARIO -eq 'installer-registers-service') { $global:testserviceInstalled = $true }
+        Set-Content -LiteralPath $RedirectStandardOutput -Value 'chocolatey output'
+        Set-Content -LiteralPath $RedirectStandardError -Value ''
+        $code = if ($env:TEST_SCENARIO -eq 'choco-failure') { 1603 } elseif ($env:TEST_SCENARIO -eq 'choco-reboot') { 3010 } else { 0 }
+        $process = [pscustomobject]@{ Id = 43; Handle = 43; ExitCode = $code }
+        $process | Add-Member ScriptMethod WaitForExit { param($Milliseconds) return $true }
+        return $process
+    }
     if ($action -eq '--option') {
         $optionKey = $ArgumentList[1].Trim('"')
         $optionValue = $ArgumentList[2].Trim('"')
@@ -113,11 +119,13 @@ Write-Output ('RESULT:' + (ConvertTo-Json -Compress -InputObject @{ events = @($
 
 
 def run_script(tmp_path, scenario, architecture="AMD64", override="", options=""):
+    script = tmp_path / "activate.ps1"
+    script.write_text(rmm_remote_control.builtin_rustdesk_script({"os": "windows"})["content"])
     harness = tmp_path / "harness.ps1"
     harness.write_text(MOCKS)
     env = {
         **os.environ,
-        "TEST_SCRIPT": str(SCRIPT),
+        "TEST_SCRIPT": str(script),
         "TEST_SCENARIO": scenario,
         "TEST_PROGRAMFILES": str(tmp_path / "Program Files"),
         "TEMP": str(tmp_path),
@@ -155,31 +163,38 @@ def test_options_are_applied_after_the_config_and_before_the_session(tmp_path):
 
 
 @pytest.mark.parametrize("architecture,asset", [("AMD64", "x86_64"), ("X86", "x86"), ("ARM64", "aarch64")])
-def test_missing_client_is_installed_before_configuration(tmp_path, architecture, asset):
+def test_missing_client_is_installed_with_chocolatey_before_configuration(tmp_path, architecture, asset):
     report, output = run_script(tmp_path, "missing", architecture)
     assert report["error"] is None
     assert report["events"] == [
-        "release", f"download:https://github.com/rustdesk/rustdesk/releases/download/9.8.7/rustdesk-9.8.7-{asset}.exe",
-        "--silent-install", "--install-service", "--config", "stop", "start", "--password", "--get-id",
+        "choco-install", "--install-service", "--config", "stop", "start", "--password", "--get-id",
     ]
+    assert not any(event.startswith("download:") for event in report["events"])
     assert "##myportal[session.id]=123456789" in output
 
 
-def test_installer_override_skips_github_discovery(tmp_path):
+def test_installer_override_downloads_instead_of_using_chocolatey(tmp_path):
     report, _ = run_script(tmp_path, "missing", override="https://downloads.example.com/custom.exe")
     assert report["error"] is None
     assert report["events"][0] == "download:https://downloads.example.com/custom.exe"
-    assert "release" not in report["events"]
+    assert "choco-install" not in report["events"]
+
+
+def test_chocolatey_restart_exit_code_is_a_successful_install(tmp_path):
+    report, output = run_script(tmp_path, "choco-reboot")
+    assert report["error"] is None
+    assert "##myportal[session.id]=123456789" in output
 
 
 @pytest.mark.parametrize("scenario,message", [
     ("download-failure", "Download failed"),
-    ("missing-asset", "no unique Windows"),
+    ("choco-failure", "failed during: Chocolatey installation of RustDesk"),
     ("config-failure", "failed during: server configuration"),
     ("command-timeout", "timed out during: server configuration"),
 ])
 def test_failures_return_an_error_without_a_ready_session(tmp_path, scenario, message):
-    report, output = run_script(tmp_path, scenario)
+    override = "https://downloads.example.com/custom.exe" if scenario == "download-failure" else ""
+    report, output = run_script(tmp_path, scenario, override=override)
     assert message in report["error"]
     assert "--password" not in report["events"]
     assert "##myportal[session.id]=" not in output
@@ -200,8 +215,7 @@ def test_service_started_by_the_installer_during_restart_is_accepted(tmp_path):
     report, output = run_script(tmp_path, "start-race")
     assert report["error"] is None
     assert report["events"] == [
-        "release", "download:https://github.com/rustdesk/rustdesk/releases/download/9.8.7/rustdesk-9.8.7-x86_64.exe",
-        "--silent-install", "--install-service", "--config", "stop", "start", "--password", "--get-id",
+        "choco-install", "--install-service", "--config", "stop", "start", "--password", "--get-id",
     ]
     assert "##myportal[session.id]=123456789" in output
 
