@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% block title %}RustDesk installations{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">RustDesk installations</span>{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Remote control settings", "type": "link", "href": "/rmm/remote-control"},
+    {"label": "Scripts", "type": "link", "href": "/rmm/scripts"},
+  ], menu_id="rmm-rustdesk-installs-actions") }}
+{% endblock %}
+
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}
+    <span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<section class="rmm-page rdi-page" data-rdi-page{% if blocked_reason %} data-rdi-blocked{% endif %}>
+  {{ counter_strip([
+    {"label": "Chocolatey", "value": report.chocolatey, "variant": "success"},
+    {"label": "Legacy", "value": report.legacy, "variant": ("warning" if report.legacy else "neutral")},
+    {"label": "Converting now", "value": report.converting, "variant": "info"},
+  ], total=report.total, total_label="Devices with RustDesk") }}
+
+  {% if blocked_reason %}
+  <p class="alert alert--warning" role="status">{{ blocked_reason }}</p>
+  {% endif %}
+
+  <section class="card card--panel" aria-labelledby="rdi-versions-heading">
+    <header class="card__header card__header--stacked"><div>
+      <h2 class="card__title" id="rdi-versions-heading">By version</h2>
+      <p class="card__subtitle">Each RustDesk version the devices report, newest first. Choose a version to show only its devices below.</p>
+    </div></header>
+    <div class="card__body">
+      {% if report.versions %}
+      <ul class="rdi-versions" aria-label="RustDesk versions">
+        {% for group in report.versions %}
+        <li class="rdi-versions__item">
+          <button type="button" class="rdi-versions__button" data-rdi-version="{{ group.version }}" aria-pressed="false" aria-controls="rmm-rustdesk-installs">
+            <span class="rdi-versions__name">{{ group.version }}</span>
+            <span class="rdi-versions__count">{{ group.total }} device{{ "" if group.total == 1 else "s" }}</span>
+          </button>
+          <ul class="rmm-chips" aria-label="Installation types for {{ group.version }}">
+            {% if group.chocolatey %}<li class="rmm-chip">{{ group.chocolatey }} Chocolatey</li>{% endif %}
+            {% if group.legacy %}<li class="rmm-chip rmm-chip--muted">{{ group.legacy }} Legacy</li>{% endif %}
+          </ul>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty-state">No device reports RustDesk yet. Devices appear here once their RMM agent sends a software inventory that lists RustDesk, or once someone connects to them with RustDesk.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="rdi-devices-heading">
+    <header class="card__header card__header--stacked"><div>
+      <h2 class="card__title" id="rdi-devices-heading">Devices</h2>
+      <p class="card__subtitle"><strong>Legacy</strong> installs came from the RustDesk installer MyPortal used to download from GitHub and are not yet confirmed to be under Chocolatey. <strong>Chocolatey</strong> installs are kept up to date with the device's other packages. Converting backs up the current install and its settings, installs RustDesk with Chocolatey and puts the old install back if that fails. Offline or in-use devices are tried again later.</p>
+    </div></header>
+    <div class="card__body">
+      {% if report.devices %}
+      {% set columns = [
+        {"key": "select", "label": "Select", "sortable": false, "filterable": false, "mobile_priority": "essential", "width": "3rem"},
+        {"key": "device", "label": "Device", "mobile_priority": "essential"},
+        {"key": "company", "label": "Company", "filter_options": "multiple"},
+        {"key": "version", "label": "Version", "filter_options": "multiple"},
+        {"key": "installation", "label": "Installation", "filter_options": "multiple", "mobile_priority": "essential"},
+        {"key": "conversion", "label": "Conversion", "filter_options": "multiple"},
+        {"key": "updated", "label": "Last checked", "sort_type": "date", "default_visible": false},
+        {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "mobile_priority": "essential"},
+      ] %}
+      <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" id="rdi-bulk-form" data-rdi-bulk-form
+            data-confirm="Convert the selected devices' RustDesk installs to Chocolatey?">
+        {% include "partials/csrf.html" %}
+      </form>
+      <div class="rdi-toolbar">
+        {{ table_toolbar("rmm-rustdesk-installs", search=true, search_placeholder="Find a device", columns=columns) }}
+        <div class="header-menu" data-header-menu data-table-bulk-actions="rmm-rustdesk-installs">
+          <button type="button" class="button button--ghost button--small header-menu__button" data-header-menu-toggle
+                  aria-haspopup="menu" aria-expanded="false" aria-controls="bulk-actions-menu-rmm-rustdesk-installs">
+            <span>Bulk actions</span>
+            <svg class="header-menu__chevron" aria-hidden="true" viewBox="0 0 20 20" width="14" height="14"><path fill="currentColor" d="M5.5 7.5 10 12l4.5-4.5z" /></svg>
+          </button>
+          <div id="bulk-actions-menu-rmm-rustdesk-installs" class="header-menu__panel" role="menu" data-header-menu-panel hidden>
+            <button type="submit" class="header-menu__item" role="menuitem" form="rdi-bulk-form" data-rdi-bulk-convert{% if blocked_reason %} disabled{% endif %}>Convert selected to Chocolatey</button>
+          </div>
+        </div>
+      </div>
+      <p class="form-help" role="status" aria-live="polite" data-rdi-selection>No devices selected.</p>
+      {% call data_table(columns, table_id="rmm-rustdesk-installs", columns=columns, aria_label="RustDesk installations", caption="RustDesk installations by device") %}
+        {% for item in report.devices %}
+        <tr data-rdi-row data-rdi-version-value="{{ item.version_label }}">
+          <td data-column-key="select">
+            {% if item.can_convert %}
+            <label class="visually-hidden" for="rdi-select-{{ item.agent_id }}">Select {{ item.name }}</label>
+            <input type="checkbox" id="rdi-select-{{ item.agent_id }}" name="agent_id" value="{{ item.agent_id }}" form="rdi-bulk-form" data-rdi-select>
+            {% endif %}
+          </td>
+          <td data-column-key="device">{% if item.asset_id %}<a href="/assets/{{ item.asset_id }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}{% if item.hostname and item.hostname != item.name %} <span class="text-muted">{{ item.hostname }}</span>{% endif %}</td>
+          <td data-column-key="company">{{ item.company_name or "—" }}</td>
+          <td data-column-key="version" data-value="{{ item.version_label }}">{{ item.version_label }}</td>
+          <td data-column-key="installation" data-value="{{ item.installation_label }}"><span class="status status--{{ 'success' if item.installation == 'chocolatey' else 'warning' }}">{{ item.installation_label }}</span></td>
+          <td data-column-key="conversion" data-value="{{ item.conversion_label }}">
+            <span class="status status--{{ item.conversion_variant }}"{% if item.last_error %} title="{{ item.last_error }}"{% endif %}>{{ item.conversion_label }}</span>
+            {% if item.last_error and item.conversion_status == "pending" %}<p class="form-help rdi-error">{{ item.last_error }}</p>{% endif %}
+          </td>
+          <td data-column-key="updated" data-value="{{ item.conversion_updated_at or '' }}">{{ utc(item.conversion_updated_at) }}</td>
+          <td data-column-key="actions">
+            {% if item.can_convert and not blocked_reason %}
+            <details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
+              <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ item.name }}">Actions <span aria-hidden="true">▾</span></summary>
+              <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ item.name }}">
+                <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" class="rmm-menu__form"
+                      data-confirm="Convert RustDesk on {{ item.name }} to Chocolatey?">
+                  {% include "partials/csrf.html" %}
+                  <input type="hidden" name="agent_id" value="{{ item.agent_id }}">
+                  <button class="dropdown__item" role="menuitem" type="submit">Convert to Chocolatey</button>
+                </form>
+                {% if item.asset_id %}<a class="dropdown__item" role="menuitem" href="/assets/{{ item.asset_id }}">Open asset</a>{% endif %}
+              </div>
+            </details>
+            {% elif item.asset_id %}
+            <a class="button button--ghost button--small" href="/assets/{{ item.asset_id }}">Open asset</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      {% endcall %}
+      {% else %}
+      <p class="empty-state">No devices with RustDesk yet. This list fills in as RMM agents report their installed software.</p>
+      {% endif %}
+    </div>
+  </section>
+</section>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/rmm_rustdesk_installs.js') }}" defer></script>
+{% endblock %}

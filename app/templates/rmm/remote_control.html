@@ -4,7 +4,10 @@
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}">{% endblock %}
 {% block header_title %}<span class="header__title-text">Remote control</span>{% endblock %}
 {% block header_actions %}
-  {{ page_header_actions([{"label": "Scripts", "type": "link", "href": "/rmm/scripts"}], menu_id="rmm-remote-actions") }}
+  {{ page_header_actions([
+    {"label": "RustDesk installations", "type": "link", "href": "/rmm/remote-control/rustdesk-installs"},
+    {"label": "Scripts", "type": "link", "href": "/rmm/scripts"},
+  ], menu_id="rmm-remote-actions") }}
 {% endblock %}
 {% block content %}
 <section class="rmm-page">

@@ -85,3 +85,57 @@ async def asset_has_live_session(asset_id: int, now: datetime | None = None) -> 
         (asset_id, now or _utcnow()),
     )
     return row is not None
+
+
+async def list_installations() -> list[dict[str, Any]]:
+    """Active agents with RustDesk, their reported version and conversion state."""
+
+    return list(await db.fetch_all(
+        "SELECT a.id AS agent_id, a.hostname, a.os, a.last_seen_utc, a.asset_id, a.company_id, "
+        "s.name AS asset_name, co.name AS company_name, "
+        "(SELECT MAX(sw.version) FROM rmm_device_software sw WHERE sw.agent_id = a.id "
+        "AND LOWER(sw.name) LIKE 'rustdesk%%') AS version, "
+        "c.status AS conversion_status, c.outcome, c.attempts, c.last_error, c.next_attempt_at, "
+        "c.updated_at AS conversion_updated_at "
+        "FROM rmm_agents a "
+        "LEFT JOIN rmm_rustdesk_conversions c ON c.agent_id = a.id "
+        "LEFT JOIN assets s ON s.id = a.asset_id "
+        "LEFT JOIN companies co ON co.id = a.company_id "
+        "WHERE a.status = 'active' AND ("
+        "EXISTS (SELECT 1 FROM rmm_device_software sw2 WHERE sw2.agent_id = a.id AND LOWER(sw2.name) LIKE 'rustdesk%%') "
+        "OR (c.agent_id IS NOT NULL AND COALESCE(c.outcome, '') <> 'absent')) "
+        "ORDER BY co.name, s.name, a.hostname, a.id",
+        (),
+    ))
+
+
+async def request_now(agent_ids: list[int], now: datetime | None = None) -> None:
+    """Make each agent's conversion due now, starting it afresh unless a run is under way."""
+
+    if not agent_ids:
+        return
+    now = now or _utcnow()
+    for agent_id in agent_ids:
+        if db.is_sqlite():
+            await db.execute(
+                "INSERT OR IGNORE INTO rmm_rustdesk_conversions (agent_id, status, attempts, next_attempt_at) "
+                "VALUES (%s, 'pending', 0, %s)",
+                (agent_id, now),
+            )
+        else:
+            await db.execute(
+                "INSERT IGNORE INTO rmm_rustdesk_conversions (agent_id, status, attempts, next_attempt_at) "
+                "VALUES (%s, 'pending', 0, %s)",
+                (agent_id, now),
+            )
+    placeholders = ", ".join(["%s"] * len(agent_ids))
+    await db.execute(
+        "UPDATE rmm_rustdesk_conversions SET status = 'pending', attempts = 0, next_attempt_at = %s, "
+        "outcome = NULL, last_error = NULL, updated_at = %s "
+        "WHERE status <> 'running' AND agent_id IN (" + placeholders + ")",
+        (now, now, *agent_ids),
+    )
+
+
+async def get(agent_id: int) -> dict[str, Any] | None:
+    return await db.fetch_one("SELECT * FROM rmm_rustdesk_conversions WHERE agent_id = %s", (agent_id,))

@@ -158,3 +158,115 @@ async def test_seed_picks_windows_agents_with_rustdesk_once(sqlite_db, monkeypat
     assert await real_repo.list_due(NOW + timedelta(seconds=1), 10) == []
     assert not await real_repo.agent_has_active_run(first["agent_id"])
     assert not await real_repo.asset_has_live_session(10, NOW)
+
+
+# --- RustDesk installations page ---------------------------------------------
+
+
+async def _conversion_table(sqlite_db, monkeypatch):
+    from app.core.database import db as real_db
+
+    monkeypatch.setattr(real_repo, "db", sqlite_db)
+    sql = real_db._adapt_sql_for_sqlite((ROOT / "migrations/633_rmm_rustdesk_conversions.sql").read_text())
+    for statement in [part for part in sql.split(";") if part.strip()]:
+        await sqlite_db.execute(statement)
+
+
+@pytest.mark.anyio
+async def test_installations_list_versions_and_kind(sqlite_db, monkeypatch):
+    await _conversion_table(sqlite_db, monkeypatch)
+    legacy, _ = await _enrol(None, tray_id=5, asset_id=10, uid="agent-uid-0001")
+    choco, _ = await _enrol(None, tray_id=6, asset_id=11, uid="agent-uid-0002")
+    without, _ = await _enrol(None, tray_id=7, asset_id=20, uid="agent-uid-0003")
+    for agent_id, version in ((legacy["agent_id"], "1.4.9"), (choco["agent_id"], "1.4.10")):
+        await sqlite_db.execute(
+            "INSERT INTO rmm_device_software (agent_id, name, version) VALUES (%s, %s, %s)", (agent_id, "RustDesk", version),
+        )
+    await sqlite_db.execute("INSERT INTO rmm_device_software (agent_id, name) VALUES (%s, %s)", (without["agent_id"], "Notepad++"))
+    await real_repo.seed(NOW)
+    await real_repo.mark_done(choco["agent_id"], "converted")
+
+    report = await conversion.list_installations()
+    by_agent = {item["agent_id"]: item for item in report["devices"]}
+    assert set(by_agent) == {legacy["agent_id"], choco["agent_id"]}
+    assert by_agent[legacy["agent_id"]]["installation_label"] == "Legacy"
+    assert by_agent[legacy["agent_id"]]["can_convert"] and by_agent[legacy["agent_id"]]["name"] == "PC-01"
+    assert by_agent[choco["agent_id"]]["installation_label"] == "Chocolatey"
+    assert not by_agent[choco["agent_id"]]["can_convert"]
+    assert [group["version"] for group in report["versions"]] == ["1.4.10", "1.4.9"]
+    assert (report["total"], report["chocolatey"], report["legacy"]) == (2, 1, 1)
+
+
+@pytest.mark.anyio
+async def test_convert_now_restarts_the_conversion_and_queues_it(sqlite_db, monkeypatch):
+    await _conversion_table(sqlite_db, monkeypatch)
+    agent, _ = await _enrol(None, tray_id=5, asset_id=10, uid="agent-uid-0001")
+    mac, _ = await _enrol(None, tray_id=6, asset_id=11, uid="agent-uid-0002", os_name="macos")
+    agent_id = agent["agent_id"]
+    await real_repo.request_now([agent_id], NOW)
+    await real_repo.mark_retry(agent_id, next_attempt_at=NOW + timedelta(hours=8), error="failed", count_attempt=True)
+    queued = []
+
+    async def queue(row):
+        queued.append(row["id"])
+        return 4242
+
+    monkeypatch.setattr(conversion, "_queue", queue)
+    result = await conversion.convert_now([agent_id, mac["agent_id"], 999, agent_id], NOW)
+    assert result == {"queued": [agent_id], "skipped": [mac["agent_id"], 999]}
+    assert queued == [agent_id]
+    row = await real_repo.get(agent_id)
+    assert (row["status"], row["last_run_id"], row["attempts"], row["last_error"]) == ("running", 4242, 0, None)
+    # A conversion already under way is left alone.
+    result = await conversion.convert_now([agent_id], NOW)
+    assert result == {"queued": [], "skipped": [agent_id]}
+    assert queued == [agent_id]
+
+
+def test_conversion_labels():
+    describe = conversion._describe
+    base = {"agent_id": 1, "os": "windows", "hostname": "PC"}
+    assert describe({**base, "conversion_status": None})["conversion_label"] == "Not checked yet"
+    assert describe({**base, "conversion_status": "pending", "last_error": "x"})["conversion_label"] == "Retrying"
+    assert describe({**base, "conversion_status": "done", "outcome": "managed"})["installation"] == "chocolatey"
+    kept = describe({**base, "conversion_status": "done", "outcome": "unmanaged-by-choice"})
+    assert kept["installation"] == "legacy" and kept["can_convert"]
+    assert not describe({**base, "os": "linux"})["can_convert"]
+    assert not describe({**base, "conversion_status": "running"})["can_convert"]
+
+
+def test_conversion_is_blocked_while_the_legacy_installer_is_configured(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "")
+    assert conversion.conversion_blocked_reason() is None
+    monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "https://downloads.example.com/rustdesk.exe")
+    assert "RUSTDESK_INSTALLER_URL" in conversion.conversion_blocked_reason()
+
+
+def test_installations_page_renders_rows_and_actions():
+    from tests.test_rmm_scripts import _environment
+
+    env = _environment()
+    env.globals["static_url"] = lambda path: path
+    item = conversion._describe({"agent_id": 3, "os": "windows", "hostname": "PC-01", "asset_name": "PC-01", "asset_id": 10,
+                                 "company_name": "Contoso", "version": "1.4.9", "conversion_status": "pending"})
+    done = conversion._describe({"agent_id": 4, "os": "windows", "hostname": "PC-02", "asset_id": 11, "version": "1.4.10",
+                                 "conversion_status": "done", "outcome": "converted"})
+    report = {"devices": [item, done], "versions": [{"version": "1.4.10", "total": 1, "chocolatey": 1, "legacy": 0},
+                                                  {"version": "1.4.9", "total": 1, "chocolatey": 0, "legacy": 1}],
+              "total": 2, "chocolatey": 1, "legacy": 1, "converting": 0}
+    html = env.get_template("rmm/rustdesk_installs.html").render(report=report, blocked_reason=None, csrf_token="t")
+    assert 'action="/rmm/remote-control/rustdesk-installs/convert"' in html
+    assert 'name="agent_id" value="3" form="rdi-bulk-form"' in html
+    assert 'value="4" form="rdi-bulk-form"' not in html
+    assert "Convert selected to Chocolatey" in html and "Convert to Chocolatey" in html
+    assert 'data-rdi-version="1.4.9"' in html
+
+    blocked = env.get_template("rmm/rustdesk_installs.html").render(report=report, blocked_reason="Blocked by env", csrf_token="t")
+    assert "Blocked by env" in blocked and "Convert to Chocolatey<" not in blocked
+
+
+def test_remote_control_page_links_to_installations():
+    template = (ROOT / "app/templates/rmm/remote_control.html").read_text()
+    assert "/rmm/remote-control/rustdesk-installs" in template
