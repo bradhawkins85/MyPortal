@@ -16,12 +16,15 @@ from app.repositories import rmm_targeting as targeting_repo
 from app.services.rmm_scripts import RunRequestError
 from app.services import chocolatey_sources
 
+# How a policy's installed application name is compared with device inventory.
+DISPLAY_NAME_MATCHES = {"is": "Is exactly", "starts_with": "Starts with", "contains": "Contains"}
 PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 UPDATE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 QUALITY_CATEGORIES = ("Security Updates", "Critical Updates", "Update Rollups", "Updates", "Definition Updates")
 # Driver updates are opt-in: a policy installs them only when "Drivers" is selected.
 CATEGORIES = {*QUALITY_CATEGORIES, "Drivers"}
 DEFAULTS = {"name": "", "scope": "company", "kind": "windows", "package_id": "", "display_name": "",
+            "display_name_match": "is",
             "cron": "0 2 * * 0", "timezone": "", "target_mode": "all", "target_rules": None,
             "is_enabled": True, "categories": ["Security Updates", "Critical Updates"], "deferral_days": 0,
             "reboot_mode": "never", "active_start": 8, "active_end": 18, "reboot_delay_minutes": 15,
@@ -91,8 +94,13 @@ def validate(payload: Mapping[str, Any], company_id: int, super_admin: bool) -> 
     display_name = str(payload.get("display_name") or "").strip()
     if kind == "chocolatey" and not PACKAGE.fullmatch(package):
         errors["package_id"] = "Enter an exact Chocolatey package ID, such as googlechrome."
-    if kind == "chocolatey" and (not display_name or len(display_name) > 255):
-        errors["display_name"] = "Enter the exact installed application display name."
+    if kind == "chocolatey" and len(display_name) > 255:
+        errors["display_name"] = "Enter an installed application name up to 255 characters."
+    elif kind == "chocolatey" and not display_name and flag(payload.get("install_missing")):
+        errors["display_name"] = "Enter the installed application name to install it where it is missing."
+    display_match = str(payload.get("display_name_match") or "is")
+    if kind == "chocolatey" and display_match not in DISPLAY_NAME_MATCHES:
+        errors["display_name_match"] = "Choose how the application name should be matched."
     if payload.get("target_mode", "all") not in {"all", "rules"}:
         errors["target_mode"] = "Choose all devices or advanced rules."
     rules = targeting.parse_rules(payload, errors)
@@ -128,6 +136,9 @@ def validate(payload: Mapping[str, Any], company_id: int, super_admin: bool) -> 
         settings["reboot_mode"] = mode
     else:
         settings = {"display_name": display_name, "install_missing": flag(payload.get("install_missing"))}
+        # Stored only when not an exact match, so earlier policies stay valid.
+        if display_name and display_match in DISPLAY_NAME_MATCHES and display_match != "is":
+            settings["display_name_match"] = display_match
         # Stored only when on, so policies saved before these options existed stay valid.
         for key in ("ignore_pending_reboots", "ignore_checksums"):
             if flag(payload.get(key)):

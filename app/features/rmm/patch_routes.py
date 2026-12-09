@@ -75,6 +75,7 @@ async def render(request, context, editing=None, errors=None):
                "is_super_admin": bool(user.get("is_super_admin")), "editing": editing, "errors": errors or {},
                "blocks": blocks, "feature_releases": patching.FEATURE_RELEASE_OPTIONS,
                "deployment_windows": patching.DEPLOYMENT_WINDOW_OPTIONS,
+               "display_name_matches": patching.DISPLAY_NAME_MATCHES,
                "policy_templates": [{"key": key, "name": sample["name"], "description": sample["description"]}
                                     for key, sample in patching.POLICY_TEMPLATES.items()] if can_edit else [],
                "categories": sorted(patching.CATEGORIES)})

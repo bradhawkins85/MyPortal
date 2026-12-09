@@ -236,7 +236,7 @@ def test_template_renders_both_forms_and_permissions():
     # Render the real content block, avoiding unrelated base-template context.
     template = env.get_template('rmm/patching.html')
     for kind in ['windows', 'chocolatey']:
-        context = template.new_context({'editing': payload(kind=kind), 'errors': {}, 'categories': sorted(patch.CATEGORIES),
+        context = template.new_context({'editing': payload(kind=kind), 'errors': {}, 'display_name_matches': patch.DISPLAY_NAME_MATCHES, 'categories': sorted(patch.CATEGORIES),
                                        'csrf_token': 'test', 'is_super_admin': True, 'policies': []})
         html = ''.join(template.blocks['content'](context))
         assert 'data-rmm-rule-builder' in html and 'name="csrf_token"' in html
@@ -283,6 +283,26 @@ def test_app_policy_ignore_options_are_saved_only_when_on():
                                    'ignore_pending_reboots': True, 'ignore_checksums': True}
     # Windows Update policies do not take the application-only options.
     assert 'ignore_checksums' not in patch.validate(payload(ignore_checksums='1'), 1, False)['settings']
+
+
+def test_app_policy_name_match_operator():
+    base = payload(kind='chocolatey', package_id='zoom', display_name='Zoom Workplace')
+    assert 'display_name_match' not in patch.validate({**base, 'display_name_match': 'is'}, 1, False)['settings']
+    for operator in ('starts_with', 'contains'):
+        values = patch.validate({**base, 'display_name_match': operator}, 1, False)
+        assert values['settings']['display_name_match'] == operator
+        assert patch.valid_saved({**values, 'company_id': 1})
+    with pytest.raises(RunRequestError) as error:
+        patch.validate({**base, 'display_name_match': 'regex'}, 1, False)
+    assert 'display_name_match' in error.value.errors
+
+
+def test_app_policy_installed_name_is_optional():
+    base = payload(kind='chocolatey', package_id='zoom', display_name='', display_name_match='contains')
+    assert patch.validate(base, 1, False)['settings'] == {'display_name': '', 'install_missing': False}
+    with pytest.raises(RunRequestError) as error:
+        patch.validate({**base, 'install_missing': '1'}, 1, False)
+    assert 'display_name' in error.value.errors
 
 
 def test_app_policies_saved_before_the_ignore_options_stay_valid():
@@ -430,7 +450,8 @@ def test_policy_editor_shows_the_deployment_window():
     context = template.new_context({'editing': payload(deployment_window_minutes=90), 'errors': {},
                                     'categories': sorted(patch.CATEGORIES), 'csrf_token': 'test',
                                     'is_super_admin': True, 'policies': [],
-                                    'deployment_windows': patch.DEPLOYMENT_WINDOW_OPTIONS})
+                                    'deployment_windows': patch.DEPLOYMENT_WINDOW_OPTIONS,
+                                    'display_name_matches': patch.DISPLAY_NAME_MATCHES})
     html = ''.join(template.blocks['content'](context))
     assert 'name="deployment_window_minutes"' in html
     assert '<option value="90" selected>90 minutes</option>' in html
