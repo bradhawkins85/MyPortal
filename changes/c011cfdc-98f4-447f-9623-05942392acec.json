@@ -1,0 +1,7 @@
+{
+  "guid": "c011cfdc-98f4-447f-9623-05942392acec",
+  "occurred_at": "2026-12-09T06:32Z",
+  "change_type": "Feature",
+  "summary": "Scheduled or waiting scripts in an asset's Scripts list now offer Run now / Run next, which skips the scheduled time and runs the script ahead of other scripts queued for that device.",
+  "content_hash": "cf78e4b3cc7bde84fd97ac771f81f387248d711f7722150b6fbf4ce06c92d494"
+}
