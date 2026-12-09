@@ -567,7 +567,18 @@ such runs still end as **Timed out** once the script's timeout and five minutes 
 editor with the original device, timeout, run as setting and saved inputs selected. Review the values and
 re-enter any secret values typed directly into the previous run; variable references are
 kept and resolved again. Retrying uses the current script and creates a new manual attempt,
-keeping the original result in history. Run, run now/next, cancel and abort actions require Scripts write access.
+keeping the original result in history. Run, run now/next, retry, cancel and abort actions require Scripts write access.
+
+Built-in actions that have no saved script, such as commands, software deployments, patching and
+application upgrades, Windows Update scans and installs, printer scans and printer changes, tray agent
+repairs and agent uninstalls, also offer **Retry** when they fail, time out, expire or are aborted.
+It sends the action to the device again exactly as before, without opening the editor, and the new
+attempt appears at the top of the list (a software deployment's page follows the new attempt).
+Each failure can be retried once, for 7 days; after that, start the action again from where it was
+started. Patch jobs are still checked against the current policies and Chocolatey sources when the
+device collects them. Remote control sessions are not retried this way; choose **Connect** to start
+a new session. Retry appears in both the asset's Scripts list and **Recent runs** on the Scripts page,
+which also offers **Run now** and **Run next** for waiting runs.
 
 ### Execute a command
 

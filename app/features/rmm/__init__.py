@@ -139,12 +139,14 @@ rmm_scripts.register_poll_provider(
     watch=rmm_live.watch_agent_for_offers, unwatch=rmm_live.unwatch_agent_for_offers,
 )
 rmm_automation.register_tick_job(rmm_live.sweep)
+# Failed built-in runs keep their values for Retry for a week, then they are cleared.
+rmm_automation.register_tick_job(rmm_scripts.purge_replay_values)
 # Onboarding steps can install Chocolatey packages through the patch job.
 rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids, queue=rmm_software_updates.queue_apps)
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.44.0",
+    version="1.45.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

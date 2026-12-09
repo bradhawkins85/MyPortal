@@ -121,14 +121,15 @@ async def test_expiry_is_one_update_and_preserves_live_runs(database):
     now = datetime(2026, 10, 15, 12)
     database.connection.execute(
         "CREATE TABLE rmm_script_runs (id INTEGER, status TEXT, expires_at TEXT, "
-        "error_message TEXT, completed_at TEXT, payload_encrypted TEXT)"
+        "error_message TEXT, completed_at TEXT, payload_encrypted TEXT, "
+        "script_id INTEGER, onboarding_run_id INTEGER, run_source TEXT)"
     )
     rows = [(number, status, now - timedelta(minutes=1))
             for number, status in enumerate(["queued", "dispatched", "running"] * 200, 1)]
     rows += [(601, "queued", now + timedelta(minutes=1)), (602, "completed", now - timedelta(minutes=1)),
              (603, "cancelled", now - timedelta(minutes=1)), (604, "running", None), (605, "queued", now)]
     database.connection.executemany(
-        "INSERT INTO rmm_script_runs VALUES (?, ?, ?, NULL, NULL, 'secret')",
+        "INSERT INTO rmm_script_runs VALUES (?, ?, ?, NULL, NULL, 'secret', 1, NULL, 'manual')",
         [(number, status, str(expiry) if expiry is not None else None) for number, status, expiry in rows],
     )
     assert await rmm.expire_stale_runs(now) == 600

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Iterable
 from weakref import WeakValueDictionary
 
@@ -17,6 +17,18 @@ _dispatch_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 FINISHED_RUN_STATUSES = ("completed", "failed", "timed_out", "cancelled", "expired", "aborted")
 # The asset page lists a device's whole script history up to this many runs.
 ASSET_RUN_HISTORY_LIMIT = 5000
+# Finished runs that can be tried again.
+RETRYABLE_RUN_STATUSES = ("expired", "timed_out", "failed", "aborted")
+# Built-in runs (no saved script) that Retry sends again exactly as they were.
+# The SQL that keeps their values on failure lists the same sources literally.
+# Remote control (one-time session passwords), the RustDesk move under
+# Chocolatey (it retries itself) and onboarding steps are left out.
+REPLAYABLE_RUN_SOURCES = (
+    "command", "software", "patch", "update_scan", "printer_scan", "printer_action",
+    "tray_repair", "agent_uninstall",
+)
+# How long a failed built-in run keeps its encrypted values so it can be retried.
+REPLAY_RETENTION = timedelta(days=7)
 
 # Fixed SQL fragments naming what queued a run (manual, schedule or onboarding).
 _RUN_SOURCE_COLUMNS = "r.run_source, r.schedule_id, r.onboarding_run_id, r.run_as, s.name AS schedule_name"
@@ -74,6 +86,14 @@ def _run_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
         run["inputs"] = _decode_json(run.pop("inputs_json"), [])
     if "custom_values_json" in run:
         run["custom_values"] = _decode_json(run.pop("custom_values_json"), [])
+    if "has_payload" in run:
+        run["can_replay"] = bool(
+            run.pop("has_payload")
+            and run.get("script_id") is None
+            and run.get("onboarding_run_id") is None
+            and run.get("run_source") in REPLAYABLE_RUN_SOURCES
+            and run.get("status") in RETRYABLE_RUN_STATUSES
+        )
     if "scheduled_for" in run:
         scheduled_for = run["scheduled_for"]
         if isinstance(scheduled_for, str):
@@ -618,7 +638,8 @@ async def get_run(run_id: int) -> dict[str, Any] | None:
         "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
         "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
         "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
+        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, "
+        "(r.payload_encrypted IS NOT NULL) AS has_payload, a.name AS asset_name, u.email AS requested_by_email, "
         f"{_RUN_SOURCE_COLUMNS}, "  # nosec B608 - fixed column list
         "r.inputs_json, r.stdout, r.stderr, r.custom_values_json, r.content_sha256 FROM "
         f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
@@ -648,7 +669,8 @@ async def list_runs(
             "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
             "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
             "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
+            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, "
+        "(r.payload_encrypted IS NOT NULL) AS has_payload, a.name AS asset_name, u.email AS requested_by_email, "
             f"{_RUN_SOURCE_COLUMNS} FROM "  # nosec B608 - fixed column list
             f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
             "WHERE r.company_id = %s ORDER BY r.queued_at DESC, r.id DESC "
@@ -660,7 +682,8 @@ async def list_runs(
             "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
             "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
             "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
+            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, "
+        "(r.payload_encrypted IS NOT NULL) AS has_payload, a.name AS asset_name, u.email AS requested_by_email, "
             f"{_RUN_SOURCE_COLUMNS} FROM "  # nosec B608 - fixed column list
             f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
             "WHERE r.company_id = %s AND r.asset_id = %s ORDER BY r.queued_at "
@@ -679,7 +702,8 @@ async def list_script_runs(script_id: int, *, company_id: int | None, limit: int
         "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "  # nosec B608
         "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
         "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
+        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, "
+        "(r.payload_encrypted IS NOT NULL) AS has_payload, a.name AS asset_name, u.email AS requested_by_email, "
         "co.name AS company_name, " + _RUN_SOURCE_COLUMNS + " FROM rmm_script_runs r "
         "LEFT JOIN assets a ON a.id = r.asset_id LEFT JOIN companies co ON co.id = r.company_id "
         + _RUN_SOURCE_JOINS + " "
@@ -866,13 +890,17 @@ async def finish_run(
     custom_values: list[dict[str, Any]],
     error_message: str | None,
 ) -> None:
-    """Store the result and clear the encrypted values the agent no longer needs."""
+    """Store the result and clear the encrypted values the agent no longer needs
+    (a failed built-in run keeps them for a while, so it can be retried)."""
 
     await db.execute(
         "UPDATE rmm_script_runs SET status = %s, exit_code = %s, stdout = %s, stderr = %s, "
-        "custom_values_json = %s, error_message = %s, completed_at = %s, payload_encrypted = NULL "
-        "WHERE id = %s",
-        (status, exit_code, stdout, stderr, json.dumps(custom_values), error_message, _utcnow(), run_id),
+        "custom_values_json = %s, error_message = %s, completed_at = %s, "
+        "payload_encrypted = CASE WHEN %s IN ('failed', 'timed_out') AND script_id IS NULL "
+        "AND onboarding_run_id IS NULL AND run_source IN ('command', 'software', 'patch', 'update_scan', "
+        "'printer_scan', 'printer_action', 'tray_repair', 'agent_uninstall') "
+        "THEN payload_encrypted ELSE NULL END WHERE id = %s",
+        (status, exit_code, stdout, stderr, json.dumps(custom_values), error_message, _utcnow(), status, run_id),
     )
 
 
@@ -939,6 +967,43 @@ async def run_next(run_id: int) -> bool:
     return moved > 0
 
 
+async def replay_run(run_id: int, *, requested_by_user_id: int | None, expires_at: datetime) -> int | None:
+    """Queue a failed built-in run again with the values it was sent with.
+
+    The values move to the new run, so each failure is retried once; ``None``
+    when the run has none left (already retried, or kept past REPLAY_RETENTION)."""
+
+    row = await db.fetch_one(
+        "SELECT script_name, script_path, language, script_content, content_sha256, agent_id, company_id, "
+        "asset_id, inputs_json, payload_encrypted, timeout_seconds, run_source, allow_parallel, run_anyway, "
+        "run_as, queue_timeout_seconds FROM rmm_script_runs WHERE id = %s AND payload_encrypted IS NOT NULL "
+        "AND script_id IS NULL AND status IN ('expired', 'timed_out', 'failed', 'aborted')",
+        (run_id,),
+    )
+    if not row:
+        return None
+    claimed = await db.execute_rowcount(
+        "UPDATE rmm_script_runs SET payload_encrypted = NULL WHERE id = %s AND payload_encrypted IS NOT NULL",
+        (run_id,),
+    )
+    if not claimed:
+        return None
+    return await db.execute_returning_lastrowid(
+        "INSERT INTO rmm_script_runs (script_id, script_name, script_path, language, script_content, "
+        "content_sha256, agent_id, company_id, asset_id, requested_by_user_id, status, inputs_json, "
+        "payload_encrypted, timeout_seconds, queued_at, expires_at, run_source, allow_parallel, run_anyway, "
+        "run_as, queue_timeout_seconds) "
+        "VALUES (NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            row["script_name"], row["script_path"], row["language"], row["script_content"],
+            row["content_sha256"], row["agent_id"], row["company_id"], row["asset_id"], requested_by_user_id,
+            row["inputs_json"], row["payload_encrypted"], row["timeout_seconds"], _utcnow(), expires_at,
+            row["run_source"], row["allow_parallel"], row["run_anyway"], row["run_as"],
+            row["queue_timeout_seconds"],
+        ),
+    )
+
+
 async def cancel_run(run_id: int) -> bool:
     """Cancel a run the device has not collected yet."""
 
@@ -955,7 +1020,10 @@ async def abort_run(run_id: int, *, error_message: str) -> bool:
 
     aborted = await db.execute_rowcount(
         "UPDATE rmm_script_runs SET status = 'aborted', error_message = %s, completed_at = %s, "
-        "payload_encrypted = NULL WHERE id = %s AND status IN ('dispatched', 'running')",
+        "payload_encrypted = CASE WHEN script_id IS NULL AND onboarding_run_id IS NULL AND run_source IN ("
+        "'command', 'software', 'patch', 'update_scan', 'printer_scan', 'printer_action', 'tray_repair', "
+        "'agent_uninstall') THEN payload_encrypted ELSE NULL END "
+        "WHERE id = %s AND status IN ('dispatched', 'running')",
         (error_message, _utcnow(), run_id),
     )
     return aborted > 0
@@ -992,7 +1060,10 @@ async def fail_lost_run(run_id: int, *, error_message: str) -> bool:
 
     failed = await db.execute_rowcount(
         "UPDATE rmm_script_runs SET status = 'failed', error_message = %s, completed_at = %s, "
-        "payload_encrypted = NULL WHERE id = %s AND status IN ('dispatched', 'running')",
+        "payload_encrypted = CASE WHEN script_id IS NULL AND onboarding_run_id IS NULL AND run_source IN ("
+        "'command', 'software', 'patch', 'update_scan', 'printer_scan', 'printer_action', 'tray_repair', "
+        "'agent_uninstall') THEN payload_encrypted ELSE NULL END "
+        "WHERE id = %s AND status IN ('dispatched', 'running')",
         (error_message, _utcnow(), run_id),
     )
     return failed > 0
@@ -1008,10 +1079,23 @@ async def expire_stale_runs(now: datetime | None = None) -> int:
         "THEN 'The device did not collect the script before it expired.' "
         "ELSE 'The device did not report a result in time.' END, "
         "status = CASE WHEN status = 'queued' THEN 'expired' ELSE 'timed_out' END, "
-        "completed_at = %s, payload_encrypted = NULL "
+        "completed_at = %s, payload_encrypted = CASE WHEN script_id IS NULL AND onboarding_run_id IS NULL "
+        "AND run_source IN ('command', 'software', 'patch', 'update_scan', 'printer_scan', 'printer_action', "
+        "'tray_repair', 'agent_uninstall') THEN payload_encrypted ELSE NULL END "
         "WHERE status IN ('queued', 'dispatched', 'running') "
         "AND expires_at IS NOT NULL AND expires_at < %s",
         (now, now),
+    )
+
+
+async def purge_replay_values(now: datetime | None = None) -> int:
+    """Clear the values failed built-in runs kept for Retry once REPLAY_RETENTION has passed."""
+
+    now = now or _utcnow()
+    return await db.execute_rowcount(
+        "UPDATE rmm_script_runs SET payload_encrypted = NULL WHERE payload_encrypted IS NOT NULL "
+        "AND status NOT IN ('queued', 'dispatched', 'running') AND completed_at < %s",
+        (now - REPLAY_RETENTION,),
     )
 
 
