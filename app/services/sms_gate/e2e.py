@@ -13,7 +13,14 @@ _ALGORITHM = "aes-256-cbc/pbkdf2-sha1"
 
 
 def _derive_key(passphrase: str, salt: bytes, iterations: int) -> bytes:
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA1(), length=32, salt=salt, iterations=iterations)
+    # SHA-1 is mandated by the SMS Gate wire format (HMAC-SHA1 inside PBKDF2);
+    # changing it would make payloads undecryptable by the gateway.
+    kdf = PBKDF2HMAC(  # nosec B303 - interoperability with SMS Gate protocol
+        algorithm=hashes.SHA1(),  # nosec B303
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
     return kdf.derive(passphrase.encode("utf-8"))
 
 
