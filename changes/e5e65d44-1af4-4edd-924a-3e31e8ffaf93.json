@@ -1,0 +1,7 @@
+{
+  "guid": "e5e65d44-1af4-4edd-924a-3e31e8ffaf93",
+  "occurred_at": "2026-12-09T01:58Z",
+  "change_type": "Fix",
+  "summary": "SMS Gate delivery receipts now show the reported status and updated SMS records in Webhooks, and older receipts can update the right recipient.",
+  "content_hash": "6bbcf4ff6eccd4d9f52a239b3e535134087da65561c3c514afa75d169934b5fa"
+}
