@@ -135,8 +135,8 @@ _agent_events: dict[int, asyncio.Event] = {}
 # the database itself, so many idle agents do not crowd out the web UI.
 QUEUE_WATCH_SECONDS = 2.0
 # Each agent's queue state from the latest check, and as of its last claim.
-_queue_states: dict[int, tuple[int, int, int]] = {}
-_queue_seen: dict[int, tuple[int, int, int] | None] = {}
+_queue_states: dict[int, tuple[int, int, int, int]] = {}
+_queue_seen: dict[int, tuple[int, int, int, int] | None] = {}
 _queue_watcher: asyncio.Task | None = None
 # Job polls refresh last_seen_utc at most this often; well inside
 # AGENT_CONNECTED_WINDOW, as one poll may follow the refresh by a full wait.
@@ -1266,6 +1266,61 @@ def _job_payload(row: Mapping[str, Any]) -> dict[str, Any] | None:
             for item in values.get("files") or []
         ],
     }
+
+
+def _queue_time(value: Any) -> str:
+    """A run timestamp as a sortable string, whether the database gave a datetime or text."""
+
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        value = value.isoformat(sep=" ")
+    return str(value).replace("T", " ")
+
+
+def _ahead_of(other: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
+    """True when queued ``other`` is dispatched before queued ``run`` (rmm_repo.next_jobs_for_agent order)."""
+
+    other_next, run_next = _queue_time(other.get("run_next_at")), _queue_time(run.get("run_next_at"))
+    if other_next or run_next:
+        if not run_next:
+            return True
+        if not other_next:
+            return False
+        if other_next != run_next:
+            # The run moved to the front most recently goes first.
+            return other_next > run_next
+    return (_queue_time(other.get("queued_at")), int(other.get("id") or 0)) < (
+        _queue_time(run.get("queued_at")), int(run.get("id") or 0)
+    )
+
+
+def mark_run_next(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Set ``run_next_action`` on each queued run that is waiting: "now" for a
+    run scheduled for later, "next" for one queued behind another script on the
+    same device, otherwise ``None``. Run Anyway runs never wait in the queue."""
+
+    def device(run: Mapping[str, Any]) -> tuple[str, Any]:
+        return ("agent", run["agent_id"]) if run.get("agent_id") is not None else ("asset", run.get("asset_id"))
+
+    for run in runs:
+        run["run_next_action"] = None
+        if run.get("status") != "queued":
+            continue
+        if run.get("scheduled"):
+            run["run_next_action"] = "now"
+            continue
+        if run.get("run_anyway"):
+            continue
+        for other in runs:
+            if other is run or device(other) != device(run) or other.get("run_anyway"):
+                continue
+            if other.get("status") in ("dispatched", "running") or (
+                other.get("status") == "queued" and not other.get("scheduled") and _ahead_of(other, run)
+            ):
+                run["run_next_action"] = "next"
+                break
+    return runs
 
 
 def agent_state(agent: Mapping[str, Any] | None, *, now: datetime | None = None) -> str:

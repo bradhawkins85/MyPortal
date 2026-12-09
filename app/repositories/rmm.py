@@ -618,7 +618,7 @@ async def get_run(run_id: int) -> dict[str, Any] | None:
         "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
         "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
         "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-        "r.completed_at, r.expires_at, r.scheduled_for, a.name AS asset_name, u.email AS requested_by_email, "
+        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
         f"{_RUN_SOURCE_COLUMNS}, "  # nosec B608 - fixed column list
         "r.inputs_json, r.stdout, r.stderr, r.custom_values_json, r.content_sha256 FROM "
         f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
@@ -648,7 +648,7 @@ async def list_runs(
             "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
             "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
             "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-            "r.completed_at, r.expires_at, r.scheduled_for, a.name AS asset_name, u.email AS requested_by_email, "
+            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
             f"{_RUN_SOURCE_COLUMNS} FROM "  # nosec B608 - fixed column list
             f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
             "WHERE r.company_id = %s ORDER BY r.queued_at DESC, r.id DESC "
@@ -660,7 +660,7 @@ async def list_runs(
             "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
             "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
             "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-            "r.completed_at, r.expires_at, r.scheduled_for, a.name AS asset_name, u.email AS requested_by_email, "
+            "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
             f"{_RUN_SOURCE_COLUMNS} FROM "  # nosec B608 - fixed column list
             f"rmm_script_runs r LEFT JOIN assets a ON a.id = r.asset_id {_RUN_SOURCE_JOINS} "  # nosec B608 - fixed joins
             "WHERE r.company_id = %s AND r.asset_id = %s ORDER BY r.queued_at "
@@ -679,7 +679,7 @@ async def list_script_runs(script_id: int, *, company_id: int | None, limit: int
         "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "  # nosec B608
         "r.company_id, r.asset_id, r.requested_by_user_id, r.status, r.timeout_seconds, r.queue_timeout_seconds, "
         "r.exit_code, r.error_message, r.queued_at, r.dispatched_at, r.started_at, "
-        "r.completed_at, r.expires_at, r.scheduled_for, a.name AS asset_name, u.email AS requested_by_email, "
+        "r.completed_at, r.expires_at, r.scheduled_for, r.run_next_at, r.run_anyway, a.name AS asset_name, u.email AS requested_by_email, "
         "co.name AS company_name, " + _RUN_SOURCE_COLUMNS + " FROM rmm_script_runs r "
         "LEFT JOIN assets a ON a.id = r.asset_id LEFT JOIN companies co ON co.id = r.company_id "
         + _RUN_SOURCE_JOINS + " "
@@ -725,29 +725,33 @@ async def next_jobs_for_agent(agent_id: int, *, limit: int = 5) -> list[dict[str
         "script_id, timeout_seconds, run_source, expires_at, allow_parallel, run_anyway, run_as FROM rmm_script_runs "
         "WHERE agent_id = %s AND status = 'queued' AND (scheduled_for IS NULL OR scheduled_for <= %s) "
         "ORDER BY CASE WHEN run_anyway = 1 AND run_source <> 'onboarding' THEN 0 ELSE 1 END, "
-        "queued_at, id LIMIT %s",
+        "CASE WHEN run_next_at IS NULL THEN 1 ELSE 0 END, run_next_at DESC, queued_at, id LIMIT %s",
         (agent_id, _utcnow(), limit),
     )
     return [dict(row) for row in rows or []]
 
 
-async def queue_states() -> dict[int, tuple[int, int, int]]:
-    """Each agent with queued runs: (queued count, newest queued run ID, active count).
+async def queue_states() -> dict[int, tuple[int, int, int, int]]:
+    """Each agent with queued runs: (queued count, newest queued run ID, active
+    count, run-next marker).
 
     Long-polls compare these instead of each querying the queue themselves; a
-    change means a run was queued or a blocking run finished.
+    change means a run was queued, moved to the front, or a blocking run finished.
     """
     rows = await db.fetch_all(
         "SELECT agent_id, SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END) AS queued, "
         "MAX(CASE WHEN status = 'queued' THEN id ELSE 0 END) AS newest, "
-        "SUM(CASE WHEN status = 'queued' THEN 0 ELSE 1 END) AS active "
+        "SUM(CASE WHEN status = 'queued' THEN 0 ELSE 1 END) AS active, "
+        "SUM(CASE WHEN status = 'queued' AND run_next_at IS NOT NULL THEN id ELSE 0 END) AS run_next "
         "FROM rmm_script_runs WHERE status IN ('queued', 'dispatched', 'running') AND agent_id IS NOT NULL "
         "GROUP BY agent_id",
     )
     # Agents with only executing runs are included too, so an aborted run
     # wakes the agent's poll on every worker and the agent stops it.
     return {
-        int(row["agent_id"]): (int(row["queued"] or 0), int(row["newest"] or 0), int(row["active"] or 0))
+        int(row["agent_id"]): (
+            int(row["queued"] or 0), int(row["newest"] or 0), int(row["active"] or 0), int(row["run_next"] or 0)
+        )
         for row in rows or []
     }
 
@@ -791,7 +795,8 @@ async def mark_dispatched(run_id: int, agent_id: int, *, expires_at: datetime | 
             first = await db.fetch_one(
                 "SELECT id FROM rmm_script_runs WHERE agent_id = %s AND status = 'queued' "
                 "AND (scheduled_for IS NULL OR scheduled_for <= %s) "
-                "AND (run_anyway = 0 OR run_source = 'onboarding') ORDER BY queued_at, id LIMIT 1",
+                "AND (run_anyway = 0 OR run_source = 'onboarding') "
+                "ORDER BY CASE WHEN run_next_at IS NULL THEN 1 ELSE 0 END, run_next_at DESC, queued_at, id LIMIT 1",
                 (agent_id, _utcnow()),
             )
             if not first or int(first["id"]) != run_id:
@@ -920,6 +925,18 @@ async def ticket_batch_statuses(batch_id: str) -> list[str]:
         (batch_id,),
     )
     return [str(row["status"]) for row in rows or []]
+
+
+async def run_next(run_id: int) -> bool:
+    """Move a queued run to the front of its device's queue, dropping any
+    run-later time. It still waits for a script the device is already running."""
+
+    moved = await db.execute_rowcount(
+        "UPDATE rmm_script_runs SET run_next_at = %s, scheduled_for = NULL "
+        "WHERE id = %s AND status = 'queued'",
+        (_utcnow(), run_id),
+    )
+    return moved > 0
 
 
 async def cancel_run(run_id: int) -> bool:
