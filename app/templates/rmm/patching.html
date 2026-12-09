@@ -85,9 +85,19 @@
           {% endif %}
         </header>
         <div class="ce-section__body">
-          {% if policies %}<div class="table-wrapper"><table class="table table--stack-mobile"><caption class="visually-hidden">Patch policies</caption><thead><tr><th scope="col">Policy</th><th scope="col">Scope</th><th scope="col">Schedule</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead><tbody>
+          {% if policies %}
+          <div class="table-toolbar" data-table-toolbar data-table-toolbar-for="patch-policies">
+            <div class="table-toolbar__filters">
+              <div class="table-toolbar__field table-toolbar__field--search">
+                <label class="visually-hidden" for="patch-policies-search">Search patch policies</label>
+                <input type="search" id="patch-policies-search" class="input" placeholder="Search policies" autocomplete="off" data-table-filter="patch-policies">
+              </div>
+            </div>
+          </div>
+          <div class="table-wrapper"><table class="table table--stack-mobile" data-table data-table-id="patch-policies"><caption class="visually-hidden">Patch policies. Select a column heading to sort, or use its filter.</caption><thead><tr><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="policy" data-filter-type="text">Policy<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="type" data-filter-options="multiple" data-filter-values='["Windows Update","Chocolatey"]'>Type<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="scope">Scope<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="schedule">Schedule<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values='["On","Off"]'>Status<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col">Actions</th></tr></thead><tbody>
           {% for p in policies %}<tr>
-            <td data-label="Policy"><span><strong>{{ p.name }}</strong><br>{% if p.kind == 'windows' %}Windows Update{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% else %}{{ p.package_id }}{% endif %}</span></td>
+            <td data-label="Policy"><span><strong>{{ p.name }}</strong>{% if p.kind == 'windows' %}{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% elif p.package_id %}<br>{{ p.package_id }}{% endif %}</span></td>
+            <td data-label="Type">{{ 'Windows Update' if p.kind == 'windows' else 'Chocolatey' }}</td>
             <td data-label="Scope"><span>{{ 'Every company' if p.company_id is none else 'This company' }}{% if p.target_rules is not none %}<br>Advanced rules{% endif %}</span></td>
             <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}{% if p.deployment_window_label %}<br><span class="text-muted">Devices spread over {{ p.deployment_window_label }}</span>{% endif %}</span></td>
             <td data-label="Status"><span class="status status--{{ 'success' if p.is_enabled else 'neutral' }}">{{ 'On' if p.is_enabled else 'Off' }}</span></td>
@@ -313,4 +323,4 @@
   {% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_targeting.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patching.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_windows_updates.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script><script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_targeting.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patching.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_windows_updates.js') }}" defer></script>{% endblock %}
