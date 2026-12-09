@@ -156,6 +156,21 @@ function Run-ChocolateyPackage([string[]]$arguments) {
     if ($code -in @(1641, 3010)) { $script:rebootRequired = $true }
     elseif ($code -ne 0) { throw "Chocolatey returned $code for $($arguments[1])." }
 }
+function Adopt-ChocolateyPackage([string]$id, [string]$version, $app) {
+    # Register an existing install with Chocolatey at its own version, skipping the
+    # package scripts so the installer does not run. Sets $script:chocoAdopted to
+    # $false when that version is not available, so the caller can fall back.
+    $script:chocoAdopted = $false
+    if ($version -notmatch '^[0-9][0-9A-Za-z.+-]{0,63}$') { return }
+    Write-Output "$id $version is installed but not managed by Chocolatey; adopting it into Chocolatey."
+    $arguments = @('install', $id, '--force', '--skip-automation-scripts', '--yes', '--no-progress',
+        '--use-package-exit-codes', '--ignore-detected-reboot', "--version=$version")
+    if ($app.ignore_checksums -eq $true) { $arguments += '--ignore-checksums' }
+    Write-Output "Chocolatey: $($arguments -join ' ')"
+    & $script:choco @arguments | ForEach-Object { Write-Output $_ }
+    if ($LASTEXITCODE -eq 0) { $script:chocoAdopted = $true }
+    else { Write-Output "Chocolatey has no $id $version package to adopt ($LASTEXITCODE)." }
+}
 try {
     $pendingFeature = Get-MyPortalPendingFeature
     if (@($plan.apps).Count -gt 0) {
@@ -326,9 +341,8 @@ try {
                     if ($app.ignore_checksums -eq $true) { $chocoArgs += '--ignore-checksums' }
                     # Without an installed name only apps Chocolatey already manages are patched.
                     $external = @($installedApps | Where-Object {
-                        [string]$app.display_name -ne '' -and (
                         $installedName = [string]$_.DisplayName
-                        switch ([string]$app.display_name_match) {
+                        [string]$app.display_name -ne '' -and $(switch ([string]$app.display_name_match) {
                             'starts_with' { $installedName.StartsWith([string]$app.display_name, [StringComparison]::OrdinalIgnoreCase) }
                             'contains' { $installedName.IndexOf([string]$app.display_name, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
                             default { $installedName -ieq $app.display_name }
@@ -341,11 +355,19 @@ try {
                     if ($managed.Count -eq 1 -and $null -ne $externalOrder -and $externalOrder -ge 0) {
                         Write-Output "$id is current ($($external[0].DisplayVersion))."; continue
                     }
-                    if ($managed.Count -eq 0 -and $externalOrder -gt 0) {
-                        # Bring a newer unmanaged install under Chocolatey without running
-                        # the older package installer, so the app is never downgraded.
-                        Write-Output "$id $($external[0].DisplayVersion) is newer than $latest and not managed by Chocolatey; registering it with Chocolatey."
+                    $adopted = $false
+                    if ($managed.Count -eq 0 -and $null -ne $externalOrder -and $externalOrder -lt 0) {
+                        Adopt-ChocolateyPackage $id ([string]$external[0].DisplayVersion) $app
+                        $adopted = $script:chocoAdopted
+                    }
+                    if ($managed.Count -eq 0 -and $null -ne $externalOrder -and $externalOrder -ge 0) {
+                        # Adopt a current or newer unmanaged install into Chocolatey's database
+                        # without running the package installer, so it is not reinstalled or downgraded.
+                        Write-Output "$id $($external[0].DisplayVersion) is installed but not managed by Chocolatey; adopting it into Chocolatey."
                         $chocoArgs = @('install', $id, '--force', '--skip-automation-scripts') + $chocoArgs
+                    } elseif ($adopted) {
+                        # Adopted at the installed version; upgrade it like any managed app.
+                        $chocoArgs = @('upgrade', $id) + $chocoArgs
                     } elseif ($managed.Count -eq 1) {
                         $version = ([string]$managed[0]).Split('|')[1]
                         if ((Compare-Version $version $latest) -ge 0) { Write-Output "$id is current ($version)."; continue }
@@ -353,7 +375,7 @@ try {
                     } else {
                         if ([string]$app.display_name -eq '') { Write-Output "$id is not managed by Chocolatey; skipped."; continue }
                         if ($external.Count -eq 0 -and -not $app.install_missing) { Write-Output "$id is not installed; skipped."; continue }
-                        if ($external.Count -eq 1) { Write-Output "$id $($external[0].DisplayVersion) is not managed by Chocolatey; force installing $latest." }
+                        if ($external.Count -eq 1) { Write-Output "$id $($external[0].DisplayVersion) could not be adopted at its installed version; force installing $latest." }
                         $chocoArgs = @('install', $id, '--force') + $chocoArgs
                     }
                     Run-ChocolateyPackage $chocoArgs

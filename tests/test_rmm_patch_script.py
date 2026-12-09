@@ -35,13 +35,14 @@ def _patch_script_copy(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize('managed,installed,missing,expected', [
-    ('1.0', '1.0', False, 'upgrade'), (None, '1.0', False, 'install'), (None, '2.0', False, 'install'),
+    ('1.0', '1.0', False, 'upgrade'), (None, '1.0', False, 'adopt-upgrade'), (None, '2.0', False, 'register'),
     ('3.0', '3.0', False, None), ('1.0', '3.0', False, None), (None, '3.0', False, 'register'),
     (None, None, False, None), (None, None, True, 'install'),
 ])
 @pytest.mark.parametrize('available_source', ['custom1', 'custom2', 'custom10', 'default'])
 def test_chocolatey_command_selection(tmp_path, managed, installed, missing, expected, available_source,
-                                      display_name='Test Application', match=None, installed_name=None):
+                                      display_name='Test Application', match=None, installed_name=None,
+                                      adopt_fails=False):
     fake = tmp_path / 'choco.ps1'
     fake.write_text('''
 $global:LASTEXITCODE = 0
@@ -53,7 +54,11 @@ switch ($args[0]) {
         if ($args -contains "--source=$env:TEST_AVAILABLE_SOURCE") { 'testapp|2.0' }
         elseif ($args -contains '--source=default') { 'testapp|9.0' }
     }
-    default { ($args -join ' ') | Add-Content $env:TEST_COMMAND_LOG }
+    default {
+        ($args -join ' ') | Add-Content $env:TEST_COMMAND_LOG
+        if ($env:TEST_ADOPT_FAILS -and $args -contains '--skip-automation-scripts' -and
+            $args -contains "--version=$env:TEST_INSTALLED") { $global:LASTEXITCODE = 1 }
+    }
 }
 ''')
     harness = tmp_path / 'harness.ps1'
@@ -78,6 +83,7 @@ function Get-ItemProperty {
     env = {**os.environ, 'TEST_MANAGED': managed or '', 'TEST_INSTALLED': installed or '',
            'TEST_CHOCO': str(fake), 'TEST_INSTALLED_NAME': installed_name or '', 'TEST_COMMAND_LOG': str(log),
            'TEST_SEARCH_LOG': str(tmp_path / 'searches.txt'), 'TEST_AVAILABLE_SOURCE': available_source,
+           'TEST_ADOPT_FAILS': '1' if adopt_fails else '',
            'TEST_PATCH_SCRIPT': str(_patch_script_copy(tmp_path)), 'MYPORTAL_PATCH_PLAN': json.dumps(plan)}
     result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                              '-File', str(harness)], env=env, capture_output=True, text=True, timeout=30)
@@ -87,8 +93,22 @@ function Get-ItemProperty {
     assert len(searches) == order.index(available_source) + 1
     assert all(f'--source={name}' in search for name, search in zip(order, searches))
     commands = log.read_text() if log.exists() else ''
-    if expected:
-        # Unmanaged apps are brought under Chocolatey; a newer one is only registered, never downgraded.
+    if expected == 'adopt-upgrade':
+        # An older unmanaged install is adopted at its own version without running
+        # the installer, then upgraded like any Chocolatey-managed app.
+        adopt, upgrade = commands.splitlines()
+        assert adopt.startswith('install testapp --force --skip-automation-scripts ')
+        assert f'--version={installed}' in adopt
+        assert upgrade.startswith('upgrade testapp ') and '--version=2.0' in upgrade
+        assert '--force' not in upgrade and '--skip-automation-scripts' not in upgrade
+    elif expected == 'adopt-fallback':
+        # The installed version is not in the feed: fall back to a forced install.
+        adopt, install = commands.splitlines()
+        assert '--skip-automation-scripts' in adopt and f'--version={installed}' in adopt
+        assert install.startswith('install testapp --force ') and '--version=2.0' in install
+        assert '--skip-automation-scripts' not in install
+    elif expected:
+        # A current or newer unmanaged app is only adopted, never reinstalled or downgraded.
         assert commands.startswith(('install' if expected == 'register' else expected) + ' testapp ')
         assert '--version=2.0' in commands and '--source=' not in commands
         assert ('--force' in commands) == (expected in {'install', 'register'})
@@ -100,15 +120,25 @@ function Get-ItemProperty {
 @pytest.mark.parametrize('display_name,match,installed_name,expected', [
     ('Test Application', None, 'Test Application 1.2.3', None),
     ('Test Application', 'is', 'Test Application 1.2.3', None),
-    ('test application', 'starts_with', 'Test Application 1.2.3', 'install'),
+    ('test application', 'starts_with', 'Test Application 1.2.3', 'adopt-upgrade'),
     ('Application 1.2', 'starts_with', 'Test Application 1.2.3', None),
-    ('application 1.2', 'contains', 'Test Application 1.2.3', 'install'),
+    ('application 1.2', 'contains', 'Test Application 1.2.3', 'adopt-upgrade'),
     ('Other', 'contains', 'Test Application 1.2.3', None),
     ('', 'contains', 'Test Application 1.2.3', None),
 ])
 def test_installed_name_match_operators(tmp_path, display_name, match, installed_name, expected):
     test_chocolatey_command_selection(tmp_path, None, '1.0', False, expected, 'default',
                                       display_name=display_name, match=match, installed_name=installed_name)
+
+
+@pytest.mark.parametrize('installed', ['1.0', 'v1.0'])
+def test_unmanaged_older_app_falls_back_when_adoption_unavailable(tmp_path, installed):
+    if installed == 'v1.0':
+        # A version Chocolatey cannot use as-is is not adopted; force install directly.
+        test_chocolatey_command_selection(tmp_path, None, installed, False, 'install', 'default')
+    else:
+        test_chocolatey_command_selection(tmp_path, None, installed, False, 'adopt-fallback', 'default',
+                                          adopt_fails=True)
 
 
 @pytest.mark.parametrize('mode', ['install', 'upgrade', 'uninstall'])
@@ -277,3 +307,13 @@ function Get-ItemProperty { param($Path, $Name, $ErrorAction) }
         assert 'skipapp deferred: a restart is already pending.' in result.stdout
     else:
         assert len(skipped) == 1 and '--ignore-checksums' not in skipped[0].split()
+
+
+def test_patch_script_parses():
+    """A parse error stops every patch run; the harnesses above dot-source the script and would not notice."""
+    script = ROOT / 'app/services/rmm_builtin/patch.ps1'
+    check = ("$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
+             f"'{script}', [ref]$null, [ref]$errors); $errors | ForEach-Object {{ \"$($_.Extent.StartLineNumber): $($_.Message)\" }}")
+    result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', check],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and result.stdout.strip() == '', result.stdout + result.stderr
