@@ -10,6 +10,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -19,6 +20,8 @@ from fastapi.testclient import TestClient
 from app.api.dependencies.modules import require_module_enabled
 from app.features.receive_sms.routes import FiledSMS
 from app.features.sms_gateway import webhook
+from app.services import webhook_monitor
+from app.services.incoming_webhooks import IncomingWebhookMonitorMiddleware
 from app.services.sms_gate import config as gate_config
 from app.services.sms_gate.client import SMSGateError
 
@@ -468,6 +471,39 @@ def test_delivery_status_updates_matching_row(client, env):
     assert [u["id"] for u in env["updates"]] == [target]
     assert env["updates"][0]["status"] == "delivered"
     assert env["updates"][0]["at"] == datetime(2026, 12, 8, 0, 20, tzinfo=timezone.utc)
+
+
+def test_legacy_receipt_updates_only_its_recipient_and_logs_safe_details(env, monkeypatch):
+    logged = AsyncMock()
+    monkeypatch.setattr(webhook_monitor, "log_incoming_webhook", logged)
+    app = _app()
+    app.add_middleware(IncomingWebhookMonitorMiddleware)
+    _outbound(env, number="+61400000001")
+    target = _outbound(env, number="+61400123456")
+    payload = _status_payload("deliveredAt")
+    payload["phoneNumber"] = payload.pop("recipient")
+    body, headers = _request("sms:delivered", payload)
+
+    with TestClient(app) as client:
+        assert client.post(URL, content=body, headers=headers).json() == {"status": "updated", "updated": 1}
+        assert [update["id"] for update in env["updates"]] == [target]
+        logged.assert_awaited_once()
+        receipt = logged.await_args.kwargs
+        assert receipt["name"] == "SMS Gate delivery receipt"
+        assert receipt["payload"] == {
+            "event": "sms:delivered", "delivery_status": "delivered", "sms_message_ids": [target],
+            "redacted": True, "bytes": len(body),
+        }
+        assert receipt["headers"]["x-signature"] == "***REDACTED***"
+
+        logged.reset_mock()
+        headers["X-Signature"] = "0" * 64
+        assert client.post(URL, content=body, headers=headers).status_code == 401
+        logged.assert_awaited_once()
+        rejected = logged.await_args.kwargs
+        assert rejected["name"] == "SMS Gate incoming callback"
+        assert rejected["payload"] == {"redacted": True, "bytes": len(body)}
+        assert rejected["headers"]["x-signature"] == "***REDACTED***"
 
 
 def test_delivery_status_updates_row_with_reformatted_number(client, env):

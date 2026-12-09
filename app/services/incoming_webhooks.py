@@ -59,6 +59,7 @@ class IncomingMonitorContext:
     response_status: int | None = None
     response_body: str | None = None
     error_message: str | None = None
+    redacted_request_details: dict[str, Any] | None = None
 
 
 _CURRENT: ContextVar[IncomingMonitorContext | None] = ContextVar(
@@ -191,7 +192,7 @@ class IncomingWebhookMonitorMiddleware:
                 method=str(scope.get("method") or ""),
                 source_url=sanitise_url(url),
                 payload=(
-                    {"redacted": True, "bytes": len(request_body)}
+                    {**(context.redacted_request_details or {}), "redacted": True, "bytes": len(request_body)}
                     if route_redacts_body(path)
                     else sanitise_body(request_body, headers.get("content-type", ""))
                 ),

@@ -324,6 +324,10 @@ running version is left untouched and the next upgrade retries.
   (`SMS_GATE_WEBHOOK_SIGNING_KEY`, also written as `webhook_signing_key` in the
   phone setup file): enter it in the app under **Settings → Webhooks → Signing
   Key**.
+- **A text stays in Sending.** In **Webhooks**, open an incoming **SMS Gate
+  delivery receipt**. Its request summary shows the reported status and any
+  MyPortal SMS record IDs updated by that receipt. An empty list means the
+  receipt did not change a message. The raw request is redacted.
 - **"The phone cannot reach MyPortal yet"**: set `PORTAL_URL` (or
   `PUBLIC_BASE_URL`) to the portal's public `https://` address and upgrade.
 - **The SMS inbox shows a banner or *Can't be read*.** The banner states are explained in *SMS inbox*. *Can't be read* means the message was saved with an encryption key that is no longer available; restore that key if you still have it.

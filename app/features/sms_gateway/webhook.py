@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 from app.api.dependencies.modules import require_module_enabled
 from app.core.database import db
@@ -29,6 +29,7 @@ from app.repositories import sms_messages
 from app.repositories.phone_contacts import phone_digits
 from app.security.sms_crypto import phone_fingerprint, redact_number
 from app.services import modules as modules_service
+from app.services.incoming_webhooks import current_context
 from app.services.sms_gate import media as media_service
 from app.services.sms_gate import ticket_replies
 from app.services.sms_gate.client import OutboundAttachment, SMSGateClient
@@ -90,7 +91,7 @@ class _StatusPayload(BaseModel):
 
     messageId: str = Field(min_length=1, max_length=128)
     sender: str | None = None
-    recipient: str | None = None
+    recipient: str | None = Field(default=None, validation_alias=AliasChoices("recipient", "phoneNumber"))
     simNumber: int | None = None
     sentAt: datetime | None = None
     deliveredAt: datetime | None = None
@@ -312,6 +313,13 @@ async def _handle_inbound(config: SMSGateConfig, event: str, raw_payload: dict[s
 async def _handle_status(event: str, raw_payload: dict[str, Any]) -> dict[str, Any]:
     payload: _StatusPayload = _parse(_StatusPayload, raw_payload)
     new_status = _STATUS_EVENTS[event]
+    updated_ids: list[int] = []
+    monitor = current_context()
+    if monitor is not None:
+        monitor.name = "SMS Gate delivery receipt"
+        monitor.redacted_request_details = {
+            "event": event, "delivery_status": new_status, "sms_message_ids": updated_ids,
+        }
     message_id = payload.messageId
     recipient = payload.recipient or ""
     rows: list[dict[str, Any]] = []
@@ -328,14 +336,14 @@ async def _handle_status(event: str, raw_payload: dict[str, Any]) -> dict[str, A
         return {"status": "ignored"}
     event_at = _utc({"sent": payload.sentAt, "delivered": payload.deliveredAt, "failed": payload.failedAt}[new_status])
     error = payload.reason if new_status == "failed" else None
-    updated = 0
     for row in rows:
         if new_status == "sent" and row.get("status") in _FINAL_STATUSES:
             continue
-        await sms_messages.update_status(int(row["id"]), status=new_status, error=error, at=event_at)
-        updated += 1
-    log_info("SMS Gate delivery status recorded", message_id=message_id, status=new_status, rows=updated, to_number=redact_number(recipient))
-    return {"status": "updated", "updated": updated}
+        row_id = int(row["id"])
+        await sms_messages.update_status(row_id, status=new_status, error=error, at=event_at)
+        updated_ids.append(row_id)
+    log_info("SMS Gate delivery status recorded", message_id=message_id, status=new_status, rows=len(updated_ids), to_number=redact_number(recipient))
+    return {"status": "updated", "updated": len(updated_ids)}
 
 
 @router.post("/webhook", summary="Receive SMS Gate webhook events")
