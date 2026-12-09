@@ -173,7 +173,7 @@ def test_failed_registration_reason_is_reported(monkeypatch):
     from app.services.sms_gate import registration
 
     _patch(monkeypatch)
-    monkeypatch.setattr(registration, "_last_error", "SMS Gate returned HTTP 400 for POST /webhooks")
+    monkeypatch.setattr(registration._status, "last_error", "SMS Gate returned HTTP 400 for POST /webhooks")
     result = _run(_client(_handler(hooks=[])))
     assert any(
         p == "The last registration attempt failed: SMS Gate returned HTTP 400 for POST /webhooks." for p in result.problems

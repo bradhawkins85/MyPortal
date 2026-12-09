@@ -127,7 +127,7 @@ def test_registration_failure_is_remembered_without_secrets(monkeypatch):
             raise SMSGateError("SMS Gate returned HTTP 400 for POST /webhooks", 400)
 
     monkeypatch.setattr(registration, "SMSGateClient", lambda config: Failing())
-    registration._last_error = None
+    registration._status.last_error = None
     with pytest.raises(SMSGateError):
         asyncio.run(registration._register_once.__wrapped__())
     assert registration.last_error() == "SMS Gate returned HTTP 400 for POST /webhooks"

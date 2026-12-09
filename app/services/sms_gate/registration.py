@@ -17,13 +17,17 @@ WEBHOOK_PATH = "/api/integration-modules/sms-gate/webhook"
 DEFAULT_INTERVAL_SECONDS = 900
 STARTUP_DELAY_SECONDS = 10
 
-_last_error: str | None = None
+class _Status:
+    last_error: str | None = None
+
+
+_status = _Status()
 
 
 def last_error() -> str | None:
     """Why the latest registration attempt failed (no secrets), or None."""
 
-    return _last_error
+    return _status.last_error
 
 
 def _describe(exc: Exception) -> str:
@@ -63,15 +67,14 @@ async def register_webhooks(client: SMSGateClient | None = None) -> list[str]:
 
 @singleton_run("sms_gate_webhook_registration", ttl_seconds=DEFAULT_INTERVAL_SECONDS)
 async def _register_once() -> None:
-    global _last_error
     try:
         registered = await register_webhooks()
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        _last_error = _describe(exc)
+        _status.last_error = _describe(exc)
         raise
-    _last_error = None
+    _status.last_error = None
     if registered:
         logger.info("Registered SMS Gate webhooks", count=len(registered))
 
