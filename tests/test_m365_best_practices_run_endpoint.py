@@ -282,6 +282,7 @@ def test_save_best_practice_settings_includes_create_ticket_on_fail(monkeypatch)
 
     set_enabled = AsyncMock()
     save_exclusions = AsyncMock()
+    save_profiles = AsyncMock()
 
     monkeypatch.setattr(main_module, "_load_m365_best_practices_context", fake_context)
     monkeypatch.setattr(
@@ -294,6 +295,11 @@ def test_save_best_practice_settings_includes_create_ticket_on_fail(monkeypatch)
         "save_company_exclusions",
         save_exclusions,
     )
+    monkeypatch.setattr(
+        main_module.m365_best_practices_service,
+        "save_company_policy_profiles",
+        save_profiles,
+    )
 
     with TestClient(app, follow_redirects=False) as client:
         response = client.post(
@@ -303,12 +309,17 @@ def test_save_best_practice_settings_includes_create_ticket_on_fail(monkeypatch)
                 "auto_remediate": ["bp_test"],
                 "create_ticket_on_fail": ["bp_test"],
                 "excluded": ["bp_other"],
+                "policy_profile__entra_user_consent": "verified_publishers_low_impact",
+                "policy_profile__teams_global_lobby": "",
             },
         )
 
     assert response.status_code == 303
     set_enabled.assert_awaited_once_with({"bp_test"}, {"bp_test"}, {"bp_test"})
     save_exclusions.assert_awaited_once_with(99, {"bp_other"})
+    save_profiles.assert_awaited_once_with(
+        99, {"entra_user_consent": "verified_publishers_low_impact"}
+    )
 
 
 def test_save_best_practice_settings_returns_validation_error(monkeypatch):

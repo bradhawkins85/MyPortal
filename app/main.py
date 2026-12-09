@@ -4481,7 +4481,7 @@ async def m365_best_practices_page(request: Request):
         except Exception:  # pragma: no cover - defensive, service is already safe
             secure_score_guidance = None
     catalog = m365_best_practices_service.list_best_practices()
-    enabled_ids = await m365_best_practices_service.get_enabled_check_ids()
+    enabled_ids = await m365_best_practices_service.get_enabled_check_ids(company_id)
     enabled_catalog = [bp for bp in catalog if bp["id"] in enabled_ids]
     excluded_ids = await m365_best_practices_service.get_company_exclusions(company_id)
     excluded_results = [
@@ -4952,10 +4952,12 @@ async def m365_best_practices_settings_page(
     if redirect:
         return redirect
     catalog_with_settings = await m365_best_practices_service.list_settings_with_catalog(company_id)
+    policy_groups = await m365_best_practices_service.list_policy_groups(company_id)
     extra = {
         "title": "M365 Best Practices Settings",
         "company": company,
         "catalog": catalog_with_settings,
+        "policy_groups": policy_groups,
         "is_super_admin": True,
     }
     return await _render_template(
@@ -4996,6 +4998,12 @@ async def save_m365_best_practices_settings(request: Request):
             "error",
         )
     await m365_best_practices_service.save_company_exclusions(company_id, excluded_ids)
+    policy_profiles = {
+        key.removeprefix("policy_profile__"): str(value)
+        for key, value in form.multi_items()
+        if key.startswith("policy_profile__") and str(value)
+    }
+    await m365_best_practices_service.save_company_policy_profiles(company_id, policy_profiles)
     log_info(
         "M365 best practice settings updated",
         user_id=user.get("id"),
@@ -5003,6 +5011,7 @@ async def save_m365_best_practices_settings(request: Request):
         auto_remediate_count=len(auto_remediate_ids),
         create_ticket_on_fail_count=len(create_ticket_on_fail_ids),
         excluded_count=len(excluded_ids),
+        policy_profile_overrides=policy_profiles,
     )
     return flash_redirect("/m365/best-practices/settings", "Settings saved", "success")
 

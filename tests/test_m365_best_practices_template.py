@@ -50,7 +50,7 @@ def _render_best_practices(
     )
 
 
-def _render_best_practices_settings(catalog):
+def _render_best_practices_settings(catalog, policy_groups=None):
     templates = Path(__file__).parents[1] / "app" / "templates"
     loader = ChoiceLoader(
         [
@@ -75,7 +75,11 @@ def _render_best_practices_settings(catalog):
     template = Environment(loader=loader, autoescape=True).get_template(
         "m365/best_practices_settings.html"
     )
-    return template.render(catalog=catalog, company={"id": 1, "name": "Contoso"})
+    return template.render(
+        catalog=catalog,
+        company={"id": 1, "name": "Contoso"},
+        policy_groups=policy_groups or [],
+    )
 
 
 def test_wholly_not_applicable_section_is_hidden_but_global_stat_strip_remains():

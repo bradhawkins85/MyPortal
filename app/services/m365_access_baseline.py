@@ -104,12 +104,16 @@ GRAPH_APPLICATION_PERMISSION_IDS = {
     # Admin consent request policy (best-practice check and remediation).
     # Identifier from the Microsoft Graph permissions reference.
     "Policy.ReadWrite.ConsentRequest": "999f8c63-0a38-4f1b-91fd-ed1947bdd1a9",
+    # User consent best practice: classify Microsoft Graph delegated
+    # permissions as low impact (delegatedPermissionClassifications).
+    "Policy.ReadWrite.PermissionGrant": "a402ca1c-2696-4531-972d-6e5ee4aa11ea",
 }
 
 # Permissions from the legacy provisioning inventory that the named baseline
 # omitted. They remain explicit and additive for compatibility.
 _PROVISION_ONLY = {
     "Policy.ReadWrite.ConsentRequest": ("admin_consent_requests", "GET/PUT /policies/adminConsentRequestPolicy", "write", "required"),
+    "Policy.ReadWrite.PermissionGrant": ("user_consent_settings", "GET/POST/DELETE /servicePrincipals/{id}/delegatedPermissionClassifications", "write", "required"),
     "Application.ReadWrite.OwnedBy": ("credential_rotation", "POST /applications/{id}/addPassword", "write", "bootstrap-only"),
     "Organization.Read.All": ("tenant_inventory", "GET /organization", "read", "required"),
     "MailboxSettings.Read": ("mailbox_reporting", "GET /users/{id}/mailboxSettings", "read", "required"),
