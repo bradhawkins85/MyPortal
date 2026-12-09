@@ -365,6 +365,11 @@ def test_policy_rows_use_an_actions_dropdown_with_duplicate():
     assert 'href="/rmm/patching?duplicate=4#patch-form"' in html and 'href="/rmm/patching?duplicate=5#patch-form"' in html
     assert '/rmm/patching/4/run' in html and '/rmm/patching/4/delete' in html
     assert 'policy=5#' not in html and '/rmm/patching/5/delete' not in html
+    # The table is sortable and filterable, with a Type column for the patch kind.
+    assert 'data-table-id="patch-policies"' in html and 'data-table-filter="patch-policies"' in html
+    assert html.count('data-sort="string"') == 5
+    assert html.count('data-filter-options="multiple"') == 2
+    assert '<td data-label="Type">Chocolatey</td>' in html and '<td data-label="Type">Windows Update</td>' in html
 
 
 def test_deployment_window_is_saved_only_when_set_and_must_end_before_the_next_run():
