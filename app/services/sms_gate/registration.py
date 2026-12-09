@@ -15,7 +15,7 @@ from .config import load_config
 WEBHOOK_EVENTS = ("sms:received", "mms:downloaded", "sms:sent", "sms:delivered", "sms:failed")
 WEBHOOK_PATH = "/api/integration-modules/sms-gate/webhook"
 DEFAULT_INTERVAL_SECONDS = 900
-STARTUP_DELAY_SECONDS = 10
+
 
 class _Status:
     last_error: str | None = None
