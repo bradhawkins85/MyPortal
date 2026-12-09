@@ -1409,6 +1409,12 @@ async def claim_jobs(agent: Mapping[str, Any]) -> list[dict[str, Any]]:
                         custom_values=[], error_message="Chocolatey sources are unavailable or disabled for this company.")
                     continue
                 job["env"]["MYPORTAL_PATCH_PLAN"] = json.dumps(config)
+            if row.get("script_path") == "builtin/patch.ps1":
+                # Send the current built-in script, not the copy stored at queue
+                # time, so runs queued or retried across an update get its fixes.
+                from app.services import rmm_patching
+                job["script"] = rmm_patching.script_content()
+                job["sha256"] = hashlib.sha256(job["script"].encode("utf-8")).hexdigest()
         for hook in list(_DISPATCH_HOOKS.values()):
             await hook(agent, row, job)
         if any(
