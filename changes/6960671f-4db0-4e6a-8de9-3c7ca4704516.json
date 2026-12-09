@@ -1,0 +1,7 @@
+{
+  "guid": "6960671f-4db0-4e6a-8de9-3c7ca4704516",
+  "occurred_at": "2026-12-09T06:47Z",
+  "change_type": "Fix",
+  "summary": "Patch policies no longer fail before doing anything; a script error had stopped every scheduled and manual patch run.",
+  "content_hash": "32b578b1d702e7766f32607d36f969a0c38ff1504a7968910c15ada56aac91f0"
+}

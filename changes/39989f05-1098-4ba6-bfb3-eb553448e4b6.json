@@ -1,0 +1,7 @@
+{
+  "guid": "39989f05-1098-4ba6-bfb3-eb553448e4b6",
+  "occurred_at": "2026-12-09T06:47Z",
+  "change_type": "Improvement",
+  "summary": "Patch policies now adopt apps already installed outside Chocolatey into Chocolatey without re-running their installer, then update them normally.",
+  "content_hash": "c88323d1d9128fdf25485a0a4cd99b6bffa150e9e08c74c885229521a3ad8e98"
+}
