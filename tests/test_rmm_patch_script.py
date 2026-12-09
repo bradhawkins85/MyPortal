@@ -40,7 +40,8 @@ def _patch_script_copy(tmp_path: Path) -> Path:
     (None, None, False, None), (None, None, True, 'install'),
 ])
 @pytest.mark.parametrize('available_source', ['custom1', 'custom2', 'custom10', 'default'])
-def test_chocolatey_command_selection(tmp_path, managed, installed, missing, expected, available_source):
+def test_chocolatey_command_selection(tmp_path, managed, installed, missing, expected, available_source,
+                                      display_name='Test Application', match=None, installed_name=None):
     fake = tmp_path / 'choco.ps1'
     fake.write_text('''
 $global:LASTEXITCODE = 0
@@ -63,7 +64,7 @@ function Test-Path { $false }
 function Get-ItemProperty {
     param($Path, $Name, $ErrorAction)
     if (-not $Name -and $env:TEST_INSTALLED) {
-        [pscustomobject]@{ DisplayName = 'Test Application'; DisplayVersion = $env:TEST_INSTALLED }
+        [pscustomobject]@{ DisplayName = $(if ($env:TEST_INSTALLED_NAME) { $env:TEST_INSTALLED_NAME } else { 'Test Application' }); DisplayVersion = $env:TEST_INSTALLED }
     }
 }
 . $env:TEST_PATCH_SCRIPT
@@ -72,9 +73,10 @@ function Get-ItemProperty {
     plan = {'sources': [{'name': name, 'enabled': enabled, 'priority': priority} for name, enabled, priority in
                         [('default', True, 5), ('custom10', True, 3), ('custom2', True, 2),
                          ('custom1', True, 1), ('disabled', False, 4)]], 'windows': None, 'reboot': {'reboot_mode': 'never'},
-            'apps': [{'package_id': 'testapp', 'display_name': 'Test Application', 'install_missing': missing}]}
+            'apps': [{'package_id': 'testapp', 'display_name': display_name, 'install_missing': missing,
+                      **({'display_name_match': match} if match else {})}]}
     env = {**os.environ, 'TEST_MANAGED': managed or '', 'TEST_INSTALLED': installed or '',
-           'TEST_CHOCO': str(fake), 'TEST_COMMAND_LOG': str(log),
+           'TEST_CHOCO': str(fake), 'TEST_INSTALLED_NAME': installed_name or '', 'TEST_COMMAND_LOG': str(log),
            'TEST_SEARCH_LOG': str(tmp_path / 'searches.txt'), 'TEST_AVAILABLE_SOURCE': available_source,
            'TEST_PATCH_SCRIPT': str(_patch_script_copy(tmp_path)), 'MYPORTAL_PATCH_PLAN': json.dumps(plan)}
     result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -93,6 +95,20 @@ function Get-ItemProperty {
         assert ('--skip-automation-scripts' in commands) == (expected == 'register')
     else:
         assert commands == ''
+
+
+@pytest.mark.parametrize('display_name,match,installed_name,expected', [
+    ('Test Application', None, 'Test Application 1.2.3', None),
+    ('Test Application', 'is', 'Test Application 1.2.3', None),
+    ('test application', 'starts_with', 'Test Application 1.2.3', 'install'),
+    ('Application 1.2', 'starts_with', 'Test Application 1.2.3', None),
+    ('application 1.2', 'contains', 'Test Application 1.2.3', 'install'),
+    ('Other', 'contains', 'Test Application 1.2.3', None),
+    ('', 'contains', 'Test Application 1.2.3', None),
+])
+def test_installed_name_match_operators(tmp_path, display_name, match, installed_name, expected):
+    test_chocolatey_command_selection(tmp_path, None, '1.0', False, expected, 'default',
+                                      display_name=display_name, match=match, installed_name=installed_name)
 
 
 @pytest.mark.parametrize('mode', ['install', 'upgrade', 'uninstall'])

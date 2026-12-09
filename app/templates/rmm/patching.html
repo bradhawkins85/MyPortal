@@ -167,7 +167,12 @@
             </div>
             <div class="ce-form-grid">
               <div class="form-field"><label class="form-label" for="patch-package">Chocolatey package ID</label><input class="form-input" id="patch-package" name="package_id" value="{{ e.package_id }}" maxlength="128" placeholder="googlechrome"></div>
-              <div class="form-field"><label class="form-label" for="patch-display">Installed application name</label><input class="form-input" id="patch-display" name="display_name" value="{{ e.display_name }}" maxlength="255" placeholder="Google Chrome"><p class="form-help">Exact name from the device's installed software. Older Chocolatey installations are upgraded; older installations from another source receive a forced install.</p></div>
+              <div class="form-field"><label class="form-label" for="patch-display">Installed application name <span class="text-muted">optional</span></label>
+                <div class="form-field__group">
+                  <select class="form-input" id="patch-display-match" name="display_name_match" aria-label="How to match the installed application name">{% for key, label in display_name_matches.items() %}<option value="{{ key }}" {% if (e.display_name_match or 'is') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+                  <input class="form-input" id="patch-display" name="display_name" value="{{ e.display_name }}" maxlength="255" placeholder="Google Chrome">
+                </div>
+                <p class="form-help">Leave blank to only upgrade copies already installed through Chocolatey; other installs are never brought under Chocolatey. To also take over installs from another source, enter the name from the device's installed software. Choose <em>Starts with</em> or <em>Contains</em> when the name includes a version or build number that changes, such as “Zoom Workplace”. If more than one installed app matches, the device is skipped with an error. Older Chocolatey installations are upgraded; older installations from another source receive a forced install.</p></div>
             </div>
             <label class="checkbox"><input type="checkbox" name="install_missing" value="1" {% if e.install_missing %}checked{% endif %}><span>Also install on devices where this app is missing</span></label>
             <label class="checkbox"><input type="checkbox" name="ignore_pending_reboots" value="1" aria-describedby="patch-ignore-reboots-help" {% if e.ignore_pending_reboots %}checked{% endif %}><span>Ignore pending reboots</span></label>

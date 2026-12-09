@@ -324,7 +324,16 @@ try {
                     $chocoArgs = @('--yes', '--no-progress', '--use-package-exit-codes', '--ignore-detected-reboot',
                         "--version=$latest")
                     if ($app.ignore_checksums -eq $true) { $chocoArgs += '--ignore-checksums' }
-                    $external = @($installedApps | Where-Object { $_.DisplayName -ieq $app.display_name })
+                    # Without an installed name only apps Chocolatey already manages are patched.
+                    $external = @($installedApps | Where-Object {
+                        [string]$app.display_name -ne '' -and (
+                        $installedName = [string]$_.DisplayName
+                        switch ([string]$app.display_name_match) {
+                            'starts_with' { $installedName.StartsWith([string]$app.display_name, [StringComparison]::OrdinalIgnoreCase) }
+                            'contains' { $installedName.IndexOf([string]$app.display_name, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+                            default { $installedName -ieq $app.display_name }
+                        })
+                    })
                     if ($external.Count -gt 1) { throw "Multiple installations match $($app.display_name); review before patching." }
                     if ($managed.Count -gt 1) { throw "Multiple Chocolatey entries match $id." }
                     $externalOrder = if ($external.Count -eq 1) { Compare-Version $external[0].DisplayVersion $latest } else { $null }
@@ -342,6 +351,7 @@ try {
                         if ((Compare-Version $version $latest) -ge 0) { Write-Output "$id is current ($version)."; continue }
                         $chocoArgs = @('upgrade', $id) + $chocoArgs
                     } else {
+                        if ([string]$app.display_name -eq '') { Write-Output "$id is not managed by Chocolatey; skipped."; continue }
                         if ($external.Count -eq 0 -and -not $app.install_missing) { Write-Output "$id is not installed; skipped."; continue }
                         if ($external.Count -eq 1) { Write-Output "$id $($external[0].DisplayVersion) is not managed by Chocolatey; force installing $latest." }
                         $chocoArgs = @('install', $id, '--force') + $chocoArgs
