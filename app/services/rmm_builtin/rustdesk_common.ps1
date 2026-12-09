@@ -80,12 +80,6 @@ function Restart-RustDeskService {
 }
 
 
-function Pending-Reboot {
-    return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-        (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
-        [bool](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue)
-}
-
 # The Chocolatey "rustdesk" package (which pulls in rustdesk.install, the MSI) is
 # what lets patch policies keep RustDesk up to date.
 function Test-RustDeskChocolatey {

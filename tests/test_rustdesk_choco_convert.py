@@ -180,12 +180,18 @@ def test_msi_install_is_registered_without_removing_it(tmp_path):
     assert report["client"] == "old client"
 
 
-def test_pending_restart_stops_before_anything_is_removed(tmp_path):
+def test_pending_restart_does_not_block_the_conversion(tmp_path):
     report, output = run_script(tmp_path, "reboot")
-    assert "restart is pending" in report["error"]
-    assert report["events"] == []
-    assert report["client"] == "old client"
-    assert "RUSTDESK_CONVERSION" not in output
+    assert report["error"] is None
+    assert "RUSTDESK_CONVERSION: converted" in output
+    assert report["events"].index("uninstall") < report["events"].index("choco-install")
+    assert report["client"] == "chocolatey client"
+
+
+def test_conversion_script_has_no_pending_restart_gate():
+    content = rmm_remote_control.builtin_rustdesk_conversion_script()["content"]
+    assert "Pending-Reboot" not in content
+    assert "restart is pending" not in content
 
 
 def test_failed_chocolatey_install_puts_the_old_client_back(tmp_path):
