@@ -1,7 +1,8 @@
 # MyPortal built-in: move an existing RustDesk installation under Chocolatey (Windows).
 # Safe to run repeatedly. It prints RUSTDESK_CONVERSION: managed|absent|converted so
 # MyPortal can tell a finished device from one that needs another attempt, and exits
-# non-zero for anything that should be retried (a pending restart, a failed install).
+# non-zero for anything that should be retried (a failed install). A pending Windows
+# restart does not stop the conversion: Chocolatey runs with --ignore-detected-reboot.
 # RustDesk installed from the GitHub .exe cannot be installed over by the Chocolatey
 # MSI (exit 1603), so that install is backed up, removed, replaced and, if the
 # Chocolatey install fails, put back so remote access is never left broken.
@@ -89,10 +90,6 @@ if (-not $exe -and $entries.Count -eq 0) {
     Write-Output 'RustDesk is not installed on this device; nothing to convert.'
     Write-Output 'RUSTDESK_CONVERSION: absent'
     exit 0
-}
-if (Pending-Reboot) {
-    # Removing the old install while a restart is pending is what makes the MSI fail (1603).
-    throw 'A restart is pending on this device. RustDesk will be converted after it restarts.'
 }
 
 $msi = @($entries | Where-Object { $_.WindowsInstaller -eq 1 })
