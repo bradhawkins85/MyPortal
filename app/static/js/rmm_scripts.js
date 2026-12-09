@@ -813,10 +813,12 @@
     if (companyRow && event.target.closest('button')) {
       config.asset_id = Number(companyRow.getAttribute('data-rmm-run-row-asset')) || null;
     }
-    const action = event.target.closest('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id]');
+    const action = event.target.closest('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id], [data-rmm-run-next-id]');
     if (action && config.can_run) {
       event.preventDefault();
-      if (action.hasAttribute('data-rmm-cancel-run-id')) {
+      if (action.hasAttribute('data-rmm-run-next-id')) {
+        runNext(action.getAttribute('data-rmm-run-next-id'), action);
+      } else if (action.hasAttribute('data-rmm-cancel-run-id')) {
         cancelRun(action.getAttribute('data-rmm-cancel-run-id'), action);
       } else if (action.hasAttribute('data-rmm-abort-run-id')) {
         abortRun(action.getAttribute('data-rmm-abort-run-id'), action);
@@ -1197,8 +1199,13 @@
         'aria-label': 'Abort run of ' + run.script_name, title: 'Stop the script on the device and let queued scripts run',
       }, 'Abort'));
     }
-    row.querySelectorAll('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id]').forEach((button) => {
-      if (button.hasAttribute('data-rmm-cancel-run-id')) {
+    if (run.status === 'queued' && run.run_next_at && !run.scheduled) {
+      status.append(' ', el('span', { className: 'text-muted' }, '· next in line'));
+    }
+    row.querySelectorAll('[data-rmm-cancel-run-id], [data-rmm-abort-run-id], [data-rmm-retry-run-id], [data-rmm-run-next-id]').forEach((button) => {
+      if (button.hasAttribute('data-rmm-run-next-id')) {
+        if (run.status !== 'queued') button.hidden = true;
+      } else if (button.hasAttribute('data-rmm-cancel-run-id')) {
         button.hidden = run.status !== 'queued';
       } else if (button.hasAttribute('data-rmm-abort-run-id')) {
         button.hidden = !ABORTABLE.has(run.status);
@@ -1273,6 +1280,29 @@
         const data = await api(forAsset('/api/rmm/runs/' + encodeURIComponent(runId)));
         updateRunRow(data.run);
         if (currentRun && Number(currentRun.id) === Number(runId) && !resultModal.hidden) renderRun(data.run);
+      } catch (refreshError) {
+        // Keep the original action failure visible when refresh also fails.
+      }
+      actionError(button, error.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function runNext(runId, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    actionError(button, '');
+    try {
+      const data = await api(forAsset('/api/rmm/runs/' + encodeURIComponent(runId) + '/run-next'), { method: 'POST' });
+      updateRunRow(data.run);
+      button.hidden = true;
+      if (currentRun && Number(currentRun.id) === Number(runId) && !resultModal.hidden) renderRun(data.run);
+    } catch (error) {
+      // An agent may have picked it up since the list was rendered.
+      try {
+        const data = await api(forAsset('/api/rmm/runs/' + encodeURIComponent(runId)));
+        updateRunRow(data.run);
       } catch (refreshError) {
         // Keep the original action failure visible when refresh also fails.
       }

@@ -548,6 +548,13 @@ agents older than this change keep running it to the end, but its result is igno
 Choose **View** on a run to see its output, errors, the values sent, and which custom values
 were updated.
 
+On the asset's Scripts list, a run that is **Scheduled** for later offers **Run now**, and a run
+waiting behind another script on the same device offers **Run next**. Either moves the run to the
+front of the device's queue (dropping any scheduled time) and marks it **next in line**; it starts as
+soon as the device is free, ahead of other queued scripts. A script the device is already running
+is not stopped; choose **Abort** on it if the new run must start straight away. When several runs are
+moved to the front, the one moved most recently runs first. Each move is recorded in the audit log.
+
 Each time the agent asks for work it also tells MyPortal which runs it is still executing. A run
 MyPortal shows as **Sent** or **Running** that the agent no longer has (the agent service or
 the device restarted mid-script, or the agent could not deliver the result) is marked
@@ -560,7 +567,7 @@ such runs still end as **Timed out** once the script's timeout and five minutes 
 editor with the original device, timeout, run as setting and saved inputs selected. Review the values and
 re-enter any secret values typed directly into the previous run; variable references are
 kept and resolved again. Retrying uses the current script and creates a new manual attempt,
-keeping the original result in history. Run, cancel and abort actions require Scripts write access.
+keeping the original result in history. Run, run now/next, cancel and abort actions require Scripts write access.
 
 ### Execute a command
 

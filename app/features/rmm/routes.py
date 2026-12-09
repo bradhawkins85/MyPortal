@@ -202,8 +202,8 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
     deploy = _serialise(await rmm_agent_deploy.asset_deploy_state(asset_id, company_id))
     runs = [
         _serialise(run)
-        for run in await rmm_repo.list_runs(
-            company_id=company_id, asset_id=asset_id, limit=rmm_repo.ASSET_RUN_HISTORY_LIMIT
+        for run in rmm_scripts.mark_run_next(
+            await rmm_repo.list_runs(company_id=company_id, asset_id=asset_id, limit=rmm_repo.ASSET_RUN_HISTORY_LIMIT)
         )
     ]
     remote_control = await rmm_remote_control.enabled_providers(company_id) if can_run and agent else []
@@ -967,6 +967,29 @@ async def cancel_run_api(run_id: int, request: Request, asset_id: int | None = Q
     await rmm_automation.run_finished(run_id)
     await audit_service.record(
         action="rmm.script.cancel", request=request, user_id=user.get("id"), entity_type="rmm_script_run", entity_id=run_id,
+    )
+    return {"run": _serialise(await rmm_repo.get_run(run_id))}
+
+
+@router.post(
+    "/api/rmm/runs/{run_id:int}/run-next",
+    summary="Run a queued script now or next",
+    description=(
+        "Moves a run the device has not collected yet to the front of its device's queue and drops any "
+        "scheduled run-later time. It starts as soon as the device is free; a script already running on "
+        "the device is not interrupted."
+    ),
+)
+async def run_next_api(run_id: int, request: Request, asset_id: int | None = Query(default=None, ge=1)):
+    user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    run = await _company_run(run_id, company_id)
+    if not await rmm_repo.run_next(run_id):
+        return JSONResponse({"detail": "The device has already collected this run."}, status_code=409)
+    if run.get("agent_id") is not None:
+        rmm_scripts.notify_agent(int(run["agent_id"]))
+    await audit_service.record(
+        action="rmm.script.run_next", request=request, user_id=user.get("id"), entity_type="rmm_script_run",
+        entity_id=run_id, metadata={"company_id": company_id, "was_scheduled_for": _iso(run.get("scheduled_for"))},
     )
     return {"run": _serialise(await rmm_repo.get_run(run_id))}
 
