@@ -98,3 +98,101 @@ async def find_staff_by_phone(phone: str, *, include_landline: bool = True) -> M
         (pattern,),
     )
     return pick_phone_match(rows or [], ("mobile_phone",), phone)
+
+
+SMS_CONTACT_SEARCH_LIMIT = 10
+_SMS_CONTACT_TERMS = 4
+_SMS_CONTACT_LOOKUP_ROWS = 500
+
+
+def _contact_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    name = " ".join(
+        part for part in (str(row.get("first_name") or "").strip(), str(row.get("last_name") or "").strip()) if part
+    )
+    return {
+        "staff_id": int(row["id"]),
+        "name": name or str(row.get("email") or "").strip() or None,
+        "company_name": (str(row.get("company_name") or "").strip() or None),
+        "number": str(row.get("mobile_phone") or "").strip(),
+    }
+
+
+def _escape_like(term: str) -> str:
+    """Escape LIKE wildcards with ``!`` (backslash is a string escape in MySQL)."""
+    return term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+async def search_sms_contacts(query: str, *, limit: int = SMS_CONTACT_SEARCH_LIMIT) -> list[dict[str, Any]]:
+    """Enabled staff with a mobile number matching ``query`` by name, email, company or number.
+
+    Words in the query must each match the first name, last name, email or
+    company name. A query of digits matches mobile numbers in any spelling.
+    """
+    needle = (query or "").strip()[:100]
+    limit = max(1, min(int(limit), 25))
+    if not needle:
+        return []
+    clauses = [
+        "s.enabled = 1",
+        "s.mobile_phone IS NOT NULL",
+        "s.mobile_phone <> ''",
+    ]
+    params: list[Any] = []
+    digits = phone_digits(needle)
+    number_search = not any(ch.isalpha() for ch in needle) and len(digits) >= 3
+    if number_search:
+        clauses.append("s.mobile_phone LIKE ?")
+        params.append(digits_like_pattern(digits.lstrip("0") or digits) + "%")
+    else:
+        terms = [term for term in needle.split() if term][:_SMS_CONTACT_TERMS]
+        if not terms:
+            return []
+        for term in terms:
+            clauses.append(
+                "(s.first_name LIKE ? ESCAPE '!' OR s.last_name LIKE ? ESCAPE '!' "
+                "OR s.email LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!')"
+            )
+            pattern = "%" + _escape_like(term) + "%"
+            params.extend((pattern, pattern, pattern, pattern))
+    rows = await db.fetch_all(
+        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "
+        "FROM staff s LEFT JOIN companies c ON c.id = s.company_id WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY s.first_name ASC, s.last_name ASC, s.id ASC LIMIT ?",  # nosec B608 - literal fragments only; values bound
+        tuple(params) + (_SMS_CONTACT_LOOKUP_ROWS if number_search else limit,),
+    )
+    rows = list(rows or [])
+    if number_search:
+        wanted = digits.lstrip("0") or digits
+        rows = [row for row in rows if wanted in phone_digits(row.get("mobile_phone"))]
+    return [_contact_from_row(row) for row in rows[:limit]]
+
+
+async def find_sms_contacts_by_phones(phones: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Map each phone number to the enabled staff contact whose mobile it is.
+
+    One query covers every number; numbers without a match are left out.
+    """
+    wanted: dict[str, str] = {}
+    for phone in phones:
+        pattern = _national_pattern(phone) if phone else None
+        if pattern is not None:
+            wanted[phone] = pattern
+    if not wanted:
+        return {}
+    patterns = sorted(set(wanted.values()))
+    rows = await db.fetch_all(
+        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "
+        "FROM staff s LEFT JOIN companies c ON c.id = s.company_id "
+        "WHERE s.enabled = 1 AND ("
+        + " OR ".join("s.mobile_phone LIKE ?" for _ in patterns)
+        + ") ORDER BY s.id ASC LIMIT ?",  # nosec B608 - literal fragments and generated placeholders; values bound
+        tuple(patterns) + (_SMS_CONTACT_LOOKUP_ROWS,),
+    )
+    rows = list(rows or [])
+    found: dict[str, dict[str, Any]] = {}
+    for phone in wanted:
+        match = pick_phone_match(rows, ("mobile_phone",), phone)
+        if match is not None:
+            found[phone] = _contact_from_row(match)
+    return found

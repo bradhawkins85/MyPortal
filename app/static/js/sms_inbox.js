@@ -75,162 +75,146 @@
       });
   }
 
-  function wireFilters() {
-    document.querySelectorAll('[data-table-toolbar-for="sms-messages"] select').forEach(function (select) {
-      select.addEventListener('change', function () {
-        if (select.form) {
-          select.form.submit();
-        }
-      });
-    });
+  function sameDay(left, right) {
+    return (
+      left.getFullYear() === right.getFullYear() &&
+      left.getMonth() === right.getMonth() &&
+      left.getDate() === right.getDate()
+    );
   }
 
-  function detailParts(modal) {
-    return {
-      direction: modal.querySelector('[data-sms-detail-direction]'),
-      title: modal.querySelector('[data-sms-detail-title]'),
-      time: modal.querySelector('[data-sms-detail-time]'),
-      state: modal.querySelector('[data-sms-detail-state]'),
-      statusRow: modal.querySelector('[data-sms-detail-status-row]'),
-      status: modal.querySelector('[data-sms-detail-status]'),
-      ticketRow: modal.querySelector('[data-sms-detail-ticket-row]'),
-      ticket: modal.querySelector('[data-sms-detail-ticket]'),
-      error: modal.querySelector('[data-sms-detail-error]'),
-      body: modal.querySelector('[data-sms-detail-body]'),
-      media: modal.querySelector('[data-sms-detail-media]'),
-    };
-  }
-
-  function resetDetail(parts) {
-    parts.direction.textContent = 'Message';
-    parts.title.textContent = 'Message';
-    parts.time.textContent = '';
-    parts.status.textContent = '';
-    parts.statusRow.hidden = true;
-    parts.ticketRow.hidden = true;
-    parts.error.hidden = true;
-    parts.error.textContent = '';
-    parts.body.textContent = '';
-    parts.media.textContent = '';
-    parts.state.textContent = '';
-  }
-
-  function formatTime(value) {
-    if (!value) {
-      return '';
-    }
-    if (window.MyPortalTime && typeof window.MyPortalTime.format === 'function') {
-      return window.MyPortalTime.format(value, 'datetime') || value;
-    }
-    return value;
-  }
-
-  function isSafeMediaUrl(url) {
-    return typeof url === 'string' && url.charAt(0) === '/' && url.charAt(1) !== '/';
-  }
-
-  function statusLabel(status) {
-    var holder = document.querySelector('[data-sms-status-labels]');
-    var labels = {};
-    try {
-      labels = JSON.parse((holder && holder.textContent) || '{}') || {};
-    } catch (error) {
-      labels = {};
-    }
-    return labels[status] || status.charAt(0).toUpperCase() + status.slice(1);
-  }
-
-  function fillDetail(parts, data) {
-    var outbound = data.direction === 'outbound';
-    parts.direction.textContent = outbound ? 'Sent by us' : 'Received';
-    if (!data.readable) {
-      parts.title.textContent = 'Unknown contact';
-      parts.state.textContent = "This message can't be read. It was saved with an encryption key that is no longer available.";
-    } else {
-      parts.title.textContent = data.contact_name ? data.contact_name + ' (' + (data.number || '') + ')' : data.number || 'Unknown contact';
-      parts.body.textContent = data.body || '';
-    }
-    parts.time.textContent = formatTime(data.occurred_at);
-    if (data.status) {
-      parts.status.textContent = statusLabel(data.status);
-      parts.statusRow.hidden = false;
-    }
-    if (data.error) {
-      parts.error.textContent = data.error;
-      parts.error.hidden = false;
-    }
-    if (data.ticket_id) {
-      parts.ticket.textContent = '#' + data.ticket_id;
-      parts.ticket.setAttribute('href', '/admin/tickets/' + encodeURIComponent(String(data.ticket_id)));
-      parts.ticketRow.hidden = false;
-    }
-    if (data.pictures_missing) {
-      var note = document.createElement('p');
-      note.className = 'sms-detail__note';
-      note.textContent = "Pictures weren't kept for this message.";
-      parts.media.appendChild(note);
-    }
-    (data.media || []).forEach(function (item) {
-      if (!item || !isSafeMediaUrl(item.url)) {
-        return;
-      }
-      var img = document.createElement('img');
-      img.className = 'sms-detail__picture';
-      img.src = item.url;
-      img.alt = item.filename || 'Picture in this message';
-      img.loading = 'lazy';
-      parts.media.appendChild(img);
-    });
-  }
-
-  function wireDetail() {
-    var modal = document.getElementById('sms-detail-modal');
-    if (!modal) {
+  function shortenListTimes(root) {
+    var time = window.MyPortalTime;
+    if (!time || typeof time.parse !== 'function' || typeof time.localise !== 'function') {
       return;
     }
-    wireModal(modal);
-    var parts = detailParts(modal);
-    var requestId = 0;
-    document.querySelectorAll('[data-sms-detail-open]').forEach(function (button) {
-      button.addEventListener('click', function () {
-        var id = button.getAttribute('data-message-id');
-        if (!id) {
-          return;
-        }
-        var current = ++requestId;
-        lastTrigger = button;
-        resetDetail(parts);
-        parts.state.textContent = 'Loading…';
-        openModal(modal);
-        fetch('/api/sms/messages/' + encodeURIComponent(id), {
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        })
-          .then(function (response) {
-            if (!response.ok) {
-              throw new Error('status ' + response.status);
-            }
-            return response.json();
-          })
-          .then(function (data) {
-            if (current !== requestId) {
-              return;
-            }
-            parts.state.textContent = '';
-            fillDetail(parts, data);
-          })
-          .catch(function () {
-            if (current === requestId) {
-              parts.state.textContent = "Couldn't load this message. Close this window and try again.";
-            }
-          });
-      });
+    var now = new Date();
+    root.querySelectorAll('[data-sms-when]').forEach(function (element) {
+      var date = time.parse(element.getAttribute('data-utc'));
+      if (date) {
+        element.setAttribute('data-utc-format', sameDay(date, now) ? 'time' : 'date');
+      }
     });
+    time.localise(root);
+  }
+
+  function wireConversationSearch() {
+    var input = document.querySelector('[data-sms-search]');
+    var none = document.querySelector('[data-sms-convos-none]');
+    var items = Array.prototype.slice.call(document.querySelectorAll('[data-sms-convo]'));
+    if (!input || !items.length) {
+      return;
+    }
+    input.addEventListener('input', function () {
+      var needle = input.value.trim().toLowerCase();
+      var digits = needle.replace(/\D/g, '');
+      var shown = 0;
+      items.forEach(function (link) {
+        var text = (link.getAttribute('data-sms-convo-text') || '').toLowerCase();
+        var match =
+          !needle ||
+          text.indexOf(needle) !== -1 ||
+          (digits.length >= 3 && text.replace(/\D/g, '').indexOf(digits) !== -1);
+        var item = link.parentElement || link;
+        item.hidden = !match;
+        if (match) {
+          shown += 1;
+        }
+      });
+      if (none) {
+        none.hidden = shown > 0;
+      }
+    });
+  }
+
+  function scrollThreadToEnd() {
+    var thread = document.querySelector('[data-sms-thread]');
+    if (thread) {
+      thread.scrollTop = thread.scrollHeight;
+    }
+  }
+
+  function wireReply() {
+    var form = document.querySelector('[data-sms-reply]');
+    if (!form) {
+      return;
+    }
+    var text = form.querySelector('[data-sms-reply-text]');
+    var pictures = form.querySelector('[data-sms-reply-pictures]');
+    var note = form.querySelector('[data-sms-reply-files]');
+    var send = form.querySelector('[data-sms-reply-send]');
+    var sending = false;
+
+    function hasContent() {
+      var count = pictures && pictures.files ? pictures.files.length : 0;
+      return (text && text.value.trim().length > 0) || count > 0;
+    }
+
+    function grow() {
+      if (!text) {
+        return;
+      }
+      text.style.height = 'auto';
+      text.style.height = Math.min(text.scrollHeight, 160) + 'px';
+    }
+
+    function refresh() {
+      if (send && !send.hasAttribute('data-sms-locked')) {
+        send.disabled = sending || !hasContent() || (text && text.disabled);
+      }
+      if (note && pictures) {
+        var count = pictures.files ? pictures.files.length : 0;
+        note.textContent = count ? count + (count === 1 ? ' picture' : ' pictures') + ' attached.' : '';
+        note.hidden = !count;
+      }
+    }
+
+    if (send && send.disabled) {
+      send.setAttribute('data-sms-locked', '');
+    }
+    if (text) {
+      text.addEventListener('input', function () {
+        grow();
+        refresh();
+      });
+      text.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          if (hasContent() && !sending && send && !send.disabled) {
+            if (typeof form.requestSubmit === 'function') {
+              form.requestSubmit(send);
+            } else {
+              form.submit();
+            }
+          }
+        }
+      });
+    }
+    if (pictures) {
+      pictures.addEventListener('change', refresh);
+    }
+    form.addEventListener('submit', function (event) {
+      if (sending || !hasContent()) {
+        event.preventDefault();
+        return;
+      }
+      sending = true;
+      if (send) {
+        send.disabled = true;
+        send.setAttribute('aria-busy', 'true');
+      }
+    });
+    refresh();
   }
 
   function init() {
-    wireFilters();
-    wireDetail();
+    var list = document.querySelector('[data-sms-convos]');
+    if (list) {
+      shortenListTimes(list);
+    }
+    wireConversationSearch();
+    wireReply();
+    scrollThreadToEnd();
     loadBanner();
   }
 

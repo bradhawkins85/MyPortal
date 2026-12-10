@@ -259,3 +259,56 @@ async def test_number_search_matches_either_spelling(sms_settings, monkeypatch, 
     monkeypatch.setattr(sms_messages, "_decrypt_row", lambda r: r)
     page = await sms_messages.list_messages(MessageFilters(query=searched))
     assert page.total == 1 and page.rows == [{"id": 1}]
+
+
+@pytest.mark.asyncio
+async def test_list_conversations_takes_newest_message_per_number(sms_settings, captured):
+    calls, state = captured
+    state["rows"] = [await _encrypted_row(calls, 9, "Anna Lee")]
+    state["total"] = 4
+    original_fetch_one = db.fetch_one
+
+    async def count_distinct(query, params=()):
+        calls.append(("fetch_one", query, tuple(params)))
+        return {"total": 4}
+
+    db.fetch_one = count_distinct
+    try:
+        page = await sms_messages.list_conversations(page=2, page_size=10)
+    finally:
+        db.fetch_one = original_fetch_one
+    assert page.total == 4 and page.page == 2
+    assert page.rows[0]["contact_name"] == "Anna Lee" and page.rows[0]["phone_number"] == "+61400111222"
+    _, count_query, count_params = next(c for c in calls if c[0] == "fetch_one")
+    assert "COUNT(DISTINCT phone_fingerprint)" in count_query and count_params == ()
+    _, query, params = next(c for c in calls if c[0] == "fetch_all")
+    assert "MAX(id)" in query and "GROUP BY phone_fingerprint" in query
+    assert "ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?" in query
+    assert params == (10, 10)
+
+
+@pytest.mark.asyncio
+async def test_list_conversations_binds_fingerprints(sms_settings, captured):
+    calls, _ = captured
+    fingerprints = sms_messages.fingerprints_for_numbers(["+61 400 111 222", "12"])
+    assert phone_fingerprint("+61400111222") in fingerprints
+    assert phone_fingerprint("0400111222") in fingerprints
+    await sms_messages.list_conversations(fingerprints=fingerprints)
+    for kind, query, params in calls:
+        assert query.count("?") == len(params), kind
+        assert "phone_fingerprint IN (" in query
+        assert params[: len(fingerprints)] == tuple(fingerprints)
+    calls.clear()
+    empty = await sms_messages.list_conversations(fingerprints=[])
+    assert empty.rows == [] and empty.total == 0 and calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_thread_is_oldest_first_and_capped(sms_settings, captured):
+    calls, state = captured
+    state["rows"] = [await _encrypted_row(calls, 2, None, "newer"), await _encrypted_row(calls, 1, None, "older")]
+    rows = await sms_messages.list_thread("fp", limit=10_000)
+    assert [row["body"] for row in rows] == ["older", "newer"]
+    _, query, params = calls[-1]
+    assert "WHERE phone_fingerprint = ? ORDER BY occurred_at DESC, id DESC LIMIT ?" in query
+    assert params == ("fp", sms_messages.THREAD_LIMIT)

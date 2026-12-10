@@ -30,11 +30,15 @@
             <div class="form-field">
               <label class="form-label" for="sms-new-numbers">To</label>
               <div class="sms-tags" data-sms-tags>
-                <ul class="sms-tags__list" data-sms-chips aria-label="Numbers added"></ul>
-                <input class="sms-tags__input" type="text" id="sms-new-numbers" name="numbers" inputmode="tel" autocomplete="off" required
-                       placeholder="+61 400 111 222" aria-describedby="sms-new-numbers-help sms-new-numbers-note">
+                <ul class="sms-tags__list" data-sms-chips aria-label="Recipients added"></ul>
+                <input class="sms-tags__input" type="text" id="sms-new-numbers" name="numbers" autocomplete="off" required
+                       placeholder="Type a name or number" aria-describedby="sms-new-numbers-help sms-new-numbers-note"
+                       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sms-new-suggestions"
+                       data-sms-contacts-url="/api/sms/contacts">
+                <ul class="sms-suggest" id="sms-new-suggestions" role="listbox" aria-label="Matching contacts" data-sms-suggest hidden></ul>
               </div>
-              <p class="sms-compose__help" id="sms-new-numbers-help">Separate numbers with a comma, semicolon or new line. Up to {{ compose.max_recipients }} numbers; each person gets their own message.</p>
+              <p class="sms-compose__help" id="sms-new-numbers-help">Type a MyPortal contact's name, company or number and pick them from the list, or type any phone number and press Enter. Up to {{ compose.max_recipients }} recipients; each person gets their own message.</p>
+              <p class="visually-hidden" data-sms-suggest-status role="status" aria-live="polite"></p>
               <p class="sms-compose__fielderror" id="sms-new-numbers-note" data-sms-numbers-note role="alert" hidden></p>
             </div>
 

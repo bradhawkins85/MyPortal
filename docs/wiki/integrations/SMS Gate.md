@@ -184,31 +184,42 @@ are available to admin technicians only.
 
 ## SMS inbox
 
-The SMS inbox lists every text and picture message MyPortal has sent or
-received through SMS Gate, and lets technicians send new ones.
+The SMS inbox shows every text and picture message MyPortal has sent or
+received through SMS Gate as conversations, one per phone number, like a
+messaging app on a phone, and lets technicians reply or start new ones.
 
 **Who can open it.** Admin technicians (the same people who can reply to
 tickets). Open **SMS** in the sidebar, or go to `/admin/sms`. Customer roles
 get "forbidden" on the page and on every related address.
 
-**The list.** Each row shows the time, whether the message was received or
-sent by us, the number and contact name (names appear only where one was
-recorded), a short preview of the text (with a
-picture count when it has pictures), its status and the ticket it belongs to,
-if any. Statuses are *Received*, *Sending*, *Sent*, *Delivered* and *Failed*;
-hover over a status to see the reason for a failure. Choose **View** on a row
-to open the full message with all of its text and pictures. Use *Columns* to
-hide columns and the page size to show 25, 50 or 100 messages per page.
+**Conversations.** The left pane lists conversations, newest first, 50 per
+page (use *Newer* and *Older* to move between pages). Each one shows a round
+badge with the contact's initials, their name, their number and company, the
+time of the latest message and a short preview of it (*You:* marks a message
+we sent, and *Failed* a message that wasn't delivered). Names come from the
+MyPortal contact (staff member) whose mobile number matches, so
+`0411 222 333` and `+61 411 222 333` find the same person; when no contact
+matches, the name recorded with the message is used, and otherwise the number
+itself is the title. Names are recorded with messages only for some messages
+(for example those received through the older Tasker connection).
 
-**Filters and search.** Filter by direction, status and when (last 24 hours,
-7 days or 30 days), and sort by newest, oldest, status or direction. Search
-by the full phone number. The search finds a number however it was written,
-so `0411 222 333` and `+61 411 222 333` find the same messages. Contact names
-are only recorded for some messages (for example those received through the
-older Tasker connection), and they are searchable only where one was
-recorded: such a name search looks only within the latest 500 messages that
-match the filters, whatever the sort, and the page tells you when older
-messages may have been left out. The text of messages is not searched.
+**Reading and replying.** Choose a conversation to open it on the right (the
+newest one opens when the page loads). Received messages are on the left and
+ours on the right, each with its time; messages we sent also show *Sending*,
+*Sent*, *Delivered* or *Failed* (with the reason under the message), and a link
+to the ticket a message belongs to. Pictures show inline; select one to open
+it full size. The latest 200 messages are shown. Type in the box at the
+bottom and press **Enter** or the send button to reply (**Shift+Enter** adds a
+new line); the picture button attaches up to 5 pictures. On a phone or narrow
+window the list and the conversation take turns: the back arrow returns to the
+list.
+
+**Search.** Type in *Search by name or number* to narrow the conversations on
+the page as you type, and press **Enter** to search all of them. A phone number
+finds its conversation however it was written. A name, email or company finds
+MyPortal contacts that match, and names recorded with messages within the
+latest 500 conversations; the page tells you when older ones may have been
+left out. The text of messages is not searched.
 
 **Connection banner.** A banner under the header says whether the phone is
 reachable. It is checked after the page opens (the page itself never waits
@@ -232,24 +243,29 @@ banner uses, along with the endpoints for a single message and its pictures.
 
 **Messages that can't be read.** In the SMS log, the message text, phone
 number, contact name and error text are stored encrypted. If a message was
-saved with an encryption key that is no longer available, its row shows
-*Can't be read* with the number shown as Unknown. The rest of the list is not
-affected. If no encryption key is set up on the server at all, every row shows
-*Can't be read*, and searching by number explains that the search can't run
-until the key is set up.
+saved with an encryption key that is no longer available, it shows
+*Can't be read*, and a conversation whose number can't be read is titled
+*Unknown contact* and can't be replied to. The rest of the list is not
+affected. If no encryption key is set up on the server at all, the page
+explains that conversations can't be shown until the key is set up.
 
 **Pictures in received messages.** Pictures in a received message that is not
-filed to a ticket are stored encrypted and shown when you choose **View**. If
+filed to a ticket are stored encrypted and shown in the conversation. If
 a picture could not be kept (for example it was too large, not a picture type
-the inbox allows, or could not be fetched from the phone in time), **View**
-says "Pictures weren't kept for this message."
+the inbox allows, or could not be fetched from the phone in time), the
+message says "Pictures weren't kept for this message."
 
 **Send a new message.** Choose **+ New message**.
 
-- Enter up to 20 numbers, separated by commas, semicolons or line breaks.
-  Each number needs between 6 and 15 digits. The same number written the
-  same way twice is sent once; the same number written two ways (for example
-  `0411 222 333` and `+61 411 222 333`) is treated as two numbers.
+- In *To*, start typing a MyPortal contact's name, email, company or part of
+  their mobile number and pick them from the list (arrow keys and **Enter**
+  work too). They are added by name. To text someone who isn't a contact, type
+  their number and press **Enter**. You can add up to 20 numbers, and pasted
+  lists can be separated by commas, semicolons or line breaks. Each number
+  needs between 6 and 15 digits. The same number written the same way twice is
+  sent once; the same number written two ways (for example `0411 222 333` and
+  `+61 411 222 333`) is treated as two numbers. The contact list comes from
+  `/api/sms/contacts`, which lists enabled staff with a mobile number.
 - Write up to 1600 characters (a line break counts as one character), attach
   up to 5 pictures, or both. A message needs text or a picture.
 - Pictures can be JPEG, PNG, GIF or WebP (and HEIC or HEIF where the
@@ -259,8 +275,9 @@ says "Pictures weren't kept for this message."
   they can't be made to fit, or one can't be read or resized, nothing is sent
   and you see why. If the whole request is too large for the portal to
   accept, it is refused with a message to attach fewer or smaller pictures.
-- The message goes out from the connected phone. It appears in the list as
-  *Sending*, then *Sent* and *Delivered*, or *Failed* with a reason.
+- The message goes out from the connected phone. When it goes to one number,
+  its conversation opens; it shows as *Sending*, then *Sent* and *Delivered*,
+  or *Failed* with a reason.
 
 Sending needs the **SMS Gateway** module to be enabled and SMS Gate to be set
 up. The list and message history stay readable when the module is switched

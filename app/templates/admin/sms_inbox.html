@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
-{% from "macros/tables.html" import data_table, table_toolbar, pagination, empty_state %}
+{% from "macros/tables.html" import empty_state %}
 
 {% block title %}SMS{% endblock %}
-{% block header_title %}<span class="header__title-text">SMS</span> <span class="header__meta" data-sms-total>{{ total }} message{{ '' if total == 1 else 's' }}</span>{% endblock %}
+{% block header_title %}<span class="header__title-text">SMS</span> <span class="header__meta" data-sms-total>{{ total }} conversation{{ '' if total == 1 else 's' }}</span>{% endblock %}
 
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/sms_inbox.css') }}">{% endblock %}
 
@@ -19,33 +19,14 @@
   ]) }}
 {% endblock %}
 
+{% macro avatar(initials, extra_class="") -%}
+  <span class="sms-avatar{{ ' ' ~ extra_class if extra_class }}" aria-hidden="true">
+    {%- if initials -%}{{ initials }}{%- else -%}<svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5z"/></svg>{%- endif -%}
+  </span>
+{%- endmacro %}
+
 {% block content %}
-{% set status_labels = {"received": "Received", "queued": "Sending", "sent": "Sent", "delivered": "Delivered", "failed": "Failed"} %}
-{% set filter_list = [
-  {"name": "direction", "label": "Direction", "value": filters.direction,
-   "options": [("", "All directions"), ("inbound", "Received"), ("outbound", "Sent by us")]},
-  {"name": "status", "label": "Status", "value": filters.status,
-   "options": [("", "All statuses")] + status_labels.items() | list},
-  {"name": "range", "label": "When", "value": filters.range,
-   "options": [("any", "Any time"), ("24h", "Last 24 hours"), ("7d", "Last 7 days"), ("30d", "Last 30 days")]},
-  {"name": "sort", "label": "Sort", "value": filters.sort,
-   "options": [("newest", "Newest first"), ("oldest", "Oldest first"), ("status", "By status"), ("direction", "By direction")]}
-] %}
-{% set columns = [
-  {"key": "time", "label": "Time", "sortable": false, "default_visible": true, "mobile_priority": "essential"},
-  {"key": "direction", "label": "Direction", "sortable": false, "default_visible": true, "mobile_priority": "secondary"},
-  {"key": "contact", "label": "Contact", "sortable": false, "default_visible": true, "mobile_priority": "essential"},
-  {"key": "message", "label": "Message", "sortable": false, "default_visible": true, "mobile_priority": "essential"},
-  {"key": "status", "label": "Status", "sortable": false, "default_visible": true, "mobile_priority": "secondary"},
-  {"key": "ticket", "label": "Ticket", "sortable": false, "default_visible": true, "mobile_priority": "secondary"}
-] %}
-{% set preserve = {} %}
-{% if filters.q %}{% set _ = preserve.update({"q": filters.q | urlencode}) %}{% endif %}
-{% if filters.direction %}{% set _ = preserve.update({"direction": filters.direction}) %}{% endif %}
-{% if filters.status %}{% set _ = preserve.update({"status": filters.status}) %}{% endif %}
-{% if filters.range != "any" %}{% set _ = preserve.update({"range": filters.range}) %}{% endif %}
-{% if filters.sort != "newest" %}{% set _ = preserve.update({"sort": filters.sort}) %}{% endif %}
-{% set has_filters = filters.q or filters.direction or filters.status or filters.range != "any" %}
+{% set list_query %}{% if filters.q %}&q={{ filters.q | urlencode }}{% endif %}{% if page > 1 %}&page={{ page }}{% endif %}{% endset %}
 
 <div class="sms-banner"
      role="status"
@@ -57,102 +38,176 @@
   <span class="sms-banner__text" data-sms-banner-text>{{ banner.message }}</span>
 </div>
 
-<section class="card card--panel" aria-labelledby="sms-messages-heading">
-  <h2 class="visually-hidden" id="sms-messages-heading">Messages</h2>
-  <div class="sms-toolbar">
-    {{ table_toolbar("sms-messages",
-                     search_placeholder='Search by full number',
-                     search_value=filters.q,
-                     filters=filter_list,
-                     page_sizes=[25, 50, 100],
-                     page_size=page_size,
-                     columns=columns,
-                     form_id="sms-filter-form",
-                     extra_class="sms-toolbar-bar") }}
-    <noscript><button type="submit" form="sms-filter-form" class="button button--secondary button--small sms-apply">Apply filters</button></noscript>
-  </div>
+<div class="sms-chat{% if thread_open %} sms-chat--thread-open{% endif %}" data-sms-chat>
+  <section class="card card--panel sms-chat__list" aria-labelledby="sms-conversations-heading">
+    <h2 class="visually-hidden" id="sms-conversations-heading">Conversations</h2>
+    <form class="sms-search" method="get" action="/admin/sms" role="search" data-sms-search-form>
+      <label class="visually-hidden" for="sms-search">Search conversations</label>
+      <svg class="sms-search__icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>
+      <input class="sms-search__input" type="search" id="sms-search" name="q" value="{{ filters.q }}" maxlength="100"
+             placeholder="Search by name or number" autocomplete="off" data-sms-search>
+      <noscript><button type="submit" class="button button--secondary button--small">Search</button></noscript>
+    </form>
 
-  {% if search_needs_keys %}
-    <p class="form-help sms-note" role="note">Messages are encrypted, and the encryption key isn't set up on this server yet, so the list can't be shown. Ask an administrator to finish the SMS Gate setup.</p>
-  {% elif filters.q and name_scan_capped %}
-    <p class="form-help sms-note" role="note">Contact names are only recorded for some messages, and the name search looks through the latest 500 messages only. Search by the full phone number to find older ones.</p>
-  {% endif %}
+    {% if search_needs_keys %}
+      <p class="form-help sms-note" role="note">Messages are encrypted, and the encryption key isn't set up on this server yet, so conversations can't be shown. Ask an administrator to finish the SMS Gate setup.</p>
+    {% elif filters.q and name_scan_capped %}
+      <p class="form-help sms-note" role="note">Name search covers MyPortal contacts and the latest 500 conversations. Search by the full phone number to find older ones.</p>
+    {% endif %}
 
-  {% if rows %}
-    {% call data_table(columns, sortable=false, table_id="sms-messages", columns=columns, aria_label="SMS messages", caption="Messages") %}
-      {% for row in rows %}
-        <tr data-sms-row="{{ row.id }}">
-          <td data-column-key="time">{% if row.occurred_at %}<span data-utc="{{ row.occurred_at }}">{{ row.occurred_at }}</span>{% else %}—{% endif %}</td>
-          <td data-column-key="direction">
-            {% if row.direction == "inbound" %}<span class="status status--info sms-pill">Received</span>{% else %}<span class="status status--neutral sms-pill">Sent by us</span>{% endif %}
-          </td>
-          <td data-column-key="contact">
-            {% if row.readable and row.number %}
-              <span class="sms-contact__number">{{ row.number }}</span>
-              {% if row.contact_name %}<span class="sms-contact__name">{{ row.contact_name }}</span>{% endif %}
-            {% else %}
-              <span class="sms-contact__number">Unknown</span>
-            {% endif %}
-          </td>
-          <td data-column-key="message">
-            {% if not row.readable %}
-              <span class="sms-unreadable" title="This message was saved with an encryption key that is no longer available.">Can't be read</span>
-            {% else %}
-              <span class="sms-preview">
-                {% if row.media_count %}<span class="sms-media-flag" title="{{ row.media_count }} picture{{ '' if row.media_count == 1 else 's' }}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v9.6l3.5-3.5 3 3 4-4.6L19 14V5zm4 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg><span class="sms-media-flag__count">{{ row.media_count }}</span><span class="visually-hidden"> picture{{ '' if row.media_count == 1 else 's' }}</span></span>{% endif %}
-                {% if row.preview %}{{ row.preview }}{% elif not row.media_count %}<span class="text-muted">(No text)</span>{% endif %}
+    {% if conversations %}
+      <ul class="sms-convos" data-sms-convos aria-label="Conversations">
+        {% for convo in conversations %}
+          {% set is_active = convo.id == active_key %}
+          {% set title = convo.name or convo.number or "Unknown contact" %}
+          <li>
+            <a class="sms-convo{% if is_active %} sms-convo--active{% endif %}"
+               href="/admin/sms?c={{ convo.id }}{{ list_query }}"
+               data-sms-convo
+               data-sms-convo-text="{{ title }} {{ convo.number or '' }} {{ convo.company_name or '' }}"
+               {% if is_active %}aria-current="true"{% endif %}>
+              {{ avatar(convo.initials) }}
+              <span class="sms-convo__main">
+                <span class="sms-convo__top">
+                  <span class="sms-convo__name">{{ title }}</span>
+                  {% if convo.last.occurred_at %}<span class="sms-convo__time" data-utc="{{ convo.last.occurred_at }}" data-sms-when>{{ convo.last.occurred_at }}</span>{% endif %}
+                </span>
+                {% if convo.name and convo.number %}
+                  <span class="sms-convo__number">{{ convo.number }}{% if convo.company_name %} · {{ convo.company_name }}{% endif %}</span>
+                {% endif %}
+                <span class="sms-convo__preview">
+                  {% if not convo.last.readable %}
+                    <span class="sms-unreadable">Can't be read</span>
+                  {% else %}
+                    {% if convo.last.direction == "outbound" %}<span class="sms-convo__you">You:</span> {% endif %}
+                    {% if convo.last.status == "failed" %}<span class="status status--danger sms-pill">Failed</span> {% endif %}
+                    {% if convo.last.media_count %}<span class="sms-convo__media">Picture{{ '' if convo.last.media_count == 1 else 's' }}</span>{% if convo.last.preview %} · {% endif %}{% endif %}
+                    {% if convo.last.preview %}{{ convo.last.preview }}{% elif not convo.last.media_count %}<span class="text-muted">(No text)</span>{% endif %}
+                  {% endif %}
+                </span>
               </span>
-            {% endif %}
-            <button type="button" class="button button--small button--secondary sms-view" data-sms-detail-open data-message-id="{{ row.id }}" aria-haspopup="dialog" aria-controls="sms-detail-modal">View<span class="visually-hidden"> message from {{ row.number if row.readable and row.number else 'unknown contact' }}</span></button>
-          </td>
-          <td data-column-key="status">
-            <span class="status status--{{ row.status_variant }}"{% if row.error %} title="{{ row.error }}"{% endif %}>{{ row.status_label }}</span>
-          </td>
-          <td data-column-key="ticket">
-            {% if row.ticket_id %}<a class="sms-link" href="/admin/tickets/{{ row.ticket_id }}">#{{ row.ticket_id }}</a>{% else %}<span class="text-muted">—</span>{% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-    {% endcall %}
-    {{ pagination(page, total_pages, page_size, "/admin/sms", preserve) }}
-  {% elif search_needs_keys %}
-  {% elif page > 1 and total > 0 %}
-    <div class="sms-empty">{{ empty_state("No messages on this page", "There are fewer pages than that. Go back to the first page to see your messages.") }}
-      {% set first_page_query %}{% for key, value in preserve.items() %}&{{ key }}={{ value }}{% endfor %}{% endset %}
-      <p><a class="sms-link" href="/admin/sms?page=1&page_size={{ page_size }}{{ first_page_query }}">Go to page 1</a></p>
-    </div>
-  {% elif has_filters %}
-    <div class="sms-empty">{{ empty_state("No messages match", "Try a different search or clear the filters.") }}</div>
-  {% else %}
-    <div class="sms-empty">{{ empty_state("No messages yet", "Texts sent and received through your SMS Gate phone appear here. Search by the full phone number; contact names show only where one was recorded. Connect a phone in the SMS Gate setup guide, then use + New message to send one.") }}</div>
-  {% endif %}
-</section>
-
-<div class="modal" id="sms-detail-modal" role="dialog" aria-modal="true" aria-labelledby="sms-detail-title" hidden data-sms-detail>
-  <div class="modal__content sms-detail">
-    <header class="modal__header">
-      <div>
-        <p class="sms-detail__eyebrow" data-sms-detail-direction>Message</p>
-        <h2 class="modal__title" id="sms-detail-title" data-sms-detail-title>Message</h2>
-        <p class="sms-detail__subtitle" data-sms-detail-time></p>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="sms-convos__none" data-sms-convos-none role="status" aria-live="polite" hidden>No conversations on this page match. Press Enter to search them all.</p>
+      {% if total_pages > 1 %}
+        {% set q_part %}{% if filters.q %}&q={{ filters.q | urlencode }}{% endif %}{% endset %}
+        <nav class="sms-pager" aria-label="Conversation pages">
+          {% if page > 1 %}<a class="button button--secondary button--small" href="/admin/sms?page={{ page - 1 }}{{ q_part }}">Newer</a>{% endif %}
+          <span class="sms-pager__label">Page {{ page }} of {{ total_pages }}</span>
+          {% if page < total_pages %}<a class="button button--secondary button--small" href="/admin/sms?page={{ page + 1 }}{{ q_part }}">Older</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% elif search_needs_keys %}
+    {% elif page > 1 and total > 0 %}
+      <div class="sms-empty">{{ empty_state("No conversations on this page", "There are fewer pages than that. Go back to the first page to see your conversations.") }}
+        <p><a class="sms-link" href="/admin/sms{% if filters.q %}?q={{ filters.q | urlencode }}{% endif %}">Go to page 1</a></p>
       </div>
-      <button type="button" class="modal__close" data-modal-close aria-label="Close message"></button>
-    </header>
-    <div class="modal__body">
-      <p class="sms-detail__state" role="status" aria-live="polite" data-sms-detail-state></p>
-      <dl class="sms-detail__facts">
-        <div data-sms-detail-status-row hidden><dt>Status</dt><dd data-sms-detail-status></dd></div>
-        <div data-sms-detail-ticket-row hidden><dt>Ticket</dt><dd><a class="sms-link" href="/admin/tickets" data-sms-detail-ticket></a></dd></div>
-      </dl>
-      <p class="sms-detail__error" data-sms-detail-error hidden></p>
-      <p class="sms-detail__text" data-sms-detail-body></p>
-      <div class="sms-detail__media" data-sms-detail-media></div>
-    </div>
-    <footer class="modal__footer">
-      <button type="button" class="button button--secondary" data-modal-close>Close</button>
-    </footer>
-  </div>
-  <script type="application/json" data-sms-status-labels>{{ status_labels | tojson }}</script>
+    {% elif filters.q %}
+      <div class="sms-empty">{{ empty_state("No conversations match", "Try another name or the full phone number. To text someone new, use + New message.") }}</div>
+    {% else %}
+      <div class="sms-empty">{{ empty_state("No messages yet", "Texts sent and received through your SMS Gate phone appear here, one conversation per number. Connect a phone in the SMS Gate setup guide, then use + New message to send one.") }}</div>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel sms-chat__thread" aria-labelledby="sms-thread-title">
+    {% if active %}
+      {% set thread_title = active.name or active.number or "Unknown contact" %}
+      <header class="sms-thread__header">
+        <a class="sms-thread__back" href="/admin/sms{% if list_query %}?{{ list_query[1:] }}{% endif %}">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+          <span class="visually-hidden">Back to conversations</span>
+        </a>
+        {{ avatar(active.initials, "sms-avatar--small") }}
+        <div class="sms-thread__who">
+          <h2 class="sms-thread__title" id="sms-thread-title">{{ thread_title }}</h2>
+          {% if active.name and active.number %}
+            <p class="sms-thread__meta">{{ active.number }}{% if active.company_name %} · {{ active.company_name }}{% endif %}</p>
+          {% elif active.company_name %}
+            <p class="sms-thread__meta">{{ active.company_name }}</p>
+          {% endif %}
+        </div>
+      </header>
+
+      <div class="sms-thread__scroll" data-sms-thread tabindex="0" aria-label="Messages with {{ thread_title }}">
+        {% if thread | length >= thread_limit %}
+          <p class="sms-thread__note">Showing the latest {{ thread_limit }} messages.</p>
+        {% endif %}
+        <ol class="sms-thread__messages">
+          {% for item in thread %}
+            {% set msg = item.row %}
+            {% set outbound = msg.direction == "outbound" %}
+            <li class="sms-msg {{ 'sms-msg--out' if outbound else 'sms-msg--in' }}{% if msg.status == 'failed' %} sms-msg--failed{% endif %}">
+              <span class="visually-hidden">{{ 'You sent' if outbound else 'They sent' }}:</span>
+              {% if not msg.readable %}
+                <div class="sms-msg__bubble sms-msg__bubble--unreadable" title="This message was saved with an encryption key that is no longer available.">Can't be read</div>
+              {% else %}
+                {% if item.media %}
+                  <div class="sms-msg__pictures">
+                    {% for picture in item.media %}
+                      <a class="sms-msg__picture-link" href="{{ picture.url }}" target="_blank" rel="noopener">
+                        <img class="sms-msg__picture" src="{{ picture.url }}" alt="{{ picture.filename }}" loading="lazy">
+                      </a>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+                {% if item.body %}
+                  <div class="sms-msg__bubble">{{ item.body }}</div>
+                {% elif not item.media %}
+                  <div class="sms-msg__bubble sms-msg__bubble--empty">(No text)</div>
+                {% endif %}
+                {% if item.pictures_missing %}
+                  <p class="sms-msg__note">Pictures weren't kept for this message.</p>
+                {% endif %}
+              {% endif %}
+              <p class="sms-msg__meta">
+                {% if msg.occurred_at %}<span data-utc="{{ msg.occurred_at }}">{{ msg.occurred_at }}</span>{% endif %}
+                {% if outbound %}<span class="status status--{{ msg.status_variant }} sms-pill"{% if msg.error %} title="{{ msg.error }}"{% endif %}>{{ msg.status_label }}</span>{% endif %}
+                {% if msg.ticket_id %}<a class="sms-link" href="/admin/tickets/{{ msg.ticket_id }}">Ticket #{{ msg.ticket_id }}</a>{% endif %}
+              </p>
+              {% if msg.error and msg.status == "failed" %}<p class="sms-msg__error">{{ msg.error }}</p>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      </div>
+
+      {% if active.number %}
+        <form class="sms-reply" method="post" action="/admin/sms/send" enctype="multipart/form-data" data-sms-reply>
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="numbers" value="{{ active.number }}">
+          <input type="hidden" name="conversation" value="{{ active.id }}">
+          {% if compose.module_off %}
+            <p class="sms-reply__notice" role="note">The SMS Gateway module is switched off, so messages can't be sent.</p>
+          {% elif not compose.can_send %}
+            <p class="sms-reply__notice" role="note">SMS Gate isn't set up yet, so messages can't be sent.</p>
+          {% endif %}
+          <p class="sms-reply__files" data-sms-reply-files role="status" aria-live="polite" hidden></p>
+          <div class="sms-reply__bar">
+            <div class="sms-reply__box">
+              <label class="visually-hidden" for="sms-reply-text">Message to {{ thread_title }}</label>
+              <textarea class="sms-reply__text" id="sms-reply-text" name="message" rows="1" maxlength="{{ compose.max_chars }}"
+                        placeholder="Text message" data-sms-reply-text{% if not compose.can_send %} disabled{% endif %}></textarea>
+              <label class="sms-reply__attach" title="Add pictures">
+                <input class="sms-reply__file" type="file" name="pictures" multiple accept="{{ compose.image_types }}" data-sms-reply-pictures{% if not compose.can_send %} disabled{% endif %}>
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v9.6l3.5-3.5 3 3 4-4.6L19 14V5zm4 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>
+                <span class="visually-hidden">Add pictures (up to {{ compose.max_pictures }})</span>
+              </label>
+            </div>
+            <button type="submit" class="sms-reply__send" data-sms-reply-send{% if not compose.can_send %} disabled{% endif %}>
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3 20.5V14l9-2-9-2V3.5L22 12z"/></svg>
+              <span class="visually-hidden">Send</span>
+            </button>
+          </div>
+        </form>
+      {% else %}
+        <p class="sms-reply__notice" role="note">This number can't be read, so you can't reply here.</p>
+      {% endif %}
+    {% else %}
+      <h2 class="visually-hidden" id="sms-thread-title">Conversation</h2>
+      <div class="sms-empty sms-thread__empty">{{ empty_state("No conversation open", "Pick a conversation on the left to read it and reply, or use + New message to text a contact or any number.") }}</div>
+    {% endif %}
+  </section>
 </div>
 
 {% include "admin/_sms_new_message_modal.html" %}

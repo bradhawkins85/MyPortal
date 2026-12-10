@@ -58,6 +58,9 @@
     var previewPictures = modal.querySelector('[data-sms-preview-pictures]');
     var previewEmpty = modal.querySelector('[data-sms-preview-empty]');
     var summary = modal.querySelector('[data-sms-summary]');
+    var suggestBox = modal.querySelector('[data-sms-suggest]');
+    var suggestStatus = modal.querySelector('[data-sms-suggest-status]');
+    var contactsUrl = numbersInput.getAttribute('data-sms-contacts-url') || '';
     if (!form || !numbersInput || !chipList || !textarea || !fileInput || !sendButton) {
       return;
     }
@@ -79,6 +82,10 @@
     var files = [];
     var busy = false;
     var trigger = null;
+    var suggestions = [];
+    var activeSuggestion = -1;
+    var suggestTimer = null;
+    var suggestRequest = 0;
 
     var hiddenNumbers = document.createElement('input');
     hiddenNumbers.type = 'hidden';
@@ -141,11 +148,19 @@
         }
         var label = document.createElement('span');
         label.className = 'sms-chip__text';
-        label.textContent = chip.value;
+        label.textContent = chip.label || chip.value;
+        if (chip.label) {
+          label.title = chip.value;
+          var number = document.createElement('span');
+          number.className = 'sms-chip__number';
+          number.textContent = chip.value;
+          label.appendChild(document.createTextNode(' '));
+          label.appendChild(number);
+        }
         var remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'sms-chip__remove';
-        remove.setAttribute('aria-label', 'Remove ' + chip.value);
+        remove.setAttribute('aria-label', 'Remove ' + (chip.label ? chip.label + ', ' : '') + chip.value);
         remove.textContent = '×';
         remove.addEventListener('click', function () {
           chips.splice(index, 1);
@@ -160,7 +175,152 @@
     }
 
     function pendingParts() {
+      if (hasLetters(numbersInput.value)) {
+        return { valid: [], invalid: [numbersInput.value.trim()] };
+      }
       return utils.splitNumbers(numbersInput.value);
+    }
+
+    function hasLetters(text) {
+      return /[^\d\s+().,;-]/.test(text || '');
+    }
+
+    function setSuggestStatus(text) {
+      setText(suggestStatus, text);
+    }
+
+    function hideSuggestions() {
+      suggestions = [];
+      activeSuggestion = -1;
+      if (suggestBox) {
+        suggestBox.textContent = '';
+        suggestBox.hidden = true;
+      }
+      numbersInput.setAttribute('aria-expanded', 'false');
+      numbersInput.removeAttribute('aria-activedescendant');
+    }
+
+    function highlightSuggestion(index) {
+      if (!suggestBox) {
+        return;
+      }
+      activeSuggestion = index;
+      Array.prototype.forEach.call(suggestBox.querySelectorAll('[role="option"]'), function (option, position) {
+        var selected = position === index;
+        option.setAttribute('aria-selected', selected ? 'true' : 'false');
+        option.classList.toggle('sms-suggest__option--active', selected);
+        if (selected) {
+          numbersInput.setAttribute('aria-activedescendant', option.id);
+          if (typeof option.scrollIntoView === 'function') {
+            option.scrollIntoView({ block: 'nearest' });
+          }
+        }
+      });
+      if (index < 0) {
+        numbersInput.removeAttribute('aria-activedescendant');
+      }
+    }
+
+    function chooseSuggestion(index) {
+      var contact = suggestions[index];
+      if (!contact) {
+        return;
+      }
+      var valid = utils.splitNumbers(contact.number).valid.length === 1;
+      if (!hasChip(contact.number, valid)) {
+        chips.push({ value: contact.number, valid: valid, label: contact.name || '' });
+      }
+      numbersInput.value = '';
+      hideSuggestions();
+      renderChips();
+      setSuggestStatus((contact.name || contact.number) + ' added.');
+      numbersInput.focus();
+    }
+
+    function renderSuggestions(list, query) {
+      if (!suggestBox) {
+        return;
+      }
+      suggestBox.textContent = '';
+      suggestions = list;
+      if (!list.length) {
+        if (!hasLetters(query)) {
+          hideSuggestions();
+          return;
+        }
+        var none = document.createElement('li');
+        none.className = 'sms-suggest__none';
+        none.setAttribute('role', 'presentation');
+        none.textContent = 'No MyPortal contacts match. Type a phone number instead.';
+        suggestBox.appendChild(none);
+        suggestBox.hidden = false;
+        numbersInput.setAttribute('aria-expanded', 'true');
+        setSuggestStatus('No contacts match.');
+        return;
+      }
+      list.forEach(function (contact, index) {
+        var option = document.createElement('li');
+        option.className = 'sms-suggest__option';
+        option.id = 'sms-new-suggestion-' + index;
+        option.setAttribute('role', 'option');
+        option.setAttribute('aria-selected', 'false');
+        var name = document.createElement('span');
+        name.className = 'sms-suggest__name';
+        name.textContent = contact.name || contact.number;
+        var detail = document.createElement('span');
+        detail.className = 'sms-suggest__detail';
+        detail.textContent = contact.number + (contact.company_name ? ' · ' + contact.company_name : '');
+        option.appendChild(name);
+        option.appendChild(detail);
+        option.addEventListener('mousedown', function (event) {
+          event.preventDefault();
+        });
+        option.addEventListener('click', function () {
+          chooseSuggestion(index);
+        });
+        suggestBox.appendChild(option);
+      });
+      suggestBox.hidden = false;
+      numbersInput.setAttribute('aria-expanded', 'true');
+      highlightSuggestion(0);
+      setSuggestStatus(plural(list.length, 'contact', 'contacts') + ' found. Use the arrow keys and Enter to pick one.');
+    }
+
+    function lookupContacts() {
+      var query = numbersInput.value.trim();
+      var current = ++suggestRequest;
+      if (!contactsUrl || query.length < 2 || SEPARATOR.test(query)) {
+        hideSuggestions();
+        return;
+      }
+      fetch(contactsUrl + '?q=' + encodeURIComponent(query), {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      })
+        .then(function (response) {
+          return response.ok ? response.json() : [];
+        })
+        .then(function (data) {
+          if (current !== suggestRequest || numbersInput.value.trim() !== query) {
+            return;
+          }
+          var list = (Array.isArray(data) ? data : []).filter(function (item) {
+            return item && typeof item.number === 'string' && item.number;
+          });
+          renderSuggestions(list, query);
+        })
+        .catch(function () {
+          if (current === suggestRequest) {
+            hideSuggestions();
+          }
+        });
+    }
+
+    function scheduleLookup() {
+      if (suggestTimer) {
+        window.clearTimeout(suggestTimer);
+      }
+      suggestTimer = window.setTimeout(lookupContacts, 200);
     }
 
     function recipientState() {
@@ -418,6 +578,7 @@
       clearFiles();
       chips = [];
       numbersInput.value = '';
+      hideSuggestions();
       textarea.value = '';
       chipList.textContent = '';
       showError('');
@@ -510,7 +671,12 @@
           if (status === 200 && data && data.status === 'queued') {
             busy = false;
             closeCompose(true);
-            window.location.reload();
+            var conversation = parseInt(data.conversation_id, 10);
+            if (data.count === 1 && isFinite(conversation) && conversation > 0) {
+              window.location.href = PAGE_URL + '?c=' + conversation;
+            } else {
+              window.location.reload();
+            }
             return;
           }
           showError(failureMessage(status, data));
@@ -526,6 +692,24 @@
     }
 
     numbersInput.addEventListener('keydown', function (event) {
+      var open = suggestBox && !suggestBox.hidden && suggestions.length > 0;
+      if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        var step = event.key === 'ArrowDown' ? 1 : -1;
+        highlightSuggestion((activeSuggestion + step + suggestions.length) % suggestions.length);
+        return;
+      }
+      if (event.key === 'Escape' && suggestBox && !suggestBox.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideSuggestions();
+        return;
+      }
+      if (open && event.key === 'Enter' && activeSuggestion >= 0) {
+        event.preventDefault();
+        chooseSuggestion(activeSuggestion);
+        return;
+      }
       if (event.key === 'Enter' || event.key === ',' || event.key === ';') {
         event.preventDefault();
         commitPending();
@@ -538,6 +722,9 @@
     numbersInput.addEventListener('input', function () {
       if (SEPARATOR.test(numbersInput.value)) {
         commitPending();
+        hideSuggestions();
+      } else {
+        scheduleLookup();
       }
       update();
     });
@@ -551,7 +738,10 @@
       numbersInput.value = '';
     });
     numbersInput.addEventListener('blur', function () {
-      commitPending();
+      hideSuggestions();
+      if (!hasLetters(numbersInput.value)) {
+        commitPending();
+      }
       update();
     });
     if (tagBox) {
