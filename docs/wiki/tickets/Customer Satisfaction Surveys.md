@@ -10,6 +10,9 @@ scale from 1 (very dissatisfied) to 5 (very satisfied), with an optional comment
 Surveys are off until a super admin turns them on under **Survey settings** at the bottom of the
 Satisfaction page:
 
+- **Survey this share of tickets** (percentage, default 100) gives each eligible ticket that
+  chance of being surveyed, so you can ask about a sample instead of every ticket. A rule set
+  can use its own share.
 - **Wait before sending** (minutes, default 60) gives the requester time to reopen the ticket
   before being asked to rate it.
 - **Link works for** (days, default 14). After this the survey closes.
@@ -20,6 +23,34 @@ Satisfaction page:
 Only tickets resolved after surveys were turned on are surveyed, and never tickets resolved more
 than seven days ago, so turning surveys on does not email a backlog. Each ticket gets at most one
 survey, even if it is reopened and resolved again. Tickets with no requester email are skipped.
+
+## Choosing which tickets are surveyed
+
+With no rule sets, every resolved ticket can be surveyed (subject to the share above). Under
+**Which tickets are surveyed**, super admins can add **rule sets** to survey only the tickets that
+matter. Each rule set has a name, any number of conditions that must all match, and either the
+default share or its own share of matching tickets (for example *survey 100% of tickets that
+breached their SLA, but only 10% of printer tickets*).
+
+Conditions use the same fields and comparisons as ticket automation filters, including:
+
+- **Ticket**: category, subject, description, priority, status, labels, external reference, age
+- **People**: company, requester, assigned technician
+- **Time and billing**: *Has billable time*, billable, non-billable and total minutes, unbilled
+  expenses
+- **SLA**: *SLA breached*, *Response SLA breached*, *Resolution SLA breached*, *SLA outcome*
+  (met, breached, no SLA), *Has an SLA*
+- **Work**: attachments, tasks, linked assets
+- **Other automation field…** for any other `ticket.…` automation field, such as a custom
+  ticket field (`ticket.custom_fields.region`)
+
+When any rule set is on, a ticket is surveyed only if it matches one of them. Rule sets are
+checked from the top (reorder them with the arrows), and the first match decides the share. A
+rule set with no conditions matches every ticket, so one at the bottom works as a catch-all.
+Turn a rule set off to keep it without using it.
+
+Each resolved ticket is decided once. A ticket that is not picked is not reconsidered later, and
+the page shows how many resolved tickets in the period were passed over.
 
 ## What the requester sees
 
@@ -59,7 +90,16 @@ or reopen the ticket when `csat.is_low` is true.
 | `GET` | `/api/csat/responses?period=90&company_id=&follow_up_only=false` | Helpdesk technicians |
 | `GET` | `/api/csat/tickets/{ticket_id}` | Helpdesk technicians |
 | `POST` | `/api/csat/responses/{survey_id}/follow-up` | Helpdesk technicians |
-| `GET`/`PUT` | `/api/csat/settings` | Super admins |
+| `GET`/`PUT` | `/api/csat/settings` (includes `send_percentage`) | Super admins |
+| `GET`/`POST` | `/api/csat/rule-sets` | Super admins |
+| `GET`/`PUT`/`DELETE` | `/api/csat/rule-sets/{rule_set_id}` | Super admins |
+| `GET` | `/api/csat/tickets/{ticket_id}/rule-check` (which rule set a ticket matches) | Super admins |
+
+A rule set's `conditions` can be a list of `{"field", "operator", "value"}` conditions or a ticket
+automation filter object, the same JSON as automation trigger filters (for example
+`{"any": [{"match": {"ticket.priority": "urgent"}}, {"match": {"ticket.sla_breached": true}}]}`).
+Filters that the page's builder can't show are listed as *Advanced conditions* and kept as they
+are.
 
 ## Turning the feature off
 

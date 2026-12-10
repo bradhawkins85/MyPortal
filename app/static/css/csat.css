@@ -226,3 +226,122 @@
   flex-direction: column;
   gap: var(--space-gap-roomy);
 }
+
+/* Survey rule sets: the list (#csat-rules) and the condition builder. */
+
+.csat-percent-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.csat-percent-input .form-input {
+  width: 6rem;
+}
+
+.csat-percent-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base) var(--space-gap-roomy);
+}
+
+.csat-percent-choice__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.csat-rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.csat-rules__order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--hf-line);
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.csat-rules__description {
+  margin: 0;
+}
+
+.csat-rules__move {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.csat-conditions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  margin: var(--space-gap-base) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.csat-conditions__row {
+  display: grid;
+  grid-template-columns: 3rem minmax(10rem, 1.3fr) minmax(8rem, 1fr) minmax(8rem, 1.3fr) auto;
+  align-items: start;
+  gap: var(--space-gap-base);
+}
+
+.csat-conditions__joiner {
+  padding-top: 0.55rem;
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+
+.csat-conditions__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.csat-conditions__multi {
+  min-height: 5.5rem;
+}
+
+.csat-rule-summary {
+  margin: 0;
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .csat-conditions__row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .csat-conditions__joiner {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+
+  .csat-conditions__field,
+  .csat-conditions__row > select,
+  .csat-conditions__row > input {
+    grid-column: 1;
+  }
+}
+
+.csat-conditions__row [hidden],
+#csat-rules [hidden] {
+  display: none;
+}
+
+#csat-rules .card__actions .button {
+  white-space: nowrap;
+}

@@ -48,6 +48,7 @@
   {% if can_manage %}
     {{ page_header_actions([
       {"label": "Survey settings", "type": "link", "variant": "ghost", "href": "#csat-settings"},
+      {"label": "Survey rules", "type": "link", "variant": "ghost", "href": "#csat-rules"},
       {"label": "Edit survey email", "type": "link", "variant": "ghost", "href": "/admin/message-templates?search=ticket-csat-survey"}
     ]) }}
   {% endif %}
@@ -175,6 +176,163 @@
   {% endif %}
 
   {% if can_manage %}
+  <section class="card card--panel admin-grid__full" id="csat-rules" aria-labelledby="csat-rules-heading">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="csat-rules-heading">Which tickets are surveyed</h2>
+        <p class="card__subtitle">
+          {% if rule_sets | selectattr("enabled") | list %}
+            Only resolved tickets that match one of these rule sets are surveyed. Rule sets are checked from the top; the first match decides the share surveyed.
+          {% else %}
+            Every resolved ticket can be surveyed. Add a rule set to survey only tickets that match it, using the same fields as ticket automation filters.
+          {% endif %}
+        </p>
+      </div>
+      <div class="card__actions">
+        <button type="button" class="button" data-csat-rule-add aria-haspopup="dialog" aria-controls="csat-rule-modal" hidden>+ Add rule set</button>
+      </div>
+    </div>
+    <noscript><p class="form-help">Turn on JavaScript to add or edit rule sets.</p></noscript>
+    {% if rule_sets %}
+      <div class="scf-toolbar">
+        <input type="search" class="form-input scf-toolbar__search" placeholder="Search rule sets" aria-label="Search rule sets" data-csat-rule-search />
+      </div>
+      <ol class="scf-list csat-rules" data-csat-rule-list>
+        {% for rule in rule_sets %}
+          {% set rule_percentage = rule.send_percentage if rule.send_percentage is not none else settings.send_percentage %}
+          <li class="scf-item{% if not rule.enabled %} scf-item--inactive{% endif %}" data-csat-rule-item data-csat-rule-search-text="{{ rule.name }} {{ rule.description or '' }} {{ rule.summary | join(' ') }}">
+            <span class="csat-rules__order" aria-hidden="true">{{ loop.index }}</span>
+            <div class="scf-item__main">
+              <div class="scf-item__heading">
+                {% if rule.editable %}
+                  <button type="button" class="scf-item__label" data-csat-rule-edit="{{ rule.id }}" aria-haspopup="dialog" aria-controls="csat-rule-modal">{{ rule.name }}</button>
+                {% else %}
+                  <span class="scf-item__label">{{ rule.name }}</span>
+                {% endif %}
+              </div>
+              {% if rule.description %}<p class="form-help csat-rules__description">{{ rule.description }}</p>{% endif %}
+              <ul class="scf-item__chips" aria-label="Rule set summary">
+                {% if not rule.enabled %}<li class="scf-chip scf-chip--muted">Off</li>{% endif %}
+                <li class="scf-chip scf-chip--visibility">Surveys {{ rule_percentage }}%{% if rule.send_percentage is none %} (default){% endif %}</li>
+                {% for line in rule.summary %}<li class="scf-chip scf-chip--logic">{{ line }}</li>{% endfor %}
+              </ul>
+            </div>
+            <div class="scf-item__actions">
+              <form method="post" action="/admin/csat/rule-sets/{{ rule.id }}/move" class="csat-rules__move">
+                {% include "partials/csrf.html" %}
+                <button type="submit" name="direction" value="up" class="button button--ghost button--small" {% if loop.first %}disabled{% endif %}><span aria-hidden="true">&uarr;</span><span class="visually-hidden">Move {{ rule.name }} up</span></button>
+                <button type="submit" name="direction" value="down" class="button button--ghost button--small" {% if loop.last %}disabled{% endif %}><span aria-hidden="true">&darr;</span><span class="visually-hidden">Move {{ rule.name }} down</span></button>
+              </form>
+              {% if rule.editable %}
+                <button type="button" class="button button--ghost button--small" data-csat-rule-duplicate="{{ rule.id }}" aria-haspopup="dialog" aria-controls="csat-rule-modal" hidden>Duplicate<span class="visually-hidden"> {{ rule.name }}</span></button>
+                <button type="button" class="button button--ghost button--small" data-csat-rule-edit="{{ rule.id }}" aria-haspopup="dialog" aria-controls="csat-rule-modal" hidden>Edit<span class="visually-hidden"> {{ rule.name }}</span></button>
+              {% else %}
+                <form method="post" action="/admin/csat/rule-sets/{{ rule.id }}/delete" data-csat-rule-delete-form>
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="button button--ghost button--small">Delete<span class="visually-hidden"> {{ rule.name }}</span></button>
+                </form>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+      <p class="scf-empty scf-empty--search" data-csat-rule-no-results hidden>No rule sets match your search.</p>
+    {% else %}
+      <div class="scf-empty">
+        <p class="scf-empty__title">No rule sets yet</p>
+        <p class="text-muted">Rule sets pick out the tickets worth asking about, such as every ticket in one category, tickets with billable time, tickets that breached their SLA, or certain subjects for one customer.</p>
+      </div>
+    {% endif %}
+    {% if report.counts.not_selected %}
+      <p class="form-help" role="status">{{ report.counts.not_selected }} resolved ticket{% if report.counts.not_selected != 1 %}s were{% else %} was{% endif %} not surveyed in this period because of the rule sets or the share surveyed.</p>
+    {% endif %}
+  </section>
+
+  <script type="application/json" id="csat-rule-builder-config">{{ rule_builder_config | tojson }}</script>
+  <script type="application/json" id="csat-rule-sets">{{ rule_sets_json | tojson }}</script>
+
+  <div class="modal scf-modal" id="csat-rule-modal" role="dialog" aria-modal="true" aria-labelledby="csat-rule-modal-title" hidden>
+    <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/admin/csat/rule-sets" data-csat-rule-form novalidate>
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="conditions_json" data-csat-rule-conditions-out />
+      <header class="modal__header scf-editor__header">
+        <div>
+          <p class="scf-preview__eyebrow">Satisfaction surveys</p>
+          <h2 class="modal__title" id="csat-rule-modal-title" data-csat-rule-title>Add rule set</h2>
+          <p class="scf-editor__subtitle">Resolved tickets that match every condition can be surveyed.</p>
+        </div>
+        <button type="button" class="modal__close" data-modal-close aria-label="Close rule set editor"></button>
+      </header>
+      <div class="modal__body scf-editor__body">
+        <div class="scf-editor__main">
+          <div class="scf-grid">
+            <div class="form-field scf-grid__full">
+              <label class="form-label" for="csat-rule-name">Name</label>
+              <input class="form-input" id="csat-rule-name" name="name" maxlength="120" placeholder="e.g. Printer tickets that breached SLA" autocomplete="off" data-csat-rule-input="name" />
+              <p class="scf-error" data-csat-rule-error="name" hidden></p>
+            </div>
+            <div class="form-field scf-grid__full">
+              <label class="form-label" for="csat-rule-description">Description <span class="field-optional">optional</span></label>
+              <input class="form-input" id="csat-rule-description" name="description" maxlength="255" placeholder="Why these tickets are surveyed" autocomplete="off" data-csat-rule-input="description" />
+            </div>
+            <fieldset class="scf-grid__full scf-fieldset">
+              <legend class="form-label">Survey tickets when</legend>
+              <p class="form-help">Every condition must match. Leave it empty to match every resolved ticket.</p>
+              <ol class="csat-conditions" data-csat-conditions></ol>
+              <button type="button" class="button button--ghost button--small" data-csat-condition-add>+ Add condition</button>
+              <p class="scf-error" data-csat-rule-error="conditions" hidden></p>
+            </fieldset>
+            <fieldset class="scf-grid__full scf-fieldset">
+              <legend class="form-label">Share of matching tickets to survey</legend>
+              <div class="csat-percent-choice">
+                <label class="csat-percent-choice__option">
+                  <input type="radio" name="percentage_mode" value="default" checked data-csat-rule-input="percentage_mode" />
+                  <span>Use the default (<span data-csat-default-percentage>{{ settings.send_percentage }}</span>%)</span>
+                </label>
+                <label class="csat-percent-choice__option">
+                  <input type="radio" name="percentage_mode" value="custom" data-csat-rule-input="percentage_mode" />
+                  <span>Survey</span>
+                  <span class="csat-percent-input">
+                    <label class="visually-hidden" for="csat-rule-percentage">Percentage of matching tickets</label>
+                    <input class="form-input" id="csat-rule-percentage" type="number" name="send_percentage" min="0" max="100" step="1" value="100" data-csat-rule-input="send_percentage" />
+                    <span aria-hidden="true">%</span>
+                  </span>
+                </label>
+              </div>
+              <p class="scf-error" data-csat-rule-error="send_percentage" hidden></p>
+            </fieldset>
+            <label class="scf-switch scf-grid__full">
+              <input type="checkbox" name="enabled" value="1" checked data-csat-rule-input="enabled" />
+              <span class="scf-switch__track" aria-hidden="true"></span>
+              <span>Use this rule set</span>
+            </label>
+          </div>
+        </div>
+        <aside class="scf-preview" aria-label="Summary">
+          <p class="scf-preview__eyebrow">In plain English</p>
+          <div class="scf-preview__card">
+            <p class="csat-rule-summary" data-csat-rule-summary role="status" aria-live="polite"></p>
+          </div>
+          <ul class="scf-preview__rules">
+            <li>Only tickets resolved or closed after surveys were turned on are surveyed, once each.</li>
+            <li>Companies in <em>Don't survey these companies</em> are never surveyed.</li>
+          </ul>
+        </aside>
+      </div>
+      <footer class="modal__footer scf-editor__footer">
+        <button type="submit" form="csat-rule-delete-form" class="button button--danger" data-csat-rule-delete hidden>Delete</button>
+        <span class="scf-editor__spacer"></span>
+        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+        <button type="submit" class="button" data-csat-rule-submit>Save rule set</button>
+      </footer>
+    </form>
+    <form method="post" id="csat-rule-delete-form" action="" data-csat-rule-delete-form-modal hidden>
+      {% include "partials/csrf.html" %}
+    </form>
+  </div>
+  {% endif %}
+
+  {% if can_manage %}
   <section class="card card--panel admin-grid__full" id="csat-settings" aria-labelledby="csat-settings-heading">
     <div class="card__header">
       <div>
@@ -199,6 +357,14 @@
           <label class="form-label" for="csat-expiry">Link works for (days)</label>
           <input id="csat-expiry" class="form-input" type="number" name="expiry_days" min="1" max="{{ max_expiry_days }}" value="{{ settings.expiry_days }}" />
           <p class="form-help">After this the survey closes and can no longer be answered.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="csat-percentage">Survey this share of tickets</label>
+          <div class="csat-percent-input">
+            <input id="csat-percentage" class="form-input" type="number" name="send_percentage" min="0" max="100" step="1" value="{{ settings.send_percentage }}" aria-describedby="csat-percentage-help" />
+            <span aria-hidden="true">%</span>
+          </div>
+          <p class="form-help" id="csat-percentage-help">Each eligible ticket has this chance of being surveyed. 100% surveys every one. A rule set can use its own share.</p>
         </div>
         <div class="form-field">
           <label class="form-label" for="csat-threshold">Follow up ratings of</label>
