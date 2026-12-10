@@ -1,7 +1,7 @@
 from pathlib import Path
 
 
-MIGRATION = Path(__file__).parent.parent / "migrations" / "634_rmm_script_run_next.sql"
+MIGRATION = Path(__file__).parent.parent / "migrations" / "636_rmm_script_run_next.sql"
 
 
 def test_rmm_script_run_next_migration_adds_the_run_next_column():
