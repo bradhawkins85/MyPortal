@@ -88,13 +88,13 @@
   <section class="card card--panel admin-grid__full" id="sch-waiting" aria-labelledby="sch-waiting-heading">
     <div class="card__header"><div>
       <h2 class="card__title" id="sch-waiting-heading">Waiting to be scheduled</h2>
-      <p class="card__subtitle">Open tickets with no upcoming appointment, most recently updated first.</p>
+      <p class="card__subtitle">Open tickets with no upcoming appointment, most recently updated first. A review date shows when the ticket needs looking at, and turns red once it is missed.</p>
     </div></div>
     {% if unscheduled %}
     <ul class="sch-waiting">
       {% for ticket in unscheduled[:30] %}
       <li>
-        <span><a href="/admin/tickets/{{ ticket.id }}">#{{ ticket.ticket_number or ticket.id }}</a> {{ ticket.subject }} <span class="text-muted">· {{ ticket.company_name or "No company" }}{% if ticket.priority %} · {{ ticket.priority | title }}{% endif %}</span></span>
+        <span><a href="/admin/tickets/{{ ticket.id }}">#{{ ticket.ticket_number or ticket.id }}</a> {{ ticket.subject }} <span class="text-muted">· {{ ticket.company_name or "No company" }}{% if ticket.priority %} · {{ ticket.priority | title }}{% endif %}</span>{% if ticket.review %} <span class="status status--{{ ticket.review.variant }} sch-waiting__review" data-review-state="{{ ticket.review.state }}" title="Review date {{ ticket.review.iso }}">{{ ticket.review.label }} · <time datetime="{{ ticket.review.iso }}">{{ ticket.review.detail }}</time></span>{% endif %}</span>
         <a class="button button--ghost button--small" href="/admin/schedule?new=1&amp;date={{ day.isoformat() }}&amp;ticket_id={{ ticket.id }}{% if ticket.assigned_user_id %}&amp;technician_id={{ ticket.assigned_user_id }}{% endif %}" data-sch-open-link>Book</a>
       </li>
       {% endfor %}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from app.core.database import db
@@ -202,13 +202,29 @@ async def list_unscheduled_tickets(now: datetime, limit: int = 100) -> list[dict
 
     rows = await db.fetch_all(
         "SELECT t.id, t.ticket_number, t.subject, t.priority, t.status, t.company_id, t.assigned_user_id, "
-        "c.name AS company_name FROM tickets t LEFT JOIN companies c ON c.id = t.company_id "
+        "t.review_date, c.name AS company_name FROM tickets t LEFT JOIN companies c ON c.id = t.company_id "
         "WHERE t.status NOT IN ('resolved', 'closed') AND t.merged_into_ticket_id IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.ticket_id = t.id AND a.status = 'scheduled' "
         "AND a.ends_at > %s) ORDER BY t.updated_at DESC, t.id DESC LIMIT %s",
         (now, limit),
     )
-    return [dict(row) for row in rows or []]
+    tickets = [dict(row) for row in rows or []]
+    for ticket in tickets:
+        ticket["review_date"] = _as_date(ticket.get("review_date"))
+    return tickets
+
+
+def _as_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
 
 
 # --------------------------------------------------------------------------- #

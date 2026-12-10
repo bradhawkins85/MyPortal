@@ -341,6 +341,11 @@
   border-bottom: 1px solid var(--hf-line-soft);
 }
 
+.sch-waiting__review {
+  margin-left: var(--space-gap-tight);
+  white-space: nowrap;
+}
+
 .sch-fieldset {
   margin: 0;
   padding: 0;

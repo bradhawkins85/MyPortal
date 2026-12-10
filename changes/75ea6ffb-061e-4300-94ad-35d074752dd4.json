@@ -1,0 +1,7 @@
+{
+  "guid": "75ea6ffb-061e-4300-94ad-35d074752dd4",
+  "occurred_at": "2026-12-10T10:54Z",
+  "change_type": "Improvement",
+  "summary": "Tickets waiting to be scheduled on the Schedule board now show their review date, highlighted when it is due today or has been missed, so dispatchers can see which tickets need attention first.",
+  "content_hash": "b9f87f5ead853f7876030a83ed2651b7300f8a4edbfd005f95139281c8ec1c8f"
+}
