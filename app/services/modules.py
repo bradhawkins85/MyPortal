@@ -1326,6 +1326,18 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
         "settings": {},
     },
     {
+        "slug": "shodan",
+        "name": "Shodan",
+        "description": (
+            "Internet exposure for each company's public addresses (open ports, services, "
+            "known CVEs) and reputation checks for addresses on the Fail2ban page. The API "
+            "key and the plan's monthly limits are read from SHODAN_* environment variables; "
+            "switches and address rules are on Admin -> Shodan."
+        ),
+        "icon": "🔭",
+        "settings": {},
+    },
+    {
         "slug": "warranty-lookup",
         "name": "Warranty lookup",
         "description": (
@@ -2854,6 +2866,7 @@ _NON_TRIGGERABLE_MODULE_SLUGS = {
     "hudu",  # Hudu - documentation/password management, not a trigger action module
     "gitea",  # Gitea - RMM script source, not a trigger action module
     "huntress",  # Huntress - report data ingester, not a trigger action module
+    "shodan",  # Shodan - exposure scanning and reputation lookups, not a trigger action module
     "warranty-lookup",  # Warranty lookup - asset data ingester, not a trigger action module
     "cpu-age-lookup",  # CPU age lookup - asset data ingester, not a trigger action module
     "solidtime",  # Solidtime - dedicated ticket/reply sync, not a generic trigger action module

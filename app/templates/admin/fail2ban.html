@@ -208,6 +208,11 @@
         </div>
       </header>
       <div class="card__body">
+        {% if f2b_shodan.enabled %}
+        <p class="muted">The Shodan column shows saved reputation checks. Choose <strong>Check reputation</strong> in a row's actions to look an address up; each new lookup uses one Shodan credit from the Fail2ban share (<a href="/admin/shodan">credits and settings</a>).</p>
+        {% elif f2b_shodan.reason == "switched_off" %}
+        <p class="muted">Shodan reputation checks are switched off to save credits. Turn them on in <a href="/admin/shodan">Shodan settings</a>.</p>
+        {% endif %}
         {% if not f2b_known_lookup_ok %}
         <p class="f2b-note" role="status">MyPortal couldn't look up the addresses tray agents report, so every address shows as Unknown.</p>
         {% endif %}
@@ -224,6 +229,7 @@
           {"key": "breakdown", "label": "Breakdown"},
           {"key": "last_event", "label": "Last event", "filter_options": "multiple", "width": "13%"},
           {"key": "blocked", "label": "Fail2ban", "filter_options": "multiple", "width": "11%"},
+          {"key": "reputation", "label": "Shodan", "filter_options": "multiple", "width": "10%", "default_visible": f2b_shodan.enabled},
           {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
         {{ table_toolbar("f2b-connections", search=true, search_name="conn_q",
@@ -246,12 +252,20 @@
             <td data-column-key="breakdown">{{ row.breakdown }}</td>
             <td data-column-key="last_event">{{ row.last_event }}</td>
             <td data-column-key="blocked">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
+            <td data-column-key="reputation" data-sort-value="{{ row.reputation_label }}">
+              {%- if row.reputation -%}<span class="status status--{{ row.reputation.level }}" title="{{ row.reputation.reasons | join(' ') }}">{{ row.reputation.label }}</span>
+              {%- else -%}<span class="muted">{{ row.reputation_label }}</span>{%- endif -%}
+            </td>
             <td data-column-key="actions" class="table__actions">
               <details class="f2b-menu" data-floating-menu>
                 <summary class="button button--ghost button--small f2b-menu__toggle" aria-label="Actions for {{ row.ip }}">Actions <span aria-hidden="true">▾</span></summary>
                 <div class="f2b-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ row.ip }}">
                   <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-lines-open
                           data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-lines-modal">View log lines</button>
+                  {% if row.reputation_checkable %}
+                  <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-rep-open
+                          data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-rep-modal">Check reputation</button>
+                  {% endif %}
                   {% if row.blockable %}
                   <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-block-open
                           data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-private="{{ 'true' if row.private else 'false' }}"
@@ -263,7 +277,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="10" class="table__empty">
+          <tr><td colspan="11" class="table__empty">
             {%- if f2b_connection_search -%}No addresses match this search.
             {%- else -%}No connections in the last 24 hours. Addresses appear here as soon as MyPortal logs a sign-in or a bot scan.{%- endif -%}
           </td></tr>
@@ -275,6 +289,37 @@
 
   </section>
 </div>
+
+{% if f2b_shodan.enabled %}
+<div class="modal" id="f2b-rep-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-rep-title" hidden
+     data-f2b-rep-url="/admin/fail2ban/reputation">
+  <div class="modal__panel">
+    <header class="modal__header">
+      <div>
+        <p class="f2b-modal__eyebrow muted">Reputation from Shodan</p>
+        <h2 class="modal__title" id="f2b-rep-title" data-f2b-rep-title>Address</h2>
+        <p class="text-muted">What Shodan knows about this address, to help decide whether to block it.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close reputation"></button>
+    </header>
+    <div class="modal__body">
+      <p class="f2b-modal__status muted" role="status" aria-live="polite" data-f2b-rep-status>Checking Shodan…</p>
+      <div class="f2b-rep" data-f2b-rep-body hidden>
+        <p class="f2b-rep__verdict"><span class="status status--neutral" data-f2b-rep-verdict>—</span></p>
+        <ul class="f2b-rep__reasons" data-f2b-rep-reasons></ul>
+        <dl class="f2b-rep__facts" data-f2b-rep-facts></dl>
+      </div>
+    </div>
+    <footer class="modal__footer f2b-modal__footer">
+      <button type="button" class="button button--secondary" data-f2b-rep-block hidden
+              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+      <span class="f2b-modal__spacer"></span>
+      <button type="button" class="button button--ghost" data-f2b-rep-refresh hidden>Check again</button>
+      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+    </footer>
+  </div>
+</div>
+{% endif %}
 
 {% set manual = namespace(jail=none) %}
 {% for jail in f2b.jails if jail.name == "myportal-manual" %}{% set manual.jail = jail %}{% endfor %}

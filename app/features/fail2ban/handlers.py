@@ -52,6 +52,25 @@ async def _annotate_known(connections: list[dict]) -> bool:
     return ok
 
 
+async def _annotate_reputation(connections: list[dict]) -> dict:
+    """Add cached Shodan reputation to each row; never spends a credit."""
+
+    from app.services import shodan as shodan_service
+
+    try:
+        state = await shodan_service.fail2ban_state()
+        cached = await shodan_service.cached_reputations(row["ip"] for row in connections) if state["enabled"] else {}
+    except Exception as exc:  # noqa: BLE001 - the page must render without it
+        log_warning("Could not read Shodan reputation for Fail2ban page", error=str(exc))
+        state, cached = {"enabled": False, "reason": "error"}, {}
+    for row in connections:
+        reputation = cached.get(wan_ip_history.normalise_address(row["ip"]) or "")
+        row["reputation"] = reputation
+        row["reputation_label"] = reputation["label"] if reputation else ("Not checked" if state["enabled"] else "—")
+        row["reputation_checkable"] = state["enabled"] and not row.get("private") and row.get("blockable", False)
+    return state
+
+
 def _filter_connections(connections: list[dict], *, query: str) -> list[dict]:
     query = query.strip().lower()
     return [
@@ -84,6 +103,7 @@ async def admin_fail2ban_page(request: Request):
         jail_filter = ""
     search = (request.query_params.get("q") or "").strip()[:100]
     known_lookup_ok = await _annotate_known(overview["connections"])
+    shodan_state = await _annotate_reputation(overview["connections"])
     connection_search = (request.query_params.get("conn_q") or "").strip()[:100]
 
     response = await main._render_template(
@@ -99,6 +119,7 @@ async def admin_fail2ban_page(request: Request):
             "f2b_connections": _filter_connections(overview["connections"], query=connection_search),
             "f2b_known_lookup_ok": known_lookup_ok,
             "f2b_connection_search": connection_search,
+            "f2b_shodan": shodan_state,
         },
     )
     response.headers["Cache-Control"] = "no-store"
@@ -124,6 +145,34 @@ async def admin_fail2ban_address(request: Request):
         return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
     except OSError:
         return JSONResponse({"detail": "The Fail2ban log can't be read."}, status_code=503)
+    response = JSONResponse(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def admin_fail2ban_reputation(request: Request):
+    """Shodan reputation for one address (cached when fresh, otherwise one credit)."""
+
+    from app.services import shodan as shodan_service
+
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return JSONResponse({"detail": "Sign in as a super admin."}, status_code=401)
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = {}
+    raw = str((payload or {}).get("ip") or "").strip()[:64]
+    refresh = bool((payload or {}).get("refresh"))
+    try:
+        result = await shodan_service.fail2ban_reputation(raw, user_id=user.get("id"), refresh=refresh)
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
+    except shodan_service.ShodanError as exc:
+        log_warning("Shodan reputation check failed", ip=raw, error=str(exc))
+        code = 429 if isinstance(exc, shodan_service.BudgetExhausted) else 503
+        return JSONResponse({"detail": shodan_service.public_message(exc.reason)}, status_code=code)
     response = JSONResponse(result)
     response.headers["Cache-Control"] = "no-store"
     return response

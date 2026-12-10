@@ -1,0 +1,7 @@
+{
+  "guid": "50a69303-efd5-40ee-8473-08d0df8e899f",
+  "occurred_at": "2026-12-10T11:06Z",
+  "change_type": "Feature",
+  "summary": "Connect Shodan to see the open ports, services and known CVEs on each company's public addresses on a new Internet exposure page, check whether addresses on the Fail2ban page are worth blocking, and optionally raise tickets when new services appear, with monthly credit limits, include and exclude rules, and a switch for each feature on Admin \u2192 Shodan.",
+  "content_hash": "d3c4dae8a94e30f1bbcd1dae5ac5d29f82ebc3cb4b9cce4745aed127ff669083"
+}

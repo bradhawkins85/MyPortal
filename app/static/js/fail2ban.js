@@ -3,6 +3,9 @@
  *
  * - "View log lines" fetches /admin/fail2ban/address?ip=… and lists the
  *   address's entries from the last 24 hours in #f2b-lines-modal.
+ * - "Check reputation" posts to /admin/fail2ban/reputation and shows what
+ *   Shodan knows about the address in #f2b-rep-modal (a fresh lookup spends
+ *   one Shodan credit; recent results are reused for free).
  * - "Block command" fills #f2b-block-modal with a fail2ban-client command for
  *   the myportal-manual jail (permanent, manual blocks only) that the admin
  *   copies and runs on the server. The page itself never blocks anyone.
@@ -34,7 +37,7 @@
     if (focusTarget && document.contains(focusTarget)) focusTarget.focus();
   }
 
-  document.querySelectorAll('#f2b-lines-modal, #f2b-block-modal').forEach((modal) => {
+  document.querySelectorAll('#f2b-lines-modal, #f2b-block-modal, #f2b-rep-modal').forEach((modal) => {
     modal.addEventListener('click', (event) => {
       if (event.target.closest('[data-modal-close]')) {
         event.preventDefault();
@@ -244,6 +247,117 @@
     }
   }
 
+  /* ----------------------------------------------------------- reputation */
+
+  const repModal = document.getElementById('f2b-rep-modal');
+  let repRequest = 0;
+  let repData = null;
+
+  function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') || '' : '';
+  }
+
+  function setRepStatus(text) {
+    const status = repModal.querySelector('[data-f2b-rep-status]');
+    if (status) {
+      status.textContent = text;
+      status.hidden = !text;
+    }
+  }
+
+  function fillList(list, items) {
+    list.textContent = '';
+    items.forEach((text) => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      list.append(item);
+    });
+    list.hidden = items.length === 0;
+  }
+
+  function renderRep(result) {
+    const rep = result.reputation || {};
+    const summary = result.summary || {};
+    const verdict = repModal.querySelector('[data-f2b-rep-verdict]');
+    verdict.className = `status status--${rep.level || 'neutral'}`;
+    verdict.textContent = rep.label || 'Unknown';
+    fillList(repModal.querySelector('[data-f2b-rep-reasons]'), rep.reasons || []);
+    const facts = [];
+    if (summary.org) facts.push(['Organisation', summary.org]);
+    if (summary.isp && summary.isp !== summary.org) facts.push(['Provider', summary.isp]);
+    if (summary.country) facts.push(['Location', [summary.city, summary.country].filter(Boolean).join(', ')]);
+    if ((summary.hostnames || []).length) facts.push(['Host names', summary.hostnames.slice(0, 5).join(', ')]);
+    if ((result.tags || []).length) facts.push(['Shodan tags', result.tags.join(', ')]);
+    if ((summary.ports || []).length) facts.push(['Open ports', summary.ports.slice(0, 30).join(', ')]);
+    if ((summary.vulns || []).length) facts.push(['Known CVEs', String(summary.vulns.length)]);
+    const list = repModal.querySelector('[data-f2b-rep-facts]');
+    list.textContent = '';
+    facts.forEach(([label, value]) => {
+      const wrap = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const detail = document.createElement('dd');
+      detail.textContent = value;
+      wrap.append(term, detail);
+      list.append(wrap);
+    });
+    list.hidden = facts.length === 0;
+    repModal.querySelector('[data-f2b-rep-body]').hidden = false;
+    const when = result.looked_up_at ? formatTime(result.looked_up_at.endsWith('Z') ? result.looked_up_at : `${result.looked_up_at}Z`) : '';
+    setRepStatus(result.from_cache ? `Saved result from ${when}. Check again to spend a credit on a fresh lookup.` : `Looked up just now (${when}).`);
+    const refresh = repModal.querySelector('[data-f2b-rep-refresh]');
+    if (refresh) refresh.hidden = !result.from_cache;
+  }
+
+  async function loadRep(refresh) {
+    if (!repData) return;
+    const requestId = ++repRequest;
+    repModal.querySelector('[data-f2b-rep-body]').hidden = true;
+    setRepStatus('Checking Shodan…');
+    try {
+      const response = await fetch(repModal.getAttribute('data-f2b-rep-url'), {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ip: repData.ip, refresh: Boolean(refresh) }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (requestId !== repRequest) return;
+      if (!response.ok) {
+        setRepStatus(result.detail || 'Shodan could not be checked.');
+        return;
+      }
+      renderRep(result);
+    } catch (error) {
+      if (requestId === repRequest) setRepStatus('Shodan could not be checked. Check your connection and try again.');
+    }
+  }
+
+  function openRep(trigger, data) {
+    if (!repModal || !data.ip) return;
+    repData = data;
+    const title = repModal.querySelector('[data-f2b-rep-title]');
+    if (title) title.textContent = data.ip;
+    const blockButton = repModal.querySelector('[data-f2b-rep-block]');
+    if (blockButton) blockButton.hidden = !data.blockable;
+    openModal(repModal, trigger);
+    loadRep(false);
+  }
+
+  if (repModal) {
+    const refresh = repModal.querySelector('[data-f2b-rep-refresh]');
+    if (refresh) refresh.addEventListener('click', () => loadRep(true));
+    const blockButton = repModal.querySelector('[data-f2b-rep-block]');
+    if (blockButton) {
+      blockButton.addEventListener('click', () => {
+        if (!repData) return;
+        repModal.hidden = true;
+        openBlock(repModal._f2bTrigger, repData);
+      });
+    }
+  }
+
   /* ------------------------------------------------------------- triggers */
 
   function blockDataFor(ip) {
@@ -264,6 +378,13 @@
       event.preventDefault();
       closeMenu(lines);
       openLines(lines, blockDataFor(lines.getAttribute('data-ip') || ''));
+      return;
+    }
+    const rep = event.target.closest('[data-f2b-rep-open]');
+    if (rep) {
+      event.preventDefault();
+      closeMenu(rep);
+      openRep(rep, blockDataFor(rep.getAttribute('data-ip') || ''));
       return;
     }
     const block = event.target.closest('[data-f2b-block-open]');

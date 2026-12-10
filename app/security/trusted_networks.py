@@ -51,6 +51,7 @@ DEFAULT_RESTRICTED_PATHS: tuple[str, ...] = (
     "/admin/system-updates",
     "/admin/env-checker",
     "/admin/fail2ban",
+    "/admin/shodan",
     "/admin/feature-packs",
     "/admin/modules",
     "/admin/webhooks",

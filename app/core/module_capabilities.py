@@ -53,6 +53,7 @@ MODULE_CAPABILITIES: dict[str, ModuleCapabilities] = {
     "password-pusher": _c(pack="password_pusher", services=("password_pusher.api",), ui=("password_pusher",)),
     "hudu": _c(pack="hudu", services=("hudu.api",), ui=("hudu",)),
     "huntress": _c(pack="huntress", commands=("sync_huntress",), services=("huntress.api",), ui=("huntress",)),
+    "shodan": _c(pack="shodan", services=("shodan.api",), ui=("shodan",)),
     "warranty-lookup": _c(commands=("lookup_asset_warranties",), services=("warranty_lookup.vendor_api",), ui=("warranty_lookup",)),
     "cpu-age-lookup": _c(commands=("lookup_cpu_release_dates",), services=("cpu_release_dates.age_refresh",), ui=("cpu_release_dates",)),
     "trello": _c(pack="trello", routes=("webhooks.trello",), services=("trello.api",), ui=("trello",)),

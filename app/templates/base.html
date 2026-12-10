@@ -305,6 +305,7 @@
           {% set can_access_rmm_scripts = feature_pack_available('rmm') and feature_pack_available('assets') and (is_super_admin or menu_access.get('menu.rmm_scripts') in ['read', 'write']) %}
           {% set can_access_backups = feature_pack_available('backup_register') and (is_super_admin or menu_access.get('menu.backups') in ['read', 'write']) %}
           {% set can_access_defender = feature_pack_available('defender') and (is_super_admin or menu_access.get('menu.defender') in ['read', 'write']) %}
+          {% set can_access_shodan = feature_pack_available('shodan') and (is_super_admin or menu_access.get('menu.assets') in ['read', 'write']) %}
           {% set can_access_voice_monitor = feature_pack_available('voice_monitor') and (is_super_admin or menu_access.get('menu.voice_monitor') in ['read', 'write']) %}
           {% set can_manage_licenses = (can_manage_licenses | default(false)) or is_super_admin or membership.get('can_manage_licenses') or can_access_m365_configuration or can_access_m365_licenses %}
           {% set can_manage_subscriptions = feature_pack_available('subscriptions') and ((can_manage_subscriptions | default(false)) or is_super_admin or (membership.get('can_manage_licenses') and membership.get('can_access_cart')) or menu_access.get('menu.subscriptions') in ['read', 'write']) %}
@@ -769,6 +770,14 @@
               <a href="/defender" {% if current_path.startswith('/defender') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5.1 3.4 9.9 8 11 4.6-1.1 8-5.9 8-11V5zm0 3.2 5 1.9V11c0 3.5-2.1 6.9-5 7.9z"/></svg></span>
                 <span class="menu__label">Windows Defender{% if defender_detection_count | default(0) %}<span class="menu__badge" title="{{ defender_detection_count }} active detection{{ 's' if defender_detection_count != 1 else '' }}">{{ defender_detection_count }}</span>{% endif %}</span>
+              </a>
+            </li>
+          {% endif %}
+          {% if can_access_shodan %}
+            <li class="menu__item">
+              <a href="/shodan" {% if current_path.startswith('/shodan') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 7.7 6H16.9A13 13 0 0 0 14 4.3 8 8 0 0 1 12 4zm-2 .3A13 13 0 0 0 7.1 10H4.3A8 8 0 0 1 10 4.3zM4 12h3a14 14 0 0 0 .2 2H4.3A8 8 0 0 1 4 12zm5 0h6a12 12 0 0 1-.2 2H9.2A12 12 0 0 1 9 12zm8 0h3a8 8 0 0 1-.3 2h-2.9a14 14 0 0 0 .2-2zM9.2 10C9.7 7.8 10.7 6 12 5c1.3 1 2.3 2.8 2.8 5zm-4.9 6h2.8A13 13 0 0 0 10 19.7 8 8 0 0 1 4.3 16zm4.9 0h5.6c-.5 2.2-1.5 4-2.8 5-1.3-1-2.3-2.8-2.8-5zm7.7 0h2.8A8 8 0 0 1 14 19.7a13 13 0 0 0 2.9-3.7z"/></svg></span>
+                <span class="menu__label">Internet exposure</span>
               </a>
             </li>
           {% endif %}
@@ -1392,6 +1401,16 @@
                     <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3zm0 2.2 6 2.25V11c0 3.9-2.5 7.6-6 8.9-3.5-1.3-6-5-6-8.9V6.45l6-2.25zM8.5 8l-1.4 1.4L9.7 12l-2.6 2.6L8.5 16l2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6 2.6-2.6L13.7 8 11.1 10.6 8.5 8z"/></svg>
                   </span>
                   <span class="menu__label">Fail2ban</span>
+                </a>
+              </li>
+              {% endif %}
+              {% if is_super_admin and feature_pack_available('shodan') %}
+              <li class="menu__item">
+                <a href="/admin/shodan" {% if current_path.startswith('/admin/shodan') %}aria-current="page"{% endif %}>
+                  <span class="menu__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" focusable="false"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm-1 2h2v3h3v2h-3v3H9v-3H6V9h3z"/></svg>
+                  </span>
+                  <span class="menu__label">Shodan</span>
                 </a>
               </li>
               {% endif %}
