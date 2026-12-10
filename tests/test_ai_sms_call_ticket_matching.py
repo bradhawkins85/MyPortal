@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,34 +51,6 @@ def test_validated_tasks_trims_dedupes_and_caps():
     assert ai_ticket_matching._validated_tasks("not a list") == []
 
 
-def test_match_sms_to_ticket_returns_choice(monkeypatch, no_reply_lookup):
-    captured = {}
-
-    async def fake_trigger(slug, payload, background=True):
-        captured["slug"] = slug
-        captured["prompt"] = payload["prompt"]
-        return _ai_result({"ticket_id": 10, "reason": "Follow-up about the printer"})
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-
-    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("Still jammed", CANDIDATES))
-
-    assert decision == {"ticket_id": 10, "reason": "Follow-up about the printer"}
-    assert captured["slug"] == "ollama"
-    assert "BEGIN_UNTRUSTED_RECORDS" in captured["prompt"]
-
-
-def test_match_sms_to_ticket_rejects_unoffered_ticket(monkeypatch, no_reply_lookup):
-    async def fake_trigger(*_args, **_kwargs):
-        return _ai_result({"ticket_id": 999, "reason": "made up"})
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-
-    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", CANDIDATES))
-
-    assert decision is None
-
-
 @pytest.mark.parametrize("answer", ["ticket-20", "Ticket 20", "#20", "1020", "#1020", 20])
 def test_validated_ticket_id_accepts_label_and_ticket_number(answer):
     assert ai_ticket_matching._validated_ticket_id(answer, CANDIDATES) == 20
@@ -86,38 +59,6 @@ def test_validated_ticket_id_accepts_label_and_ticket_number(answer):
 def test_validated_ticket_id_prefers_id_over_colliding_ticket_number():
     candidates = [{"id": 20, "ticket_number": 5}, {"id": 30, "ticket_number": 20}]
     assert ai_ticket_matching._validated_ticket_id("20", candidates) == 20
-
-
-@pytest.mark.parametrize("answer", [None, "null", "none", ""])
-def test_match_sms_to_ticket_null_answer_starts_new_ticket(monkeypatch, no_reply_lookup, answer):
-    async def fake_trigger(*_args, **_kwargs):
-        return _ai_result({"ticket_id": answer, "reason": "Different issue"})
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-
-    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", CANDIDATES))
-
-    assert decision == {"ticket_id": None, "reason": "Different issue"}
-
-
-def test_match_sms_to_ticket_accepts_record_label(monkeypatch, no_reply_lookup):
-    async def fake_trigger(*_args, **_kwargs):
-        return _ai_result({"ticket_id": "ticket-10", "reason": "Same printer"})
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-
-    decision = asyncio.run(ai_ticket_matching.match_sms_to_ticket("Still jammed", CANDIDATES))
-
-    assert decision["ticket_id"] == 10
-
-
-def test_match_sms_to_ticket_returns_none_when_ai_unusable(monkeypatch, no_reply_lookup):
-    async def fake_trigger(*_args, **_kwargs):
-        return {"status": "failed"}
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-
-    assert asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", CANDIDATES)) is None
 
 
 def test_find_candidates_dedupes_and_skips_opted_out(monkeypatch):
@@ -174,7 +115,7 @@ def _sms_payload(message: str = "U3RpbGwgamFtbWVk") -> receive_sms_routes.Receiv
 
 @pytest.fixture
 def sms_route(monkeypatch):
-    calls: dict = {"replies": [], "created": [], "links": [], "legacy_lookup": 0}
+    calls: dict = {"replies": [], "created": [], "links": [], "legacy_lookup": 0, "contact_lookup": 0}
 
     async def fake_contact(_phone):
         return {"requester_id": 5, "requester_staff_id": None, "company_id": 7}
@@ -183,9 +124,16 @@ def sms_route(monkeypatch):
         calls["legacy_lookup"] += 1
         return None
 
+    async def fake_by_contact(*_args, **_kwargs):
+        calls["contact_lookup"] += 1
+        return None
+
     async def fake_reply(**kwargs):
         calls["replies"].append(kwargs)
         return {"id": 1}
+
+    async def no_ai(*_args, **_kwargs):
+        raise AssertionError("inbound SMS must never be sent to the AI for ticket matching")
 
     async def fake_create(**kwargs):
         calls["created"].append(kwargs)
@@ -202,7 +150,9 @@ def sms_route(monkeypatch):
 
     monkeypatch.setattr(receive_sms_routes, "_find_contact", fake_contact)
     monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", fake_legacy)
+    monkeypatch.setattr(receive_sms_routes, "_find_ticket_by_sms_contact", fake_by_contact)
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", fake_link)
+    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", no_ai)
     monkeypatch.setattr(receive_sms_routes.tickets_repo, "create_reply", fake_reply)
 
     async def fake_update(ticket_id, **fields):
@@ -218,93 +168,45 @@ def sms_route(monkeypatch):
     return calls
 
 
-def test_sms_appended_to_ai_selected_open_ticket(monkeypatch, sms_route):
-    async def fake_select(*_args, **_kwargs):
-        return {"ticket": {"id": 20, "requester_id": 5, "status": "open"}, "reason": "Same laptop order"}
+def test_contact_sms_goes_to_open_sms_ticket_not_a_new_one(monkeypatch, sms_route):
+    """Regression: a known contact's replies all thread into their open SMS ticket."""
 
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
+    open_ticket = {
+        "id": 27392, "requester_id": 5, "company_id": 7, "status": "open", "sms_contact": "0400 123 456",
+    }
 
-    result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
+    async def by_contact(_phone):
+        sms_route["contact_lookup"] += 1
+        return dict(open_ticket)
 
-    assert result["status"] == "appended"
-    assert result["ticket_id"] == 20
-    assert result["ai_matched"] is True
-    assert sms_route["replies"][0]["ticket_id"] == 20
-    assert sms_route["links"] == [20]
-    assert sms_route["legacy_lookup"] == 0
+    async def fail_update(*_args, **_kwargs):
+        raise AssertionError("ticket already linked to this contact")
+
+    monkeypatch.setattr(receive_sms_routes, "_find_ticket_by_sms_contact", by_contact)
+    monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fail_update)
+
+    for text in ("Please let us know", "When you have update", "All good buddy"):
+        message = base64.b64encode(text.encode()).decode()
+        result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(message), request=None, api_key_record={}))
+        assert result == {"status": "appended", "ticket_id": 27392, "sms_date": "2026-06-16"}
+
     assert sms_route["created"] == []
-
-
-def test_sms_unrelated_to_open_tickets_starts_new_ticket(monkeypatch, sms_route):
-    async def fake_select(*_args, **_kwargs):
-        return {"ticket": None, "reason": "New issue"}
-
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
-
-    result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
-
-    assert result["status"] == "created"
-    assert result["ticket_id"] == 77
-    assert result["ai_matched"] is False
+    assert [reply["ticket_id"] for reply in sms_route["replies"]] == [27392, 27392, 27392]
     assert sms_route["legacy_lookup"] == 0
-    assert sms_route["links"] == [77]
 
 
-def test_sms_falls_back_to_sender_threading_without_ai(monkeypatch, sms_route):
-    async def fake_select(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
-
+def test_contact_sms_without_open_ticket_uses_sender_threading(monkeypatch, sms_route):
     result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
 
+    assert result == {"status": "created", "ticket_id": 77, "sms_date": "2026-06-16"}
+    assert sms_route["contact_lookup"] == 1
     assert sms_route["legacy_lookup"] == 1
-    assert "ai_matched" not in result
 
 
-def test_ai_select_skips_when_disabled_or_opted_out(monkeypatch):
-    async def never(*_args, **_kwargs):
-        raise AssertionError("should not look up candidates")
-
-    monkeypatch.setattr(ai_ticket_matching, "find_open_ticket_candidates", never)
-
-    monkeypatch.setenv("RECEIVE_SMS_AI_TICKET_MATCHING", "false")
-    assert asyncio.run(receive_sms_routes._ai_select_sms_ticket("hi", "614", {"requester_id": 5}, None)) is None
-
-    monkeypatch.setenv("RECEIVE_SMS_AI_TICKET_MATCHING", "true")
-
-    async def opted_out(_user_id):
-        return False
-
-    monkeypatch.setattr(receive_sms_routes.ai_consent, "is_ai_allowed_for_user", opted_out)
-    assert asyncio.run(receive_sms_routes._ai_select_sms_ticket("hi", "614", {"requester_id": 5}, None)) is None
-
-
-def test_ai_select_uses_sender_tickets(monkeypatch):
-    async def allowed(_value):
-        return True
-
-    async def candidates(**kwargs):
-        assert kwargs == {"requester_id": 5, "requester_staff_id": None, "sms_phone_normalized": "614"}
-        return CANDIDATES
-
-    async def match(_message, _candidates, sender_name=None):
-        return {"ticket_id": 10, "reason": "printer"}
-
-    async def get_ticket(ticket_id):
-        return {"id": ticket_id, "status": "open"}
-
-    monkeypatch.setenv("RECEIVE_SMS_AI_TICKET_MATCHING", "true")
-    monkeypatch.setattr(receive_sms_routes.ai_consent, "is_ai_allowed_for_user", allowed)
-    monkeypatch.setattr(ai_ticket_matching, "find_open_ticket_candidates", candidates)
-    monkeypatch.setattr(ai_ticket_matching, "match_sms_to_ticket", match)
-    monkeypatch.setattr(receive_sms_routes.tickets_repo, "get_ticket", get_ticket)
-
-    choice = asyncio.run(
-        receive_sms_routes._ai_select_sms_ticket("jammed", "614", {"requester_id": 5, "requester_staff_id": None}, "C")
-    )
-
-    assert choice == {"ticket": {"id": 10, "status": "open"}, "reason": "printer"}
+def test_receive_sms_no_longer_uses_ai_matching():
+    source = Path(receive_sms_routes.__file__).read_text()
+    assert "ai_ticket_matching" not in source
+    assert not hasattr(ai_ticket_matching, "match_sms_to_ticket")
 
 
 # --- call recordings ---------------------------------------------------------
@@ -662,9 +564,6 @@ def test_sms_contact_short_sender_skips_lookup(monkeypatch):
 
 
 def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
-    async def fake_select(*_args, **_kwargs):
-        return None
-
     async def fake_legacy(*_args, **_kwargs):
         return {"id": 31, "requester_id": None, "requester_staff_id": None, "company_id": None, "status": "open"}
 
@@ -674,7 +573,6 @@ def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
         updates.append((ticket_id, fields))
         return {"id": ticket_id, "status": "open", **fields}
 
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
     monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", fake_legacy)
     monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fake_update)
 
@@ -686,58 +584,6 @@ def test_sms_appended_to_unlinked_ticket_links_contact(monkeypatch, sms_route):
         (31, {"sms_contact": "61400123456", "sms_enabled": 1}),
     ]
     assert sms_route["replies"][0]["author_id"] == 5
-
-
-def test_sms_appended_to_linked_ticket_keeps_requester(monkeypatch, sms_route):
-    async def fake_select(*_args, **_kwargs):
-        return {
-            "ticket": {"id": 20, "requester_id": 8, "company_id": 2, "status": "open", "sms_contact": "0400 123 456"},
-            "reason": "Same issue",
-        }
-
-    async def fail_update(*_args, **_kwargs):
-        raise AssertionError("ticket already linked")
-
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", fake_select)
-    monkeypatch.setattr(receive_sms_routes.tickets_repo, "update_ticket", fail_update)
-
-    result = asyncio.run(receive_sms_routes.receive_sms(_sms_payload(), request=None, api_key_record={}))
-
-    assert result["ticket_id"] == 20
-
-
-def test_sms_matching_requests_redacted_monitoring(monkeypatch, no_reply_lookup):
-    seen = {}
-
-    async def fake_trigger(slug, payload, **kwargs):
-        seen.update(payload)
-        return {"status": "succeeded", "response": {"response": '{"ticket_id": null, "reason": "x"}'}}
-
-    monkeypatch.setattr(ai_ticket_matching.modules_service, "trigger_module", fake_trigger)
-    asyncio.run(ai_ticket_matching.match_sms_to_ticket("hello", [{"id": 1, "subject": "s"}]))
-    assert seen["monitor_redacted"] is True
-
-
-def test_ai_matched_sms_log_has_no_reason_and_route_omits_ai_reason(monkeypatch):
-    logged = {}
-
-    async def allowed(contact):
-        return True
-
-    async def candidates(**kwargs):
-        return [{"id": 1}]
-
-    async def decision(*args, **kwargs):
-        return {"ticket_id": None, "reason": "PRIVATE-REASON"}
-
-    monkeypatch.setattr(receive_sms_routes, "ai_sms_matching_enabled", lambda: True)
-    monkeypatch.setattr(receive_sms_routes, "_ai_allowed_for_contact", allowed)
-    monkeypatch.setattr(receive_sms_routes.ai_ticket_matching, "find_open_ticket_candidates", candidates)
-    monkeypatch.setattr(receive_sms_routes.ai_ticket_matching, "match_sms_to_ticket", decision)
-    monkeypatch.setattr(receive_sms_routes, "log_info", lambda *a, **kw: logged.update(kw))
-    asyncio.run(receive_sms_routes._ai_select_sms_ticket("hi", "0400", {"requester_id": 1}, None))
-    assert "reason" not in logged and "PRIVATE-REASON" not in str(logged)
-    assert "ai_reason" not in Path(receive_sms_routes.__file__).read_text()
 
 
 def test_attachment_value_error_logs_type_name_only(monkeypatch):

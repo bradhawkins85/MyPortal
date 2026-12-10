@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import mimetypes
-import os
 import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
@@ -20,8 +19,6 @@ from app.repositories import sms_messages
 from app.repositories import tickets as tickets_repo
 from app.security import sms_crypto
 from app.security.sms_crypto import redact_number
-from app.services import ai_consent
-from app.services import ai_ticket_matching
 from app.services import ticket_attachments
 from app.services import ticket_sms
 from app.services import tickets as tickets_service
@@ -156,65 +153,6 @@ async def _find_sms_ticket(normalised_phone: str, sms_day: date) -> dict[str, An
     return await tickets_repo.get_ticket(int(row["id"]))
 
 
-def ai_sms_matching_enabled() -> bool:
-    """Whether the AI may file an SMS into one of the sender's open tickets."""
-
-    return (os.getenv("RECEIVE_SMS_AI_TICKET_MATCHING") or "true").strip().lower() not in {"0", "false", "no", "off"}
-
-
-async def _ai_allowed_for_contact(contact: dict[str, Any]) -> bool:
-    if contact.get("requester_id") and not await ai_consent.is_ai_allowed_for_user(contact["requester_id"]):
-        return False
-    if contact.get("requester_staff_id") and not await ai_consent.is_ai_allowed_for_staff(contact["requester_staff_id"]):
-        return False
-    return True
-
-
-async def _ai_select_sms_ticket(
-    message_text: str,
-    normalised_phone: str,
-    contact: dict[str, Any],
-    sender_name: str | None,
-) -> dict[str, Any] | None:
-    """Let the AI pick which of the sender's open tickets the SMS belongs to.
-
-    Returns ``None`` when AI matching does not apply (no open tickets, sender
-    opted out, or the provider gave no usable answer) so the caller keeps the
-    original per-sender threading. Otherwise returns ``{"ticket": ticket or
-    None, "reason": str}`` where ``None`` means "start a new ticket".
-    """
-
-    if not ai_sms_matching_enabled():
-        return None
-    try:
-        if not await _ai_allowed_for_contact(contact):
-            return None
-        candidates = await ai_ticket_matching.find_open_ticket_candidates(
-            requester_id=contact.get("requester_id"),
-            requester_staff_id=contact.get("requester_staff_id"),
-            sms_phone_normalized=normalised_phone,
-        )
-        if not candidates:
-            return None
-        decision = await ai_ticket_matching.match_sms_to_ticket(
-            message_text, candidates, sender_name=sender_name
-        )
-        if decision is None:
-            return None
-        ticket = None
-        if decision.get("ticket_id"):
-            ticket = await tickets_repo.get_ticket(int(decision["ticket_id"]))
-        log_info(
-            "AI matched inbound SMS",
-            ticket_id=decision.get("ticket_id"),
-            candidates=len(candidates),
-        )
-        return {"ticket": ticket, "reason": decision.get("reason") or ""}
-    except Exception as exc:  # AI matching must never block SMS intake
-        log_error("AI SMS ticket matching failed; using sender threading", error=type(exc).__name__)
-        return None
-
-
 async def _ensure_sms_link(ticket_id: int, from_number: str, normalised_phone: str, sms_day: date) -> None:
     existing = await db.fetch_one(
         "SELECT id FROM sms_ticket_links WHERE ticket_id = %s AND from_number_normalized = %s LIMIT 1",
@@ -229,10 +167,6 @@ async def _ensure_sms_link(ticket_id: int, from_number: str, normalised_phone: s
         """,
         (ticket_id, from_number, normalised_phone, sms_day),
     )
-
-
-def _has_contact(contact: dict[str, Any]) -> bool:
-    return bool(contact.get("requester_id") or contact.get("requester_staff_id"))
 
 
 async def _find_ticket_by_sms_contact(normalised_phone: str) -> dict[str, Any] | None:
@@ -284,7 +218,6 @@ class FiledSMS:
     ticket_id: int
     reply_id: int | None
     sms_day: date
-    ai_choice: dict[str, Any] | None
 
 
 def _attachment_name(attachment: InboundAttachment, index: int) -> str:
@@ -352,19 +285,11 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
     # Serialise messages from one sender so a burst of SMS cannot race into
     # several new tickets before the first one is saved.
     async with db.acquire_lock(f"receive_sms_{normalised_phone}"[:64], timeout=30):
-        ai_choice: dict[str, Any] | None = None
-        if _has_contact(contact):
-            ai_choice = await _ai_select_sms_ticket(message.text, normalised_phone, contact, message.sender_name)
-            if ai_choice is not None:
-                ticket = ai_choice["ticket"]
-            else:
-                ticket = await _find_sms_ticket(normalised_phone, sms_day)
-        else:
-            # No MyPortal contact: thread on the ticket's SMS contact numbers so
-            # every message from this number lands in the same open ticket.
-            ticket = await _find_ticket_by_sms_contact(normalised_phone)
-            if ticket is None:
-                ticket = await _find_sms_ticket(normalised_phone, sms_day)
+        # Thread every message from this number into its open SMS ticket.
+        # No AI decides this: a conversation belongs in one ticket.
+        ticket = await _find_ticket_by_sms_contact(normalised_phone)
+        if ticket is None:
+            ticket = await _find_sms_ticket(normalised_phone, sms_day)
         action = "created"
         reply: dict[str, Any] | None = None
         try:
@@ -436,7 +361,6 @@ async def file_inbound_sms(message: InboundSMS) -> FiledSMS:
             ticket_id=ticket_id,
             reply_id=linked_reply_id,
             sms_day=sms_day,
-            ai_choice=ai_choice,
         )
 
 
@@ -460,10 +384,7 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
         )
     )
     await _log_tasker_message(payload, message_text, sms_at, filed)
-    result: dict[str, Any] = {"status": filed.action, "ticket_id": filed.ticket_id, "sms_date": filed.sms_day.isoformat()}
-    if filed.ai_choice is not None:
-        result["ai_matched"] = filed.ai_choice["ticket"] is not None
-    return result
+    return {"status": filed.action, "ticket_id": filed.ticket_id, "sms_date": filed.sms_day.isoformat()}
 
 
 async def _log_tasker_message(
