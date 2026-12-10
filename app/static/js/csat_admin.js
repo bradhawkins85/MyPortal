@@ -311,8 +311,10 @@
 
   function openEditor(trigger, ruleSet, duplicate) {
     lastTrigger = trigger || null;
-    var editing = ruleSet && !duplicate;
-    form.setAttribute('action', editing ? '/admin/csat/rule-sets/' + ruleSet.id : '/admin/csat/rule-sets');
+    // Only a positive whole-number id ever goes into a form URL.
+    var ruleId = ruleSet ? parseInt(String(ruleSet.id), 10) : NaN;
+    var editing = Boolean(ruleSet) && !duplicate && Number.isInteger(ruleId) && ruleId > 0;
+    form.setAttribute('action', editing ? '/admin/csat/rule-sets/' + ruleId : '/admin/csat/rule-sets');
     titleEl.textContent = editing ? 'Edit rule set' : (duplicate ? 'Duplicate rule set' : 'Add rule set');
     nameInput.value = ruleSet ? (duplicate ? ruleSet.name + ' (copy)' : ruleSet.name) : '';
     descriptionInput.value = ruleSet ? ruleSet.description || '' : '';
@@ -325,7 +327,7 @@
     }) : [{ field: 'ticket.category', operator: 'equals', value: '' }];
     deleteButton.hidden = !editing;
     if (editing && deleteForm) {
-      deleteForm.setAttribute('action', '/admin/csat/rule-sets/' + ruleSet.id + '/delete');
+      deleteForm.setAttribute('action', '/admin/csat/rule-sets/' + ruleId + '/delete');
     }
     ['name', 'conditions', 'send_percentage'].forEach(function (key) { showError(key, ''); });
     renderRows();
