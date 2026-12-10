@@ -1,0 +1,7 @@
+{
+  "guid": "5bdf0690-46e1-4c45-9b19-9ee167587c59",
+  "occurred_at": "2026-12-10T10:57Z",
+  "change_type": "Feature",
+  "summary": "Satisfaction survey rule sets can now match all or any of their conditions and group conditions in brackets, for example Category is Printer and (Billable time is more than 0 or VIP company is Yes), compare numbers with more than and less than, and test company details such as VIP, purchase order and payment method.",
+  "content_hash": "ba8dbaf78d0b4d16222ec0863475b3d45d383db4cd8e5f48cebd4c0f97401ad7"
+}

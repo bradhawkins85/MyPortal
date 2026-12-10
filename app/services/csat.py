@@ -211,6 +211,8 @@ async def save_settings(settings: CsatSettings, excluded_company_ids: list[int])
 MAX_RULE_SET_NAME_LENGTH = 120
 MAX_RULE_SET_DESCRIPTION_LENGTH = 255
 MAX_CONDITIONS = 20
+# The rule set itself is one group; groups inside it can hold one more level.
+MAX_GROUP_DEPTH = 3
 MAX_CONDITION_VALUE_LENGTH = 500
 MAX_CONDITIONS_JSON_LENGTH = 20000
 
@@ -224,6 +226,9 @@ NUMBER_OPERATORS = (
 )
 CHOICE_OPERATORS = ("equals", "not_equals", "in", "not_in")
 BOOLEAN_OPERATORS = ("equals",)
+_COMPARISON_OPERATORS = ("greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal")
+# Fields typed in by path ("Other automation field") can be compared as text or numbers.
+CUSTOM_OPERATORS = TEXT_OPERATORS + _COMPARISON_OPERATORS
 
 OPERATOR_LABELS: dict[str, str] = {
     "equals": "is",
@@ -240,6 +245,10 @@ OPERATOR_LABELS: dict[str, str] = {
     "less_than": "is less than",
     "less_than_or_equal": "is at most",
 }
+# Shown beside the comparison names in the builder's menu.
+OPERATOR_SYMBOLS: dict[str, str] = {
+    "greater_than": ">", "greater_than_or_equal": "≥", "less_than": "<", "less_than_or_equal": "≤",
+}
 
 # The automation filter key each operator is stored under ("match" is equals).
 _OPERATOR_FILTER_KEYS: dict[str, str] = {op: ("match" if op == "equals" else op) for op in OPERATOR_LABELS}
@@ -253,6 +262,7 @@ _TYPE_OPERATORS: dict[str, tuple[str, ...]] = {
     "number": NUMBER_OPERATORS,
     "choice": CHOICE_OPERATORS,
     "boolean": BOOLEAN_OPERATORS,
+    "custom": CUSTOM_OPERATORS,
 }
 
 # The fields offered in the rule builder: the ticket automation filter fields
@@ -273,16 +283,23 @@ CONDITION_FIELDS: tuple[dict[str, Any], ...] = (
     {"path": "ticket.labels", "label": "Labels", "type": "text", "group": "Ticket"},
     {"path": "ticket.external_reference", "label": "External reference", "type": "text", "group": "Ticket"},
     {"path": "ticket.age_days", "label": "Age (days)", "type": "number", "group": "Ticket"},
-    {"path": "ticket.company_id", "label": "Company", "type": "choice", "group": "People", "suggest": "companies"},
-    {"path": "ticket.company_name", "label": "Company name", "type": "text", "group": "People"},
+    {"path": "ticket.company_id", "label": "Company", "type": "choice", "group": "Company", "suggest": "companies"},
+    {"path": "ticket.company_name", "label": "Company name", "type": "text", "group": "Company"},
+    {"path": "ticket.company.is_vip", "label": "VIP company", "type": "boolean", "group": "Company"},
+    {"path": "ticket.company.require_po", "label": "Company requires a purchase order", "type": "boolean", "group": "Company"},
+    {"path": "ticket.company.is_demo", "label": "Demo company", "type": "boolean", "group": "Company"},
+    {"path": "ticket.company.payment_method", "label": "Company payment method", "type": "text", "group": "Company"},
+    {"path": "ticket.company.invoice_due_days", "label": "Company invoice due days", "type": "number", "group": "Company"},
+    {"path": "ticket.company.email_domains", "label": "Company email domains", "type": "text", "group": "Company"},
+    {"path": "ticket.company.address", "label": "Company address", "type": "text", "group": "Company"},
     {"path": "ticket.requester_email", "label": "Requester email", "type": "text", "group": "People"},
     {"path": "ticket.requester_display_name", "label": "Requester name", "type": "text", "group": "People"},
     {"path": "ticket.assigned_user_email", "label": "Technician email", "type": "text", "group": "People"},
     {"path": "ticket.assigned_user_display_name", "label": "Technician name", "type": "text", "group": "People"},
     {"path": "ticket.has_billable_time", "label": "Has billable time", "type": "boolean", "group": "Time and billing"},
-    {"path": "ticket.billable_minutes", "label": "Billable minutes", "type": "number", "group": "Time and billing"},
-    {"path": "ticket.non_billable_minutes", "label": "Non-billable minutes", "type": "number", "group": "Time and billing"},
-    {"path": "ticket.total_minutes", "label": "Total minutes", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.billable_minutes", "label": "Billable time (minutes)", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.non_billable_minutes", "label": "Non-billable time (minutes)", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.total_minutes", "label": "Total time (minutes)", "type": "number", "group": "Time and billing"},
     {"path": "ticket.has_expenses", "label": "Has unbilled expenses", "type": "boolean", "group": "Time and billing"},
     {"path": "ticket.expense_total", "label": "Unbilled expense total", "type": "number", "group": "Time and billing"},
     {"path": "ticket.sla_breached", "label": "SLA breached", "type": "boolean", "group": "SLA"},
@@ -306,7 +323,7 @@ class RuleSetError(ValueError):
 
 def _field_type(path: str) -> str:
     field = _FIELDS_BY_PATH.get(path)
-    return str(field["type"]) if field else "text"
+    return str(field["type"]) if field else "custom"
 
 
 def _typed_value(field_type: str, operator: str, raw: Any) -> Any:
@@ -345,77 +362,173 @@ def _typed_value(field_type: str, operator: str, raw: Any) -> Any:
     return text
 
 
+def _condition_node(row: Mapping[str, Any]) -> dict[str, Any]:
+    path = str(row.get("field") or "").strip()
+    if not _FIELD_PATH_PATTERN.fullmatch(path):
+        raise RuleSetError("Choose a ticket field for every condition.")
+    field_type = _field_type(path)
+    operator = str(row.get("operator") or "equals").strip()
+    if operator not in _TYPE_OPERATORS[field_type]:
+        raise RuleSetError("One of the conditions uses a comparison that does not suit its field.")
+    if field_type == "custom" and operator in _COMPARISON_OPERATORS:
+        value = _typed_value("number", operator, row.get("value"))
+    else:
+        value = _typed_value(field_type, operator, row.get("value"))
+    return {_OPERATOR_FILTER_KEYS[operator]: {path: value}}
+
+
+def _is_group(node: Any) -> bool:
+    return isinstance(node, Mapping) and isinstance(node.get("items"), list) and "field" not in node
+
+
+def _group_node(group: Mapping[str, Any], *, depth: int, counter: list[int]) -> dict[str, Any]:
+    match = str(group.get("match") or "all").strip().lower()
+    if match not in {"all", "any"}:
+        raise RuleSetError("Each group must match all or any of its conditions.")
+    items = group.get("items")
+    if not isinstance(items, list):
+        raise RuleSetError("The conditions could not be read. Reload the page and try again.")
+    nodes: list[dict[str, Any]] = []
+    for item in items:
+        if _is_group(item):
+            if depth >= MAX_GROUP_DEPTH:
+                raise RuleSetError(f"Groups can be nested at most {MAX_GROUP_DEPTH - 1} levels deep.")
+            if not item["items"]:
+                raise RuleSetError("Add a condition to every group, or remove the empty group.")
+            nodes.append(_group_node(item, depth=depth + 1, counter=counter))
+        elif isinstance(item, Mapping):
+            counter[0] += 1
+            if counter[0] > MAX_CONDITIONS:
+                raise RuleSetError(f"A rule set can have at most {MAX_CONDITIONS} conditions.")
+            nodes.append(_condition_node(item))
+        else:
+            raise RuleSetError("The conditions could not be read. Reload the page and try again.")
+    return {match: nodes}
+
+
+def conditions_from_tree(tree: Any) -> dict[str, Any]:
+    """Turn a builder tree (``match`` all/any with nested ``items``) into an automation filter.
+
+    A condition is ``{"field", "operator", "value"}``; a group is
+    ``{"match": "all"|"any", "items": [...]}`` and may hold further groups.
+    """
+
+    if tree in (None, "", []):
+        return {}
+    if isinstance(tree, list):
+        tree = {"match": "all", "items": tree}
+    if not _is_group(tree):
+        raise RuleSetError("The conditions could not be read. Reload the page and try again.")
+    if not tree["items"]:
+        return {}
+    return _group_node(tree, depth=1, counter=[0])
+
+
 def conditions_from_rows(rows: Any) -> dict[str, Any]:
-    """Turn builder rows (``field``/``operator``/``value``) into an automation filter."""
+    """Turn builder rows (``field``/``operator``/``value``) into an "all" automation filter."""
 
     if rows in (None, ""):
         return {}
     if not isinstance(rows, list):
         raise RuleSetError("The conditions could not be read. Reload the page and try again.")
-    if len(rows) > MAX_CONDITIONS:
-        raise RuleSetError(f"A rule set can have at most {MAX_CONDITIONS} conditions.")
-    nodes: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, Mapping):
-            raise RuleSetError("The conditions could not be read. Reload the page and try again.")
-        path = str(row.get("field") or "").strip()
-        if not _FIELD_PATH_PATTERN.fullmatch(path):
-            raise RuleSetError("Choose a ticket field for every condition.")
-        field_type = _field_type(path)
-        operator = str(row.get("operator") or "equals").strip()
-        if operator not in _TYPE_OPERATORS[field_type]:
-            raise RuleSetError("One of the conditions uses a comparison that does not suit its field.")
-        nodes.append({_OPERATOR_FILTER_KEYS[operator]: {path: _typed_value(field_type, operator, row.get("value"))}})
-    return {"all": nodes} if nodes else {}
+    return conditions_from_tree({"match": "all", "items": rows})
+
+
+def _row_from_node(node: Any) -> dict[str, Any] | None:
+    if not isinstance(node, Mapping) or len(node) != 1:
+        return None
+    key, comparison = next(iter(node.items()))
+    operator = _FILTER_KEY_OPERATORS.get(str(key))
+    if operator is None or not isinstance(comparison, Mapping) or len(comparison) != 1:
+        return None
+    path, value = next(iter(comparison.items()))
+    if not _FIELD_PATH_PATTERN.fullmatch(str(path)) or isinstance(value, Mapping):
+        return None
+    if operator not in _TYPE_OPERATORS[_field_type(str(path))]:
+        return None
+    if isinstance(value, list):
+        if operator not in {"in", "not_in"} or any(isinstance(item, (Mapping, list)) for item in value):
+            return None
+        value = ", ".join(str(item) for item in value)
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    return {"field": str(path), "operator": operator, "value": "" if value is None else str(value)}
+
+
+def _tree_from_node(node: Any, *, depth: int) -> dict[str, Any] | None:
+    if not isinstance(node, Mapping) or len(node) != 1:
+        return None
+    key = next(iter(node))
+    if key not in {"all", "any"}:
+        return None
+    children = node[key]
+    if not isinstance(children, list) or not children:
+        return None
+    items: list[dict[str, Any]] = []
+    for child in children:
+        if isinstance(child, Mapping) and len(child) == 1 and next(iter(child)) in {"all", "any"}:
+            if depth >= MAX_GROUP_DEPTH:
+                return None
+            group = _tree_from_node(child, depth=depth + 1)
+            if group is None:
+                return None
+            items.append(group)
+        else:
+            row = _row_from_node(child)
+            if row is None:
+                return None
+            items.append(row)
+    return {"match": key, "items": items}
+
+
+def _count_conditions(tree: Mapping[str, Any]) -> int:
+    return sum(_count_conditions(item) if _is_group(item) else 1 for item in tree["items"])
+
+
+def tree_from_conditions(conditions: Any) -> dict[str, Any] | None:
+    """The builder tree for a stored filter, or ``None`` when the builder cannot show it."""
+
+    if not conditions:
+        return {"match": "all", "items": []}
+    if not isinstance(conditions, Mapping):
+        return None
+    if len(conditions) == 1 and next(iter(conditions)) in {"all", "any"}:
+        tree = _tree_from_node(conditions, depth=1)
+    else:
+        row = _row_from_node(conditions)
+        tree = {"match": "all", "items": [row]} if row else None
+    if tree is None or _count_conditions(tree) > MAX_CONDITIONS:
+        return None
+    return tree
 
 
 def rows_from_conditions(conditions: Any) -> list[dict[str, Any]] | None:
-    """Builder rows for a stored filter, or ``None`` when it is too complex for the builder."""
+    """Flat builder rows for a stored "all" filter, or ``None`` when it has groups or "any"."""
 
-    if not conditions:
-        return []
-    if not isinstance(conditions, Mapping):
+    tree = tree_from_conditions(conditions)
+    if tree is None or tree["match"] != "all" or any(_is_group(item) for item in tree["items"]):
         return None
-    nodes = conditions.get("all") if set(conditions) == {"all"} else [conditions]
-    if not isinstance(nodes, list):
-        return None
-    rows: list[dict[str, Any]] = []
-    for node in nodes:
-        if not isinstance(node, Mapping) or len(node) != 1:
-            return None
-        key, comparison = next(iter(node.items()))
-        operator = _FILTER_KEY_OPERATORS.get(str(key))
-        if operator is None or not isinstance(comparison, Mapping) or len(comparison) != 1:
-            return None
-        path, value = next(iter(comparison.items()))
-        if not _FIELD_PATH_PATTERN.fullmatch(str(path)) or isinstance(value, Mapping):
-            return None
-        if isinstance(value, list):
-            if operator not in {"in", "not_in"} or any(isinstance(item, (Mapping, list)) for item in value):
-                return None
-            value = ", ".join(str(item) for item in value)
-        if isinstance(value, bool):
-            value = "true" if value else "false"
-        rows.append({"field": str(path), "operator": operator, "value": "" if value is None else str(value)})
-    return rows
+    return list(tree["items"])
 
 
 def validate_conditions(conditions: Any) -> dict[str, Any]:
-    """Accept builder rows or an automation filter object (as the API may send)."""
+    """Accept a builder tree, builder rows or an automation filter object (as the API may send)."""
 
     if isinstance(conditions, list) or conditions in (None, ""):
         return conditions_from_rows(conditions)
     if not isinstance(conditions, Mapping):
         raise RuleSetError("Conditions must be a list of conditions or an automation filter object.")
+    if _is_group(conditions):
+        return conditions_from_tree(conditions)
     try:
         encoded = json.dumps(conditions)
     except (TypeError, ValueError) as exc:
         raise RuleSetError("Conditions must be plain JSON.") from exc
     if len(encoded) > MAX_CONDITIONS_JSON_LENGTH:
         raise RuleSetError("The conditions are too long.")
-    rows = rows_from_conditions(conditions)
-    if rows is not None:
-        return conditions_from_rows(rows)
+    tree = tree_from_conditions(conditions)
+    if tree is not None:
+        return conditions_from_tree(tree)
     return json.loads(encoded)
 
 
@@ -438,13 +551,25 @@ def describe_condition(row: Mapping[str, Any], *, company_names: Mapping[int, st
     return f"{label} {OPERATOR_LABELS.get(operator, operator)} “{value}”"
 
 
+def _describe_item(item: Mapping[str, Any], company_names: Mapping[int, str] | None, *, nested: bool) -> str:
+    if not _is_group(item):
+        return describe_condition(item, company_names=company_names)
+    joiner = " and " if item.get("match") != "any" else " or "
+    text = joiner.join(_describe_item(child, company_names, nested=True) for child in item["items"])
+    return f"({text})" if nested and len(item["items"]) > 1 else text
+
+
 def describe_rule_set(rule_set: Mapping[str, Any], *, company_names: Mapping[int, str] | None = None) -> list[str]:
-    rows = rows_from_conditions(rule_set.get("conditions"))
-    if rows is None:
+    """Short plain-English lines for a rule set: one per "and" part, or one line of "or" choices."""
+
+    tree = tree_from_conditions(rule_set.get("conditions"))
+    if tree is None:
         return ["Advanced conditions set through the API"]
-    if not rows:
+    if not tree["items"]:
         return ["Every resolved ticket"]
-    return [describe_condition(row, company_names=company_names) for row in rows]
+    if tree["match"] == "any" and len(tree["items"]) > 1:
+        return [_describe_item(tree, company_names, nested=False)]
+    return [_describe_item(item, company_names, nested=True) for item in tree["items"]]
 
 
 @dataclass(frozen=True)
@@ -590,6 +715,28 @@ def choose(
     return Selection(False, "Did not match any survey rule set.")
 
 
+_COMPANY_FLAG_FIELDS = ("is_vip", "require_po", "is_demo", "archived")
+_COMPANY_TEXT_FIELDS = ("name", "address", "phone", "payment_method")
+
+
+def company_rule_values(company: Any) -> dict[str, Any] | None:
+    """The company values rules can test: yes/no flags as booleans, and no integration secrets."""
+
+    if not isinstance(company, Mapping):
+        return None
+    values: dict[str, Any] = {"id": company.get("id")}
+    for key in _COMPANY_FLAG_FIELDS:
+        raw = company.get(key)
+        values[key] = raw.strip().lower() in {"1", "true", "yes"} if isinstance(raw, str) else bool(raw)
+    for key in _COMPANY_TEXT_FIELDS:
+        values[key] = company.get(key)
+    due_days = company.get("invoice_due_days")
+    values["invoice_due_days"] = int(due_days) if str(due_days or "").strip().isdigit() else None
+    domains = company.get("email_domains")
+    values["email_domains"] = [str(domain) for domain in domains] if isinstance(domains, (list, tuple)) else []
+    return values
+
+
 async def ticket_rule_context(ticket_id: int, *, now: datetime | None = None) -> dict[str, Any]:
     """The automation filter context for a resolved ticket, plus its SLA outcome."""
 
@@ -612,6 +759,7 @@ async def ticket_rule_context(ticket_id: int, *, now: datetime | None = None) ->
     record["has_sla"] = sla["state"] != "not_applicable"
     record["sla_breached"] = sla["response_breached"] or sla["resolution_breached"]
     record["has_billable_time"] = int(record.get("billable_minutes") or 0) > 0
+    record["company"] = company_rule_values(record.get("company"))
     return {"ticket": record}
 
 

@@ -28,7 +28,8 @@ surveyed**. With no rule set in use, no surveys are sent. Super admins add rule 
 has:
 
 - a name and an optional description;
-- any number of conditions that must all match (none matches every resolved ticket);
+- conditions, up to 20, that must **all** match or where **any** one is enough (none matches
+  every resolved ticket), with groups for mixing the two (see below);
 - **Share of matching tickets to survey** (default 100%): each matching ticket has this chance of
   being surveyed, so you can ask about a sample;
 - **Wait before sending** (default 1 hour, up to 7 days): how long after the ticket is resolved or
@@ -38,17 +39,36 @@ has:
 For example: *survey 100% of tickets that breached their SLA, straight away*, and *10% of printer
 tickets, 2 days after resolution*.
 
+### Combining conditions with groups
+
+Choose **all** or **any** at the top of the conditions. To mix the two, select **+ Add group**: a
+group matches all or any of its own conditions, like brackets in a sentence. For example, to survey
+printer tickets that had billable time or came from a VIP company:
+
+> Survey tickets that match **all** of these: *Category* is `Printer`, and a group matching
+> **any** of: *Billable time (minutes)* is more than `0`, *VIP company* is *Yes*
+
+which reads as *Category is Printer and (Billable time is more than 0 or VIP company is Yes)*. A
+group can hold another group, two levels deep at most. *Remove group* deletes a group and
+everything in it.
+
 Conditions use the same fields and comparisons as ticket automation filters, including:
 
 - **Ticket**: category, subject, description, priority, status, labels, external reference, age
-- **People**: company, requester, assigned technician
-- **Time and billing**: *Has billable time*, billable, non-billable and total minutes, unbilled
-  expenses
+- **People**: requester, assigned technician
+- **Company**: the company, its name, *VIP company*, *Company requires a purchase order*, *Demo
+  company*, payment method, invoice due days, email domains and address
+- **Time and billing**: *Has billable time*, billable, non-billable and total time in minutes,
+  unbilled expenses
 - **SLA**: *SLA breached*, *Response SLA breached*, *Resolution SLA breached*, *SLA outcome*
   (met, breached, no SLA), *Has an SLA*
 - **Work**: attachments, tasks, linked assets
 - **Other automation field…** for any other `ticket.…` automation field, such as a custom
   ticket field (`ticket.custom_fields.region`)
+
+Number fields compare with *is more than (>)*, *is at least (≥)*, *is less than (<)* and *is at
+most (≤)* as well as *is* and *is not*. Other automation fields offer these comparisons too, with a
+number as the value.
 
 Rule sets are checked from the top (reorder them with the arrows), and the first match decides the
 share and the wait. A rule set with no conditions matches every ticket, so one at the bottom works
@@ -111,9 +131,16 @@ or reopen the ticket when `csat.is_low` is true.
 | `GET`/`PUT`/`DELETE` | `/api/csat/rule-sets/{rule_set_id}` | Super admins |
 | `GET` | `/api/csat/tickets/{ticket_id}/rule-check` (which rule set a ticket matches, and whether its company is excluded) | Super admins |
 
-A rule set has `send_percentage` (0-100) and `delay_minutes` (0-10080). Its `conditions` can be a list of `{"field", "operator", "value"}` conditions or a ticket
-automation filter object, the same JSON as automation trigger filters (for example
-`{"any": [{"match": {"ticket.priority": "urgent"}}, {"match": {"ticket.sla_breached": true}}]}`).
+A rule set has `send_percentage` (0-100) and `delay_minutes` (0-10080). Its `conditions` can be:
+
+- a list of `{"field", "operator", "value"}` conditions, which must all match;
+- a group, `{"match": "all"|"any", "items": [...]}`, whose items are conditions or further groups
+  (two levels deep at most), for example
+  `{"match": "all", "items": [{"field": "ticket.category", "operator": "equals", "value": "Printer"}, {"match": "any", "items": [{"field": "ticket.billable_minutes", "operator": "greater_than", "value": "0"}, {"field": "ticket.company.is_vip", "operator": "equals", "value": "true"}]}]}`;
+- a ticket automation filter object, the same JSON as automation trigger filters (for example
+  `{"any": [{"match": {"ticket.priority": "urgent"}}, {"match": {"ticket.sla_breached": true}}]}`).
+
+Rule sets are stored as automation filters, with groups as nested `all` and `any`.
 Filters that the page's builder can't show are listed as *Advanced conditions* and kept as they
 are.
 

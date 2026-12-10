@@ -26,7 +26,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="csat",
-    version="1.2.0",
+    version="1.3.0",
     routers=(router,),
     background_jobs=(csat_service.survey_job,),
 )

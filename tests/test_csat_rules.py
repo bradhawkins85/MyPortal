@@ -161,6 +161,147 @@ def test_api_may_send_an_automation_filter_object():
         csat_service.validate_conditions("not a filter")
 
 
+PRINTER_AND_BILLABLE_OR_VIP = {
+    "match": "all",
+    "items": [
+        {"field": "ticket.category", "operator": "equals", "value": "Printer"},
+        {
+            "match": "any",
+            "items": [
+                {"field": "ticket.billable_minutes", "operator": "greater_than", "value": "0"},
+                {"field": "ticket.company.is_vip", "operator": "equals", "value": "true"},
+            ],
+        },
+    ],
+}
+
+
+def _ticket(category, billable_minutes, is_vip):
+    company = csat_service.company_rule_values({"id": 3, "name": "Acme", "is_vip": is_vip})
+    return {"ticket": {"category": category, "billable_minutes": billable_minutes, "company": company}}
+
+
+def test_a_tree_of_groups_becomes_a_nested_automation_filter():
+    conditions = csat_service.conditions_from_tree(PRINTER_AND_BILLABLE_OR_VIP)
+    assert conditions == {
+        "all": [
+            {"match": {"ticket.category": "Printer"}},
+            {"any": [{"greater_than": {"ticket.billable_minutes": 0}}, {"match": {"ticket.company.is_vip": True}}]},
+        ]
+    }
+    assert csat_service.tree_from_conditions(conditions) == PRINTER_AND_BILLABLE_OR_VIP
+    # Groups cannot be shown as flat rows.
+    assert csat_service.rows_from_conditions(conditions) is None
+
+
+@pytest.mark.parametrize(
+    ("ticket", "surveyed"),
+    [
+        (("Printer", 15, 0), True),
+        (("Printer", 0, 1), True),
+        (("Printer", 0, 0), False),
+        (("Email", 15, 1), False),
+    ],
+)
+def test_category_and_billable_time_or_vip_selects_the_right_tickets(ticket, surveyed):
+    rule = _rule(1, csat_service.conditions_from_tree(PRINTER_AND_BILLABLE_OR_VIP))
+    assert csat_service.choose(_ticket(*ticket), [rule], roll=0).selected is surveyed
+
+
+def test_any_at_the_top_level_matches_either_condition():
+    tree = {
+        "match": "any",
+        "items": [
+            {"field": "ticket.company.is_vip", "operator": "equals", "value": "true"},
+            {"field": "ticket.billable_minutes", "operator": "greater_than_or_equal", "value": "60"},
+        ],
+    }
+    rule = _rule(1, csat_service.conditions_from_tree(tree))
+    assert csat_service.choose(_ticket("Email", 0, 1), [rule], roll=0).selected
+    assert csat_service.choose(_ticket("Email", 60, 0), [rule], roll=0).selected
+    assert not csat_service.choose(_ticket("Email", 59, 0), [rule], roll=0).selected
+
+
+def test_groups_can_hold_groups_two_levels_deep_but_no_further():
+    condition = {"field": "ticket.subject", "operator": "contains", "value": "x"}
+    two_deep = {"match": "all", "items": [{"match": "any", "items": [{"match": "all", "items": [condition]}]}]}
+    stored = csat_service.conditions_from_tree(two_deep)
+    assert stored == {"all": [{"any": [{"all": [{"contains": {"ticket.subject": "x"}}]}]}]}
+    assert csat_service.tree_from_conditions(stored) == two_deep
+    three_deep = {"match": "all", "items": [{"match": "any", "items": [two_deep]}]}
+    with pytest.raises(csat_service.RuleSetError):
+        csat_service.conditions_from_tree(three_deep)
+    # A stored filter deeper than the builder allows is kept as advanced.
+    assert csat_service.tree_from_conditions({"all": [{"any": [{"all": [{"any": [{"match": {"ticket.subject": "x"}}]}]}]}]}) is None
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [
+        {"match": "all", "items": [{"match": "any", "items": []}]},
+        {"match": "either", "items": [{"field": "ticket.subject", "operator": "contains", "value": "x"}]},
+        {"match": "all", "items": ["ticket.subject"]},
+        {"match": "all", "items": [{"match": "any", "items": [{"field": "ticket.subject", "operator": "equals", "value": ""}]}]},
+    ],
+)
+def test_bad_trees_are_rejected_with_a_message(tree):
+    with pytest.raises(csat_service.RuleSetError) as error:
+        csat_service.conditions_from_tree(tree)
+    assert str(error.value)
+
+
+def test_the_condition_limit_counts_conditions_inside_groups():
+    condition = {"field": "ticket.subject", "operator": "contains", "value": "x"}
+    half = csat_service.MAX_CONDITIONS // 2 + 1
+    tree = {"match": "all", "items": [{"match": "any", "items": [condition] * half}, {"match": "any", "items": [condition] * half}]}
+    with pytest.raises(csat_service.RuleSetError):
+        csat_service.conditions_from_tree(tree)
+
+
+def test_other_automation_fields_can_be_compared_as_numbers():
+    rows = [{"field": "ticket.custom_fields.seats", "operator": "less_than", "value": "10"}]
+    assert csat_service.conditions_from_rows(rows) == {"all": [{"less_than": {"ticket.custom_fields.seats": 10}}]}
+    with pytest.raises(csat_service.RuleSetError):
+        csat_service.conditions_from_rows([{**rows[0], "value": "lots"}])
+    assert csat_service.OPERATOR_SYMBOLS["greater_than"] == ">"
+
+
+def test_describe_rule_set_brackets_groups():
+    rule = _rule(1, csat_service.conditions_from_tree(PRINTER_AND_BILLABLE_OR_VIP))
+    assert csat_service.describe_rule_set(rule) == [
+        "Category is “Printer”",
+        "(Billable time (minutes) is more than “0” or VIP company: yes)",
+    ]
+    either = {"any": [{"match": {"ticket.priority": "urgent"}}, {"match": {"ticket.company.is_vip": True}}]}
+    assert csat_service.describe_rule_set(_rule(2, either)) == ["Priority is “Urgent” or VIP company: yes"]
+    assert csat_service.describe_rule_set(_rule(3, {"not": {"match": {"ticket.status": "closed"}}})) == [
+        "Advanced conditions set through the API"
+    ]
+
+
+def test_parse_rule_set_form_reads_a_tree():
+    form = {"name": "Printers", "conditions_json": json.dumps(PRINTER_AND_BILLABLE_OR_VIP), "send_percentage": "100",
+            "delay_minutes": "60"}
+    parsed = csat_service.parse_rule_set_form(form)
+    assert parsed.conditions == csat_service.conditions_from_tree(PRINTER_AND_BILLABLE_OR_VIP)
+
+
+def test_company_rule_values_give_flags_as_booleans_and_leave_out_secrets():
+    values = csat_service.company_rule_values(
+        {"id": 3, "name": "Acme", "is_vip": 1, "require_po": "0", "is_demo": None, "invoice_due_days": 14,
+         "payment_method": "card", "email_domains": ["acme.test"], "trello_token": "secret", "trello_api_key": "k"}
+    )
+    assert values["is_vip"] is True and values["require_po"] is False and values["is_demo"] is False
+    assert values["invoice_due_days"] == 14 and values["email_domains"] == ["acme.test"]
+    assert "trello_token" not in values and "trello_api_key" not in values
+    assert csat_service.company_rule_values(None) is None
+
+
+def test_company_fields_are_offered_in_the_builder():
+    company_paths = {field["path"] for field in csat_service.CONDITION_FIELDS if field["group"] == "Company"}
+    assert {"ticket.company_id", "ticket.company.is_vip", "ticket.company.require_po"} <= company_paths
+
+
 def test_parse_rule_set_form_reads_name_rows_share_and_wait():
     form = {
         "name": "  Printer   tickets ",
@@ -444,7 +585,11 @@ async def test_rule_context_adds_sla_and_billable_flags(monkeypatch):
         tickets_repo, "get_ticket", AsyncMock(return_value={"id": 5, "category": "Printers", "created_at": datetime(2026, 11, 1)})
     )
     monkeypatch.setattr(
-        tickets_service, "_enrich_ticket_context", AsyncMock(side_effect=lambda ticket: {**ticket, "billable_minutes": 15})
+        tickets_service,
+        "_enrich_ticket_context",
+        AsyncMock(side_effect=lambda ticket: {
+            **ticket, "billable_minutes": 15, "company": {"id": 3, "is_vip": 1, "trello_token": "secret"},
+        }),
     )
     monkeypatch.setattr(
         sla_service,
@@ -454,6 +599,7 @@ async def test_rule_context_adds_sla_and_billable_flags(monkeypatch):
     context = await csat_service.ticket_rule_context(5, now=datetime(2026, 11, 3))
     ticket = context["ticket"]
     assert ticket["has_billable_time"] is True
+    assert ticket["company"]["is_vip"] is True and "trello_token" not in ticket["company"]
     assert ticket["sla_breached"] is True and ticket["has_sla"] is True
     assert ticket["sla"]["state"] == "breached"
     assert round(ticket["age_days"]) == 2
