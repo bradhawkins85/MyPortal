@@ -10,11 +10,8 @@ from app.features.receive_sms.routes import _decode_message, _normalise_phone, _
 
 
 @pytest.fixture(autouse=True)
-def _no_ai_matching_or_db(monkeypatch):
+def _no_db(monkeypatch):
     """Keep route tests off the database and the AI provider by default."""
-
-    async def no_ai(*_args, **_kwargs):
-        return None
 
     async def no_contact(*_args, **_kwargs):
         return {"requester_id": None, "requester_staff_id": None, "company_id": None}
@@ -22,7 +19,6 @@ def _no_ai_matching_or_db(monkeypatch):
     async def no_link(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", no_ai)
     monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
     async def keep_ticket(ticket, *_args, **_kwargs):
         return ticket

@@ -78,10 +78,6 @@ def unknown_sender(monkeypatch):
     async def no_contact(_phone):
         return {"requester_id": None, "requester_staff_id": None, "company_id": None}
 
-    async def ai_should_not_run(*_args, **_kwargs):
-        store["ai_calls"] += 1
-        return {"ticket": None, "reason": "new issue"}
-
     async def find_by_contact(phone):
         for ticket in store["tickets"].values():
             if ticket["status"] == "open" and ticket_sms.sms_contact_has_number(ticket.get("sms_contact"), phone):
@@ -112,7 +108,6 @@ def unknown_sender(monkeypatch):
         return "open"
 
     monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", ai_should_not_run)
     monkeypatch.setattr(receive_sms_routes, "_find_ticket_by_sms_contact", find_by_contact)
     monkeypatch.setattr(receive_sms_routes, "_find_sms_ticket", no_legacy)
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", noop)

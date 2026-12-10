@@ -137,7 +137,7 @@ def env(monkeypatch):
         if state["file_error"]:
             raise state["file_error"]
         state["filed"].append(message)
-        return FiledSMS(action="created", ticket_id=42, reply_id=None, sms_day=date(2026, 12, 8), ai_choice=None)
+        return FiledSMS(action="created", ticket_id=42, reply_id=None, sms_day=date(2026, 12, 8))
 
     async def get_module(slug, *, redact=True):
         assert slug == "receive-sms"

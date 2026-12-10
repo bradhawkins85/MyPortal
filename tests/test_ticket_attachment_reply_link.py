@@ -76,7 +76,6 @@ def sms_stubs(monkeypatch):
     async def status_value(_s):
         return "new"
 
-    monkeypatch.setattr(receive_sms_routes, "_ai_select_sms_ticket", none)
     monkeypatch.setattr(receive_sms_routes, "_find_contact", no_contact)
     monkeypatch.setattr(receive_sms_routes, "_ensure_sms_link", none)
     monkeypatch.setattr(receive_sms_routes, "_find_ticket_by_sms_contact", none)
