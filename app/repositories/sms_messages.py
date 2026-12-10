@@ -388,10 +388,10 @@ async def list_conversations(
     total = int(count_row["total"]) if count_row else 0
     rows = await db.fetch_all(
         _CONVERSATION_SELECT
-        + "JOIN (SELECT MAX(id) AS latest_id FROM sms_messages"
+        + "JOIN (SELECT MAX(id) AS latest_id FROM sms_messages"  # nosec B608 - literal fragments and generated placeholders; values bound
         + where
         + " GROUP BY phone_fingerprint) latest ON latest.latest_id = m.id "
-        "ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?",  # nosec B608 - literal fragments and generated placeholders; values bound
+        "ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?",
         tuple(params) + (page_size, (page - 1) * page_size),
     )
     return ConversationPage(

@@ -155,10 +155,10 @@ async def search_sms_contacts(query: str, *, limit: int = SMS_CONTACT_SEARCH_LIM
             pattern = "%" + _escape_like(term) + "%"
             params.extend((pattern, pattern, pattern, pattern))
     rows = await db.fetch_all(
-        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "
+        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "  # nosec B608 - literal fragments only; values bound
         "FROM staff s LEFT JOIN companies c ON c.id = s.company_id WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY s.first_name ASC, s.last_name ASC, s.id ASC LIMIT ?",  # nosec B608 - literal fragments only; values bound
+        + " ORDER BY s.first_name ASC, s.last_name ASC, s.id ASC LIMIT ?",
         tuple(params) + (_SMS_CONTACT_LOOKUP_ROWS if number_search else limit,),
     )
     rows = list(rows or [])
@@ -182,11 +182,11 @@ async def find_sms_contacts_by_phones(phones: Iterable[str]) -> dict[str, dict[s
         return {}
     patterns = sorted(set(wanted.values()))
     rows = await db.fetch_all(
-        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "
+        "SELECT s.id, s.first_name, s.last_name, s.email, s.mobile_phone, c.name AS company_name "  # nosec B608 - literal fragments and generated placeholders; values bound
         "FROM staff s LEFT JOIN companies c ON c.id = s.company_id "
         "WHERE s.enabled = 1 AND ("
         + " OR ".join("s.mobile_phone LIKE ?" for _ in patterns)
-        + ") ORDER BY s.id ASC LIMIT ?",  # nosec B608 - literal fragments and generated placeholders; values bound
+        + ") ORDER BY s.id ASC LIMIT ?",
         tuple(patterns) + (_SMS_CONTACT_LOOKUP_ROWS,),
     )
     rows = list(rows or [])

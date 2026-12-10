@@ -1519,17 +1519,17 @@ async def reconcile_runs(agent: Mapping[str, Any], executing: Iterable[int]) -> 
 
 # The automation tick clears values kept for Retry at most this often.
 REPLAY_PURGE_INTERVAL = timedelta(hours=1)
-_last_replay_purge: datetime | None = None
+_replay_purge_state: dict[str, datetime] = {}
 
 
 async def purge_replay_values(now: datetime | None = None) -> None:
     """Automation tick job: clear failed built-in runs' values past their retry window."""
 
-    global _last_replay_purge
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
-    if _last_replay_purge is not None and now - _last_replay_purge < REPLAY_PURGE_INTERVAL:
+    last = _replay_purge_state.get("last")
+    if last is not None and now - last < REPLAY_PURGE_INTERVAL:
         return
-    _last_replay_purge = now
+    _replay_purge_state["last"] = now
     await rmm_repo.purge_replay_values(now)
 
 
