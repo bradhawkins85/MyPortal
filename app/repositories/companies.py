@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import html
+import re
+import unicodedata
 from collections import defaultdict
 from typing import Any, Iterable, List, Optional, Sequence
 
@@ -29,10 +32,38 @@ _ALLOWED_COMPANY_COLUMNS = frozenset({
 _ALLOWED_COMPANY_INPUTS = _ALLOWED_COMPANY_COLUMNS | frozenset({"email_domains"})
 
 
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def plain_text_company_name(value: Any) -> str:
+    """Return a company name reduced to plain, single-line text.
+
+    Names pasted from emails or web pages can carry markup, styled Unicode
+    letters (e.g. mathematical bold) or invisible formatting characters.
+    Those look right on screen but break searching and ticket matching.
+    """
+    if value is None:
+        return ""
+    text = html.unescape(_HTML_TAG_RE.sub(" ", str(value)))
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(
+        " " if unicodedata.category(char) in {"Zs", "Zl", "Zp", "Cc"} else char
+        for char in text
+        if unicodedata.category(char) not in {"Cf", "Co", "Cs", "Cn"}
+    )
+    return _WHITESPACE_RE.sub(" ", text).strip()
+
+
 def _validate_company_fields(data: dict[str, Any]) -> None:
     unknown = set(data) - _ALLOWED_COMPANY_INPUTS
     if unknown:
         raise ValueError(f"Unsupported company fields: {', '.join(sorted(unknown))}")
+    if "name" in data and data["name"] is not None:
+        name = plain_text_company_name(data["name"])
+        if not name:
+            raise ValueError("Company name cannot be empty")
+        data["name"] = name
 
 
 def _normalise_company(row: dict[str, Any]) -> dict[str, Any]:

@@ -1,0 +1,7 @@
+{
+  "guid": "5c14a631-3705-4c19-ae47-014d653d4bb3",
+  "occurred_at": "2026-12-10T10:54Z",
+  "change_type": "Fix",
+  "summary": "Company names pasted from an email or website are now saved as plain text, so the company can be searched for and tickets can be created for it.",
+  "content_hash": "a685526690106fff84ff9496f6cc85ff0396dc708538542dedb46bc2588eb135"
+}
