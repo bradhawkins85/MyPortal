@@ -19,7 +19,7 @@ MIGRATION = Path("migrations/578_ticket_csat_surveys.sql")
 
 
 def _settings(**overrides):
-    values = {"enabled": True, "delay_minutes": 60, "low_score_threshold": 2, "expiry_days": 14, "enabled_at": None}
+    values = {"enabled": True, "low_score_threshold": 2, "expiry_days": 14, "enabled_at": None}
     values.update(overrides)
     return csat_service.CsatSettings(**values)
 
@@ -82,10 +82,9 @@ def test_csat_percent_counts_four_and_five_as_satisfied():
 def test_settings_form_clamps_values_and_stamps_enabled_at():
     current = _settings(enabled=False)
     parsed = csat_service.parse_settings_form(
-        {"enabled": "1", "delay_minutes": "-5", "low_score_threshold": "9", "expiry_days": "500"}, current
+        {"enabled": "1", "low_score_threshold": "9", "expiry_days": "500"}, current
     )
     assert parsed.enabled and parsed.enabled_at is not None
-    assert parsed.delay_minutes == 0
     assert parsed.low_score_threshold == 4
     assert parsed.expiry_days == csat_service.MAX_EXPIRY_DAYS
     stamped = datetime(2026, 1, 1)
@@ -99,7 +98,7 @@ def test_settings_form_clamps_values_and_stamps_enabled_at():
 async def test_due_surveys_do_nothing_while_disabled(monkeypatch):
     monkeypatch.setattr(csat_service, "load_settings", AsyncMock(return_value=_settings(enabled=False)))
     list_due = AsyncMock()
-    monkeypatch.setattr(csat_repo, "list_due_tickets", list_due)
+    monkeypatch.setattr(csat_repo, "list_undecided_tickets", list_due)
     assert await csat_service.send_due_surveys() == {}
     list_due.assert_not_awaited()
 
@@ -108,17 +107,15 @@ async def test_due_surveys_do_nothing_while_disabled(monkeypatch):
 async def test_due_surveys_window_starts_when_surveys_were_enabled(monkeypatch):
     now = datetime(2026, 11, 26, 12, 0)
     enabled_at = now - timedelta(days=1)
-    monkeypatch.setattr(
-        csat_service, "load_settings", AsyncMock(return_value=_settings(delay_minutes=30, enabled_at=enabled_at))
-    )
+    monkeypatch.setattr(csat_service, "load_settings", AsyncMock(return_value=_settings(enabled_at=enabled_at)))
     list_due = AsyncMock(return_value=[{"id": 1}, {"id": 2}])
-    monkeypatch.setattr(csat_repo, "list_due_tickets", list_due)
+    monkeypatch.setattr(csat_repo, "list_undecided_tickets", list_due)
     monkeypatch.setattr(csat_repo, "list_rule_sets", AsyncMock(return_value=[]))
-    monkeypatch.setattr(csat_service, "send_survey", AsyncMock(side_effect=["sent", "skipped"]))
-    assert await csat_service.send_due_surveys(now) == {"sent": 1, "skipped": 1}
-    kwargs = list_due.await_args.kwargs
-    assert kwargs["resolved_before"] == now - timedelta(minutes=30)
-    assert kwargs["resolved_after"] == enabled_at
+    monkeypatch.setattr(csat_service, "_decide", AsyncMock(side_effect=["scheduled", "not_selected"]))
+    monkeypatch.setattr(csat_repo, "list_scheduled_due", AsyncMock(return_value=[{"survey_id": 3}]))
+    monkeypatch.setattr(csat_service, "_send_scheduled", AsyncMock(return_value="sent"))
+    assert await csat_service.send_due_surveys(now) == {"scheduled": 1, "not_selected": 1, "sent": 1}
+    assert list_due.await_args.kwargs["resolved_after"] == enabled_at
 
 
 @pytest.mark.asyncio
@@ -128,7 +125,8 @@ async def test_due_surveys_never_look_back_further_than_the_send_window(monkeypa
         csat_service, "load_settings", AsyncMock(return_value=_settings(enabled_at=now - timedelta(days=60)))
     )
     list_due = AsyncMock(return_value=[])
-    monkeypatch.setattr(csat_repo, "list_due_tickets", list_due)
+    monkeypatch.setattr(csat_repo, "list_undecided_tickets", list_due)
+    monkeypatch.setattr(csat_repo, "list_scheduled_due", AsyncMock(return_value=[]))
     await csat_service.send_due_surveys(now)
     assert list_due.await_args.kwargs["resolved_after"] == now - csat_service.SEND_WINDOW
 
@@ -139,7 +137,8 @@ async def test_send_survey_emails_requester_and_stores_only_token_hash(monkeypat
 
     monkeypatch.setattr(csat_service, "_requester_contact", AsyncMock(return_value={"email": "jo@example.com", "first_name": "Jo"}))
     monkeypatch.setattr(csat_service, "_technician_name", AsyncMock(return_value="Sam Tech"))
-    monkeypatch.setattr(csat_repo, "claim_ticket", AsyncMock(return_value=11))
+    start = AsyncMock(return_value=True)
+    monkeypatch.setattr(csat_repo, "start_sending", start)
     mark_sent = AsyncMock()
     monkeypatch.setattr(csat_repo, "mark_sent", mark_sent)
     monkeypatch.setattr(
@@ -148,11 +147,12 @@ async def test_send_survey_emails_requester_and_stores_only_token_hash(monkeypat
     send_email = AsyncMock(return_value=(True, None))
     monkeypatch.setattr(email_service, "send_email", send_email)
 
-    outcome = await csat_service.send_survey(
-        {"id": 42, "company_id": 3, "assigned_user_id": 9, "subject": "Printer", "ticket_number": "T42"}, _settings()
+    outcome = await csat_service.deliver_survey(
+        11, {"id": 42, "company_id": 3, "assigned_user_id": 9, "subject": "Printer", "ticket_number": "T42"}, _settings()
     )
 
     assert outcome == "sent"
+    assert start.await_args.kwargs == {"technician_user_id": 9, "recipient_email": "jo@example.com"}
     assert send_email.await_args.kwargs["recipients"] == ["jo@example.com"]
     link = send_email.await_args.kwargs["html_body"]
     token = link.split("/csat/")[1].split("?")[0]
@@ -165,10 +165,10 @@ async def test_send_survey_emails_requester_and_stores_only_token_hash(monkeypat
 @pytest.mark.asyncio
 async def test_send_survey_skips_tickets_without_requester_email(monkeypatch):
     monkeypatch.setattr(csat_service, "_requester_contact", AsyncMock(return_value=None))
-    monkeypatch.setattr(csat_repo, "claim_ticket", AsyncMock(return_value=5))
+    monkeypatch.setattr(csat_repo, "start_sending", AsyncMock(return_value=True))
     mark_skipped = AsyncMock()
     monkeypatch.setattr(csat_repo, "mark_skipped", mark_skipped)
-    assert await csat_service.send_survey({"id": 1}, _settings()) == "skipped"
+    assert await csat_service.deliver_survey(5, {"id": 1}, _settings()) == "skipped"
     mark_skipped.assert_awaited_once()
 
 
@@ -177,10 +177,10 @@ async def test_send_survey_does_not_resend_an_already_claimed_ticket(monkeypatch
     from app.services import email as email_service
 
     monkeypatch.setattr(csat_service, "_requester_contact", AsyncMock(return_value={"email": "a@b.co", "first_name": ""}))
-    monkeypatch.setattr(csat_repo, "claim_ticket", AsyncMock(return_value=None))
+    monkeypatch.setattr(csat_repo, "start_sending", AsyncMock(return_value=False))
     send_email = AsyncMock()
     monkeypatch.setattr(email_service, "send_email", send_email)
-    assert await csat_service.send_survey({"id": 1}, _settings()) == "claimed"
+    assert await csat_service.deliver_survey(5, {"id": 1}, _settings()) == "claimed"
     send_email.assert_not_awaited()
 
 
@@ -190,12 +190,12 @@ async def test_send_survey_records_mail_failures(monkeypatch):
 
     monkeypatch.setattr(csat_service, "_requester_contact", AsyncMock(return_value={"email": "a@b.co", "first_name": ""}))
     monkeypatch.setattr(csat_service, "_technician_name", AsyncMock(return_value=""))
-    monkeypatch.setattr(csat_repo, "claim_ticket", AsyncMock(return_value=5))
+    monkeypatch.setattr(csat_repo, "start_sending", AsyncMock(return_value=True))
     monkeypatch.setattr(csat_service, "render_survey_email", AsyncMock(return_value=("s", "b")))
     monkeypatch.setattr(email_service, "send_email", AsyncMock(return_value=(False, None)))
     mark_failed = AsyncMock()
     monkeypatch.setattr(csat_repo, "mark_failed", mark_failed)
-    assert await csat_service.send_survey({"id": 1}, _settings()) == "failed"
+    assert await csat_service.deliver_survey(5, {"id": 1}, _settings()) == "failed"
     mark_failed.assert_awaited_once()
 
 
@@ -389,7 +389,8 @@ async def test_repository_queries_bind_every_value(monkeypatch):
     await csat_repo.list_responses(since=since, company_id=3, follow_up_only=True, limit=10)
     await csat_repo.summary_counts(since=since, company_id=3)
     await csat_repo.breakdown_by_technician(since=since, company_id=3)
-    await csat_repo.list_due_tickets(resolved_before=since, resolved_after=since, limit=5)
+    await csat_repo.list_undecided_tickets(resolved_after=since, limit=5)
+    await csat_repo.list_scheduled_due(now=since, limit=5)
     for sql, params in calls:
         assert sql.count("%s") == len(params)
 
@@ -403,7 +404,7 @@ async def test_save_settings_does_not_insert_when_unchanged_row_exists(monkeypat
     execute = AsyncMock()
     monkeypatch.setattr(csat_repo.db, "execute", execute)
     await csat_repo.save_settings(
-        enabled=False, delay_minutes=60, low_score_threshold=2, expiry_days=14, enabled_at=None
+        enabled=False, low_score_threshold=2, expiry_days=14, enabled_at=None
     )
     execute.assert_not_awaited()
 
@@ -415,7 +416,7 @@ async def test_save_settings_inserts_when_row_missing(monkeypatch):
     execute = AsyncMock()
     monkeypatch.setattr(csat_repo.db, "execute", execute)
     await csat_repo.save_settings(
-        enabled=False, delay_minutes=60, low_score_threshold=2, expiry_days=14, enabled_at=None
+        enabled=False, low_score_threshold=2, expiry_days=14, enabled_at=None
     )
     execute.assert_awaited_once()
     assert "INSERT INTO csat_settings" in execute.await_args.args[0]

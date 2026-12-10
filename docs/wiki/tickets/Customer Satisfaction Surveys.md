@@ -10,27 +10,33 @@ scale from 1 (very dissatisfied) to 5 (very satisfied), with an optional comment
 Surveys are off until a super admin turns them on under **Survey settings** at the bottom of the
 Satisfaction page:
 
-- **Survey this share of tickets** (percentage, default 100) gives each eligible ticket that
-  chance of being surveyed, so you can ask about a sample instead of every ticket. A rule set
-  can use its own share.
-- **Wait before sending** (minutes, default 60) gives the requester time to reopen the ticket
-  before being asked to rate it.
 - **Link works for** (days, default 14). After this the survey closes.
 - **Follow up ratings of** (default *2 or lower*) puts low ratings on the *Low scores to follow
   up* list until someone selects **Mark done**. Choose *Never* to turn follow-ups off.
-- **Don't survey these companies** stops surveys for the companies you tick.
+- **Don't survey these companies** stops surveys for the companies you tick, even when their
+  tickets match a survey rule set, including surveys already waiting to be sent.
 
 Only tickets resolved after surveys were turned on are surveyed, and never tickets resolved more
-than seven days ago, so turning surveys on does not email a backlog. Each ticket gets at most one
+than seven days ago, so turning surveys on does not email a backlog. Which tickets are surveyed,
+and when, is set by the survey rule sets below. Each ticket gets at most one
 survey, even if it is reopened and resolved again. Tickets with no requester email are skipped.
 
 ## Choosing which tickets are surveyed
 
-With no rule sets, every resolved ticket can be surveyed (subject to the share above). Under
-**Which tickets are surveyed**, super admins can add **rule sets** to survey only the tickets that
-matter. Each rule set has a name, any number of conditions that must all match, and either the
-default share or its own share of matching tickets (for example *survey 100% of tickets that
-breached their SLA, but only 10% of printer tickets*).
+A resolved ticket is surveyed only when it matches a **rule set** under **Which tickets are
+surveyed**. With no rule set in use, no surveys are sent. Super admins add rule sets there; each
+has:
+
+- a name and an optional description;
+- any number of conditions that must all match (none matches every resolved ticket);
+- **Share of matching tickets to survey** (default 100%): each matching ticket has this chance of
+  being surveyed, so you can ask about a sample;
+- **Wait before sending** (default 1 hour, up to 7 days): how long after the ticket is resolved or
+  closed its survey is sent, which gives the requester time to reopen it first. Send some surveys
+  straight away and others a day or two later.
+
+For example: *survey 100% of tickets that breached their SLA, straight away*, and *10% of printer
+tickets, 2 days after resolution*.
 
 Conditions use the same fields and comparisons as ticket automation filters, including:
 
@@ -44,13 +50,23 @@ Conditions use the same fields and comparisons as ticket automation filters, inc
 - **Other automation field…** for any other `ticket.…` automation field, such as a custom
   ticket field (`ticket.custom_fields.region`)
 
-When any rule set is on, a ticket is surveyed only if it matches one of them. Rule sets are
-checked from the top (reorder them with the arrows), and the first match decides the share. A
-rule set with no conditions matches every ticket, so one at the bottom works as a catch-all.
-Turn a rule set off to keep it without using it.
+Rule sets are checked from the top (reorder them with the arrows), and the first match decides the
+share and the wait. A rule set with no conditions matches every ticket, so one at the bottom works
+as a catch-all. Turn a rule set off to keep it without using it.
 
-Each resolved ticket is decided once. A ticket that is not picked is not reconsidered later, and
-the page shows how many resolved tickets in the period were passed over.
+Companies under **Don't survey these companies** are never surveyed, whatever the rule sets say.
+The company is checked again just before each survey is sent, so excluding a company also stops
+its surveys that are still waiting.
+
+Each resolved ticket is decided once, when it is first seen resolved. A ticket that is not picked
+is not reconsidered. A picked ticket waits for its rule set's delay; if it is reopened (or resolved
+again) during the wait, its survey is cancelled and the ticket is decided again when it is next
+resolved. The page shows how many surveys are waiting and how many resolved tickets in the period
+were passed over.
+
+When rule sets took over the share and wait settings, existing rule sets were given the previous
+*Survey this share of tickets* and *Wait before sending* values. If surveys were on with no rule
+sets, an **All resolved tickets** rule set was added so the same tickets are still surveyed.
 
 ## What the requester sees
 
@@ -90,12 +106,12 @@ or reopen the ticket when `csat.is_low` is true.
 | `GET` | `/api/csat/responses?period=90&company_id=&follow_up_only=false` | Helpdesk technicians |
 | `GET` | `/api/csat/tickets/{ticket_id}` | Helpdesk technicians |
 | `POST` | `/api/csat/responses/{survey_id}/follow-up` | Helpdesk technicians |
-| `GET`/`PUT` | `/api/csat/settings` (includes `send_percentage`) | Super admins |
+| `GET`/`PUT` | `/api/csat/settings` | Super admins |
 | `GET`/`POST` | `/api/csat/rule-sets` | Super admins |
 | `GET`/`PUT`/`DELETE` | `/api/csat/rule-sets/{rule_set_id}` | Super admins |
-| `GET` | `/api/csat/tickets/{ticket_id}/rule-check` (which rule set a ticket matches) | Super admins |
+| `GET` | `/api/csat/tickets/{ticket_id}/rule-check` (which rule set a ticket matches, and whether its company is excluded) | Super admins |
 
-A rule set's `conditions` can be a list of `{"field", "operator", "value"}` conditions or a ticket
+A rule set has `send_percentage` (0-100) and `delay_minutes` (0-10080). Its `conditions` can be a list of `{"field", "operator", "value"}` conditions or a ticket
 automation filter object, the same JSON as automation trigger filters (for example
 `{"any": [{"match": {"ticket.priority": "urgent"}}, {"match": {"ticket.sla_breached": true}}]}`).
 Filters that the page's builder can't show are listed as *Advanced conditions* and kept as they

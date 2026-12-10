@@ -37,10 +37,8 @@ def _optional_int(value: Any) -> int | None:
 def _settings_payload(settings: csat_service.CsatSettings, excluded: list[int]) -> dict[str, Any]:
     return {
         "enabled": settings.enabled,
-        "delay_minutes": settings.delay_minutes,
         "low_score_threshold": settings.low_score_threshold,
         "expiry_days": settings.expiry_days,
-        "send_percentage": settings.send_percentage,
         "excluded_company_ids": excluded,
     }
 
@@ -52,6 +50,7 @@ def _rule_set_view(rule_set: dict[str, Any], company_names: dict[int, str]) -> d
         "summary": csat_service.describe_rule_set(rule_set, company_names=company_names),
         "rows": rows,
         "editable": rows is not None,
+        "delay_text": csat_service.describe_delay(rule_set.get("delay_minutes")),
     }
 
 
@@ -89,7 +88,7 @@ async def csat_page(
         "companies": [[company["id"], company.get("name") or ""] for company in companies],
         "categories": await csat_repo.list_ticket_categories() if user.get("is_super_admin") else [],
         "maxConditions": csat_service.MAX_CONDITIONS,
-        "defaultPercentage": settings.send_percentage,
+        "maxDelayMinutes": csat_service.MAX_DELAY_MINUTES,
     }
     return await main._render_template(
         "admin/csat.html",
@@ -105,7 +104,6 @@ async def csat_page(
             "periods": [("30", "Last 30 days"), ("90", "Last 90 days"), ("365", "Last 12 months")],
             "rating_labels": csat_service.RATING_LABELS,
             "can_manage": bool(user.get("is_super_admin")),
-            "max_delay_minutes": csat_service.MAX_DELAY_MINUTES,
             "max_expiry_days": csat_service.MAX_EXPIRY_DAYS,
             "rule_sets": rule_sets,
             "rule_sets_json": [
@@ -115,6 +113,7 @@ async def csat_page(
                     "description": rule.get("description") or "",
                     "enabled": bool(rule.get("enabled")),
                     "send_percentage": rule.get("send_percentage"),
+                    "delay_minutes": rule.get("delay_minutes"),
                     "rows": rule["rows"],
                 }
                 for rule in rule_sets
@@ -254,6 +253,7 @@ def _rule_set_input_payload(rule_set: csat_service.RuleSetInput) -> dict[str, An
         "enabled": rule_set.enabled,
         "conditions": rule_set.conditions,
         "send_percentage": rule_set.send_percentage,
+        "delay_minutes": rule_set.delay_minutes,
     }
 
 
@@ -358,13 +358,6 @@ async def public_survey_submit(token: str, request: Request):
 
 class CsatSettingsModel(BaseModel):
     enabled: bool = False
-    send_percentage: int = Field(
-        default=csat_service.DEFAULT_SEND_PERCENTAGE,
-        ge=0,
-        le=100,
-        description="Share of eligible resolved tickets that are surveyed (0-100).",
-    )
-    delay_minutes: int = Field(default=csat_service.DEFAULT_DELAY_MINUTES, ge=0, le=csat_service.MAX_DELAY_MINUTES)
     low_score_threshold: int = Field(default=csat_service.DEFAULT_LOW_SCORE_THRESHOLD, ge=0, le=4)
     expiry_days: int = Field(default=csat_service.DEFAULT_EXPIRY_DAYS, ge=1, le=csat_service.MAX_EXPIRY_DAYS)
     excluded_company_ids: list[int] = Field(default_factory=list)
@@ -462,10 +455,8 @@ async def api_csat_update_settings(
     previous_excluded = await csat_repo.list_excluded_company_ids()
     form = {
         "enabled": "1" if payload.enabled else "",
-        "delay_minutes": payload.delay_minutes,
         "low_score_threshold": payload.low_score_threshold,
         "expiry_days": payload.expiry_days,
-        "send_percentage": payload.send_percentage,
     }
     updated = csat_service.parse_settings_form(form, current)
     excluded = sorted({value for value in payload.excluded_company_ids if value > 0})
@@ -499,8 +490,14 @@ class CsatRuleSetInputModel(BaseModel):
             "(the same JSON as automation trigger filters). Empty matches every resolved ticket."
         ),
     )
-    send_percentage: int | None = Field(
-        default=None, ge=0, le=100, description="Share of matching tickets to survey; null uses the default."
+    send_percentage: int = Field(
+        default=csat_service.DEFAULT_SEND_PERCENTAGE, ge=0, le=100, description="Share of matching tickets to survey."
+    )
+    delay_minutes: int = Field(
+        default=csat_service.DEFAULT_DELAY_MINUTES,
+        ge=0,
+        le=csat_service.MAX_DELAY_MINUTES,
+        description="Minutes to wait after the ticket is resolved before sending its survey.",
     )
 
 
@@ -512,6 +509,7 @@ class CsatRuleSetModel(BaseModel):
     position: int
     conditions: dict[str, Any]
     send_percentage: int | None = None
+    delay_minutes: int | None = None
 
 
 def _parse_rule_set_payload(payload: CsatRuleSetInputModel) -> csat_service.RuleSetInput:
@@ -525,6 +523,7 @@ def _parse_rule_set_payload(payload: CsatRuleSetInputModel) -> csat_service.Rule
             enabled=payload.enabled,
             conditions=conditions,
             send_percentage=payload.send_percentage,
+            delay_minutes=payload.delay_minutes,
         )
     except csat_service.RuleSetError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
@@ -600,17 +599,21 @@ async def api_csat_rule_check(ticket_id: int, _: dict = Depends(require_super_ad
     context = await csat_service.ticket_rule_context(ticket_id)
     if not context:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
-    settings = await csat_service.load_settings()
+    company_id = (context.get("ticket") or {}).get("company_id")
+    excluded = company_id is not None and int(company_id) in set(await csat_repo.list_excluded_company_ids())
     # roll=0 reports a match as selected unless its percentage is 0, so the
     # answer shows which rule applies rather than a random draw.
     selection = csat_service.choose(
-        context, await csat_service.list_rule_sets(), default_percentage=settings.send_percentage, roll=0
+        context, await csat_service.list_rule_sets(), company_excluded=excluded, roll=0
     )
+    matched = selection.rule_set_id is not None
     return {
         "ticket_id": ticket_id,
-        "eligible": selection.selected or selection.rule_set_id is not None,
+        "eligible": matched,
+        "company_excluded": excluded,
         "rule_set_id": selection.rule_set_id,
-        "send_percentage": selection.percentage if (selection.selected or selection.rule_set_id) else 0,
+        "send_percentage": selection.percentage if matched else 0,
+        "delay_minutes": selection.delay_minutes if matched else None,
         "reason": selection.reason,
     }
 

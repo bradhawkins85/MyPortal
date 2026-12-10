@@ -42,8 +42,7 @@ def _normalise(row: dict[str, Any] | None) -> dict[str, Any] | None:
 
 async def get_settings() -> dict[str, Any] | None:
     row = await db.fetch_one(
-        "SELECT enabled, delay_minutes, low_score_threshold, expiry_days, enabled_at, send_percentage "
-        "FROM csat_settings WHERE id = 1"
+        "SELECT enabled, low_score_threshold, expiry_days, enabled_at FROM csat_settings WHERE id = 1"
     )
     return dict(row) if row else None
 
@@ -51,24 +50,22 @@ async def get_settings() -> dict[str, Any] | None:
 async def save_settings(
     *,
     enabled: bool,
-    delay_minutes: int,
     low_score_threshold: int,
     expiry_days: int,
     enabled_at: datetime | None,
-    send_percentage: int = 100,
 ) -> None:
     updated = await db.execute_rowcount(
-        "UPDATE csat_settings SET enabled = %s, delay_minutes = %s, low_score_threshold = %s, "
-        "expiry_days = %s, enabled_at = %s, send_percentage = %s WHERE id = 1",
-        (1 if enabled else 0, delay_minutes, low_score_threshold, expiry_days, enabled_at, send_percentage),
+        "UPDATE csat_settings SET enabled = %s, low_score_threshold = %s, expiry_days = %s, enabled_at = %s "
+        "WHERE id = 1",
+        (1 if enabled else 0, low_score_threshold, expiry_days, enabled_at),
     )
     # MySQL reports 0 affected rows when the values are unchanged, so a zero
     # rowcount does not mean the settings row is missing.
     if not updated and not await db.fetch_one("SELECT id FROM csat_settings WHERE id = 1"):
         await db.execute(
-            "INSERT INTO csat_settings (id, enabled, delay_minutes, low_score_threshold, "
-            "expiry_days, enabled_at, send_percentage) VALUES (1, %s, %s, %s, %s, %s, %s)",
-            (1 if enabled else 0, delay_minutes, low_score_threshold, expiry_days, enabled_at, send_percentage),
+            "INSERT INTO csat_settings (id, enabled, low_score_threshold, expiry_days, enabled_at) "
+            "VALUES (1, %s, %s, %s, %s)",
+            (1 if enabled else 0, low_score_threshold, expiry_days, enabled_at),
         )
 
 
@@ -92,7 +89,8 @@ async def replace_excluded_companies(company_ids: Iterable[int]) -> None:
 # ---------------------------------------------------------------------------
 
 _RULE_SET_SELECT = (
-    "SELECT id, name, description, enabled, position, conditions, send_percentage, created_at, updated_at "
+    "SELECT id, name, description, enabled, position, conditions, send_percentage, delay_minutes, "
+    "created_at, updated_at "
     "FROM csat_rule_sets"
 )
 
@@ -102,8 +100,9 @@ def _rule_set(row: Any) -> dict[str, Any]:
     record["id"] = int(record["id"])
     record["enabled"] = bool(record.get("enabled"))
     record["position"] = int(record.get("position") or 0)
-    if record.get("send_percentage") is not None:
-        record["send_percentage"] = int(record["send_percentage"])
+    for key in ("send_percentage", "delay_minutes"):
+        if record.get(key) is not None:
+            record[key] = int(record[key])
     raw = record.get("conditions")
     try:
         parsed = json.loads(raw) if isinstance(raw, (str, bytes)) and raw else raw
@@ -129,14 +128,15 @@ async def create_rule_set(
     description: str | None,
     enabled: bool,
     conditions: dict[str, Any],
-    send_percentage: int | None,
+    send_percentage: int,
+    delay_minutes: int,
 ) -> int:
     row = await db.fetch_one("SELECT COALESCE(MAX(position), 0) AS position FROM csat_rule_sets")
     position = int((row or {}).get("position") or 0) + 1
     rule_set_id = await db.execute_returning_lastrowid(
-        "INSERT INTO csat_rule_sets (name, description, enabled, position, conditions, send_percentage) "
-        "VALUES (%s, %s, %s, %s, %s, %s)",
-        (name, description, 1 if enabled else 0, position, json.dumps(conditions), send_percentage),
+        "INSERT INTO csat_rule_sets (name, description, enabled, position, conditions, send_percentage, "
+        "delay_minutes) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (name, description, 1 if enabled else 0, position, json.dumps(conditions), send_percentage, delay_minutes),
     )
     return int(rule_set_id)
 
@@ -148,12 +148,13 @@ async def update_rule_set(
     description: str | None,
     enabled: bool,
     conditions: dict[str, Any],
-    send_percentage: int | None,
+    send_percentage: int,
+    delay_minutes: int,
 ) -> None:
     await db.execute(
         "UPDATE csat_rule_sets SET name = %s, description = %s, enabled = %s, conditions = %s, "
-        "send_percentage = %s WHERE id = %s",
-        (name, description, 1 if enabled else 0, json.dumps(conditions), send_percentage, rule_set_id),
+        "send_percentage = %s, delay_minutes = %s WHERE id = %s",
+        (name, description, 1 if enabled else 0, json.dumps(conditions), send_percentage, delay_minutes, rule_set_id),
     )
 
 
@@ -182,22 +183,45 @@ async def list_ticket_categories(limit: int = 200) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-async def list_due_tickets(
-    *, resolved_before: datetime, resolved_after: datetime, limit: int
-) -> list[dict[str, Any]]:
-    """Resolved or closed tickets with no survey yet, inside the sending window."""
+async def list_undecided_tickets(*, resolved_after: datetime, limit: int) -> list[dict[str, Any]]:
+    """Resolved or closed tickets inside the window that no survey row has decided yet.
+
+    Tickets of companies that are not surveyed are left out entirely.
+    """
 
     rows = await db.fetch_all(
         "SELECT t.id, t.company_id, t.requester_id, t.requester_staff_id, t.assigned_user_id, "
-        "t.subject, t.ticket_number, t.status "
+        "t.subject, t.ticket_number, t.status, t.status_changed_at "
         "FROM tickets t "
         "LEFT JOIN ticket_csat_surveys s ON s.ticket_id = t.id "
         "LEFT JOIN csat_company_exclusions x ON x.company_id = t.company_id "
         "WHERE s.id IS NULL AND x.company_id IS NULL "
         "AND t.status IN ('resolved', 'closed') AND t.merged_into_ticket_id IS NULL "
-        "AND t.status_changed_at <= %s AND t.status_changed_at >= %s "
+        "AND t.status_changed_at >= %s "
         "ORDER BY t.status_changed_at ASC, t.id ASC LIMIT %s",
-        (resolved_before, resolved_after, limit),
+        (resolved_after, limit),
+    )
+    return [dict(row) for row in rows or []]
+
+
+async def list_scheduled_due(*, now: datetime, limit: int) -> list[dict[str, Any]]:
+    """Scheduled surveys whose wait is over, with the ticket as it is now.
+
+    ``company_excluded`` is 1 when the ticket's company is now on the
+    "Don't survey these companies" list.
+    """
+
+    rows = await db.fetch_all(
+        "SELECT s.id AS survey_id, s.send_after, s.resolved_at, s.csat_rule_set_id, "
+        "t.id, t.company_id, t.requester_id, t.requester_staff_id, t.assigned_user_id, "
+        "t.subject, t.ticket_number, t.status, t.status_changed_at, t.merged_into_ticket_id, "
+        "CASE WHEN x.company_id IS NULL THEN 0 ELSE 1 END AS company_excluded "
+        "FROM ticket_csat_surveys s "
+        "JOIN tickets t ON t.id = s.ticket_id "
+        "LEFT JOIN csat_company_exclusions x ON x.company_id = t.company_id "
+        "WHERE s.status = 'scheduled' AND s.send_after <= %s "
+        "ORDER BY s.send_after ASC, s.id ASC LIMIT %s",
+        (now, limit),
     )
     return [dict(row) for row in rows or []]
 
@@ -207,16 +231,18 @@ async def claim_ticket(
     ticket_id: int,
     company_id: int | None,
     technician_user_id: int | None,
-    recipient_email: str | None,
     rule_set_id: int | None = None,
+    status: str = "pending",
+    send_after: datetime | None = None,
+    resolved_at: datetime | None = None,
 ) -> int | None:
     """Create the survey row for a ticket; ``None`` when another worker already did."""
 
     try:
         survey_id = await db.execute_returning_lastrowid(
-            "INSERT INTO ticket_csat_surveys (ticket_id, company_id, technician_user_id, recipient_email, "
-            "csat_rule_set_id, status) VALUES (%s, %s, %s, %s, %s, 'pending')",
-            (ticket_id, company_id, technician_user_id, recipient_email, rule_set_id),
+            "INSERT INTO ticket_csat_surveys (ticket_id, company_id, technician_user_id, csat_rule_set_id, "
+            "status, send_after, resolved_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (ticket_id, company_id, technician_user_id, rule_set_id, status, send_after, resolved_at),
         )
     except Exception:
         # The unique ticket_id constraint rejects a second survey for the ticket;
@@ -225,6 +251,25 @@ async def claim_ticket(
             return None
         raise
     return int(survey_id) if survey_id else None
+
+
+async def start_sending(survey_id: int, *, technician_user_id: int | None, recipient_email: str | None) -> bool:
+    """Move a scheduled survey to sending; ``False`` when another worker already did."""
+
+    updated = await db.execute_rowcount(
+        "UPDATE ticket_csat_surveys SET status = 'pending', technician_user_id = %s, recipient_email = %s "
+        "WHERE id = %s AND status = 'scheduled'",
+        (technician_user_id, recipient_email, survey_id),
+    )
+    return bool(updated)
+
+
+async def release_scheduled(survey_id: int) -> None:
+    """Drop a scheduled survey so its ticket is decided again on its next resolution."""
+
+    await db.execute(
+        "DELETE FROM ticket_csat_surveys WHERE id = %s AND status = 'scheduled'", (survey_id,)
+    )
 
 
 async def mark_sent(survey_id: int, *, token_hash: str, sent_at: datetime, expires_at: datetime) -> None:
@@ -244,7 +289,8 @@ async def mark_skipped(survey_id: int, reason: str) -> None:
 
 async def mark_not_selected(survey_id: int, reason: str) -> None:
     await db.execute(
-        "UPDATE ticket_csat_surveys SET status = 'not_selected', error_message = %s WHERE id = %s",
+        "UPDATE ticket_csat_surveys SET status = 'not_selected', send_after = NULL, error_message = %s "
+        "WHERE id = %s",
         (reason[:500], survey_id),
     )
 
@@ -326,7 +372,8 @@ async def summary_counts(*, since: datetime, company_id: int | None = None) -> d
         "SUM(CASE WHEN status = 'responded' AND rating >= 4 THEN 1 ELSE 0 END) AS satisfied, "
         "SUM(CASE WHEN follow_up_status = 'open' THEN 1 ELSE 0 END) AS open_follow_ups, "
         "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, "
-        "SUM(CASE WHEN status = 'not_selected' THEN 1 ELSE 0 END) AS not_selected "
+        "SUM(CASE WHEN status = 'not_selected' THEN 1 ELSE 0 END) AS not_selected, "
+        "SUM(CASE WHEN status = 'scheduled' THEN 1 ELSE 0 END) AS scheduled "
         "FROM ticket_csat_surveys WHERE COALESCE(sent_at, created_at) >= %s"
     )
     params: list[Any] = [since]
@@ -334,7 +381,7 @@ async def summary_counts(*, since: datetime, company_id: int | None = None) -> d
         sql += " AND company_id = %s"
         params.append(company_id)
     row = await db.fetch_one(sql, tuple(params)) or {}
-    keys = ("sent", "responded", "satisfied", "open_follow_ups", "failed", "not_selected")
+    keys = ("sent", "responded", "satisfied", "open_follow_ups", "failed", "not_selected", "scheduled")
     return {key: int(row.get(key) or 0) for key in keys}
 
 

@@ -1,0 +1,7 @@
+{
+  "guid": "9633de45-c265-4e13-9f0a-1ab57913286e",
+  "occurred_at": "2026-12-10T08:20Z",
+  "change_type": "Improvement",
+  "summary": "Satisfaction survey rule sets now set each rule's share of tickets surveyed and its wait before sending, tickets that match no rule set are not surveyed, and companies marked Don't survey are never surveyed even when a rule matches.",
+  "content_hash": "379cc6fe131ecc26dc231ae3414ce746b6c5d5524406ab4aa5d57c014ba0ee26"
+}

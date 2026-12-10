@@ -55,7 +55,10 @@
   var descriptionInput = form.querySelector('[data-csat-rule-input="description"]');
   var enabledInput = form.querySelector('[data-csat-rule-input="enabled"]');
   var percentageInput = form.querySelector('[data-csat-rule-input="send_percentage"]');
-  var modeInputs = form.querySelectorAll('[data-csat-rule-input="percentage_mode"]');
+  var delayOut = form.querySelector('[data-csat-rule-input="delay_minutes"]');
+  var delayAmount = form.querySelector('[data-csat-rule-delay-amount]');
+  var delayUnit = form.querySelector('[data-csat-rule-delay-unit]');
+  var maxDelay = config.maxDelayMinutes || 10080;
 
   var rows = [];
   var snapshot = '';
@@ -89,14 +92,36 @@
     return node;
   }
 
-  function percentageMode() {
-    var mode = 'default';
-    modeInputs.forEach(function (input) { if (input.checked) { mode = input.value; } });
-    return mode;
+  // The wait is edited as an amount and a unit, and posted in minutes.
+  function delayMinutes() {
+    var amount = Number(delayAmount.value);
+    if (delayAmount.value === '' || !Number.isInteger(amount) || amount < 0) {
+      return NaN;
+    }
+    return amount * Number(delayUnit.value || 1);
   }
 
-  function setPercentageMode(mode) {
-    modeInputs.forEach(function (input) { input.checked = input.value === mode; });
+  function setDelay(minutes) {
+    var total = Number.isInteger(minutes) && minutes >= 0 ? minutes : 60;
+    var unit = total > 0 && total % 1440 === 0 ? 1440 : (total > 0 && total % 60 === 0 ? 60 : 1);
+    delayUnit.value = String(unit);
+    delayAmount.value = String(total / unit);
+  }
+
+  function describeDelay(minutes) {
+    if (minutes === 0) {
+      return 'straight away';
+    }
+    var parts = [];
+    var rest = minutes;
+    [[1440, 'day'], [60, 'hour'], [1, 'minute']].forEach(function (pair) {
+      var count = Math.floor(rest / pair[0]);
+      rest -= count * pair[0];
+      if (count) {
+        parts.push(count + ' ' + pair[1] + (count === 1 ? '' : 's'));
+      }
+    });
+    return parts.slice(0, 2).join(' ') + ' after it is resolved';
   }
 
   function serialise() {
@@ -104,8 +129,8 @@
       name: nameInput.value,
       description: descriptionInput.value,
       enabled: enabledInput.checked,
-      mode: percentageMode(),
       percentage: percentageInput.value,
+      delay: delayMinutes(),
       rows: rows,
     });
   }
@@ -130,10 +155,15 @@
   }
 
   function updateSummary() {
-    var share = percentageMode() === 'custom' ? (percentageInput.value || '0') : String(config.defaultPercentage);
+    var share = percentageInput.value || '0';
+    var minutes = delayMinutes();
+    if (Number.isFinite(minutes)) {
+      delayOut.value = String(minutes);
+    }
     var parts = rows.map(describeRow).filter(Boolean);
     var text = 'Survey ' + share + '% of resolved tickets';
-    text += parts.length ? ' where ' + parts.join(', and ') + '.' : ' (every resolved ticket matches).';
+    text += parts.length ? ' where ' + parts.join(', and ') : ' (every resolved ticket matches)';
+    text += Number.isFinite(minutes) ? ', ' + describeDelay(minutes) + '.' : '.';
     if (!enabledInput.checked) {
       text += ' This rule set is off, so it is not used.';
     }
@@ -288,6 +318,7 @@
     showError('name', '');
     showError('conditions', '');
     showError('send_percentage', '');
+    showError('delay_minutes', '');
     if (!nameInput.value.trim()) {
       showError('name', 'Give the rule set a name.');
       ok = false;
@@ -299,12 +330,15 @@
       showError('conditions', 'Choose a field and a value for every condition, or remove it.');
       ok = false;
     }
-    if (percentageMode() === 'custom') {
-      var pct = Number(percentageInput.value);
-      if (percentageInput.value === '' || !Number.isInteger(pct) || pct < 0 || pct > 100) {
-        showError('send_percentage', 'Use a whole number from 0 to 100.');
-        ok = false;
-      }
+    var pct = Number(percentageInput.value);
+    if (percentageInput.value === '' || !Number.isInteger(pct) || pct < 0 || pct > 100) {
+      showError('send_percentage', 'Use a whole number from 0 to 100.');
+      ok = false;
+    }
+    var minutes = delayMinutes();
+    if (!Number.isFinite(minutes) || minutes > maxDelay) {
+      showError('delay_minutes', 'Use a whole number, up to 7 days.');
+      ok = false;
     }
     return ok;
   }
@@ -319,9 +353,10 @@
     nameInput.value = ruleSet ? (duplicate ? ruleSet.name + ' (copy)' : ruleSet.name) : '';
     descriptionInput.value = ruleSet ? ruleSet.description || '' : '';
     enabledInput.checked = ruleSet ? Boolean(ruleSet.enabled) : true;
-    var custom = ruleSet && ruleSet.send_percentage !== null && ruleSet.send_percentage !== undefined;
-    setPercentageMode(custom ? 'custom' : 'default');
-    percentageInput.value = custom ? ruleSet.send_percentage : 100;
+    var hasShare = ruleSet && ruleSet.send_percentage !== null && ruleSet.send_percentage !== undefined;
+    percentageInput.value = hasShare ? ruleSet.send_percentage : 100;
+    var hasDelay = ruleSet && ruleSet.delay_minutes !== null && ruleSet.delay_minutes !== undefined;
+    setDelay(hasDelay ? Number(ruleSet.delay_minutes) : 60);
     rows = ruleSet ? (ruleSet.rows || []).map(function (row) {
       return { field: row.field, operator: row.operator, value: row.value };
     }) : [{ field: 'ticket.category', operator: 'equals', value: '' }];
@@ -329,7 +364,7 @@
     if (editing && deleteForm) {
       deleteForm.setAttribute('action', '/admin/csat/rule-sets/' + ruleId + '/delete');
     }
-    ['name', 'conditions', 'send_percentage'].forEach(function (key) { showError(key, ''); });
+    ['name', 'conditions', 'send_percentage', 'delay_minutes'].forEach(function (key) { showError(key, ''); });
     renderRows();
     modal.hidden = false;
     modal.classList.add('is-visible');
@@ -378,12 +413,11 @@
       renderRows();
     }
   });
-  [nameInput, descriptionInput, percentageInput].forEach(function (input) {
+  [nameInput, descriptionInput, percentageInput, delayAmount].forEach(function (input) {
     input.addEventListener('input', updateSummary);
   });
-  percentageInput.addEventListener('focus', function () { setPercentageMode('custom'); updateSummary(); });
+  delayUnit.addEventListener('change', updateSummary);
   enabledInput.addEventListener('change', updateSummary);
-  modeInputs.forEach(function (input) { input.addEventListener('change', updateSummary); });
 
   form.addEventListener('submit', function (event) {
     if (event.submitter === deleteButton) {
