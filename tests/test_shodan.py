@@ -367,6 +367,38 @@ async def test_connection_errors_never_leak_the_key_and_cost_nothing(store, monk
     assert store.usage == []
 
 
+@pytest.mark.parametrize("response", [
+    httpx.Response(400, json={"error": "Invalid IP"}),
+    httpx.Response(401, json={"error": "Invalid API key"}),
+    httpx.Response(403, json={"error": "Access denied"}),
+    httpx.Response(429, json={"error": "Rate limit reached"}),
+    httpx.Response(503, text="Service unavailable"),
+    httpx.Response(200, text="not json"),
+])
+@pytest.mark.asyncio
+async def test_failed_lookups_are_not_counted_as_used(store, monkeypatch, response):
+    mock_shodan(monkeypatch, lambda request: response)
+    with pytest.raises(svc.ShodanError):
+        await svc.lookup("81.2.69.5", purpose=svc.PURPOSE_MANUAL, now=NOW)
+    assert store.usage == []
+    assert store.results == {}
+    budget = svc.build_budget(plan(), await repo.usage_since(NOW), fail2ban_enabled=True)
+    assert budget["used"] == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_rescan_is_not_counted_but_an_accepted_one_is(store, monkeypatch):
+    monkeypatch.setattr(svc, "current_plan", lambda: plan(scan_credits=5))
+    replies = [httpx.Response(403, json={"error": "No scan credits"}), httpx.Response(200, json={"id": "abc"})]
+    mock_shodan(monkeypatch, lambda request: replies.pop(0))
+    with pytest.raises(svc.ShodanError):
+        await svc.request_rescan("81.2.69.5", company_id=7, user_id=1)
+    assert store.usage == []
+
+    await svc.request_rescan("81.2.69.5", company_id=7, user_id=1)
+    assert [(u["credit_type"], u["purpose"]) for u in store.usage] == [("scan", "rescan")]
+
+
 @pytest.mark.asyncio
 async def test_not_found_is_cached_as_no_record(store, monkeypatch):
     mock_shodan(monkeypatch, lambda request: httpx.Response(404, json={"error": "No information available"}))

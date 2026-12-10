@@ -31,6 +31,8 @@ are never looked up.
 MyPortal counts one credit for every host lookup it makes (Shodan's own plans
 may not charge host lookups, but counting them keeps usage predictable) and
 never goes past `SHODAN_MONTHLY_QUERY_CREDITS` in a calendar month (UTC).
+Only lookups that return a result (including Shodan's *no record* answer) and
+rescans Shodan accepts are counted; a request that fails with an error is not.
 Credits are shared:
 
 | Use | Allowance |
