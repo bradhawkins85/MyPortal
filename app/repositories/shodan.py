@@ -138,10 +138,8 @@ async def get_results(addresses: Iterable[str]) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for chunk in _chunks(wanted):
         placeholders = ", ".join(["%s"] * len(chunk))
-        query = (
-            "SELECT ip_address, status, summary_json, error, looked_up_at FROM shodan_host_results "
-            "WHERE ip_address IN (" + placeholders + ")"
-        )  # nosec B608 - placeholders only
+        # Only generated %s placeholders are joined in; every address is bound.
+        query = "SELECT ip_address, status, summary_json, error, looked_up_at FROM shodan_host_results WHERE ip_address IN (" + placeholders + ")"  # nosec B608
         for row in await db.fetch_all(query, tuple(chunk)) or []:
             found[str(row["ip_address"])] = _result_row(row)
     return found
@@ -202,30 +200,40 @@ async def usage_since(since: datetime) -> dict[str, dict[str, int]]:
 async def detected_company_addresses(company_id: int | None = None) -> list[dict[str, Any]]:
     """Public addresses live (unarchived) assets report now, one row per asset and address."""
 
-    query = (
-        "SELECT a.company_id, c.name AS company_name, a.id AS asset_id, a.name AS asset_name, "
-        "a.wan_ipv4, a.wan_ipv6 FROM assets a JOIN companies c ON c.id = a.company_id "
-        "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IS NOT NULL OR a.wan_ipv6 IS NOT NULL)"
-    )
-    params: tuple[Any, ...] = ()
-    if company_id is not None:
-        query += " AND a.company_id = %s"
-        params = (company_id,)
-    query += " ORDER BY c.name ASC, a.name ASC, a.id ASC"
-    return [dict(row) for row in await db.fetch_all(query, params) or []]
+    if company_id is None:
+        rows = await db.fetch_all(
+            "SELECT a.company_id, c.name AS company_name, a.id AS asset_id, a.name AS asset_name, "
+            "a.wan_ipv4, a.wan_ipv6 FROM assets a JOIN companies c ON c.id = a.company_id "
+            "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IS NOT NULL OR a.wan_ipv6 IS NOT NULL) "
+            "ORDER BY c.name ASC, a.name ASC, a.id ASC"
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT a.company_id, c.name AS company_name, a.id AS asset_id, a.name AS asset_name, "
+            "a.wan_ipv4, a.wan_ipv6 FROM assets a JOIN companies c ON c.id = a.company_id "
+            "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IS NOT NULL OR a.wan_ipv6 IS NOT NULL) "
+            "AND a.company_id = %s ORDER BY c.name ASC, a.name ASC, a.id ASC",
+            (company_id,),
+        )
+    return [dict(row) for row in rows or []]
 
 
 async def list_company_services(company_id: int, ip: str | None = None) -> list[dict[str, Any]]:
-    query = (
-        "SELECT id, company_id, ip_address, port, transport, product, version, first_seen_at, "
-        "last_seen_at, active, ticket_id FROM shodan_company_services WHERE company_id = %s"
-    )
-    params: tuple[Any, ...] = (company_id,)
-    if ip is not None:
-        query += " AND ip_address = %s"
-        params = (company_id, ip)
-    query += " ORDER BY ip_address ASC, port ASC, transport ASC"
-    return [dict(row) for row in await db.fetch_all(query, params) or []]
+    if ip is None:
+        rows = await db.fetch_all(
+            "SELECT id, company_id, ip_address, port, transport, product, version, first_seen_at, "
+            "last_seen_at, active, ticket_id FROM shodan_company_services WHERE company_id = %s "
+            "ORDER BY ip_address ASC, port ASC, transport ASC",
+            (company_id,),
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT id, company_id, ip_address, port, transport, product, version, first_seen_at, "
+            "last_seen_at, active, ticket_id FROM shodan_company_services WHERE company_id = %s "
+            "AND ip_address = %s ORDER BY port ASC, transport ASC",
+            (company_id, ip),
+        )
+    return [dict(row) for row in rows or []]
 
 
 async def insert_company_service(
