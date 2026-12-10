@@ -44,12 +44,12 @@ def _settings_payload(settings: csat_service.CsatSettings, excluded: list[int]) 
 
 
 def _rule_set_view(rule_set: dict[str, Any], company_names: dict[int, str]) -> dict[str, Any]:
-    rows = csat_service.rows_from_conditions(rule_set.get("conditions"))
+    tree = csat_service.tree_from_conditions(rule_set.get("conditions"))
     return {
         **rule_set,
         "summary": csat_service.describe_rule_set(rule_set, company_names=company_names),
-        "rows": rows,
-        "editable": rows is not None,
+        "tree": tree,
+        "editable": tree is not None,
         "delay_text": csat_service.describe_delay(rule_set.get("delay_minutes")),
     }
 
@@ -79,15 +79,18 @@ async def csat_page(
     builder_config = {
         "fields": list(csat_service.CONDITION_FIELDS),
         "operators": csat_service.OPERATOR_LABELS,
+        "operatorSymbols": csat_service.OPERATOR_SYMBOLS,
         "typeOperators": {
             "text": list(csat_service.TEXT_OPERATORS),
             "number": list(csat_service.NUMBER_OPERATORS),
             "choice": list(csat_service.CHOICE_OPERATORS),
             "boolean": list(csat_service.BOOLEAN_OPERATORS),
+            "custom": list(csat_service.CUSTOM_OPERATORS),
         },
         "companies": [[company["id"], company.get("name") or ""] for company in companies],
         "categories": await csat_repo.list_ticket_categories() if user.get("is_super_admin") else [],
         "maxConditions": csat_service.MAX_CONDITIONS,
+        "maxGroupDepth": csat_service.MAX_GROUP_DEPTH,
         "maxDelayMinutes": csat_service.MAX_DELAY_MINUTES,
     }
     return await main._render_template(
@@ -114,7 +117,7 @@ async def csat_page(
                     "enabled": bool(rule.get("enabled")),
                     "send_percentage": rule.get("send_percentage"),
                     "delay_minutes": rule.get("delay_minutes"),
-                    "rows": rule["rows"],
+                    "tree": rule["tree"],
                 }
                 for rule in rule_sets
                 if rule["editable"]
@@ -486,8 +489,11 @@ class CsatRuleSetInputModel(BaseModel):
     conditions: list[CsatConditionModel] | dict[str, Any] = Field(
         default_factory=list,
         description=(
-            "All must match. Either a list of conditions or a ticket automation filter object "
-            "(the same JSON as automation trigger filters). Empty matches every resolved ticket."
+            "Which tickets match. One of: a list of conditions (all must match); a group "
+            '{"match": "all"|"any", "items": [condition or group, ...]} whose items may hold '
+            "further groups (up to two levels), e.g. category is Printer and (billable minutes > 0 or VIP "
+            "company); or a ticket automation filter object (the same JSON as automation trigger "
+            "filters). Empty matches every resolved ticket."
         ),
     )
     send_percentage: int = Field(

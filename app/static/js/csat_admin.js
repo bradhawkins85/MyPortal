@@ -14,9 +14,12 @@
 })();
 
 // Survey rule sets (#csat-rules): a searchable list, and a modal editor that
-// builds each rule set's conditions as "[field] [comparison] [value]" rows from
-// the ticket automation filter fields. The rows are sent as JSON in
-// conditions_json; the server turns them into an automation filter.
+// builds each rule set's conditions from the ticket automation filter fields.
+// Conditions are "[field] [comparison] [value]" rows inside groups that match
+// all or any of their items, and groups can hold groups, so admins can say
+// "Category is Printer and (Billable time > 0 or VIP company)". The tree is
+// sent as JSON in conditions_json; the server turns it into an automation
+// filter.
 (function () {
   'use strict';
 
@@ -42,10 +45,10 @@
   fields.forEach(function (field) { fieldsByPath[field.path] = field; });
   var CUSTOM = '__custom__';
   var maxConditions = config.maxConditions || 20;
+  var maxDepth = config.maxGroupDepth || 3;
 
   var form = modal.querySelector('[data-csat-rule-form]');
   var list = modal.querySelector('[data-csat-conditions]');
-  var addButton = modal.querySelector('[data-csat-condition-add]');
   var output = modal.querySelector('[data-csat-rule-conditions-out]');
   var titleEl = modal.querySelector('[data-csat-rule-title]');
   var summaryEl = modal.querySelector('[data-csat-rule-summary]');
@@ -60,14 +63,43 @@
   var delayUnit = form.querySelector('[data-csat-rule-delay-unit]');
   var maxDelay = config.maxDelayMinutes || 10080;
 
-  var rows = [];
+  var tree = { match: 'all', items: [] };
   var snapshot = '';
   var lastTrigger = null;
   var uid = 0;
 
   function fieldType(path) {
     var field = fieldsByPath[path];
-    return field ? field.type : 'text';
+    return field ? field.type : 'custom';
+  }
+
+  function isGroup(item) {
+    return Boolean(item) && Array.isArray(item.items);
+  }
+
+  function countConditions(group) {
+    return group.items.reduce(function (total, item) {
+      return total + (isGroup(item) ? countConditions(item) : 1);
+    }, 0);
+  }
+
+  function newCondition() {
+    return { field: 'ticket.category', operator: 'equals', value: '' };
+  }
+
+  function operatorLabel(op) {
+    var label = (config.operators || {})[op] || op;
+    var symbol = (config.operatorSymbols || {})[op];
+    return symbol ? label + ' (' + symbol + ')' : label;
+  }
+
+  function copyTree(group) {
+    return {
+      match: group.match === 'any' ? 'any' : 'all',
+      items: (group.items || []).map(function (item) {
+        return isGroup(item) ? copyTree(item) : { field: item.field, operator: item.operator, value: item.value };
+      }),
+    };
   }
 
   function optionsFor(field) {
@@ -131,11 +163,11 @@
       enabled: enabledInput.checked,
       percentage: percentageInput.value,
       delay: delayMinutes(),
-      rows: rows,
+      tree: tree,
     });
   }
 
-  function describeRow(row) {
+  function describeCondition(row) {
     var field = fieldsByPath[row.field];
     var label = field ? field.label : (row.field || '').replace(/^ticket\./, '');
     if (!row.field) {
@@ -154,25 +186,37 @@
     return label + ' ' + ((config.operators || {})[row.operator] || row.operator) + ' “' + value + '”';
   }
 
+  function describeItem(item, nested) {
+    if (!isGroup(item)) {
+      return describeCondition(item);
+    }
+    var parts = item.items.map(function (child) { return describeItem(child, true); }).filter(Boolean);
+    var text = parts.join(item.match === 'any' ? ' or ' : ', and ');
+    return nested && parts.length > 1 ? '(' + text + ')' : text;
+  }
+
   function updateSummary() {
     var share = percentageInput.value || '0';
     var minutes = delayMinutes();
     if (Number.isFinite(minutes)) {
       delayOut.value = String(minutes);
     }
-    var parts = rows.map(describeRow).filter(Boolean);
+    var where = describeItem(tree, false);
     var text = 'Survey ' + share + '% of resolved tickets';
-    text += parts.length ? ' where ' + parts.join(', and ') : ' (every resolved ticket matches)';
+    text += where ? ' where ' + where : ' (every resolved ticket matches)';
     text += Number.isFinite(minutes) ? ', ' + describeDelay(minutes) + '.' : '.';
     if (!enabledInput.checked) {
       text += ' This rule set is off, so it is not used.';
     }
     summaryEl.textContent = text;
-    output.value = JSON.stringify(rows);
-    addButton.disabled = rows.length >= maxConditions;
+    output.value = JSON.stringify(tree);
+    var full = countConditions(tree) >= maxConditions;
+    list.querySelectorAll('[data-csat-condition-add], [data-csat-group-add]').forEach(function (button) {
+      button.disabled = full;
+    });
   }
 
-  function buildValueControl(row, index) {
+  function buildValueControl(row) {
     var field = fieldsByPath[row.field];
     var type = fieldType(row.field);
     var id = 'csat-condition-value-' + uid;
@@ -194,7 +238,7 @@
         control.appendChild(opt);
       });
       control.addEventListener('change', function () {
-        rows[index].value = Array.prototype.filter.call(control.options, function (o) { return o.selected; })
+        row.value = Array.prototype.filter.call(control.options, function (o) { return o.selected; })
           .map(function (o) { return o.value; }).join(', ');
         updateSummary();
       });
@@ -217,91 +261,180 @@
       control.value = row.value || '';
     }
     control.addEventListener(control.tagName === 'SELECT' ? 'change' : 'input', function () {
-      rows[index].value = control.value;
+      row.value = control.value;
       updateSummary();
     });
     return control;
   }
 
-  function renderRows() {
-    list.textContent = '';
-    if (!rows.length) {
-      list.appendChild(el('li', { class: 'form-help csat-conditions__empty' }, 'No conditions: every resolved ticket matches.'));
-    }
-    rows.forEach(function (row, index) {
-      uid += 1;
-      var item = el('li', { class: 'csat-conditions__row' });
-      var isCustom = row.field && !fieldsByPath[row.field];
+  function buildConditionRow(row, parent, position) {
+    uid += 1;
+    var item = el('li', { class: 'csat-conditions__row' });
+    var isCustom = row.field && !fieldsByPath[row.field];
 
-      var fieldSelect = el('select', { class: 'form-input', 'aria-label': 'Ticket field' });
-      var groups = {};
-      fields.forEach(function (field) {
-        if (!groups[field.group]) {
-          groups[field.group] = el('optgroup', { label: field.group });
-          fieldSelect.appendChild(groups[field.group]);
-        }
-        var opt = el('option', { value: field.path }, field.label);
-        if (field.path === row.field) { opt.selected = true; }
-        groups[field.group].appendChild(opt);
-      });
-      var customOpt = el('option', { value: CUSTOM }, 'Other automation field…');
-      if (isCustom) { customOpt.selected = true; }
-      fieldSelect.appendChild(customOpt);
-
-      var customInput = el('input', {
-        class: 'form-input scf-mono', type: 'text', placeholder: 'ticket.custom_fields.region',
-        'aria-label': 'Automation field path', spellcheck: 'false', autocomplete: 'off',
-      });
-      customInput.value = isCustom ? row.field : '';
-      customInput.hidden = !isCustom;
-      customInput.addEventListener('input', function () {
-        rows[index].field = customInput.value.trim();
-        updateSummary();
-      });
-
-      var operatorSelect = el('select', { class: 'form-input', 'aria-label': 'Comparison' });
-      var operators = (config.typeOperators || {})[fieldType(row.field)] || [];
-      if (operators.indexOf(row.operator) === -1) { row.operator = operators[0] || 'equals'; }
-      operators.forEach(function (op) {
-        var opt = el('option', { value: op }, (config.operators || {})[op] || op);
-        if (op === row.operator) { opt.selected = true; }
-        operatorSelect.appendChild(opt);
-      });
-
-      fieldSelect.addEventListener('change', function () {
-        var value = fieldSelect.value;
-        rows[index] = { field: value === CUSTOM ? '' : value, operator: 'equals', value: '' };
-        renderRows();
-      });
-      operatorSelect.addEventListener('change', function () {
-        var before = rows[index].operator;
-        rows[index].operator = operatorSelect.value;
-        var multi = function (op) { return op === 'in' || op === 'not_in'; };
-        if (multi(before) !== multi(operatorSelect.value)) {
-          renderRows();
-        } else {
-          updateSummary();
-        }
-      });
-
-      var remove = el('button', { type: 'button', class: 'button button--ghost button--small' });
-      remove.appendChild(el('span', { 'aria-hidden': 'true' }, '×'));
-      remove.appendChild(el('span', { class: 'visually-hidden' }, 'Remove condition'));
-      remove.addEventListener('click', function () {
-        rows.splice(index, 1);
-        renderRows();
-      });
-
-      item.appendChild(el('span', { class: 'csat-conditions__joiner' }, index === 0 ? 'When' : 'and'));
-      var fieldWrap = el('div', { class: 'csat-conditions__field' });
-      fieldWrap.appendChild(fieldSelect);
-      fieldWrap.appendChild(customInput);
-      item.appendChild(fieldWrap);
-      item.appendChild(operatorSelect);
-      item.appendChild(buildValueControl(row, index));
-      item.appendChild(remove);
-      list.appendChild(item);
+    var fieldSelect = el('select', { class: 'form-input', 'aria-label': 'Ticket field' });
+    var groups = {};
+    fields.forEach(function (field) {
+      if (!groups[field.group]) {
+        groups[field.group] = el('optgroup', { label: field.group });
+        fieldSelect.appendChild(groups[field.group]);
+      }
+      var opt = el('option', { value: field.path }, field.label);
+      if (field.path === row.field) { opt.selected = true; }
+      groups[field.group].appendChild(opt);
     });
+    var customOpt = el('option', { value: CUSTOM }, 'Other automation field…');
+    if (isCustom || !row.field) { customOpt.selected = true; }
+    fieldSelect.appendChild(customOpt);
+
+    var customInput = el('input', {
+      class: 'form-input scf-mono', type: 'text', placeholder: 'ticket.custom_fields.region',
+      'aria-label': 'Automation field path', spellcheck: 'false', autocomplete: 'off',
+    });
+    customInput.value = isCustom ? row.field : '';
+    customInput.hidden = !(isCustom || !row.field);
+    customInput.addEventListener('input', function () {
+      row.field = customInput.value.trim();
+      updateSummary();
+    });
+
+    var operatorSelect = el('select', { class: 'form-input', 'aria-label': 'Comparison' });
+    var operators = (config.typeOperators || {})[fieldType(row.field)] || [];
+    if (operators.indexOf(row.operator) === -1) { row.operator = operators[0] || 'equals'; }
+    operators.forEach(function (op) {
+      var opt = el('option', { value: op }, operatorLabel(op));
+      if (op === row.operator) { opt.selected = true; }
+      operatorSelect.appendChild(opt);
+    });
+
+    fieldSelect.addEventListener('change', function () {
+      var value = fieldSelect.value;
+      row.field = value === CUSTOM ? '' : value;
+      row.operator = 'equals';
+      row.value = '';
+      render();
+    });
+    operatorSelect.addEventListener('change', function () {
+      var before = row.operator;
+      row.operator = operatorSelect.value;
+      var multi = function (op) { return op === 'in' || op === 'not_in'; };
+      if (multi(before) !== multi(operatorSelect.value)) {
+        render();
+      } else {
+        updateSummary();
+      }
+    });
+
+    var remove = el('button', { type: 'button', class: 'button button--ghost button--small' });
+    remove.appendChild(el('span', { 'aria-hidden': 'true' }, '×'));
+    remove.appendChild(el('span', { class: 'visually-hidden' }, 'Remove condition'));
+    remove.addEventListener('click', function () {
+      parent.items.splice(parent.items.indexOf(row), 1);
+      render();
+    });
+
+    item.appendChild(el('span', { class: 'csat-conditions__joiner' }, joinerText(parent, position)));
+    var fieldWrap = el('div', { class: 'csat-conditions__field' });
+    fieldWrap.appendChild(fieldSelect);
+    fieldWrap.appendChild(customInput);
+    item.appendChild(fieldWrap);
+    item.appendChild(operatorSelect);
+    item.appendChild(buildValueControl(row));
+    item.appendChild(remove);
+    return item;
+  }
+
+  function joinerText(parent, position) {
+    if (position === 0) {
+      return parent === tree ? 'When' : '';
+    }
+    return parent.match === 'any' ? 'or' : 'and';
+  }
+
+  // "Match [all|any] of these": a segmented pair of radio buttons.
+  function buildMatchToggle(group, labelText) {
+    uid += 1;
+    var name = 'csat-match-' + uid;
+    var wrap = el('div', { class: 'csat-match', role: 'radiogroup', 'aria-label': labelText });
+    wrap.appendChild(el('span', { class: 'csat-match__label', 'aria-hidden': 'true' }, labelText));
+    [['all', 'all'], ['any', 'any']].forEach(function (choice) {
+      var label = el('label', { class: 'csat-match__choice' });
+      var input = el('input', { type: 'radio', name: name, value: choice[0] });
+      input.checked = group.match === choice[0];
+      input.addEventListener('change', function () {
+        if (input.checked) {
+          group.match = choice[0];
+          render();
+        }
+      });
+      label.appendChild(input);
+      label.appendChild(el('span', {}, choice[1]));
+      wrap.appendChild(label);
+    });
+    wrap.appendChild(el('span', { class: 'csat-match__label', 'aria-hidden': 'true' }, 'of these'));
+    return wrap;
+  }
+
+  function buildAddButtons(group, depth) {
+    var actions = el('div', { class: 'csat-conditions__actions' });
+    var addCondition = el('button', { type: 'button', class: 'button button--ghost button--small', 'data-csat-condition-add': '' }, '+ Add condition');
+    addCondition.addEventListener('click', function () {
+      if (countConditions(tree) < maxConditions) {
+        group.items.push(newCondition());
+        render();
+      }
+    });
+    actions.appendChild(addCondition);
+    if (depth < maxDepth) {
+      var addGroup = el('button', { type: 'button', class: 'button button--ghost button--small', 'data-csat-group-add': '' }, '+ Add group');
+      addGroup.title = 'A group matches all or any of its own conditions, like brackets in a sentence.';
+      addGroup.addEventListener('click', function () {
+        if (countConditions(tree) < maxConditions) {
+          group.items.push({ match: group.match === 'any' ? 'all' : 'any', items: [newCondition()] });
+          render();
+        }
+      });
+      actions.appendChild(addGroup);
+    }
+    return actions;
+  }
+
+  function buildItems(group, depth) {
+    var items = el('ol', { class: 'csat-conditions__items' });
+    group.items.forEach(function (item, position) {
+      items.appendChild(isGroup(item) ? buildGroup(item, group, position, depth + 1) : buildConditionRow(item, group, position));
+    });
+    return items;
+  }
+
+  function buildGroup(group, parent, position, depth) {
+    var item = el('li', { class: 'csat-conditions__group' });
+    var header = el('div', { class: 'csat-conditions__group-header' });
+    header.appendChild(el('span', { class: 'csat-conditions__joiner' }, joinerText(parent, position)));
+    header.appendChild(buildMatchToggle(group, 'Match'));
+    var remove = el('button', { type: 'button', class: 'button button--ghost button--small csat-conditions__group-remove' }, 'Remove group');
+    remove.addEventListener('click', function () {
+      parent.items.splice(parent.items.indexOf(group), 1);
+      render();
+    });
+    header.appendChild(remove);
+    item.appendChild(header);
+    item.appendChild(buildItems(group, depth));
+    item.appendChild(buildAddButtons(group, depth));
+    return item;
+  }
+
+  function render() {
+    list.textContent = '';
+    var header = el('div', { class: 'csat-conditions__root-header' });
+    header.appendChild(buildMatchToggle(tree, 'Survey tickets that match'));
+    list.appendChild(header);
+    if (!tree.items.length) {
+      list.appendChild(el('p', { class: 'form-help csat-conditions__empty' }, 'No conditions: every resolved ticket matches.'));
+    } else {
+      list.appendChild(buildItems(tree, 1));
+    }
+    list.appendChild(buildAddButtons(tree, 1));
     updateSummary();
   }
 
@@ -323,11 +456,23 @@
       showError('name', 'Give the rule set a name.');
       ok = false;
     }
-    var incomplete = rows.some(function (row) {
-      return !/^ticket(\.[A-Za-z0-9_]+){1,7}$/.test(row.field || '') || String(row.value || '').trim() === '';
-    });
+    var incomplete = false;
+    var emptyGroup = false;
+    (function walk(group) {
+      group.items.forEach(function (item) {
+        if (isGroup(item)) {
+          emptyGroup = emptyGroup || !item.items.length;
+          walk(item);
+        } else if (!/^ticket(\.[A-Za-z0-9_]+){1,7}$/.test(item.field || '') || String(item.value || '').trim() === '') {
+          incomplete = true;
+        }
+      });
+    })(tree);
     if (incomplete) {
       showError('conditions', 'Choose a field and a value for every condition, or remove it.');
+      ok = false;
+    } else if (emptyGroup) {
+      showError('conditions', 'Add a condition to every group, or remove the empty group.');
       ok = false;
     }
     var pct = Number(percentageInput.value);
@@ -357,15 +502,13 @@
     percentageInput.value = hasShare ? ruleSet.send_percentage : 100;
     var hasDelay = ruleSet && ruleSet.delay_minutes !== null && ruleSet.delay_minutes !== undefined;
     setDelay(hasDelay ? Number(ruleSet.delay_minutes) : 60);
-    rows = ruleSet ? (ruleSet.rows || []).map(function (row) {
-      return { field: row.field, operator: row.operator, value: row.value };
-    }) : [{ field: 'ticket.category', operator: 'equals', value: '' }];
+    tree = ruleSet && ruleSet.tree ? copyTree(ruleSet.tree) : { match: 'all', items: [newCondition()] };
     deleteButton.hidden = !editing;
     if (editing && deleteForm) {
       deleteForm.setAttribute('action', '/admin/csat/rule-sets/' + ruleId + '/delete');
     }
     ['name', 'conditions', 'send_percentage', 'delay_minutes'].forEach(function (key) { showError(key, ''); });
-    renderRows();
+    render();
     modal.hidden = false;
     modal.classList.add('is-visible');
     modal.setAttribute('aria-hidden', 'false');
@@ -407,12 +550,6 @@
     }
   });
 
-  addButton.addEventListener('click', function () {
-    if (rows.length < maxConditions) {
-      rows.push({ field: 'ticket.category', operator: 'equals', value: '' });
-      renderRows();
-    }
-  });
   [nameInput, descriptionInput, percentageInput, delayAmount].forEach(function (input) {
     input.addEventListener('input', updateSummary);
   });

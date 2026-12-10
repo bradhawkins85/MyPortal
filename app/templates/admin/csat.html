@@ -263,7 +263,7 @@
         <div>
           <p class="scf-preview__eyebrow">Satisfaction surveys</p>
           <h2 class="modal__title" id="csat-rule-modal-title" data-csat-rule-title>Add rule set</h2>
-          <p class="scf-editor__subtitle">Resolved tickets that match every condition can be surveyed, unless their company is not surveyed.</p>
+          <p class="scf-editor__subtitle">Resolved tickets that match these conditions can be surveyed, unless their company is not surveyed.</p>
         </div>
         <button type="button" class="modal__close" data-modal-close aria-label="Close rule set editor"></button>
       </header>
@@ -281,9 +281,8 @@
             </div>
             <fieldset class="scf-grid__full scf-fieldset">
               <legend class="form-label">Survey tickets when</legend>
-              <p class="form-help">Every condition must match. Leave it empty to match every resolved ticket.</p>
-              <ol class="csat-conditions" data-csat-conditions></ol>
-              <button type="button" class="button button--ghost button--small" data-csat-condition-add>+ Add condition</button>
+              <p class="form-help">Choose whether all or any of the conditions must match. Add a group to combine conditions the other way, like brackets: Category is Printer and (Billable time is more than 0 or VIP company is Yes). Leave it empty to match every resolved ticket.</p>
+              <div class="csat-conditions" data-csat-conditions></div>
               <p class="scf-error" data-csat-rule-error="conditions" hidden></p>
             </fieldset>
             <div class="form-field">
