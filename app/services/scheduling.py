@@ -488,6 +488,23 @@ async def check_available(values: Mapping[str, Any], settings: Settings, *, appo
         raise AppointmentError({"conflict": unavailable_message(busy, settings.zone, technician=technician)})
 
 
+def review_status(review_date: date | None, today: date) -> dict[str, str] | None:
+    """How a waiting ticket's review date reads to a dispatcher: overdue, due today or upcoming."""
+
+    if not review_date:
+        return None
+    when = f"{review_date:%a %d %b %Y}"
+    if review_date < today:
+        days = (today - review_date).days
+        return {"state": "overdue", "variant": "danger", "label": "Review overdue",
+                "detail": f"{when} · {days} day{'s' if days != 1 else ''} ago", "iso": review_date.isoformat()}
+    if review_date == today:
+        return {"state": "today", "variant": "warning", "label": "Review today", "detail": when,
+                "iso": review_date.isoformat()}
+    return {"state": "upcoming", "variant": "info", "label": "Review by", "detail": when,
+            "iso": review_date.isoformat()}
+
+
 def describe_when(appointment: Mapping[str, Any], zone: ZoneInfo) -> str:
     start, end = to_local(appointment["starts_at"], zone), to_local(appointment["ends_at"], zone)
     if not start or not end:

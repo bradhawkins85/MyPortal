@@ -127,6 +127,9 @@ async def _render_board(request: Request, user: dict[str, Any], *, day: date, ed
     busy = await repo.list_busy_between(start, end)
     board = scheduling.board(day, technicians, appointments, settings, busy)
     unscheduled = await repo.list_unscheduled_tickets(datetime.now(timezone.utc).replace(tzinfo=None))
+    local_today = datetime.now(settings.zone).date()
+    for ticket in unscheduled:
+        ticket["review"] = scheduling.review_status(ticket.get("review_date"), local_today)
     response = await _main()._render_template(
         "scheduling/board.html",
         request,

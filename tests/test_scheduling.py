@@ -617,3 +617,35 @@ async def test_save_returns_to_the_ticket(monkeypatch):
     monkeypatch.setattr(routes.audit_service, "log_action", AsyncMock())
     response = await routes.create_appointment(request)
     assert response.headers["location"].startswith("/admin/tickets/42")
+
+
+def test_review_status_flags_missed_today_and_upcoming_review_dates():
+    today = date(2026, 12, 10)
+    assert scheduling.review_status(None, today) is None
+    overdue = scheduling.review_status(date(2026, 12, 7), today)
+    assert (overdue["state"], overdue["variant"], overdue["iso"]) == ("overdue", "danger", "2026-12-07")
+    assert overdue["detail"].endswith("3 days ago")
+    assert scheduling.review_status(date(2026, 12, 9), today)["detail"].endswith("1 day ago")
+    assert scheduling.review_status(today, today)["state"] == "today"
+    upcoming = scheduling.review_status(date(2026, 12, 15), today)
+    assert (upcoming["state"], upcoming["variant"], upcoming["detail"]) == ("upcoming", "info", "Tue 15 Dec 2026")
+
+
+@pytest.mark.asyncio
+async def test_unscheduled_tickets_include_review_date(monkeypatch):
+    captured = {}
+
+    async def fake_fetch_all(sql, params=None):
+        captured["sql"] = sql
+        return [{"id": 1, "review_date": datetime(2026, 12, 7)}, {"id": 2, "review_date": "2026-12-20"},
+                {"id": 3, "review_date": None}]
+
+    monkeypatch.setattr(db, "fetch_all", fake_fetch_all)
+    rows = await repo.list_unscheduled_tickets(datetime(2026, 12, 10))
+    assert "t.review_date" in captured["sql"]
+    assert [row["review_date"] for row in rows] == [date(2026, 12, 7), date(2026, 12, 20), None]
+
+
+def test_waiting_list_shows_review_date():
+    source = Path("app/templates/scheduling/board.html").read_text(encoding="utf-8")
+    assert "ticket.review.label" in source and 'data-review-state="{{ ticket.review.state }}"' in source
