@@ -1,0 +1,7 @@
+{
+  "guid": "dfc8d600-d89c-43ba-b60f-4b203290f7a1",
+  "occurred_at": "2026-12-10T06:13Z",
+  "change_type": "Feature",
+  "summary": "The SMS page now shows conversations like a phone's messaging app, with contacts listed by name and number on the left and the selected conversation with a reply box on the right, and New message lets you search for a MyPortal contact by name or type any number.",
+  "content_hash": "9485674639832c7fa9394473be1712d956b4cefcfc1aee2971de012d8d92410a"
+}
