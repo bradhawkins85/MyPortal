@@ -19,6 +19,8 @@ from app.services import chocolatey_sources
 # How a policy's installed application name is compared with device inventory.
 DISPLAY_NAME_MATCHES = {"is": "Is exactly", "starts_with": "Starts with", "contains": "Contains"}
 PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
+# A Chocolatey package version a technician pinned, such as 13.1.4413.46.
+VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,63}$")
 UPDATE_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 QUALITY_CATEGORIES = ("Security Updates", "Critical Updates", "Update Rollups", "Updates", "Definition Updates")
 # Driver updates are opt-in: a policy installs them only when "Drivers" is selected.
@@ -269,6 +271,9 @@ def manual_apps_current(agent: Mapping[str, Any], config: Mapping[str, Any]) -> 
                 and isinstance(manual.get("force", False), bool)
                 and isinstance(manual.get("ignore_pending_reboots", True), bool)
                 and isinstance(manual.get("ignore_checksums", False), bool)
+                and (manual.get("version") is None
+                     or (manual["mode"] != "uninstall" and len(ids) == 1
+                         and VERSION.fullmatch(str(manual["version"])) is not None))
                 and all(PACKAGE.fullmatch(str(i)) for i in ids)
                 and all(a.get("package_id") in ids and a.get("display_name")
                         and (manual["mode"] == "install" or not a.get("install_missing")) for a in apps)

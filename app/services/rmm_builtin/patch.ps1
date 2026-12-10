@@ -323,8 +323,16 @@ try {
                         if ($mode -ne 'uninstall') {
                             # Only install and upgrade download installers to verify.
                             if ($plan.manual_apps.ignore_checksums -eq $true) { $chocoArgs += '--ignore-checksums' }
-                            $latest = Latest-ChocolateyVersion $id
-                            $chocoArgs += "--version=$latest"
+                            $pinned = [string]$plan.manual_apps.version
+                            if ($pinned) {
+                                # A technician chose this version, which may be older than the installed one.
+                                if ($pinned -notmatch '^[0-9][0-9A-Za-z.+-]{0,63}$') { throw 'Invalid Chocolatey version.' }
+                                $chocoArgs += @("--version=$pinned", '--allow-downgrade')
+                                if ($pinned.Contains('-')) { $chocoArgs += '--prerelease' }
+                            } else {
+                                $latest = Latest-ChocolateyVersion $id
+                                $chocoArgs += "--version=$latest"
+                            }
                         }
                         # Uninstall uses local package metadata; it must still
                         # work when a package has been removed from the feeds.

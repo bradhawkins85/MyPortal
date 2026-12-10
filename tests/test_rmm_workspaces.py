@@ -58,6 +58,7 @@ def test_patching_editor_is_a_section_with_a_save_bar():
     html = _env().get_template("rmm/patching.html").render(
         company={"id": 1, "name": "Contoso"}, policies=[], blocks=[], can_edit=True, can_manage_sources=True,
         is_super_admin=False, editing=editing, errors={}, categories=sorted(rmm_patching.CATEGORIES), csrf_token="t",
+        display_name_matches=rmm_patching.DISPLAY_NAME_MATCHES,
     )
 
     assert 'data-ae-initial="editor" data-ae-form="patch-policy-form"' in html
@@ -76,6 +77,7 @@ def test_patch_templates_and_feature_release_controls_are_rendered_for_policy_ed
     template = _env().get_template("rmm/patching.html")
     data = dict(company={"id": 1, "name": "Contoso"}, policies=[policy], policy_templates=policy_templates,
                 feature_releases=rmm_patching.FEATURE_RELEASE_OPTIONS, categories=sorted(rmm_patching.CATEGORIES),
+                display_name_matches=rmm_patching.DISPLAY_NAME_MATCHES,
                 errors={"reboot_mode": "Choose an automatic restart option."}, csrf_token="t")
 
     html = template.render(**data, can_edit=True, editing=editing)

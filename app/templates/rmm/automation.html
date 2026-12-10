@@ -30,7 +30,7 @@
       <div class="rmm-step__main">
         {%- if step.kind == 'chocolatey' %}
         <span class="rmm-script__name">Install Chocolatey packages</span>
-        <span class="rmm-script__path">{{ step.package_ids | join(', ') }}</span>
+        <span class="rmm-script__path">{{ step.package_ids | join(', ') }}{% if step.package_version %} {{ step.package_version }}{% endif %}</span>
         {%- else %}
         <span class="rmm-script__name">{{ step.script_name }}</span>
         <span class="rmm-script__path">{{ step.script_path }}</span>
@@ -348,6 +348,11 @@
         <input type="text" id="rmm-choco-step-extra" class="form-input" maxlength="1000" placeholder="Optional, comma separated, such as googlechrome, 7zip" data-rmm-choco-step-extra>
         <p class="form-help">Up to 20 applications, installed one after another.</p>
       </fieldset>
+      <div class="form-field">
+        <label class="form-label" for="rmm-choco-step-version">Version <span class="form-label__optional">optional</span></label>
+        <input type="text" class="form-input" id="rmm-choco-step-version" maxlength="64" pattern="[0-9][0-9A-Za-z.+\-]{0,63}" placeholder="Latest" autocomplete="off" spellcheck="false" aria-describedby="rmm-choco-step-version-help" data-rmm-choco-step-version>
+        <p class="form-help" id="rmm-choco-step-version-help">Install this exact version of one application, such as 13.1.4413.46. Leave empty for the newest version.</p>
+      </div>
       {% if is_super_admin %}
       <div class="form-field" data-rmm-choco-step-scope-field>
         <label class="form-label" for="rmm-choco-step-scope">Runs for</label>

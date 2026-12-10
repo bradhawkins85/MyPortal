@@ -449,12 +449,14 @@ async def run_due_schedules(now: datetime | None = None) -> int:
 # registered by the feature pack so this module need not import it (it imports
 # this one through rmm_patching).
 PackageValidator = Callable[[Iterable[Any]], list[str]]
+VersionValidator = Callable[[Any, list[str], str], "str | None"]
 PackageQueuer = Callable[..., Awaitable[int | None]]
 _PACKAGE_STEPS: dict[str, Any] = {}
 
 
-def register_package_steps(*, validate: PackageValidator, queue: PackageQueuer) -> None:
-    _PACKAGE_STEPS.update(validate=validate, queue=queue)
+def register_package_steps(*, validate: PackageValidator, queue: PackageQueuer,
+                           validate_version: VersionValidator | None = None) -> None:
+    _PACKAGE_STEPS.update(validate=validate, queue=queue, validate_version=validate_version)
 
 
 def _target(payload: Mapping[str, Any], errors: dict[str, str], tag_ids: list[int]) -> tuple[str, Any, list[int]]:
@@ -484,8 +486,11 @@ async def _save_package_step(*, step_id: int | None, company_id: int | None, pay
     errors: dict[str, str] = {}
     if "validate" not in _PACKAGE_STEPS:
         raise RunRequestError({"package_ids": "Chocolatey steps are unavailable."})
+    package_version = None
     try:
         package_ids = _PACKAGE_STEPS["validate"](payload.get("package_ids") or [])
+        if _PACKAGE_STEPS.get("validate_version"):
+            package_version = _PACKAGE_STEPS["validate_version"](payload.get("package_version"), package_ids, "install")
     except RunRequestError as exc:
         errors.update(exc.errors)
         package_ids = []
@@ -498,9 +503,10 @@ async def _save_package_step(*, step_id: int | None, company_id: int | None, pay
     values = {
         "company_id": company_id, "target_mode": target_mode, "target_rules": target_rules,
         "script_id": None, "tag_ids": tag_ids, "entries_encrypted": None,
-        "inputs": [{"key": "applications", "label": "Applications", "value": ", ".join(package_ids)}],
+        "inputs": [{"key": "applications", "label": "Applications", "value": ", ".join(package_ids)}]
+        + ([{"key": "version", "label": "Version", "value": package_version}] if package_version else []),
         "timeout_seconds": 7200, "continue_on_failure": bool(payload.get("continue_on_failure")),
-        "package_ids": package_ids, "created_by_user_id": user_id,
+        "package_ids": package_ids, "package_version": package_version, "created_by_user_id": user_id,
         "skip_existing_before": await _skip_existing_before(payload, step_id),
     }
     if step_id is None:
@@ -588,7 +594,8 @@ async def tag_names() -> dict[int, str]:
 
 def step_name(step: Mapping[str, Any]) -> str:
     if step.get("kind") == "chocolatey":
-        return "Install " + ", ".join(step.get("package_ids") or []) + " (Chocolatey)"
+        version = f" {step['package_version']}" if step.get("package_version") else ""
+        return "Install " + ", ".join(step.get("package_ids") or []) + version + " (Chocolatey)"
     return step.get("script_name") or "Script"
 
 
@@ -731,6 +738,7 @@ async def _queue_step(onboarding: Mapping[str, Any], entry: Mapping[str, Any]) -
         run_id = await _PACKAGE_STEPS["queue"](
             {**agent, "company_id": int(onboarding["company_id"])}, step.get("package_ids") or [], "install",
             onboarding.get("started_by_user_id"), onboarding_run_id=int(onboarding["id"]),
+            **({"version": step["package_version"]} if step.get("package_version") else {}),
         )
         if run_id is None:
             raise _StepSkipped("No packages to install.")

@@ -7,6 +7,7 @@
   const form = modal.querySelector('[data-rmm-choco-step-form]');
   const title = modal.querySelector('[data-rmm-choco-step-title]');
   const extra = modal.querySelector('[data-rmm-choco-step-extra]');
+  const version = modal.querySelector('[data-rmm-choco-step-version]');
   const tagsField = modal.querySelector('[data-rmm-choco-step-tags-field]');
   const tags = modal.querySelector('[data-rmm-choco-step-tags]');
   const carryOn = modal.querySelector('[data-rmm-choco-step-continue]');
@@ -46,6 +47,7 @@
     title.textContent = item ? 'Edit Chocolatey packages' : 'Add Chocolatey packages';
     error.hidden = true;
     extra.value = '';
+    version.value = (item && item.package_version) || '';
     picker.select(item ? item.package_ids || [] : []);
     if (scope) {
       scope.value = item && item.scope === 'all' ? 'all' : 'company';
@@ -85,6 +87,8 @@
       extra.value.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean))));
     const tagIds = Array.from(tags.selectedOptions).map((option) => Number(option.value));
     if (!ids.length) { fail('Choose at least one application.'); return; }
+    const pinned = version.value.trim();
+    if (pinned && ids.length !== 1) { fail('Choose one application to install a specific version.'); return; }
     if (target() === 'tags' && !tagIds.length) { fail('Choose at least one tag.'); return; }
     if (target() === 'rules' && (!targeting || !targeting.validate(true))) { fail('Add at least one valid device rule.'); return; }
     submit.disabled = true;
@@ -93,7 +97,7 @@
       const response = await fetch('/api/rmm/onboarding/steps' + (stepId ? '/' + encodeURIComponent(stepId) : ''), {
         method: stepId ? 'PUT' : 'POST', credentials: 'same-origin',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf ? csrf.content : '' },
-        body: JSON.stringify({ kind: 'chocolatey', scope: scope ? scope.value : 'company', package_ids: ids, target_mode: target(),
+        body: JSON.stringify({ kind: 'chocolatey', scope: scope ? scope.value : 'company', package_ids: ids, package_version: pinned || null, target_mode: target(),
           target_rules: target() === 'rules' && targeting ? targeting.getRules() : null,
           tag_ids: target() === 'tags' ? tagIds : [], continue_on_failure: carryOn.checked,
           skip_existing_assets: skipExisting.checked }),

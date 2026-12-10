@@ -8,6 +8,11 @@
   </select>
 </div>
 <div class="form-field">
+  <label class="form-label" for="{{ choco_options_id }}-version">Version <span class="form-label__optional">optional</span></label>
+  <input type="text" class="form-input" id="{{ choco_options_id }}-version" name="version" maxlength="64" pattern="[0-9][0-9A-Za-z.+\-]{0,63}" placeholder="Latest" autocomplete="off" spellcheck="false" aria-describedby="{{ choco_options_id }}-version-help">
+  <p class="form-help" id="{{ choco_options_id }}-version-help">Install or upgrade to this exact version of one application, such as 13.1.4413.46. Older versions replace a newer one. Leave empty for the newest version.</p>
+</div>
+<div class="form-field">
   <input type="hidden" name="force" value="false">
   <label for="{{ choco_options_id }}-force"><input type="checkbox" id="{{ choco_options_id }}-force" name="force" value="true" aria-describedby="{{ choco_options_id }}-force-help"> Force</label>
   <p class="form-help" id="{{ choco_options_id }}-force-help">Run the selected action even when Chocolatey would normally skip it.</p>

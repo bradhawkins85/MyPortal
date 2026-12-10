@@ -575,6 +575,40 @@ async def test_onboarding_installs_chocolatey_packages_on_windows_devices(sqlite
     assert rmm_patching.manual_apps_current(agent, plan)
 
 
+@pytest.mark.anyio
+async def test_onboarding_chocolatey_step_installs_a_pinned_version(sqlite_db, monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+    from app.repositories import rmm_inventory as inventory_repo
+    from app.services import chocolatey_sources, rmm_patching, rmm_software_updates
+
+    monkeypatch.setattr(chocolatey_sources, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(inventory_repo, "list_software", AsyncMock(return_value=[]))
+    automation.register_package_steps(validate=rmm_software_updates.package_ids, queue=rmm_software_updates.queue_apps,
+                                      validate_version=rmm_software_updates.package_version)
+    for payload, field in (({"package_ids": ["a", "b"], "package_version": "1.0"}, "version"),
+                           ({"package_ids": ["a"], "package_version": "1.0 --force"}, "version")):
+        with pytest.raises(RunRequestError) as exc:
+            await automation.save_step(step_id=None, company_id=1, user_id=9,
+                                       payload={"kind": "chocolatey", "target_mode": "all", **payload})
+        assert field in exc.value.errors
+    step_id = await automation.save_step(step_id=None, company_id=1, user_id=9, payload={
+        "kind": "chocolatey", "package_ids": ["sqlserver-odbcdriver"], "package_version": "13.1.4413.46",
+        "target_mode": "all"})
+    step = await automation_repo.get_step(step_id)
+    assert step["package_version"] == "13.1.4413.46"
+    assert automation.step_name(step) == "Install sqlserver-odbcdriver 13.1.4413.46 (Chocolatey)"
+    _r, agent = await _enrol(sqlite_db)
+    await automation.start_onboarding(agent, started_by_user_id=9)
+    jobs = await rmm_scripts.wait_for_jobs(agent, wait_seconds=0)
+    plan = json.loads(jobs[0]["env"]["MYPORTAL_PATCH_PLAN"])
+    assert plan["manual_apps"]["version"] == "13.1.4413.46"
+    assert rmm_patching.manual_apps_current(agent, plan)
+    # Clearing the version installs the newest one again.
+    await automation.save_step(step_id=step_id, company_id=1, user_id=9, payload={
+        "kind": "chocolatey", "package_ids": ["sqlserver-odbcdriver"], "package_version": "", "target_mode": "all"})
+    assert (await automation_repo.get_step(step_id))["package_version"] is None
+
+
 def test_automation_page_shows_chocolatey_steps_and_editor():
     from tests.test_rmm_scripts import _environment
 

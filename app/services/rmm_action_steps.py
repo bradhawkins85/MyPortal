@@ -15,7 +15,7 @@ and device under that key. Its own settings follow:
   schedules), ``inputs`` (the masked copy for run history) and
   ``timeout_seconds``; a scheduled script also ``schedule_mode`` and
   ``delay_minutes`` or ``run_time`` and ``schedule_timezone``;
-* Chocolatey: ``package_id``;
+* Chocolatey: ``package_id`` and, when pinned, ``package_version``;
 * tickets: ``auto_close_when_resolved`` and ``escalate_after_minutes`` (checks:
   wait that long after the check starts failing, so the actions before it can
   fix the problem, and raise no ticket if it passes again first).
@@ -211,7 +211,8 @@ def describe(step: Mapping[str, Any]) -> str:
     if kind == "schedule_script":
         return f"Run {name} {describe_schedule(step)}"
     if kind == "install_choco":
-        return f"Install Chocolatey package {step.get('package_id') or ''}".rstrip()
+        version = f" {step['package_version']}" if step.get("package_version") else ""
+        return f"Install Chocolatey package {step.get('package_id') or ''}{version}".rstrip()
     if kind == "create_ticket":
         text = "Create a ticket"
         wait = escalate_minutes(step)
@@ -366,13 +367,22 @@ async def _parse_step(form: Mapping[str, Any], *, key: str, kind: str, prefix: s
         if kind == "schedule_script":
             step.update(parse_schedule(form, problems, prefix=prefix))
     elif kind == "install_choco":
-        from app.services.rmm_software_updates import package_ids
+        from app.services.rmm_software_updates import package_ids, package_version
 
         try:
             step["package_id"] = package_ids([form.get(prefix + "package_id")])[0]
         except rmm_scripts.RunRequestError as exc:
             problems.update(exc.errors)
             step["package_id"] = str(form.get(prefix + "package_id") or "").strip()[:128]
+        version = str(form.get(prefix + "package_version") or "").strip()
+        try:
+            version = package_version(version, [step["package_id"]], "install") or ""
+        except rmm_scripts.RunRequestError as exc:
+            problems.update(exc.errors)
+            version = version[:64]
+        # Stored only when set, so actions saved before versions existed stay the same.
+        if version:
+            step["package_version"] = version
     elif kind == "create_ticket":
         step["auto_close_when_resolved"] = str(form.get(prefix + "auto_close_when_resolved") or "").lower() in _TRUE
         step["escalate_after_minutes"] = escalate_minutes({"escalate_after_minutes": form.get(prefix + "escalate_after_minutes")})
@@ -465,6 +475,7 @@ def posted_steps(form: Mapping[str, Any], types: Iterable[str], *, legacy_action
             "run_time": str(form.get(prefix + "run_time") or "")[:5],
             "schedule_timezone": str(form.get(prefix + "schedule_timezone") or "")[:64],
             "package_id": str(form.get(prefix + "package_id") or "")[:128],
+            "package_version": str(form.get(prefix + "package_version") or "")[:64],
             "auto_close_when_resolved": str(form.get(prefix + "auto_close_when_resolved") or "").lower() in _TRUE,
             "escalate_after_minutes": str(form.get(prefix + "escalate_after_minutes") or "")[:5] or 0,
         })
@@ -491,6 +502,7 @@ def form_steps(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "run_time": step.get("run_time") or "02:00",
             "schedule_timezone": step.get("schedule_timezone") or rmm_automation.default_timezone(),
             "package_id": step.get("package_id") or "",
+            "package_version": step.get("package_version") or "",
             "auto_close_when_resolved": bool(step.get("auto_close_when_resolved")),
             "escalate_after_minutes": escalate_minutes(step),
         })

@@ -1,0 +1,7 @@
+{
+  "guid": "7c1ced26-8aa0-44bc-9654-731d75cf5296",
+  "occurred_at": "2026-12-10T06:05Z",
+  "change_type": "Feature",
+  "summary": "Technicians can now choose a specific Chocolatey version (such as sqlserver-odbcdriver 13.1.4413.46) when installing or upgrading an app from a device, Script automation, onboarding steps or check actions; leaving it empty still installs the newest version.",
+  "content_hash": "00632021b88b7c4f8043adcf8afc1065be8207dc2031261f9204b5b9cd2a9cdd"
+}

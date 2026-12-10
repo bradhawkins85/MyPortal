@@ -276,6 +276,8 @@ class StepRequest(BaseModel):
     target_rules: dict[str, Any] | None = None
     script_id: int | None = None
     package_ids: list[str] = Field(default_factory=list, max_length=50)
+    package_version: str | None = Field(default=None, max_length=64,
+                                        description="Optional Chocolatey version for a step with one package.")
     tag_ids: list[int] = Field(default_factory=list, max_length=automation.MAX_SCHEDULE_TAGS)
     values: dict[str, str] = Field(default_factory=dict)
     timeout_seconds: int | None = None
@@ -314,7 +316,8 @@ async def _save_step(request: Request, payload: StepRequest, step_id: int | None
     await audit_service.record(
         action="rmm.onboarding.step.create" if step_id is None else "rmm.onboarding.step.update",
         request=request, user_id=user.get("id"), entity_type="rmm_onboarding_step", entity_id=saved_id,
-        metadata={"script_id": payload.script_id, "package_ids": payload.package_ids, "company_id": scope_company,
+        metadata={"script_id": payload.script_id, "package_ids": payload.package_ids,
+                  "package_version": payload.package_version, "company_id": scope_company,
                   "tag_ids": payload.tag_ids, "run_as": payload.run_as,
                   "skip_existing_assets": payload.skip_existing_assets},
     )
