@@ -940,6 +940,72 @@
   padding: var(--space-gap-roomy);
 }
 
+.sms-msg__picture-link {
+  cursor: zoom-in;
+}
+
+.sms-msg__picture-link:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+
+/* Picture viewer */
+.sms-viewer {
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 75rem);
+  max-width: 100%;
+  max-height: 92vh;
+  padding: 0;
+  overflow: hidden;
+}
+
+.sms-viewer .modal__header {
+  padding: calc(var(--space-gap-roomy) * 1.25) calc(var(--space-gap-roomy) * 1.5) var(--space-gap-base);
+}
+
+.sms-viewer__heading {
+  min-width: 0;
+}
+
+.sms-viewer__eyebrow {
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+}
+
+.sms-viewer__eyebrow:empty {
+  display: none;
+}
+
+.sms-viewer__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sms-viewer__body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+  background: var(--hf-bg-sunken);
+}
+
+.sms-viewer__image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(92vh - 9rem);
+  object-fit: contain;
+}
+
+.sms-viewer__spacer {
+  flex: 1 1 auto;
+}
+
 @media (max-width: 900px) {
   .sms-chat {
     grid-template-columns: minmax(0, 1fr);

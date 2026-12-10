@@ -208,7 +208,9 @@ newest one opens when the page loads). Received messages are on the left and
 ours on the right, each with its time; messages we sent also show *Sending*,
 *Sent*, *Delivered* or *Failed* (with the reason under the message), and a link
 to the ticket a message belongs to. Pictures show inline; select one to open
-it full size. The latest 200 messages are shown. Type in the box at the
+it full size in a viewer, where **Download** saves a copy (pictures sent from
+the inbox are saved as `sms-picture-<message>-<picture>` with their file
+type's extension). Press **Esc** or **Close** to return to the conversation. The latest 200 messages are shown. Type in the box at the
 bottom and press **Enter** or the send button to reply (**Shift+Enter** adds a
 new line); the picture button attaches up to 5 pictures. On a phone or narrow
 window the list and the conversation take turns: the back arrow returns to the

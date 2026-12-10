@@ -72,6 +72,14 @@ _SAFE_SEND_ERRORS: dict[str, str] = {
         ticket_replies.PICTURE_DROPPED_ERROR,
     )
 }
+PICTURE_EXTENSIONS: dict[str, str] = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/heic": "heic",
+    "image/heif": "heif",
+}
 _NO_STORE = {"Cache-Control": "private, no-store", "Pragma": "no-cache"}
 
 
@@ -464,6 +472,7 @@ class SMSMediaModel(BaseModel):
     filename: str
     content_type: str
     url: str
+    download_url: str = Field(default="", description="Same picture, sent as a file to save.")
 
 
 class SMSMessageDetailModel(BaseModel):
@@ -508,6 +517,7 @@ async def _detail_media(message: Mapping[str, Any]) -> list[SMSMediaModel]:
                 filename=str(item.get("original_filename") or item.get("filename") or "Picture"),
                 content_type=str(item.get("mime_type") or "application/octet-stream"),
                 url=f"/api/tickets/{int(item['ticket_id'])}/attachments/{int(item['id'])}/download",
+                download_url=f"/api/tickets/{int(item['ticket_id'])}/attachments/{int(item['id'])}/download",
             )
             for item in await ticket_attachments.list_reply_attachments(int(reply_id))
             if item.get("ticket_id") == ticket_id
@@ -518,6 +528,7 @@ async def _detail_media(message: Mapping[str, Any]) -> list[SMSMediaModel]:
             filename=str(item.get("filename") or "Picture"),
             content_type=str(item.get("content_type") or "application/octet-stream"),
             url=f"/api/sms/messages/{message_id}/media/{int(item['id'])}",
+            download_url=f"/api/sms/messages/{message_id}/media/{int(item['id'])}?download=1",
         )
         for item in await sms_message_attachments.list_for_message(message_id)
     ]
@@ -563,7 +574,11 @@ async def get_message_detail(message_id: int, response: Response) -> SMSMessageD
     response_class=Response,
     responses={200: {"content": {"image/*": {}}, "description": "The decrypted picture."}},
 )
-async def get_message_media(message_id: int, attachment_id: int) -> Response:
+async def get_message_media(
+    message_id: int,
+    attachment_id: int,
+    download: bool = Query(False, description="Send the picture as a file to save instead of showing it."),
+) -> Response:
     """Return one stored picture, decrypted. Not cacheable."""
     if not (1 <= message_id <= MAX_ROW_ID and 1 <= attachment_id <= MAX_ROW_ID):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Picture not found")
@@ -573,12 +588,19 @@ async def get_message_media(message_id: int, attachment_id: int) -> Response:
     row, data = loaded
     stored_type = str(row.get("content_type") or "").strip().lower()
     safe = stored_type in ticket_replies.IMAGE_MIME_TYPES
+    if safe and download:
+        disposition = (
+            f'attachment; filename="sms-picture-{message_id}-{attachment_id}'
+            f'.{PICTURE_EXTENSIONS[stored_type]}"'
+        )
+    else:
+        disposition = 'inline; filename="picture"' if safe else 'attachment; filename="picture"'
     return Response(
         content=data,
         media_type=stored_type if safe else "application/octet-stream",
         headers={
             **_NO_STORE,
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": ('inline; filename="picture"' if safe else 'attachment; filename="picture"'),
+            "Content-Disposition": disposition,
         },
     )

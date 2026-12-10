@@ -432,7 +432,8 @@ def test_detail_and_media_endpoints(env, monkeypatch):
     assert data["occurred_at"] == "2026-12-01T01:02:03+00:00"
     assert data["media"] == [
         {"id": 4, "filename": "p.jpg", "content_type": "image/jpeg",
-         "url": "/api/sms/messages/7/media/4"}
+         "url": "/api/sms/messages/7/media/4",
+         "download_url": "/api/sms/messages/7/media/4?download=1"}
     ]
     assert body.headers["cache-control"] == "private, no-store"
 
@@ -451,7 +452,8 @@ def test_detail_and_media_endpoints(env, monkeypatch):
     media_items = env.client.get("/api/sms/messages/7").json()["media"]
     assert media_items == [
         {"id": 33, "filename": "t.png", "content_type": "image/png",
-         "url": "/api/tickets/12/attachments/33/download"}
+         "url": "/api/tickets/12/attachments/33/download",
+         "download_url": "/api/tickets/12/attachments/33/download"}
     ]
 
     env.get.return_value = None
@@ -468,6 +470,13 @@ def test_detail_and_media_endpoints(env, monkeypatch):
     hostile = env.client.get("/api/sms/messages/7/media/4")
     assert hostile.headers["content-type"] == "application/octet-stream"
     assert hostile.headers["content-disposition"] == 'attachment; filename="picture"'
+    hostile_download = env.client.get("/api/sms/messages/7/media/4?download=1")
+    assert hostile_download.headers["content-disposition"] == 'attachment; filename="picture"'
+    env.load.return_value = ({"content_type": "image/png", "filename": 'a"b.png'}, b"PNG")
+    saved = env.client.get("/api/sms/messages/7/media/4?download=1")
+    assert saved.headers["content-type"] == "image/png"
+    assert saved.headers["content-disposition"] == 'attachment; filename="sms-picture-7-4.png"'
+    assert saved.headers["cache-control"] == "private, no-store"
     assert "evil" not in str(hostile.headers)
     env.load.return_value = None
     assert env.client.get("/api/sms/messages/7/media/9").status_code == 404
