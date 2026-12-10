@@ -44,7 +44,7 @@ async def _fleet(sqlite_db):
 async def test_overview_groups_updates_by_kb_and_explains_eligibility(sqlite_db):
     first, second, other = await _fleet(sqlite_db)
 
-    company = await overview.overview(1)
+    company = await overview.overview([1])
     devices = {device["agent_id"]: device for device in company["devices"]}
     assert set(devices) == {first["id"], second["id"]}
     assert devices[first["id"]]["state"] == "important" and devices[first["id"]]["missing"] == 2
@@ -70,7 +70,7 @@ async def test_overview_groups_updates_by_kb_and_explains_eligibility(sqlite_db)
     cumulative = next(update for update in everywhere["updates"] if update["key"] == "KB5031356")
     reasons = {device["agent_id"]: device["reason"] for device in cumulative["devices"]}
     assert reasons == {first["id"]: "blocked", other["id"]: None} and cumulative["blocked_count"] == 1
-    devices = {device["agent_id"]: device for device in (await overview.overview(1))["devices"]}
+    devices = {device["agent_id"]: device for device in (await overview.overview([1]))["devices"]}
     assert devices[first["id"]]["state"] == "missing" and devices[first["id"]]["blocked"] == 1
 
 
@@ -82,7 +82,7 @@ async def test_queue_scans_counts_waiting_scans_and_problems(sqlite_db):
     assert result["queued"] == 1 and len(result["problems"]) == 1 and result["already"] == 0
     again = await overview.queue_scans([first], user_id=9)
     assert again["queued"] == 0 and again["already"] == 1
-    status = await overview.overview(1)
+    status = await overview.overview([1])
     assert status["counts"]["scan_pending"] == 1
 
 
@@ -137,29 +137,54 @@ async def test_routes_scope_bulk_actions_and_audit(sqlite_db, monkeypatch):
     first, second, other = await _fleet(sqlite_db)
     audits = []
     user = {"id": 9}
+    access = {"readable": {1}, "writable": {1}}
 
     async def context(request, **kwargs):
         return user, {"id": 1, "name": "Contoso"}, 1, True
+
+    async def companies(request, current_user):
+        if current_user.get("is_super_admin"):
+            return None, None
+        return set(access["readable"]), set(access["writable"])
 
     async def audit(**kwargs):
         audits.append(kwargs)
 
     monkeypatch.setattr(routes, "_context", context)
+    monkeypatch.setattr(routes, "rmm_companies", companies)
     monkeypatch.setattr(routes.audit, "record", audit)
 
-    # Every company needs a super admin; others get their own company.
+    # A technician who reaches one company only gets that company.
     response = await routes.bulk_scan(_form_request("/scan", [("view", "all"), ("every", "1")]))
     assert response.headers["location"] == "/rmm/patching#patch-overview"
     assert audits[-1]["action"] == "rmm.windows_updates.bulk_scan" and audits[-1]["metadata"]["devices"] == 2
+    assert audits[-1]["entity_type"] == "company" and audits[-1]["entity_id"] == 1
     assert not await rmm_repo.next_jobs_for_agent(other["id"])
 
-    user["is_super_admin"] = True
+    # Seeing both companies but running scripts only in company 1: company 2's devices are view only.
+    access["readable"] = {1, 2}
+    api = await routes.overview_api(_form_request("/api", []), view="all")
+    assert api["view"] == "all" and api["can_view_all"]
+    assert {d["company_name"]: d["can_manage"] for d in api["devices"]} == {"Contoso": True, "Other": False}
+    cumulative = next(update for update in api["updates"] if update["key"] == "KB5031356")
+    assert {d["agent_id"]: d["reason"] for d in cumulative["devices"]} == {first["id"]: None, other["id"]: "read_only"}
     response = await routes.bulk_scan(_form_request("/scan", [("view", "all"), ("agent_ids", str(other["id"]))]))
     assert response.headers["location"] == "/rmm/patching?view=all#patch-overview"
-    assert len(await rmm_repo.next_jobs_for_agent(other["id"])) == 1
+    assert not await rmm_repo.next_jobs_for_agent(other["id"])  # refused: view only
+
+    # Running scripts in both companies: scans and installs reach every company in view.
+    access["writable"] = {1, 2}
+    count = len(audits)
+    response = await routes.bulk_scan(_form_request("/scan", [("view", "all"), ("every", "1")]))
+    assert response.headers["location"] == "/rmm/patching?view=all#patch-overview"
+    assert audits[-1]["entity_type"] is None and audits[-1]["metadata"]["companies"] == [1, 2]
+    assert len(audits) == count + 1
     [job] = await rmm_scripts.claim_jobs(other)
     await rmm_scripts.record_result(other, job["id"], {"exit_code": 0, "stdout": _output(_status(missing=[
         {"update_id": OTHER_CU, "title": "2026-10 Cumulative Update for x86 (KB5031356)", "kb": "KB5031356"}]))})
+    for agent in (first, second):
+        [job] = await rmm_scripts.claim_jobs(agent)
+        await rmm_scripts.record_result(agent, job["id"], {"exit_code": 0, "stdout": _output(_status())})
 
     count = len(audits)
     response = await routes.bulk_install(_form_request("/install", [("view", "all"), ("update_keys", "nonsense")]))
@@ -169,16 +194,55 @@ async def test_routes_scope_bulk_actions_and_audit(sqlite_db, monkeypatch):
         ("reboot_delay_minutes", "10")]))
     assert response.headers["location"] == "/rmm/patching?view=all#missing-updates"
     assert audits[-1]["action"] == "rmm.windows_updates.bulk_install"
-    assert audits[-1]["metadata"]["updates"] == ["KB5031356"] and len(audits[-1]["metadata"]["run_ids"]) == 2
-
+    assert audits[-1]["metadata"]["updates"] == ["KB5031356"] and len(audits[-1]["metadata"]["run_ids"]) == 3
     api = await routes.overview_api(_form_request("/api", []), view="all")
-    assert api["view"] == "all" and api["counts"]["patch_pending"] == 2
-    user.pop("is_super_admin")
+    assert api["counts"]["patch_pending"] == 3
+
+    # Company 2 is out of reach again: its devices cannot be chosen through the API.
+    access["readable"], access["writable"] = {1}, {1}
     api = await routes.overview_api(_form_request("/api", []), view="all")
     assert api["view"] == "company" and {d["company_name"] for d in api["devices"]} == {"Contoso"}
     result = await routes.bulk_install_api(_form_request("/api", []), routes.BulkInstallRequest(
-        update_keys=["KB5031356"], agent_ids=[other["id"]]))
-    assert result.status_code == 400  # another company's device is not in view
+        view="all", update_keys=["KB5031356"], agent_ids=[other["id"]]))
+    assert result.status_code == 400
+
+    # Super admins see every company.
+    user["is_super_admin"] = True
+    api = await routes.overview_api(_form_request("/api", []), view="all")
+    assert api["view"] == "all" and {d["company_name"] for d in api["devices"]} == {"Contoso", "Other"}
+
+
+@pytest.mark.anyio
+async def test_rmm_companies_follows_each_membership(monkeypatch):
+    from app.features.rmm import patch_routes as routes
+    from app.services import company_access
+
+    memberships = [{"company_id": 1, "role": "tech"}, {"company_id": 2, "role": "viewer"},
+                   {"company_id": 3, "role": "none"}, {"company_id": None}]
+
+    async def accessible(user):
+        return memberships
+
+    class Main:
+        @staticmethod
+        def _membership_menu_can(user, membership, key, *, write=False):
+            assert key == "menu.rmm_scripts"
+            return membership["role"] == "tech" or (membership["role"] == "viewer" and not write)
+
+    class Assets:
+        @staticmethod
+        def _main():
+            return Main
+
+    monkeypatch.setattr(company_access, "list_accessible_companies", accessible)
+    monkeypatch.setattr(routes, "_assets_routes", lambda: Assets)
+    request = _form_request("/", [])
+    assert await routes.rmm_companies(request, {"id": 9}) == ({1, 2}, {1})
+    assert await routes.rmm_companies(request, {"id": 9, "is_super_admin": True}) == (None, None)
+    scope = await routes.overview_scope(request, {"id": 9}, 1, True, "all")
+    assert scope.view == "all" and scope.company_ids == [1, 2] and scope.writable == {1}
+    scope = await routes.overview_scope(request, {"id": 9}, 1, True, "company")
+    assert scope.company_ids == [1] and scope.can_view_all
 
 
 def _render(**context):
@@ -195,7 +259,7 @@ def _render(**context):
 @pytest.mark.anyio
 async def test_patching_page_shows_devices_updates_and_install_dialog(sqlite_db):
     await _fleet(sqlite_db)
-    html = _render(fleet=await overview.overview(1))
+    html = _render(fleet=await overview.overview([1]))
     assert 'id="patch-overview"' in html and 'id="missing-updates"' in html
     assert 'action="/rmm/patching/scan"' in html and 'action="/rmm/patching/install"' in html
     assert 'href="/assets/10#windows-updates"' in html and "Not scanned yet" in html
@@ -203,8 +267,13 @@ async def test_patching_page_shows_devices_updates_and_install_dialog(sqlite_db)
     assert "data-patch-updates-data" in html and "Every company</a>" not in html
     assert "&lt;b&gt;Edge&lt;/b&gt;" in html and "<b>Edge</b>" not in html.split("data-patch-updates-data")[0]
 
-    html = _render(fleet=await overview.overview(None), view="all", is_super_admin=True)
+    html = _render(fleet=await overview.overview(None), view="all", is_super_admin=True, can_view_all=True)
     assert "Every company</a>" in html and "Other" in html and 'name="view" value="all"' in html
+
+    # A technician who sees both companies but manages only Contoso.
+    html = _render(fleet=await overview.overview([1, 2], writable={1}), view="all", can_view_all=True, can_act=True)
+    assert "Every company</a>" in html and "View only" in html and "2 companies" in html
+    assert html.count('name="agent_ids"') == 2  # PC-01 and PC-02, not OTHER-PC
 
     html = _render(fleet={"devices": [], "updates": [], "counts": {}}, can_edit=False)
     assert "No Windows devices in this company" in html and "No scans yet" in html
