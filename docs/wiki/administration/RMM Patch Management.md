@@ -10,6 +10,43 @@ before installing applications. Devices need HTTPS access to
 `https://community.chocolatey.org/install.ps1`, its package downloads and the
 enabled company feeds. If installation or source sync fails, applications are not installed.
 
+## Overview: devices and missing updates
+
+**Patch management** opens on an overview of the Windows devices in the selected
+company. Super admins can switch between **This company** and **Every company**
+to see every company's devices together.
+
+- **Devices** lists each Windows device with what its latest Windows Update scan
+  found: *Up to date*, *Updates missing*, *Important updates missing* (security
+  or critical updates), *Not scanned yet* or *Scan problem*. Chips show when a
+  device is offline, waiting for a restart, has a scan or patch job waiting, or
+  has blocked updates. A scan older than two days is marked *Out of date*.
+- **Missing updates** lists every update those devices reported as missing,
+  grouped by KB number so the editions and architectures of one update appear
+  once, with how many devices need it and how many can install it.
+
+### Scan devices now
+
+Devices scan once a day. For a quick refresh, select **Scan all devices** in the
+page header, or tick devices in **Devices** and select **Scan selected**. Each
+device scans the next time it collects work, usually within a few minutes;
+offline devices scan when they next connect, within a day. Devices that already
+have a scan waiting are not asked twice.
+
+### Install chosen updates on many devices
+
+In **Missing updates**, tick one or more updates and select **Install
+selected…**. Choose the devices to install on and whether they may restart,
+then select **Install**. Each device gets one patch job with the chosen updates
+it is missing. Devices cannot be chosen when the updates are blocked for them,
+need someone at the device, or a patch job is already waiting. Restarts happen
+as soon as the installs finish, after the warning you choose. Results appear in
+**Scripts → Run history**, and each device scans again when it finishes.
+
+The same actions are available to API clients at `GET /api/rmm/patching/overview`,
+`POST /api/rmm/patching/scan` and `POST /api/rmm/patching/install` (add
+`view=all` for every company, super admins only).
+
 ## Start with a policy template
 
 In **Patch management**, select **Browse templates**, then **Use template** to
