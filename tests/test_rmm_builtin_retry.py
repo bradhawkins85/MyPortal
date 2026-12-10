@@ -77,7 +77,7 @@ async def test_kept_values_are_purged_after_the_retention_window(sqlite_db, monk
     await rmm_scripts.purge_replay_values(later)
     assert (await repo.get_run(failed))["can_replay"] is False
     # The tick job runs the purge at most hourly.
-    monkeypatch.setattr(rmm_scripts, "_last_replay_purge", None)
+    monkeypatch.setattr(rmm_scripts, "_replay_purge_state", {})
     purge = AsyncMock()
     monkeypatch.setattr(repo, "purge_replay_values", purge)
     await rmm_scripts.purge_replay_values(later)
