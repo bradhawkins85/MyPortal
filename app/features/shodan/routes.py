@@ -201,7 +201,8 @@ async def check_address(request: Request):
         result = await shodan_service.check_company_address(
             company_id, target["ip"], purpose=shodan_service.PURPOSE_MANUAL, user_id=user.get("id"), settings=settings)
     except shodan_service.ShodanError as exc:
-        return flash_redirect(PAGE_PATH, str(exc), "error")
+        log_warning("Shodan request failed", company_id=company_id, ip=target["ip"], error=str(exc))
+        return flash_redirect(PAGE_PATH, shodan_service.public_message(exc.reason), "error")
     await audit_service.record(action="shodan.check", request=request, user_id=user.get("id"),
                                entity_type="company", entity_id=company_id, metadata={"ip": target["ip"]})
     new = len(result.get("new_services") or [])
@@ -224,7 +225,8 @@ async def rescan_address(request: Request):
     try:
         await shodan_service.request_rescan(target["ip"], company_id=company_id, user_id=user.get("id"))
     except shodan_service.ShodanError as exc:
-        return flash_redirect(PAGE_PATH, str(exc), "error")
+        log_warning("Shodan request failed", company_id=company_id, ip=target["ip"], error=str(exc))
+        return flash_redirect(PAGE_PATH, shodan_service.public_message(exc.reason), "error")
     await audit_service.record(action="shodan.rescan", request=request, user_id=user.get("id"),
                                entity_type="company", entity_id=company_id, metadata={"ip": target["ip"]})
     return flash_redirect(
@@ -363,8 +365,9 @@ async def admin_add_rule(request: Request):
         return flash_redirect(ADMIN_PATH + "#rules", "Choose whether to include or exclude the address.", "error")
     try:
         network = shodan_service.parse_network(str(form.get("network") or ""))
-    except ValueError as exc:
-        return flash_redirect(ADMIN_PATH + "#rules", str(exc), "error")
+    except ValueError:
+        return flash_redirect(ADMIN_PATH + "#rules", "Enter a valid address or range, no larger than a /16 "
+                                                     "(IPv4) or /32 (IPv6), such as 203.0.113.0/24.", "error")
     company_raw = str(form.get("company_id") or "").strip()
     company_id = int(company_raw) if company_raw.isdigit() else None
     if company_id is not None:

@@ -629,7 +629,7 @@ async def test_fail2ban_reputation_endpoint_maps_errors(monkeypatch):
         return {"id": 1, "is_super_admin": True}, None
 
     async def exhausted(ip, *, user_id, refresh=False):
-        raise svc.BudgetExhausted("used up")
+        raise svc.BudgetExhausted("budget", detail="internal detail")
 
     monkeypatch.setattr(main, "_require_super_admin_page", admin)
     monkeypatch.setattr(svc, "fail2ban_reputation", exhausted)
@@ -642,6 +642,9 @@ async def test_fail2ban_reputation_endpoint_maps_errors(monkeypatch):
                        "query_string": b""}, receive)
     response = await handlers.admin_fail2ban_reputation(request)
     assert response.status_code == 429
+    body = json.loads(response.body)
+    assert body == {"detail": svc.ERROR_MESSAGES["budget"]}
+    assert "internal detail" not in response.body.decode()
 
 
 def test_pack_loads_and_reloads_cleanly(monkeypatch):

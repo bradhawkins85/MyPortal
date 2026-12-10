@@ -167,12 +167,12 @@ async def admin_fail2ban_reputation(request: Request):
     refresh = bool((payload or {}).get("refresh"))
     try:
         result = await shodan_service.fail2ban_reputation(raw, user_id=user.get("id"), refresh=refresh)
-    except ValueError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=400)
-    except shodan_service.BudgetExhausted as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=429)
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
     except shodan_service.ShodanError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=503)
+        log_warning("Shodan reputation check failed", ip=raw, error=str(exc))
+        code = 429 if isinstance(exc, shodan_service.BudgetExhausted) else 503
+        return JSONResponse({"detail": shodan_service.public_message(exc.reason)}, status_code=code)
     response = JSONResponse(result)
     response.headers["Cache-Control"] = "no-store"
     return response

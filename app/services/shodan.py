@@ -121,15 +121,43 @@ TAG_LABELS = {
 }
 
 
-class ShodanError(RuntimeError):
-    """A lookup could not be made; the message is safe to show admins.
+ERROR_MESSAGES = {
+    "no_key": "Set SHODAN_API_KEY in the .env file to use Shodan.",
+    "unreachable": "Couldn't reach Shodan. Try again later.",
+    "bad_key": "Shodan rejected the API key. Check SHODAN_API_KEY.",
+    "rate_limited": "Shodan is rate limiting requests. Try again in a minute.",
+    "server_error": "Shodan is having problems. Try again later.",
+    "http_error": "Shodan refused the request. The MyPortal log has the details.",
+    "unreadable": "Shodan sent an answer MyPortal couldn't read.",
+    "budget": "This month's Shodan credits for this kind of check are used up. They reset on the 1st (UTC).",
+    "scan_budget": "No Shodan scan credits are left this month (SHODAN_MONTHLY_SCAN_CREDITS).",
+    "module": "Turn on the Shodan module in Admin -> Modules first.",
+    "switched_off": "Fail2ban reputation checks are switched off on Admin -> Shodan.",
+    "private": "Shodan only knows about public addresses.",
+    "excluded": "This address is excluded from Shodan checks on Admin -> Shodan.",
+}
+GENERIC_ERROR = "Shodan couldn't be checked. The MyPortal log has the details."
 
-    ``spent`` is true when Shodan answered, so the request counts as a credit.
+
+def public_message(reason: str | None) -> str:
+    """The fixed text shown to users for an error reason."""
+
+    return ERROR_MESSAGES.get(str(reason or ""), GENERIC_ERROR)
+
+
+class ShodanError(RuntimeError):
+    """A lookup could not be made.
+
+    ``reason`` keys :data:`ERROR_MESSAGES`, the only text shown to users;
+    ``detail`` goes to the log. ``spent`` is true when Shodan answered, so
+    the request counts as a credit.
     """
 
-    def __init__(self, message: str, *, spent: bool = False) -> None:
-        super().__init__(message)
+    def __init__(self, reason: str, *, spent: bool = False, detail: str | None = None) -> None:
+        super().__init__(f"{public_message(reason)}{f' ({detail})' if detail else ''}")
+        self.reason = reason
         self.spent = spent
+        self.detail = detail
 
 
 class BudgetExhausted(ShodanError):
@@ -511,7 +539,7 @@ def assess_reputation(status: str | None, summary: Mapping[str, Any] | None) -> 
 # --------------------------------------------------------------------------- #
 
 _request_lock = asyncio.Lock()
-_last_request = 0.0
+_throttle = {"last_request": 0.0}
 
 
 def api_key() -> str:
@@ -535,12 +563,11 @@ async def module_enabled() -> bool:
 async def _request(method: str, path: str, *, data: Mapping[str, Any] | None = None) -> httpx.Response:
     """Call Shodan, at most once per :data:`REQUEST_INTERVAL_SECONDS`."""
 
-    global _last_request
     key = api_key()
     if not key:
-        raise ShodanError("Set SHODAN_API_KEY in the .env file to use Shodan.")
+        raise ShodanError("no_key")
     async with _request_lock:
-        wait = _last_request + REQUEST_INTERVAL_SECONDS - time.monotonic()
+        wait = _throttle["last_request"] + REQUEST_INTERVAL_SECONDS - time.monotonic()
         if wait > 0:
             await asyncio.sleep(wait)
         try:
@@ -548,23 +575,23 @@ async def _request(method: str, path: str, *, data: Mapping[str, Any] | None = N
                 return await client.request(method, f"{_base_url()}{path}", params={"key": key}, data=data)
         except httpx.HTTPError as exc:
             # The URL carries the key, so never pass httpx's message on.
-            raise ShodanError(f"Couldn't reach Shodan ({type(exc).__name__}).") from None
+            raise ShodanError("unreachable", detail=type(exc).__name__) from None
         finally:
-            _last_request = time.monotonic()
+            _throttle["last_request"] = time.monotonic()
 
 
 def _error_for(response: httpx.Response) -> ShodanError:
     if response.status_code == 401:
-        return ShodanError("Shodan rejected the API key. Check SHODAN_API_KEY.")
+        return ShodanError("bad_key")
     if response.status_code == 429:
-        return ShodanError("Shodan is rate limiting requests. Try again in a minute.")
+        return ShodanError("rate_limited")
     if response.status_code >= 500:
-        return ShodanError(f"Shodan is having problems (HTTP {response.status_code}). Try again later.")
+        return ShodanError("server_error", detail=f"HTTP {response.status_code}")
     try:
         detail = str(response.json().get("error") or "")[:200]
     except ValueError:
         detail = ""
-    return ShodanError(f"Shodan returned HTTP {response.status_code}{': ' + detail if detail else ''}.", spent=True)
+    return ShodanError("http_error", spent=True, detail=f"HTTP {response.status_code}{': ' + detail if detail else ''}")
 
 
 async def fetch_host(ip: str) -> tuple[str, dict[str, Any] | None]:
@@ -578,7 +605,7 @@ async def fetch_host(ip: str) -> tuple[str, dict[str, Any] | None]:
     try:
         payload = response.json()
     except ValueError:
-        raise ShodanError("Shodan sent an answer MyPortal couldn't read.", spent=True) from None
+        raise ShodanError("unreadable", spent=True) from None
     return "found", summarise_host(payload if isinstance(payload, Mapping) else {})
 
 
@@ -590,13 +617,16 @@ async def api_info() -> dict[str, Any] | None:
     try:
         response = await _request("GET", "/api-info")
     except ShodanError as exc:
-        return {"error": str(exc)}
+        log_warning("Shodan account details unavailable", error=str(exc))
+        return {"error": public_message(exc.reason)}
     if response.status_code != 200:
-        return {"error": str(_error_for(response))}
+        error = _error_for(response)
+        log_warning("Shodan account details unavailable", error=str(error))
+        return {"error": public_message(error.reason)}
     try:
         data = response.json()
     except ValueError:
-        return {"error": "Shodan sent an answer MyPortal couldn't read."}
+        return {"error": public_message("unreadable")}
     limits = data.get("usage_limits") if isinstance(data.get("usage_limits"), Mapping) else {}
     return {
         "plan": _text(data.get("plan"), 64),
@@ -638,9 +668,7 @@ async def lookup(
         PURPOSE_FAIL2BAN: budget["fail2ban_available"],
     }.get(purpose, budget["manual_available"])
     if allowance <= 0:
-        raise BudgetExhausted(
-            "This month's Shodan credits for this kind of check are used up. They reset on the 1st (UTC)."
-        )
+        raise BudgetExhausted("budget")
     try:
         status, summary = await fetch_host(ip)
     except ShodanError as exc:
@@ -661,7 +689,7 @@ async def request_rescan(ip: str, *, company_id: int | None, user_id: int | None
     now = utcnow()
     budget = await _budget(now)
     if budget["scan_available"] <= 0:
-        raise BudgetExhausted("No Shodan scan credits are left this month (SHODAN_MONTHLY_SCAN_CREDITS).")
+        raise BudgetExhausted("scan_budget")
     response = await _request("POST", "/shodan/scan", data={"ips": ip})
     await repo.record_usage(credit_type=CREDIT_SCAN, purpose=PURPOSE_RESCAN, ip=ip, company_id=company_id,
                             user_id=user_id, now=now)
@@ -902,15 +930,11 @@ async def fail2ban_reputation(raw_ip: str, *, user_id: int | None, refresh: bool
         raise ValueError("Enter a valid IP address.")
     state = await fail2ban_state()
     if not state["enabled"]:
-        raise ShodanError({
-            "module": "Turn on the Shodan module in Admin -> Modules first.",
-            "switched_off": "Fail2ban reputation checks are switched off on Admin -> Shodan.",
-            "no_key": "Set SHODAN_API_KEY in the .env file to use Shodan.",
-        }[state["reason"]])
+        raise ShodanError(str(state["reason"]))
     if not is_public(ip):
-        raise ShodanError("Shodan only knows about public addresses.")
+        raise ShodanError("private")
     if not fail2ban_allowed(ip, await repo.list_rules()):
-        raise ShodanError("This address is excluded from Shodan checks on Admin -> Shodan.")
+        raise ShodanError("excluded")
     now = utcnow()
     cached = (await repo.get_results([ip])).get(ip)
     fresh = cached and cached["status"] in ("found", "not_found") and cached["looked_up_at"] \
