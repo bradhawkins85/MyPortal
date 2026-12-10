@@ -604,7 +604,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         key = (finding["vendor"], finding["product"])
         group = groups.setdefault(key, {
             "vendor": key[0], "product": key[1], "names": set(), "versions": set(), "devices": {},
-            "cves": {}, "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
+            "companies": set(), "cves": {}, "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
         })
         group["names"].add(finding["software_name"])
         if finding.get("software_version"):
@@ -612,7 +612,10 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         group["devices"][finding.get("asset_id") or f"agent-{finding['agent_id']}"] = {
             "asset_id": finding.get("asset_id"), "label": _device_label(finding),
             "version": finding.get("software_version"),
+            "company_id": finding.get("company_id"), "company_name": finding.get("company_name"),
         }
+        if finding.get("company_name"):
+            group["companies"].add(str(finding["company_name"]))
         cve = group["cves"].setdefault(finding["cve_id"], {
             "cve_id": finding["cve_id"], "score": float(finding["cvss_score"]) if finding.get("cvss_score") is not None else None,
             "severity": finding.get("severity") or "none", "summary": finding.get("summary") or "",
@@ -635,6 +638,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
             "name": sorted(group["names"], key=len)[0],
             "versions": sorted(group["versions"], key=version_key),
             "devices": sorted(group["devices"].values(), key=lambda item: item["label"].casefold()),
+            "companies": sorted(group["companies"], key=str.casefold),
             "cves": [{**cve, "devices": sorted(cve["devices"])} for cve in cves],
             "open_count": len(open_cves),
             "accepted_count": len(cves) - len(open_cves),
@@ -663,11 +667,15 @@ def summarise(groups: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "software": sum(1 for group in groups if group["open_count"])}
 
 
-async def company_report(company_id: int) -> dict[str, Any]:
+async def company_report(company_id: int | None) -> dict[str, Any]:
+    """The vulnerability report for one company, or for every company when ``company_id`` is None."""
+
     findings = await repo.list_findings(company_id=company_id)
     ranges = await repo.list_product_ranges({(item["vendor"], item["product"]) for item in findings})
     groups = group_by_software(findings, ranges)
-    return {"groups": groups, "summary": summarise(groups),
+    summary = summarise(groups)
+    summary["companies"] = len({company for group in groups if group["open_count"] for company in group["companies"]})
+    return {"groups": groups, "summary": summary,
             "exceptions": await repo.list_exceptions(company_id), "state": await repo.get_state()}
 
 

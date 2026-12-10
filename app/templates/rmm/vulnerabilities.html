@@ -23,7 +23,8 @@
   </div>
 {% endblock %}
 {% block header_actions %}
-  {{ page_header_actions(([{"label": "Sync and mappings", "type": "link", "href": "/rmm/vulnerabilities/settings"}] if is_super_admin else []) + [{"label": "Patch management", "type": "link", "href": "/rmm/patching"}], menu_id="rmm-vulnerability-actions") }}
+  {% set scope_action = ([{"label": ("This company only" if every_company else "Every company"), "type": "link", "href": ("/rmm/vulnerabilities" if every_company else "/rmm/vulnerabilities?scope=all")}] if is_super_admin else []) %}
+  {{ page_header_actions(scope_action + ([{"label": "Sync and mappings", "type": "link", "href": "/rmm/vulnerabilities/settings"}] if is_super_admin else []) + [{"label": "Patch management", "type": "link", "href": "/rmm/patching"}], menu_id="rmm-vulnerability-actions") }}
 {% endblock %}
 {% block content %}
 {% set summary = report.summary %}
@@ -34,7 +35,13 @@
     {"label": "High", "value": summary.counts.high, "variant": ("warning" if summary.counts.high else "neutral")},
     {"label": "Medium and low", "value": summary.counts.medium + summary.counts.low + summary.counts.none, "variant": "info"},
     {"label": "Devices affected", "value": summary.devices, "variant": "neutral"},
-  ], total=summary.software, total_label="Vulnerable apps") }}
+  ] + ([{"label": "Companies affected", "value": summary.companies, "variant": "neutral"}] if every_company else []), total=summary.software, total_label="Vulnerable apps") }}
+
+  {% if every_company %}
+  <div class="alert alert--info admin-grid__full" role="status">
+    Showing vulnerable software across every company. To accept a risk or raise a ticket, <a href="/rmm/vulnerabilities">switch to one company</a>.
+  </div>
+  {% endif %}
 
   {% if not report.state.nvd_synced_at %}
   <div class="alert alert--info admin-grid__full" role="status">
@@ -45,13 +52,13 @@
   <section class="card card--panel admin-grid__full" aria-labelledby="vuln-list-heading">
     <div class="card__header"><div>
       <h2 class="card__title" id="vuln-list-heading">Vulnerable software</h2>
-      <p class="card__subtitle">Third-party apps on this company's devices with known CVEs, worst first. Updating the app fixes every CVE listed for it. Windows and Office are covered by Windows updates; Linux distribution packages are left out because distributions patch them without changing the version.</p>
+      <p class="card__subtitle">Third-party apps on {{ "every company's" if every_company else "this company's" }} devices with known CVEs, worst first. Updating the app fixes every CVE listed for it. Windows and Office are covered by Windows updates; Linux distribution packages are left out because distributions patch them without changing the version.</p>
     </div></div>
     {% if report.groups %}
-      <ul class="vuln-list" data-vuln-list>{% for group in report.groups %}{{ vuln_ui.software_card(group, severity_labels, can_edit=can_edit, csrf_token=csrf_token) }}{% endfor %}</ul>
+      <ul class="vuln-list" data-vuln-list>{% for group in report.groups %}{{ vuln_ui.software_card(group, severity_labels, can_edit=can_edit, csrf_token=csrf_token, show_companies=every_company) }}{% endfor %}</ul>
       <p class="empty-state" data-vuln-no-results hidden>Nothing matches. Try another name or filter.</p>
     {% else %}
-      <p class="empty-state">No known vulnerabilities in this company's mapped software.{% if report.state.nvd_synced_at %} Last checked <span data-utc="{{ report.state.nvd_synced_at.isoformat() if report.state.nvd_synced_at.isoformat is defined else report.state.nvd_synced_at }}Z">{{ report.state.nvd_synced_at }}</span>.{% endif %}</p>
+      <p class="empty-state">No known vulnerabilities in {{ "any company's" if every_company else "this company's" }} mapped software.{% if report.state.nvd_synced_at %} Last checked <span data-utc="{{ report.state.nvd_synced_at.isoformat() if report.state.nvd_synced_at.isoformat is defined else report.state.nvd_synced_at }}Z">{{ report.state.nvd_synced_at }}</span>.{% endif %}</p>
     {% endif %}
   </section>
 
@@ -65,7 +72,7 @@
       {% for item in report.exceptions %}
       <li class="vuln-exception">
         <div>
-          <strong>{{ item.cve_id or "Every CVE" }}</strong> in {{ item.vendor }}:{{ item.product }}
+          <strong>{{ item.cve_id or "Every CVE" }}</strong> in {{ item.vendor }}:{{ item.product }}{% if every_company and item.company_name %} <span class="rmm-chip">{{ item.company_name }}</span>{% endif %}
           <p class="vuln-exception__reason">{{ item.reason }}</p>
           <span class="text-muted">{% if item.created_by_email %}By {{ item.created_by_email }} · {% endif %}{% if item.expires_at %}until <span data-utc="{{ item.expires_at.isoformat() if item.expires_at.isoformat is defined else item.expires_at }}Z">{{ item.expires_at }}</span>{% else %}no expiry{% endif %}</span>
         </div>

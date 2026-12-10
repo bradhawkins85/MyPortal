@@ -309,12 +309,13 @@ _FINDING_SELECT = (
     "f.software_version, f.status, f.first_seen_at, f.last_seen_at, f.resolved_at, "
     "c.cvss_score, c.severity, c.summary, c.published_at, "
     "k.date_added AS kev_added, k.due_date AS kev_due, k.known_ransomware, k.required_action AS kev_action, "
-    "a.name AS asset_name, g.hostname "
+    "a.name AS asset_name, g.hostname, co.name AS company_name "
     "FROM vuln_findings f "
     "JOIN vuln_cves c ON c.cve_id = f.cve_id "
     "LEFT JOIN vuln_kev k ON k.cve_id = f.cve_id "
     "LEFT JOIN assets a ON a.id = f.asset_id "
-    "LEFT JOIN rmm_agents g ON g.id = f.agent_id"
+    "LEFT JOIN rmm_agents g ON g.id = f.agent_id "
+    "LEFT JOIN companies co ON co.id = f.company_id"
 )
 
 
@@ -339,8 +340,9 @@ async def list_findings(*, company_id: int | None = None, asset_id: int | None =
 
 async def list_exceptions(company_id: int | None = None) -> list[dict[str, Any]]:
     sql = ("SELECT e.id, e.company_id, e.vendor, e.product, e.cve_id, e.reason, e.expires_at, e.created_by_user_id, "
-           "e.created_at, u.email AS created_by_email FROM vuln_exceptions e "
-           "LEFT JOIN users u ON u.id = e.created_by_user_id")
+           "e.created_at, u.email AS created_by_email, co.name AS company_name FROM vuln_exceptions e "
+           "LEFT JOIN users u ON u.id = e.created_by_user_id "
+           "LEFT JOIN companies co ON co.id = e.company_id")
     params: tuple[Any, ...] = ()
     if company_id is not None:
         sql += " WHERE e.company_id = %s"
