@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+
+{% macro utc(value, fallback="Never") -%}
+  {%- if value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}{{ fallback }}{%- endif -%}
+{%- endmacro %}
+
+{% set o = overview %}
+{% set b = o.budget %}
+{% set s = o.settings %}
+
+{% block title %}Shodan{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/shodan.css') }}">{% endblock %}
+{% block header_title %}Shodan{% endblock %}
+{% block header_meta %}
+  <span class="muted">Credits reset {{ utc(o.resets_at) }}. {{ o.scheduled_count }} address{{ 'es' if o.scheduled_count != 1 else '' }} on the monthly schedule, {{ o.remaining_due }} still due this month.</span>
+{% endblock %}
+{% block header_actions %}
+  {% set run_action = [{"label": "Run schedule now", "type": "form", "action": "/admin/shodan/run", "variant": "primary"}] if (o.module_enabled and o.configured and s.company_scanning_enabled) else [] %}
+  {{ page_header_actions(run_action + [{"label": "Fail2ban", "type": "link", "href": "/admin/fail2ban"}, {"label": "Modules", "type": "link", "href": "/admin/modules"}], menu_id="shodan-admin-actions") }}
+{% endblock %}
+
+{% block content %}
+<div class="admin-grid shodan-page">
+  {% if not o.module_enabled %}
+  <div class="alert alert--warning admin-grid__full" role="status">The Shodan module is off. Turn it on in <a href="/admin/modules">Modules</a> to start scanning.</div>
+  {% endif %}
+  {% if not o.configured %}
+  <div class="alert alert--warning admin-grid__full" role="status">Add <code>SHODAN_API_KEY</code> to the .env file (from your Shodan account page) and restart MyPortal.</div>
+  {% endif %}
+  {% for warning in o.warnings %}
+  <div class="alert alert--warning admin-grid__full" role="status">{{ warning }}</div>
+  {% endfor %}
+
+  {{ counter_strip([
+    {"label": "Used", "value": b.used, "variant": ("danger" if b.percent_used >= 90 else ("warning" if b.percent_used >= 75 else "neutral"))},
+    {"label": "Left", "value": b.remaining, "variant": "info"},
+    {"label": "Free for the schedule", "value": b.schedule_available, "variant": "neutral", "title": "Credits the monthly schedule may still use, after the reserve and Fail2ban's share"},
+    {"label": "Reserve", "value": b.reserve, "variant": "neutral", "title": "Held back for manual checks and new addresses"},
+  ], total=b.total, total_label="Credits this month") }}
+
+  <section class="card card--panel" aria-labelledby="shodan-credits-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-credits-heading">Credits this month</h2>
+      <p class="card__subtitle">MyPortal counts one credit per lookup and stops at your plan's limits, set in the .env file.</p>
+    </div></div>
+    <div class="card__body">
+      <div class="shodan-meter" role="img" aria-label="{{ b.used }} of {{ b.total }} credits used">
+        <span class="shodan-meter__fill shodan-meter__fill--{{ 'danger' if b.percent_used >= 90 else ('warning' if b.percent_used >= 75 else 'ok') }}" style="width: {{ b.percent_used }}%"></span>
+      </div>
+      <dl class="shodan-stats">
+        {% for item in b.by_purpose %}
+        <div><dt>{{ item.label }}</dt><dd>{{ item.used }}</dd></div>
+        {% endfor %}
+        <div><dt>Fail2ban limit</dt><dd>{{ b.fail2ban_limit if b.fail2ban_limit else "Shares what's left" }}</dd></div>
+        <div><dt>Rescans (scan credits)</dt><dd>{% if b.scan_total %}{{ b.scan_used }} of {{ b.scan_total }}{% else %}Off{% endif %}</dd></div>
+        <div><dt>Address limit</dt><dd>{{ o.plan.monitored_ips }}</dd></div>
+      </dl>
+      <p class="muted">Every scheduled address is checked at least once a month. The schedule spreads the work evenly and finishes {{ o.finish_days_early }} days before the month ends; it never uses the reserve or Fail2ban's share, so those stay free for manual checks, new addresses and reputation checks.</p>
+      {% if o.api_info %}
+        {% if o.api_info.error %}
+        <p class="shodan-note" role="status">Shodan's own account figures aren't available: {{ o.api_info.error }}</p>
+        {% else %}
+        <h3 class="shodan-subheading">Your Shodan account</h3>
+        <dl class="shodan-stats">
+          <div><dt>Plan</dt><dd>{{ o.api_info.plan or "—" }}</dd></div>
+          <div><dt>Query credits left</dt><dd>{{ o.api_info.query_credits if o.api_info.query_credits is not none else "—" }}{% if o.api_info.limit_query_credits %} of {{ o.api_info.limit_query_credits }}{% endif %}</dd></div>
+          <div><dt>Scan credits left</dt><dd>{{ o.api_info.scan_credits if o.api_info.scan_credits is not none else "—" }}{% if o.api_info.limit_scan_credits %} of {{ o.api_info.limit_scan_credits }}{% endif %}</dd></div>
+          <div><dt>Monitored addresses</dt><dd>{{ o.api_info.monitored_ips if o.api_info.monitored_ips is not none else "—" }}{% if o.api_info.limit_monitored_ips %} of {{ o.api_info.limit_monitored_ips }}{% endif %}</dd></div>
+        </dl>
+        {% endif %}
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="shodan-switches-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-switches-heading">What uses credits</h2>
+      <p class="card__subtitle">Both features share the month's credits. Switch either off to save credits for the other.</p>
+    </div></div>
+    <form method="post" action="/admin/shodan/settings" class="card__body shodan-settings">
+      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+      <label class="shodan-toggle">
+        <input type="checkbox" name="company_scanning_enabled" {% if s.company_scanning_enabled %}checked{% endif %}>
+        <span><strong>Company scanning</strong><span class="muted">Check each company's public addresses on the monthly schedule, and let technicians check one now.</span></span>
+      </label>
+      <label class="shodan-toggle">
+        <input type="checkbox" name="fail2ban_lookups_enabled" {% if s.fail2ban_lookups_enabled %}checked{% endif %}>
+        <span><strong>Fail2ban reputation checks</strong><span class="muted">Offer <em>Check reputation</em> on the Fail2ban page to help decide whether to block an address.</span></span>
+      </label>
+      <label class="shodan-toggle">
+        <input type="checkbox" name="ticket_new_services" {% if s.ticket_new_services %}checked{% endif %}>
+        <span><strong>Raise tickets for new services</strong><span class="muted">The default for every company; each company's Internet exposure page can override it.</span></span>
+      </label>
+      <fieldset class="shodan-choice">
+        <legend class="form-label">Which company addresses to scan</legend>
+        <label class="shodan-choice__card">
+          <input type="radio" name="scope_mode" value="detected" {% if s.scope_mode != "included" %}checked{% endif %}>
+          <span><strong>Every detected address</strong><span class="muted">All public addresses devices report, except those you exclude below.</span></span>
+        </label>
+        <label class="shodan-choice__card">
+          <input type="radio" name="scope_mode" value="included" {% if s.scope_mode == "included" %}checked{% endif %}>
+          <span><strong>Only included addresses</strong><span class="muted">Just the addresses and ranges you include below, such as known office connections.</span></span>
+        </label>
+      </fieldset>
+      <div><button type="submit" class="button button--primary">Save changes</button></div>
+    </form>
+  </section>
+
+  <section class="card card--panel admin-grid__full" id="rules" aria-labelledby="shodan-rules-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-rules-heading">Include and exclude addresses</h2>
+      <p class="card__subtitle">Exclusions always win and also stop Fail2ban reputation checks when they apply to every company. Including a single address for a company adds it even if no device reports it.</p>
+    </div></div>
+    <div class="card__body">
+      {% if o.rules %}
+      <ul class="shodan-rules">
+        {% for rule in o.rules %}
+        <li class="shodan-rule">
+          <span class="status status--{{ 'success' if rule.action == 'include' else 'danger' }}">{{ "Include" if rule.action == "include" else "Exclude" }}</span>
+          <code>{{ rule.network }}</code>
+          <span class="shodan-chip">{{ rule.company_name or "Every company" }}</span>
+          {% if rule.note %}<span class="muted">{{ rule.note }}</span>{% endif %}
+          <form method="post" action="/admin/shodan/rules/{{ rule.id }}/delete" class="shodan-rule__remove" data-confirm="Remove the rule for {{ rule.network }}?">
+            {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+            <button type="submit" class="button button--ghost button--small">Remove<span class="visually-hidden"> rule for {{ rule.network }}</span></button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty-state">No rules yet, so {% if s.scope_mode == "included" %}nothing is scanned. Include your known office addresses to start.{% else %}every detected public address is scanned.{% endif %}</p>
+      {% endif %}
+
+      <form method="post" action="/admin/shodan/rules" class="shodan-rule-form">
+        {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+        <fieldset class="shodan-segmented">
+          <legend class="form-label">Rule</legend>
+          <label><input type="radio" name="action" value="exclude" checked> Exclude</label>
+          <label><input type="radio" name="action" value="include"> Include</label>
+        </fieldset>
+        <div class="form-field">
+          <label class="form-label" for="shodan-rule-network">Address or range</label>
+          <input class="form-input" id="shodan-rule-network" name="network" required maxlength="64" placeholder="203.0.113.10 or 203.0.113.0/24">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="shodan-rule-company">Company <span class="muted">optional</span></label>
+          <select class="form-input" id="shodan-rule-company" name="company_id">
+            <option value="">Every company</option>
+            {% for company in companies %}<option value="{{ company.id }}">{{ company.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="shodan-rule-note">Note <span class="muted">optional</span></label>
+          <input class="form-input" id="shodan-rule-note" name="note" maxlength="255" placeholder="Head office fibre">
+        </div>
+        <div><button type="submit" class="button button--primary">+ Add rule</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="shodan-targets-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-targets-heading">Company addresses</h2>
+      <p class="card__subtitle">Every public address MyPortal knows for a company, and whether it is on the monthly schedule.</p>
+    </div></div>
+    {% if o.targets %}
+    <div class="table-wrapper">
+      <table class="table">
+        <caption class="visually-hidden">Company addresses and their Shodan schedule</caption>
+        <thead><tr><th scope="col">Company</th><th scope="col">Address</th><th scope="col">Scan</th><th scope="col">Last checked</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          {% for t in o.targets %}
+          <tr>
+            <td>{{ t.company_name }}</td>
+            <td><code>{{ t.ip }}</code>{% if t.source != "Detected" %} <span class="muted">({{ t.source | lower }})</span>{% endif %}</td>
+            <td>
+              {%- if not t.in_scope -%}<span class="status status--neutral">Skipped</span> <span class="muted">{{ t.scope_reason }}</span>
+              {%- elif t.over_limit -%}<span class="status status--warning">Over limit</span>
+              {%- elif t.done_this_month -%}<span class="status status--success">Done this month</span>
+              {%- else -%}<span class="status status--info">Due this month</span>{%- endif -%}
+            </td>
+            <td>{{ utc(t.looked_up_at) }}</td>
+            <td>{% if t.assessment %}<span class="status status--{{ t.assessment.level }}">{{ t.assessment.label }}</span>{% else %}—{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty-state">No company addresses yet. They appear once tray agents report their public IP, or when you include an address for a company above.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

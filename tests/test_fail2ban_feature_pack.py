@@ -11,7 +11,12 @@ from app.features.fail2ban import PACK
 from app.features.fail2ban import handlers as fail2ban_handlers
 from app.features.fail2ban import routes as fail2ban_routes
 
-EXPECTED = {("HEAD", "/admin/fail2ban"), ("GET", "/admin/fail2ban"), ("GET", "/admin/fail2ban/address")}
+EXPECTED = {
+    ("HEAD", "/admin/fail2ban"),
+    ("GET", "/admin/fail2ban"),
+    ("GET", "/admin/fail2ban/address"),
+    ("POST", "/admin/fail2ban/reputation"),
+}
 
 
 def _routes_for(app: FastAPI) -> set[tuple[str, str]]:
@@ -23,7 +28,7 @@ def _routes_for(app: FastAPI) -> set[tuple[str, str]]:
     }
 
 
-def test_fail2ban_pack_is_view_only():
+def test_fail2ban_pack_routes():
     declared = {
         (method, route.path) for router in PACK.routers for route in router.routes for method in route.methods
     }

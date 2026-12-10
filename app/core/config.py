@@ -1310,6 +1310,49 @@ class Settings(BaseSettings):
         min_length=1,
     )
 
+    # Shodan integration. The key and the plan's monthly limits live in the
+    # environment; on/off switches and address rules live on /admin/shodan.
+    shodan_api_key: str | None = Field(default=None, validation_alias="SHODAN_API_KEY")
+    shodan_base_url: str = Field(default="https://api.shodan.io", validation_alias="SHODAN_BASE_URL")
+    shodan_monthly_query_credits: int = Field(
+        default=100,
+        ge=0,
+        validation_alias="SHODAN_MONTHLY_QUERY_CREDITS",
+        description="Host lookups MyPortal may make each calendar month (one credit per lookup).",
+    )
+    shodan_monthly_scan_credits: int = Field(
+        default=0,
+        ge=0,
+        validation_alias="SHODAN_MONTHLY_SCAN_CREDITS",
+        description="On-demand rescans MyPortal may request each month (one scan credit per address).",
+    )
+    shodan_monitored_ip_limit: int = Field(
+        default=16,
+        ge=0,
+        validation_alias="SHODAN_MONITORED_IP_LIMIT",
+        description="Most company addresses kept on the monthly scan schedule.",
+    )
+    shodan_reserve_percent: int = Field(
+        default=10,
+        ge=0,
+        le=90,
+        validation_alias="SHODAN_RESERVE_PERCENT",
+        description="Share of monthly credits the schedule never uses, kept for manual checks and new addresses.",
+    )
+    shodan_fail2ban_monthly_limit: int = Field(
+        default=0,
+        ge=0,
+        validation_alias="SHODAN_FAIL2BAN_MONTHLY_LIMIT",
+        description="Most credits Fail2ban reputation checks may use each month; 0 shares whatever the schedule leaves.",
+    )
+    shodan_cache_days: int = Field(
+        default=7,
+        ge=1,
+        le=31,
+        validation_alias="SHODAN_CACHE_DAYS",
+        description="Days a Fail2ban reputation result is reused before it is looked up again.",
+    )
+
     # Huntress integration. Credentials are kept in environment variables so the
     # module exposes only an enable/disable toggle in the modules admin UI.
     huntress_api_key: str | None = Field(

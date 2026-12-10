@@ -30,4 +30,19 @@ router.add_api_route(
 )
 
 
+router.add_api_route(
+    "/admin/fail2ban/reputation",
+    handlers.admin_fail2ban_reputation,
+    methods=["POST"],
+    summary="Shodan reputation for one address",
+    description=(
+        "Super admins only. JSON body `{\"ip\": \"203.0.113.5\", \"refresh\": false}`. Returns Shodan's "
+        "tags, open ports and CVEs for the address with a Block / Review / No flags verdict. A result younger "
+        "than SHODAN_CACHE_DAYS is reused; otherwise one query credit from the Fail2ban share is spent. "
+        "Fails with 503 when the Shodan module or Fail2ban checks are off, and 429 when the month's credits "
+        "are used up."
+    ),
+)
+
+
 __all__ = ["router"]

@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+
+{% macro utc(value, fallback="Never") -%}
+  {%- if value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}{{ fallback }}{%- endif -%}
+{%- endmacro %}
+
+{% set totals = report.totals %}
+{% set company_name = company.name if company and company.name is defined else (company.get('name') if company else '') %}
+
+{% block title %}Internet exposure{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/shodan.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Internet exposure</span>
+    {% if report.addresses %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="shodan-search">Find an address, port or service</label>
+      <input id="shodan-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find an address, port or service" data-shodan-search />
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_meta %}
+  <span class="muted">What the internet can see on {{ company_name or "this company" }}'s public addresses, from Shodan.</span>
+{% endblock %}
+{% block header_actions %}
+  {{ page_header_actions(([{"label": "Shodan settings", "type": "link", "href": "/admin/shodan"}] if is_super_admin else []) + [{"label": "Assets", "type": "link", "href": "/assets"}], menu_id="shodan-actions") }}
+{% endblock %}
+
+{% block content %}
+<div class="admin-grid shodan-page">
+  {{ counter_strip([
+    {"label": "At risk", "value": totals.at_risk, "variant": ("danger" if totals.at_risk else "neutral"), "title": "Addresses with high-severity CVEs, risky services or malicious tags"},
+    {"label": "Open ports", "value": totals.ports, "variant": "info"},
+    {"label": "Known CVEs", "value": totals.vulns, "variant": ("warning" if totals.vulns else "neutral")},
+    {"label": "New services", "value": totals.new, "variant": ("warning" if totals.new else "neutral"), "title": "Services first seen in the last 30 days"},
+  ], total=totals.addresses, total_label="Public addresses") }}
+
+  {% if not report.module_enabled %}
+  <div class="alert alert--info admin-grid__full" role="status">The Shodan module is off, so these results aren't kept up to date.{% if is_super_admin %} Turn it on in <a href="/admin/modules">Modules</a>.{% endif %}</div>
+  {% elif not report.configured %}
+  <div class="alert alert--info admin-grid__full" role="status">Shodan isn't set up yet: <code>SHODAN_API_KEY</code> is missing from the .env file.</div>
+  {% elif not report.settings.company_scanning_enabled %}
+  <div class="alert alert--info admin-grid__full" role="status">Company scanning is switched off to save Shodan credits, so these are the last saved results.{% if is_super_admin %} Turn it back on in <a href="/admin/shodan">Shodan settings</a>.{% endif %}</div>
+  {% endif %}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="shodan-list-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-list-heading">Public addresses</h2>
+      <p class="card__subtitle">Addresses this company's devices report as their internet connection, plus any an admin added. Each one in scope is checked at least once a month; worst first.</p>
+    </div></div>
+    {% if report.addresses %}
+    <ul class="shodan-list" data-shodan-list>
+      {% for address in report.addresses %}
+      {% set a = address.assessment %}
+      {% set s = address.summary or {} %}
+      <li class="shodan-address shodan-address--{{ a.level }}" data-shodan-item
+          data-search="{{ address.ip }} {{ address.assets | join(' ') }} {{ s.org or '' }} {% for svc in address.services %}{{ svc.port }} {{ svc.product or '' }} {% endfor %}">
+        <article aria-labelledby="shodan-address-{{ loop.index }}">
+          <header class="shodan-address__header">
+            <div class="shodan-address__title-row">
+              <h3 class="shodan-address__title" id="shodan-address-{{ loop.index }}"><code>{{ address.ip }}</code></h3>
+              <span class="status status--{{ a.level }}">{{ a.label }}</span>
+            </div>
+            {% if can_edit and address.in_scope %}
+            <details class="shodan-menu" data-floating-menu>
+              <summary class="button button--ghost button--small" aria-label="Actions for {{ address.ip }}">Actions <span aria-hidden="true">▾</span></summary>
+              <div class="shodan-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ address.ip }}">
+                <form method="post" action="/shodan/check">
+                  {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+                  <input type="hidden" name="ip" value="{{ address.ip }}">
+                  <button type="submit" class="shodan-menu__item" role="menuitem">Check now <span class="muted">(1 credit)</span></button>
+                </form>
+                {% if budget.scan_total %}
+                <form method="post" action="/shodan/rescan">
+                  {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+                  <input type="hidden" name="ip" value="{{ address.ip }}">
+                  <button type="submit" class="shodan-menu__item" role="menuitem">Ask Shodan to rescan <span class="muted">(1 scan credit)</span></button>
+                </form>
+                {% endif %}
+              </div>
+            </details>
+            {% endif %}
+          </header>
+
+          <ul class="shodan-chips" aria-label="About this address">
+            <li class="shodan-chip">{{ address.source }}</li>
+            {% if address.assets %}<li class="shodan-chip" title="{{ address.assets | join(', ') }}">{{ address.assets | length }} device{{ 's' if address.assets | length != 1 else '' }}</li>{% endif %}
+            {% if s.org %}<li class="shodan-chip">{{ s.org }}</li>{% endif %}
+            {% if not address.in_scope %}<li class="shodan-chip shodan-chip--muted">Not scanned: {{ address.scope_reason | lower }}</li>
+            {% elif address.over_limit %}<li class="shodan-chip shodan-chip--warning">Over the plan's address limit</li>
+            {% elif address.next_due %}<li class="shodan-chip">Next check: {{ address.next_due | lower }}</li>{% endif %}
+            <li class="shodan-chip">Checked {{ utc(address.looked_up_at, "never") }}</li>
+          </ul>
+
+          {% if a.reasons %}
+          <ul class="shodan-reasons">{% for reason in a.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+          {% endif %}
+
+          {% if address.services %}
+          <div class="table-wrapper">
+            <table class="table shodan-services">
+              <caption class="visually-hidden">Services Shodan saw on {{ address.ip }}</caption>
+              <thead><tr><th scope="col">Port</th><th scope="col">Service</th><th scope="col" class="shodan-optional">Details</th><th scope="col">First seen</th></tr></thead>
+              <tbody>
+                {% for svc in address.services %}
+                <tr>
+                  <td><code>{{ svc.port }}/{{ svc.transport }}</code></td>
+                  <td>
+                    {{ [svc.product, svc.version] | select | join(" ") or svc.module or "Unknown" }}
+                    {% if svc.risky %}<span class="status status--danger" title="{{ svc.risky }} should rarely face the internet">Risky</span>{% endif %}
+                    {% if svc.is_new %}<span class="status status--warning">New</span>{% endif %}
+                  </td>
+                  <td class="shodan-optional">
+                    {%- if svc.title %}{{ svc.title }}{% endif -%}
+                    {%- if svc.cert_expired %} <span class="status status--warning">Certificate expired</span>{% endif -%}
+                    {%- if not svc.title and not svc.cert_expired %}—{% endif -%}
+                  </td>
+                  <td>{{ utc(svc.first_seen_at, "—") }}{% if svc.ticket_id %} · <a href="/admin/tickets/{{ svc.ticket_id }}">Ticket</a>{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+
+          {% if s.vulns %}
+          <details class="shodan-vulns">
+            <summary>{{ s.vulns | length }} known CVE{{ 's' if s.vulns | length != 1 else '' }}</summary>
+            <ul class="shodan-vulns__list">
+              {% for vuln in s.vulns[:50] %}
+              <li>
+                <a href="https://nvd.nist.gov/vuln/detail/{{ vuln.id | urlencode }}" target="_blank" rel="noopener noreferrer">{{ vuln.id }}</a>
+                {% if vuln.cvss is not none %}<span class="status status--{{ 'danger' if vuln.cvss >= 7 else ('warning' if vuln.cvss >= 4 else 'info') }}">CVSS {{ vuln.cvss }}</span>{% endif %}
+                {% if vuln.ports %}<span class="muted">port {{ vuln.ports | join(', ') }}</span>{% endif %}
+                {% if vuln.summary %}<p class="shodan-vulns__summary">{{ vuln.summary }}</p>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% if s.vulns | length > 50 %}<p class="muted">Showing the 50 most severe.</p>{% endif %}
+          </details>
+          {% endif %}
+
+          {% if address.tags %}<p class="muted shodan-tags">Shodan tags: {{ address.tags | join(", ") }}</p>{% endif %}
+        </article>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="empty-state" data-shodan-no-results hidden>Nothing matches. Try another address, port or service.</p>
+    {% else %}
+    <p class="empty-state">No public addresses yet. They appear once this company's devices report their internet connection through the tray agent{% if is_super_admin %}, or when you <a href="/admin/shodan#rules">add one</a>{% endif %}.</p>
+    {% endif %}
+  </section>
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="shodan-tickets-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="shodan-tickets-heading">Tickets for new services</h2>
+      <p class="card__subtitle">Raise a ticket when Shodan sees a service on one of this company's addresses that wasn't there at the previous check. Currently <strong>{{ "on" if report.ticket_effective else "off" }}</strong>.</p>
+    </div></div>
+    <form method="post" action="/shodan/tickets" class="shodan-ticket-form">
+      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
+      <fieldset class="shodan-segmented"{% if not can_edit %} disabled{% endif %}>
+        <legend class="visually-hidden">Raise tickets for new services</legend>
+        {% set current = "default" if report.ticket_override is none else ("on" if report.ticket_override else "off") %}
+        <label><input type="radio" name="ticket_new_services" value="default" {% if current == "default" %}checked{% endif %}> Use the default ({{ "on" if report.settings.ticket_new_services else "off" }})</label>
+        <label><input type="radio" name="ticket_new_services" value="on" {% if current == "on" %}checked{% endif %}> Always</label>
+        <label><input type="radio" name="ticket_new_services" value="off" {% if current == "off" %}checked{% endif %}> Never</label>
+      </fieldset>
+      {% if can_edit %}<button type="submit" class="button button--primary button--small">Save</button>{% endif %}
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('/static/js/shodan.js') }}" defer></script>
+{% endblock %}
