@@ -62,7 +62,7 @@ def test_patching_editor_is_a_section_with_a_save_bar():
     )
 
     assert 'data-ae-initial="editor" data-ae-form="patch-policy-form"' in html
-    for key in ("policies", "editor", "blocked-updates", "chocolatey-sources"):
+    for key in ("overview", "missing-updates", "policies", "editor", "blocked-updates", "chocolatey-sources"):
         assert f'data-ae-section="{key}"' in html and f'data-ae-link="{key}"' in html, key
     assert re.search(r'<form class="ce-section__body form rmm-check-form" id="patch-policy-form"', html)
     assert 'form="patch-policy-form"' in html and "data-ae-discard" in html

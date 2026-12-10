@@ -254,3 +254,100 @@ async def list_agents_due(*, run_source: str, received_before: datetime, request
         (seen_after, received_before, requested_before, run_source, int(limit)),
     )
     return [dict(row) for row in rows or []]
+
+
+# --------------------------------------------------------------------------- #
+# Patch overview across devices
+# --------------------------------------------------------------------------- #
+
+_FLEET_DEVICE_COLUMNS = (
+    "g.id AS agent_id, g.company_id, g.asset_id, g.hostname, g.agent_uid, g.os, g.status, g.last_seen_utc, "
+    "a.name AS asset_name, c.name AS company_name, w.received_at, w.scanned_at, w.scan_requested_at, "
+    "w.missing_checked_at, w.update_source, w.reboot_pending, w.missing_count, w.errors_json"
+)
+
+
+async def list_fleet_devices(company_id: int | None) -> list[dict[str, Any]]:
+    """Active Windows agents with their latest Windows Update scan: one company's,
+    or every company that is not archived when ``company_id`` is ``None``."""
+
+    if company_id is None:
+        rows = await db.fetch_all(
+            "SELECT " + _FLEET_DEVICE_COLUMNS + " FROM rmm_agents g "  # nosec B608 - fixed fragments
+            "JOIN companies c ON c.id = g.company_id LEFT JOIN assets a ON a.id = g.asset_id "
+            "LEFT JOIN rmm_windows_update_scans w ON w.agent_id = g.id "
+            "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+            "ORDER BY c.name, a.name, g.hostname, g.id"
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT " + _FLEET_DEVICE_COLUMNS + " FROM rmm_agents g "  # nosec B608 - fixed fragments
+            "JOIN companies c ON c.id = g.company_id LEFT JOIN assets a ON a.id = g.asset_id "
+            "LEFT JOIN rmm_windows_update_scans w ON w.agent_id = g.id "
+            "WHERE g.status = 'active' AND g.company_id = %s AND LOWER(g.os) = 'windows' "
+            "ORDER BY a.name, g.hostname, g.id",
+            (company_id,),
+        )
+    return [_scan_row(dict(row)) for row in rows or []]
+
+
+async def list_fleet_missing(company_id: int | None) -> list[dict[str, Any]]:
+    """Every missing update on the devices :func:`list_fleet_devices` returns."""
+
+    columns = (
+        "u.agent_id, u.update_id, u.title, u.kb, u.classification, u.severity, u.size_bytes, u.released_on, "
+        "u.is_interactive, u.is_optional, u.first_seen_at"
+    )
+    if company_id is None:
+        rows = await db.fetch_all(
+            "SELECT " + columns + " FROM rmm_windows_updates u "  # nosec B608 - fixed fragments
+            "JOIN rmm_agents g ON g.id = u.agent_id JOIN companies c ON c.id = g.company_id "
+            "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+            "ORDER BY u.agent_id, u.id"
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT " + columns + " FROM rmm_windows_updates u "  # nosec B608 - fixed fragments
+            "JOIN rmm_agents g ON g.id = u.agent_id "
+            "WHERE g.status = 'active' AND g.company_id = %s AND LOWER(g.os) = 'windows' "
+            "ORDER BY u.agent_id, u.id",
+            (company_id,),
+        )
+    return [dict(row) for row in rows or []]
+
+
+async def list_blocks_for_fleet(company_id: int | None) -> list[dict[str, Any]]:
+    """Blocks that can reach the devices of one company, or of every company."""
+
+    if company_id is None:
+        rows = await db.fetch_all(
+            "SELECT id, company_id, asset_id, kb, update_id FROM rmm_windows_update_blocks ORDER BY id"
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT id, company_id, asset_id, kb, update_id FROM rmm_windows_update_blocks "
+            "WHERE (company_id IS NULL AND asset_id IS NULL) OR company_id = %s ORDER BY id",
+            (company_id,),
+        )
+    return [dict(row) for row in rows or []]
+
+
+async def active_update_runs(now: datetime | None = None) -> dict[str, set[int]]:
+    """Agents with a Windows Update scan or a patch job waiting or running.
+
+    Patch jobs follow :func:`app.repositories.rmm_patching.has_active_run`: a
+    queued job past its window no longer counts."""
+
+    now = now or _utcnow()
+    rows = await db.fetch_all(
+        "SELECT DISTINCT agent_id, run_source FROM rmm_script_runs "
+        "WHERE agent_id IS NOT NULL AND ("
+        "(run_source = 'update_scan' AND status IN ('queued', 'dispatched', 'running')) "
+        "OR (run_source = 'patch' AND (status IN ('dispatched', 'running') "
+        "OR (status = 'queued' AND (expires_at IS NULL OR expires_at > %s)))))",
+        (now,),
+    )
+    active: dict[str, set[int]] = {"update_scan": set(), "patch": set()}
+    for row in rows or []:
+        active.setdefault(str(row["run_source"]), set()).add(int(row["agent_id"]))
+    return active
