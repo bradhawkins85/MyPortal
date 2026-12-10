@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,18 +20,19 @@ MIGRATION = Path("migrations/637_csat_sampling_and_rule_sets.sql")
 
 
 def _settings(**overrides):
-    values = {"enabled": True, "delay_minutes": 0, "low_score_threshold": 2, "expiry_days": 14, "enabled_at": None}
+    values = {"enabled": True, "low_score_threshold": 2, "expiry_days": 14, "enabled_at": None}
     values.update(overrides)
     return csat_service.CsatSettings(**values)
 
 
-def _rule(rule_id, conditions, *, enabled=True, percentage=None, name=None):
+def _rule(rule_id, conditions, *, enabled=True, percentage=100, delay=60, name=None):
     return {
         "id": rule_id,
         "name": name or f"Rule {rule_id}",
         "enabled": enabled,
         "conditions": conditions,
         "send_percentage": percentage,
+        "delay_minutes": delay,
     }
 
 
@@ -76,18 +77,13 @@ def test_migration_runs_on_sqlite_after_the_csat_tables():
 # ---------------------------------------------------------------------------
 
 
-def test_settings_form_clamps_send_percentage():
-    assert csat_service.parse_settings_form({"send_percentage": "150"}, _settings()).send_percentage == 100
-    assert csat_service.parse_settings_form({"send_percentage": "-3"}, _settings()).send_percentage == 0
-    assert csat_service.parse_settings_form({"send_percentage": "25"}, _settings()).send_percentage == 25
-    kept = csat_service.parse_settings_form({}, _settings(send_percentage=40))
-    assert kept.send_percentage == 40
-
-
-@pytest.mark.asyncio
-async def test_load_settings_defaults_send_percentage_to_every_ticket(monkeypatch):
-    monkeypatch.setattr(csat_repo, "get_settings", AsyncMock(return_value={"enabled": 1}))
-    assert (await csat_service.load_settings()).send_percentage == 100
+def test_settings_no_longer_hold_a_share_or_wait():
+    fields = set(csat_service.CsatSettings.__dataclass_fields__)
+    assert "send_percentage" not in fields and "delay_minutes" not in fields
+    source = Path("app/templates/admin/csat.html").read_text(encoding="utf-8")
+    settings_form = source[source.index('action="/admin/csat/settings"'):]
+    assert 'name="send_percentage"' not in settings_form
+    assert 'name="delay_minutes"' not in settings_form
 
 
 # ---------------------------------------------------------------------------
@@ -165,32 +161,50 @@ def test_api_may_send_an_automation_filter_object():
         csat_service.validate_conditions("not a filter")
 
 
-def test_parse_rule_set_form_reads_name_rows_and_percentage():
+def test_parse_rule_set_form_reads_name_rows_share_and_wait():
     form = {
         "name": "  Printer   tickets ",
         "description": "",
         "enabled": "1",
         "conditions_json": json.dumps([{"field": "ticket.category", "operator": "equals", "value": "Printers"}]),
-        "percentage_mode": "custom",
         "send_percentage": "25",
+        "delay_minutes": "1440",
     }
     parsed = csat_service.parse_rule_set_form(form)
     assert parsed.name == "Printer tickets"
     assert parsed.description is None and parsed.enabled
     assert parsed.send_percentage == 25
+    assert parsed.delay_minutes == 1440
     assert parsed.conditions == {"all": [{"match": {"ticket.category": "Printers"}}]}
-    default = csat_service.parse_rule_set_form({**form, "percentage_mode": "default", "enabled": None})
-    assert default.send_percentage is None and not default.enabled
+    defaults = csat_service.parse_rule_set_form({**form, "send_percentage": "", "delay_minutes": "", "enabled": None})
+    assert defaults.send_percentage == 100 and defaults.delay_minutes == 60 and not defaults.enabled
 
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"name": ""}, {"conditions_json": "{nope"}, {"send_percentage": "101"}, {"send_percentage": "half"}],
+    [
+        {"name": ""},
+        {"conditions_json": "{nope"},
+        {"send_percentage": "101"},
+        {"send_percentage": "half"},
+        {"delay_minutes": "-1"},
+        {"delay_minutes": str(7 * 24 * 60 + 1)},
+        {"delay_minutes": "soon"},
+    ],
 )
 def test_parse_rule_set_form_rejects_bad_input(overrides):
-    form = {"name": "R", "conditions_json": "[]", "percentage_mode": "custom", "send_percentage": "10", **overrides}
+    form = {"name": "R", "conditions_json": "[]", "send_percentage": "10", "delay_minutes": "30", **overrides}
     with pytest.raises(csat_service.RuleSetError):
         csat_service.parse_rule_set_form(form)
+
+
+@pytest.mark.parametrize(
+    ("minutes", "text"),
+    [(0, "straight away"), (1, "1 minute"), (45, "45 minutes"), (60, "1 hour"), (90, "1 hour 30 minutes"),
+     (1440, "1 day"), (1440 * 2 + 360, "2 days 6 hours")],
+)
+def test_describe_delay(minutes, text):
+    assert csat_service.describe_delay(minutes) == text
 
 
 def test_describe_rule_set_in_plain_english():
@@ -219,45 +233,42 @@ def test_describe_rule_set_in_plain_english():
 # ---------------------------------------------------------------------------
 
 
-def test_without_rule_sets_every_ticket_is_eligible_at_the_default_share():
-    assert csat_service.choose(_context(), [], default_percentage=100).selected
-    assert not csat_service.choose(_context(), [], default_percentage=0).selected
-    assert csat_service.choose(_context(), [], default_percentage=30, roll=29).selected
-    assert not csat_service.choose(_context(), [], default_percentage=30, roll=30).selected
-
-
-def test_disabled_rule_sets_are_ignored():
-    rules = [_rule(1, {"match": {"ticket.category": "Printers"}}, enabled=False)]
-    assert csat_service.choose(_context(category="Email"), rules, default_percentage=100).selected
-
-
-def test_tickets_matching_no_rule_set_are_not_surveyed():
-    rules = [_rule(1, {"all": [{"match": {"ticket.category": "Printers"}}]})]
-    choice = csat_service.choose(_context(category="Email"), rules, default_percentage=100)
+def test_without_rule_sets_no_ticket_is_surveyed():
+    choice = csat_service.choose(_context(category="Printers"), [])
     assert not choice.selected and choice.rule_set_id is None
     assert "Did not match" in choice.reason
 
 
-def test_first_matching_rule_set_decides_the_share():
+def test_disabled_rule_sets_are_ignored():
+    rules = [_rule(1, {}, enabled=False)]
+    assert not csat_service.choose(_context(category="Email"), rules).selected
+
+
+def test_tickets_matching_no_rule_set_are_not_surveyed():
+    rules = [_rule(1, {"all": [{"match": {"ticket.category": "Printers"}}]})]
+    choice = csat_service.choose(_context(category="Email"), rules)
+    assert not choice.selected and choice.rule_set_id is None
+
+
+def test_excluded_companies_are_never_surveyed_even_when_a_rule_matches():
+    rules = [_rule(1, {})]
+    choice = csat_service.choose(_context(company_id=3), rules, company_excluded=True, roll=0)
+    assert not choice.selected and choice.rule_set_id is None
+    assert "company" in choice.reason
+
+
+def test_first_matching_rule_set_decides_the_share_and_wait():
     rules = [
-        _rule(1, {"all": [{"match": {"ticket.sla_breached": True}}]}, percentage=100),
-        _rule(2, {"all": [{"match": {"ticket.category": "Printers"}}]}, percentage=10),
+        _rule(1, {"all": [{"match": {"ticket.sla_breached": True}}]}, percentage=100, delay=0),
+        _rule(2, {"all": [{"match": {"ticket.category": "Printers"}}]}, percentage=10, delay=2880),
     ]
-    breached = csat_service.choose(
-        _context(category="Printers", sla_breached=True), rules, default_percentage=50, roll=90
-    )
-    assert breached.selected and breached.rule_set_id == 1
-    sampled_out = csat_service.choose(
-        _context(category="Printers", sla_breached=False), rules, default_percentage=50, roll=10
-    )
+    breached = csat_service.choose(_context(category="Printers", sla_breached=True), rules, roll=90)
+    assert breached.selected and breached.rule_set_id == 1 and breached.delay_minutes == 0
+    picked = csat_service.choose(_context(category="Printers", sla_breached=False), rules, roll=5)
+    assert picked.selected and picked.rule_set_id == 2 and picked.delay_minutes == 2880
+    sampled_out = csat_service.choose(_context(category="Printers", sla_breached=False), rules, roll=10)
     assert not sampled_out.selected and sampled_out.rule_set_id == 2
     assert "10%" in sampled_out.reason
-
-
-def test_rule_set_without_its_own_share_uses_the_default():
-    rules = [_rule(1, {"all": [{"match": {"ticket.category": "Printers"}}]})]
-    assert csat_service.choose(_context(category="Printers"), rules, default_percentage=40, roll=39).selected
-    assert not csat_service.choose(_context(category="Printers"), rules, default_percentage=40, roll=40).selected
 
 
 def test_example_rule_sets_from_the_request():
@@ -278,7 +289,7 @@ def test_example_rule_sets_from_the_request():
     base = {"category": "Email", "has_billable_time": False, "sla_breached": True, "company_id": 1, "subject": "Hi"}
 
     def chosen(**changes):
-        return csat_service.choose(_context(**{**base, **changes}), rules, default_percentage=100).rule_set_id
+        return csat_service.choose(_context(**{**base, **changes}), rules).rule_set_id
 
     assert chosen() is None
     assert chosen(category="Printers") == 1
@@ -289,50 +300,138 @@ def test_example_rule_sets_from_the_request():
 
 
 def test_a_rule_set_with_no_conditions_matches_everything():
-    assert csat_service.choose(_context(), [_rule(5, {}, percentage=20)], default_percentage=100, roll=5).rule_set_id == 5
+    assert csat_service.choose(_context(), [_rule(5, {}, percentage=20)], roll=5).rule_set_id == 5
 
 
 @pytest.mark.asyncio
-async def test_due_surveys_record_tickets_that_are_not_picked(monkeypatch):
-    monkeypatch.setattr(csat_service, "load_settings", AsyncMock(return_value=_settings(send_percentage=0)))
-    monkeypatch.setattr(csat_repo, "list_due_tickets", AsyncMock(return_value=[{"id": 4, "company_id": 2}]))
+async def test_unmatched_tickets_are_recorded_and_never_sent(monkeypatch):
+    monkeypatch.setattr(csat_service, "load_settings", AsyncMock(return_value=_settings()))
+    monkeypatch.setattr(
+        csat_repo, "list_undecided_tickets", AsyncMock(return_value=[{"id": 4, "company_id": 2}])
+    )
     monkeypatch.setattr(csat_repo, "list_rule_sets", AsyncMock(return_value=[]))
     claim = AsyncMock(return_value=9)
     monkeypatch.setattr(csat_repo, "claim_ticket", claim)
     mark = AsyncMock()
     monkeypatch.setattr(csat_repo, "mark_not_selected", mark)
-    send = AsyncMock()
-    monkeypatch.setattr(csat_service, "send_survey", send)
+    monkeypatch.setattr(csat_repo, "list_scheduled_due", AsyncMock(return_value=[]))
     context = AsyncMock()
     monkeypatch.setattr(csat_service, "ticket_rule_context", context)
 
     assert await csat_service.send_due_surveys(datetime(2026, 12, 1)) == {"not_selected": 1}
-    send.assert_not_awaited()
-    context.assert_not_awaited()  # no rule sets: the ticket context is not needed
-    assert claim.await_args.kwargs["ticket_id"] == 4
+    context.assert_not_awaited()  # no rule sets: nothing to match against
+    assert claim.await_args.kwargs["status"] == "pending"
     assert mark.await_args.args[0] == 9
 
 
 @pytest.mark.asyncio
-async def test_due_surveys_send_matching_tickets_with_their_rule_set(monkeypatch):
+async def test_matching_tickets_are_scheduled_after_their_rule_sets_wait(monkeypatch):
+    now = datetime(2026, 12, 1, 12, 0)
+    resolved = datetime(2026, 12, 1, 11, 0)
     monkeypatch.setattr(csat_service, "load_settings", AsyncMock(return_value=_settings()))
     monkeypatch.setattr(
-        csat_repo, "list_due_tickets", AsyncMock(return_value=[{"id": 1}, {"id": 2}])
+        csat_repo,
+        "list_undecided_tickets",
+        AsyncMock(return_value=[{"id": 1, "status_changed_at": resolved}, {"id": 2, "status_changed_at": resolved}]),
     )
-    rules = [_rule(3, {"all": [{"match": {"ticket.category": "Printers"}}]})]
+    rules = [
+        _rule(3, {"all": [{"match": {"ticket.category": "Printers"}}]}, delay=1440),
+        _rule(4, {"all": [{"match": {"ticket.category": "Email"}}]}, delay=0),
+    ]
     monkeypatch.setattr(csat_repo, "list_rule_sets", AsyncMock(return_value=rules))
     contexts = {1: _context(category="Printers"), 2: _context(category="Email")}
     monkeypatch.setattr(
         csat_service, "ticket_rule_context", AsyncMock(side_effect=lambda ticket_id, now=None: contexts[ticket_id])
     )
-    send = AsyncMock(return_value="sent")
-    monkeypatch.setattr(csat_service, "send_survey", send)
-    monkeypatch.setattr(csat_repo, "claim_ticket", AsyncMock(return_value=20))
-    monkeypatch.setattr(csat_repo, "mark_not_selected", AsyncMock())
+    claim = AsyncMock(side_effect=[20, 21])
+    monkeypatch.setattr(csat_repo, "claim_ticket", claim)
+    monkeypatch.setattr(csat_repo, "list_scheduled_due", AsyncMock(return_value=[]))
 
-    assert await csat_service.send_due_surveys(datetime(2026, 12, 1)) == {"sent": 1, "not_selected": 1}
-    assert send.await_args.args[0] == {"id": 1}
-    assert send.await_args.kwargs["rule_set_id"] == 3
+    assert await csat_service.send_due_surveys(now) == {"scheduled": 2}
+    first, second = (call.kwargs for call in claim.await_args_list)
+    assert first["status"] == "scheduled" and first["rule_set_id"] == 3
+    assert first["send_after"] == resolved + timedelta(days=1) and first["resolved_at"] == resolved
+    assert second["rule_set_id"] == 4 and second["send_after"] == resolved
+
+
+def _scheduled(**overrides):
+    row = {
+        "survey_id": 30,
+        "id": 8,
+        "status": "resolved",
+        "resolved_at": datetime(2026, 12, 1, 9, 0),
+        "status_changed_at": datetime(2026, 12, 1, 9, 0),
+        "send_after": datetime(2026, 12, 1, 10, 0),
+        "merged_into_ticket_id": None,
+        "company_excluded": 0,
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_scheduled_survey_is_sent_once_its_wait_is_over(monkeypatch):
+    deliver = AsyncMock(return_value="sent")
+    monkeypatch.setattr(csat_service, "deliver_survey", deliver)
+    row = _scheduled()
+    assert await csat_service._send_scheduled(row, _settings(), now=datetime(2026, 12, 1, 10, 5)) == "sent"
+    assert deliver.await_args.args[0] == 30
+
+
+@pytest.mark.asyncio
+async def test_scheduled_survey_is_not_sent_once_its_company_is_excluded(monkeypatch):
+    deliver = AsyncMock()
+    monkeypatch.setattr(csat_service, "deliver_survey", deliver)
+    mark = AsyncMock()
+    monkeypatch.setattr(csat_repo, "mark_not_selected", mark)
+    outcome = await csat_service._send_scheduled(
+        _scheduled(company_excluded=1), _settings(), now=datetime(2026, 12, 1, 10, 5)
+    )
+    assert outcome == "not_selected"
+    deliver.assert_not_awaited()
+    assert mark.await_args.args == (30, "Its company is not surveyed.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes",
+    [{"status": "open"}, {"status_changed_at": datetime(2026, 12, 1, 9, 30)}, {"merged_into_ticket_id": 99}],
+)
+async def test_scheduled_survey_is_released_when_the_ticket_was_reopened(monkeypatch, changes):
+    deliver = AsyncMock()
+    monkeypatch.setattr(csat_service, "deliver_survey", deliver)
+    release = AsyncMock()
+    monkeypatch.setattr(csat_repo, "release_scheduled", release)
+    outcome = await csat_service._send_scheduled(_scheduled(**changes), _settings(), now=datetime(2026, 12, 1, 10, 5))
+    assert outcome == "released"
+    release.assert_awaited_once_with(30)
+    deliver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_survey_that_is_long_overdue_is_dropped(monkeypatch):
+    monkeypatch.setattr(csat_service, "deliver_survey", AsyncMock())
+    mark = AsyncMock()
+    monkeypatch.setattr(csat_repo, "mark_not_selected", mark)
+    now = datetime(2026, 12, 1, 10, 0) + csat_service.SEND_WINDOW + timedelta(minutes=1)
+    assert await csat_service._send_scheduled(_scheduled(), _settings(), now=now) == "not_selected"
+
+
+@pytest.mark.asyncio
+async def test_undecided_and_scheduled_queries_check_company_exclusions(monkeypatch):
+    calls: list[str] = []
+
+    async def record_all(sql, params=None):
+        calls.append(sql)
+        return []
+
+    monkeypatch.setattr(db, "fetch_all", record_all)
+    await csat_repo.list_undecided_tickets(resolved_after=datetime(2026, 1, 1), limit=5)
+    await csat_repo.list_scheduled_due(now=datetime(2026, 1, 1), limit=5)
+    undecided, scheduled = calls
+    assert "csat_company_exclusions" in undecided and "x.company_id IS NULL" in undecided
+    assert "csat_company_exclusions" in scheduled and "company_excluded" in scheduled
+    assert "s.status = 'scheduled'" in scheduled
 
 
 @pytest.mark.asyncio
@@ -386,7 +485,10 @@ async def test_rule_set_queries_bind_every_value(monkeypatch):
     monkeypatch.setattr(db, "fetch_all", record_all)
     monkeypatch.setattr(db, "execute", record)
     monkeypatch.setattr(db, "execute_returning_lastrowid", AsyncMock(side_effect=lambda sql, params: calls.append((sql, params)) or 4))
-    kwargs = {"name": "R", "description": None, "enabled": True, "conditions": {"all": []}, "send_percentage": 5}
+    kwargs = {
+        "name": "R", "description": None, "enabled": True, "conditions": {"all": []}, "send_percentage": 5,
+        "delay_minutes": 30,
+    }
     assert await csat_repo.create_rule_set(**kwargs) == 4
     await csat_repo.update_rule_set(4, **kwargs)
     await csat_repo.delete_rule_set(4)
@@ -394,11 +496,14 @@ async def test_rule_set_queries_bind_every_value(monkeypatch):
     await csat_repo.get_rule_set(4)
     await csat_repo.list_ticket_categories()
     await csat_repo.mark_not_selected(4, "reason")
+    await csat_repo.release_scheduled(4)
+    await csat_repo.claim_ticket(ticket_id=1, company_id=2, technician_user_id=3, status="scheduled")
     for sql, params in calls:
         assert sql.count("%s") == len(params)
     insert = next(params for sql, params in calls if sql.startswith("INSERT INTO csat_rule_sets"))
     assert insert[3] == 3  # appended after the last position
     assert json.loads(insert[4]) == {"all": []}
+    assert insert[6] == 30
 
 
 @pytest.mark.asyncio
@@ -527,3 +632,65 @@ def test_admin_page_template_compiles_with_rule_sets():
     assert 'name="send_percentage"' in source
     assert 'id="csat-rule-builder-config"' in source
     assert template is not None
+
+
+# ---------------------------------------------------------------------------
+# Migration 638: rule sets own the share and the wait
+# ---------------------------------------------------------------------------
+
+DELAY_MIGRATION = Path("migrations/638_csat_rule_set_delay.sql")
+
+
+def _csat_db(*, enabled: int, rules: list[tuple[str, int | None]]) -> sqlite3.Connection:
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE companies (id INTEGER PRIMARY KEY)")
+    connection.execute("CREATE TABLE tickets (id INTEGER PRIMARY KEY)")
+    connection.execute(
+        "CREATE TABLE message_templates (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT, "
+        "description TEXT, content_type TEXT, content TEXT)"
+    )
+
+    def run(path: Path) -> None:
+        adapted = db._adapt_sql_for_sqlite(path.read_text(encoding="utf-8"))
+        for statement in db._split_sql_statements(adapted):
+            connection.execute(statement.replace("INSERT IGNORE INTO", "INSERT OR IGNORE INTO"))
+
+    run(Path("migrations/578_ticket_csat_surveys.sql"))
+    run(MIGRATION)
+    connection.execute("UPDATE csat_settings SET enabled = ?, delay_minutes = 120, send_percentage = 40", (enabled,))
+    for name, percentage in rules:
+        connection.execute(
+            "INSERT INTO csat_rule_sets (name, conditions, send_percentage) VALUES (?, '{}', ?)", (name, percentage)
+        )
+    run(DELAY_MIGRATION)
+    return connection
+
+
+def test_delay_migration_header():
+    sql = DELAY_MIGRATION.read_text(encoding="utf-8")
+    assert sql.startswith("-- phase: expand")
+    assert "ADD COLUMN IF NOT EXISTS delay_minutes" in sql
+    assert "ADD COLUMN IF NOT EXISTS send_after" in sql
+
+
+def test_delay_migration_moves_the_global_share_and_wait_onto_rule_sets():
+    connection = _csat_db(enabled=1, rules=[("Printers", None), ("SLA", 100)])
+    rows = connection.execute("SELECT name, send_percentage, delay_minutes FROM csat_rule_sets ORDER BY id").fetchall()
+    assert rows == [("Printers", 40, 120), ("SLA", 100, 120)]
+
+
+def test_delay_migration_keeps_surveying_every_ticket_where_there_were_no_rules():
+    connection = _csat_db(enabled=1, rules=[])
+    assert connection.execute(
+        "SELECT name, enabled, conditions, send_percentage, delay_minutes FROM csat_rule_sets"
+    ).fetchall() == [("All resolved tickets", 1, "{}", 40, 120)]
+    connection.execute("INSERT INTO tickets (id) VALUES (1)")
+    connection.execute(
+        "INSERT INTO ticket_csat_surveys (ticket_id, status, send_after, resolved_at) "
+        "VALUES (1, 'scheduled', '2026-12-01 10:00:00', '2026-12-01 09:00:00')"
+    )
+
+
+def test_delay_migration_adds_no_rule_set_while_surveys_are_off():
+    connection = _csat_db(enabled=0, rules=[])
+    assert connection.execute("SELECT COUNT(*) FROM csat_rule_sets").fetchone() == (0,)

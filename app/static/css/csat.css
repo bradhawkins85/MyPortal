@@ -239,18 +239,6 @@
   width: 6rem;
 }
 
-.csat-percent-choice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-gap-base) var(--space-gap-roomy);
-}
-
-.csat-percent-choice__option {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 .csat-rules {
   margin: 0;
   padding: 0;
@@ -344,4 +332,18 @@
 
 #csat-rules .card__actions .button {
   white-space: nowrap;
+}
+
+.csat-delay-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.csat-delay-input input {
+  width: 6rem;
+}
+
+.csat-delay-input select {
+  width: auto;
 }

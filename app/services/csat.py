@@ -1,11 +1,15 @@
 """Customer satisfaction (CSAT) surveys for resolved tickets.
 
-Once a ticket has been resolved or closed for the configured delay, a
-background job emails its requester a one-question survey ("How satisfied
-were you?", 1-5). Every way a ticket can be resolved (technician pages, the
-API, bulk actions, automations, email) is covered because the job looks for
-resolved tickets rather than hooking each path. Each ticket gets at most one
-survey, and only tickets resolved after surveys were switched on are sent one.
+Survey rule sets decide which resolved or closed tickets are surveyed: a
+ticket is surveyed only when it matches an enabled rule set, and never when
+its company is on the "Don't survey these companies" list. The first matching
+rule set decides the share of its tickets surveyed and how long after the
+resolution the survey is sent. A background job then emails the requester a
+one-question survey ("How satisfied were you?", 1-5). Every way a ticket can
+be resolved (technician pages, the API, bulk actions, automations, email) is
+covered because the job looks for resolved tickets rather than hooking each
+path. Each ticket gets at most one survey, and only tickets resolved after
+surveys were switched on are sent one.
 
 The email's rating links open a page where the requester confirms the rating
 and may add a comment. Opening a link never records a rating on its own, so
@@ -82,11 +86,9 @@ class SurveyUnavailable(Exception):
 @dataclass(frozen=True)
 class CsatSettings:
     enabled: bool = False
-    delay_minutes: int = DEFAULT_DELAY_MINUTES
     low_score_threshold: int = DEFAULT_LOW_SCORE_THRESHOLD
     expiry_days: int = DEFAULT_EXPIRY_DAYS
     enabled_at: datetime | None = None
-    send_percentage: int = DEFAULT_SEND_PERCENTAGE
 
 
 def _utcnow() -> datetime:
@@ -159,15 +161,11 @@ async def load_settings() -> CsatSettings:
         return CsatSettings()
     return CsatSettings(
         enabled=bool(row.get("enabled")),
-        delay_minutes=_clamp(row.get("delay_minutes"), default=DEFAULT_DELAY_MINUTES, low=0, high=MAX_DELAY_MINUTES),
         low_score_threshold=_clamp(
             row.get("low_score_threshold"), default=DEFAULT_LOW_SCORE_THRESHOLD, low=0, high=4
         ),
         expiry_days=_clamp(row.get("expiry_days"), default=DEFAULT_EXPIRY_DAYS, low=1, high=MAX_EXPIRY_DAYS),
         enabled_at=_as_naive_utc(row.get("enabled_at")),
-        send_percentage=_clamp(
-            row.get("send_percentage"), default=DEFAULT_SEND_PERCENTAGE, low=0, high=100
-        ),
     )
 
 
@@ -178,24 +176,20 @@ def parse_settings_form(form: Mapping[str, Any], current: CsatSettings) -> CsatS
         enabled_at = _utcnow()
     return CsatSettings(
         enabled=enabled,
-        delay_minutes=_clamp(form.get("delay_minutes"), default=current.delay_minutes, low=0, high=MAX_DELAY_MINUTES),
         low_score_threshold=_clamp(
             form.get("low_score_threshold"), default=current.low_score_threshold, low=0, high=4
         ),
         expiry_days=_clamp(form.get("expiry_days"), default=current.expiry_days, low=1, high=MAX_EXPIRY_DAYS),
         enabled_at=enabled_at if enabled else None,
-        send_percentage=_clamp(form.get("send_percentage"), default=current.send_percentage, low=0, high=100),
     )
 
 
 async def save_settings(settings: CsatSettings, excluded_company_ids: list[int]) -> None:
     await csat_repo.save_settings(
         enabled=settings.enabled,
-        delay_minutes=settings.delay_minutes,
         low_score_threshold=settings.low_score_threshold,
         expiry_days=settings.expiry_days,
         enabled_at=settings.enabled_at,
-        send_percentage=settings.send_percentage,
     )
     await csat_repo.replace_excluded_companies(excluded_company_ids)
 
@@ -208,10 +202,11 @@ async def save_settings(settings: CsatSettings, excluded_company_ids: list[int])
 # are stored as a ticket automation filter (the same JSON the automation
 # trigger filters use, e.g. {"all": [{"match": {"ticket.category": "Printers"}}]})
 # and are checked with the automation filter matcher against the resolved
-# ticket's automation context, plus its SLA outcome. With no enabled rule set
-# every resolved ticket is eligible; otherwise a ticket is eligible when it
-# matches any enabled rule set, and the first match (in list order) decides
-# what share of those tickets is surveyed.
+# ticket's automation context, plus its SLA outcome. A ticket is surveyed only
+# when it matches an enabled rule set; the first match (in list order) decides
+# what share of those tickets is surveyed and how long after the resolution
+# the survey waits. With no enabled rule set no survey is sent, and tickets of
+# companies on the "Don't survey these companies" list are never surveyed.
 
 MAX_RULE_SET_NAME_LENGTH = 120
 MAX_RULE_SET_DESCRIPTION_LENGTH = 255
@@ -458,7 +453,20 @@ class RuleSetInput:
     description: str | None
     enabled: bool
     conditions: dict[str, Any]
-    send_percentage: int | None
+    send_percentage: int
+    delay_minutes: int
+
+
+def _whole_number(value: Any, *, low: int, high: int, default: int, message: str) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise RuleSetError(message) from exc
+    if not low <= number <= high:
+        raise RuleSetError(message)
+    return number
 
 
 def parse_rule_set(
@@ -468,6 +476,7 @@ def parse_rule_set(
     enabled: Any,
     conditions: Any,
     send_percentage: Any,
+    delay_minutes: Any,
 ) -> RuleSetInput:
     clean_name = " ".join(str(name or "").split())
     if not clean_name:
@@ -477,20 +486,19 @@ def parse_rule_set(
     clean_description = " ".join(str(description or "").split())[:MAX_RULE_SET_DESCRIPTION_LENGTH] or None
     if isinstance(enabled, str):
         enabled = enabled.strip().lower() in {"1", "true", "on", "yes"}
-    percentage: int | None = None
-    if send_percentage not in (None, ""):
-        try:
-            percentage = int(str(send_percentage).strip())
-        except (TypeError, ValueError) as exc:
-            raise RuleSetError("The send percentage must be a whole number from 0 to 100.") from exc
-        if not 0 <= percentage <= 100:
-            raise RuleSetError("The send percentage must be a whole number from 0 to 100.")
     return RuleSetInput(
         name=clean_name,
         description=clean_description,
         enabled=bool(enabled),
         conditions=validate_conditions(conditions),
-        send_percentage=percentage,
+        send_percentage=_whole_number(
+            send_percentage, low=0, high=100, default=DEFAULT_SEND_PERCENTAGE,
+            message="The share surveyed must be a whole number from 0 to 100.",
+        ),
+        delay_minutes=_whole_number(
+            delay_minutes, low=0, high=MAX_DELAY_MINUTES, default=DEFAULT_DELAY_MINUTES,
+            message="The wait before sending must be from 0 minutes to 7 days.",
+        ),
     )
 
 
@@ -500,14 +508,31 @@ def parse_rule_set_form(form: Mapping[str, Any]) -> RuleSetInput:
         rows = json.loads(raw) if raw else []
     except ValueError as exc:
         raise RuleSetError("The conditions could not be read. Reload the page and try again.") from exc
-    custom = str(form.get("percentage_mode") or "default") == "custom"
     return parse_rule_set(
         name=form.get("name"),
         description=form.get("description"),
         enabled=form.get("enabled"),
         conditions=rows,
-        send_percentage=form.get("send_percentage") if custom else None,
+        send_percentage=form.get("send_percentage"),
+        delay_minutes=form.get("delay_minutes"),
     )
+
+
+def describe_delay(minutes: Any) -> str:
+    """A wait in plain English: "straight away", "45 minutes", "2 hours", "1 day 6 hours"."""
+
+    try:
+        total = max(0, int(minutes))
+    except (TypeError, ValueError):
+        total = DEFAULT_DELAY_MINUTES
+    if total == 0:
+        return "straight away"
+    parts = []
+    for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
+        count, total = divmod(total, size)
+        if count:
+            parts.append(f"{count} {unit}{'' if count == 1 else 's'}")
+    return " ".join(parts[:2])
 
 
 @dataclass(frozen=True)
@@ -515,7 +540,8 @@ class Selection:
     selected: bool
     reason: str
     rule_set_id: int | None = None
-    percentage: int = 100
+    percentage: int = 0
+    delay_minutes: int = DEFAULT_DELAY_MINUTES
 
 
 def _roll() -> int:
@@ -536,30 +562,30 @@ def choose(
     context: Mapping[str, Any] | None,
     rule_sets: list[Mapping[str, Any]],
     *,
-    default_percentage: int,
+    company_excluded: bool = False,
     roll: int | None = None,
 ) -> Selection:
-    """Decide whether a resolved ticket gets a survey."""
+    """Decide whether a resolved ticket gets a survey, and how long it waits."""
 
     from app.services import automations as automations_service
 
-    active = [rule for rule in rule_sets if rule.get("enabled")]
-    if not active:
-        if _sampled(default_percentage, roll):
-            return Selection(True, "Selected", None, default_percentage)
-        return Selection(False, f"Not picked for a survey ({default_percentage}% of tickets are surveyed).",
-                         None, default_percentage)
-    for rule in active:
+    if company_excluded:
+        return Selection(False, "Its company is not surveyed.")
+    for rule in rule_sets:
+        if not rule.get("enabled"):
+            continue
         if not automations_service._filters_match(rule.get("conditions") or None, context or {}):
             continue
         percentage = rule.get("send_percentage")
-        percentage = default_percentage if percentage is None else int(percentage)
+        percentage = DEFAULT_SEND_PERCENTAGE if percentage is None else int(percentage)
+        delay = rule.get("delay_minutes")
+        delay = DEFAULT_DELAY_MINUTES if delay is None else int(delay)
         name = rule.get("name") or "a rule set"
         if _sampled(percentage, roll):
-            return Selection(True, f"Matched {name}", int(rule["id"]), percentage)
+            return Selection(True, f"Matched {name}", int(rule["id"]), percentage, delay)
         return Selection(
             False, f"Matched {name}, but was not picked ({percentage}% of its tickets are surveyed).",
-            int(rule["id"]), percentage,
+            int(rule["id"]), percentage, delay,
         )
     return Selection(False, "Did not match any survey rule set.")
 
@@ -600,6 +626,7 @@ async def create_rule_set(rule_set: RuleSetInput) -> int:
         enabled=rule_set.enabled,
         conditions=rule_set.conditions,
         send_percentage=rule_set.send_percentage,
+        delay_minutes=rule_set.delay_minutes,
     )
 
 
@@ -611,6 +638,7 @@ async def update_rule_set(rule_set_id: int, rule_set: RuleSetInput) -> None:
         enabled=rule_set.enabled,
         conditions=rule_set.conditions,
         send_percentage=rule_set.send_percentage,
+        delay_minutes=rule_set.delay_minutes,
     )
 
 
@@ -636,6 +664,7 @@ def rule_set_payload(rule_set: Mapping[str, Any]) -> dict[str, Any]:
         "position": rule_set.get("position"),
         "conditions": rule_set.get("conditions") or {},
         "send_percentage": rule_set.get("send_percentage"),
+        "delay_minutes": rule_set.get("delay_minutes"),
     }
 
 
@@ -722,23 +751,16 @@ async def render_survey_email(context: Mapping[str, Any]) -> tuple[str, str]:
     return subject, body
 
 
-async def send_survey(
-    ticket: Mapping[str, Any], settings: CsatSettings, *, rule_set_id: int | None = None
-) -> str:
-    """Create and email the survey for one ticket. Returns the survey's status."""
+async def deliver_survey(survey_id: int, ticket: Mapping[str, Any], settings: CsatSettings) -> str:
+    """Email the survey for a scheduled survey row. Returns the survey's status."""
 
     from app.services import email as email_service
 
     ticket_id = int(ticket["id"])
     recipient = await _requester_contact(ticket)
-    survey_id = await csat_repo.claim_ticket(
-        ticket_id=ticket_id,
-        company_id=ticket.get("company_id"),
-        technician_user_id=ticket.get("assigned_user_id"),
-        recipient_email=(recipient or {}).get("email"),
-        rule_set_id=rule_set_id,
-    )
-    if survey_id is None:
+    if not await csat_repo.start_sending(
+        survey_id, technician_user_id=ticket.get("assigned_user_id"), recipient_email=(recipient or {}).get("email")
+    ):
         return "claimed"
     if not recipient:
         await csat_repo.mark_skipped(survey_id, "The ticket has no requester with an email address.")
@@ -770,7 +792,7 @@ async def send_survey(
 
 
 async def send_due_surveys(now: datetime | None = None) -> dict[str, int]:
-    """Send surveys for tickets resolved at least ``delay_minutes`` ago."""
+    """Decide newly resolved tickets, then send the scheduled surveys whose wait is over."""
 
     settings = await load_settings()
     counts: dict[str, int] = {}
@@ -780,62 +802,96 @@ async def send_due_surveys(now: datetime | None = None) -> dict[str, int]:
     resolved_after = now - SEND_WINDOW
     if settings.enabled_at and settings.enabled_at > resolved_after:
         resolved_after = settings.enabled_at
-    tickets = await csat_repo.list_due_tickets(
-        resolved_before=now - timedelta(minutes=settings.delay_minutes),
-        resolved_after=resolved_after,
-        limit=BATCH_SIZE,
-    )
+    tickets = await csat_repo.list_undecided_tickets(resolved_after=resolved_after, limit=BATCH_SIZE)
     rule_sets = await csat_repo.list_rule_sets() if tickets else []
-    needs_context = any(rule.get("enabled") for rule in rule_sets)
     for ticket in tickets:
-        outcome = await _survey_if_selected(ticket, settings, rule_sets, needs_context=needs_context, now=now)
+        outcome = await _decide(ticket, rule_sets, now=now)
+        counts[outcome] = counts.get(outcome, 0) + 1
+    for row in await csat_repo.list_scheduled_due(now=now, limit=BATCH_SIZE):
+        outcome = await _send_scheduled(row, settings, now=now)
         counts[outcome] = counts.get(outcome, 0) + 1
     return counts
 
 
-async def _survey_if_selected(
-    ticket: Mapping[str, Any],
-    settings: CsatSettings,
-    rule_sets: list[dict[str, Any]],
-    *,
-    needs_context: bool,
-    now: datetime,
-) -> str:
-    """Apply the rule sets and send percentage, then send or record the pass-over.
+async def _decide(ticket: Mapping[str, Any], rule_sets: list[dict[str, Any]], *, now: datetime) -> str:
+    """Apply the rule sets to a newly resolved ticket, once.
 
-    Every resolved ticket is decided once: a ticket that is not picked gets a
-    ``not_selected`` survey row, so the random sample is not re-drawn on the
-    next pass.
+    A picked ticket gets a ``scheduled`` survey row, due when its rule set's
+    wait is over; any other ticket gets a ``not_selected`` row, so the random
+    sample is not re-drawn on the next pass.
     """
 
     ticket_id = int(ticket["id"])
+    resolved_at = _as_naive_utc(ticket.get("status_changed_at")) or now
     try:
-        context = await ticket_rule_context(ticket_id, now=now) if needs_context else {"ticket": dict(ticket)}
-        selection = choose(context, rule_sets, default_percentage=settings.send_percentage)
+        if any(rule.get("enabled") for rule in rule_sets):
+            context = await ticket_rule_context(ticket_id, now=now)
+        else:
+            context = {"ticket": dict(ticket)}
+        selection = choose(context, rule_sets)
     except Exception as exc:  # pragma: no cover - defensive: never retry a broken ticket forever
         logger.warning("Failed to check CSAT rules for ticket {}: {}", ticket_id, exc)
-        survey_id = await _claim_without_sending(ticket)
+        survey_id = await _claim(ticket, resolved_at=resolved_at)
         if survey_id is None:
             return "claimed"
         await csat_repo.mark_failed(survey_id, "The survey rules could not be checked for this ticket.")
         return "failed"
     if selection.selected:
-        return await send_survey(ticket, settings, rule_set_id=selection.rule_set_id)
-    survey_id = await _claim_without_sending(ticket, rule_set_id=selection.rule_set_id)
+        survey_id = await _claim(
+            ticket,
+            rule_set_id=selection.rule_set_id,
+            status="scheduled",
+            send_after=resolved_at + timedelta(minutes=selection.delay_minutes),
+            resolved_at=resolved_at,
+        )
+        return "claimed" if survey_id is None else "scheduled"
+    survey_id = await _claim(ticket, rule_set_id=selection.rule_set_id, resolved_at=resolved_at)
     if survey_id is None:
         return "claimed"
     await csat_repo.mark_not_selected(survey_id, selection.reason)
     return "not_selected"
 
 
-async def _claim_without_sending(ticket: Mapping[str, Any], *, rule_set_id: int | None = None) -> int | None:
+async def _claim(
+    ticket: Mapping[str, Any],
+    *,
+    rule_set_id: int | None = None,
+    status: str = "pending",
+    send_after: datetime | None = None,
+    resolved_at: datetime | None = None,
+) -> int | None:
     return await csat_repo.claim_ticket(
         ticket_id=int(ticket["id"]),
         company_id=ticket.get("company_id"),
         technician_user_id=ticket.get("assigned_user_id"),
-        recipient_email=None,
         rule_set_id=rule_set_id,
+        status=status,
+        send_after=send_after,
+        resolved_at=resolved_at,
     )
+
+
+async def _send_scheduled(row: Mapping[str, Any], settings: CsatSettings, *, now: datetime) -> str:
+    """Send one scheduled survey, re-checking the ticket and its company as they are now."""
+
+    survey_id = int(row["survey_id"])
+    if row.get("company_excluded"):
+        await csat_repo.mark_not_selected(survey_id, "Its company is not surveyed.")
+        return "not_selected"
+    status = str(row.get("status") or "").lower()
+    resolved_at = _as_naive_utc(row.get("resolved_at"))
+    changed_at = _as_naive_utc(row.get("status_changed_at"))
+    reopened = status not in {"resolved", "closed"} or row.get("merged_into_ticket_id") is not None
+    if reopened or (resolved_at is not None and changed_at is not None and changed_at != resolved_at):
+        # Reopened (or resolved again) during the wait: release it so the
+        # ticket is decided again on its current resolution.
+        await csat_repo.release_scheduled(survey_id)
+        return "released"
+    send_after = _as_naive_utc(row.get("send_after"))
+    if send_after is not None and send_after < now - SEND_WINDOW:
+        await csat_repo.mark_not_selected(survey_id, "The survey was due too long ago to send.")
+        return "not_selected"
+    return await deliver_survey(survey_id, row, settings)
 
 
 async def survey_job() -> None:
