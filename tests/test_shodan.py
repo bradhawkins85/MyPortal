@@ -255,7 +255,7 @@ def test_reputation_without_a_shodan_record():
 @pytest.fixture
 def store(monkeypatch):
     state = SimpleNamespace(usage=[], results={}, services=[], tickets=[], settings=dict(repo.SETTINGS_DEFAULTS),
-                            rules=[], override=None)
+                            rules=[], override=None, last_seen={})
 
     async def record_usage(**kwargs):
         state.usage.append(kwargs)
@@ -299,12 +299,16 @@ def store(monkeypatch):
     async def get_company_ticket_setting(company_id):
         return state.override
 
+    async def company_address_last_seen():
+        return dict(state.last_seen)
+
     for name, func in dict(record_usage=record_usage, usage_since=usage_since, save_result=save_result,
                            get_results=get_results, list_company_services=list_company_services,
                            insert_company_service=insert_company_service,
                            update_company_service=update_company_service, set_service_ticket=set_service_ticket,
                            get_settings=get_settings, list_rules=list_rules,
-                           get_company_ticket_setting=get_company_ticket_setting).items():
+                           get_company_ticket_setting=get_company_ticket_setting,
+                           company_address_last_seen=company_address_last_seen).items():
         monkeypatch.setattr(repo, name, func)
     monkeypatch.setattr(svc, "current_plan", lambda: plan())
     monkeypatch.setattr(svc, "api_key", lambda: "secret-key")
@@ -619,6 +623,52 @@ async def test_admin_page_shows_credits_switches_and_rules(pages):
     assert 'name="fail2ban_lookups_enabled" checked' in html
     assert "8.8.4.0/24" in html and "Guest Wi-Fi" in html
     assert "Due this month" in html or "Done this month" in html
+
+
+@pytest.mark.asyncio
+async def test_company_targets_carry_when_a_device_last_reported_the_address(store, monkeypatch):
+    async def detected(company_id=None):
+        return [{"company_id": 7, "company_name": "Acme", "asset_id": 1, "asset_name": "PC1",
+                 "wan_ipv4": "81.2.69.5", "wan_ipv6": None, "wan_ip_updated_at": NOW - timedelta(days=3)},
+                {"company_id": 7, "company_name": "Acme", "asset_id": 2, "asset_name": "PC2",
+                 "wan_ipv4": "81.2.69.5", "wan_ipv6": None, "wan_ip_updated_at": NOW - timedelta(days=9)}]
+
+    monkeypatch.setattr(repo, "detected_company_addresses", detected)
+    store.rules = [{"id": 1, "action": "include", "network": "81.2.70.9", "company_id": 7,
+                    "company_name": "Acme", "note": None},
+                   {"id": 2, "action": "include", "network": "81.2.70.10", "company_id": 7,
+                    "company_name": "Acme", "note": None}]
+    store.last_seen = {(7, "81.2.69.5"): "2026-12-09T08:30:00", (7, "81.2.70.9"): NOW - timedelta(days=40),
+                       (8, "81.2.70.10"): NOW}
+    targets = {t["ip"]: t for t in await svc.company_targets()}
+    assert targets["81.2.69.5"]["last_seen_at"] == datetime(2026, 12, 9, 8, 30)
+    assert targets["81.2.70.9"]["last_seen_at"] == NOW - timedelta(days=40)
+    assert targets["81.2.70.10"]["last_seen_at"] is None
+
+
+def test_latest_ignores_missing_and_unreadable_timestamps():
+    from datetime import timezone
+
+    aware = datetime(2026, 12, 1, 10, 0, tzinfo=timezone(timedelta(hours=10)))
+    assert svc.latest(None, "", "not a date") is None
+    assert svc.latest(aware, "2026-11-30T23:00:00Z") == datetime(2026, 12, 1, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_admin_page_lists_last_seen_with_sorting_and_filters(pages):
+    from app.features.shodan import routes
+
+    pages.last_seen = {(7, "8.8.8.8"): NOW - timedelta(days=2)}
+    response = await routes.admin_page(page_request("/admin/shodan"))
+    html = response.body.decode()
+    seen = (NOW - timedelta(days=2)).isoformat() + "Z"
+    assert 'data-column-key="last_seen"' in html and ">Last seen" in html
+    assert f'data-shodan-seen="{seen}"' in html and f'<td data-value="{seen}"><span data-utc="{seen}">' in html
+    assert 'id="shodan-targets" data-table data-table-id="shodan-targets" data-table-paginate' in html
+    assert 'data-sort="date" data-column-key="last_seen"' in html
+    for option in ('value="7">In the last 7 days', 'value="30">In the last 30 days', 'value="on">On a specific date'):
+        assert option in html
+    assert "/static/js/tables.js" in html and "/static/js/shodan.js" in html
 
 
 @pytest.mark.asyncio

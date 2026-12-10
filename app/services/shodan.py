@@ -699,11 +699,33 @@ async def request_rescan(ip: str, *, company_id: int | None, user_id: int | None
 # --------------------------------------------------------------------------- #
 
 
+def as_utc_naive(value: Any) -> datetime | None:
+    """A stored timestamp as a naive UTC ``datetime``; SQLite may hand back text."""
+
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    if isinstance(value, str) and value.strip():
+        try:
+            return as_utc_naive(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
+        except ValueError:
+            return None
+    return None
+
+
+def latest(*values: Any) -> datetime | None:
+    """The most recent of the given timestamps, ignoring missing ones."""
+
+    seen = [v for v in (as_utc_naive(value) for value in values) if v is not None]
+    return max(seen) if seen else None
+
+
 async def company_targets(company_id: int | None = None, *, settings=None, rules=None) -> list[dict[str, Any]]:
     """Every company address with its scope; scheduled ones are capped by the plan."""
 
     settings = settings or await repo.get_settings()
     rules = rules if rules is not None else await repo.list_rules()
+    history = {(key[0], ip): seen for key, seen in (await repo.company_address_last_seen()).items()
+               if (ip := normalise_ip(key[1]))}
     by_key: dict[tuple[int, str], dict[str, Any]] = {}
     for row in await repo.detected_company_addresses(company_id):
         for column in ("wan_ipv4", "wan_ipv6"):
@@ -716,12 +738,15 @@ async def company_targets(company_id: int | None = None, *, settings=None, rules
             name = str(row.get("asset_name") or f"Asset {row.get('asset_id')}")
             if name not in entry["assets"]:
                 entry["assets"].append(name)
+            entry["last_seen_at"] = latest(entry.get("last_seen_at"), row.get("wan_ip_updated_at"))
     for row in included_addresses(rules):
         if company_id is not None and row["company_id"] != company_id:
             continue
         by_key.setdefault((row["company_id"], row["ip"]), {**row, "assets": [], "source": "Added by an admin"})
     targets = sorted(by_key.values(), key=lambda t: (str(t.get("company_name") or ""), t["ip"]))
     for target in targets:
+        target["last_seen_at"] = latest(target.get("last_seen_at"),
+                                        history.get((target["company_id"], target["ip"])))
         target["in_scope"], target["scope_reason"] = scope_status(
             target["ip"], target["company_id"], rules, settings["scope_mode"])
     return targets

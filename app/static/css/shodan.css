@@ -252,3 +252,17 @@
 @media (prefers-reduced-motion: reduce) {
   .shodan-page * { transition: none !important; }
 }
+
+/* Admin: company addresses table */
+.shodan-targets__status {
+  margin: 0 0 var(--space-2, 0.5rem);
+}
+
+.shodan-targets__toolbar [hidden],
+.shodan-targets__empty[hidden] {
+  display: none;
+}
+
+.shodan-targets__toolbar .table-toolbar__filters {
+  align-items: flex-end;
+}
