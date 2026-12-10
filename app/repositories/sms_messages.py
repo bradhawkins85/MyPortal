@@ -328,3 +328,86 @@ async def list_messages(
         page_size=page_size,
         name_scan_capped=False,
     )
+
+
+CONVERSATION_SCAN_LIMIT = 500
+THREAD_LIMIT = 200
+
+_CONVERSATION_SELECT = (
+    "SELECT m.id, m.public_id, m.direction, m.phone_fingerprint, m.phone_number_enc, "
+    "m.contact_name_enc, m.body_enc, m.media_count, m.status, m.error_enc, m.source, "
+    "m.gateway_message_id, m.ticket_id, m.ticket_reply_id, m.sent_by_user_id, "
+    "m.occurred_at, m.status_at, m.created_at, m.updated_at FROM sms_messages m "
+)
+
+
+@dataclass(frozen=True)
+class ConversationPage:
+    rows: list[dict[str, Any]]
+    total: int
+    page: int
+    page_size: int
+
+
+def fingerprints_for_numbers(numbers: list[str]) -> list[str]:
+    """Keyed fingerprints for every spelling of ``numbers`` (sorted, unique)."""
+    found: set[str] = set()
+    for number in numbers:
+        if len(phone_digits(number)) < MIN_NUMBER_DIGITS:
+            continue
+        found.update(phone_fingerprint(variant) for variant in phone_match_variants(number))
+    return sorted(found)
+
+
+async def list_conversations(
+    *,
+    fingerprints: list[str] | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> ConversationPage:
+    """The newest message of each conversation (one per phone number), newest first.
+
+    ``fingerprints`` narrows the list to those numbers; an empty list matches
+    nothing. Rows come back decrypted, like ``get_message``.
+    """
+    page = page if page >= 1 else 1
+    page_size = max(1, min(int(page_size), CONVERSATION_SCAN_LIMIT))
+    if fingerprints is not None and not fingerprints:
+        return ConversationPage(rows=[], total=0, page=page, page_size=page_size)
+
+    params: list[Any] = []
+    where = ""
+    if fingerprints is not None:
+        where = " WHERE phone_fingerprint IN (" + ", ".join("?" for _ in fingerprints) + ")"
+        params.extend(fingerprints)
+
+    count_row = await db.fetch_one(
+        "SELECT COUNT(DISTINCT phone_fingerprint) AS total FROM sms_messages" + where,  # nosec B608 - literal fragments and generated placeholders; values bound
+        tuple(params),
+    )
+    total = int(count_row["total"]) if count_row else 0
+    rows = await db.fetch_all(
+        _CONVERSATION_SELECT
+        + "JOIN (SELECT MAX(id) AS latest_id FROM sms_messages"
+        + where
+        + " GROUP BY phone_fingerprint) latest ON latest.latest_id = m.id "
+        "ORDER BY m.occurred_at DESC, m.id DESC LIMIT ? OFFSET ?",  # nosec B608 - literal fragments and generated placeholders; values bound
+        tuple(params) + (page_size, (page - 1) * page_size),
+    )
+    return ConversationPage(
+        rows=[_decrypt_row(dict(row)) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def list_thread(fingerprint: str, *, limit: int = THREAD_LIMIT) -> list[dict[str, Any]]:
+    """The latest ``limit`` messages with one phone number, decrypted, oldest first."""
+    limit = max(1, min(int(limit), THREAD_LIMIT))
+    rows = await db.fetch_all(
+        _SELECT_COLUMNS
+        + "WHERE phone_fingerprint = ? ORDER BY occurred_at DESC, id DESC LIMIT ?",
+        (fingerprint, limit),
+    )
+    return [_decrypt_row(dict(row)) for row in reversed(list(rows))]

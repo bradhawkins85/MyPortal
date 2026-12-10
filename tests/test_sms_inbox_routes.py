@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.api.dependencies.auth import get_current_user
 from app.features.sms_gateway import inbox as routes
-from app.repositories import sms_message_attachments, sms_messages, ticket_attachments
+from app.repositories import phone_contacts, sms_message_attachments, sms_messages, ticket_attachments
 from app.security.sms_crypto import SMSCryptoNotConfigured
 from app.services.sms_gate import banner, health as health_module, media
 from app.services.sms_gate import inbox as inbox_service
@@ -33,10 +33,8 @@ def _device(stale=False):
     return DeviceStatus("d", "Phone", None, stale)
 
 
-def _page(rows=(), total=0):
-    return sms_messages.MessagePage(
-        rows=list(rows), total=total, page=1, page_size=25, name_scan_capped=False
-    )
+def _page(rows=(), total=0, page=1):
+    return sms_messages.ConversationPage(rows=list(rows), total=total, page=page, page_size=50)
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +65,13 @@ def env(monkeypatch):
     e.render = AsyncMock(return_value=HTMLResponse("ok"))
     monkeypatch.setattr(main, "_render_template", e.render)
     e.list = AsyncMock(return_value=_page())
-    monkeypatch.setattr(sms_messages, "list_messages", e.list)
+    monkeypatch.setattr(sms_messages, "list_conversations", e.list)
+    e.thread = AsyncMock(return_value=[])
+    monkeypatch.setattr(sms_messages, "list_thread", e.thread)
+    e.lookup = AsyncMock(return_value={})
+    monkeypatch.setattr(phone_contacts, "find_sms_contacts_by_phones", e.lookup)
+    e.search = AsyncMock(return_value=[])
+    monkeypatch.setattr(phone_contacts, "search_sms_contacts", e.search)
     e.send = AsyncMock(return_value=SendResult("queued", "g", [1, 2], None))
     monkeypatch.setattr(inbox_service, "send_inbox_message", e.send)
     e.health = AsyncMock(
@@ -78,7 +82,6 @@ def env(monkeypatch):
     monkeypatch.setattr(sms_messages, "get_message", e.get)
     e.load = AsyncMock(return_value=None)
     monkeypatch.setattr(media, "load_picture", e.load)
-    monkeypatch.setattr(routes, "_utcnow", lambda: NOW)
     monkeypatch.setattr(routes.sending, "is_enabled", lambda: True)
     e.module = {"slug": "sms-gateway", "enabled": True}
     monkeypatch.setattr(routes.modules_service, "get_module", AsyncMock(side_effect=lambda slug, **kw: e.module))
@@ -102,6 +105,7 @@ def _extra(env) -> dict:
         ("get", "/api/sms/connection"),
         ("get", "/api/sms/messages/1"),
         ("get", "/api/sms/messages/1/media/2"),
+        ("get", "/api/sms/contacts?q=ann"),
     ],
 )
 def test_customer_is_refused_everywhere(env, method, url):
@@ -113,57 +117,73 @@ def test_customer_is_refused_everywhere(env, method, url):
     env.health.assert_not_awaited()
     env.get.assert_not_awaited()
     env.load.assert_not_awaited()
+    env.search.assert_not_awaited()
     env.granted = {"company.switch_all"}
     assert env.client.get("/admin/sms").status_code == 200
 
 
-def test_page_passes_filters_to_repository(env):
-    rows = [
-        {"id": 1, "direction": "inbound", "status": "received", "body": "hi", "occurred_at": NOW}
-    ]
-    env.list.return_value = _page(rows, total=120)
-    response = env.client.get(
-        "/admin/sms?q=ann&direction=inbound&status=failed&range=7d&sort=oldest&page=2&page_size=50"
-    )
-    assert response.status_code == 200
-    env.list.assert_awaited_once_with(
-        sms_messages.MessageFilters(
-            direction="inbound",
-            status="failed",
-            since=datetime(2026, 12, 2, 12, 0, 0),
-            query="ann",
-        ),
-        sort="oldest",
-        page=2,
-        page_size=50,
-    )
+def _message(id_, number=NUMBER, **extra):
+    return {
+        "id": id_, "direction": "inbound", "status": "received", "body": f"hello {id_}",
+        "occurred_at": NOW, "phone_number": number, "phone_fingerprint": f"fp-{number}",
+        **extra,
+    }
+
+
+def test_page_lists_conversations_with_contact_names(env):
+    env.list.return_value = _page([_message(5), _message(4, "+61400999888", contact_name="Gate name")], total=2)
+    env.lookup.return_value = {
+        NUMBER: {"staff_id": 1, "name": "Ann Lee", "company_name": "Acme", "number": "0400 111 222"}
+    }
+    env.get.return_value = _message(5)
+    env.thread.return_value = [_message(3, direction="outbound", status="delivered"), _message(5)]
+    assert env.client.get("/admin/sms").status_code == 200
+    env.list.assert_awaited_once_with(fingerprints=None, page=1, page_size=routes.CONVERSATION_PAGE_SIZE)
     extra = _extra(env)
     assert env.render.await_args.args[0] == "admin/sms_inbox.html"
-    assert all(isinstance(row, routes.InboxRow) for row in extra["rows"])
-    assert extra["total_pages"] == math.ceil(120 / 50)
-    assert extra["filters"]["range"] == "7d"
+    first, second = extra["conversations"]
+    assert (first.name, first.company_name, first.initials, first.number) == ("Ann Lee", "Acme", "AL", NUMBER)
+    assert (second.name, second.company_name, second.initials) == ("Gate name", None, "GN")
+    # The newest conversation opens by default, but the list stays in view on phones.
+    env.get.assert_awaited_once_with(5)
+    env.thread.assert_awaited_once_with(f"fp-{NUMBER}")
+    assert extra["active"].name == "Ann Lee" and extra["active_key"] == 5
+    assert [item.row.id for item in extra["thread"]] == [3, 5]
+    assert extra["thread"][0].row.status_label == "Delivered"
+    assert extra["thread_open"] is False
+
+
+def test_conversation_param_opens_that_thread(env):
+    env.list.return_value = _page([_message(9)], total=1)
+    env.get.return_value = _message(2)
+    env.thread.return_value = [_message(2), _message(9)]
+    env.client.get("/admin/sms?c=2")
+    env.get.assert_awaited_once_with(2)
+    extra = _extra(env)
+    assert extra["thread_open"] is True
+    assert extra["active"].id == 2
+    assert extra["active_key"] == 9
+
+
+def test_missing_conversation_shows_no_thread(env):
+    env.list.return_value = _page([_message(9)], total=1)
+    env.get.return_value = None
+    env.client.get("/admin/sms?c=77")
+    extra = _extra(env)
+    assert extra["active"] is None and extra["thread"] == []
+    env.thread.assert_not_awaited()
 
 
 def test_hostile_params_fall_back(env):
     response = env.client.get(
         "/admin/sms",
-        params={
-            "direction": "x",
-            "status": "';--",
-            "range": "forever",
-            "sort": "id desc",
-            "page": "abc",
-            "page_size": "-1",
-            "q": "%'",
-        },
+        params={"page": "abc", "c": "';--", "q": ""},
     )
     assert response.status_code == 200
-    env.list.assert_awaited_once_with(
-        sms_messages.MessageFilters(direction=None, status=None, since=None, query="%'"),
-        sort="newest",
-        page=1,
-        page_size=25,
-    )
+    env.list.assert_awaited_once_with(fingerprints=None, page=1, page_size=routes.CONVERSATION_PAGE_SIZE)
+    assert _extra(env)["filters"]["conversation"] == 0
+    env.client.get("/admin/sms?c=99999999999")
+    assert _extra(env)["filters"]["conversation"] == 0
 
 
 def test_huge_page_falls_back_to_first_page(env):
@@ -175,12 +195,48 @@ def test_huge_page_falls_back_to_first_page(env):
     assert env.list.await_args.kwargs["page"] == 1
 
 
+def test_number_search_uses_fingerprints(env, monkeypatch):
+    monkeypatch.setattr(sms_messages, "fingerprints_for_numbers", lambda numbers: [f"fp:{n}" for n in numbers])
+    env.client.get("/admin/sms?q=0400 111 222")
+    assert env.list.await_args.kwargs["fingerprints"] == ["fp:0400 111 222"]
+    env.search.assert_not_awaited()
+
+
+def test_name_search_matches_contacts_and_recorded_names(env, monkeypatch):
+    monkeypatch.setattr(sms_messages, "fingerprints_for_numbers", lambda numbers: [f"fp:{n}" for n in numbers])
+    env.search.return_value = [{"staff_id": 1, "name": "Ann Lee", "company_name": None, "number": "0400111222"}]
+    scan = _page([_message(1, "+61400000001", contact_name="Annie"), _message(2, "+61400000002", contact_name="Bob")], total=600)
+    env.list.side_effect = [scan, _page()]
+    env.client.get("/admin/sms?q=ann")
+    env.search.assert_awaited_once_with("ann", limit=routes.CONTACT_SEARCH_SCAN)
+    assert env.list.await_args_list[0].kwargs == {"page_size": sms_messages.CONVERSATION_SCAN_LIMIT}
+    assert env.list.await_args_list[1].kwargs["fingerprints"] == ["fp-+61400000001", "fp:0400111222"]
+    assert _extra(env)["name_scan_capped"] is True
+
+
 def test_number_search_without_keys_is_reported(env):
     env.list.side_effect = SMSCryptoNotConfigured("no keys")
-    assert env.client.get("/admin/sms?q=0400111222").status_code == 200
+    assert env.client.get("/admin/sms").status_code == 200
     extra = _extra(env)
     assert extra["search_needs_keys"] is True
-    assert extra["rows"] == []
+    assert extra["conversations"] == []
+
+
+def test_contacts_endpoint(env):
+    env.search.return_value = [
+        {"staff_id": 3, "name": "Ann Lee", "company_name": "Acme", "number": "0400 111 222"},
+        {"staff_id": 4, "name": "No Number", "company_name": None, "number": ""},
+    ]
+    response = env.client.get("/api/sms/contacts?q=ann")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json() == [
+        {"staff_id": 3, "name": "Ann Lee", "company_name": "Acme", "number": "0400 111 222"}
+    ]
+    env.search.assert_awaited_once_with("ann")
+    assert env.client.get("/api/sms/contacts?q=a").json() == []
+    assert env.client.get("/api/sms/contacts?q=" + "x" * 101).status_code == 422
+    assert env.search.await_count == 1
 
 
 def test_compose_flag_opens_modal_without_js(env):
@@ -286,7 +342,7 @@ def test_send_route_json_and_redirect(env):
     sink = logger.add(lambda m: captured.append(str(m)), level="DEBUG")
     response = _post(env, accept="application/json")
     assert response.status_code == 200
-    assert response.json() == {"status": "queued", "count": 2}
+    assert response.json() == {"status": "queued", "count": 2, "conversation_id": 1}
     env.send.assert_awaited_once_with(
         numbers=[NUMBER, "+61400333444"],
         text="Hi",
@@ -295,6 +351,11 @@ def test_send_route_json_and_redirect(env):
     )
     redirect = _post(env)
     assert redirect.status_code == 303 and redirect.headers["location"] == "/admin/sms"
+    reply = _post(env, data={"numbers": NUMBER, "message": "Hi", "conversation": "12"})
+    assert reply.headers["location"] == "/admin/sms?c=12"
+    for hostile in ("https://evil.example", "0", "-3", "99999999999", "1 OR 1"):
+        bounced = _post(env, data={"numbers": NUMBER, "message": "Hi", "conversation": hostile})
+        assert bounced.headers["location"] == "/admin/sms", hostile
 
     env.send.side_effect = inbox_service.InboxSendError(inbox_service.ERR_EMPTY)
     bad = _post(env, accept="application/json")
@@ -529,9 +590,8 @@ def test_detail_flags_pictures_that_were_not_kept(env, monkeypatch):
 
 
 def test_page_past_the_last_page_reports_total(env):
-    env.list.return_value = sms_messages.MessagePage(
-        rows=[], total=3, page=9, page_size=25, name_scan_capped=False
-    )
+    env.list.return_value = _page([], total=3, page=9)
     env.client.get("/admin/sms?page=9")
     extra = _extra(env)
-    assert extra["rows"] == [] and extra["total"] == 3 and extra["page"] == 9
+    assert extra["conversations"] == [] and extra["total"] == 3 and extra["page"] == 9
+    assert extra["active"] is None
