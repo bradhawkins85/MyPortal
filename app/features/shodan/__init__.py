@@ -20,7 +20,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="shodan",
-    version="1.0.0",
+    version="1.1.0",
     routers=(router,),
     background_jobs=(shodan_service.schedule_job,),
 )

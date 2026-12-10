@@ -31,6 +31,8 @@ are never looked up.
 MyPortal counts one credit for every host lookup it makes (Shodan's own plans
 may not charge host lookups, but counting them keeps usage predictable) and
 never goes past `SHODAN_MONTHLY_QUERY_CREDITS` in a calendar month (UTC).
+Only lookups that return a result (including Shodan's *no record* answer) and
+rescans Shodan accepts are counted; a request that fails with an error is not.
 Credits are shared:
 
 | Use | Allowance |
@@ -55,6 +57,19 @@ addresses checked longest ago go first next month.
 
 At most `SHODAN_MONITORED_IP_LIMIT` addresses are kept on the schedule.
 Addresses an admin includes get priority; the rest are marked *Over limit*.
+
+### Company addresses table
+
+**Admin → Shodan → Company addresses** lists every address with its company,
+when a device at that company last reported it (*Last seen*), its place on the
+schedule, when Shodan last checked it and the result. *Not reported* means no
+device has reported the address, for example one an admin included by hand.
+
+Sort by any column, search the table, or use the filter on each column
+heading. The *Last seen* menu narrows the list to addresses reported in the
+last 24 hours, 7, 30 or 90 days, not reported in the last 30 or 90 days
+(including addresses never reported), never reported, or reported on a
+specific date. The choice is remembered in your browser.
 
 ## Choosing what to scan
 

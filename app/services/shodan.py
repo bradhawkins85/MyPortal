@@ -149,14 +149,12 @@ class ShodanError(RuntimeError):
     """A lookup could not be made.
 
     ``reason`` keys :data:`ERROR_MESSAGES`, the only text shown to users;
-    ``detail`` goes to the log. ``spent`` is true when Shodan answered, so
-    the request counts as a credit.
+    ``detail`` goes to the log. A failed request never counts as a credit.
     """
 
-    def __init__(self, reason: str, *, spent: bool = False, detail: str | None = None) -> None:
+    def __init__(self, reason: str, *, detail: str | None = None) -> None:
         super().__init__(f"{public_message(reason)}{f' ({detail})' if detail else ''}")
         self.reason = reason
-        self.spent = spent
         self.detail = detail
 
 
@@ -591,7 +589,7 @@ def _error_for(response: httpx.Response) -> ShodanError:
         detail = str(response.json().get("error") or "")[:200]
     except ValueError:
         detail = ""
-    return ShodanError("http_error", spent=True, detail=f"HTTP {response.status_code}{': ' + detail if detail else ''}")
+    return ShodanError("http_error", detail=f"HTTP {response.status_code}{': ' + detail if detail else ''}")
 
 
 async def fetch_host(ip: str) -> tuple[str, dict[str, Any] | None]:
@@ -605,7 +603,7 @@ async def fetch_host(ip: str) -> tuple[str, dict[str, Any] | None]:
     try:
         payload = response.json()
     except ValueError:
-        raise ShodanError("unreadable", spent=True) from None
+        raise ShodanError("unreadable") from None
     return "found", summarise_host(payload if isinstance(payload, Mapping) else {})
 
 
@@ -659,7 +657,7 @@ async def lookup(
     now: datetime | None = None,
     budget: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Look ``ip`` up, spend one query credit and cache the result."""
+    """Look ``ip`` up and cache the result; only a successful lookup counts as a credit."""
 
     now = now or utcnow()
     budget = budget or await _budget(now)
@@ -672,9 +670,6 @@ async def lookup(
     try:
         status, summary = await fetch_host(ip)
     except ShodanError as exc:
-        if exc.spent:
-            await repo.record_usage(credit_type=CREDIT_QUERY, purpose=purpose, ip=ip, company_id=company_id,
-                                    user_id=user_id, now=now)
         log_warning("Shodan lookup failed", ip=ip, purpose=purpose, error=str(exc))
         raise
     await repo.record_usage(credit_type=CREDIT_QUERY, purpose=purpose, ip=ip, company_id=company_id,
@@ -684,17 +679,19 @@ async def lookup(
 
 
 async def request_rescan(ip: str, *, company_id: int | None, user_id: int | None) -> None:
-    """Ask Shodan to crawl ``ip`` again (one scan credit); the next lookup sees the result."""
+    """Ask Shodan to crawl ``ip`` again; an accepted request counts as one scan credit."""
 
     now = utcnow()
     budget = await _budget(now)
     if budget["scan_available"] <= 0:
         raise BudgetExhausted("scan_budget")
     response = await _request("POST", "/shodan/scan", data={"ips": ip})
+    if response.status_code not in (200, 201):
+        error = _error_for(response)
+        log_warning("Shodan rescan failed", ip=ip, error=str(error))
+        raise error
     await repo.record_usage(credit_type=CREDIT_SCAN, purpose=PURPOSE_RESCAN, ip=ip, company_id=company_id,
                             user_id=user_id, now=now)
-    if response.status_code not in (200, 201):
-        raise _error_for(response)
 
 
 # --------------------------------------------------------------------------- #
@@ -702,11 +699,33 @@ async def request_rescan(ip: str, *, company_id: int | None, user_id: int | None
 # --------------------------------------------------------------------------- #
 
 
+def as_utc_naive(value: Any) -> datetime | None:
+    """A stored timestamp as a naive UTC ``datetime``; SQLite may hand back text."""
+
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    if isinstance(value, str) and value.strip():
+        try:
+            return as_utc_naive(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
+        except ValueError:
+            return None
+    return None
+
+
+def latest(*values: Any) -> datetime | None:
+    """The most recent of the given timestamps, ignoring missing ones."""
+
+    seen = [v for v in (as_utc_naive(value) for value in values) if v is not None]
+    return max(seen) if seen else None
+
+
 async def company_targets(company_id: int | None = None, *, settings=None, rules=None) -> list[dict[str, Any]]:
     """Every company address with its scope; scheduled ones are capped by the plan."""
 
     settings = settings or await repo.get_settings()
     rules = rules if rules is not None else await repo.list_rules()
+    history = {(key[0], ip): seen for key, seen in (await repo.company_address_last_seen()).items()
+               if (ip := normalise_ip(key[1]))}
     by_key: dict[tuple[int, str], dict[str, Any]] = {}
     for row in await repo.detected_company_addresses(company_id):
         for column in ("wan_ipv4", "wan_ipv6"):
@@ -719,12 +738,15 @@ async def company_targets(company_id: int | None = None, *, settings=None, rules
             name = str(row.get("asset_name") or f"Asset {row.get('asset_id')}")
             if name not in entry["assets"]:
                 entry["assets"].append(name)
+            entry["last_seen_at"] = latest(entry.get("last_seen_at"), row.get("wan_ip_updated_at"))
     for row in included_addresses(rules):
         if company_id is not None and row["company_id"] != company_id:
             continue
         by_key.setdefault((row["company_id"], row["ip"]), {**row, "assets": [], "source": "Added by an admin"})
     targets = sorted(by_key.values(), key=lambda t: (str(t.get("company_name") or ""), t["ip"]))
     for target in targets:
+        target["last_seen_at"] = latest(target.get("last_seen_at"),
+                                        history.get((target["company_id"], target["ip"])))
         target["in_scope"], target["scope_reason"] = scope_status(
             target["ip"], target["company_id"], rules, settings["scope_mode"])
     return targets

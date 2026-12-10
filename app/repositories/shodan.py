@@ -203,19 +203,29 @@ async def detected_company_addresses(company_id: int | None = None) -> list[dict
     if company_id is None:
         rows = await db.fetch_all(
             "SELECT a.company_id, c.name AS company_name, a.id AS asset_id, a.name AS asset_name, "
-            "a.wan_ipv4, a.wan_ipv6 FROM assets a JOIN companies c ON c.id = a.company_id "
+            "a.wan_ipv4, a.wan_ipv6, a.wan_ip_updated_at FROM assets a JOIN companies c ON c.id = a.company_id "
             "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IS NOT NULL OR a.wan_ipv6 IS NOT NULL) "
             "ORDER BY c.name ASC, a.name ASC, a.id ASC"
         )
     else:
         rows = await db.fetch_all(
             "SELECT a.company_id, c.name AS company_name, a.id AS asset_id, a.name AS asset_name, "
-            "a.wan_ipv4, a.wan_ipv6 FROM assets a JOIN companies c ON c.id = a.company_id "
+            "a.wan_ipv4, a.wan_ipv6, a.wan_ip_updated_at FROM assets a JOIN companies c ON c.id = a.company_id "
             "WHERE a.archived_at IS NULL AND (a.wan_ipv4 IS NOT NULL OR a.wan_ipv6 IS NOT NULL) "
             "AND a.company_id = %s ORDER BY c.name ASC, a.name ASC, a.id ASC",
             (company_id,),
         )
     return [dict(row) for row in rows or []]
+
+
+async def company_address_last_seen() -> dict[tuple[int, str], Any]:
+    """When a device last reported each company's public address: ``{(company_id, ip): last_seen_at}``."""
+
+    rows = await db.fetch_all(
+        "SELECT company_id, ip_address, MAX(last_seen_at) AS last_seen_at FROM asset_wan_ip_history "
+        "WHERE company_id IS NOT NULL GROUP BY company_id, ip_address"
+    )
+    return {(int(row["company_id"]), str(row["ip_address"])): row["last_seen_at"] for row in rows or []}
 
 
 async def list_company_services(company_id: int, ip: str | None = None) -> list[dict[str, Any]]:

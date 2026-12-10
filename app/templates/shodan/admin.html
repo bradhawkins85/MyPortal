@@ -166,31 +166,84 @@
       <p class="card__subtitle">Every public address MyPortal knows for a company, and whether it is on the monthly schedule.</p>
     </div></div>
     {% if o.targets %}
+    <div class="table-toolbar shodan-targets__toolbar" data-table-toolbar data-table-toolbar-for="shodan-targets">
+      <div class="table-toolbar__filters">
+        <div class="table-toolbar__field table-toolbar__field--search">
+          <label class="visually-hidden" for="shodan-targets-search">Search company addresses</label>
+          <input type="search" id="shodan-targets-search" class="input" placeholder="Search company, address or result" data-table-filter="shodan-targets">
+        </div>
+        <div class="table-toolbar__field">
+          <label for="shodan-seen-range">Last seen</label>
+          <select id="shodan-seen-range" class="input" data-shodan-seen-range>
+            <option value="">Any time</option>
+            <option value="1">In the last 24 hours</option>
+            <option value="7">In the last 7 days</option>
+            <option value="30">In the last 30 days</option>
+            <option value="90">In the last 90 days</option>
+            <option value="older-30">Not in the last 30 days</option>
+            <option value="older-90">Not in the last 90 days</option>
+            <option value="never">Never reported by a device</option>
+            <option value="on">On a specific date…</option>
+          </select>
+        </div>
+        <div class="table-toolbar__field" data-shodan-seen-date-field hidden>
+          <label for="shodan-seen-date">Date</label>
+          <input type="date" id="shodan-seen-date" class="input" data-shodan-seen-date>
+        </div>
+      </div>
+    </div>
+    <p class="muted shodan-targets__status" role="status" aria-live="polite" data-shodan-seen-status hidden></p>
     <div class="table-wrapper">
-      <table class="table">
-        <caption class="visually-hidden">Company addresses and their Shodan schedule</caption>
-        <thead><tr><th scope="col">Company</th><th scope="col">Address</th><th scope="col">Scan</th><th scope="col">Last checked</th><th scope="col">Result</th></tr></thead>
+      <table class="table" id="shodan-targets" data-table data-table-id="shodan-targets" data-table-paginate aria-labelledby="shodan-targets-heading">
+        <caption class="visually-hidden">Company addresses, when a device last reported them, and their Shodan schedule</caption>
+        <thead><tr>
+          <th scope="col" data-sort="string" data-column-key="company" data-filter-options="multiple" data-mobile-priority="essential">Company</th>
+          <th scope="col" data-sort="string" data-column-key="address" data-mobile-priority="essential">Address</th>
+          <th scope="col" data-sort="date" data-column-key="last_seen" title="When a device at the company last reported this address">Last seen</th>
+          <th scope="col" data-sort="string" data-column-key="scan" data-filter-options="multiple" data-filter-values='["Due this month", "Done this month", "Over limit", "Skipped"]'>Scan</th>
+          <th scope="col" data-sort="date" data-column-key="last_checked">Last checked</th>
+          <th scope="col" data-sort="string" data-column-key="result" data-filter-options="multiple">Result</th>
+        </tr></thead>
         <tbody>
           {% for t in o.targets %}
-          <tr>
+          {%- if not t.in_scope -%}{% set scan_label = "Skipped" %}
+          {%- elif t.over_limit -%}{% set scan_label = "Over limit" %}
+          {%- elif t.done_this_month -%}{% set scan_label = "Done this month" %}
+          {%- else -%}{% set scan_label = "Due this month" %}{%- endif %}
+          <tr data-shodan-seen="{{ t.last_seen_at or '' }}">
             <td>{{ t.company_name }}</td>
-            <td><code>{{ t.ip }}</code>{% if t.source != "Detected" %} <span class="muted">({{ t.source | lower }})</span>{% endif %}</td>
-            <td>
+            <td data-value="{{ t.ip }}"><code>{{ t.ip }}</code>{% if t.source != "Detected" %} <span class="muted">({{ t.source | lower }})</span>{% endif %}</td>
+            {% if t.last_seen_at %}<td data-value="{{ t.last_seen_at }}">{{ utc(t.last_seen_at) }}</td>
+            {% else %}<td><span class="muted" title="No device has reported this address">Not reported</span></td>{% endif %}
+            <td data-value="{{ scan_label }}">
               {%- if not t.in_scope -%}<span class="status status--neutral">Skipped</span> <span class="muted">{{ t.scope_reason }}</span>
               {%- elif t.over_limit -%}<span class="status status--warning">Over limit</span>
               {%- elif t.done_this_month -%}<span class="status status--success">Done this month</span>
               {%- else -%}<span class="status status--info">Due this month</span>{%- endif -%}
             </td>
-            <td>{{ utc(t.looked_up_at) }}</td>
+            <td{% if t.looked_up_at %} data-value="{{ t.looked_up_at }}"{% endif %}>{{ utc(t.looked_up_at) }}</td>
             <td>{% if t.assessment %}<span class="status status--{{ t.assessment.level }}">{{ t.assessment.label }}</span>{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    <p class="empty-state shodan-targets__empty" data-shodan-targets-empty hidden>No addresses match these filters.</p>
+    <div class="table-pagination" data-pagination="shodan-targets">
+      <div class="table-pagination__group">
+        <button type="button" class="button button--ghost button--small table-pagination__button" data-page-prev disabled>Previous</button>
+        <button type="button" class="button button--ghost button--small table-pagination__button" data-page-next>Next</button>
+      </div>
+      <p class="table-pagination__status" data-page-info aria-live="polite"></p>
+    </div>
     {% else %}
     <p class="empty-state">No company addresses yet. They appear once tray agents report their public IP, or when you include an address for a company above.</p>
     {% endif %}
   </section>
 </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/shodan.js') }}" defer></script>
 {% endblock %}

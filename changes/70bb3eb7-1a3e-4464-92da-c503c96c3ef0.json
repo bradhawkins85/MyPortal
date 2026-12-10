@@ -1,0 +1,7 @@
+{
+  "guid": "70bb3eb7-1a3e-4464-92da-c503c96c3ef0",
+  "occurred_at": "2026-12-10T11:40Z",
+  "change_type": "Fix",
+  "summary": "Shodan lookups and rescans that fail with an error no longer count as used credits on Admin \u2192 Shodan.",
+  "content_hash": "903a7bf8aa41585e025c1798dac03cf144bb4e05fe9b6c06436fb0ea2bfba0f8"
+}

@@ -280,6 +280,7 @@ async def admin_overview(now: datetime | None = None, *, include_api_info: bool 
         result = results.get(target["ip"]) or {}
         looked_up = result.get("looked_up_at")
         target["looked_up_at"] = _iso(looked_up)
+        target["last_seen_at"] = _iso(target.get("last_seen_at"))
         target["done_this_month"] = bool(looked_up and looked_up >= start)
         target["assessment"] = shodan_service.assess_exposure(result.get("summary")) \
             if result.get("status") in ("found", "not_found") else None

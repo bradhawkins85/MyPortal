@@ -1,0 +1,7 @@
+{
+  "guid": "b051108a-999f-4bdb-b443-50ddafd9965d",
+  "occurred_at": "2026-12-10T11:45Z",
+  "change_type": "Feature",
+  "summary": "Shodan admin: the Company addresses table shows when each address was last seen, with sorting, column filters and a Last seen filter (last 24 hours, 7, 30 or 90 days, older, never or a specific date)",
+  "content_hash": "ad33bbd019b6c6ce2ecabc9005c173c3862cd135d247e1bbec31a287104ca6f2"
+}
