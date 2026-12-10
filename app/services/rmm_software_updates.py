@@ -81,6 +81,28 @@ def package_ids(values) -> list[str]:
     return ids
 
 
+def package_version(value, ids: list[str], mode: str) -> str | None:
+    """A validated version to pin, or ``None`` to use the newest stable version.
+
+    Like ``choco install <id> --version=<version>``, one version applies to one
+    package, and only to install and upgrade.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise RunRequestError({'version': 'Enter the version as text, such as 13.1.4413.46.'})
+    version = value.strip()
+    if not version:
+        return None
+    if not patch.VERSION.fullmatch(version):
+        raise RunRequestError({'version': 'Enter a Chocolatey version, such as 13.1.4413.46.'})
+    if mode == 'uninstall':
+        raise RunRequestError({'version': 'Leave the version empty to uninstall.'})
+    if len(ids) != 1:
+        raise RunRequestError({'version': 'Choose one application to install a specific version.'})
+    return version
+
+
 async def plan_apps(agent: dict, ids: list[str], mode: str) -> list[dict]:
     """The patch plan's apps for one device.
 
@@ -107,8 +129,11 @@ async def plan_apps(agent: dict, ids: list[str], mode: str) -> list[dict]:
 async def queue_apps(agent: dict, ids: list[str], mode: str, user_id: int | None, *,
                      onboarding_run_id: int | None = None, force: bool = False,
                      ignore_pending_reboots: bool = True,
-                     ignore_checksums: bool = False) -> int | None:
+                     ignore_checksums: bool = False, version: str | None = None) -> int | None:
     """Queue one package action; ``None`` when nothing applies.
+
+    ``version`` pins one package to that Chocolatey version instead of the
+    newest stable one, allowing a downgrade.
 
     Jobs wait and execute in the ordinary script queue, including when another
     patch job is queued or running on the device.
@@ -120,6 +145,7 @@ async def queue_apps(agent: dict, ids: list[str], mode: str, user_id: int | None
     if not all(isinstance(value, bool) for value in (force, ignore_pending_reboots, ignore_checksums)):
         raise RunRequestError({'options': 'Force, ignore pending reboots and ignore checksums must be true or false.'})
     ids = package_ids(ids)
+    version = package_version(version, ids, mode)
     if not _windows(agent):
         raise RunRequestError({'device': 'Chocolatey apps need an active Windows device.'})
     apps = await plan_apps(agent, ids, mode)
@@ -130,11 +156,14 @@ async def queue_apps(agent: dict, ids: list[str], mode: str, user_id: int | None
                               'ignore_checksums': ignore_checksums}, 'apps': apps,
               'windows': None, 'reboot': {'reboot_mode': 'never'},
               'sources': await sources.for_company(int(agent['company_id']), secrets=True)}
+    if version:
+        # Stored only when set, so jobs queued before versions existed stay valid.
+        config['manual_apps']['version'] = version
     if mode != 'uninstall' and not any(s['enabled'] for s in config['sources']):
         raise RunRequestError({'sources': 'Enable a Chocolatey source for this company first.'})
     content = patch.script_content()
     label = ', '.join(app['package_id'] for app in apps)
-    name = f'{mode.title()} {label}'[:255]
+    name = f'{mode.title()} {label}{f" {version}" if version else ""}'[:255]
     script = {'id': None, 'name': name, 'path': 'builtin/patch.ps1', 'language': 'powershell',
               'content_sha256': hashlib.sha256(content.encode()).hexdigest()}
     problem = rmm_scripts.device_problem(script, agent)
@@ -144,6 +173,7 @@ async def queue_apps(agent: dict, ids: list[str], mode: str, user_id: int | None
         company_id=int(agent['company_id']), asset_id=agent.get('asset_id'), requested_by_user_id=user_id,
         inputs=[{'key': 'applications', 'label': 'Applications', 'value': label},
                 {'key': 'mode', 'label': 'Action', 'value': mode.title()},
+                {'key': 'version', 'label': 'Version', 'value': version or 'Latest'},
                 {'key': 'force', 'label': 'Force', 'value': 'Yes' if force else 'No'},
                 {'key': 'ignore_pending_reboots', 'label': 'Ignore pending reboots',
                  'value': 'Yes' if ignore_pending_reboots else 'No'},

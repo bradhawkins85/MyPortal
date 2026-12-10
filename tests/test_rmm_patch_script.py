@@ -193,6 +193,49 @@ function Get-ItemProperty { param($Path, $Name, $ErrorAction) }
         assert any(command.startswith('search ') for command in commands) == (mode != 'uninstall')
 
 
+@pytest.mark.parametrize('mode,version', [('install', '13.1.4413.46'), ('upgrade', '2.0.0-beta1')])
+def test_manual_package_pins_the_chosen_version(tmp_path, mode, version):
+    """A pinned version replaces the newest one, may downgrade and skips the feed lookup."""
+    fake = tmp_path / 'choco.ps1'
+    fake.write_text('''
+$global:LASTEXITCODE = 0
+($args -join ' ') | Add-Content $env:TEST_COMMAND_LOG
+switch ($args[0]) {
+    '--version' { '2.3.0' }
+    'list' { 'testapp|20.0' }
+    'search' { 'testapp|20.0' }
+}
+''', encoding='utf-8')
+    harness = tmp_path / 'harness.ps1'
+    harness.write_text(r'''
+function Sync-ChocolateySources { param($sources); $script:choco = $env:TEST_CHOCO }
+function Test-Path { param($Path); $false }
+function Get-ItemProperty { param($Path, $Name, $ErrorAction) }
+''' + _patch_script_text(), encoding='utf-8')
+    plan = {'manual_apps': {'mode': mode, 'package_ids': ['testapp'], 'force': False, 'version': version},
+            'sources': [{'name': 'company', 'enabled': True, 'priority': 1}],
+            'apps': [{'package_id': 'testapp', 'display_name': 'Test Application', 'install_missing': mode == 'install'}],
+            'reboot': {'reboot_mode': 'never'}}
+    log = tmp_path / 'commands.txt'
+    result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(harness)],
+        env={**os.environ, 'TEST_CHOCO': str(fake), 'TEST_COMMAND_LOG': str(log),
+             'TEST_PATCH_SCRIPT': str(_patch_script_copy(tmp_path)), 'MYPORTAL_PATCH_PLAN': json.dumps(plan)},
+        capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    commands = log.read_text(encoding='utf-8-sig').splitlines()
+    action = commands[-1].split()
+    assert action[:2] == [mode, 'testapp']
+    assert f'--version={version}' in action and '--allow-downgrade' in action
+    assert ('--prerelease' in action) == ('-' in version)
+    assert not any(command.startswith('search ') for command in commands)
+
+
+def test_patch_script_validates_pinned_versions():
+    content = (ROOT / 'app/services/rmm_builtin/patch.ps1').read_text(encoding='utf-8')
+    assert "$pinned -notmatch '^[0-9][0-9A-Za-z.+-]{0,63}$'" in content
+    assert '"--version=$pinned", \'--allow-downgrade\'' in content
+
+
 @pytest.mark.parametrize('mode', ['install', 'upgrade', 'uninstall'])
 def test_manual_package_without_reboot_does_not_ignore_when_unticked(tmp_path, mode):
     fake = tmp_path / 'choco.ps1'

@@ -1083,8 +1083,11 @@ async def _take_action(step: Mapping[str, Any], check: Mapping[str, Any], agent:
         from app.services import rmm_software_updates
         try:
             ids = rmm_software_updates.package_ids([step.get("package_id")])
-            run_id = await rmm_software_updates.queue_apps(dict(agent), ids, "install", None)
-            return f"Queued Chocolatey installation of {ids[0]} (run {run_id})."
+            version = step.get("package_version") or None
+            run_id = await rmm_software_updates.queue_apps(dict(agent), ids, "install", None,
+                                                           **({"version": version} if version else {}))
+            label = f"{ids[0]} {version}" if version else ids[0]
+            return f"Queued Chocolatey installation of {label} (run {run_id})."
         except RunRequestError as exc:
             return f"Could not install: {'; '.join(exc.errors.values())}."
     if kind == "schedule_script":

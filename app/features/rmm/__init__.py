@@ -142,7 +142,8 @@ rmm_automation.register_tick_job(rmm_live.sweep)
 # Failed built-in runs keep their values for Retry for a week, then they are cleared.
 rmm_automation.register_tick_job(rmm_scripts.purge_replay_values)
 # Onboarding steps can install Chocolatey packages through the patch job.
-rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids, queue=rmm_software_updates.queue_apps)
+rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids, queue=rmm_software_updates.queue_apps,
+                                      validate_version=rmm_software_updates.package_version)
 
 PACK = FeaturePack(
     slug="rmm",

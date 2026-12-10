@@ -98,6 +98,12 @@
   <p class="form-help" id="{{ p }}-package-help">Use an exact package ID from the company’s enabled sources. Runs on active Windows devices and appears in patch run history. Installs Chocolatey if needed and never automatically reboots.</p>
   {{ _error(c, err ~ "package_id") }}
 </div>
+<div class="form-field">
+  <label class="form-label" for="{{ p }}-package_version">Version <span class="form-label__optional">optional</span></label>
+  <input class="form-input" id="{{ p }}-package_version" name="{{ n }}package_version" maxlength="64" value="{{ step.package_version or '' }}" placeholder="Latest" autocomplete="off" spellcheck="false"{{ _invalid(c, err ~ "version", p ~ "-version-help") }}>
+  <p class="form-help" id="{{ p }}-version-help">Install this exact version, such as 13.1.4413.46. Leave empty for the newest version.</p>
+  {{ _error(c, err ~ "version") }}
+</div>
 {% endif %}
 {% if "create_ticket" in kinds %}
 {% if c.context == "check" %}

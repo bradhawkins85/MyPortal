@@ -588,7 +588,7 @@ async def test_asset_package_form_passes_selected_options(monkeypatch, mode, for
     response = await patch_routes.software_install(10, request)
     assert response.status_code == 303
     queue.assert_awaited_once_with(agent, ['7zip'], mode, 9, force=force, ignore_pending_reboots=ignore_reboots,
-                                   ignore_checksums=ignore_checksums)
+                                   ignore_checksums=ignore_checksums, version=None)
     assert audit.call_args.kwargs['action'] == f'rmm.software.{mode}'
     assert audit.call_args.kwargs['metadata']['ignore_checksums'] is ignore_checksums
 
@@ -606,7 +606,7 @@ async def test_push_api_passes_force_and_unchecked_reboot_option(monkeypatch):
         all_devices=True))
     assert response['queued'] == 1
     queue.assert_awaited_once_with(agent, ['7zip'], 'uninstall', 9, force=True, ignore_pending_reboots=False,
-                                   ignore_checksums=True)
+                                   ignore_checksums=True, version=None)
 
 
 @pytest.mark.anyio
@@ -619,7 +619,7 @@ async def test_push_api_targets_only_this_companys_windows_devices(monkeypatch):
     queued = []
     async def queue_apps(agent, ids, mode, user_id, **options):
         queued.append((agent['id'], ids, mode))
-        assert options == {'force': False, 'ignore_pending_reboots': True, 'ignore_checksums': False}
+        assert options == {'force': False, 'ignore_pending_reboots': True, 'ignore_checksums': False, 'version': None}
         if agent['id'] == 3:
             raise rmm_scripts.RunRequestError({'device': 'Chocolatey apps need an active Windows device.'})
         return None if agent['id'] == 4 else 100 + agent['id']
@@ -639,6 +639,73 @@ async def test_push_api_targets_only_this_companys_windows_devices(monkeypatch):
     assert response.status_code == 400
     response = await patch_routes.push_apps(SimpleNamespace(), patch_routes.AppPushRequest(package_ids=['bad id']))
     assert response.status_code == 400
+
+
+@pytest.mark.anyio
+async def test_pinned_version_reaches_the_plan_and_run_history(sqlite_db, monkeypatch):
+    monkeypatch.setattr(catalog_repo, 'db', sqlite_db)
+    _, agent = await _enrol(sqlite_db)
+    monkeypatch.setattr(inventory_repo, 'list_software', AsyncMock(return_value=[]))
+    run_id = await updates.queue_apps(agent, ['sqlserver-odbcdriver'], 'install', 9, version=' 13.1.4413.46 ')
+    jobs = await rmm_scripts.claim_jobs(agent)
+    config = json.loads(jobs[0]['env']['MYPORTAL_PATCH_PLAN'])
+    assert config['manual_apps']['version'] == '13.1.4413.46'
+    assert await patch.job_is_current(agent, jobs[0])
+    run = await rmm_repo.get_run(run_id)
+    assert {'key': 'version', 'label': 'Version', 'value': '13.1.4413.46'} in run['inputs']
+    for bad in ('13.1; calc', '1.0 --source=evil', "1'", ''.join(['1'] * 65)):
+        config['manual_apps']['version'] = bad
+        assert not patch.manual_apps_current(agent, config)
+    config['manual_apps']['version'] = '13.1.4413.46'
+    config['manual_apps']['mode'] = 'uninstall'
+    assert not patch.manual_apps_current(agent, config)
+
+
+@pytest.mark.parametrize('value,ids,mode,expected', [
+    (None, ['a'], 'install', None), ('', ['a'], 'install', None), ('  ', ['a'], 'upgrade', None),
+    ('13.1.4413.46', ['a'], 'install', '13.1.4413.46'), ('2.0.0-beta1', ['a'], 'upgrade', '2.0.0-beta1'),
+])
+def test_package_version_accepts_versions_and_empty(value, ids, mode, expected):
+    assert updates.package_version(value, ids, mode) == expected
+
+
+@pytest.mark.parametrize('value,ids,mode,message', [
+    ('1.0; calc', ['a'], 'install', 'Chocolatey version'), ('--force', ['a'], 'install', 'Chocolatey version'),
+    ('v1.0', ['a'], 'install', 'Chocolatey version'), ('1.0', ['a'], 'uninstall', 'uninstall'),
+    ('1.0', ['a', 'b'], 'install', 'one application'), (1.0, ['a'], 'install', 'as text'),
+])
+def test_package_version_rejects_unsafe_or_ambiguous_versions(value, ids, mode, message):
+    with pytest.raises(rmm_scripts.RunRequestError, match=message):
+        updates.package_version(value, ids, mode)
+
+
+@pytest.mark.anyio
+async def test_asset_form_and_push_api_pass_the_version(monkeypatch):
+    from starlette.datastructures import FormData
+    monkeypatch.setattr(patch_routes, '_context', AsyncMock(return_value=({'id': 9}, {}, 1, True)))
+    agent = {'id': 7, 'company_id': 1, 'os': 'windows', 'status': 'active'}
+    monkeypatch.setattr(inventory_routes, '_company_agent', AsyncMock(return_value=agent))
+    monkeypatch.setattr(patch_routes.agents_repo, 'list_active_agents', AsyncMock(return_value=[agent]))
+    queue = AsyncMock(return_value=12)
+    monkeypatch.setattr(updates, 'queue_apps', queue)
+    audit = AsyncMock()
+    monkeypatch.setattr(patch_routes.audit, 'record', audit)
+    request = SimpleNamespace(form=AsyncMock(return_value=FormData([
+        ('package_id', 'sqlserver-odbcdriver'), ('mode', 'install'), ('version', ' 13.1.4413.46 ')])))
+    await patch_routes.software_install(10, request)
+    assert queue.call_args.kwargs['version'] == '13.1.4413.46'
+    assert audit.call_args.kwargs['metadata']['version'] == '13.1.4413.46'
+    await patch_routes.push_apps(SimpleNamespace(), patch_routes.AppPushRequest(
+        package_ids=['sqlserver-odbcdriver'], version='13.1.4413.46', all_devices=True))
+    assert queue.call_args.kwargs['version'] == '13.1.4413.46'
+    response = await patch_routes.push_apps(SimpleNamespace(), patch_routes.AppPushRequest(
+        package_ids=['7zip', 'vlc'], version='1.0', all_devices=True))
+    assert response.status_code == 400 and 'one application' in json.loads(response.body)['detail']
+
+
+def test_choco_options_offer_an_optional_version():
+    html = (ROOT / 'app/templates/rmm/_choco_options.html').read_text(encoding='utf-8')
+    assert 'name="version"' in html and 'optional' in html
 
 
 def test_asset_install_form_only_for_windows_agents_with_run_access():

@@ -209,7 +209,7 @@ async def list_active_agents(*, company_id: int | None) -> list[dict[str, Any]]:
 
 _STEP_COLUMNS = (
     "o.id, o.company_id, o.position, o.script_id, o.tag_ids_json, o.target_rules_json, o.target_mode, o.inputs_json, o.timeout_seconds, o.queue_timeout_seconds, "
-    "o.continue_on_failure, o.package_ids_json, o.run_as, o.skip_existing_before, "
+    "o.continue_on_failure, o.package_ids_json, o.package_version, o.run_as, o.skip_existing_before, "
     "o.created_by_user_id, o.created_at, o.updated_at, sc.name AS script_name, sc.path AS script_path, "
     "sc.language AS script_language, sc.is_active AS script_active"
 )
@@ -258,17 +258,17 @@ async def create_step(values: dict[str, Any]) -> int:
     position = int((row or {}).get("top") or 0) + 1
     return await db.execute_returning_lastrowid(
         "INSERT INTO rmm_onboarding_steps (company_id, position, script_id, tag_ids_json, target_rules_json, target_mode, entries_encrypted, "
-        "inputs_json, timeout_seconds, queue_timeout_seconds, continue_on_failure, package_ids_json, run_as, skip_existing_before, "
+        "inputs_json, timeout_seconds, queue_timeout_seconds, continue_on_failure, package_ids_json, package_version, run_as, skip_existing_before, "
         "created_by_user_id, created_at, updated_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             company_id, position, values["script_id"], json.dumps(values["tag_ids"]),
             json.dumps(values["target_rules"]) if values.get("target_rules") is not None else None,
             values.get("target_mode", "tags"), values["entries_encrypted"],
             json.dumps(values["inputs"]),
             values["timeout_seconds"], values.get("queue_timeout_seconds"), 1 if values["continue_on_failure"] else 0,
-            _package_ids_json(values), values.get("run_as", "system"), values.get("skip_existing_before"),
-            values.get("created_by_user_id"), now, now,
+            _package_ids_json(values), values.get("package_version"), values.get("run_as", "system"),
+            values.get("skip_existing_before"), values.get("created_by_user_id"), now, now,
         ),
     )
 
@@ -276,14 +276,14 @@ async def create_step(values: dict[str, Any]) -> int:
 async def update_step(step_id: int, values: dict[str, Any]) -> None:
     await db.execute(
         "UPDATE rmm_onboarding_steps SET script_id = %s, tag_ids_json = %s, target_rules_json = %s, target_mode = %s, entries_encrypted = %s, "
-        "inputs_json = %s, timeout_seconds = %s, queue_timeout_seconds = %s, continue_on_failure = %s, package_ids_json = %s, run_as = %s, skip_existing_before = %s, "
-        "updated_at = %s WHERE id = %s",
+        "inputs_json = %s, timeout_seconds = %s, queue_timeout_seconds = %s, continue_on_failure = %s, package_ids_json = %s, package_version = %s, run_as = %s, "
+        "skip_existing_before = %s, updated_at = %s WHERE id = %s",
         (
             values["script_id"], json.dumps(values["tag_ids"]),
             json.dumps(values["target_rules"]) if values.get("target_rules") is not None else None,
             values.get("target_mode", "tags"), values["entries_encrypted"], json.dumps(values["inputs"]),
             values["timeout_seconds"], values.get("queue_timeout_seconds"), 1 if values["continue_on_failure"] else 0, _package_ids_json(values),
-            values.get("run_as", "system"), values.get("skip_existing_before"), _utcnow(), step_id,
+            values.get("package_version"), values.get("run_as", "system"), values.get("skip_existing_before"), _utcnow(), step_id,
         ),
     )
 

@@ -40,9 +40,12 @@
     const force = form.querySelector('input[type="checkbox"][name="force"]').checked;
     const ignorePendingReboots = form.querySelector('input[type="checkbox"][name="ignore_pending_reboots"]').checked;
     const ignoreChecksums = form.querySelector('input[type="checkbox"][name="ignore_checksums"]').checked;
+    const version = form.querySelector('[name="version"]').value.trim();
+    if (version && mode === 'uninstall') { show('Leave the version empty to uninstall.', 'warning'); return; }
+    if (version && ids.length !== 1) { show('Choose one application to install a specific version.', 'warning'); return; }
     const devices = allDevices ? 'every Windows device' : agentIds.length + ' device' + (agentIds.length === 1 ? '' : 's');
     const action = { install: 'Install', upgrade: 'Upgrade', uninstall: 'Uninstall' }[mode];
-    if (!window.confirm(action + ' ' + ids.join(', ') + ' on ' + devices + '?')) return;
+    if (!window.confirm(action + ' ' + ids.join(', ') + (version ? ' ' + version : '') + ' on ' + devices + '?')) return;
     submit.disabled = true;
     try {
       const csrf = document.querySelector('meta[name="csrf-token"]');
@@ -50,7 +53,7 @@
         method: 'POST', credentials: 'same-origin',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf ? csrf.content : '' },
         body: JSON.stringify({ package_ids: ids, mode: mode, force: force,
-          ignore_pending_reboots: ignorePendingReboots, ignore_checksums: ignoreChecksums, all_devices: allDevices, agent_ids: agentIds }),
+          ignore_pending_reboots: ignorePendingReboots, ignore_checksums: ignoreChecksums, version: version || null, all_devices: allDevices, agent_ids: agentIds }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not push the applications.');

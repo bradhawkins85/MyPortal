@@ -1068,3 +1068,24 @@ def test_check_report_accepts_null_lists_from_go_agents():
         {"pings": [], "services": None, "files": None, "processes": None, "programs": None}
     )
     assert report.services == report.files == report.processes == report.programs == []
+
+
+@pytest.mark.anyio
+async def test_check_installs_a_pinned_chocolatey_version(sqlite_db, stats_db, monkeypatch):
+    import json
+    _result, agent = await _enrol(sqlite_db)
+    form = {"name": "ODBC driver", "check_type": "program", "program_name": "ODBC Driver 13 for SQL Server",
+            "action": "install_choco", "package_id": "sqlserver-odbcdriver", "package_version": " 13.1.4413.46 ",
+            "cooldown_minutes": "0"}
+    check_id = await _save(form)
+    check = await checks_repo.get_check(check_id)
+    assert check_routes.form_values(check)["actions"][0]["package_version"] == "13.1.4413.46"
+    await checks.ingest_report(agent, {"programs": [{"name": "ODBC Driver 13 for SQL Server", "installed": False}]})
+    row = (await rmm_repo.next_jobs_for_agent(agent["id"]))[0]
+    plan = json.loads(rmm_scripts._job_payload(row)["env"]["MYPORTAL_PATCH_PLAN"])
+    assert plan["manual_apps"]["version"] == "13.1.4413.46"
+    assert "sqlserver-odbcdriver 13.1.4413.46" in (await checks_repo.get_check(check_id))["last_summary"]
+    for version in ("1.0; reboot", "--force", "latest"):
+        with pytest.raises(checks.CheckError) as exc:
+            await _save({**form, "package_version": version})
+        assert any(key.endswith("version") for key in exc.value.errors)
