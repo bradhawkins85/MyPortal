@@ -207,8 +207,30 @@
     refresh();
   }
 
-  function isSafeUrl(url) {
-    return typeof url === 'string' && url.charAt(0) === '/' && url.charAt(1) !== '/' && url.charAt(1) !== '\\';
+  function readId(element, name) {
+    var value = parseInt(element.getAttribute(name) || '', 10);
+    return isFinite(value) && value > 0 ? value : 0;
+  }
+
+  function pictureUrls(link) {
+    var pictureId = readId(link, 'data-sms-picture-id');
+    if (!pictureId) {
+      return null;
+    }
+    if (link.getAttribute('data-sms-picture-kind') === 'ticket') {
+      var ticketId = readId(link, 'data-sms-ticket-id');
+      if (!ticketId) {
+        return null;
+      }
+      var ticketUrl = '/api/tickets/' + ticketId + '/attachments/' + pictureId + '/download';
+      return { view: ticketUrl + '?preview=true', save: ticketUrl };
+    }
+    var messageId = readId(link, 'data-sms-message-id');
+    if (!messageId) {
+      return null;
+    }
+    var smsUrl = '/api/sms/messages/' + messageId + '/media/' + pictureId;
+    return { view: smsUrl, save: smsUrl + '?download=1' };
   }
 
   function wirePictureViewer() {
@@ -245,21 +267,20 @@
 
     links.forEach(function (link) {
       link.addEventListener('click', function (event) {
-        var view = link.getAttribute('href');
-        var save = link.getAttribute('data-sms-picture-download') || view;
-        if (!isSafeUrl(view) || !isSafeUrl(save)) {
+        var urls = pictureUrls(link);
+        if (!urls) {
           return;
         }
         event.preventDefault();
         var name = link.getAttribute('data-sms-picture-name') || 'Picture';
         lastTrigger = link;
-        image.src = view;
+        image.src = urls.view;
         image.alt = name;
         title.textContent = name;
         if (caption) {
           caption.textContent = link.getAttribute('data-sms-picture-caption') || '';
         }
-        download.setAttribute('href', save);
+        download.setAttribute('href', urls.save);
         download.setAttribute('aria-label', 'Download ' + name);
         openModal(modal);
       });

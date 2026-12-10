@@ -148,7 +148,10 @@
                     {% for picture in item.media %}
                       <a class="sms-msg__picture-link" href="{{ picture.url }}" target="_blank" rel="noopener"
                          data-sms-picture
-                         data-sms-picture-download="{{ picture.download_url or picture.url }}"
+                         data-sms-picture-kind="{{ 'ticket' if picture.url.startswith('/api/tickets/') else 'sms' }}"
+                         data-sms-picture-id="{{ picture.id }}"
+                         data-sms-message-id="{{ msg.id }}"
+                         data-sms-ticket-id="{{ msg.ticket_id or '' }}"
                          data-sms-picture-name="{{ picture.filename }}"
                          data-sms-picture-caption="{{ 'You sent this' if outbound else 'From ' ~ thread_title }}"
                          aria-haspopup="dialog" aria-controls="sms-picture-modal">

@@ -335,9 +335,9 @@ def test_pictures_open_in_a_viewer_with_download():
     assert modal.index(">Close</button>") < modal.index(">Download</a>")
     link = re.search(r'<a class="sms-msg__picture-link".*?</a>', TEMPLATE, re.S).group(0)
     assert 'href="{{ picture.url }}"' in link and 'target="_blank"' in link
-    assert 'data-sms-picture-download="{{ picture.download_url or picture.url }}"' in link
+    assert 'data-sms-picture-id="{{ picture.id }}"' in link and 'data-sms-message-id="{{ msg.id }}"' in link
     assert 'aria-controls="sms-picture-modal"' in link
-    for needle in ("wirePictureViewer", "isSafeUrl", "'Escape'", "data-sms-picture-download", "removeAttribute('src')"):
+    for needle in ("wirePictureViewer", "pictureUrls", "parseInt", "'Escape'", "?download=1", "removeAttribute('src')"):
         assert needle in SCRIPT, needle
 
 
@@ -349,7 +349,8 @@ def test_render_thread_picture_links_to_viewer():
                             url="/api/sms/messages/5/media/4", download_url="/api/sms/messages/5/media/4?download=1")
     thread = [ThreadMessage(row=build_row(_message_row(media_count=1)), body="", media=[picture], pictures_missing=False)]
     body = _render(conversations=[convo], total=1, page=1, active=convo, active_key=5, thread=thread)
-    assert 'data-sms-picture-download="/api/sms/messages/5/media/4?download=1"' in body
+    assert 'data-sms-picture-kind="sms"' in body and 'data-sms-picture-id="4"' in body
+    assert 'data-sms-message-id="5"' in body
     assert 'data-sms-picture-caption="From Ann Lee"' in body
     assert 'data-sms-picture-name="photo.jpg"' in body
     assert 'id="sms-picture-modal"' in body
