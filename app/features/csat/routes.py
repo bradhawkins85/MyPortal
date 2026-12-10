@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from app.api.dependencies.auth import require_helpdesk_technician, require_super_admin
@@ -40,7 +40,18 @@ def _settings_payload(settings: csat_service.CsatSettings, excluded: list[int]) 
         "delay_minutes": settings.delay_minutes,
         "low_score_threshold": settings.low_score_threshold,
         "expiry_days": settings.expiry_days,
+        "send_percentage": settings.send_percentage,
         "excluded_company_ids": excluded,
+    }
+
+
+def _rule_set_view(rule_set: dict[str, Any], company_names: dict[int, str]) -> dict[str, Any]:
+    rows = csat_service.rows_from_conditions(rule_set.get("conditions"))
+    return {
+        **rule_set,
+        "summary": csat_service.describe_rule_set(rule_set, company_names=company_names),
+        "rows": rows,
+        "editable": rows is not None,
     }
 
 
@@ -64,6 +75,22 @@ async def csat_page(
     settings = await csat_service.load_settings()
     excluded = await csat_repo.list_excluded_company_ids()
     companies = await company_repo.list_companies()
+    company_names = {int(company["id"]): str(company.get("name") or "") for company in companies}
+    rule_sets = [_rule_set_view(rule, company_names) for rule in await csat_service.list_rule_sets()]
+    builder_config = {
+        "fields": list(csat_service.CONDITION_FIELDS),
+        "operators": csat_service.OPERATOR_LABELS,
+        "typeOperators": {
+            "text": list(csat_service.TEXT_OPERATORS),
+            "number": list(csat_service.NUMBER_OPERATORS),
+            "choice": list(csat_service.CHOICE_OPERATORS),
+            "boolean": list(csat_service.BOOLEAN_OPERATORS),
+        },
+        "companies": [[company["id"], company.get("name") or ""] for company in companies],
+        "categories": await csat_repo.list_ticket_categories() if user.get("is_super_admin") else [],
+        "maxConditions": csat_service.MAX_CONDITIONS,
+        "defaultPercentage": settings.send_percentage,
+    }
     return await main._render_template(
         "admin/csat.html",
         request,
@@ -80,6 +107,20 @@ async def csat_page(
             "can_manage": bool(user.get("is_super_admin")),
             "max_delay_minutes": csat_service.MAX_DELAY_MINUTES,
             "max_expiry_days": csat_service.MAX_EXPIRY_DAYS,
+            "rule_sets": rule_sets,
+            "rule_sets_json": [
+                {
+                    "id": rule["id"],
+                    "name": rule.get("name") or "",
+                    "description": rule.get("description") or "",
+                    "enabled": bool(rule.get("enabled")),
+                    "send_percentage": rule.get("send_percentage"),
+                    "rows": rule["rows"],
+                }
+                for rule in rule_sets
+                if rule["editable"]
+            ],
+            "rule_builder_config": builder_config,
         },
     )
 
@@ -107,6 +148,113 @@ async def csat_save_settings(request: Request):
     )
     message = "Satisfaction surveys are on." if updated.enabled else "Satisfaction survey settings saved."
     return flash_redirect(PAGE_PATH + "#csat-settings", message, "success")
+
+
+RULES_ANCHOR = PAGE_PATH + "#csat-rules"
+
+
+@router.post(PAGE_PATH + "/rule-sets", response_class=HTMLResponse, summary="Add a survey rule set")
+async def csat_create_rule_set(request: Request):
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    try:
+        rule_set = csat_service.parse_rule_set_form(await request.form())
+    except csat_service.RuleSetError as exc:
+        return flash_redirect(RULES_ANCHOR, str(exc), "error")
+    rule_set_id = await csat_service.create_rule_set(rule_set)
+    await audit_service.log_action(
+        action="csat.rule_set.create",
+        user_id=user.get("id"),
+        entity_type="csat_rule_set",
+        entity_id=rule_set_id,
+        new_value=_rule_set_input_payload(rule_set),
+        request=request,
+    )
+    return flash_redirect(RULES_ANCHOR, f"Rule set “{rule_set.name}” added.", "success")
+
+
+@router.post(PAGE_PATH + "/rule-sets/{rule_set_id:int}", response_class=HTMLResponse, summary="Save a survey rule set")
+async def csat_update_rule_set(rule_set_id: int, request: Request):
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    current = await csat_repo.get_rule_set(rule_set_id)
+    if not current:
+        return flash_redirect(RULES_ANCHOR, "That rule set no longer exists.", "warning")
+    try:
+        rule_set = csat_service.parse_rule_set_form(await request.form())
+    except csat_service.RuleSetError as exc:
+        return flash_redirect(RULES_ANCHOR, str(exc), "error")
+    await csat_service.update_rule_set(rule_set_id, rule_set)
+    await audit_service.log_action(
+        action="csat.rule_set.update",
+        user_id=user.get("id"),
+        entity_type="csat_rule_set",
+        entity_id=rule_set_id,
+        previous_value=csat_service.rule_set_payload(current),
+        new_value=_rule_set_input_payload(rule_set),
+        request=request,
+    )
+    return flash_redirect(RULES_ANCHOR, f"Rule set “{rule_set.name}” saved.", "success")
+
+
+@router.post(
+    PAGE_PATH + "/rule-sets/{rule_set_id:int}/delete", response_class=HTMLResponse, summary="Delete a survey rule set"
+)
+async def csat_delete_rule_set(rule_set_id: int, request: Request):
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    current = await csat_repo.get_rule_set(rule_set_id)
+    if not current:
+        return flash_redirect(RULES_ANCHOR, "That rule set no longer exists.", "warning")
+    await csat_repo.delete_rule_set(rule_set_id)
+    await audit_service.log_action(
+        action="csat.rule_set.delete",
+        user_id=user.get("id"),
+        entity_type="csat_rule_set",
+        entity_id=rule_set_id,
+        previous_value=csat_service.rule_set_payload(current),
+        request=request,
+    )
+    return flash_redirect(RULES_ANCHOR, f"Rule set “{current.get('name')}” deleted.", "success")
+
+
+@router.post(
+    PAGE_PATH + "/rule-sets/{rule_set_id:int}/move", response_class=HTMLResponse, summary="Reorder a survey rule set"
+)
+async def csat_move_rule_set(rule_set_id: int, request: Request):
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    direction = "up" if str(form.get("direction") or "") == "up" else "down"
+    if not await csat_service.move_rule_set(rule_set_id, direction):
+        return flash_redirect(RULES_ANCHOR, "That rule set no longer exists.", "warning")
+    await audit_service.log_action(
+        action="csat.rule_set.move",
+        user_id=user.get("id"),
+        entity_type="csat_rule_set",
+        entity_id=rule_set_id,
+        new_value={"direction": direction},
+        request=request,
+    )
+    return flash_redirect(RULES_ANCHOR, "Rule set order saved.", "success")
+
+
+def _rule_set_input_payload(rule_set: csat_service.RuleSetInput) -> dict[str, Any]:
+    return {
+        "name": rule_set.name,
+        "description": rule_set.description,
+        "enabled": rule_set.enabled,
+        "conditions": rule_set.conditions,
+        "send_percentage": rule_set.send_percentage,
+    }
 
 
 @router.post(PAGE_PATH + "/{survey_id:int}/follow-up", response_class=HTMLResponse, summary="Mark a follow-up done")
@@ -210,6 +358,12 @@ async def public_survey_submit(token: str, request: Request):
 
 class CsatSettingsModel(BaseModel):
     enabled: bool = False
+    send_percentage: int = Field(
+        default=csat_service.DEFAULT_SEND_PERCENTAGE,
+        ge=0,
+        le=100,
+        description="Share of eligible resolved tickets that are surveyed (0-100).",
+    )
     delay_minutes: int = Field(default=csat_service.DEFAULT_DELAY_MINUTES, ge=0, le=csat_service.MAX_DELAY_MINUTES)
     low_score_threshold: int = Field(default=csat_service.DEFAULT_LOW_SCORE_THRESHOLD, ge=0, le=4)
     expiry_days: int = Field(default=csat_service.DEFAULT_EXPIRY_DAYS, ge=1, le=csat_service.MAX_EXPIRY_DAYS)
@@ -311,6 +465,7 @@ async def api_csat_update_settings(
         "delay_minutes": payload.delay_minutes,
         "low_score_threshold": payload.low_score_threshold,
         "expiry_days": payload.expiry_days,
+        "send_percentage": payload.send_percentage,
     }
     updated = csat_service.parse_settings_form(form, current)
     excluded = sorted({value for value in payload.excluded_company_ids if value > 0})
@@ -325,6 +480,139 @@ async def api_csat_update_settings(
         request=request,
     )
     return _settings_payload(updated, excluded)
+
+
+class CsatConditionModel(BaseModel):
+    field: str = Field(description="Ticket automation filter field, e.g. ticket.category or ticket.sla_breached")
+    operator: str = Field(default="equals", description="equals, not_equals, contains, in, greater_than, ...")
+    value: Any = Field(default="", description="Value to compare with; a list or comma-separated text for in/not_in")
+
+
+class CsatRuleSetInputModel(BaseModel):
+    name: str = Field(min_length=1, max_length=csat_service.MAX_RULE_SET_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=csat_service.MAX_RULE_SET_DESCRIPTION_LENGTH)
+    enabled: bool = True
+    conditions: list[CsatConditionModel] | dict[str, Any] = Field(
+        default_factory=list,
+        description=(
+            "All must match. Either a list of conditions or a ticket automation filter object "
+            "(the same JSON as automation trigger filters). Empty matches every resolved ticket."
+        ),
+    )
+    send_percentage: int | None = Field(
+        default=None, ge=0, le=100, description="Share of matching tickets to survey; null uses the default."
+    )
+
+
+class CsatRuleSetModel(BaseModel):
+    id: int
+    name: str
+    description: str | None = None
+    enabled: bool
+    position: int
+    conditions: dict[str, Any]
+    send_percentage: int | None = None
+
+
+def _parse_rule_set_payload(payload: CsatRuleSetInputModel) -> csat_service.RuleSetInput:
+    conditions: Any = payload.conditions
+    if isinstance(conditions, list):
+        conditions = [item.model_dump() for item in conditions]
+    try:
+        return csat_service.parse_rule_set(
+            name=payload.name,
+            description=payload.description,
+            enabled=payload.enabled,
+            conditions=conditions,
+            send_percentage=payload.send_percentage,
+        )
+    except csat_service.RuleSetError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+async def _rule_set_or_404(rule_set_id: int) -> dict[str, Any]:
+    rule_set = await csat_repo.get_rule_set(rule_set_id)
+    if not rule_set:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule set not found")
+    return rule_set
+
+
+@router.get("/api/csat/rule-sets", summary="List survey rule sets", response_model=list[CsatRuleSetModel])
+async def api_csat_list_rule_sets(_: dict = Depends(require_super_admin)) -> list[dict[str, Any]]:
+    return [csat_service.rule_set_payload(rule) for rule in await csat_service.list_rule_sets()]
+
+
+@router.post(
+    "/api/csat/rule-sets",
+    summary="Create a survey rule set",
+    response_model=CsatRuleSetModel,
+    status_code=status.HTTP_201_CREATED,
+)
+async def api_csat_create_rule_set(
+    payload: CsatRuleSetInputModel, request: Request, user: dict = Depends(require_super_admin)
+) -> dict[str, Any]:
+    rule_set = _parse_rule_set_payload(payload)
+    rule_set_id = await csat_service.create_rule_set(rule_set)
+    await audit_service.log_action(
+        action="csat.rule_set.create", user_id=user.get("id"), entity_type="csat_rule_set",
+        entity_id=rule_set_id, new_value=_rule_set_input_payload(rule_set), request=request,
+    )
+    return csat_service.rule_set_payload(await _rule_set_or_404(rule_set_id))
+
+
+@router.get("/api/csat/rule-sets/{rule_set_id}", summary="Get a survey rule set", response_model=CsatRuleSetModel)
+async def api_csat_get_rule_set(rule_set_id: int, _: dict = Depends(require_super_admin)) -> dict[str, Any]:
+    return csat_service.rule_set_payload(await _rule_set_or_404(rule_set_id))
+
+
+@router.put("/api/csat/rule-sets/{rule_set_id}", summary="Update a survey rule set", response_model=CsatRuleSetModel)
+async def api_csat_update_rule_set(
+    rule_set_id: int, payload: CsatRuleSetInputModel, request: Request, user: dict = Depends(require_super_admin)
+) -> dict[str, Any]:
+    current = await _rule_set_or_404(rule_set_id)
+    rule_set = _parse_rule_set_payload(payload)
+    await csat_service.update_rule_set(rule_set_id, rule_set)
+    await audit_service.log_action(
+        action="csat.rule_set.update", user_id=user.get("id"), entity_type="csat_rule_set",
+        entity_id=rule_set_id, previous_value=csat_service.rule_set_payload(current),
+        new_value=_rule_set_input_payload(rule_set), request=request,
+    )
+    return csat_service.rule_set_payload(await _rule_set_or_404(rule_set_id))
+
+
+@router.delete(
+    "/api/csat/rule-sets/{rule_set_id}", summary="Delete a survey rule set", status_code=status.HTTP_204_NO_CONTENT
+)
+async def api_csat_delete_rule_set(
+    rule_set_id: int, request: Request, user: dict = Depends(require_super_admin)
+) -> Response:
+    current = await _rule_set_or_404(rule_set_id)
+    await csat_repo.delete_rule_set(rule_set_id)
+    await audit_service.log_action(
+        action="csat.rule_set.delete", user_id=user.get("id"), entity_type="csat_rule_set",
+        entity_id=rule_set_id, previous_value=csat_service.rule_set_payload(current), request=request,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/api/csat/tickets/{ticket_id}/rule-check", summary="Which survey rule set a ticket matches")
+async def api_csat_rule_check(ticket_id: int, _: dict = Depends(require_super_admin)) -> dict[str, Any]:
+    context = await csat_service.ticket_rule_context(ticket_id)
+    if not context:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    settings = await csat_service.load_settings()
+    # roll=0 reports a match as selected unless its percentage is 0, so the
+    # answer shows which rule applies rather than a random draw.
+    selection = csat_service.choose(
+        context, await csat_service.list_rule_sets(), default_percentage=settings.send_percentage, roll=0
+    )
+    return {
+        "ticket_id": ticket_id,
+        "eligible": selection.selected or selection.rule_set_id is not None,
+        "rule_set_id": selection.rule_set_id,
+        "send_percentage": selection.percentage if (selection.selected or selection.rule_set_id) else 0,
+        "reason": selection.reason,
+    }
 
 
 __all__ = ["router"]

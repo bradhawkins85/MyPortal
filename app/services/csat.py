@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import secrets
 from collections.abc import Mapping
@@ -52,6 +53,7 @@ MAX_DELAY_MINUTES = 7 * 24 * 60
 DEFAULT_EXPIRY_DAYS = 14
 MAX_EXPIRY_DAYS = 90
 DEFAULT_LOW_SCORE_THRESHOLD = 2
+DEFAULT_SEND_PERCENTAGE = 100
 # Tickets resolved longer ago than this are never surveyed, so turning surveys
 # on (or recovering from an outage) does not email a backlog of old tickets.
 SEND_WINDOW = timedelta(days=7)
@@ -84,6 +86,7 @@ class CsatSettings:
     low_score_threshold: int = DEFAULT_LOW_SCORE_THRESHOLD
     expiry_days: int = DEFAULT_EXPIRY_DAYS
     enabled_at: datetime | None = None
+    send_percentage: int = DEFAULT_SEND_PERCENTAGE
 
 
 def _utcnow() -> datetime:
@@ -162,6 +165,9 @@ async def load_settings() -> CsatSettings:
         ),
         expiry_days=_clamp(row.get("expiry_days"), default=DEFAULT_EXPIRY_DAYS, low=1, high=MAX_EXPIRY_DAYS),
         enabled_at=_as_naive_utc(row.get("enabled_at")),
+        send_percentage=_clamp(
+            row.get("send_percentage"), default=DEFAULT_SEND_PERCENTAGE, low=0, high=100
+        ),
     )
 
 
@@ -178,6 +184,7 @@ def parse_settings_form(form: Mapping[str, Any], current: CsatSettings) -> CsatS
         ),
         expiry_days=_clamp(form.get("expiry_days"), default=current.expiry_days, low=1, high=MAX_EXPIRY_DAYS),
         enabled_at=enabled_at if enabled else None,
+        send_percentage=_clamp(form.get("send_percentage"), default=current.send_percentage, low=0, high=100),
     )
 
 
@@ -188,8 +195,448 @@ async def save_settings(settings: CsatSettings, excluded_company_ids: list[int])
         low_score_threshold=settings.low_score_threshold,
         expiry_days=settings.expiry_days,
         enabled_at=settings.enabled_at,
+        send_percentage=settings.send_percentage,
     )
     await csat_repo.replace_excluded_companies(excluded_company_ids)
+
+
+# ---------------------------------------------------------------------------
+# Who gets a survey: rule sets and the send percentage
+# ---------------------------------------------------------------------------
+#
+# A rule set is a named group of conditions that must all match. Conditions
+# are stored as a ticket automation filter (the same JSON the automation
+# trigger filters use, e.g. {"all": [{"match": {"ticket.category": "Printers"}}]})
+# and are checked with the automation filter matcher against the resolved
+# ticket's automation context, plus its SLA outcome. With no enabled rule set
+# every resolved ticket is eligible; otherwise a ticket is eligible when it
+# matches any enabled rule set, and the first match (in list order) decides
+# what share of those tickets is surveyed.
+
+MAX_RULE_SET_NAME_LENGTH = 120
+MAX_RULE_SET_DESCRIPTION_LENGTH = 255
+MAX_CONDITIONS = 20
+MAX_CONDITION_VALUE_LENGTH = 500
+MAX_CONDITIONS_JSON_LENGTH = 20000
+
+_FIELD_PATH_PATTERN = re.compile(r"^ticket(?:\.[A-Za-z0-9_]+){1,7}$")
+
+TEXT_OPERATORS = (
+    "equals", "not_equals", "contains", "not_contains", "starts_with", "ends_with", "in", "not_in", "regex",
+)
+NUMBER_OPERATORS = (
+    "equals", "not_equals", "greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal",
+)
+CHOICE_OPERATORS = ("equals", "not_equals", "in", "not_in")
+BOOLEAN_OPERATORS = ("equals",)
+
+OPERATOR_LABELS: dict[str, str] = {
+    "equals": "is",
+    "not_equals": "is not",
+    "contains": "contains",
+    "not_contains": "does not contain",
+    "starts_with": "starts with",
+    "ends_with": "ends with",
+    "in": "is one of",
+    "not_in": "is not one of",
+    "regex": "matches the pattern",
+    "greater_than": "is more than",
+    "greater_than_or_equal": "is at least",
+    "less_than": "is less than",
+    "less_than_or_equal": "is at most",
+}
+
+# The automation filter key each operator is stored under ("match" is equals).
+_OPERATOR_FILTER_KEYS: dict[str, str] = {op: ("match" if op == "equals" else op) for op in OPERATOR_LABELS}
+_FILTER_KEY_OPERATORS: dict[str, str] = {
+    **{key: op for op, key in _OPERATOR_FILTER_KEYS.items()},
+    "gt": "greater_than", "gte": "greater_than_or_equal", "lt": "less_than", "lte": "less_than_or_equal",
+}
+
+_TYPE_OPERATORS: dict[str, tuple[str, ...]] = {
+    "text": TEXT_OPERATORS,
+    "number": NUMBER_OPERATORS,
+    "choice": CHOICE_OPERATORS,
+    "boolean": BOOLEAN_OPERATORS,
+}
+
+# The fields offered in the rule builder: the ticket automation filter fields
+# that make sense for a resolved ticket, plus its SLA outcome. Any other
+# ``ticket.…`` automation field can still be entered as a custom field.
+CONDITION_FIELDS: tuple[dict[str, Any], ...] = (
+    {"path": "ticket.category", "label": "Category", "type": "text", "group": "Ticket", "suggest": "categories"},
+    {"path": "ticket.subject", "label": "Subject", "type": "text", "group": "Ticket"},
+    {"path": "ticket.body", "label": "Description", "type": "text", "group": "Ticket"},
+    {
+        "path": "ticket.priority", "label": "Priority", "type": "choice", "group": "Ticket",
+        "options": [["low", "Low"], ["normal", "Normal"], ["high", "High"], ["urgent", "Urgent"]],
+    },
+    {
+        "path": "ticket.status", "label": "Status", "type": "choice", "group": "Ticket",
+        "options": [["resolved", "Resolved"], ["closed", "Closed"]],
+    },
+    {"path": "ticket.labels", "label": "Labels", "type": "text", "group": "Ticket"},
+    {"path": "ticket.external_reference", "label": "External reference", "type": "text", "group": "Ticket"},
+    {"path": "ticket.age_days", "label": "Age (days)", "type": "number", "group": "Ticket"},
+    {"path": "ticket.company_id", "label": "Company", "type": "choice", "group": "People", "suggest": "companies"},
+    {"path": "ticket.company_name", "label": "Company name", "type": "text", "group": "People"},
+    {"path": "ticket.requester_email", "label": "Requester email", "type": "text", "group": "People"},
+    {"path": "ticket.requester_display_name", "label": "Requester name", "type": "text", "group": "People"},
+    {"path": "ticket.assigned_user_email", "label": "Technician email", "type": "text", "group": "People"},
+    {"path": "ticket.assigned_user_display_name", "label": "Technician name", "type": "text", "group": "People"},
+    {"path": "ticket.has_billable_time", "label": "Has billable time", "type": "boolean", "group": "Time and billing"},
+    {"path": "ticket.billable_minutes", "label": "Billable minutes", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.non_billable_minutes", "label": "Non-billable minutes", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.total_minutes", "label": "Total minutes", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.has_expenses", "label": "Has unbilled expenses", "type": "boolean", "group": "Time and billing"},
+    {"path": "ticket.expense_total", "label": "Unbilled expense total", "type": "number", "group": "Time and billing"},
+    {"path": "ticket.sla_breached", "label": "SLA breached", "type": "boolean", "group": "SLA"},
+    {"path": "ticket.sla.response_breached", "label": "Response SLA breached", "type": "boolean", "group": "SLA"},
+    {"path": "ticket.sla.resolution_breached", "label": "Resolution SLA breached", "type": "boolean", "group": "SLA"},
+    {
+        "path": "ticket.sla.state", "label": "SLA outcome", "type": "choice", "group": "SLA",
+        "options": [["met", "Met"], ["breached", "Breached"], ["not_applicable", "No SLA"]],
+    },
+    {"path": "ticket.has_sla", "label": "Has an SLA", "type": "boolean", "group": "SLA"},
+    {"path": "ticket.has_attachments", "label": "Has attachments", "type": "boolean", "group": "Work"},
+    {"path": "ticket.has_tasks", "label": "Has tasks", "type": "boolean", "group": "Work"},
+    {"path": "ticket.linked_asset_count", "label": "Linked assets", "type": "number", "group": "Work"},
+)
+_FIELDS_BY_PATH: dict[str, dict[str, Any]] = {field["path"]: field for field in CONDITION_FIELDS}
+
+
+class RuleSetError(ValueError):
+    """A rule set could not be saved; ``str(exc)`` says why in plain English."""
+
+
+def _field_type(path: str) -> str:
+    field = _FIELDS_BY_PATH.get(path)
+    return str(field["type"]) if field else "text"
+
+
+def _typed_value(field_type: str, operator: str, raw: Any) -> Any:
+    if field_type == "boolean":
+        text = str(raw).strip().lower()
+        if text in {"true", "1", "yes", "on"}:
+            return True
+        if text in {"false", "0", "no", "off"}:
+            return False
+        raise RuleSetError("Choose Yes or No for each yes/no condition.")
+    if isinstance(raw, list):
+        items = [str(item).strip() for item in raw if str(item).strip()]
+        text = ", ".join(items)
+    else:
+        text = str(raw if raw is not None else "").strip()
+    if not text:
+        raise RuleSetError("Give every condition a value.")
+    if len(text) > MAX_CONDITION_VALUE_LENGTH:
+        raise RuleSetError(f"Condition values can be at most {MAX_CONDITION_VALUE_LENGTH} characters.")
+    if field_type == "number":
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise RuleSetError("Use a number for number conditions.") from exc
+        return int(number) if number.is_integer() else number
+    if field_type == "choice":
+        # Ids (company) compare as numbers; a list compares item by item.
+        items: list[Any] = [int(part) if part.isdigit() else part for part in
+                            (piece.strip() for piece in text.split(",")) if part]
+        return items if operator in {"in", "not_in"} else items[0]
+    if operator == "regex":
+        try:
+            re.compile(text)
+        except re.error as exc:
+            raise RuleSetError("One of the patterns is not a valid regular expression.") from exc
+    return text
+
+
+def conditions_from_rows(rows: Any) -> dict[str, Any]:
+    """Turn builder rows (``field``/``operator``/``value``) into an automation filter."""
+
+    if rows in (None, ""):
+        return {}
+    if not isinstance(rows, list):
+        raise RuleSetError("The conditions could not be read. Reload the page and try again.")
+    if len(rows) > MAX_CONDITIONS:
+        raise RuleSetError(f"A rule set can have at most {MAX_CONDITIONS} conditions.")
+    nodes: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise RuleSetError("The conditions could not be read. Reload the page and try again.")
+        path = str(row.get("field") or "").strip()
+        if not _FIELD_PATH_PATTERN.fullmatch(path):
+            raise RuleSetError("Choose a ticket field for every condition.")
+        field_type = _field_type(path)
+        operator = str(row.get("operator") or "equals").strip()
+        if operator not in _TYPE_OPERATORS[field_type]:
+            raise RuleSetError("One of the conditions uses a comparison that does not suit its field.")
+        nodes.append({_OPERATOR_FILTER_KEYS[operator]: {path: _typed_value(field_type, operator, row.get("value"))}})
+    return {"all": nodes} if nodes else {}
+
+
+def rows_from_conditions(conditions: Any) -> list[dict[str, Any]] | None:
+    """Builder rows for a stored filter, or ``None`` when it is too complex for the builder."""
+
+    if not conditions:
+        return []
+    if not isinstance(conditions, Mapping):
+        return None
+    nodes = conditions.get("all") if set(conditions) == {"all"} else [conditions]
+    if not isinstance(nodes, list):
+        return None
+    rows: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, Mapping) or len(node) != 1:
+            return None
+        key, comparison = next(iter(node.items()))
+        operator = _FILTER_KEY_OPERATORS.get(str(key))
+        if operator is None or not isinstance(comparison, Mapping) or len(comparison) != 1:
+            return None
+        path, value = next(iter(comparison.items()))
+        if not _FIELD_PATH_PATTERN.fullmatch(str(path)) or isinstance(value, Mapping):
+            return None
+        if isinstance(value, list):
+            if operator not in {"in", "not_in"} or any(isinstance(item, (Mapping, list)) for item in value):
+                return None
+            value = ", ".join(str(item) for item in value)
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        rows.append({"field": str(path), "operator": operator, "value": "" if value is None else str(value)})
+    return rows
+
+
+def validate_conditions(conditions: Any) -> dict[str, Any]:
+    """Accept builder rows or an automation filter object (as the API may send)."""
+
+    if isinstance(conditions, list) or conditions in (None, ""):
+        return conditions_from_rows(conditions)
+    if not isinstance(conditions, Mapping):
+        raise RuleSetError("Conditions must be a list of conditions or an automation filter object.")
+    try:
+        encoded = json.dumps(conditions)
+    except (TypeError, ValueError) as exc:
+        raise RuleSetError("Conditions must be plain JSON.") from exc
+    if len(encoded) > MAX_CONDITIONS_JSON_LENGTH:
+        raise RuleSetError("The conditions are too long.")
+    rows = rows_from_conditions(conditions)
+    if rows is not None:
+        return conditions_from_rows(rows)
+    return json.loads(encoded)
+
+
+def describe_condition(row: Mapping[str, Any], *, company_names: Mapping[int, str] | None = None) -> str:
+    path = str(row.get("field") or "")
+    field = _FIELDS_BY_PATH.get(path)
+    label = field["label"] if field else path.removeprefix("ticket.")
+    operator = str(row.get("operator") or "equals")
+    value = str(row.get("value") or "")
+    if field and field["type"] == "boolean":
+        return f"{label}: {'yes' if value.lower() in {'true', '1', 'yes', 'on'} else 'no'}"
+    if field and field.get("options"):
+        names = {str(option[0]): option[1] for option in field["options"]}
+        value = ", ".join(names.get(part.strip(), part.strip()) for part in value.split(","))
+    elif path == "ticket.company_id" and company_names:
+        value = ", ".join(
+            company_names.get(int(part), part.strip()) if part.strip().isdigit() else part.strip()
+            for part in value.split(",")
+        )
+    return f"{label} {OPERATOR_LABELS.get(operator, operator)} “{value}”"
+
+
+def describe_rule_set(rule_set: Mapping[str, Any], *, company_names: Mapping[int, str] | None = None) -> list[str]:
+    rows = rows_from_conditions(rule_set.get("conditions"))
+    if rows is None:
+        return ["Advanced conditions set through the API"]
+    if not rows:
+        return ["Every resolved ticket"]
+    return [describe_condition(row, company_names=company_names) for row in rows]
+
+
+@dataclass(frozen=True)
+class RuleSetInput:
+    name: str
+    description: str | None
+    enabled: bool
+    conditions: dict[str, Any]
+    send_percentage: int | None
+
+
+def parse_rule_set(
+    *,
+    name: Any,
+    description: Any,
+    enabled: Any,
+    conditions: Any,
+    send_percentage: Any,
+) -> RuleSetInput:
+    clean_name = " ".join(str(name or "").split())
+    if not clean_name:
+        raise RuleSetError("Give the rule set a name.")
+    if len(clean_name) > MAX_RULE_SET_NAME_LENGTH:
+        raise RuleSetError(f"Rule set names can be at most {MAX_RULE_SET_NAME_LENGTH} characters.")
+    clean_description = " ".join(str(description or "").split())[:MAX_RULE_SET_DESCRIPTION_LENGTH] or None
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in {"1", "true", "on", "yes"}
+    percentage: int | None = None
+    if send_percentage not in (None, ""):
+        try:
+            percentage = int(str(send_percentage).strip())
+        except (TypeError, ValueError) as exc:
+            raise RuleSetError("The send percentage must be a whole number from 0 to 100.") from exc
+        if not 0 <= percentage <= 100:
+            raise RuleSetError("The send percentage must be a whole number from 0 to 100.")
+    return RuleSetInput(
+        name=clean_name,
+        description=clean_description,
+        enabled=bool(enabled),
+        conditions=validate_conditions(conditions),
+        send_percentage=percentage,
+    )
+
+
+def parse_rule_set_form(form: Mapping[str, Any]) -> RuleSetInput:
+    raw = str(form.get("conditions_json") or "").strip()
+    try:
+        rows = json.loads(raw) if raw else []
+    except ValueError as exc:
+        raise RuleSetError("The conditions could not be read. Reload the page and try again.") from exc
+    custom = str(form.get("percentage_mode") or "default") == "custom"
+    return parse_rule_set(
+        name=form.get("name"),
+        description=form.get("description"),
+        enabled=form.get("enabled"),
+        conditions=rows,
+        send_percentage=form.get("send_percentage") if custom else None,
+    )
+
+
+@dataclass(frozen=True)
+class Selection:
+    selected: bool
+    reason: str
+    rule_set_id: int | None = None
+    percentage: int = 100
+
+
+def _roll() -> int:
+    """A random whole number from 0 to 99."""
+
+    return secrets.randbelow(100)
+
+
+def _sampled(percentage: int, roll: int | None) -> bool:
+    if percentage >= 100:
+        return True
+    if percentage <= 0:
+        return False
+    return (roll if roll is not None else _roll()) < percentage
+
+
+def choose(
+    context: Mapping[str, Any] | None,
+    rule_sets: list[Mapping[str, Any]],
+    *,
+    default_percentage: int,
+    roll: int | None = None,
+) -> Selection:
+    """Decide whether a resolved ticket gets a survey."""
+
+    from app.services import automations as automations_service
+
+    active = [rule for rule in rule_sets if rule.get("enabled")]
+    if not active:
+        if _sampled(default_percentage, roll):
+            return Selection(True, "Selected", None, default_percentage)
+        return Selection(False, f"Not picked for a survey ({default_percentage}% of tickets are surveyed).",
+                         None, default_percentage)
+    for rule in active:
+        if not automations_service._filters_match(rule.get("conditions") or None, context or {}):
+            continue
+        percentage = rule.get("send_percentage")
+        percentage = default_percentage if percentage is None else int(percentage)
+        name = rule.get("name") or "a rule set"
+        if _sampled(percentage, roll):
+            return Selection(True, f"Matched {name}", int(rule["id"]), percentage)
+        return Selection(
+            False, f"Matched {name}, but was not picked ({percentage}% of its tickets are surveyed).",
+            int(rule["id"]), percentage,
+        )
+    return Selection(False, "Did not match any survey rule set.")
+
+
+async def ticket_rule_context(ticket_id: int, *, now: datetime | None = None) -> dict[str, Any]:
+    """The automation filter context for a resolved ticket, plus its SLA outcome."""
+
+    from app.repositories import tickets as tickets_repo
+    from app.services import automations as automations_service
+    from app.services import slas as sla_service
+    from app.services import tickets as tickets_service
+
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        return {}
+    checked_at = (now or _utcnow()).replace(tzinfo=timezone.utc)
+    record = dict(await tickets_service._enrich_ticket_context(ticket))
+    record = automations_service._attach_ticket_age_context(record, now=checked_at)
+    sla = dict((await sla_service.statuses_for_tickets([ticket_id])).get(ticket_id) or {})
+    sla.setdefault("state", "not_applicable")
+    sla["response_breached"] = bool(sla.get("response_breached"))
+    sla["resolution_breached"] = bool(sla.get("resolution_breached"))
+    record["sla"] = sla
+    record["has_sla"] = sla["state"] != "not_applicable"
+    record["sla_breached"] = sla["response_breached"] or sla["resolution_breached"]
+    record["has_billable_time"] = int(record.get("billable_minutes") or 0) > 0
+    return {"ticket": record}
+
+
+async def list_rule_sets() -> list[dict[str, Any]]:
+    return await csat_repo.list_rule_sets()
+
+
+async def create_rule_set(rule_set: RuleSetInput) -> int:
+    return await csat_repo.create_rule_set(
+        name=rule_set.name,
+        description=rule_set.description,
+        enabled=rule_set.enabled,
+        conditions=rule_set.conditions,
+        send_percentage=rule_set.send_percentage,
+    )
+
+
+async def update_rule_set(rule_set_id: int, rule_set: RuleSetInput) -> None:
+    await csat_repo.update_rule_set(
+        rule_set_id,
+        name=rule_set.name,
+        description=rule_set.description,
+        enabled=rule_set.enabled,
+        conditions=rule_set.conditions,
+        send_percentage=rule_set.send_percentage,
+    )
+
+
+async def move_rule_set(rule_set_id: int, direction: str) -> bool:
+    rule_sets = await csat_repo.list_rule_sets()
+    ids = [int(rule["id"]) for rule in rule_sets]
+    if rule_set_id not in ids:
+        return False
+    index = ids.index(rule_set_id)
+    target = index - 1 if direction == "up" else index + 1
+    if 0 <= target < len(ids):
+        ids[index], ids[target] = ids[target], ids[index]
+        await csat_repo.reorder_rule_sets(ids)
+    return True
+
+
+def rule_set_payload(rule_set: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": rule_set.get("id"),
+        "name": rule_set.get("name"),
+        "description": rule_set.get("description"),
+        "enabled": bool(rule_set.get("enabled")),
+        "position": rule_set.get("position"),
+        "conditions": rule_set.get("conditions") or {},
+        "send_percentage": rule_set.get("send_percentage"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +722,9 @@ async def render_survey_email(context: Mapping[str, Any]) -> tuple[str, str]:
     return subject, body
 
 
-async def send_survey(ticket: Mapping[str, Any], settings: CsatSettings) -> str:
+async def send_survey(
+    ticket: Mapping[str, Any], settings: CsatSettings, *, rule_set_id: int | None = None
+) -> str:
     """Create and email the survey for one ticket. Returns the survey's status."""
 
     from app.services import email as email_service
@@ -287,6 +736,7 @@ async def send_survey(ticket: Mapping[str, Any], settings: CsatSettings) -> str:
         company_id=ticket.get("company_id"),
         technician_user_id=ticket.get("assigned_user_id"),
         recipient_email=(recipient or {}).get("email"),
+        rule_set_id=rule_set_id,
     )
     if survey_id is None:
         return "claimed"
@@ -335,10 +785,57 @@ async def send_due_surveys(now: datetime | None = None) -> dict[str, int]:
         resolved_after=resolved_after,
         limit=BATCH_SIZE,
     )
+    rule_sets = await csat_repo.list_rule_sets() if tickets else []
+    needs_context = any(rule.get("enabled") for rule in rule_sets)
     for ticket in tickets:
-        outcome = await send_survey(ticket, settings)
+        outcome = await _survey_if_selected(ticket, settings, rule_sets, needs_context=needs_context, now=now)
         counts[outcome] = counts.get(outcome, 0) + 1
     return counts
+
+
+async def _survey_if_selected(
+    ticket: Mapping[str, Any],
+    settings: CsatSettings,
+    rule_sets: list[dict[str, Any]],
+    *,
+    needs_context: bool,
+    now: datetime,
+) -> str:
+    """Apply the rule sets and send percentage, then send or record the pass-over.
+
+    Every resolved ticket is decided once: a ticket that is not picked gets a
+    ``not_selected`` survey row, so the random sample is not re-drawn on the
+    next pass.
+    """
+
+    ticket_id = int(ticket["id"])
+    try:
+        context = await ticket_rule_context(ticket_id, now=now) if needs_context else {"ticket": dict(ticket)}
+        selection = choose(context, rule_sets, default_percentage=settings.send_percentage)
+    except Exception as exc:  # pragma: no cover - defensive: never retry a broken ticket forever
+        logger.warning("Failed to check CSAT rules for ticket {}: {}", ticket_id, exc)
+        survey_id = await _claim_without_sending(ticket)
+        if survey_id is None:
+            return "claimed"
+        await csat_repo.mark_failed(survey_id, "The survey rules could not be checked for this ticket.")
+        return "failed"
+    if selection.selected:
+        return await send_survey(ticket, settings, rule_set_id=selection.rule_set_id)
+    survey_id = await _claim_without_sending(ticket, rule_set_id=selection.rule_set_id)
+    if survey_id is None:
+        return "claimed"
+    await csat_repo.mark_not_selected(survey_id, selection.reason)
+    return "not_selected"
+
+
+async def _claim_without_sending(ticket: Mapping[str, Any], *, rule_set_id: int | None = None) -> int | None:
+    return await csat_repo.claim_ticket(
+        ticket_id=int(ticket["id"]),
+        company_id=ticket.get("company_id"),
+        technician_user_id=ticket.get("assigned_user_id"),
+        recipient_email=None,
+        rule_set_id=rule_set_id,
+    )
 
 
 async def survey_job() -> None:

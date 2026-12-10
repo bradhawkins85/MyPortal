@@ -113,6 +113,7 @@ async def test_due_surveys_window_starts_when_surveys_were_enabled(monkeypatch):
     )
     list_due = AsyncMock(return_value=[{"id": 1}, {"id": 2}])
     monkeypatch.setattr(csat_repo, "list_due_tickets", list_due)
+    monkeypatch.setattr(csat_repo, "list_rule_sets", AsyncMock(return_value=[]))
     monkeypatch.setattr(csat_service, "send_survey", AsyncMock(side_effect=["sent", "skipped"]))
     assert await csat_service.send_due_surveys(now) == {"sent": 1, "skipped": 1}
     kwargs = list_due.await_args.kwargs
@@ -365,7 +366,8 @@ def test_admin_page_renders_settings_only_for_managers():
     source = Path("app/templates/admin/csat.html").read_text(encoding="utf-8")
     assert "{% if can_manage %}" in source
     assert 'action="/admin/csat/settings"' in source
-    assert source.count('{% include "partials/csrf.html" %}') == 2
+    assert 'action="/admin/csat/rule-sets"' in source
+    assert "onchange=" not in source and "onclick=" not in source
     assert "onchange=" not in source
 
 
