@@ -16,6 +16,10 @@ from the US National Vulnerability Database (NVD) and CISA's *Known Exploited Vu
   exploited ones CISA's required action. Exploited CVEs and ransomware use are flagged.
 - Search by app or CVE, or show only actively exploited, critical, or high-and-critical apps.
 - Each asset page has a **Vulnerabilities** section for that device.
+- Super admins can choose **Actions ▾ > Every company** (`/rmm/vulnerabilities?scope=all`) to list
+  vulnerable software across every company. Each card then names the companies affected and each
+  device's company, and a **Companies affected** counter is added. This view is read only: switch
+  back with **This company only** to accept a risk or raise a ticket.
 
 ## Acting on it
 
@@ -65,7 +69,7 @@ detections apply to devices still in use. Each has a company scoped copy.
 
 | Method | Path | Who |
 | --- | --- | --- |
-| `GET` | `/api/rmm/vulnerabilities` | RMM access, current company |
+| `GET` | `/api/rmm/vulnerabilities` | RMM access, current company; super admins add `?scope=all` for every company |
 | `GET` | `/api/rmm/assets/{asset_id}/vulnerabilities` | RMM access |
 | `GET`/`POST` | `/api/rmm/vulnerabilities/mappings` | Super admins |
 | `PUT`/`DELETE` | `/api/rmm/vulnerabilities/mappings/{id}` | Super admins |

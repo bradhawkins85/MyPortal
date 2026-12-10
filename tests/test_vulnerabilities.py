@@ -311,6 +311,45 @@ def test_group_by_software_puts_exploited_first_and_suggests_the_fix():
                        "devices": 2, "software": 1}
 
 
+def test_group_by_software_lists_companies():
+    findings = [
+        _finding(company_id=1, company_name="Beta Ltd"),
+        _finding(agent_id=2, asset_id=12, asset_name="PC-02", company_id=2, company_name="alpha co"),
+        _finding(agent_id=3, asset_id=13, asset_name="PC-03", company_id=1, company_name="Beta Ltd"),
+    ]
+    chrome = vulns.group_by_software(findings, {})[0]
+    assert chrome["companies"] == ["alpha co", "Beta Ltd"]
+    assert {device["label"]: device["company_name"] for device in chrome["devices"]} == {
+        "PC-01": "Beta Ltd", "PC-02": "alpha co", "PC-03": "Beta Ltd"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("company_id", [7, None])
+async def test_company_report_scopes_to_the_company_or_every_company(monkeypatch, company_id):
+    list_findings = AsyncMock(return_value=[_finding(company_id=7, company_name="Acme")])
+    list_exceptions = AsyncMock(return_value=[])
+    monkeypatch.setattr(repo, "list_findings", list_findings)
+    monkeypatch.setattr(repo, "list_exceptions", list_exceptions)
+    monkeypatch.setattr(repo, "list_product_ranges", AsyncMock(return_value={}))
+    monkeypatch.setattr(repo, "get_state", AsyncMock(return_value={}))
+    report = await vulns.company_report(company_id)
+    list_findings.assert_awaited_once_with(company_id=company_id)
+    list_exceptions.assert_awaited_once_with(company_id)
+    assert report["summary"]["companies"] == 1
+
+
+@pytest.mark.parametrize("user,scope,expected", [
+    ({"is_super_admin": True}, "all", True),
+    ({"is_super_admin": True}, None, False),
+    ({"is_super_admin": False}, "all", False),
+    ({}, "all", False),
+])
+def test_every_company_scope_is_for_super_admins_only(user, scope, expected):
+    from app.features.rmm import vulnerability_routes
+
+    assert vulnerability_routes._every_company(user, scope) is expected
+
+
 def test_ticket_description_escapes_names():
     group = vulns.group_by_software([_finding(software_name="<b>App</b>", asset_name="<i>PC</i>")],
                                     {("google", "chrome"): [{"cve_id": "CVE-2025-1", "end_excluding": "120"}]})[0]

@@ -1,0 +1,7 @@
+{
+  "guid": "24863594-0b5d-4ad6-88e1-e53b0672b650",
+  "occurred_at": "2026-12-10T06:05Z",
+  "change_type": "Feature",
+  "summary": "Super admins can switch RMM Vulnerabilities to Every company to see vulnerable software across all companies, with the companies and devices each app affects.",
+  "content_hash": "21c88a07a7dee3429e983ec53cc932385cae2038a8b21a952dcc499944e7fe83"
+}
