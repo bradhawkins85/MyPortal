@@ -20,7 +20,7 @@ from .webhook import router
 
 PACK = FeaturePack(
     slug="sms_gateway",
-    version="1.5.0",
+    version="1.5.1",
     routers=(router, health_router, ticket_replies_router, inbox_router),
     background_jobs=(run_registration_loop,),
     description=(

@@ -207,7 +207,67 @@
     refresh();
   }
 
+  function isSafeUrl(url) {
+    return typeof url === 'string' && url.charAt(0) === '/' && url.charAt(1) !== '/' && url.charAt(1) !== '\\';
+  }
+
+  function wirePictureViewer() {
+    var modal = document.querySelector('[data-sms-viewer]');
+    var links = document.querySelectorAll('[data-sms-picture]');
+    if (!modal || !links.length) {
+      return;
+    }
+    var image = modal.querySelector('[data-sms-viewer-image]');
+    var title = modal.querySelector('[data-sms-viewer-title]');
+    var caption = modal.querySelector('[data-sms-viewer-caption]');
+    var download = modal.querySelector('[data-sms-viewer-download]');
+    if (!image || !title || !download) {
+      return;
+    }
+    wireModal(modal);
+
+    function close() {
+      closeModal(modal);
+      image.removeAttribute('src');
+    }
+
+    modal.querySelectorAll('[data-modal-close]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        image.removeAttribute('src');
+      });
+    });
+    modal.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault();
+        close();
+      }
+    });
+
+    links.forEach(function (link) {
+      link.addEventListener('click', function (event) {
+        var view = link.getAttribute('href');
+        var save = link.getAttribute('data-sms-picture-download') || view;
+        if (!isSafeUrl(view) || !isSafeUrl(save)) {
+          return;
+        }
+        event.preventDefault();
+        var name = link.getAttribute('data-sms-picture-name') || 'Picture';
+        lastTrigger = link;
+        image.src = view;
+        image.alt = name;
+        title.textContent = name;
+        if (caption) {
+          caption.textContent = link.getAttribute('data-sms-picture-caption') || '';
+        }
+        download.setAttribute('href', save);
+        download.setAttribute('aria-label', 'Download ' + name);
+        openModal(modal);
+      });
+    });
+  }
+
   function init() {
+    wirePictureViewer();
     var list = document.querySelector('[data-sms-convos]');
     if (list) {
       shortenListTimes(list);

@@ -1,0 +1,7 @@
+{
+  "guid": "05c7d1b6-ee93-46ac-ae0c-c1d50893561d",
+  "occurred_at": "2026-12-10T06:38Z",
+  "change_type": "Improvement",
+  "summary": "Pictures in SMS conversations now open in a viewer when you select them, with a Download button to save a copy.",
+  "content_hash": "4dea39b7aa82165bf8d3429dc1f311c0f6769b621c083a5b44eb390c73a4d550"
+}

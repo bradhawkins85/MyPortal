@@ -146,8 +146,14 @@
                 {% if item.media %}
                   <div class="sms-msg__pictures">
                     {% for picture in item.media %}
-                      <a class="sms-msg__picture-link" href="{{ picture.url }}" target="_blank" rel="noopener">
+                      <a class="sms-msg__picture-link" href="{{ picture.url }}" target="_blank" rel="noopener"
+                         data-sms-picture
+                         data-sms-picture-download="{{ picture.download_url or picture.url }}"
+                         data-sms-picture-name="{{ picture.filename }}"
+                         data-sms-picture-caption="{{ 'You sent this' if outbound else 'From ' ~ thread_title }}"
+                         aria-haspopup="dialog" aria-controls="sms-picture-modal">
                         <img class="sms-msg__picture" src="{{ picture.url }}" alt="{{ picture.filename }}" loading="lazy">
+                        <span class="visually-hidden">Open picture</span>
                       </a>
                     {% endfor %}
                   </div>
@@ -208,6 +214,26 @@
       <div class="sms-empty sms-thread__empty">{{ empty_state("No conversation open", "Pick a conversation on the left to read it and reply, or use + New message to text a contact or any number.") }}</div>
     {% endif %}
   </section>
+</div>
+
+<div class="modal" id="sms-picture-modal" role="dialog" aria-modal="true" aria-labelledby="sms-picture-title" hidden data-sms-viewer>
+  <div class="modal__content sms-viewer">
+    <header class="modal__header">
+      <div class="sms-viewer__heading">
+        <p class="sms-viewer__eyebrow" data-sms-viewer-caption></p>
+        <h2 class="modal__title sms-viewer__title" id="sms-picture-title" data-sms-viewer-title>Picture</h2>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close picture"></button>
+    </header>
+    <div class="modal__body sms-viewer__body">
+      <img class="sms-viewer__image" alt="" data-sms-viewer-image>
+    </div>
+    <footer class="modal__footer">
+      <span class="sms-viewer__spacer"></span>
+      <button type="button" class="button button--secondary" data-modal-close>Close</button>
+      <a class="button button--primary" href="/admin/sms" download data-sms-viewer-download>Download</a>
+    </footer>
+  </div>
 </div>
 
 {% include "admin/_sms_new_message_modal.html" %}
