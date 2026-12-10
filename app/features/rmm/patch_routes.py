@@ -2,9 +2,10 @@
 
 * ``GET /rmm/patching`` the overview of Windows devices and missing updates,
   patch policies and blocked updates; ``?view=all`` shows the overview for
-  every company (super admins)
+  every company the technician can see in RMM (every company for super admins)
 * ``POST /rmm/patching/scan`` ask chosen devices, or every device in view, for
-  a fresh Windows Update scan
+  a fresh Windows Update scan (across companies, only those where the
+  technician can run scripts)
 * ``POST /rmm/patching/install`` install chosen missing updates on chosen
   devices, or on every eligible device in view
 * ``GET /api/rmm/patching/overview``, ``POST /api/rmm/patching/scan`` and
@@ -13,7 +14,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -26,7 +27,7 @@ from app.repositories import rmm_targeting as targeting_repo
 from .check_routes import TargetingPreviewRequest
 from app.services.rmm_scripts import RunRequestError
 from app.security.flash import flash_redirect
-from .routes import _context, _assets_routes, get_current_rmm_agent
+from .routes import PERMISSION, _context, _assets_routes, get_current_rmm_agent
 
 router = APIRouter(tags=["RMM patching"])
 PATH = "/rmm/patching"
@@ -35,11 +36,53 @@ UPDATES_SECTION = "missing-updates"
 View = Literal["company", "all"]
 
 
-def overview_scope(user, company_id, view):
-    """``(view, company_id)`` for the overview: ``None`` means every company, for super admins only."""
-    if view == "all" and user.get("is_super_admin"):
-        return "all", None
-    return "company", company_id
+class Scope(NamedTuple):
+    """Which devices the overview shows and which of them the technician may act on.
+
+    ``company_ids`` and ``writable`` are ``None`` for every company (super admins)."""
+    view: str
+    company_ids: list[int] | None
+    writable: set[int] | None
+    can_view_all: bool
+
+
+async def rmm_companies(request, user):
+    """``(readable, writable)`` company IDs where the technician may view and run
+    RMM scripts; ``(None, None)`` for super admins, who reach every company."""
+    if user.get("is_super_admin"):
+        return None, None
+    from app.services import company_access, role_switching
+    main_module = _assets_routes()._main()
+    readable, writable = set(), set()
+    for membership in await company_access.list_accessible_companies(user):
+        try:
+            company_id = int(membership.get("company_id"))
+        except (TypeError, ValueError):
+            continue
+        effective = role_switching.effective_membership(request, membership)
+        if main_module._membership_menu_can(user, effective, PERMISSION):
+            readable.add(company_id)
+            if main_module._membership_menu_can(user, effective, PERMISSION, write=True):
+                writable.add(company_id)
+    return readable, writable
+
+
+async def overview_scope(request, user, company_id, can_run, view) -> Scope:
+    """The overview's scope: the selected company, or with ``view == "all"``
+    every company the technician can see in RMM."""
+    readable, writable = await rmm_companies(request, user)
+    can_view_all = readable is None or len(readable | {company_id}) > 1
+    if view == "all" and can_view_all:
+        if readable is None:
+            return Scope("all", None, None, True)
+        return Scope("all", sorted(readable), writable, True)
+    return Scope("company", [company_id], {company_id} if can_run else set(), can_view_all)
+
+
+def _writable_ids(scope: Scope) -> list[int] | None:
+    if scope.writable is None:
+        return None
+    return [company_id for company_id in (scope.company_ids or []) if company_id in scope.writable]
 
 
 def overview_url(view, section=OVERVIEW_SECTION):
@@ -81,8 +124,10 @@ def form_values(policy):
 
 async def render(request, context, editing=None, errors=None, view="company"):
     user, company, company_id, can_edit = context
-    view, overview_company = overview_scope(user, company_id, view)
-    fleet = await rmm_patch_overview.overview(overview_company)
+    scope = await overview_scope(request, user, company_id, can_edit, view)
+    view = scope.view
+    fleet = await rmm_patch_overview.overview(scope.company_ids, writable=scope.writable)
+    can_act = scope.writable is None or bool(scope.writable)
     from app.features.companies.handlers import _get_company_management_scope
     super_admin, _, memberships = await _get_company_management_scope(request, user)
     can_manage_sources = super_admin or bool(memberships.get(company_id, {}).get("is_admin"))
@@ -100,7 +145,8 @@ async def render(request, context, editing=None, errors=None, view="company"):
         extra={"title": "Patch management", "company": company, "policies": policies, "can_edit": can_edit,
                "can_manage_sources": can_manage_sources,
                "is_super_admin": bool(user.get("is_super_admin")), "editing": editing, "errors": errors or {},
-               "blocks": blocks, "fleet": fleet, "view": view,
+               "blocks": blocks, "fleet": fleet, "view": view, "can_view_all": scope.can_view_all,
+               "can_act": can_act,
                "reboot_modes": rmm_windows_updates.REBOOT_MODES,
                "default_reboot_delay": rmm_windows_updates.DEFAULT_REBOOT_DELAY_MINUTES,
                "max_update_keys": rmm_patch_overview.MAX_UPDATE_KEYS,
@@ -225,49 +271,74 @@ def _summary(result, action):
     return text[0].upper() + text[1:] + "."
 
 
-async def _bulk_scan(request, user, company_id, view, agent_ids, every):
-    view, scope_company = overview_scope(user, company_id, view)
-    agents = await rmm_patch_overview.windows_agents(scope_company)
+def _audit_target(scope: Scope):
+    if scope.view == "company":
+        return {"entity_type": "company", "entity_id": scope.company_ids[0]}
+    return {"entity_type": None, "entity_id": None}
+
+
+async def _target_agents(scope: Scope, agent_ids, every):
+    """The chosen devices in view that the technician may scan and patch."""
+    allowed = _writable_ids(scope)
+    if allowed is not None and not allowed:
+        raise RunRequestError({"devices": "You can only view these devices; ask for permission to run scripts."})
+    agents = await rmm_patch_overview.windows_agents(allowed)
     chosen = rmm_patch_overview.choose_agents(agents, agent_ids, every=every)
     if not chosen:
-        raise RunRequestError({"devices": "None of the chosen devices is an active Windows device here."})
+        raise RunRequestError({"devices": "None of the chosen devices is an active Windows device you can manage here."})
+    return chosen
+
+
+def _audit_metadata(scope: Scope, chosen, **values):
+    return {"view": scope.view, "devices": len(chosen),
+            "companies": sorted({int(agent["company_id"]) for agent in chosen}), **values}
+
+
+async def _bulk_scan(request, scope: Scope, user, agent_ids, every):
+    chosen = await _target_agents(scope, agent_ids, every)
     result = await rmm_patch_overview.queue_scans(chosen, user_id=user.get("id"))
     await audit.record(action="rmm.windows_updates.bulk_scan", request=request, user_id=user.get("id"),
-                       entity_type="company" if scope_company else None, entity_id=scope_company,
-                       metadata={"view": view, "every": every, "devices": len(chosen), "run_ids": result["run_ids"]})
-    return view, result
+                       **_audit_target(scope),
+                       metadata=_audit_metadata(scope, chosen, every=every, run_ids=result["run_ids"]))
+    return result
 
 
-async def _bulk_install(request, user, company_id, view, keys, agent_ids, every, reboot_mode, reboot_delay):
-    view, scope_company = overview_scope(user, company_id, view)
+async def _bulk_install(request, scope: Scope, user, keys, agent_ids, every, reboot_mode, reboot_delay):
     keys = rmm_patch_overview.update_keys(keys)
-    agents = await rmm_patch_overview.windows_agents(scope_company)
-    chosen = rmm_patch_overview.choose_agents(agents, agent_ids, every=every)
-    if not chosen:
-        raise RunRequestError({"devices": "None of the chosen devices is an active Windows device here."})
+    chosen = await _target_agents(scope, agent_ids, every)
     result = await rmm_patch_overview.queue_installs(chosen, keys, reboot_mode=reboot_mode,
                                                      reboot_delay_minutes=reboot_delay, user_id=user.get("id"))
     await audit.record(action="rmm.windows_updates.bulk_install", request=request, user_id=user.get("id"),
-                       entity_type="company" if scope_company else None, entity_id=scope_company,
-                       metadata={"view": view, "updates": keys, "every": every, "devices": len(chosen),
-                                 "reboot_mode": reboot_mode, "run_ids": result["run_ids"]})
-    return view, result
+                       **_audit_target(scope),
+                       metadata=_audit_metadata(scope, chosen, updates=keys, every=every, reboot_mode=reboot_mode,
+                                                run_ids=result["run_ids"]))
+    return result
+
+
+async def _action_scope(request, view, *, api=False):
+    """The scope for a scan or install. Across companies, the technician needs
+    script access in at least one company in view, checked per device."""
+    context = await _context(request, write=view != "all", api=api)
+    if isinstance(context, RedirectResponse):
+        return context, None
+    user, _, company_id, can_run = context
+    scope = await overview_scope(request, user, company_id, can_run, view)
+    if scope.view == "company" and not can_run:
+        raise HTTPException(403, "Permission to run scripts is required")
+    return scope, user
 
 
 @router.post(PATH + "/scan", summary="Ask Windows devices for a fresh Windows Update scan")
 async def bulk_scan(request: Request):
-    context = await _context(request, write=True)
-    if isinstance(context, RedirectResponse):
-        return context
-    user, _, company_id, _ = context
     form = await request.form()
-    view = "all" if form.get("view") == "all" else "company"
+    scope, user = await _action_scope(request, "all" if form.get("view") == "all" else "company")
+    if isinstance(scope, RedirectResponse):
+        return scope
+    view = scope.view
     try:
-        view, result = await _bulk_scan(request, user, company_id, view, form.getlist("agent_ids"),
-                                        patching.flag(form.get("every")))
+        result = await _bulk_scan(request, scope, user, form.getlist("agent_ids"), patching.flag(form.get("every")))
     except RunRequestError as exc:
-        return flash_redirect(overview_url(overview_scope(user, company_id, view)[0]), " ".join(exc.errors.values()),
-                              "error")
+        return flash_redirect(overview_url(view), " ".join(exc.errors.values()), "error")
     message = _summary(result, "Scan")
     if result["queued"]:
         message += " Devices scan the next time they collect work, which can take a few minutes; refresh to see the results."
@@ -276,20 +347,18 @@ async def bulk_scan(request: Request):
 
 @router.post(PATH + "/install", summary="Install chosen Windows updates on chosen devices")
 async def bulk_install(request: Request):
-    context = await _context(request, write=True)
-    if isinstance(context, RedirectResponse):
-        return context
-    user, _, company_id, _ = context
     form = await request.form()
-    view = "all" if form.get("view") == "all" else "company"
+    scope, user = await _action_scope(request, "all" if form.get("view") == "all" else "company")
+    if isinstance(scope, RedirectResponse):
+        return scope
+    view = scope.view
     try:
-        view, result = await _bulk_install(
-            request, user, company_id, view, form.getlist("update_keys"), form.getlist("agent_ids"),
+        result = await _bulk_install(
+            request, scope, user, form.getlist("update_keys"), form.getlist("agent_ids"),
             patching.flag(form.get("every_eligible")), form.get("reboot_mode") or "never",
             form.get("reboot_delay_minutes"))
     except RunRequestError as exc:
-        return flash_redirect(overview_url(overview_scope(user, company_id, view)[0], UPDATES_SECTION),
-                              " ".join(exc.errors.values()), "error")
+        return flash_redirect(overview_url(view, UPDATES_SECTION), " ".join(exc.errors.values()), "error")
     message = _summary(result, "Installation")
     if result["queued"]:
         message += " Results appear in Scripts run history, and each device rescans when it finishes."
@@ -299,8 +368,10 @@ async def bulk_install(request: Request):
 @router.get("/api/rmm/patching/overview", summary="Windows devices and their missing updates")
 async def overview_api(request: Request, view: View = "company"):
     user, _, company_id, can_run = await _context(request, api=True)
-    view, scope_company = overview_scope(user, company_id, view)
-    return {"view": view, "can_run": can_run, **await rmm_patch_overview.overview(scope_company)}
+    scope = await overview_scope(request, user, company_id, can_run, view)
+    return {"view": scope.view, "can_view_all": scope.can_view_all,
+            "can_run": scope.writable is None or bool(scope.writable),
+            **await rmm_patch_overview.overview(scope.company_ids, writable=scope.writable)}
 
 
 class BulkScanRequest(BaseModel):
@@ -324,25 +395,23 @@ def _api_error(exc):
 
 @router.post("/api/rmm/patching/scan", summary="Ask Windows devices for a fresh Windows Update scan")
 async def bulk_scan_api(request: Request, payload: BulkScanRequest):
-    user, _, company_id, _ = await _context(request, write=True, api=True)
+    scope, user = await _action_scope(request, payload.view, api=True)
     try:
-        view, result = await _bulk_scan(request, user, company_id, payload.view, payload.agent_ids,
-                                        payload.all_devices)
+        result = await _bulk_scan(request, scope, user, payload.agent_ids, payload.all_devices)
     except RunRequestError as exc:
         return _api_error(exc)
-    return {"view": view, **result}
+    return {"view": scope.view, **result}
 
 
 @router.post("/api/rmm/patching/install", summary="Install chosen Windows updates on chosen devices")
 async def bulk_install_api(request: Request, payload: BulkInstallRequest):
-    user, _, company_id, _ = await _context(request, write=True, api=True)
+    scope, user = await _action_scope(request, payload.view, api=True)
     try:
-        view, result = await _bulk_install(request, user, company_id, payload.view, payload.update_keys,
-                                           payload.agent_ids, payload.all_eligible, payload.reboot_mode,
-                                           payload.reboot_delay_minutes)
+        result = await _bulk_install(request, scope, user, payload.update_keys, payload.agent_ids,
+                                     payload.all_eligible, payload.reboot_mode, payload.reboot_delay_minutes)
     except RunRequestError as exc:
         return _api_error(exc)
-    return {"view": view, **result}
+    return {"view": scope.view, **result}
 
 
 @router.post("/api/rmm/patching/targeting/preview")

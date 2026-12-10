@@ -3,7 +3,7 @@
 {% block title %}Patch management{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}">{% endblock %}
 {% block header_title %}<span class="header__title-text">Patch management</span>{% endblock %}
-{% block header_actions %}{{ page_header_actions(([{"label": "Scan all devices", "type": "submit", "variant": "primary", "form": "patch-scan-all-form"}] if can_edit and fleet and fleet.devices else []) + ([{"label": "Add policy", "type": "link", "href": "/rmm/patching?new=1#patch-form"}] if can_edit else []) + [{"label": "Run history", "type": "link", "href": "/rmm/scripts"}], menu_id="patch-actions") }}{% endblock %}
+{% block header_actions %}{{ page_header_actions(([{"label": "Scan all devices", "type": "submit", "variant": "primary", "form": "patch-scan-all-form"}] if (can_act if can_act is defined else can_edit) and fleet and fleet.devices else []) + ([{"label": "Add policy", "type": "link", "href": "/rmm/patching?new=1#patch-form"}] if can_edit else []) + [{"label": "Run history", "type": "link", "href": "/rmm/scripts"}], menu_id="patch-actions") }}{% endblock %}
 {% block content %}
 {% from "macros/counters.html" import counter_strip %}
 {% set policies = policies or [] %}
@@ -19,7 +19,7 @@
     <div class="ce-overview__identity">
       <div class="ce-overview__summary">
         <ul class="scf-item__chips ce-overview__chips" aria-label="Patching summary">
-          {% if view == "all" %}<li class="scf-chip">Every company</li>{% elif company and company.name %}<li class="scf-chip">{{ company.name }}</li>{% endif %}
+          {% if view == "all" %}<li class="scf-chip">{{ 'Every company' if is_super_admin else (fc.companies or 0) ~ ' compan' ~ ('y' if fc.companies == 1 else 'ies') }}</li>{% elif company and company.name %}<li class="scf-chip">{{ company.name }}</li>{% endif %}
           <li class="scf-chip{% if not fc.devices %} scf-chip--muted{% endif %}">{{ fc.devices or 0 }} Windows device{{ 's' if (fc.devices or 0) != 1 }}</li>
           {% if fc.scan_pending %}<li class="scf-chip">{{ fc.scan_pending }} scan{{ 's' if fc.scan_pending != 1 }} waiting</li>{% endif %}
           {% if fc.patch_pending %}<li class="scf-chip">{{ fc.patch_pending }} patch job{{ 's' if fc.patch_pending != 1 }} waiting</li>{% endif %}
@@ -330,8 +330,9 @@
     </div>
   </div>
 
-  {% if can_edit and fleet.devices %}
-  <form id="patch-scan-all-form" method="post" action="/rmm/patching/scan" hidden data-patch-confirm="Ask {{ fc.devices }} Windows device{{ 's' if fc.devices != 1 }}{{ ' in every company' if view == 'all' else '' }} for a fresh Windows Update scan?">
+  {% if (can_act if can_act is defined else can_edit) and fleet.devices %}
+  {% set scan_count = fc.manageable if fc.manageable is defined else fc.devices %}
+  <form id="patch-scan-all-form" method="post" action="/rmm/patching/scan" hidden data-patch-confirm="Ask {{ scan_count }} Windows device{{ 's' if scan_count != 1 }}{{ ' across ' ~ fc.companies ~ ' compan' ~ ('y' if fc.companies == 1 else 'ies') if view == 'all' and fc.companies else '' }} for a fresh Windows Update scan?">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="view" value="{{ view }}">
     <input type="hidden" name="every" value="1">

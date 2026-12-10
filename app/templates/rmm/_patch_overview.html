@@ -1,15 +1,17 @@
 {# Patch management overview: Windows devices and the missing updates they share (rmm/patching.html).
-   Expects: fleet (rmm_patch_overview.overview), view ("company" | "all"), can_edit, is_super_admin,
+   Expects: fleet (rmm_patch_overview.overview), view ("company" | "all"), can_act (may scan and patch
+   some device in view), can_view_all,
    reboot_modes, default_reboot_delay, max_update_keys, csrf_token. #}
 {% set every_company = view == "all" %}
+{% set can_act = can_act if can_act is defined else can_edit %}
 {% set view_query = "?view=all" if every_company else "" %}
 <section class="card card--panel ce-section" id="patch-overview" data-ae-section="overview" aria-labelledby="patch-overview-heading">
   <header class="ce-section__header">
     <div class="ce-section__heading">
       <h2 class="card__title" id="patch-overview-heading">Windows devices</h2>
-      <p class="card__subtitle">What each device's latest Windows Update scan found{{ ' across every company' if every_company else '' }}. Devices scan once a day; scan them now for a quick refresh of what is missing.</p>
+      <p class="card__subtitle">What each device's latest Windows Update scan found{{ ' across every company you can see in RMM' if every_company else '' }}. Devices scan once a day; scan them now for a quick refresh of what is missing.</p>
     </div>
-    {% if is_super_admin %}
+    {% if can_view_all %}
     <div class="ce-section__meta">
       <div class="patch-fleet__views" role="group" aria-label="Devices shown">
         <a class="button button--small {{ 'button--secondary' if not every_company else 'button--ghost' }}" href="/rmm/patching#patch-overview"{% if not every_company %} aria-current="page"{% endif %}>This company</a>
@@ -30,7 +32,7 @@
             <input type="search" id="patch-devices-search" class="input" placeholder="Search devices{{ ' or companies' if every_company else '' }}" autocomplete="off" data-table-filter="patch-devices">
           </div>
         </div>
-        {% if can_edit %}
+        {% if can_act %}
         <div class="table-toolbar__actions patch-fleet__bulk">
           <span class="text-muted" role="status" aria-live="polite" data-patch-scan-count>Choose devices to scan</span>
           <button type="submit" class="button button--secondary button--small" data-patch-scan-submit>Scan selected</button>
@@ -41,7 +43,7 @@
         <table class="table table--stack-mobile" id="patch-devices-table" data-table data-table-id="patch-devices" data-table-paginate data-page-size-max="50">
           <caption class="visually-hidden">Windows devices and their Windows Update status. Select a column heading to sort, or use its filter.</caption>
           <thead><tr>
-            {% if can_edit %}<th scope="col" class="patch-fleet__check" data-column-filter-disabled><label class="visually-hidden" for="patch-devices-all">Select shown devices</label><input type="checkbox" id="patch-devices-all" data-patch-select-all="agent"></th>{% endif %}
+            {% if can_act %}<th scope="col" class="patch-fleet__check" data-column-filter-disabled><label class="visually-hidden" for="patch-devices-all">Select shown devices</label><input type="checkbox" id="patch-devices-all" data-patch-select-all="agent"></th>{% endif %}
             <th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="device" data-filter-type="text">Device<span class="sort-indicator" aria-hidden="true"></span></th>
             {% if every_company %}<th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="company" data-filter-type="text">Company<span class="sort-indicator" aria-hidden="true"></span></th>{% endif %}
             <th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values='["Important updates missing","Updates missing","Up to date","Not scanned yet","Scan problem"]'>Status<span class="sort-indicator" aria-hidden="true"></span></th>
@@ -52,13 +54,14 @@
           <tbody>
           {% for d in fleet.devices %}
             <tr data-patch-device-row>
-              {% if can_edit %}<td class="patch-fleet__check"><input type="checkbox" name="agent_ids" value="{{ d.agent_id }}" id="patch-device-{{ d.agent_id }}" data-patch-choice="agent"><label class="visually-hidden" for="patch-device-{{ d.agent_id }}">Select {{ d.name }}</label></td>{% endif %}
+              {% if can_act %}<td class="patch-fleet__check">{% if d.can_manage is not defined or d.can_manage %}<input type="checkbox" name="agent_ids" value="{{ d.agent_id }}" id="patch-device-{{ d.agent_id }}" data-patch-choice="agent"><label class="visually-hidden" for="patch-device-{{ d.agent_id }}">Select {{ d.name }}</label>{% else %}<span class="visually-hidden">View only</span>{% endif %}</td>{% endif %}
               <td data-label="Device"><span>{% if d.asset_id %}<a href="/assets/{{ d.asset_id }}#windows-updates"><strong>{{ d.name }}</strong></a>{% else %}<strong>{{ d.name }}</strong>{% endif %}{% if d.hostname and d.hostname != d.name %}<br><span class="text-muted">{{ d.hostname }}</span>{% endif %}</span></td>
               {% if every_company %}<td data-label="Company">{{ d.company_name }}</td>{% endif %}
               <td data-label="Status"><span>
                 <span class="status status--{{ d.state_status }}">{{ d.state_label }}</span>
                 <span class="patch-fleet__chips">
                   {% if not d.connected %}<span class="scf-chip scf-chip--muted">Offline</span>{% endif %}
+                  {% if d.can_manage is defined and not d.can_manage %}<span class="scf-chip scf-chip--muted">View only</span>{% endif %}
                   {% if d.reboot_pending %}<span class="scf-chip">Restart pending</span>{% endif %}
                   {% if d.scan_pending %}<span class="scf-chip">Scan waiting</span>{% endif %}
                   {% if d.patch_pending %}<span class="scf-chip">Patch job waiting</span>{% endif %}
@@ -111,7 +114,7 @@
             <input type="search" id="patch-updates-search" class="input" placeholder="Search updates, KBs or devices" autocomplete="off" data-table-filter="patch-updates">
           </div>
         </div>
-        {% if can_edit %}
+        {% if can_act %}
         <div class="table-toolbar__actions patch-fleet__bulk">
           <span class="text-muted" role="status" aria-live="polite" data-patch-update-count>No updates selected</span>
           <button type="button" class="button button--primary button--small" data-patch-install-open aria-haspopup="dialog" aria-controls="patch-install-modal" disabled>Install selected…</button>
@@ -122,7 +125,7 @@
         <table class="table table--stack-mobile" id="patch-updates-table" data-table data-table-id="patch-updates" data-table-paginate data-page-size-max="50">
           <caption class="visually-hidden">Missing Windows updates and the devices that need them. Select a column heading to sort, or use its filter.</caption>
           <thead><tr>
-            {% if can_edit %}<th scope="col" class="patch-fleet__check" data-column-filter-disabled><label class="visually-hidden" for="patch-updates-all">Select shown updates</label><input type="checkbox" id="patch-updates-all" data-patch-select-all="update"></th>{% endif %}
+            {% if can_act %}<th scope="col" class="patch-fleet__check" data-column-filter-disabled><label class="visually-hidden" for="patch-updates-all">Select shown updates</label><input type="checkbox" id="patch-updates-all" data-patch-select-all="update"></th>{% endif %}
             <th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="update" data-filter-type="text">Update<span class="sort-indicator" aria-hidden="true"></span></th>
             <th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="priority" data-filter-options="multiple" data-filter-values='["Important","Other"]'>Priority<span class="sort-indicator" aria-hidden="true"></span></th>
             <th scope="col" class="sortable" tabindex="0" data-sort="number" data-column-key="devices">Devices<span class="sort-indicator" aria-hidden="true"></span></th>
@@ -132,7 +135,7 @@
           <tbody>
           {% for u in fleet.updates %}
             <tr data-patch-update-row>
-              {% if can_edit %}<td class="patch-fleet__check"><input type="checkbox" name="update_keys" value="{{ u.key }}" id="patch-update-{{ loop.index }}" data-patch-choice="update"{% if not u.eligible_count %} disabled{% endif %}><label class="visually-hidden" for="patch-update-{{ loop.index }}">Select {{ u.kb or u.title }}</label></td>{% endif %}
+              {% if can_act %}<td class="patch-fleet__check"><input type="checkbox" name="update_keys" value="{{ u.key }}" id="patch-update-{{ loop.index }}" data-patch-choice="update"{% if not u.eligible_count %} disabled{% endif %}><label class="visually-hidden" for="patch-update-{{ loop.index }}">Select {{ u.kb or u.title }}</label></td>{% endif %}
               <td data-label="Update"><span>
                 <strong>{{ u.title }}</strong>
                 <span class="patch-fleet__chips">
@@ -167,7 +170,7 @@
         <p class="table-pagination__status" data-page-info aria-live="polite"></p>
       </div>
 
-      {% if can_edit %}
+      {% if can_act %}
       <noscript>
         <fieldset class="rmm-updates__actions"><legend>Install the selected updates on every device that needs them</legend>
           <input type="hidden" name="every_eligible" value="1">

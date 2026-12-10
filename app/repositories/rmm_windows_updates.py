@@ -267,11 +267,17 @@ _FLEET_DEVICE_COLUMNS = (
 )
 
 
-async def list_fleet_devices(company_id: int | None) -> list[dict[str, Any]]:
-    """Active Windows agents with their latest Windows Update scan: one company's,
-    or every company that is not archived when ``company_id`` is ``None``."""
+def _company_placeholders(company_ids: list[int]) -> str:
+    """``%s`` placeholders for a bound ``IN`` list; only the count varies."""
 
-    if company_id is None:
+    return ", ".join(["%s"] * len(company_ids))
+
+
+async def list_fleet_devices(company_ids: list[int] | None) -> list[dict[str, Any]]:
+    """Active Windows agents with their latest Windows Update scan: those of
+    ``company_ids``, or of every company that is not archived when ``None``."""
+
+    if company_ids is None:
         rows = await db.fetch_all(
             "SELECT " + _FLEET_DEVICE_COLUMNS + " FROM rmm_agents g "  # nosec B608 - fixed fragments
             "JOIN companies c ON c.id = g.company_id LEFT JOIN assets a ON a.id = g.asset_id "
@@ -279,55 +285,67 @@ async def list_fleet_devices(company_id: int | None) -> list[dict[str, Any]]:
             "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
             "ORDER BY c.name, a.name, g.hostname, g.id"
         )
+    elif not company_ids:
+        return []
     else:
+        ids = [int(company_id) for company_id in company_ids]
         rows = await db.fetch_all(
-            "SELECT " + _FLEET_DEVICE_COLUMNS + " FROM rmm_agents g "  # nosec B608 - fixed fragments
+            "SELECT " + _FLEET_DEVICE_COLUMNS + " FROM rmm_agents g "  # nosec B608 - fixed fragments and placeholders
             "JOIN companies c ON c.id = g.company_id LEFT JOIN assets a ON a.id = g.asset_id "
             "LEFT JOIN rmm_windows_update_scans w ON w.agent_id = g.id "
-            "WHERE g.status = 'active' AND g.company_id = %s AND LOWER(g.os) = 'windows' "
-            "ORDER BY a.name, g.hostname, g.id",
-            (company_id,),
+            "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+            "AND g.company_id IN (" + _company_placeholders(ids) + ") "
+            "ORDER BY c.name, a.name, g.hostname, g.id",
+            tuple(ids),
         )
     return [_scan_row(dict(row)) for row in rows or []]
 
 
-async def list_fleet_missing(company_id: int | None) -> list[dict[str, Any]]:
+async def list_fleet_missing(company_ids: list[int] | None) -> list[dict[str, Any]]:
     """Every missing update on the devices :func:`list_fleet_devices` returns."""
 
     columns = (
         "u.agent_id, u.update_id, u.title, u.kb, u.classification, u.severity, u.size_bytes, u.released_on, "
         "u.is_interactive, u.is_optional, u.first_seen_at"
     )
-    if company_id is None:
+    if company_ids is None:
         rows = await db.fetch_all(
             "SELECT " + columns + " FROM rmm_windows_updates u "  # nosec B608 - fixed fragments
             "JOIN rmm_agents g ON g.id = u.agent_id JOIN companies c ON c.id = g.company_id "
             "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
             "ORDER BY u.agent_id, u.id"
         )
+    elif not company_ids:
+        return []
     else:
+        ids = [int(company_id) for company_id in company_ids]
         rows = await db.fetch_all(
-            "SELECT " + columns + " FROM rmm_windows_updates u "  # nosec B608 - fixed fragments
-            "JOIN rmm_agents g ON g.id = u.agent_id "
-            "WHERE g.status = 'active' AND g.company_id = %s AND LOWER(g.os) = 'windows' "
+            "SELECT " + columns + " FROM rmm_windows_updates u "  # nosec B608 - fixed fragments and placeholders
+            "JOIN rmm_agents g ON g.id = u.agent_id JOIN companies c ON c.id = g.company_id "
+            "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+            "AND g.company_id IN (" + _company_placeholders(ids) + ") "
             "ORDER BY u.agent_id, u.id",
-            (company_id,),
+            tuple(ids),
         )
     return [dict(row) for row in rows or []]
 
 
-async def list_blocks_for_fleet(company_id: int | None) -> list[dict[str, Any]]:
-    """Blocks that can reach the devices of one company, or of every company."""
+async def list_blocks_for_fleet(company_ids: list[int] | None) -> list[dict[str, Any]]:
+    """Blocks that can reach the devices of ``company_ids``, or of every company."""
 
-    if company_id is None:
+    if company_ids is None:
         rows = await db.fetch_all(
             "SELECT id, company_id, asset_id, kb, update_id FROM rmm_windows_update_blocks ORDER BY id"
         )
+    elif not company_ids:
+        return []
     else:
+        ids = [int(company_id) for company_id in company_ids]
         rows = await db.fetch_all(
-            "SELECT id, company_id, asset_id, kb, update_id FROM rmm_windows_update_blocks "
-            "WHERE (company_id IS NULL AND asset_id IS NULL) OR company_id = %s ORDER BY id",
-            (company_id,),
+            "SELECT id, company_id, asset_id, kb, update_id FROM rmm_windows_update_blocks "  # nosec B608 - placeholders only
+            "WHERE (company_id IS NULL AND asset_id IS NULL) OR company_id IN (" + _company_placeholders(ids) + ") "
+            "ORDER BY id",
+            tuple(ids),
         )
     return [dict(row) for row in rows or []]
 

@@ -13,8 +13,13 @@ enabled company feeds. If installation or source sync fails, applications are no
 ## Overview: devices and missing updates
 
 **Patch management** opens on an overview of the Windows devices in the selected
-company. Super admins can switch between **This company** and **Every company**
-to see every company's devices together.
+company. Switch between **This company** and **Every company** to see the devices
+of every company you can see in RMM together (super admins see every company).
+**Every company** is offered when you can see more than one company.
+
+Across companies, you can scan and install updates on the devices of companies
+where you can run RMM scripts. Devices of companies where you can only view RMM
+are listed with a *View only* chip and cannot be chosen.
 
 - **Devices** lists each Windows device with what its latest Windows Update scan
   found: *Up to date*, *Updates missing*, *Important updates missing* (security
@@ -45,7 +50,7 @@ as soon as the installs finish, after the warning you choose. Results appear in
 
 The same actions are available to API clients at `GET /api/rmm/patching/overview`,
 `POST /api/rmm/patching/scan` and `POST /api/rmm/patching/install` (add
-`view=all` for every company, super admins only).
+`view=all` for every company you can see in RMM).
 
 ## Start with a policy template
 

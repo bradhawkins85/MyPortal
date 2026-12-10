@@ -1,8 +1,8 @@
 """Windows Update status across many devices, and scans and installs on many devices at once.
 
 Patch management's overview (``/rmm/patching``) shows every Windows device of
-the selected company, or of every company for super admins, with what its
-latest scan found, and the missing updates those devices share.
+the selected company, or of every company the technician can see in RMM, with
+what its latest scan found, and the missing updates those devices share.
 
 * :func:`overview` builds the device list, the missing-update list and the
   counts. Updates are grouped by KB number when they have exactly one, which
@@ -46,6 +46,7 @@ DEVICE_STATES = {
 
 # Ineligibility reasons, in the order they are checked.
 REASONS = {
+    "read_only": "View-only access",
     "blocked": "Blocked",
     "interactive": "Needs someone at the device",
     "patch_pending": "Patch job already waiting",
@@ -92,7 +93,10 @@ def _rules_for(rules: list[Mapping[str, Any]], device: Mapping[str, Any]) -> lis
             or (rule.get("company_id") == company_id and rule.get("asset_id") in (None, asset_id))]
 
 
-def _ineligible_reason(update: Mapping[str, Any], rules: list[Mapping[str, Any]], patch_pending: bool) -> str | None:
+def _ineligible_reason(update: Mapping[str, Any], rules: list[Mapping[str, Any]], patch_pending: bool,
+                       can_manage: bool = True) -> str | None:
+    if not can_manage:
+        return "read_only"
     if rmm_windows_updates.blocked_by(update, rules):
         return "blocked"
     if update.get("is_interactive"):
@@ -109,14 +113,18 @@ def _missing_unread(device: Mapping[str, Any]) -> bool:
     return checked is None or (scanned is not None and checked < scanned)
 
 
-async def overview(company_id: int | None, *, now: datetime | None = None) -> dict[str, Any]:
-    """Devices, missing updates and counts for one company, or every company
-    when ``company_id`` is ``None``."""
+async def overview(company_ids: list[int] | None, *, writable: set[int] | None = None,
+                   now: datetime | None = None) -> dict[str, Any]:
+    """Devices, missing updates and counts for the companies in ``company_ids``,
+    or every company when it is ``None``.
+
+    ``writable`` is the companies whose devices the technician may scan and
+    patch (``None``: all of them); other devices are shown but cannot be chosen."""
 
     now = now or rmm_windows_updates.utcnow()
-    devices = await repo.list_fleet_devices(company_id)
-    missing = await repo.list_fleet_missing(company_id)
-    rules = await repo.list_blocks_for_fleet(company_id)
+    devices = await repo.list_fleet_devices(company_ids)
+    missing = await repo.list_fleet_missing(company_ids)
+    rules = await repo.list_blocks_for_fleet(company_ids)
     active = await repo.active_update_runs(now)
     connected_after = now - rmm_scripts.AGENT_CONNECTED_WINDOW
     by_agent: dict[int, list[dict[str, Any]]] = {}
@@ -129,6 +137,7 @@ async def overview(company_id: int | None, *, now: datetime | None = None) -> di
         agent_id = int(device["agent_id"])
         device_rules = _rules_for(rules, device)
         patch_pending = agent_id in active.get("patch", set())
+        can_manage = writable is None or device.get("company_id") in writable
         scanned = device.get("received_at") is not None
         rows = by_agent.get(agent_id, []) if scanned else []
         open_rows = [row for row in rows if not rmm_windows_updates.blocked_by(row, device_rules)]
@@ -167,6 +176,7 @@ async def overview(company_id: int | None, *, now: datetime | None = None) -> di
             "state_status": DEVICE_STATES[state][1],
             "scan_pending": agent_id in active.get("update_scan", set()),
             "patch_pending": patch_pending,
+            "can_manage": can_manage,
         }
         device_items.append(item)
         for row in rows:
@@ -201,7 +211,7 @@ async def overview(company_id: int | None, *, now: datetime | None = None) -> di
                 entry["size_bytes"] = row.get("size_bytes")
             if any(existing["agent_id"] == agent_id for existing in entry["devices"]):
                 continue
-            reason = _ineligible_reason(row, device_rules, patch_pending)
+            reason = _ineligible_reason(row, device_rules, patch_pending, can_manage)
             entry["devices"].append({
                 "agent_id": agent_id, "asset_id": item["asset_id"], "name": item["name"],
                 "company_name": item["company_name"], "eligible": reason is None,
@@ -237,6 +247,8 @@ async def overview(company_id: int | None, *, now: datetime | None = None) -> di
             "reboot_pending": sum(1 for item in device_items if item["reboot_pending"]),
             "scan_pending": sum(1 for item in device_items if item["scan_pending"]),
             "patch_pending": sum(1 for item in device_items if item["patch_pending"]),
+            "manageable": sum(1 for item in device_items if item["can_manage"]),
+            "companies": len({item["company_id"] for item in device_items}),
             "updates": len(update_items),
             "important_updates": sum(1 for entry in update_items if entry["important"]),
         },
@@ -257,9 +269,16 @@ def _ids(values: Iterable[Any]) -> list[int]:
     return chosen
 
 
-async def windows_agents(company_id: int | None) -> list[dict[str, Any]]:
-    return [agent for agent in await agents_repo.list_active_agents(company_id=company_id)
-            if rmm_windows_updates.is_windows(agent)]
+async def windows_agents(company_ids: list[int] | None) -> list[dict[str, Any]]:
+    """Active Windows agents of ``company_ids``, or of every company when ``None``."""
+
+    if company_ids is not None and not company_ids:
+        return []
+    single = company_ids is not None and len(company_ids) == 1
+    agents = await agents_repo.list_active_agents(company_id=int(company_ids[0]) if single else None)
+    allowed = None if company_ids is None else {int(company_id) for company_id in company_ids}
+    return [agent for agent in agents if rmm_windows_updates.is_windows(agent)
+            and (allowed is None or int(agent.get("company_id") or 0) in allowed)]
 
 
 def choose_agents(agents: list[dict[str, Any]], agent_ids: Iterable[Any], *, every: bool) -> list[dict[str, Any]]:

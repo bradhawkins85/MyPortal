@@ -1,0 +1,7 @@
+{
+  "guid": "a898344c-d490-4963-8c2f-6480cdfa7b3d",
+  "occurred_at": "2026-12-10T06:41Z",
+  "change_type": "Improvement",
+  "summary": "Technicians who look after several companies can now switch Patch management to Every company to see all their companies' Windows devices and missing updates together, scan them all at once and install chosen updates across companies wherever they can run RMM scripts.",
+  "content_hash": "13c5878a0e6a7739c8c418e6ad689ae76abf90e2859d6424b9082ba10095a87c"
+}
