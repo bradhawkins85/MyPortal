@@ -1624,7 +1624,7 @@ async def admin_create_company(request: Request):
     if redirect:
         return redirect
     form = await request.form()
-    name = str(form.get("name", "")).strip()
+    name = company_repo.plain_text_company_name(form.get("name", ""))
     syncro_company_id = str(form.get("syncroCompanyId", "")).strip() or None
     tactical_client_id = str(form.get("tacticalClientId", "")).strip() or None
     xero_id = str(form.get("xeroId", "")).strip() or None
@@ -1997,7 +1997,7 @@ async def admin_update_company(company_id: int, request: Request):
     if redirect:
         return redirect
     form = await request.form()
-    name = str(form.get("name", "")).strip()
+    name = company_repo.plain_text_company_name(form.get("name", ""))
     syncro_company_raw = str(form.get("syncroCompanyId", "")).strip()
     tactical_client_raw = str(form.get("tacticalClientId", "")).strip()
     xero_id_raw = str(form.get("xeroId", "")).strip()
