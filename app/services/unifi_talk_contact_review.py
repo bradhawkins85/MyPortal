@@ -1,7 +1,8 @@
 """Review Unifi Talk contacts that are not linked to any MyPortal staff member.
 
 Technicians can link such a contact to an existing staff member (blank staff
-fields are filled from Talk, then MyPortal stays the source of truth), add it
+fields are filled from Talk and Talk's numbers are added to the staff member's
+phone numbers, then MyPortal stays the source of truth), add it
 to MyPortal as a new staff member, or remove it from Talk. When asked to, they
 can also link it to ex-staff (disabled staff), which keeps the contact in Talk
 marked "(Ex Staff)".
@@ -18,6 +19,7 @@ from app.core.phone_utils import normalize_to_e164
 from app.repositories import companies as companies_repo
 from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import staff as staff_repo
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import audit as audit_service
 from app.services import unifi_talk_api, unifi_talk_contact_sync
@@ -220,6 +222,7 @@ async def load_review(
     links = await links_repo.list_links()
     linked = {str(link["talk_uuid"]) for link in links}
     staff = await links_repo.list_link_candidates()
+    numbers_by_staff = await staff_phone_numbers_repo.list_grouped_by_staff()
     companies = await _companies_for_matching()
 
     rows, company_lines = _unmatched_views(talk_contacts, linked, companies)
@@ -254,6 +257,10 @@ async def load_review(
                 "email": str(p.get("email") or ""),
                 "mobile": str(p.get("mobile_phone") or ""),
                 "landline": str(p.get("landline_phone") or ""),
+                "numbers": [
+                    str(row.get("phone") or "")
+                    for row in numbers_by_staff.get(int(p["id"]), [])
+                ],
                 "job_title": str(p.get("job_title") or ""),
                 "linked": bool(p.get("talk_uuid")),
                 "ex_staff": unifi_talk_contact_sync.is_ex_staff(p),
@@ -295,8 +302,44 @@ def _talk_id(contact: Mapping[str, Any]) -> int | None:
         return None
 
 
+def _talk_number_label(label: str) -> str:
+    text = label.strip()
+    return (text[:1].upper() + text[1:])[: staff_phone_numbers_repo.MAX_LABEL_LENGTH] if text else "Other"
+
+
+async def _add_talk_numbers(staff_id: int, view: Mapping[str, Any]) -> list[str]:
+    """Add the contact's numbers the staff member does not hold to their phone numbers.
+
+    Their existing numbers, the primary (mobile) one included, are kept. A
+    primary number held only on the staff record is saved to the list too, so
+    the list shows every number. Returns the numbers added.
+    """
+    person = await staff_repo.get_staff_by_id(staff_id) or {}
+    held = staff_phone_numbers_repo.with_primary(
+        await staff_phone_numbers_repo.list_for_staff(staff_id), person.get("mobile_phone")
+    )
+    to_add: list[dict[str, str]] = []
+    for number in view["numbers"]:
+        phone = (normalize_to_e164(number["did"]) or number["did"])[: staff_phone_numbers_repo.MAX_PHONE_LENGTH]
+        if any(staff_phone_numbers_repo.same_number(phone, n["phone"]) for n in [*held, *to_add]):
+            continue
+        to_add.append({"label": _talk_number_label(number["label"]), "phone": phone})
+    if not to_add:
+        return []
+    for entry in held:
+        if entry["id"] is None:
+            await staff_phone_numbers_repo.create(staff_id, label=entry["label"], phone=entry["phone"])
+    for entry in to_add:
+        await staff_phone_numbers_repo.create(staff_id, label=entry["label"], phone=entry["phone"])
+    return [entry["phone"] for entry in to_add]
+
+
 async def _save_link(contact: Mapping[str, Any], staff_id: int, *, ex_staff: bool) -> list[str]:
-    """Fill the staff member's blank details from Talk and link the contact to them."""
+    """Fill the staff member's blank details from Talk and link the contact to them.
+
+    Talk's numbers are added to the staff member's phone numbers rather than
+    replacing the ones they have; a blank primary (mobile) number is filled.
+    """
     view = contact_view(contact)
     filled = await staff_repo.fill_blank_contact_fields(
         staff_id,
@@ -307,6 +350,11 @@ async def _save_link(contact: Mapping[str, Any], staff_id: int, *, ex_staff: boo
             "job_title": view["title"],
         },
     )
+    added = await _add_talk_numbers(staff_id, view)
+    if added:
+        filled.append("phone_numbers")
+        # With no primary number yet, the first of Talk's numbers becomes it.
+        filled += await staff_repo.fill_blank_contact_fields(staff_id, {"mobile_phone": added[0]})
     # No fingerprint yet, so the next sync sends MyPortal's details to Talk.
     await links_repo.save_link(
         staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=view["uuid"], content_hash="",

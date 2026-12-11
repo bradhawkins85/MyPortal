@@ -482,7 +482,6 @@
       first_name: getField('edit-first-name'),
       last_name: getField('edit-last-name'),
       email: getField('edit-email'),
-      mobile_phone: getField('edit-mobile'),
       date_onboarded: getField('edit-date-onboarded'),
       date_offboarded: getField('edit-date-offboarded'),
       enabled: getField('edit-enabled'),
@@ -512,6 +511,16 @@
       }
     }
 
+    function ensurePrimaryPhone() {
+      if (!phonesList) {
+        return;
+      }
+      const radios = Array.from(phonesList.querySelectorAll('[data-stf-phone-primary]'));
+      if (radios.length && !radios.some((radio) => radio.checked)) {
+        radios[0].checked = true;
+      }
+    }
+
     function addPhoneRow(entry, { focus = false } = {}) {
       if (!phonesList || !phonesTemplate) {
         return;
@@ -529,10 +538,16 @@
       fragment.querySelector('[data-stf-phone-number-for]').setAttribute('for', numberId);
       labelInput.value = (entry && entry.label) || '';
       numberInput.value = (entry && entry.phone) || '';
+      const primaryInput = fragment.querySelector('[data-stf-phone-primary]');
+      if (primaryInput) {
+        primaryInput.checked = Boolean(entry && entry.is_primary);
+        primaryInput.setAttribute('aria-label', 'Primary contact number');
+      }
       const removeButton = fragment.querySelector('[data-stf-phone-remove]');
       if (removeButton) {
         removeButton.addEventListener('click', () => {
           row.remove();
+          ensurePrimaryPhone();
           updatePhonesEmptyState();
           editForm?.dispatchEvent(new Event('input', { bubbles: true }));
           if (phonesAddButton) {
@@ -541,6 +556,7 @@
         });
       }
       phonesList.appendChild(fragment);
+      ensurePrimaryPhone();
       updatePhonesEmptyState();
       if (focus) {
         labelInput.focus();
@@ -564,8 +580,17 @@
         .map((row) => ({
           label: (row.querySelector('[data-stf-phone-label]')?.value || '').trim(),
           phone: (row.querySelector('[data-stf-phone-number]')?.value || '').trim(),
+          isPrimary: Boolean(row.querySelector('[data-stf-phone-primary]')?.checked),
         }))
         .filter((entry) => entry.phone);
+    }
+
+    function primaryPhoneOf(numbers) {
+      if (!Array.isArray(numbers) || !numbers.length) {
+        return '';
+      }
+      const primary = numbers.find((entry) => entry.isPrimary) || numbers[0];
+      return primary.phone;
     }
 
     if (phonesAddButton) {
@@ -1131,7 +1156,6 @@
         editModalStaffName.textContent = memberName && member.email ? member.email : 'No email address on file';
       }
       setValue(editFields.email, member.email);
-      setValue(editFields.mobile_phone, member.mobile_phone);
       renderPhoneRows(member.phone_numbers);
       setValue(editFields.date_onboarded, member.date_onboarded ? member.date_onboarded.slice(0, 10) : '');
       setValue(editFields.date_offboarded, member.date_offboarded ? member.date_offboarded.slice(0, 16) : '');
@@ -1450,7 +1474,6 @@
           firstName: editFields.first_name ? editFields.first_name.value : '',
           lastName: editFields.last_name ? editFields.last_name.value : '',
           email: editFields.email ? editFields.email.value : '',
-          mobilePhone: editFields.mobile_phone ? editFields.mobile_phone.value : '',
           enabled: editFields.enabled ? editFields.enabled.checked : false,
           street: editFields.street ? editFields.street.value : '',
           city: editFields.city ? editFields.city.value : '',
@@ -1466,6 +1489,7 @@
         const phoneNumbers = collectPhoneNumbers();
         if (phoneNumbers) {
           payload.phoneNumbers = phoneNumbers;
+          payload.mobilePhone = primaryPhoneOf(phoneNumbers);
         }
         if (flags && flags.isSuperAdmin) {
           payload.dateOnboarded = editFields.date_onboarded ? editFields.date_onboarded.value : '';

@@ -97,7 +97,8 @@ async def test_staff_rw_edit_creates_ticket_instead_of_updating_staff(monkeypatc
     assert "[Address] Street: 1 Old St -> 2 New St" in create_kwargs["description"]
     assert "[Custom fields] Desk: A1 -> B2" in create_kwargs["description"]
     assert (
-        "[Identity] Additional phone numbers: Desk: 0290000000 -> Desk: 0290000000; Home: 0291111111"
+        "[Identity] Phone numbers: Desk: 0290000000; Mobile: 0400000000 (primary) -> "
+            "Desk: 0290000000; Home: 0291111111; Mobile: 0400000000 (primary)"
         in create_kwargs["description"]
     )
 

@@ -96,7 +96,7 @@ _STAFF_EDIT_REQUEST_FIELDS: tuple[tuple[str, str, str, str], ...] = (
     ("first_name", "firstName", "Identity", "First name"),
     ("last_name", "lastName", "Identity", "Last name"),
     ("email", "email", "Identity", "Email"),
-    ("mobile_phone", "mobilePhone", "Identity", "Mobile phone"),
+    ("mobile_phone", "mobilePhone", "Identity", "Primary phone"),
     ("enabled", "enabled", "Identity", "Enabled"),
     ("department", "department", "Employment / Organisation", "Department"),
     ("job_title", "jobTitle", "Employment / Organisation", "Job title"),
@@ -244,13 +244,19 @@ def _staff_edit_request_changes(
         _payload_value(payload, "phone_numbers", "phoneNumbers")
     )
     if requested_numbers is not None:
+        requested_numbers = staff_phone_numbers_repo.resolve_primary(
+            requested_numbers,
+            _payload_value(payload, "mobile_phone", "mobilePhone")
+            if _payload_has_key(payload, "mobile_phone", "mobilePhone")
+            else existing.get("mobile_phone"),
+        )
         current_text = _format_phone_numbers(existing.get("phone_numbers"))
         requested_text = _format_phone_numbers(requested_numbers)
         if current_text != requested_text:
             changes.append(
                 {
                     "section": "Identity",
-                    "label": "Additional phone numbers",
+                    "label": "Phone numbers",
                     "current": current_text,
                     "requested": requested_text,
                 }
@@ -268,7 +274,8 @@ def _format_phone_numbers(entries: Any) -> str:
         label = str(entry.get("label") or "").strip()
         phone = str(entry.get("phone") or "").strip()
         if phone:
-            parts.append(f"{label}: {phone}" if label else phone)
+            text = f"{label}: {phone}" if label else phone
+            parts.append(f"{text} (primary)" if entry.get("is_primary") else text)
     return "; ".join(sorted(parts, key=str.lower))
 
 
@@ -536,10 +543,10 @@ async def staff_page(
             else {}
         )
         for member in staff_members:
-            member["phone_numbers"] = [
-                {"id": row.get("id"), "label": row.get("label"), "phone": row.get("phone")}
-                for row in phone_numbers_by_staff.get(int(member.get("id") or 0), [])
-            ]
+            member["phone_numbers"] = staff_phone_numbers_repo.with_primary(
+                phone_numbers_by_staff.get(int(member.get("id") or 0), []),
+                member.get("mobile_phone"),
+            )
             execution = (
                 workflow_map.get(int(member["id"]))
                 if member.get("id") is not None
@@ -4336,10 +4343,20 @@ async def update_staff_member(staff_id: int, request: Request):
                 return payload[key]
         return None
 
-    existing["phone_numbers"] = await staff_phone_numbers_repo.list_for_staff(staff_id)
+    existing["phone_numbers"] = staff_phone_numbers_repo.with_primary(
+        await staff_phone_numbers_repo.list_for_staff(staff_id),
+        existing.get("mobile_phone"),
+    )
     requested_phone_numbers = staff_phone_numbers_repo.normalise_entries(
         get_value("phoneNumbers", "phone_numbers")
     )
+    if requested_phone_numbers is not None:
+        requested_phone_numbers = staff_phone_numbers_repo.resolve_primary(
+            requested_phone_numbers,
+            get_value("mobilePhone", "mobile_phone")
+            if "mobilePhone" in payload or "mobile_phone" in payload
+            else existing.get("mobile_phone"),
+        )
 
     if not is_super_admin:
         blocked_fields = _changed_workflow_lifecycle_fields(existing, payload)
@@ -4390,11 +4407,16 @@ async def update_staff_member(staff_id: int, request: Request):
         get_value("lastName", "last_name") or existing.get("last_name") or ""
     ).strip()
     email = (get_value("email") or existing.get("email") or "").strip()
-    mobile_phone = (
-        get_value("mobilePhone", "mobile_phone")
-        or existing.get("mobile_phone")
-        or ""
-    ).strip() or None
+    if requested_phone_numbers is not None:
+        # The phone number list is authoritative; its primary number is
+        # mirrored into mobile_phone, and an empty list clears it.
+        mobile_phone = staff_phone_numbers_repo.primary_phone(requested_phone_numbers)
+    else:
+        mobile_phone = (
+            get_value("mobilePhone", "mobile_phone")
+            or existing.get("mobile_phone")
+            or ""
+        ).strip() or None
     date_onboarded = _parse_input_datetime(
         get_value("dateOnboarded", "date_onboarded"), assume_midnight=True
     ) or _parse_input_datetime(existing.get("date_onboarded"))
@@ -4465,8 +4487,9 @@ async def update_staff_member(staff_id: int, request: Request):
         if refreshed:
             updated = refreshed
     if requested_phone_numbers is not None:
-        updated["phone_numbers"] = await staff_phone_numbers_repo.replace_for_staff(
-            staff_id, requested_phone_numbers
+        updated["phone_numbers"] = staff_phone_numbers_repo.with_primary(
+            await staff_phone_numbers_repo.replace_for_staff(staff_id, requested_phone_numbers),
+            mobile_phone,
         )
     else:
         updated["phone_numbers"] = existing["phone_numbers"]
