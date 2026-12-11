@@ -1,0 +1,7 @@
+{
+  "guid": "eb0d5f95-4d25-49cd-8459-5d6ce0e6f460",
+  "occurred_at": "2026-12-11T11:03Z",
+  "change_type": "Improvement",
+  "summary": "Staff phone numbers are now one Phone numbers list that includes their mobile, with one number marked as the primary contact number, and linking a Talk contact to a staff member adds Talk's numbers to that list instead of replacing their mobile.",
+  "content_hash": "c8fee2caac0c8db11b6141a46b59cc2b99d0cf8e38ebcc512dda18f1937c6228"
+}

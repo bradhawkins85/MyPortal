@@ -311,8 +311,12 @@ async def test_super_admin_edit_sets_mobile_from_primary_and_clears_when_empty(m
 
 
 def test_mobile_migration_copies_mobiles_once_on_sqlite():
-    migration = Path("migrations/641_staff_mobile_into_phone_numbers.sql").read_text(encoding="utf-8")
+    # 641 failed on MySQL with "Illegal mix of collations": staff.mobile_phone
+    # and staff_phone_numbers.phone differ, so 642 compares HEX() values.
+    assert not Path("migrations/641_staff_mobile_into_phone_numbers.sql").exists()
+    migration = Path("migrations/642_staff_mobile_into_phone_numbers_fix.sql").read_text(encoding="utf-8")
     assert migration.startswith("-- phase: backfill")
+    assert "HEX(REPLACE(" in migration and "COLLATE" not in migration
     connection = sqlite3.connect(":memory:")
     connection.execute("CREATE TABLE staff (id INTEGER PRIMARY KEY, mobile_phone TEXT)")
     for statement in db._split_sql_statements(db._adapt_sql_for_sqlite(MIGRATION.read_text(encoding="utf-8"))):
