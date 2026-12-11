@@ -1,0 +1,7 @@
+{
+  "guid": "3c83f7a5-a7d0-44e9-85fc-e2d6c8f8f275",
+  "occurred_at": "2026-12-11T11:24Z",
+  "change_type": "Fix",
+  "summary": "Updating MyPortal no longer stops at the step that copies staff mobile numbers into their phone number list.",
+  "content_hash": "cf748259b51464c9f137d14d2fae6d86a8f564edf3cff144db37b148b5774f6c"
+}
