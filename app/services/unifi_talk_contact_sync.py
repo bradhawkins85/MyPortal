@@ -1,7 +1,9 @@
 """Keep Unifi Talk's contact directory in step with MyPortal staff.
 
 MyPortal is the source of truth. Every enabled staff member with a phone
-number becomes one Talk contact. The link (Talk uuid and id) is stored in
+number becomes one Talk contact. Disabled staff lose their contact, unless a
+technician linked it to them as ex-staff: then it stays, marked
+"(Ex Staff)" after the surname. The link (Talk uuid and id) is stored in
 ``unifi_talk_contact_links``; only linked contacts are ever updated or
 deleted, so contacts made directly in Talk are left alone unless they match a
 staff member's number or email, in which case they are linked rather than
@@ -30,6 +32,7 @@ _PHONE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("landline_phone", "work"),
 )
 _MATCH_DIGITS = 9
+EX_STAFF_SUFFIX = "(Ex Staff)"
 
 _sync_lock = asyncio.Lock()
 _DB_LOCK_NAME = "unifi_talk_contact_sync"
@@ -42,8 +45,23 @@ class _RunState:
     rerun_requested = False
 
 
+def is_ex_staff(staff: Mapping[str, Any]) -> bool:
+    """A disabled staff record; rows without ``enabled`` count as enabled."""
+    return "enabled" in staff and not staff["enabled"]
+
+
+def _last_name(staff: Mapping[str, Any]) -> str:
+    last = str(staff.get("last_name") or "").strip()
+    if not is_ex_staff(staff) or last.casefold().endswith(EX_STAFF_SUFFIX.casefold()):
+        return last
+    return f"{last} {EX_STAFF_SUFFIX}".strip()
+
+
 def build_contact(staff: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The Talk contact for a staff member, or ``None`` when they have no number."""
+    """The Talk contact for a staff member, or ``None`` when they have no number.
+
+    Ex-staff are marked with "(Ex Staff)" after their surname.
+    """
     numbers: list[dict[str, str]] = []
     seen: set[str] = set()
     for column, label in _PHONE_COLUMNS:
@@ -55,7 +73,7 @@ def build_contact(staff: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     return {
         "first_name": str(staff.get("first_name") or "").strip(),
-        "last_name": str(staff.get("last_name") or "").strip(),
+        "last_name": _last_name(staff),
         "email": str(staff.get("email") or "").strip(),
         "organization": str(staff.get("company_name") or "").strip(),
         "title": str(staff.get("job_title") or "").strip(),
@@ -121,15 +139,27 @@ def plan_sync(
     desired_staff: set[int] = set()
 
     for staff in staff_rows:
+        staff_id = int(staff["id"])
+        link = link_by_staff.get(staff_id)
+        talk_contact = by_uuid.get(str(link["talk_uuid"])) if link else None
+        if is_ex_staff(staff):
+            # Ex-staff are only kept, never created or matched, and only when
+            # a technician linked them as ex-staff; otherwise they are removed.
+            if not (link and link.get("keep_as_ex_staff")):
+                continue
+            desired_staff.add(staff_id)
+            if talk_contact is None:
+                actions.append({
+                    "staff_id": staff_id, "staff": _staff_label(staff),
+                    "action": "unlink", "talk_uuid": str(link["talk_uuid"]),
+                })
+                continue
         contact = build_contact(staff)
         if contact is None:
             continue
-        staff_id = int(staff["id"])
         desired_staff.add(staff_id)
         digest = contact_hash(contact)
         base = {"staff_id": staff_id, "staff": _staff_label(staff), "contact": contact, "hash": digest}
-        link = link_by_staff.get(staff_id)
-        talk_contact = by_uuid.get(str(link["talk_uuid"])) if link else None
         if talk_contact is not None:
             if link.get("content_hash") != digest:
                 actions.append({**base, "action": "update", "talk": talk_contact})
@@ -246,7 +276,7 @@ async def sync_contacts(
     dry_run: bool = False,
     transport: Any = None,
 ) -> dict[str, Any]:
-    """Bring Talk's contacts in line with enabled staff; ``dry_run`` only plans."""
+    """Bring Talk's contacts in line with enabled staff and kept ex-staff; ``dry_run`` only plans."""
 
     staff_rows = await links_repo.list_syncable_staff()
     links = await links_repo.list_links()

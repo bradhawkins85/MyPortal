@@ -35,6 +35,15 @@ async def _context(request: Request) -> tuple[dict | None, dict | None, Any]:
     return user, module.get("settings") or {}, None
 
 
+def _flag(value: Any) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _page(include_ex_staff: bool) -> str:
+    """The page to return to, keeping the ex-staff option the technician chose."""
+    return PAGE + "?include_ex_staff=1" if include_ex_staff else PAGE
+
+
 def _user_id(user: dict) -> int | None:
     try:
         return int(user["id"])
@@ -44,14 +53,18 @@ def _user_id(user: dict) -> int | None:
 
 @router.get(PAGE, response_class=HTMLResponse)
 async def talk_contacts_page(request: Request):
-    """List Talk contacts that are not linked to any enabled staff member."""
+    """List Talk contacts that are not linked to any staff member.
+
+    ``include_ex_staff=1`` also suggests ex-staff (disabled staff) as matches.
+    """
     user, settings, redirect = await _context(request)
     if redirect:
         return redirect
+    include_ex_staff = _flag(request.query_params.get("include_ex_staff"))
     review: dict[str, Any] | None = None
     error = None
     try:
-        review = await review_service.load_review(settings)
+        review = await review_service.load_review(settings, include_ex_staff=include_ex_staff)
     except _TALK_ERRORS as exc:
         logger.warning("Unifi Talk contacts could not be read", error=str(exc))
         error = str(exc)
@@ -59,6 +72,7 @@ async def talk_contacts_page(request: Request):
         "title": "Talk contacts",
         "review": review,
         "talk_error": error,
+        "include_ex_staff": include_ex_staff,
         "is_super_admin": bool(user.get("is_super_admin")),
     })
 
@@ -81,22 +95,25 @@ async def link_talk_contact(request: Request):
     if redirect:
         return redirect
     form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
     staff_id = _int(form.get("staff_id"))
     talk_uuid = str(form.get("talk_uuid") or "").strip()
     if not staff_id or not talk_uuid:
-        return flash_redirect(PAGE, "Choose the staff member to link to.", "error")
+        return flash_redirect(page, "Choose the staff member to link to.", "error")
     try:
         result = await review_service.link_contact(
-            settings, talk_uuid=talk_uuid, staff_id=staff_id, user_id=_user_id(user)
+            settings, talk_uuid=talk_uuid, staff_id=staff_id, user_id=_user_id(user),
+            allow_ex_staff=_flag(form.get("allow_ex_staff")),
         )
     except review_service.ContactReviewError as exc:
-        return flash_redirect(PAGE, str(exc), "error")
+        return flash_redirect(page, str(exc), "error")
     except _TALK_ERRORS as exc:
-        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     name = review_service.staff_label(result["staff"])
     filled = result["filled"]
     detail = f" Filled in: {', '.join(f.replace('_', ' ') for f in filled)}." if filled else ""
-    return flash_redirect(PAGE, f"Linked to {name}.{detail}", "success")
+    kept = " They are ex-staff, so the contact stays in Talk marked (Ex Staff)." if result.get("ex_staff") else ""
+    return flash_redirect(page, f"Linked to {name}.{detail}{kept}", "success")
 
 
 @router.post(PAGE + "/add")
@@ -106,10 +123,11 @@ async def add_talk_contact(request: Request):
     if redirect:
         return redirect
     form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
     company_id = _int(form.get("company_id"))
     talk_uuid = str(form.get("talk_uuid") or "").strip()
     if not company_id or not talk_uuid:
-        return flash_redirect(PAGE, "Choose the company to add the staff member to.", "error")
+        return flash_redirect(page, "Choose the company to add the staff member to.", "error")
     fields = {
         key: str(form.get(key) or "")
         for key in ("first_name", "last_name", "email", "mobile", "landline", "job_title")
@@ -121,11 +139,11 @@ async def add_talk_contact(request: Request):
             user_id=_user_id(user),
         )
     except review_service.ContactReviewError as exc:
-        return flash_redirect(PAGE, str(exc), "error")
+        return flash_redirect(page, str(exc), "error")
     except _TALK_ERRORS as exc:
-        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     name = f"{created.get('first_name') or ''} {created.get('last_name') or ''}".strip()
-    return flash_redirect(PAGE, f"Added {name} to MyPortal and linked their Talk contact.", "success")
+    return flash_redirect(page, f"Added {name} to MyPortal and linked their Talk contact.", "success")
 
 
 @router.post(PAGE + "/add-company-phone")
@@ -137,10 +155,11 @@ async def add_talk_contact_company_phone(request: Request):
     if not user.get("is_super_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
     company_id = _int(form.get("company_id"))
     talk_uuid = str(form.get("talk_uuid") or "").strip()
     if not company_id or not talk_uuid:
-        return flash_redirect(PAGE, "Choose the company to add the phone number to.", "error")
+        return flash_redirect(page, "Choose the company to add the phone number to.", "error")
     try:
         result = await review_service.add_company_phone(
             settings, talk_uuid=talk_uuid, company_id=company_id,
@@ -148,12 +167,12 @@ async def add_talk_contact_company_phone(request: Request):
             user_id=_user_id(user),
         )
     except review_service.ContactReviewError as exc:
-        return flash_redirect(PAGE, str(exc), "error")
+        return flash_redirect(page, str(exc), "error")
     except _TALK_ERRORS as exc:
-        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     phone = result["phone_number"]
     return flash_redirect(
-        PAGE,
+        page,
         f"Added {phone.get('phone')} ({phone.get('label')}) to {result['company'].get('name')}.",
         "success",
     )
@@ -166,15 +185,16 @@ async def add_suggested_talk_contacts(request: Request):
     if redirect:
         return redirect
     form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
     uuids = [str(v) for v in form.getlist("talk_uuid") if str(v).strip()]
     if not uuids:
-        return flash_redirect(PAGE, "Select at least one contact to add.", "error")
+        return flash_redirect(page, "Select at least one contact to add.", "error")
     try:
         result = await review_service.add_suggested(settings, talk_uuids=uuids, user_id=_user_id(user))
     except review_service.ContactReviewError as exc:
-        return flash_redirect(PAGE, str(exc), "error")
+        return flash_redirect(page, str(exc), "error")
     except _TALK_ERRORS as exc:
-        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     added, skipped = len(result["added"]), len(result["skipped"])
     message = f"Added {added} contact{'' if added == 1 else 's'} to MyPortal."
     if skipped:
@@ -182,7 +202,7 @@ async def add_suggested_talk_contacts(request: Request):
             f" {skipped} skipped: they match no company by phone number or Organization, "
             "or the email is already a staff member there. Add those one at a time."
         )
-    return flash_redirect(PAGE, message, "success" if added else "warning")
+    return flash_redirect(page, message, "success" if added else "warning")
 
 
 @router.post(PAGE + "/remove")
@@ -192,13 +212,14 @@ async def remove_talk_contacts(request: Request):
     if redirect:
         return redirect
     form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
     uuids = [str(v) for v in form.getlist("talk_uuid") if str(v).strip()]
     try:
         removed = await review_service.remove_contacts(settings, talk_uuids=uuids, user_id=_user_id(user))
     except review_service.ContactReviewError as exc:
-        return flash_redirect(PAGE, str(exc), "error")
+        return flash_redirect(page, str(exc), "error")
     except _TALK_ERRORS as exc:
-        return flash_redirect(PAGE, f"Unifi Talk could not be reached: {exc}", "error")
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     return flash_redirect(
-        PAGE, f"Removed {removed} contact{'' if removed == 1 else 's'} from Unifi Talk.", "success"
+        page, f"Removed {removed} contact{'' if removed == 1 else 's'} from Unifi Talk.", "success"
     )

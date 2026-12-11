@@ -2,7 +2,9 @@
 
 Technicians can link such a contact to an existing staff member (blank staff
 fields are filled from Talk, then MyPortal stays the source of truth), add it
-to MyPortal as a new staff member, or remove it from Talk.
+to MyPortal as a new staff member, or remove it from Talk. When asked to, they
+can also link it to ex-staff (disabled staff), which keeps the contact in Talk
+marked "(Ex Staff)".
 """
 
 from __future__ import annotations
@@ -64,8 +66,15 @@ def contact_view(contact: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _suggest_staff(view: Mapping[str, Any], staff: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Enabled staff sharing a number (preferred) or the email, unlinked first."""
+def _suggest_staff(
+    view: Mapping[str, Any], staff: list[dict[str, Any]], *, include_ex_staff: bool = False
+) -> dict[str, Any] | None:
+    """Staff sharing a number (preferred) or the email, enabled then unlinked first.
+
+    Ex-staff are only suggested when ``include_ex_staff`` is set.
+    """
+    if not include_ex_staff:
+        staff = [p for p in staff if not unifi_talk_contact_sync.is_ex_staff(p)]
     wanted = {_digits(n["did"])[-_MATCH_DIGITS:] for n in view["numbers"] if len(_digits(n["did"])) >= _MATCH_DIGITS}
     email = view["email"].casefold()
 
@@ -82,11 +91,14 @@ def _suggest_staff(view: Mapping[str, Any], staff: list[dict[str, Any]]) -> dict
         return 0
 
     ranked = sorted(
-        ((matches(p), not p.get("talk_uuid"), p) for p in staff),
-        key=lambda item: (item[0], item[1]),
+        (
+            (matches(p), not unifi_talk_contact_sync.is_ex_staff(p), not p.get("talk_uuid"), p)
+            for p in staff
+        ),
+        key=lambda item: item[:3],
         reverse=True,
     )
-    return ranked[0][2] if ranked and ranked[0][0] else None
+    return ranked[0][3] if ranked and ranked[0][0] else None
 
 
 def _phone_key(value: Any) -> str:
@@ -145,8 +157,14 @@ def staff_label(person: Mapping[str, Any]) -> str:
     return f"{name} ({person['company_name']})" if person.get("company_name") else name
 
 
-async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> dict[str, Any]:
-    """Unmatched Talk contacts with suggested staff and company, for the page."""
+async def load_review(
+    settings: Mapping[str, Any], *, include_ex_staff: bool = False, transport: Any = None
+) -> dict[str, Any]:
+    """Unmatched Talk contacts with suggested staff and company, for the page.
+
+    ``include_ex_staff`` also suggests ex-staff (disabled staff) as matches.
+    Ex-staff are always in ``staff`` so the link editor can offer them.
+    """
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
         talk_contacts = await session.list_contacts()
     links = await links_repo.list_links()
@@ -163,10 +181,11 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
         if _is_company_line(view, companies):
             company_lines += 1
             continue
-        person = _suggest_staff(view, staff)
+        person = _suggest_staff(view, staff, include_ex_staff=include_ex_staff)
         company, company_reason = _suggest_company(view, companies)
         view["suggested_staff_id"] = int(person["id"]) if person else None
         view["suggested_staff_label"] = staff_label(person) if person else ""
+        view["suggested_staff_ex"] = bool(person) and unifi_talk_contact_sync.is_ex_staff(person)
         view["suggested_company_id"] = int(company["id"]) if company else None
         view["suggested_company_name"] = str(company["name"]) if company else ""
         view["suggested_company_reason"] = company_reason
@@ -174,6 +193,7 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
     rows.sort(key=lambda row: (row["last_name"].casefold(), row["first_name"].casefold()))
 
     return {
+        "include_ex_staff": include_ex_staff,
         "contacts": rows,
         "counts": {
             "talk": len(talk_contacts),
@@ -192,6 +212,7 @@ async def load_review(settings: Mapping[str, Any], *, transport: Any = None) -> 
                 "landline": str(p.get("landline_phone") or ""),
                 "job_title": str(p.get("job_title") or ""),
                 "linked": bool(p.get("talk_uuid")),
+                "ex_staff": unifi_talk_contact_sync.is_ex_staff(p),
             }
             for p in staff
         ],
@@ -236,12 +257,22 @@ async def link_contact(
     talk_uuid: str,
     staff_id: int,
     user_id: int | None,
+    allow_ex_staff: bool = False,
     transport: Any = None,
 ) -> dict[str, Any]:
-    """Link a Talk contact to an enabled staff member, filling their blank fields."""
+    """Link a Talk contact to a staff member, filling their blank fields.
+
+    Ex-staff (disabled staff) can be chosen only with ``allow_ex_staff``; the
+    contact then stays in Talk, marked "(Ex Staff)", instead of being removed.
+    """
     person = await staff_repo.get_staff_by_id(staff_id)
-    if not person or not person.get("enabled"):
-        raise ContactReviewError("Choose an enabled staff member to link to.")
+    if not person:
+        raise ContactReviewError("Choose the staff member to link to.")
+    ex_staff = not person.get("enabled")
+    if ex_staff and not allow_ex_staff:
+        raise ContactReviewError(
+            "That staff member is disabled. Tick \"Include ex-staff\" to link the contact to ex-staff."
+        )
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
         contact = await _unmatched_contact(session, talk_uuid)
     view = contact_view(contact)
@@ -257,17 +288,18 @@ async def link_contact(
         )
         # No fingerprint yet, so the next sync sends MyPortal's details to Talk.
         await links_repo.save_link(
-            staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=talk_uuid, content_hash=""
+            staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=talk_uuid, content_hash="",
+            keep_as_ex_staff=ex_staff,
         )
     await audit_service.log_action(
         action="staff.unifi_talk_contact_linked",
         user_id=user_id,
         entity_type="staff",
         entity_id=staff_id,
-        metadata={"talk_uuid": talk_uuid, "filled_fields": filled},
+        metadata={"talk_uuid": talk_uuid, "filled_fields": filled, "ex_staff": ex_staff},
     )
     unifi_talk_contact_sync.request_sync()
-    return {"staff": person, "filled": filled}
+    return {"staff": person, "filled": filled, "ex_staff": ex_staff}
 
 
 async def _create_staff_from(
