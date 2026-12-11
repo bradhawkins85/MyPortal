@@ -6856,9 +6856,23 @@ body:has(.stf-modal.is-visible) {
 
 .stf-phones__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
   gap: var(--space-gap-roomy);
   align-items: end;
+}
+
+.stf-phones__primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stf-phones__primary input {
+  margin: 0;
+  accent-color: var(--color-accent);
 }
 
 @media (max-width: 640px) {
@@ -6866,7 +6880,8 @@ body:has(.stf-modal.is-visible) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .stf-phones__remove {
+  .stf-phones__remove,
+  .stf-phones__primary {
     justify-self: start;
   }
 }

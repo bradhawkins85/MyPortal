@@ -24,14 +24,11 @@ from loguru import logger
 
 from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import unifi_talk_api
 
 MODULE_SLUG = "unifi-talk"
-_PHONE_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("mobile_phone", "mobile"),
-    ("landline_phone", "work"),
-)
 _MATCH_DIGITS = 9
 EX_STAFF_SUFFIX = "(Ex Staff)"
 
@@ -58,15 +55,38 @@ def _last_name(staff: Mapping[str, Any]) -> str:
     return f"{last} {EX_STAFF_SUFFIX}".strip()
 
 
+def talk_label(label: Any) -> str:
+    """The Talk number label for a MyPortal phone number label."""
+    text = str(label or "").casefold()
+    if "mobile" in text or "cell" in text:
+        return "mobile"
+    if "home" in text:
+        return "home"
+    return "work"
+
+
 def build_contact(staff: Mapping[str, Any]) -> dict[str, Any] | None:
     """The Talk contact for a staff member, or ``None`` when they have no number.
 
-    Ex-staff are marked with "(Ex Staff)" after their surname.
+    The primary number (``mobile_phone``) comes first, then the staff
+    member's other labelled numbers (``phone_numbers``, when loaded), then
+    the landline. Ex-staff are marked with "(Ex Staff)" after their surname.
     """
+    labelled = [
+        (str(row.get("phone") or ""), talk_label(row.get("label")))
+        for row in staff.get("phone_numbers") or []
+        if isinstance(row, Mapping)
+    ]
+    primary = str(staff.get("mobile_phone") or "")
+    primary_label = next(
+        (label for phone, label in labelled if staff_phone_numbers_repo.same_number(phone, primary)),
+        "mobile",
+    )
+    candidates = [(primary, primary_label), *labelled, (str(staff.get("landline_phone") or ""), "work")]
     numbers: list[dict[str, str]] = []
     seen: set[str] = set()
-    for column, label in _PHONE_COLUMNS:
-        did = normalize_to_e164(str(staff.get(column) or ""))
+    for phone, label in candidates:
+        did = normalize_to_e164(phone)
         if did and did not in seen:
             seen.add(did)
             numbers.append({"did": did, "label": label})
@@ -302,6 +322,9 @@ async def sync_contacts(
     if not dry_run:
         await links_repo.clear_ex_staff_flags_of_enabled_staff()
     staff_rows = await links_repo.list_syncable_staff()
+    phone_numbers = await staff_phone_numbers_repo.list_grouped_by_staff()
+    for staff in staff_rows:
+        staff["phone_numbers"] = phone_numbers.get(int(staff["id"]), [])
     links = await links_repo.list_links()
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
         talk_contacts = await session.list_contacts()

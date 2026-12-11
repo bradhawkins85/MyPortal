@@ -9,6 +9,7 @@ import pytest
 
 from app.services import unifi_talk_api
 
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import unifi_talk_contact_sync as sync
 
@@ -83,7 +84,12 @@ class FakeConsole:
 def store(monkeypatch):
     """In-memory stand-in for the staff and link tables."""
 
-    state = {"staff": [], "links": {}}
+    state = {"staff": [], "links": {}, "phone_numbers": {}}
+
+    async def list_grouped_by_staff():
+        return {k: [dict(r) for r in v] for k, v in state["phone_numbers"].items()}
+
+    monkeypatch.setattr(staff_phone_numbers_repo, "list_grouped_by_staff", list_grouped_by_staff)
 
     async def list_syncable_staff():
         return [dict(row) for row in state["staff"]]
@@ -123,6 +129,30 @@ def store(monkeypatch):
     }.items():
         monkeypatch.setattr(links_repo, name, fn)
     return state
+
+
+def test_build_contact_includes_labelled_numbers_after_the_primary():
+    staff = _staff(1, mobile="03 9000 0000")
+    staff["phone_numbers"] = [
+        {"label": "Mobile", "phone": "0400 000 000"},
+        {"label": "Desk", "phone": "(03) 9000 0000"},
+        {"label": "Home", "phone": "07 5500 0000"},
+    ]
+    contact = sync.build_contact(staff)
+    assert contact["numbers"] == [
+        {"did": "+61390000000", "label": "work"},
+        {"did": "+61400000000", "label": "mobile"},
+        {"did": "+61755000000", "label": "home"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sync_sends_labelled_numbers_to_talk(store):
+    store["staff"].append(_staff(1, mobile="0400 000 000"))
+    store["phone_numbers"][1] = [{"id": 3, "staff_id": 1, "label": "Desk", "phone": "03 9000 0000"}]
+    console = FakeConsole([])
+    summary = await sync.sync_contacts(SETTINGS, dry_run=True, transport=console.transport())
+    assert summary["counts"]["create"] == 1
 
 
 def test_build_contact_uses_e164_numbers_and_skips_staff_without_numbers():

@@ -108,8 +108,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (chosen && chosen.disabled) setSelect(linkSelect, '');
   }
   var fillable = [
-    { key: 'mobile', talk: 'mobile', label: 'Mobile' },
-    { key: 'landline', talk: 'landline', label: 'Landline' },
     { key: 'email', talk: 'email', label: 'Email' },
     { key: 'job_title', talk: 'title', label: 'Job title' }
   ];
@@ -119,6 +117,23 @@ document.addEventListener('DOMContentLoaded', function () {
     if (className) node.className = className;
     if (text != null) node.textContent = text;
     return node;
+  }
+
+  function digits(value) {
+    return String(value || '').replace(/\D/g, '');
+  }
+
+  // Talk numbers the staff member does not already hold, as the server adds them.
+  function talkNumbersToAdd(person) {
+    var held = [person.mobile, person.landline].concat(person.numbers || []).map(digits).filter(Boolean);
+    var added = [];
+    (current.numbers || []).forEach(function (number) {
+      var key = digits(number.did);
+      if (!key || held.some(function (h) { return h === key || (h.length >= 9 && key.length >= 9 && h.slice(-9) === key.slice(-9)); })) return;
+      held.push(key);
+      added.push(number);
+    });
+    return added;
   }
 
   function renderLinkPreview() {
@@ -132,6 +147,21 @@ document.addEventListener('DOMContentLoaded', function () {
     var filled = fillable.filter(function (field) {
       return !String(person[field.key] || '').trim() && String(current[field.talk] || '').trim();
     });
+    var newNumbers = talkNumbersToAdd(person);
+    if (newNumbers.length) {
+      linkPreview.appendChild(element('p', null, 'These Talk numbers are added to ' + person.label + "'s phone numbers; their existing numbers are kept:"));
+      var numberList = element('ul', 'tcr-preview__list');
+      newNumbers.forEach(function (number) {
+        var item = element('li');
+        item.appendChild(element('strong', null, (number.label || 'Other') + ': '));
+        item.appendChild(document.createTextNode(number.did));
+        numberList.appendChild(item);
+      });
+      linkPreview.appendChild(numberList);
+      if (!digits(person.mobile)) {
+        linkPreview.appendChild(element('p', 'tcr-muted', 'They have no primary number yet, so ' + (current.mobile || newNumbers[0].did) + ' becomes their primary number.'));
+      }
+    }
     if (filled.length) {
       linkPreview.appendChild(element('p', null, 'These blank details are copied from Talk to ' + person.label + ':'));
       var list = element('ul', 'tcr-preview__list');
@@ -142,7 +172,7 @@ document.addEventListener('DOMContentLoaded', function () {
         list.appendChild(item);
       });
       linkPreview.appendChild(list);
-    } else {
+    } else if (!newNumbers.length) {
       linkPreview.appendChild(element('p', null, 'Nothing is copied: ' + person.label + ' already has these details, or Talk has none to add.'));
     }
     linkPreview.appendChild(element('p', 'tcr-muted', 'From then on MyPortal is the source of truth, and the Talk contact is updated from their staff record.'));

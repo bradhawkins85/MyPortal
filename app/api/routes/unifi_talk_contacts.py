@@ -111,7 +111,8 @@ async def link_talk_contact(request: Request):
         return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
     name = review_service.staff_label(result["staff"])
     filled = result["filled"]
-    detail = f" Filled in: {', '.join(f.replace('_', ' ') for f in filled)}." if filled else ""
+    names = {"mobile_phone": "primary phone", "landline_phone": "landline", "phone_numbers": "Talk's numbers added to phone numbers"}
+    detail = f" Filled in: {', '.join(names.get(f, f.replace('_', ' ')) for f in filled)}." if filled else ""
     kept = " They are ex-staff, so the contact stays in Talk marked (Ex Staff)." if result.get("ex_staff") else ""
     return flash_redirect(page, f"Linked to {name}.{detail}{kept}", "success")
 

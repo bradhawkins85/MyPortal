@@ -49,7 +49,7 @@
             </label>
             <label class="ticket-columns__option">
               <input type="checkbox" class="staff-column-toggle" data-column="mobile" checked />
-              Mobile
+              Phone
             </label>
             <label class="ticket-columns__option">
               <input type="checkbox" class="staff-column-toggle" data-column="code" />
@@ -231,7 +231,7 @@
             <th scope="col" data-sort="string" data-column="first-name" data-mobile-priority="essential">First name</th>
             <th scope="col" data-sort="string" data-column="last-name" data-mobile-priority="essential">Last name</th>
             <th scope="col" data-sort="string" data-column="email" data-mobile-priority="essential">Email</th>
-            <th scope="col" data-sort="string" data-column="mobile" data-mobile-priority="supporting">Mobile</th>
+            <th scope="col" data-sort="string" data-column="mobile" data-mobile-priority="supporting">Phone</th>
             <th scope="col" data-sort="string" data-column="code">Code</th>
             <th scope="col" data-sort="date" data-column="onboarded" data-mobile-priority="supporting">Onboarded</th>
             <th scope="col" data-sort="date" data-column="m365-sign-in">O365 Last Sign In</th>
@@ -254,7 +254,8 @@
               <td data-label="First name" data-column="first-name">{{ member.first_name }}</td>
               <td data-label="Last name" data-column="last-name">{{ member.last_name }}</td>
               <td data-label="Email" data-column="email">{{ member.email }}</td>
-              <td data-label="Mobile" data-column="mobile">{{ member.mobile_phone or '—' }}{% if member.phone_numbers %} <span class="text-muted" title="{% for number in member.phone_numbers %}{{ number.label }}: {{ number.phone }}{% if not loop.last %}&#10;{% endif %}{% endfor %}">+{{ member.phone_numbers | length }} more</span>{% endif %}</td>
+              {% set other_numbers = (member.phone_numbers or []) | rejectattr('is_primary') | list %}
+              <td data-label="Phone" data-column="mobile">{{ member.mobile_phone or '—' }}{% if other_numbers %} <span class="text-muted" title="{% for number in other_numbers %}{{ number.label }}: {{ number.phone }}{% if not loop.last %}&#10;{% endif %}{% endfor %}">+{{ other_numbers | length }} more</span>{% endif %}</td>
               <td data-label="Verification code" data-column="code" class="verification-code">{{ member.verification_code or '—' }}</td>
               <td data-label="Onboarded" data-column="onboarded" data-value="{{ member.date_onboarded or '' }}" data-utc="{{ member.date_onboarded or '' }}">
                 {% if member.date_onboarded %}
@@ -791,10 +792,6 @@
                 <input class="form-input" id="edit-email" type="email" data-stf-bind="email" placeholder="name@example.com" {% if staff_readonly %}readonly{% endif %} />
                 <p class="stf-error" data-stf-error-for="email" hidden></p>
               </div>
-              <div class="form-field">
-                <label class="form-label" for="edit-mobile">Mobile phone {{ stf.optional_tag() }}</label>
-                <input class="form-input" id="edit-mobile" type="tel" data-stf-bind="mobile_phone" {% if staff_readonly %}readonly{% endif %} />
-              </div>
               <div class="form-field stf-grid__full">
                 <label class="stf-switch" for="edit-enabled">
                   <input type="checkbox" id="edit-enabled" data-stf-bind="enabled" {% if staff_readonly %}disabled{% endif %} />
@@ -805,16 +802,17 @@
             </div>
           </fieldset>
           <fieldset class="stf-section stf-phones" data-stf-phones {% if staff_readonly %}data-stf-phones-readonly{% endif %} aria-describedby="edit-phones-help">
-            <legend class="stf-section__title">Other phone numbers</legend>
-            <p class="text-muted stf-phones__help" id="edit-phones-help">Desk, direct line or home numbers to reach this person on, alongside their mobile.</p>
-            <ul class="stf-phones__list" data-stf-phones-list aria-label="Other phone numbers"></ul>
-            <p class="text-muted stf-phones__empty" data-stf-phones-empty>No other phone numbers yet.</p>
+            <legend class="stf-section__title">Phone numbers</legend>
+            <p class="text-muted stf-phones__help" id="edit-phones-help">Mobile, desk, direct line or home numbers to reach this person on. The primary number is their main contact number: it is shown in staff lists and used for text messages.</p>
+            <ul class="stf-phones__list" data-stf-phones-list aria-label="Phone numbers"></ul>
+            <p class="text-muted stf-phones__empty" data-stf-phones-empty>No phone numbers yet.</p>
             {% if not staff_readonly %}
               <div>
                 <button type="button" class="button button--ghost button--small" data-stf-phones-add>+ Add phone number</button>
               </div>
             {% endif %}
             <datalist id="stf-phone-label-suggestions">
+              <option value="Mobile"></option>
               <option value="Desk"></option>
               <option value="Direct line"></option>
               <option value="Home"></option>
@@ -831,6 +829,10 @@
                   <label class="form-label" data-stf-phone-number-for>Phone number</label>
                   <input class="form-input" type="tel" data-stf-phone-number maxlength="50" autocomplete="off" {% if staff_readonly %}readonly{% endif %} />
                 </div>
+                <label class="stf-phones__primary">
+                  <input type="radio" name="staff-edit-phone-primary" data-stf-phone-primary {% if staff_readonly %}disabled{% endif %} />
+                  <span>Primary</span>
+                </label>
                 {% if not staff_readonly %}
                   <button type="button" class="button button--ghost button--small stf-phones__remove" data-stf-phone-remove>Remove<span class="visually-hidden"> phone number</span></button>
                 {% endif %}

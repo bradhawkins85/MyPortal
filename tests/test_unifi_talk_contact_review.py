@@ -11,6 +11,7 @@ from app.services import unifi_talk_api
 from app.repositories import companies as companies_repo
 from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import staff as staff_repo
+from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
 from app.services import audit as audit_service
 from app.services import unifi_talk_contact_review as review
@@ -59,6 +60,7 @@ def env(monkeypatch):
         "filled": [], "created": [], "landlines": [], "synced": 0, "paused": 0,
         "companies": [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Other"}],
         "company_phones": [], "added_phones": [], "ex_staff": [],
+        "staff_numbers": {}, "added_staff_numbers": [],
     }
     console = FakeConsole([dict(c) for c in TALK])
 
@@ -114,6 +116,18 @@ def env(monkeypatch):
     async def update_landline_phone(staff_id, number):
         state["landlines"].append((staff_id, number))
 
+    async def list_staff_numbers(staff_id):
+        return [dict(r) for r in state["staff_numbers"].get(staff_id, [])]
+
+    async def list_grouped_staff_numbers():
+        return {k: [dict(r) for r in v] for k, v in state["staff_numbers"].items()}
+
+    async def create_staff_number(staff_id, *, label, phone):
+        row = {"id": 70 + len(state["added_staff_numbers"]), "staff_id": staff_id, "label": label, "phone": phone}
+        state["added_staff_numbers"].append(row)
+        state["staff_numbers"].setdefault(staff_id, []).append(row)
+        return row
+
     @asynccontextmanager
     async def paused(**_kwargs):
         state["paused"] += 1
@@ -137,6 +151,9 @@ def env(monkeypatch):
         (staff_repo, "list_staff_by_email", list_staff_by_email),
         (staff_repo, "create_staff", create_staff),
         (staff_repo, "update_landline_phone", update_landline_phone),
+        (staff_phone_numbers_repo, "list_for_staff", list_staff_numbers),
+        (staff_phone_numbers_repo, "list_grouped_by_staff", list_grouped_staff_numbers),
+        (staff_phone_numbers_repo, "create", create_staff_number),
         (sync, "paused", paused),
         (sync, "request_sync", request_sync),
     ]:
@@ -299,6 +316,39 @@ async def test_link_fills_blank_fields_and_links_without_fingerprint(env):
     assert env["paused"] == 1 and env["synced"] == 1
     assert env["audit"].call_args.kwargs["action"] == "staff.unifi_talk_contact_linked"
     assert _deleted(env["console"]) == []
+
+
+@pytest.mark.asyncio
+async def test_link_adds_talk_numbers_instead_of_replacing_the_mobile(env):
+    result = await review.link_contact(
+        SETTINGS, talk_uuid="u-bob", staff_id=5, user_id=1, transport=env["console"].transport()
+    )
+
+    # Bob's mobile matches Talk's, so it is kept as the primary "Mobile" entry
+    # and only Talk's work number is new.
+    assert [(r["label"], r["phone"]) for r in env["added_staff_numbers"]] == [
+        ("Mobile", "0400 000 002"),
+        ("Work", "+61755000000"),
+    ]
+    assert "phone_numbers" in result["filled"]
+
+
+@pytest.mark.asyncio
+async def test_link_keeps_a_different_mobile_and_adds_talks(env, monkeypatch):
+    env["staff_numbers"][5] = [{"id": 1, "staff_id": 5, "label": "Mobile", "phone": "0400 999 999"}]
+    person = dict(STAFF[0], mobile_phone="0400 999 999", enabled=1)
+    monkeypatch.setattr(staff_repo, "get_staff_by_id", AsyncMock(return_value=person))
+
+    await review.link_contact(
+        SETTINGS, talk_uuid="u-bob", staff_id=5, user_id=1, transport=env["console"].transport()
+    )
+
+    assert [(r["label"], r["phone"]) for r in env["added_staff_numbers"]] == [
+        ("Mobile", "+61400000002"),
+        ("Work", "+61755000000"),
+    ]
+    # Only a blank primary is filled; fill_blank_contact_fields keeps an existing one.
+    assert env["filled"][-1] == (5, {"mobile_phone": "+61400000002"})
 
 
 @pytest.mark.asyncio
