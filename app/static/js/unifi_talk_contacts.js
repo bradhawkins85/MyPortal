@@ -1,6 +1,13 @@
 // Talk contacts: link, add or remove Unifi Talk contacts not linked to staff.
 document.addEventListener('DOMContentLoaded', function () {
   var root = document.querySelector('[data-talk-contacts]');
+  // "Include ex-staff" reloads the list as soon as it is ticked or cleared.
+  var exStaffPage = root && root.querySelector('[data-tcr-ex-staff-page]');
+  if (exStaffPage) {
+    exStaffPage.addEventListener('change', function () {
+      if (exStaffPage.form) exStaffPage.form.submit();
+    });
+  }
   var dataNode = document.getElementById('tcr-data');
   if (!root || !dataNode) return;
 
@@ -85,6 +92,21 @@ document.addEventListener('DOMContentLoaded', function () {
   var linkModal = document.getElementById('tcr-link-modal');
   var linkSelect = linkModal && linkModal.querySelector('[data-tcr-staff]');
   var linkPreview = linkModal && linkModal.querySelector('[data-tcr-link-preview]');
+  var allowExStaff = linkModal && linkModal.querySelector('[data-tcr-allow-ex-staff]');
+
+  // Ex-staff are only offered while "Include ex-staff" is ticked.
+  function applyExStaffFilter() {
+    if (!linkSelect) return;
+    var allowed = !allowExStaff || allowExStaff.checked;
+    linkSelect.querySelectorAll('[data-tcr-ex-staff]').forEach(function (option) {
+      option.hidden = !allowed;
+      option.disabled = !allowed;
+    });
+    var group = linkSelect.querySelector('[data-tcr-ex-staff-group]');
+    if (group) group.hidden = !allowed || !group.children.length;
+    var chosen = linkSelect.selectedOptions[0];
+    if (chosen && chosen.disabled) setSelect(linkSelect, '');
+  }
   var fillable = [
     { key: 'mobile', talk: 'mobile', label: 'Mobile' },
     { key: 'landline', talk: 'landline', label: 'Landline' },
@@ -124,12 +146,21 @@ document.addEventListener('DOMContentLoaded', function () {
       linkPreview.appendChild(element('p', null, 'Nothing is copied: ' + person.label + ' already has these details, or Talk has none to add.'));
     }
     linkPreview.appendChild(element('p', 'tcr-muted', 'From then on MyPortal is the source of truth, and the Talk contact is updated from their staff record.'));
+    if (person.ex_staff) {
+      linkPreview.appendChild(element('p', 'tcr-warning', person.label + ' is ex-staff. The contact stays in Talk with "(Ex Staff)" after their surname, so calls from it are still recognised.'));
+    }
     if (person.linked) {
       linkPreview.appendChild(element('p', 'tcr-warning', 'They are already linked to another Talk contact; that link moves to this one.'));
     }
   }
 
   if (linkSelect) linkSelect.addEventListener('change', renderLinkPreview);
+  if (allowExStaff) {
+    allowExStaff.addEventListener('change', function () {
+      applyExStaffFilter();
+      renderLinkPreview();
+    });
+  }
 
   // ---- Add ----------------------------------------------------------------
   var addModal = document.getElementById('tcr-add-modal');
@@ -225,6 +256,8 @@ document.addEventListener('DOMContentLoaded', function () {
     if (kind === 'link' && linkModal) {
       fill(linkModal, contact);
       current = contact;
+      if (allowExStaff) allowExStaff.checked = Boolean(data.include_ex_staff || contact.suggested_staff_ex);
+      applyExStaffFilter();
       setSelect(linkSelect, contact.suggested_staff_id);
       renderLinkPreview();
       show(linkModal, menu ? menu.querySelector('summary') : trigger, linkSelect);

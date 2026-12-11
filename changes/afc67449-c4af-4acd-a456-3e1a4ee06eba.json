@@ -1,0 +1,7 @@
+{
+  "guid": "afc67449-c4af-4acd-a456-3e1a4ee06eba",
+  "occurred_at": "2026-12-11T06:18Z",
+  "change_type": "Feature",
+  "summary": "Talk contacts can now include ex-staff: tick Include ex-staff to suggest and link unmatched contacts to disabled staff, and those contacts stay in Unifi Talk with (Ex Staff) after the surname instead of being removed.",
+  "content_hash": "f4c8c23ad687c8c3e7144b7c45fd2f9d96fd1216383e6f3a271d2461a78d5b7e"
+}

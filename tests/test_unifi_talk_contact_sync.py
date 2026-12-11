@@ -163,6 +163,46 @@ def test_plan_deletes_linked_contact_of_disabled_staff_and_unlinks_missing():
     assert sorted((a["action"], a["staff_id"]) for a in actions) == [("delete", 1), ("unlink", 2)]
 
 
+
+def test_build_contact_marks_ex_staff_once():
+    ex = {**_staff(1), "enabled": 0}
+    assert sync.build_contact(ex)["last_name"] == "Down (Ex Staff)"
+    assert sync.build_contact({**ex, "last_name": "Down (ex staff)"})["last_name"] == "Down (ex staff)"
+    assert sync.build_contact({**ex, "last_name": ""})["last_name"] == "(Ex Staff)"
+    assert sync.build_contact({**_staff(1), "enabled": 1})["last_name"] == "Down"
+
+
+def test_plan_keeps_ex_staff_linked_as_ex_staff_and_removes_other_disabled_staff():
+    kept = {**_staff(1), "enabled": 0}
+    dropped = {**_staff(2, first="Jane", mobile="0411 222 333"), "enabled": 0}
+    vanished = {**_staff(3, first="Sam", mobile="0422 333 444"), "enabled": 0}
+    links = [
+        {"staff_id": 1, "talk_uuid": "u1", "content_hash": "h", "keep_as_ex_staff": 1},
+        {"staff_id": 2, "talk_uuid": "u2", "content_hash": "h", "keep_as_ex_staff": 0},
+        {"staff_id": 3, "talk_uuid": "gone", "content_hash": "h", "keep_as_ex_staff": 1},
+    ]
+    talk = [{"id": 1, "uuid": "u1"}, {"id": 2, "uuid": "u2"}]
+
+    actions = sync.plan_sync([kept, dropped, vanished], links, talk)
+
+    by_staff = {a["staff_id"]: a for a in actions}
+    assert by_staff[1]["action"] == "update"
+    assert by_staff[1]["contact"]["last_name"] == "Down (Ex Staff)"
+    assert by_staff[2]["action"] == "delete"
+    assert by_staff[3]["action"] == "unlink"  # never re-created in Talk
+    assert len(actions) == 3
+
+
+def test_plan_never_creates_or_matches_contacts_for_ex_staff():
+    talk = [{"id": 1, "uuid": "u1", "phone_numbers": [{"did": "+61400000000"}]}]
+    assert sync.plan_sync([{**_staff(1), "enabled": 0}], [], talk) == []
+
+
+def test_plan_leaves_kept_ex_staff_without_numbers_in_talk():
+    links = [{"staff_id": 1, "talk_uuid": "u1", "content_hash": "h", "keep_as_ex_staff": 1}]
+    ex = {**_staff(1, mobile=""), "enabled": 0}
+    assert sync.plan_sync([ex], links, [{"id": 1, "uuid": "u1"}]) == []
+
 @pytest.mark.asyncio
 async def test_sync_creates_updates_and_deletes_with_captured_requests(store):
     console = FakeConsole([{"id": 42, "uuid": "old-uuid", "first_name": "Ex"}])

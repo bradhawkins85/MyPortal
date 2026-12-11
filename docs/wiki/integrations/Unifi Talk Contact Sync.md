@@ -30,7 +30,13 @@ Staff with no phone number are not sent. Talk contact lists are not used.
 - **Update**: a linked contact is updated when the staff member's details
   change.
 - **Delete**: a linked contact is deleted when its staff member is disabled,
-  deleted or loses their phone numbers.
+  deleted or loses their phone numbers, unless it was linked to them as
+  ex-staff (see below).
+- **Keep as ex-staff**: a contact a technician linked to an ex-staff member
+  stays in Talk with **(Ex Staff)** after the surname, and is kept up to date
+  from the disabled staff record. It is never re-created: if it is deleted in
+  Talk, the link is simply dropped. If the person is enabled again, the
+  marker is removed at the next sync.
 
 Contacts that MyPortal has not linked to a staff member are never changed or
 deleted, so contacts added directly in Talk are left alone.
@@ -53,11 +59,16 @@ Each contact shows a suggested match: a staff member who shares a phone
 number (or, failing that, the email), and a company. A company matches when
 any of the contact's numbers is the company's primary phone or one of its
 additional phone numbers; failing that, when the company's name matches the
-contact's Talk **Organization** (ignoring case). From the row's **Actions**
-menu:
+contact's Talk **Organization** (ignoring case). Suggestions only
+come from enabled staff unless you tick **Include ex-staff** at the top of the
+list, which also suggests ex-staff (shown as **Ex-staff: …**; enabled staff are
+preferred when both match). From the row's **Actions** menu:
 
-- **Link to staff member…** links the contact to an existing enabled staff
-  member. Any of the staff member's *empty* mobile, landline, email and job
+- **Link to staff member…** links the contact to an existing staff member.
+  Tick **Include ex-staff** in the editor to also choose ex-staff (people
+  whose staff record is disabled), for contacts that belong to someone who
+  has left; the contact then stays in Talk marked **(Ex Staff)** instead of
+  being removed. Any of the staff member's *empty* mobile, landline, email and job
   title fields are filled in from Talk; fields that already hold something are
   left alone. From then on MyPortal is the source of truth, and the next sync
   updates the Talk contact from the staff record.

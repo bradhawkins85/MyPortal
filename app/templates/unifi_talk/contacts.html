@@ -10,6 +10,7 @@
 {% endblock %}
 
 {% block content %}
+{% set keep_ex_staff_input %}{% if include_ex_staff %}<input type="hidden" name="include_ex_staff" value="1">{% endif %}{% endset %}
 <div class="tcr-workspace" data-talk-contacts>
   {% if talk_error %}
   <section class="card card--panel" aria-labelledby="tcr-error-title">
@@ -43,6 +44,14 @@
         <h2 class="card__title" id="tcr-list-title">Unmatched contacts</h2>
         <p class="card__subtitle">Contacts in Unifi Talk that are not linked to a MyPortal staff member and are not a company phone number. Link each one to the right person, add it to MyPortal, or remove it from Talk.</p>
       </div>
+      <form method="get" action="/talk-contacts" class="tcr-ex-staff-toggle" data-tcr-ex-staff-toggle>
+        <label class="tcr-ex-staff-toggle__label">
+          <input type="checkbox" name="include_ex_staff" value="1"{% if include_ex_staff %} checked{% endif %} data-tcr-ex-staff-page>
+          Include ex-staff
+        </label>
+        <noscript><button type="submit" class="button button--ghost button--small">Apply</button></noscript>
+        <p class="form-help tcr-ex-staff-toggle__help">Also suggest disabled staff as matches, for contacts that belong to people who have left.</p>
+      </form>
     </header>
     <div class="card__body">
       {% if not review.contacts %}
@@ -66,6 +75,7 @@
         ]) }}
       <form id="tcr-bulk-form" method="post" action="/talk-contacts/add-suggested" data-tcr-bulk-form>
         {% include "partials/csrf.html" %}
+        {{ keep_ex_staff_input }}
         <div class="tcr-selection">
           <label class="tcr-select-all"><input type="checkbox" data-tcr-select-all> Select all</label>
           <span class="tcr-muted" data-tcr-selected-count role="status" aria-live="polite"></span>
@@ -91,7 +101,9 @@
             <td data-column-key="email">{{ contact.email or '—' }}</td>
             <td data-column-key="match">
               <div class="tcr-chips">
-                {% if contact.suggested_staff_id %}
+                {% if contact.suggested_staff_id and contact.suggested_staff_ex %}
+                <span class="status status--warning" title="Shares a phone number or email with this ex-staff member (their staff record is disabled)">Ex-staff: {{ contact.suggested_staff_label }}</span>
+                {% elif contact.suggested_staff_id %}
                 <span class="status status--info" title="Shares a phone number or email with this staff member">Staff: {{ contact.suggested_staff_label }}</span>
                 {% endif %}
                 {% if contact.suggested_company_id %}
@@ -133,11 +145,12 @@
 </div>
 
 {% if review and review.contacts %}
-<script type="application/json" id="tcr-data">{{ {"contacts": review.contacts, "staff": review.staff} | tojson }}</script>
+<script type="application/json" id="tcr-data">{{ {"contacts": review.contacts, "staff": review.staff, "include_ex_staff": include_ex_staff} | tojson }}</script>
 
 <div class="modal tcr-modal" id="tcr-link-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-link-title" aria-describedby="tcr-link-subtitle" aria-hidden="true" hidden>
   <form method="post" action="/talk-contacts/link" class="modal__panel modal__panel--wide" data-tcr-form="link">
     {% include "partials/csrf.html" %}
+    {{ keep_ex_staff_input }}
     <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
     <header class="modal__header">
       <button type="button" class="modal__close" data-modal-close aria-label="Close link contact"></button>
@@ -153,11 +166,22 @@
           <label class="form-label" for="tcr-link-staff">Staff member</label>
           <select class="form-input" id="tcr-link-staff" name="staff_id" required data-searchable="on" data-tcr-staff>
             <option value="">Choose a staff member…</option>
-            {% for person in review.staff %}
-            <option value="{{ person.id }}">{{ person.label }}{% if person.linked %} — already linked{% endif %}</option>
-            {% endfor %}
+            <optgroup label="Staff">
+              {% for person in review.staff if not person.ex_staff %}
+              <option value="{{ person.id }}">{{ person.label }}{% if person.linked %} — already linked{% endif %}</option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="Ex-staff" data-tcr-ex-staff-group>
+              {% for person in review.staff if person.ex_staff %}
+              <option value="{{ person.id }}" data-tcr-ex-staff>{{ person.label }} — ex-staff{% if person.linked %}, already linked{% endif %}</option>
+              {% endfor %}
+            </optgroup>
           </select>
-          <p class="form-help">Only enabled staff are listed. Linking someone who already has a Talk contact moves their link to this one.</p>
+          <label class="tcr-check">
+            <input type="checkbox" name="allow_ex_staff" value="1"{% if include_ex_staff %} checked{% endif %} data-tcr-allow-ex-staff>
+            Include ex-staff
+          </label>
+          <p class="form-help">Ex-staff are people whose staff record is disabled. Linking someone who already has a Talk contact moves their link to this one.</p>
           <p class="form-help tcr-error" data-tcr-error role="alert" hidden>Choose the staff member to link to.</p>
         </div>
       </div>
@@ -179,6 +203,7 @@
 <div class="modal tcr-modal" id="tcr-add-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-add-title" aria-describedby="tcr-add-subtitle" aria-hidden="true" hidden>
   <form method="post" action="/talk-contacts/add" class="modal__panel modal__panel--wide" data-tcr-form="add">
     {% include "partials/csrf.html" %}
+    {{ keep_ex_staff_input }}
     <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
     <header class="modal__header">
       <button type="button" class="modal__close" data-modal-close aria-label="Close add to MyPortal"></button>
@@ -249,6 +274,7 @@
 <div class="modal tcr-modal" id="tcr-company-phone-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-company-phone-title" aria-describedby="tcr-company-phone-subtitle" aria-hidden="true" hidden>
   <form method="post" action="/talk-contacts/add-company-phone" class="modal__panel modal__panel--wide" data-tcr-form="company-phone">
     {% include "partials/csrf.html" %}
+    {{ keep_ex_staff_input }}
     <input type="hidden" name="talk_uuid" value="" data-tcr-uuid>
     <header class="modal__header">
       <button type="button" class="modal__close" data-modal-close aria-label="Close add number to company"></button>
@@ -300,6 +326,7 @@
 <div class="modal tcr-modal" id="tcr-remove-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-remove-title" aria-hidden="true" hidden>
   <form method="post" action="/talk-contacts/remove" class="modal__panel" data-tcr-form="remove">
     {% include "partials/csrf.html" %}
+    {{ keep_ex_staff_input }}
     <div data-tcr-remove-uuids><input type="hidden" name="talk_uuid" value="" data-tcr-uuid></div>
     <header class="modal__header">
       <button type="button" class="modal__close" data-modal-close aria-label="Close remove from Talk"></button>

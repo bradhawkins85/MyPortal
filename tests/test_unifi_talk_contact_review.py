@@ -58,7 +58,7 @@ def env(monkeypatch):
         "links": {"u-linked": {"staff_id": 6, "talk_id": 11, "talk_uuid": "u-linked"}},
         "filled": [], "created": [], "landlines": [], "synced": 0, "paused": 0,
         "companies": [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Other"}],
-        "company_phones": [], "added_phones": [],
+        "company_phones": [], "added_phones": [], "ex_staff": [],
     }
     console = FakeConsole([dict(c) for c in TALK])
 
@@ -68,11 +68,14 @@ def env(monkeypatch):
     async def get_link_by_uuid(uuid):
         return state["links"].get(uuid)
 
-    async def save_link(*, staff_id, talk_id, talk_uuid, content_hash):
-        state["links"][talk_uuid] = {"staff_id": staff_id, "talk_id": talk_id, "talk_uuid": talk_uuid}
+    async def save_link(*, staff_id, talk_id, talk_uuid, content_hash, keep_as_ex_staff=None):
+        state["links"][talk_uuid] = {
+            "staff_id": staff_id, "talk_id": talk_id, "talk_uuid": talk_uuid,
+            "keep_as_ex_staff": keep_as_ex_staff,
+        }
 
     async def list_link_candidates():
-        return [dict(p) for p in STAFF]
+        return [dict(p) for p in STAFF + state["ex_staff"]]
 
     async def list_companies():
         return [dict(c) for c in state["companies"]]
@@ -92,9 +95,9 @@ def env(monkeypatch):
         return row
 
     async def get_staff_by_id(staff_id):
-        person = next((dict(p) for p in STAFF if p["id"] == staff_id), None)
+        person = next((dict(p) for p in STAFF + state["ex_staff"] if p["id"] == staff_id), None)
         if person:
-            person["enabled"] = 1
+            person.setdefault("enabled", 1)
         return person
 
     async def fill_blank_contact_fields(staff_id, values):
@@ -305,10 +308,75 @@ async def test_link_refuses_already_linked_or_missing_contact(env):
         await review.link_contact(SETTINGS, talk_uuid="u-linked", staff_id=5, user_id=1, transport=transport)
     with pytest.raises(review.ContactReviewError, match="no longer exists"):
         await review.link_contact(SETTINGS, talk_uuid="u-gone", staff_id=5, user_id=1, transport=transport)
-    with pytest.raises(review.ContactReviewError, match="enabled staff"):
+    with pytest.raises(review.ContactReviewError, match="Choose the staff member"):
         await review.link_contact(SETTINGS, talk_uuid="u-bob", staff_id=999, user_id=1, transport=transport)
     assert env["filled"] == []
 
+
+EX_STAFF = {
+    "id": 8, "company_id": 2, "first_name": "Sam", "last_name": "Stranger",
+    "email": "", "mobile_phone": "0400 000 009", "landline_phone": None,
+    "job_title": "", "company_name": "Other", "talk_uuid": None, "enabled": 0,
+}
+
+
+@pytest.mark.asyncio
+async def test_ex_staff_are_only_suggested_when_included(env):
+    env["ex_staff"].append(dict(EX_STAFF))
+    transport = env["console"].transport()
+
+    without = await review.load_review(SETTINGS, transport=transport)
+    stranger = next(c for c in without["contacts"] if c["uuid"] == "u-stranger")
+    assert stranger["suggested_staff_id"] is None
+    assert without["include_ex_staff"] is False
+    # Ex-staff are still offered to the link editor, flagged as ex-staff.
+    assert {p["id"]: p["ex_staff"] for p in without["staff"]} == {5: False, 6: False, 8: True}
+
+    included = await review.load_review(SETTINGS, include_ex_staff=True, transport=transport)
+    stranger = next(c for c in included["contacts"] if c["uuid"] == "u-stranger")
+    assert stranger["suggested_staff_id"] == 8
+    assert stranger["suggested_staff_ex"] is True
+    assert included["counts"]["suggested"] == 2
+
+
+@pytest.mark.asyncio
+async def test_enabled_staff_are_suggested_before_ex_staff(env):
+    env["ex_staff"].append({**EX_STAFF, "id": 9, "mobile_phone": "0400 000 002"})  # Bob's mobile too
+
+    result = await review.load_review(SETTINGS, include_ex_staff=True, transport=env["console"].transport())
+
+    bob = next(c for c in result["contacts"] if c["uuid"] == "u-bob")
+    assert bob["suggested_staff_id"] == 5 and bob["suggested_staff_ex"] is False
+
+
+@pytest.mark.asyncio
+async def test_link_to_ex_staff_needs_permission_and_keeps_contact(env):
+    env["ex_staff"].append(dict(EX_STAFF))
+    transport = env["console"].transport()
+
+    with pytest.raises(review.ContactReviewError, match="Include ex-staff"):
+        await review.link_contact(SETTINGS, talk_uuid="u-stranger", staff_id=8, user_id=1, transport=transport)
+    assert "u-stranger" not in env["links"] and env["filled"] == []
+
+    result = await review.link_contact(
+        SETTINGS, talk_uuid="u-stranger", staff_id=8, user_id=1, allow_ex_staff=True,
+        transport=transport,
+    )
+
+    assert result["ex_staff"] is True
+    assert env["links"]["u-stranger"]["staff_id"] == 8
+    assert env["links"]["u-stranger"]["keep_as_ex_staff"] is True
+    assert env["audit"].call_args.kwargs["metadata"]["ex_staff"] is True
+    assert _deleted(env["console"]) == []
+
+
+@pytest.mark.asyncio
+async def test_link_to_enabled_staff_is_not_kept_as_ex_staff(env):
+    await review.link_contact(
+        SETTINGS, talk_uuid="u-bob", staff_id=5, user_id=1, allow_ex_staff=True,
+        transport=env["console"].transport(),
+    )
+    assert env["links"]["u-bob"]["keep_as_ex_staff"] is False
 
 @pytest.mark.asyncio
 async def test_link_reports_a_running_sync(env, monkeypatch):
@@ -437,7 +505,7 @@ def test_page_lists_unmatched_contacts_with_actions(page, monkeypatch):
 
     from app.main import app
 
-    async def fake_load(settings, *, transport=None):
+    async def fake_load(settings, *, include_ex_staff=False, transport=None):
         return {
             "contacts": [{
                 "uuid": "u-bob", "id": 12, "first_name": "Bob", "last_name": "Down",
@@ -479,7 +547,7 @@ def test_page_shows_talk_error(page, monkeypatch):
     from app.main import app
     from app.services import unifi_talk_api
 
-    async def failing(settings, *, transport=None):
+    async def failing(settings, *, include_ex_staff=False, transport=None):
         raise unifi_talk_api.UnifiTalkAPIError("The Unifi console rejected the sign-in")
 
     monkeypatch.setattr(review, "load_review", failing)
@@ -508,8 +576,8 @@ def test_link_post_flashes_result(page, monkeypatch):
 
     calls = []
 
-    async def fake_link(settings, *, talk_uuid, staff_id, user_id):
-        calls.append((talk_uuid, staff_id, user_id))
+    async def fake_link(settings, *, talk_uuid, staff_id, user_id, allow_ex_staff=False):
+        calls.append((talk_uuid, staff_id, user_id, allow_ex_staff))
         return {"staff": {"first_name": "Bob", "last_name": "Down", "company_name": "Acme"},
                 "filled": ["email"]}
 
@@ -519,16 +587,87 @@ def test_link_post_flashes_result(page, monkeypatch):
         missing = client.post("/talk-contacts/link", data={"talk_uuid": "u-bob"})
 
     assert ok.status_code == 303 and ok.headers["location"].startswith("/talk-contacts")
-    assert calls == [("u-bob", 5, 1)]
+    assert calls == [("u-bob", 5, 1, False)]
     assert missing.status_code == 303
 
+
+def test_page_includes_ex_staff_when_asked(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    seen = []
+
+    async def fake_load(settings, *, include_ex_staff=False, transport=None):
+        seen.append(include_ex_staff)
+        return {
+            "include_ex_staff": include_ex_staff,
+            "contacts": [{
+                "uuid": "u-sam", "id": 13, "first_name": "Sam", "last_name": "Stranger",
+                "name": "Sam Stranger", "email": "", "organization": "", "title": "",
+                "numbers": [{"did": "+61400000009", "label": "mobile"}],
+                "mobile": "+61400000009", "landline": "", "updated_at": None,
+                "suggested_staff_id": 8 if include_ex_staff else None,
+                "suggested_staff_label": "Sam Stranger (Other)" if include_ex_staff else "",
+                "suggested_staff_ex": include_ex_staff,
+                "suggested_company_id": None, "suggested_company_name": "",
+            }],
+            "counts": {"talk": 1, "linked": 0, "unmatched": 1, "suggested": int(include_ex_staff)},
+            "staff": [
+                {"id": 5, "company_id": 1, "label": "Bob Down (Acme)", "email": "", "mobile": "",
+                 "landline": "", "job_title": "", "linked": False, "ex_staff": False},
+                {"id": 8, "company_id": 2, "label": "Sam Stranger (Other)", "email": "", "mobile": "",
+                 "landline": "", "job_title": "", "linked": False, "ex_staff": True},
+            ],
+            "companies": [{"id": 1, "name": "Acme"}],
+        }
+
+    monkeypatch.setattr(review, "load_review", fake_load)
+    with TestClient(app) as client:
+        plain = client.get("/talk-contacts").text
+        included = client.get("/talk-contacts?include_ex_staff=1").text
+
+    assert seen == [False, True]
+    assert 'name="include_ex_staff" value="1" data-tcr-ex-staff-page' in plain  # unticked
+    assert 'name="allow_ex_staff"' in plain
+    assert '<option value="8" data-tcr-ex-staff>Sam Stranger (Other) — ex-staff</option>' in plain
+    assert 'type="hidden" name="include_ex_staff"' not in plain
+    assert "Ex-staff: Sam Stranger (Other)" not in plain
+
+    assert "Ex-staff: Sam Stranger (Other)" in included
+    assert 'value="1" checked data-tcr-ex-staff-page' in included
+    assert 'value="1" checked data-tcr-allow-ex-staff' in included
+    assert '<input type="hidden" name="include_ex_staff" value="1">' in included
+
+
+def test_link_post_passes_ex_staff_choice_and_keeps_page_option(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    calls = []
+
+    async def fake_link(settings, *, talk_uuid, staff_id, user_id, allow_ex_staff=False):
+        calls.append(allow_ex_staff)
+        return {"staff": {"first_name": "Sam", "last_name": "Stranger", "company_name": "Other"},
+                "filled": [], "ex_staff": True}
+
+    monkeypatch.setattr(review, "link_contact", fake_link)
+    with TestClient(app, follow_redirects=False) as client:
+        response = client.post("/talk-contacts/link", data={
+            "talk_uuid": "u-sam", "staff_id": "8", "allow_ex_staff": "1", "include_ex_staff": "1",
+        })
+
+    assert calls == [True]
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/talk-contacts?include_ex_staff=1")
 
 def test_page_offers_add_number_to_company_to_super_admins(page, monkeypatch):
     from fastapi.testclient import TestClient
 
     from app.main import app
 
-    async def fake_load(settings, *, transport=None):
+    async def fake_load(settings, *, include_ex_staff=False, transport=None):
         return {
             "contacts": [{
                 "uuid": "u-rec", "id": 14, "first_name": "Acme", "last_name": "Reception",
