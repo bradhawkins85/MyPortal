@@ -1,0 +1,7 @@
+{
+  "guid": "69afc4b1-a753-46e4-854c-97e3b9d34a32",
+  "occurred_at": "2026-12-11T06:54Z",
+  "change_type": "Fix",
+  "summary": "Call recordings can now be ticked with Select messages on a ticket and split to another ticket, taking their Call recording AI summary note with them.",
+  "content_hash": "fa218dd76f05bf0e3ad71547ad309561aa33f4cd1347be8d86fe32b085323cb3"
+}

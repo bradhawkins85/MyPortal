@@ -2400,14 +2400,48 @@ async def move_replies_to_ticket(
     )
 
 
+async def list_reply_ids_by_external_references(
+    ticket_id: int, external_references: Iterable[str]
+) -> list[int]:
+    """Return IDs of the ticket's replies whose external reference is listed."""
+    references = list(dict.fromkeys(str(ref) for ref in external_references if ref))
+    if not references:
+        return []
+    wanted = set(references)
+    rows = await db.fetch_all(
+        "SELECT id, external_reference FROM ticket_replies "
+        "WHERE ticket_id = %s AND external_reference IS NOT NULL ORDER BY id ASC",
+        (ticket_id,),
+    )
+    return [int(row["id"]) for row in rows if row.get("external_reference") in wanted]
+
+
+async def move_call_recordings_to_ticket(
+    recording_ids: Iterable[int], source_ticket_id: int, target_ticket_id: int
+) -> int:
+    """Relink call recordings from one ticket to another. Returns count moved."""
+    recording_list = list(dict.fromkeys(int(rid) for rid in recording_ids))
+    if not recording_list:
+        return 0
+    moved = 0
+    for recording_id in recording_list:
+        moved += await db.execute_rowcount(
+            "UPDATE call_recordings SET linked_ticket_id = %s "
+            "WHERE id = %s AND linked_ticket_id = %s",
+            (target_ticket_id, recording_id, source_ticket_id),
+        )
+    return moved
+
+
 async def split_ticket(
     original_ticket_id: int,
     reply_ids: list[int],
     new_ticket_subject: str,
     new_ticket_id: int | None = None,
+    call_recording_ids: list[int] | None = None,
 ) -> tuple[TicketRecord | None, TicketRecord | None, int]:
     """
-    Split a ticket by moving specified replies to a new ticket.
+    Split a ticket by moving specified replies and call recordings to a new ticket.
     Returns (original_ticket, new_ticket, moved_reply_count)
     """
     # Get original ticket to copy company_id and requester_id
@@ -2449,6 +2483,10 @@ async def split_ticket(
     # records are reply-based, so moving the reply removes those minutes from
     # the original ticket's billing totals.
     moved_count = await move_replies_to_ticket(reply_ids, new_ticket["id"])
+    if call_recording_ids:
+        await move_call_recordings_to_ticket(
+            call_recording_ids, original_ticket_id, int(new_ticket["id"])
+        )
 
     ticket_number = new_ticket.get("ticket_number") or new_ticket.get("id")
     await create_reply(
