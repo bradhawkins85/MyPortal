@@ -3056,6 +3056,7 @@ async def split_ticket(
             original_ticket_id=ticket_id,
             reply_ids=payload.reply_ids,
             new_subject=payload.new_subject,
+            call_recording_ids=payload.call_recording_ids,
         )
     except ValueError as exc:
         error_id = new_error_id()
@@ -3088,6 +3089,7 @@ async def split_ticket(
         metadata={
             "new_ticket_id": new_ticket.get("id"),
             "reply_ids": payload.reply_ids,
+            "call_recording_ids": payload.call_recording_ids,
             "moved_reply_count": moved_count,
         },
     )

@@ -3463,6 +3463,8 @@
     const selectModeButton = document.querySelector('[data-ticket-select-mode]');
     const showHiddenButton = document.querySelector('[data-show-split-hidden]');
     const checkboxes = Array.from(document.querySelectorAll('[data-split-reply-checkbox]'));
+    const recordingCheckboxes = Array.from(document.querySelectorAll('[data-split-recording-checkbox]'));
+    const allCheckboxes = checkboxes.concat(recordingCheckboxes);
     const hiddenReplies = Array.from(document.querySelectorAll('[data-split-hidden="true"]'));
 
     if (selectModeButton) {
@@ -3473,7 +3475,10 @@
         selectModeButton.textContent = active ? 'Cancel selection' : 'Select messages';
         if (splitButton) splitButton.hidden = !active;
         if (!active) {
-          checkboxes.forEach((checkbox) => { checkbox.checked = false; });
+          allCheckboxes.forEach((checkbox) => {
+            checkbox.checked = false;
+            checkbox.disabled = false;
+          });
           if (splitButton) splitButton.disabled = true;
         }
       });
@@ -3489,21 +3494,39 @@
       });
     }
 
-    if (!splitButton || !ticketId || checkboxes.length === 0) return;
+    if (!splitButton || !ticketId || allCheckboxes.length === 0) return;
 
-    function selectedIds() {
-      return checkboxes.filter((box) => box.checked).map((box) => Number.parseInt(box.value, 10)).filter(Number.isFinite);
+    function checkedIds(boxes) {
+      return boxes.filter((box) => box.checked).map((box) => Number.parseInt(box.value, 10)).filter(Number.isFinite);
+    }
+
+    function selectedCount() {
+      return checkedIds(checkboxes).length + checkedIds(recordingCheckboxes).length;
     }
 
     function updateButton() {
-      splitButton.disabled = selectedIds().length === 0;
+      splitButton.disabled = selectedCount() === 0;
+    }
+
+    function syncRecordingSummaries(recordingBox) {
+      checkboxes
+        .filter((box) => box.dataset.splitCallRecording === recordingBox.value)
+        .forEach((box) => {
+          box.checked = recordingBox.checked;
+          box.disabled = recordingBox.checked;
+        });
     }
 
     checkboxes.forEach((box) => box.addEventListener('change', updateButton));
+    recordingCheckboxes.forEach((box) => box.addEventListener('change', () => {
+      syncRecordingSummaries(box);
+      updateButton();
+    }));
 
     splitButton.addEventListener('click', async () => {
-      const ids = selectedIds();
-      if (ids.length === 0) return;
+      const ids = checkedIds(checkboxes);
+      const recordingIds = checkedIds(recordingCheckboxes);
+      if (ids.length === 0 && recordingIds.length === 0) return;
       const subject = window.prompt('Subject for the new split ticket:', `Split from ticket #${ticketId}`);
       if (!subject || !subject.trim()) return;
       splitButton.disabled = true;
@@ -3517,7 +3540,7 @@
             'Content-Type': 'application/json',
             'X-CSRF-Token': getCsrfToken(),
           },
-          body: JSON.stringify({ reply_ids: ids, new_subject: subject.trim() }),
+          body: JSON.stringify({ reply_ids: ids, call_recording_ids: recordingIds, new_subject: subject.trim() }),
         });
         if (!response.ok) {
           let message = 'Unable to split ticket.';

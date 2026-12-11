@@ -1862,6 +1862,9 @@
                       >
                         <header class="timeline__header">
                           <div class="timeline__header-main">
+                            <label class="ticket-split-select">
+                              <input type="checkbox" data-split-recording-checkbox value="{{ recording.id }}" aria-label="Select call recording {{ recording.id }} and its AI summary for ticket split" />
+                            </label>
                             <span class="timeline__timestamp">
                               {{ local_time(recording.call_date) }}
                             </span>
@@ -1950,7 +1953,7 @@
                           <div class="timeline__header-main">
                             {% if not reply.is_split_hidden %}
                               <label class="ticket-split-select">
-                                <input type="checkbox" data-split-reply-checkbox value="{{ reply.id }}" aria-label="Select reply {{ reply.id }} for ticket split" />
+                                <input type="checkbox" data-split-reply-checkbox value="{{ reply.id }}"{% if reply.external_reference and reply.external_reference.startswith('call-recording:') %} data-split-call-recording="{{ reply.external_reference[15:] }}"{% endif %} aria-label="Select reply {{ reply.id }} for ticket split" />
                               </label>
                             {% endif %}
                             <span class="timeline__timestamp">

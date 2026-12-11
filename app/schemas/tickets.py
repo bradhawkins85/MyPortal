@@ -544,11 +544,24 @@ class TicketSplitRequest(BaseModel):
     """Request to split selected replies into a new ticket"""
 
     reply_ids: list[int] = Field(
-        ..., min_length=1, description="List of reply IDs to move to new ticket"
+        default_factory=list, description="List of reply IDs to move to new ticket"
+    )
+    call_recording_ids: list[int] = Field(
+        default_factory=list,
+        description=(
+            "List of call recording IDs to move to new ticket. Each recording's "
+            "AI summary note moves with it."
+        ),
     )
     new_subject: str = Field(
         ..., min_length=1, max_length=255, description="Subject for the new ticket"
     )
+
+    @model_validator(mode="after")
+    def _require_selection(self) -> "TicketSplitRequest":
+        if not self.reply_ids and not self.call_recording_ids:
+            raise ValueError("Select at least one reply or call recording to split")
+        return self
 
 
 class TicketSplitResponse(BaseModel):

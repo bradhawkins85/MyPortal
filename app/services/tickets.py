@@ -3015,24 +3015,51 @@ async def split_ticket(
     original_ticket_id: int,
     reply_ids: list[int],
     new_subject: str,
+    call_recording_ids: list[int] | None = None,
 ) -> tuple[TicketRecord | None, TicketRecord | None, int]:
     """
-    Split a ticket by moving selected replies to a new ticket.
+    Split a ticket by moving selected replies and call recordings to a new ticket.
     The new ticket will have the same company and requester as the original.
+    A moved call recording takes its "Call recording AI" summary note with it.
     """
-    # Validate that all reply_ids belong to the original ticket (efficient single query)
-    is_valid, error_message = await tickets_repo.validate_replies_belong_to_ticket(
-        reply_ids, original_ticket_id
-    )
-    if not is_valid:
-        raise ValueError(error_message)
-    
+    from app.repositories import call_recordings as call_recordings_repo
+
+    recording_ids = list(dict.fromkeys(int(rid) for rid in call_recording_ids or []))
+    for recording_id in recording_ids:
+        recording = await call_recordings_repo.get_call_recording_by_id(recording_id)
+        linked = recording.get("linked_ticket_id") if recording else None
+        if linked is None or int(linked) != int(original_ticket_id):
+            raise ValueError(
+                f"Call recording {recording_id} does not belong to ticket {original_ticket_id}"
+            )
+
+    selected_reply_ids = list(dict.fromkeys(int(rid) for rid in reply_ids or []))
+    if selected_reply_ids:
+        # Validate that all reply_ids belong to the original ticket (efficient single query)
+        is_valid, error_message = await tickets_repo.validate_replies_belong_to_ticket(
+            selected_reply_ids, original_ticket_id
+        )
+        if not is_valid:
+            raise ValueError(error_message)
+    elif not recording_ids:
+        raise ValueError("Select at least one message or call recording to split")
+
+    if recording_ids:
+        summary_reply_ids = await tickets_repo.list_reply_ids_by_external_references(
+            original_ticket_id,
+            [f"call-recording:{recording_id}" for recording_id in recording_ids],
+        )
+        for reply_id in summary_reply_ids:
+            if reply_id not in selected_reply_ids:
+                selected_reply_ids.append(reply_id)
+
     # Split the ticket using repository method
     original_ticket, new_ticket, moved_count = await tickets_repo.split_ticket(
         original_ticket_id=original_ticket_id,
-        reply_ids=reply_ids,
+        reply_ids=selected_reply_ids,
         new_ticket_subject=new_subject,
         new_ticket_id=None,  # Let database auto-generate ID
+        call_recording_ids=recording_ids,
     )
     
     # Emit events for both tickets
