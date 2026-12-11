@@ -3,7 +3,8 @@
 MyPortal is the source of truth. Every enabled staff member with a phone
 number becomes one Talk contact. Disabled staff lose their contact, unless a
 technician linked it to them as ex-staff: then it stays, marked
-"(Ex Staff)" after the surname. The link (Talk uuid and id) is stored in
+"(Ex Staff)" after the surname. Re-enabling them clears that, and an enabled
+staff member sharing the contact's number takes it over. The link (Talk uuid and id) is stored in
 ``unifi_talk_contact_links``; only linked contacts are ever updated or
 deleted, so contacts made directly in Talk are left alone unless they match a
 staff member's number or email, in which case they are linked rather than
@@ -138,10 +139,28 @@ def plan_sync(
     actions: list[dict[str, Any]] = []
     desired_staff: set[int] = set()
 
-    for staff in staff_rows:
+    # Contacts kept for ex-staff can be taken over by enabled staff who share
+    # their number, so enabled staff are planned first.
+    ex_staff_ids = {int(staff["id"]) for staff in staff_rows if is_ex_staff(staff)}
+    kept_for_ex_staff = {
+        str(link["talk_uuid"]) for link in links
+        if link.get("keep_as_ex_staff") and int(link["staff_id"]) in ex_staff_ids
+    }
+    claimed -= kept_for_ex_staff
+    taken_over: set[str] = set()
+
+    for staff in sorted(staff_rows, key=is_ex_staff):
         staff_id = int(staff["id"])
         link = link_by_staff.get(staff_id)
         talk_contact = by_uuid.get(str(link["talk_uuid"])) if link else None
+        if is_ex_staff(staff) and talk_contact is not None and str(link["talk_uuid"]) in taken_over:
+            # An enabled staff member now has this contact; just drop the link.
+            desired_staff.add(staff_id)
+            actions.append({
+                "staff_id": staff_id, "staff": _staff_label(staff),
+                "action": "unlink", "talk_uuid": str(link["talk_uuid"]),
+            })
+            continue
         if is_ex_staff(staff):
             # Ex-staff are only kept, never created or matched, and only when
             # a technician linked them as ex-staff; otherwise they are removed.
@@ -168,6 +187,8 @@ def plan_sync(
         match = _find_match(contact, candidates)
         if match is not None:
             claimed.add(str(match["uuid"]))
+            if str(match["uuid"]) in kept_for_ex_staff:
+                taken_over.add(str(match["uuid"]))
             actions.append({**base, "action": "link", "talk": match})
         else:
             actions.append({**base, "action": "create"})
@@ -278,6 +299,8 @@ async def sync_contacts(
 ) -> dict[str, Any]:
     """Bring Talk's contacts in line with enabled staff and kept ex-staff; ``dry_run`` only plans."""
 
+    if not dry_run:
+        await links_repo.clear_ex_staff_flags_of_enabled_staff()
     staff_rows = await links_repo.list_syncable_staff()
     links = await links_repo.list_links()
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
@@ -360,6 +383,12 @@ def request_sync(*, automatic: bool = True) -> None:
         return
 
     async def _run() -> None:
+        try:
+            # Runs even with automatic sync off, so re-enabled staff stop
+            # being kept as ex-staff straight away.
+            await links_repo.clear_ex_staff_flags_of_enabled_staff()
+        except Exception as exc:
+            logger.warning("Unifi Talk ex-staff flags could not be cleared", error=str(exc))
         try:
             await run_sync(automatic=automatic)
         except Exception as exc:

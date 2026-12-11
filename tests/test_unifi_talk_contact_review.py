@@ -378,6 +378,78 @@ async def test_link_to_enabled_staff_is_not_kept_as_ex_staff(env):
     )
     assert env["links"]["u-bob"]["keep_as_ex_staff"] is False
 
+
+def _view(uuid, mobile, email=""):
+    return review.contact_view({
+        "uuid": uuid, "id": 1, "first_name": uuid, "last_name": "", "email": email,
+        "phone_numbers": [{"did": mobile, "label": "mobile"}],
+    })
+
+
+def test_ex_staff_plan_prefers_active_staff_sharing_the_number():
+    staff = [
+        {**EX_STAFF, "id": 8, "mobile_phone": "0400 000 009"},
+        {**EX_STAFF, "id": 9, "mobile_phone": "0400 000 002", "company_name": "Old Co"},
+        {**STAFF[0], "company_name": "New Co"},  # Bob, active, also 0400 000 002
+        {**EX_STAFF, "id": 10, "mobile_phone": "0400 000 001"},
+        {**STAFF[1]},  # active and already linked, also 0400 000 001
+        {**EX_STAFF, "id": 11, "mobile_phone": "0400 000 077", "talk_uuid": "elsewhere"},
+    ]
+    views = [
+        _view("ex-only", "+61400000009"),
+        _view("shared", "+61400000002"),
+        _view("active-linked", "+61400000001"),
+        _view("ex-linked", "+61400000077"),
+        _view("nobody", "+61400000099"),
+        _view("ex-again", "+61400000009"),  # Sam is already taken by "ex-only"
+    ]
+
+    plan = review.plan_ex_staff_links(views, staff)
+
+    assert [(i["talk_uuid"], i["staff_id"], i["ex_staff"]) for i in plan] == [
+        ("ex-only", 8, True),
+        ("shared", 5, False),
+    ]
+    assert plan[1]["staff_label"] == "Bob Down (New Co)"
+
+
+@pytest.mark.asyncio
+async def test_link_ex_staff_contacts_links_the_plan_in_one_go(env):
+    env["ex_staff"].append(dict(EX_STAFF))  # Sam, matches u-stranger
+    env["ex_staff"].append({**EX_STAFF, "id": 9, "first_name": "Old", "mobile_phone": "0400 000 002"})
+
+    result = await review.link_ex_staff_contacts(
+        SETTINGS, user_id=1, transport=env["console"].transport()
+    )
+
+    assert result == {"ex_staff": 1, "active": 1}
+    assert env["links"]["u-stranger"]["staff_id"] == 8
+    assert env["links"]["u-stranger"]["keep_as_ex_staff"] is True
+    assert env["links"]["u-bob"]["staff_id"] == 5  # shared with active Bob
+    assert env["links"]["u-bob"]["keep_as_ex_staff"] is False
+    assert env["paused"] == 1 and env["synced"] == 1
+    metadata = [call.kwargs["metadata"] for call in env["audit"].call_args_list]
+    assert all(m["backfill"] for m in metadata) and len(metadata) == 2
+    assert _deleted(env["console"]) == []
+
+
+@pytest.mark.asyncio
+async def test_load_review_lists_the_ex_staff_plan(env):
+    env["ex_staff"].append(dict(EX_STAFF))
+
+    result = await review.load_review(SETTINGS, transport=env["console"].transport())
+
+    assert [(i["talk_uuid"], i["ex_staff"]) for i in result["ex_staff_plan"]] == [("u-stranger", True)]
+
+
+@pytest.mark.asyncio
+async def test_link_ex_staff_contacts_with_nothing_to_do(env):
+    result = await review.link_ex_staff_contacts(
+        SETTINGS, user_id=1, transport=env["console"].transport()
+    )
+    assert result == {"ex_staff": 0, "active": 0}
+    assert env["paused"] == 0 and env["synced"] == 0
+
 @pytest.mark.asyncio
 async def test_link_reports_a_running_sync(env, monkeypatch):
     @asynccontextmanager
@@ -659,6 +731,59 @@ def test_link_post_passes_ex_staff_choice_and_keeps_page_option(page, monkeypatc
         })
 
     assert calls == [True]
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/talk-contacts?include_ex_staff=1")
+
+def test_page_offers_to_link_contacts_matching_ex_staff(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    async def fake_load(settings, *, include_ex_staff=False, transport=None):
+        return {
+            "include_ex_staff": include_ex_staff,
+            "contacts": [{
+                "uuid": "u-sam", "id": 13, "first_name": "Sam", "last_name": "Stranger",
+                "name": "Sam Stranger", "email": "", "organization": "", "title": "",
+                "numbers": [{"did": "+61400000009", "label": "mobile"}],
+                "mobile": "+61400000009", "landline": "", "updated_at": None,
+                "suggested_staff_id": None, "suggested_staff_label": "",
+                "suggested_company_id": None, "suggested_company_name": "",
+            }],
+            "ex_staff_plan": [
+                {"talk_uuid": "u-sam", "name": "Sam Stranger", "staff_id": 8,
+                 "staff_label": "Sam Stranger (Other)", "ex_staff": True},
+                {"talk_uuid": "u-bob", "name": "Bob Down", "staff_id": 5,
+                 "staff_label": "Bob Down (New Co)", "ex_staff": False},
+            ],
+            "counts": {"talk": 2, "linked": 0, "unmatched": 2, "suggested": 0},
+            "staff": [],
+            "companies": [],
+        }
+
+    monkeypatch.setattr(review, "load_review", fake_load)
+    with TestClient(app) as client:
+        text = client.get("/talk-contacts").text
+
+    assert "2 contacts match people who have left" in text
+    assert 'id="tcr-ex-plan-modal"' in text
+    assert 'action="/talk-contacts/link-ex-staff"' in text
+    assert "Bob Down (New Co)" in text and "Active staff" in text
+    assert "Link 2 contacts" in text
+
+
+def test_link_ex_staff_post_reports_what_was_linked(page, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    async def fake_backfill(settings, *, user_id):
+        return {"ex_staff": 3, "active": 1}
+
+    monkeypatch.setattr(review, "link_ex_staff_contacts", fake_backfill)
+    with TestClient(app, follow_redirects=False) as client:
+        response = client.post("/talk-contacts/link-ex-staff", data={"include_ex_staff": "1"})
+
     assert response.status_code == 303
     assert response.headers["location"].startswith("/talk-contacts?include_ex_staff=1")
 

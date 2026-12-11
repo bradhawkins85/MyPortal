@@ -86,6 +86,14 @@ async def save_link(
     )
 
 
+async def clear_ex_staff_flags_of_enabled_staff() -> None:
+    """Staff who are enabled again are no longer kept in Talk as ex-staff."""
+    await db.execute(
+        "UPDATE unifi_talk_contact_links SET keep_as_ex_staff = 0 "
+        "WHERE keep_as_ex_staff = 1 AND staff_id IN (SELECT id FROM staff WHERE enabled = 1)"
+    )
+
+
 async def set_link_error(staff_id: int, error: str) -> None:
     await db.execute(
         "UPDATE unifi_talk_contact_links SET last_error = %s WHERE staff_id = %s",

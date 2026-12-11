@@ -59,6 +59,24 @@
         <p class="empty-state-message">Every Talk contact is linked to a staff member or is a company phone number. Contacts added directly in Unifi Talk appear here so you can match them up.</p>
       </div>
       {% else %}
+      {% set ex_plan = review.ex_staff_plan or [] %}
+      {% if ex_plan %}
+      {% set ex_count = ex_plan | selectattr("ex_staff") | list | length %}
+      <div class="tcr-callout" role="note" aria-labelledby="tcr-ex-plan-title">
+        <div>
+          <p class="tcr-callout__title" id="tcr-ex-plan-title">{{ ex_plan | length }} contact{{ '' if ex_plan | length == 1 else 's' }} match{{ 'es' if ex_plan | length == 1 else '' }} people who have left</p>
+          <p class="form-help">They share a phone number or email with ex-staff. Link them to keep them in Talk marked <strong>(Ex Staff)</strong>{% if ex_count < ex_plan | length %}; any that also share a number with active staff are linked to the active person instead{% endif %}.</p>
+        </div>
+        <button type="button" class="button button--small" data-tcr-open-ex-plan aria-haspopup="dialog" aria-controls="tcr-ex-plan-modal" hidden>Review and link…</button>
+        <noscript>
+          <form method="post" action="/talk-contacts/link-ex-staff">
+            {% include "partials/csrf.html" %}
+            {{ keep_ex_staff_input }}
+            <button type="submit" class="button button--small">Link {{ ex_plan | length }} contact{{ '' if ex_plan | length == 1 else 's' }}</button>
+          </form>
+        </noscript>
+      </div>
+      {% endif %}
       <noscript><p class="alert alert--info">Turn on JavaScript to link or add contacts one at a time. You can still select contacts and use the buttons below the table.</p></noscript>
         {% set columns = [
           {"key": "select", "label": "Select", "sortable": false, "filterable": false, "mobile_priority": "essential", "width": "3rem"},
@@ -318,6 +336,55 @@
       <span class="tcr-spacer"></span>
       <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
       <button type="submit" class="button button--primary">Add phone number</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+
+{% if review.ex_staff_plan %}
+{% set ex_plan = review.ex_staff_plan %}
+<div class="modal tcr-modal" id="tcr-ex-plan-modal" role="dialog" aria-modal="true" aria-labelledby="tcr-ex-plan-modal-title" aria-describedby="tcr-ex-plan-modal-subtitle" aria-hidden="true" hidden>
+  <form method="post" action="/talk-contacts/link-ex-staff" class="modal__panel modal__panel--wide" data-tcr-form="ex-plan">
+    {% include "partials/csrf.html" %}
+    {{ keep_ex_staff_input }}
+    <header class="modal__header">
+      <button type="button" class="modal__close" data-modal-close aria-label="Close link ex-staff contacts"></button>
+      <div>
+        <p class="tcr-eyebrow">Previously offboarded staff</p>
+        <h2 class="modal__title" id="tcr-ex-plan-modal-title">Link {{ ex_plan | length }} contact{{ '' if ex_plan | length == 1 else 's' }} to ex-staff</h2>
+        <p class="tcr-muted" id="tcr-ex-plan-modal-subtitle">Each contact is linked to the person it matches. Blank details on their staff record are filled in from Talk.</p>
+      </div>
+    </header>
+    <div class="modal__body tcr-editor">
+      <div class="tcr-editor__main">
+        <ul class="tcr-plan" aria-label="Contacts to link">
+          {% for item in ex_plan %}
+          <li class="tcr-plan__item">
+            <strong>{{ item.name }}</strong>
+            <span aria-hidden="true">→</span>
+            <span>{{ item.staff_label }}</span>
+            {% if item.ex_staff %}
+            <span class="status status--warning">Ex-staff</span>
+            {% else %}
+            <span class="status status--info" title="This number also belongs to an active staff member, so the contact goes to them">Active staff</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      <aside class="tcr-preview" aria-labelledby="tcr-ex-plan-preview-title">
+        <h3 class="tcr-preview__title" id="tcr-ex-plan-preview-title">What happens</h3>
+        <ul class="tcr-preview__list">
+          <li><strong>Ex-staff</strong> contacts stay in Talk with "(Ex Staff)" after the surname.</li>
+          <li><strong>Active staff</strong>: the number also belongs to someone still working, at this or another company. The contact goes to them and shows their company, untagged.</li>
+          <li>Staff who already have a Talk contact, and contacts that match nobody who has left, are left for you to review.</li>
+        </ul>
+      </aside>
+    </div>
+    <footer class="modal__footer tcr-footer">
+      <span class="tcr-spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Link {{ ex_plan | length }} contact{{ '' if ex_plan | length == 1 else 's' }}</button>
     </footer>
   </form>
 </div>

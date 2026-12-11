@@ -15,6 +15,13 @@
 .tcr-chip { border: 1px solid var(--color-border); border-radius: 999px; padding: 0 var(--space-gap-base); font-size: var(--font-size-xs, .75rem); color: var(--color-text-muted); white-space: nowrap; }
 .tcr-noscript-actions { display: flex; flex-wrap: wrap; gap: var(--space-gap-base); margin-top: var(--space-gap-roomy); }
 
+/* Contacts matching people who have left, linked in one go. */
+.tcr-callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-gap-base) var(--space-gap-roomy); margin-bottom: var(--space-gap-roomy); padding: var(--space-gap-base) var(--space-gap-roomy); border: 1px solid var(--color-border); border-left: 4px solid var(--hf-warning); border-radius: var(--hf-radius-md); }
+.tcr-callout .form-help { margin: 0; }
+.tcr-callout__title { margin: 0; font-weight: 600; }
+.tcr-plan { display: grid; gap: var(--space-compact); margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+.tcr-plan__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-compact) var(--space-gap-base); padding: var(--space-compact) 0; border-bottom: 1px solid var(--color-border); }
+
 /* "Include ex-staff": page option in the list header and in the link editor. */
 .tcr-ex-staff-toggle { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-compact); max-width: 18rem; margin: 0; }
 .tcr-ex-staff-toggle__label,

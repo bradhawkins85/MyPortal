@@ -116,6 +116,32 @@ async def link_talk_contact(request: Request):
     return flash_redirect(page, f"Linked to {name}.{detail}{kept}", "success")
 
 
+@router.post(PAGE + "/link-ex-staff")
+async def link_ex_staff_talk_contacts(request: Request):
+    """Link every unmatched contact that matches ex-staff (or active staff sharing it)."""
+    user, settings, redirect = await _context(request)
+    if redirect:
+        return redirect
+    form = await _form(request)
+    page = _page(_flag(form.get("include_ex_staff")))
+    try:
+        result = await review_service.link_ex_staff_contacts(settings, user_id=_user_id(user))
+    except review_service.ContactReviewError as exc:
+        return flash_redirect(page, str(exc), "error")
+    except _TALK_ERRORS as exc:
+        return flash_redirect(page, f"Unifi Talk could not be reached: {exc}", "error")
+    ex_staff, active = result["ex_staff"], result["active"]
+    if not ex_staff and not active:
+        return flash_redirect(page, "No unmatched contacts match ex-staff any more.", "info")
+    message = f"Linked {ex_staff} contact{'' if ex_staff == 1 else 's'} to ex-staff; Talk marks them (Ex Staff)."
+    if active:
+        message += (
+            f" {active} shared a number with active staff, so "
+            f"{'it was' if active == 1 else 'they were'} linked to them instead."
+        )
+    return flash_redirect(page, message, "success")
+
+
 @router.post(PAGE + "/add")
 async def add_talk_contact(request: Request):
     """Add one Talk contact to MyPortal as a new staff member."""
