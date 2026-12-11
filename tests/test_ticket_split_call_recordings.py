@@ -87,16 +87,31 @@ def test_split_request_requires_some_selection():
 
 @pytest.mark.anyio
 async def test_move_call_recordings_binds_values(monkeypatch):
-    captured = {}
+    calls = []
 
     async def fake_rowcount(sql, params):
-        captured["sql"] = sql
-        captured["params"] = params
-        return 2
+        calls.append((sql, params))
+        return 1
 
     monkeypatch.setattr(tickets_repo.db, "execute_rowcount", fake_rowcount)
     moved = await tickets_repo.move_call_recordings_to_ticket([3, 4, 3], 1, 2)
 
     assert moved == 2
-    assert captured["params"] == (2, 1, 3, 4)
-    assert captured["sql"].count("%s") == 4
+    assert [params for _, params in calls] == [(2, 3, 1), (2, 4, 1)]
+    assert all(sql.count("%s") == 3 for sql, _ in calls)
+
+
+@pytest.mark.anyio
+async def test_summary_lookup_filters_by_reference(monkeypatch):
+    async def fake_fetch_all(sql, params):
+        assert params == (1,)
+        return [
+            {"id": 5, "external_reference": "call-recording:7"},
+            {"id": 6, "external_reference": "call-recording:70"},
+            {"id": 9, "external_reference": "split:3"},
+        ]
+
+    monkeypatch.setattr(tickets_repo.db, "fetch_all", fake_fetch_all)
+    ids = await tickets_repo.list_reply_ids_by_external_references(1, ["call-recording:7"])
+
+    assert ids == [5]
