@@ -1,0 +1,7 @@
+{
+  "guid": "8c7d5220-734d-4164-b548-e2e8b953112d",
+  "occurred_at": "2026-12-11T10:08Z",
+  "change_type": "Improvement",
+  "summary": "Talk contacts: re-enabling a staff member stops keeping their contact as ex-staff, and a new Review and link option links Unifi Talk contacts of previously offboarded staff in one go, giving any number shared with active staff to the active person and their company instead.",
+  "content_hash": "d8c31e7c3a5956674ddd6f1cb8d954de8d7db1ba4b152431fea87aa1a6a8ea1e"
+}

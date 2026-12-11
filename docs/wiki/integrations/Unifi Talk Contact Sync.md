@@ -35,8 +35,13 @@ Staff with no phone number are not sent. Talk contact lists are not used.
 - **Keep as ex-staff**: a contact a technician linked to an ex-staff member
   stays in Talk with **(Ex Staff)** after the surname, and is kept up to date
   from the disabled staff record. It is never re-created: if it is deleted in
-  Talk, the link is simply dropped. If the person is enabled again, the
-  marker is removed at the next sync.
+  Talk, the link is simply dropped. If the person is enabled again, they stop
+  being kept as ex-staff straight away (even with automatic sync off) and the
+  marker is removed at the next sync; disabling them later removes the
+  contact as usual. If an enabled staff member shares the contact's number
+  (for example someone who left one company and now works at another), the
+  enabled staff member takes the contact over and it shows their company,
+  without the marker.
 
 Contacts that MyPortal has not linked to a staff member are never changed or
 deleted, so contacts added directly in Talk are left alone.
@@ -82,6 +87,21 @@ preferred when both match). From the row's **Actions** menu:
   rather than a person; Talk contacts with that number then match the company.
 - **Remove from Talk…** deletes the contact from Unifi Talk. Nothing changes
   in MyPortal.
+
+### Contacts of people who have left
+
+When unmatched contacts share a phone number (or email) with ex-staff, a note
+above the list offers **Review and link…**. It lists each such contact and the
+person it will be linked to, then links them all in one go. Use it to catch up
+on contacts of staff offboarded before ex-staff could be kept in Talk:
+
+- A contact that matches ex-staff only is linked to them and marked
+  **(Ex Staff)**.
+- A contact whose number also belongs to an **active** staff member, at the
+  same or another company, is linked to the active person instead. It then
+  shows their company and is not marked.
+- Contacts are only linked to staff who have no Talk contact yet; anything
+  else is left in the list for you to review. No contacts are created.
 
 Select several contacts to use **Bulk actions**: **Add to their suggested
 company** adds only the contacts that match a company by phone number or

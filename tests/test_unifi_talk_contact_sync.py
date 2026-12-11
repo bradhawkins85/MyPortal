@@ -91,11 +91,14 @@ def store(monkeypatch):
     async def list_links():
         return [dict(link) for link in state["links"].values()]
 
-    async def save_link(*, staff_id, talk_id, talk_uuid, content_hash):
+    async def save_link(*, staff_id, talk_id, talk_uuid, content_hash, keep_as_ex_staff=None):
+        if keep_as_ex_staff is None:
+            keep_as_ex_staff = (state["links"].get(staff_id) or {}).get("keep_as_ex_staff", 0)
         state["links"] = {k: v for k, v in state["links"].items() if v["talk_uuid"] != talk_uuid}
         state["links"][staff_id] = {
             "staff_id": staff_id, "talk_id": talk_id, "talk_uuid": talk_uuid,
             "content_hash": content_hash, "last_error": None,
+            "keep_as_ex_staff": keep_as_ex_staff,
         }
 
     async def set_link_error(staff_id, error):
@@ -106,7 +109,15 @@ def store(monkeypatch):
         for staff_id in staff_ids:
             state["links"].pop(staff_id, None)
 
+    async def clear_ex_staff_flags_of_enabled_staff():
+        state["cleared"] = state.get("cleared", 0) + 1
+        enabled = {row["id"] for row in state["staff"] if row.get("enabled", 1)}
+        for staff_id, link in state["links"].items():
+            if staff_id in enabled:
+                link["keep_as_ex_staff"] = 0
+
     for name, fn in {
+        "clear_ex_staff_flags_of_enabled_staff": clear_ex_staff_flags_of_enabled_staff,
         "list_syncable_staff": list_syncable_staff, "list_links": list_links,
         "save_link": save_link, "set_link_error": set_link_error, "delete_links": delete_links,
     }.items():
@@ -202,6 +213,63 @@ def test_plan_leaves_kept_ex_staff_without_numbers_in_talk():
     links = [{"staff_id": 1, "talk_uuid": "u1", "content_hash": "h", "keep_as_ex_staff": 1}]
     ex = {**_staff(1, mobile=""), "enabled": 0}
     assert sync.plan_sync([ex], links, [{"id": 1, "uuid": "u1"}]) == []
+
+
+def test_plan_gives_kept_ex_staff_contact_to_active_staff_sharing_the_number():
+    ex = {**_staff(1, last="Down", company="Old Co"), "enabled": 0}
+    active = _staff(2, first="Bob", last="Down", company="New Co")  # same mobile
+    links = [{"staff_id": 1, "talk_uuid": "u1", "content_hash": "h", "keep_as_ex_staff": 1}]
+    talk = [{"id": 1, "uuid": "u1", "phone_numbers": [{"did": "+61400000000"}]}]
+
+    actions = sync.plan_sync([ex, active], links, talk)
+
+    by_staff = {a["staff_id"]: a for a in actions}
+    assert by_staff[2]["action"] == "link" and by_staff[2]["talk"]["uuid"] == "u1"
+    assert by_staff[2]["contact"]["organization"] == "New Co"
+    assert by_staff[2]["contact"]["last_name"] == "Down"  # not tagged (Ex Staff)
+    assert by_staff[1]["action"] == "unlink"  # the ex-staff link goes; the contact stays
+    assert len(actions) == 2
+
+
+def test_plan_never_gives_an_enabled_staff_members_contact_to_someone_else():
+    # A stale flag on an enabled staff member's link must not free their contact.
+    owner = _staff(1)
+    other = _staff(2, first="Jane")  # same mobile, no link
+    links = [{"staff_id": 1, "talk_uuid": "u1", "content_hash": "h", "keep_as_ex_staff": 1}]
+    talk = [{"id": 1, "uuid": "u1", "phone_numbers": [{"did": "+61400000000"}]}]
+
+    actions = sync.plan_sync([owner, other], links, talk)
+
+    assert {a["staff_id"]: a["action"] for a in actions} == {1: "update", 2: "create"}
+
+
+@pytest.mark.asyncio
+async def test_sync_clears_ex_staff_flag_of_re_enabled_staff(store):
+    console = FakeConsole([{"id": 1, "uuid": "u1", "first_name": "Bob"}])
+    store["staff"] = [{**_staff(1), "enabled": 1}]
+    store["links"] = {1: {"staff_id": 1, "talk_id": 1, "talk_uuid": "u1",
+                          "content_hash": "stale", "keep_as_ex_staff": 1}}
+
+    await sync.sync_contacts(SETTINGS, dry_run=True, transport=console.transport())
+    assert store["links"][1]["keep_as_ex_staff"] == 1  # a preview changes nothing
+
+    await sync.sync_contacts(SETTINGS, transport=console.transport())
+    assert store["links"][1]["keep_as_ex_staff"] == 0
+    put = next(body for method, path, body in console.requests if method == "PUT")
+    assert put["last_name"] == "Down"
+
+
+@pytest.mark.asyncio
+async def test_staff_change_clears_ex_staff_flags_even_with_sync_off(store, monkeypatch):
+    import asyncio
+
+    async def skipped(**_kwargs):
+        return {"status": "skipped"}
+
+    monkeypatch.setattr(sync, "run_sync", skipped)
+    sync.request_sync()
+    await asyncio.gather(*list(sync._pending_tasks))
+    assert store["cleared"] == 1
 
 @pytest.mark.asyncio
 async def test_sync_creates_updates_and_deletes_with_captured_requests(store):

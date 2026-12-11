@@ -157,6 +157,56 @@ def staff_label(person: Mapping[str, Any]) -> str:
     return f"{name} ({person['company_name']})" if person.get("company_name") else name
 
 
+def plan_ex_staff_links(
+    views: list[dict[str, Any]], staff: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Unmatched contacts that match ex-staff, and who each should be linked to.
+
+    A contact sharing a number (or the email) with ex-staff is linked to them
+    and kept in Talk marked "(Ex Staff)", unless enabled staff match it too:
+    then it goes to the enabled staff member, whose company it then shows,
+    untagged. Staff who already have a Talk contact are left alone.
+    """
+    ex_staff = [p for p in staff if unifi_talk_contact_sync.is_ex_staff(p)]
+    taken: set[int] = set()
+    plan = []
+    for view in views:
+        if _suggest_staff(view, ex_staff, include_ex_staff=True) is None:
+            continue
+        active = _suggest_staff(view, staff)
+        person = active or _suggest_staff(view, ex_staff, include_ex_staff=True)
+        staff_id = int(person["id"])
+        if person.get("talk_uuid") or staff_id in taken:
+            continue
+        taken.add(staff_id)
+        plan.append({
+            "talk_uuid": view["uuid"],
+            "name": view["name"],
+            "staff_id": staff_id,
+            "staff_label": staff_label(person),
+            "ex_staff": active is None,
+        })
+    plan.sort(key=lambda item: (item["ex_staff"] is False, item["name"].casefold()))
+    return plan
+
+
+def _unmatched_views(
+    talk_contacts: list[dict[str, Any]], linked: set[str], companies: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int]:
+    """Talk contacts not linked to staff and not a company's line, and how many were lines."""
+    views = []
+    company_lines = 0
+    for contact in talk_contacts:
+        view = contact_view(contact)
+        if not view["uuid"] or view["uuid"] in linked:
+            continue
+        if _is_company_line(view, companies):
+            company_lines += 1
+            continue
+        views.append(view)
+    return views, company_lines
+
+
 async def load_review(
     settings: Mapping[str, Any], *, include_ex_staff: bool = False, transport: Any = None
 ) -> dict[str, Any]:
@@ -172,15 +222,8 @@ async def load_review(
     staff = await links_repo.list_link_candidates()
     companies = await _companies_for_matching()
 
-    rows = []
-    company_lines = 0
-    for contact in talk_contacts:
-        view = contact_view(contact)
-        if not view["uuid"] or view["uuid"] in linked:
-            continue
-        if _is_company_line(view, companies):
-            company_lines += 1
-            continue
+    rows, company_lines = _unmatched_views(talk_contacts, linked, companies)
+    for view in rows:
         person = _suggest_staff(view, staff, include_ex_staff=include_ex_staff)
         company, company_reason = _suggest_company(view, companies)
         view["suggested_staff_id"] = int(person["id"]) if person else None
@@ -189,12 +232,13 @@ async def load_review(
         view["suggested_company_id"] = int(company["id"]) if company else None
         view["suggested_company_name"] = str(company["name"]) if company else ""
         view["suggested_company_reason"] = company_reason
-        rows.append(view)
+    ex_staff_plan = plan_ex_staff_links(rows, staff)
     rows.sort(key=lambda row: (row["last_name"].casefold(), row["first_name"].casefold()))
 
     return {
         "include_ex_staff": include_ex_staff,
         "contacts": rows,
+        "ex_staff_plan": ex_staff_plan,
         "counts": {
             "talk": len(talk_contacts),
             "linked": sum(1 for c in talk_contacts if str(c.get("uuid") or "") in linked),
@@ -251,6 +295,74 @@ def _talk_id(contact: Mapping[str, Any]) -> int | None:
         return None
 
 
+async def _save_link(contact: Mapping[str, Any], staff_id: int, *, ex_staff: bool) -> list[str]:
+    """Fill the staff member's blank details from Talk and link the contact to them."""
+    view = contact_view(contact)
+    filled = await staff_repo.fill_blank_contact_fields(
+        staff_id,
+        {
+            "mobile_phone": normalize_to_e164(view["mobile"]) or view["mobile"],
+            "landline_phone": normalize_to_e164(view["landline"]) or view["landline"],
+            "email": view["email"],
+            "job_title": view["title"],
+        },
+    )
+    # No fingerprint yet, so the next sync sends MyPortal's details to Talk.
+    await links_repo.save_link(
+        staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=view["uuid"], content_hash="",
+        keep_as_ex_staff=ex_staff,
+    )
+    return filled
+
+
+async def _audit_link(
+    staff_id: int, talk_uuid: str, filled: list[str], *, ex_staff: bool, user_id: int | None,
+    backfill: bool = False,
+) -> None:
+    metadata: dict[str, Any] = {"talk_uuid": talk_uuid, "filled_fields": filled, "ex_staff": ex_staff}
+    if backfill:
+        metadata["backfill"] = True
+    await audit_service.log_action(
+        action="staff.unifi_talk_contact_linked",
+        user_id=user_id,
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata=metadata,
+    )
+
+
+async def link_ex_staff_contacts(
+    settings: Mapping[str, Any], *, user_id: int | None, transport: Any = None
+) -> dict[str, int]:
+    """Link every unmatched contact that matches ex-staff, as ``plan_ex_staff_links`` says.
+
+    The plan is worked out again here from Talk and MyPortal as they are now.
+    """
+    async with unifi_talk_api.open_session(settings, transport=transport) as session:
+        talk_contacts = await session.list_contacts()
+    linked = {str(link["talk_uuid"]) for link in await links_repo.list_links()}
+    views, _ = _unmatched_views(talk_contacts, linked, await _companies_for_matching())
+    plan = plan_ex_staff_links(views, await links_repo.list_link_candidates())
+    by_uuid = {str(c.get("uuid") or ""): c for c in talk_contacts}
+    done: list[tuple[dict[str, Any], list[str]]] = []
+    if plan:
+        async with _sync_paused():
+            for item in plan:
+                filled = await _save_link(by_uuid[item["talk_uuid"]], item["staff_id"], ex_staff=item["ex_staff"])
+                done.append((item, filled))
+    for item, filled in done:
+        await _audit_link(
+            item["staff_id"], item["talk_uuid"], filled, ex_staff=item["ex_staff"],
+            user_id=user_id, backfill=True,
+        )
+    if done:
+        unifi_talk_contact_sync.request_sync()
+    return {
+        "ex_staff": sum(1 for item, _ in done if item["ex_staff"]),
+        "active": sum(1 for item, _ in done if not item["ex_staff"]),
+    }
+
+
 async def link_contact(
     settings: Mapping[str, Any],
     *,
@@ -275,29 +387,9 @@ async def link_contact(
         )
     async with unifi_talk_api.open_session(settings, transport=transport) as session:
         contact = await _unmatched_contact(session, talk_uuid)
-    view = contact_view(contact)
     async with _sync_paused():
-        filled = await staff_repo.fill_blank_contact_fields(
-            staff_id,
-            {
-                "mobile_phone": normalize_to_e164(view["mobile"]) or view["mobile"],
-                "landline_phone": normalize_to_e164(view["landline"]) or view["landline"],
-                "email": view["email"],
-                "job_title": view["title"],
-            },
-        )
-        # No fingerprint yet, so the next sync sends MyPortal's details to Talk.
-        await links_repo.save_link(
-            staff_id=staff_id, talk_id=_talk_id(contact), talk_uuid=talk_uuid, content_hash="",
-            keep_as_ex_staff=ex_staff,
-        )
-    await audit_service.log_action(
-        action="staff.unifi_talk_contact_linked",
-        user_id=user_id,
-        entity_type="staff",
-        entity_id=staff_id,
-        metadata={"talk_uuid": talk_uuid, "filled_fields": filled, "ex_staff": ex_staff},
-    )
+        filled = await _save_link(contact, staff_id, ex_staff=ex_staff)
+    await _audit_link(staff_id, talk_uuid, filled, ex_staff=ex_staff, user_id=user_id)
     unifi_talk_contact_sync.request_sync()
     return {"staff": person, "filled": filled, "ex_staff": ex_staff}
 

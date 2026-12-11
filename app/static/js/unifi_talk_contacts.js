@@ -280,6 +280,16 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   }
 
+  // ---- Link contacts that match ex-staff --------------------------------
+  var exPlanModal = document.getElementById('tcr-ex-plan-modal');
+  var exPlanButton = root.querySelector('[data-tcr-open-ex-plan]');
+  if (exPlanModal && exPlanButton) {
+    exPlanButton.hidden = false;
+    exPlanButton.addEventListener('click', function () {
+      show(exPlanModal, exPlanButton, exPlanModal.querySelector('button[type="submit"]'));
+    });
+  }
+
   root.addEventListener('click', function (event) {
     var trigger = event.target.closest('[data-tcr-open]');
     if (!trigger) return;
