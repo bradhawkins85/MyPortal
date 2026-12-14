@@ -653,3 +653,20 @@ def test_dashboard_actions_menu_is_only_for_technicians_and_super_admins(context
     assert ("dashboard-actions-menu" in header) is shown
     assert ("Edit Layout" in header) is shown
     assert ("dashboard-help-mobile" in render("content")) is shown
+
+
+def test_dashboard_modals_wire_close_controls():
+    script = Path("app/static/js/dashboard.js").read_text()
+    template = Path("app/templates/dashboard.html").read_text()
+
+    for modal_id in (
+        "dashboard-builder-modal",
+        "dashboard-library-modal",
+        "dashboard-save-as-modal",
+        "dashboard-assign-modal",
+    ):
+        start = template.index(f'id="{modal_id}"')
+        end = template.find('<div class="modal"', start + 1)
+        assert "data-modal-close" in template[start:end if end != -1 else None]
+    assert "[dialog, libraryModal, saveAsModal, assignModal].forEach(modal => {" in script
+    assert "event.target.closest('[data-modal-close]')" in script
