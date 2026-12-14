@@ -677,12 +677,18 @@ def test_edit_mode_shows_screen_resolution_guides():
     dashboard = Path("app/static/js/dashboard.js").read_text()
     guides = Path("app/static/js/dashboard_screen_guides.js").read_text()
 
-    assert 'data-dashboard-screens aria-labelledby="dashboard-screens-title" hidden' in template
+    # Guides live in a modal opened from the header Actions menu, not a banner.
+    assert '"data-dashboard-screens-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-screens-modal"' in template
+    assert '<div class="modal" id="dashboard-screens-modal" role="dialog"' in template
+    assert "<section class=\"dash-screens\"" not in template
     assert '<script src="/static/js/dashboard_screen_guides.js" defer></script>' in template
     # The dashboard announces each render so guides follow edit mode and layout changes.
     assert "new CustomEvent('dashboard:rendered', {detail: {editable}})" in dashboard
     assert "app.addEventListener('dashboard:relayout'" in dashboard
     for size in ("1280x720", "1366x768", "1920x1080", "2560x1440", "3840x2160"):
         assert f"id: '{size}'" in guides
-    assert "bar.hidden = !active;" in guides
+    # Each screen is outlined to its right and bottom edges, up to the page top.
+    assert "box.style.width = wide ? `${available}px` : `${width}px`;" in guides
+    assert "box.style.top = `${pageTop}px`;" in guides
+    assert "if (openButton) openButton.hidden = !active;" in guides
     assert "localStorage.setItem(STORAGE_KEY" in guides

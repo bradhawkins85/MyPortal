@@ -25806,26 +25806,25 @@ div.trx-line {
 }
 
 /* Dashboard edit mode: screen size guides */
-.dash-screens{display:grid;gap:var(--space-gap-base);margin-bottom:1rem;padding:var(--space-gap-roomy) 1rem;border:1px solid var(--color-border);border-radius:var(--hf-radius-md);background:var(--color-surface)}
-.dash-screens__intro{display:grid;gap:.2rem}
-.dash-screens__title{margin:0;font-size:.95rem}
-.dash-screens__help{margin:0;font-size:.82rem;color:var(--color-text-muted)}
-.dash-screens__controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-gap-base)}
-.dash-screens__sizes{display:flex;flex-wrap:wrap;gap:var(--space-gap-tight)}
-.dash-screens__size{display:grid;gap:.05rem;padding:.3rem .65rem;border:1px solid var(--color-border);border-radius:var(--hf-radius-sm);background:transparent;color:var(--color-text-muted);font:inherit;font-size:.78rem;text-align:left;cursor:pointer}
-.dash-screens__size strong{color:var(--color-text);font-size:.85rem}
+.dash-screens{display:grid;gap:1rem}
+.dash-screens__show{display:flex;align-items:center;gap:.5rem;font-weight:600}
+.dash-screens__show input{width:auto}
+.dash-screens__group{display:grid;gap:var(--space-gap-base);margin:0;padding:var(--space-gap-roomy);border:1px solid var(--color-border);border-radius:var(--hf-radius-md)}
+.dash-screens__group legend{padding:0 .35rem;font-weight:700}
+.dash-screens__group .form-help{margin:0}
+.dash-screens__group .mt-segmented{justify-self:start}
+.dash-screens__sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr));gap:var(--space-gap-tight)}
+.dash-screens__size{display:grid;gap:.05rem;padding:.4rem .65rem;border:1px solid var(--color-border);border-radius:var(--hf-radius-sm);background:transparent;color:var(--color-text-muted);font:inherit;font-size:.78rem;text-align:left;cursor:pointer}
+.dash-screens__size strong{color:var(--color-text);font-size:.88rem}
 .dash-screens__size[aria-pressed=true]{border-color:var(--hf-accent-ring);background:var(--hf-accent-soft);color:var(--hf-accent-strong)}
 .dash-screens__size[aria-pressed=true] strong{color:var(--hf-accent-strong)}
 .dash-screens__size:focus-visible{outline:2px solid var(--hf-focus);outline-offset:1px}
-.dash-screens__options{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-gap-base)}
-.dash-screens__preview{display:flex;align-items:center;gap:.5rem;font-size:.85rem;font-weight:600}
-.dash-screens__preview select{width:auto}
-.dash-screens__summary{margin:0;font-size:.85rem;color:var(--color-text)}
+.dash-screens__summary{margin:0;padding:var(--space-gap-base) var(--space-gap-roomy);border-radius:var(--hf-radius-sm);background:var(--hf-bg-sunken);font-size:.88rem;color:var(--color-text)}
 .dash-screens__summary:empty{display:none}
 .dash-screens__grid--preview{outline:2px dashed var(--hf-accent-ring);outline-offset:6px}
 .dash-screens__overlay{position:absolute;inset:0;pointer-events:none;z-index:2}
-.dash-screens__line{position:absolute;left:0;right:0;border-top:2px dashed var(--color-accent)}
-.dash-screens__line--cut{border-top-color:var(--color-danger)}
-.dash-screens__label{position:absolute;right:0;top:0;transform:translateY(-50%);padding:.1rem .5rem;border-radius:999px;background:var(--color-accent);color:var(--hf-bg);font-size:.72rem;font-weight:700;white-space:nowrap}
-.dash-screens__line--cut .dash-screens__label{background:var(--color-danger)}
-@media(max-width:800px){.dash-screens__controls,.dash-screens__options{flex-direction:column;align-items:stretch}}
+.dash-screens__box{position:absolute;left:0;box-sizing:border-box;border-right:2px dashed var(--color-accent);border-bottom:2px dashed var(--color-accent)}
+.dash-screens__box--wide{border-right:0}
+.dash-screens__box--cut{border-color:var(--color-danger)}
+.dash-screens__label{position:absolute;right:.25rem;bottom:0;transform:translateY(50%);padding:.1rem .5rem;border-radius:999px;background:var(--color-accent);color:var(--hf-bg);font-size:.72rem;font-weight:700;white-space:nowrap}
+.dash-screens__box--cut .dash-screens__label{background:var(--color-danger)}
