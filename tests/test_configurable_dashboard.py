@@ -42,17 +42,23 @@ def dashboard_request(permission: str) -> Request:
     return request
 
 
-def test_dashboard_editability_requires_write_access():
+def test_only_technicians_can_edit_dashboards(monkeypatch):
     user = {"id": 42, "is_super_admin": False}
-
-    assert (
-        asyncio.run(dashboard_routes._editable(user, dashboard_request("read")))
-        is False
-    )
+    # A legacy Read/Write Dashboard role permission no longer grants editing.
     assert (
         asyncio.run(dashboard_routes._editable(user, dashboard_request("write")))
+        is False
+    )
+
+    is_technician = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        dashboard_routes.membership_repo, "user_has_permission", is_technician
+    )
+    assert (
+        asyncio.run(dashboard_routes._editable(user, dashboard_request("none")))
         is True
     )
+    is_technician.assert_awaited_once_with(42, "helpdesk.technician")
 
 
 def test_super_admin_can_edit_dashboard_without_active_membership():
@@ -122,18 +128,26 @@ def test_read_only_dashboard_role_only_receives_company_layout(monkeypatch):
     get_personal.assert_not_awaited()
 
 
-def test_write_dashboard_role_can_still_use_personal_layout(monkeypatch):
-    personal_layout = {
-        "title": "Personal layout",
-        "panels": [{"id": "personal", "type": "link", "url": "/personal"}],
-    }
+def test_customer_with_legacy_personal_layout_gets_company_layout(monkeypatch):
+    """Customers who saved a personal layout before editing was limited to
+    technicians now fall back to their company's layout."""
+    get_personal = AsyncMock(
+        return_value={
+            "title": "Personal layout",
+            "panels": [{"id": "personal", "type": "link", "url": "/personal"}],
+        }
+    )
+    monkeypatch.setattr(dashboard_routes.layouts_repo, "get_personal", get_personal)
     monkeypatch.setattr(
         dashboard_routes.layouts_repo,
-        "get_personal",
-        AsyncMock(return_value=personal_layout),
+        "get_company",
+        AsyncMock(
+            return_value={
+                "title": "Company layout",
+                "panels": [{"id": "company", "type": "link", "url": "/company"}],
+            }
+        ),
     )
-    get_company = AsyncMock()
-    monkeypatch.setattr(dashboard_routes.layouts_repo, "get_company", get_company)
     monkeypatch.setattr(
         dashboard_routes.layouts_service,
         "resolve_layout",
@@ -146,10 +160,48 @@ def test_write_dashboard_role_can_still_use_personal_layout(monkeypatch):
         )
     )
 
-    assert result["layout"]["title"] == "Personal layout"
+    assert result["layout"]["title"] == "Company layout"
+    assert result["source"] == "company"
+    assert result["editable"] is False
+    get_personal.assert_not_awaited()
+
+
+def test_technician_can_still_use_personal_layout(monkeypatch):
+    monkeypatch.setattr(
+        dashboard_routes.membership_repo,
+        "user_has_permission",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        dashboard_routes.layouts_repo,
+        "get_personal",
+        AsyncMock(
+            return_value={
+                "title": "Personal layout",
+                "panels": [{"id": "personal", "type": "link", "url": "/personal"}],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        dashboard_routes.layouts_service,
+        "resolve_layout",
+        AsyncMock(side_effect=lambda layout, **_: layout),
+    )
+
+    result = asyncio.run(
+        dashboard_routes.get_dashboard(
+            dashboard_request("none"), {"id": 42, "is_super_admin": False}
+        )
+    )
+
     assert result["source"] == "personal"
     assert result["editable"] is True
 
+
+def test_dashboard_is_not_a_role_permission():
+    from app.security.menu_permissions import MENU_PERMISSION_MAP
+
+    assert "menu.dashboard" not in MENU_PERMISSION_MAP
 
 def test_layout_accepts_all_panel_types():
     layout = validate_layout(

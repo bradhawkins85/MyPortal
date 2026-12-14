@@ -17,8 +17,6 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import dashboard_layouts as layouts_repo
 from app.repositories import reporting as reporting_repo
 from app.repositories import roles as roles_repo
-from app.repositories import user_companies as user_company_repo
-from app.security.menu_permissions import menu_has_access, normalize_menu_permissions
 from app.services import audit as audit_service
 from app.services import dashboard_layouts as layouts_service
 from app.services.system_variables import get_system_variables
@@ -34,28 +32,13 @@ def _company_id(request: Request) -> int | None:
         return None
 
 
-async def _editable(user: dict, request: Request) -> bool:
-    """Return whether the active role grants write access to the dashboard."""
-    if user.get("is_super_admin"):
-        return True
+async def _editable(user: dict, request: Request | None = None) -> bool:
+    """Only super admins and helpdesk technicians edit dashboard layouts.
 
-    membership = getattr(request.state, "active_membership", None)
-    company_id = _company_id(request) or user.get("company_id")
-    if membership is None and company_id is not None:
-        try:
-            membership = await user_company_repo.get_user_company(
-                int(user["id"]), int(company_id)
-            )
-        except (TypeError, ValueError):
-            membership = None
-        if membership is not None:
-            request.state.active_membership = membership
-
-    permissions = normalize_menu_permissions(
-        (membership or {}).get("menu_permissions")
-        or (membership or {}).get("permissions")
-    )
-    return menu_has_access(permissions, "menu.dashboard", write=True)
+    Everyone else always sees the layout assigned to their company (or the
+    default), even if they saved a personal layout in the past.
+    """
+    return await _can_manage_library(user)
 
 
 async def _can_manage_library(user: dict) -> bool:
@@ -101,10 +84,10 @@ async def _viewer_role_id(user: dict, company_id: int | None) -> int | None:
 
 
 async def _require_editable(user: dict, request: Request) -> None:
-    if not await _editable(user, request) and not await _can_manage_library(user):
+    if not await _editable(user, request):
         raise HTTPException(
             status_code=403,
-            detail="Dashboard editing requires Read/Write Dashboard access.",
+            detail="Only technicians and super admins can edit dashboard layouts.",
         )
 
 
@@ -247,7 +230,7 @@ async def dashboard_catalog(request: Request, user: dict = Depends(get_current_u
 
 async def _catalog_roles(user: dict, request: Request) -> list[dict[str, Any]]:
     """Roles a dashboard editor may limit tiles to."""
-    if not (await _editable(user, request) or await _can_manage_library(user)):
+    if not await _editable(user, request):
         return []
     return [
         {"id": int(role["id"]), "name": role["name"]}

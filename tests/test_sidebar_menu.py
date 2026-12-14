@@ -684,7 +684,7 @@ def test_help_and_reports_are_not_baseline_authenticated_menu_items():
         membership_data={},
     )
 
-    assert menu_access["menu.dashboard"] == "read"
+    assert "menu.dashboard" not in menu_access
     assert menu_access["menu.knowledge_base"] == "read"
     assert menu_access["menu.help"] == "none"
     assert menu_access["menu.reports"] == "none"
