@@ -1,0 +1,7 @@
+{
+  "guid": "34c10077-e523-49c3-a90c-2b901c5af401",
+  "occurred_at": "2026-12-14T03:55Z",
+  "change_type": "Improvement",
+  "summary": "Onboarding and offboarding workflows now always run on their schedule, so a leaver is never offboarded before the requested date and time; if that time has already passed the workflow still runs as soon as the request is approved.",
+  "content_hash": "240d0d1da967b4688ea1393575fc8dbecd35cedc5c5536af7dfbe02417913169"
+}
