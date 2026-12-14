@@ -14,6 +14,10 @@
   let assetId = null;
   let opener = null;
 
+  function assetIds() {
+    return String(assetId || '').split(',').filter(Boolean);
+  }
+
   function clearErrors() {
     modal.querySelectorAll('[data-asset-uninstall-error]').forEach((node) => { node.hidden = true; });
   }
@@ -28,7 +32,8 @@
     select.replaceChildren(new Option('None – uninstall straight away', ''));
     select.disabled = true;
     try {
-      const data = await window.MyPortalRmm.api('/api/rmm/scripts?asset_id=' + encodeURIComponent(assetId));
+      // Several devices (Bulk actions) share the scripts of the first one.
+      const data = await window.MyPortalRmm.api('/api/rmm/scripts?asset_id=' + encodeURIComponent(assetIds()[0]));
       (data.scripts || []).forEach((script) => {
         select.add(new Option(script.folder ? script.folder + ' / ' + script.name : script.name, String(script.id)));
       });
@@ -72,12 +77,21 @@
     clearErrors();
     if (!confirmBox.checked || !assetId) return;
     const rmm = window.MyPortalRmm;
+    const body = { offboarding_script_id: select.value ? Number(select.value) : null };
+    const send = (id) => rmm.api('/api/rmm/assets/' + encodeURIComponent(id) + '/uninstall', { method: 'POST', body: body });
+    const ids = assetIds();
     submit.disabled = true;
     try {
-      const result = await rmm.api('/api/rmm/assets/' + encodeURIComponent(assetId) + '/uninstall', {
-        method: 'POST',
-        body: { offboarding_script_id: select.value ? Number(select.value) : null },
-      });
+      if (ids.length > 1) {
+        const outcome = await window.MyPortalAssetBulk.runEach(ids, send);
+        if (!outcome.done) {
+          throw outcome.firstError;
+        }
+        close();
+        window.MyPortalAssetBulk.report('Uninstall queued', outcome);
+        return;
+      }
+      const result = await send(ids[0]);
       close();
       rmm.openResult(result.run_id);
     } catch (error) {

@@ -52,6 +52,36 @@
           </div>
         </div>
       </div>
+      {% if can_bulk_actions %}
+        {#- Bulk actions apply to the rows ticked in the first column. Each item names
+            what a device needs for it; asset_bulk_actions.js disables items none of
+            the selected devices can take and skips the ones that cannot. -#}
+        {%- set bulk_actions = [] -%}
+        {%- if rmm_actions -%}
+          {%- set _ = bulk_actions.append({"type": "section", "label": "RMM"}) -%}
+          {%- set _ = bulk_actions.append({"label": "Run script", "icon": action_icons.ref("script"), "attrs": {"data-asset-bulk": "run-script", "data-asset-bulk-needs": "rmm", "data-rmm-run-open": "", "data-rmm-run-assets": "", "aria-haspopup": "dialog", "aria-controls": "rmm-run-modal", "disabled": true}}) -%}
+          {%- set _ = bulk_actions.append({"label": "Execute command", "icon": action_icons.ref("command"), "attrs": {"data-asset-bulk": "command", "data-asset-bulk-needs": "command", "data-rmm-command-open": true, "data-rmm-command-asset": "", "data-rmm-command-name": "", "data-rmm-command-languages": "", "aria-haspopup": "dialog", "aria-controls": "rmm-command-modal", "disabled": true}}) -%}
+          {%- set _ = bulk_actions.append({"label": "Install package", "icon": action_icons.ref("package"), "attrs": {"data-asset-bulk": "package", "data-asset-bulk-needs": "windows", "data-choco-modal-open": true, "data-choco-modal-agents": "", "data-choco-modal-name": "", "aria-haspopup": "dialog", "aria-controls": "choco-install-modal", "disabled": true}}) -%}
+          {%- set _ = bulk_actions.append({"label": "Check in now", "icon": action_icons.ref("checkin"), "attrs": {"data-asset-bulk": "checkin", "data-asset-bulk-needs": "rmm", "disabled": true}}) -%}
+          {%- set _ = bulk_actions.append({"label": "Run health check", "icon": action_icons.ref("health"), "attrs": {"data-asset-bulk": "health-check", "data-asset-bulk-needs": "health", "disabled": true}}) -%}
+        {%- endif -%}
+        {%- if can_push_rmm_agent -%}
+          {%- set _ = bulk_actions.append({"type": "section", "label": "Agent maintenance"}) -%}
+          {%- set _ = bulk_actions.append({"label": "Upgrade agents", "icon": action_icons.ref("upgrade"), "attrs": {"data-asset-bulk": "upgrade", "data-asset-bulk-needs": "upgrade", "disabled": true}}) -%}
+          {%- set _ = bulk_actions.append({"label": "Repair RMM agent", "icon": action_icons.ref("repair"), "attrs": {"data-asset-bulk": "repair", "data-asset-bulk-needs": "push", "disabled": true}}) -%}
+        {%- endif -%}
+        {%- set _ = bulk_actions.append({"type": "section", "label": "Remote access"}) -%}
+        {%- set _ = bulk_actions.append({"label": "Wake on LAN", "icon": action_icons.ref("wake"), "attrs": {"data-asset-bulk": "wake", "data-asset-bulk-needs": "any", "disabled": true}}) -%}
+        {%- if is_super_admin -%}
+          {%- set _ = bulk_actions.append({"type": "section"}) -%}
+          {%- if rmm_actions %}{% set _ = bulk_actions.append({"label": "Uninstall agents", "variant": "danger", "icon": action_icons.ref("uninstall"), "attrs": {"data-asset-bulk": "uninstall", "data-asset-bulk-needs": "uninstall", "data-asset-uninstall": "", "data-asset-uninstall-name": "", "aria-haspopup": "dialog", "aria-controls": "asset-uninstall-modal", "disabled": true}}) %}{% endif -%}
+          {%- set _ = bulk_actions.append({"label": "Delete assets", "variant": "danger", "icon": action_icons.ref("delete"), "attrs": {"data-asset-bulk": "delete", "data-asset-bulk-needs": "any", "disabled": true}}) -%}
+        {%- endif -%}
+        <div class="asset-bulk" data-asset-bulk-bar>
+          <span class="asset-bulk__count" data-asset-bulk-count role="status" aria-live="polite">None selected</span>
+          {{ page_header_overflow("asset-bulk-actions", "Bulk actions", bulk_actions) }}
+        </div>
+      {% endif %}
     </div>
   </div>
 {% endblock %}
@@ -98,6 +128,11 @@
       <table class="table" id="assets-table" data-table data-table-id="assets">
         <thead>
           <tr>
+            {% if can_bulk_actions %}
+              <th scope="col" class="table__select" data-mobile-priority="essential">
+                <input type="checkbox" aria-label="Select all assets shown" data-asset-select-all />
+              </th>
+            {% endif %}
             {% for column in columns %}
               {% set mobile_priority = column.priority %}
               <th
@@ -114,7 +149,20 @@
         </thead>
         <tbody>
           {% for asset in assets %}
-            <tr id="asset-{{ asset.id }}" data-asset-id="{{ asset.id }}" data-asset-name="{{ (asset.name or asset.hostname or ('Asset ' ~ asset.id)) | e }}">
+            <tr id="asset-{{ asset.id }}" data-asset-id="{{ asset.id }}" data-asset-name="{{ (asset.name or asset.hostname or ('Asset ' ~ asset.id)) | e }}"
+              {%- if can_bulk_actions %}
+                {%- if asset.rmm_actions %} data-bulk-rmm="1" data-bulk-agent-id="{{ asset.rmm_agent_id or '' }}" data-bulk-languages="{{ asset.rmm_command_languages or '' }}"{% endif %}
+                {%- if asset.rmm_windows %} data-bulk-windows="1"{% endif %}
+                {%- if asset.can_push_rmm_agent %} data-bulk-push="1"{% endif %}
+                {%- if asset.can_push_rmm_agent and asset.rmm_actions %} data-bulk-upgrade="1"{% endif %}
+                {%- if asset.can_health_check and asset.health_check_ready %} data-bulk-health="1"{% endif %}
+                {%- if asset.rmm_uninstall %} data-bulk-uninstall="1"{% endif %}
+              {%- endif %}>
+              {% if can_bulk_actions %}
+                <td class="table__select" data-label="Select" data-mobile-priority="essential">
+                  <input type="checkbox" value="{{ asset.id }}" aria-label="Select {{ asset.name or asset.hostname or ('asset ' ~ asset.id) }}" data-asset-select />
+                </td>
+              {% endif %}
               {% for column in columns %}
                 {% set key = column.key %}
                 {% set value = asset.get(key) %}
@@ -350,6 +398,7 @@
   {{ super() }}
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/assets.js') }}" defer></script>
+  {% if can_bulk_actions %}<script src="{{ static_url('/static/js/asset_bulk_actions.js') }}" defer></script>{% endif %}
   {% if can_wake %}<script src="{{ static_url('/static/js/wol.js') }}" defer></script>{% endif %}
   {% if can_push_rmm_agent %}<script src="{{ static_url('/static/js/rmm_agent_deploy.js') }}" defer></script>{% endif %}
   {% if rmm_actions %}<script src="{{ static_url('/static/js/rmm_scripts.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_remote_control.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_command.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_tray_repair.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_choco_picker.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_choco_install.js') }}" defer></script>{% if is_super_admin %}<script src="{{ static_url('/static/js/asset_uninstall.js') }}" defer></script>{% endif %}{% endif %}

@@ -19,9 +19,17 @@
   });
   const device = modal.querySelector('[data-choco-modal-device]');
   let opener = null;
+  // RMM agent IDs chosen in the Assets list's Bulk actions menu; null for one device.
+  let bulkAgents = null;
 
   // The Assets list shares one modal between its rows: point it at the row's device.
   function useDevice(trigger) {
+    bulkAgents = null;
+    if (trigger.hasAttribute('data-choco-modal-agents')) {
+      bulkAgents = (trigger.getAttribute('data-choco-modal-agents') || '').split(',').map(Number).filter(Boolean);
+      if (device) device.textContent = trigger.getAttribute('data-choco-modal-name') || 'the selected devices';
+      return;
+    }
     if (!trigger.hasAttribute('data-choco-modal-asset')) return;
     form.action = '/rmm/assets/' + encodeURIComponent(trigger.getAttribute('data-choco-modal-asset')) + '/software/install';
     if (device) device.textContent = trigger.getAttribute('data-choco-modal-name') || 'this device';
@@ -61,5 +69,47 @@
       return;
     }
     packageInput.value = value;
+    if (bulkAgents) {
+      event.preventDefault();
+      pushToMany(value);
+    }
   });
+
+  function checked(name) {
+    const box = form.querySelector('input[type="checkbox"][name="' + name + '"]');
+    return Boolean(box && box.checked);
+  }
+
+  async function pushToMany(packageId) {
+    const submit = form.querySelector('button[type="submit"]');
+    const mode = form.querySelector('[name="mode"]');
+    const version = form.querySelector('[name="version"]');
+    submit.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await window.MyPortalRmm.api('/api/rmm/chocolatey/push', {
+        method: 'POST',
+        body: {
+          package_ids: [packageId],
+          mode: mode ? mode.value : 'install',
+          version: version && version.value.trim() ? version.value.trim() : null,
+          force: checked('force'),
+          ignore_checksums: checked('ignore_checksums'),
+          ignore_pending_reboots: checked('ignore_pending_reboots'),
+          agent_ids: bulkAgents,
+        },
+      });
+      close();
+      const parts = [(mode ? mode.value : 'install').replace(/^./, (c) => c.toUpperCase()) + ' of ' + packageId
+        + ' queued on ' + result.queued + ' device' + (result.queued === 1 ? '' : 's') + '.'];
+      if (result.not_needed) parts.push(result.not_needed + ' had nothing to do.');
+      (result.problems || []).forEach((problem) => parts.push((problem.hostname || 'A device') + ': ' + problem.detail));
+      window.MyPortalAssetBulk.notify(parts.join(' '), (result.problems || []).length ? 'warning' : 'success');
+    } catch (failure) {
+      error.textContent = failure.message || 'Could not push the package.';
+      error.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  }
 })();

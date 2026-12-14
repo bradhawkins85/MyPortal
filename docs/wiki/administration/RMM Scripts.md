@@ -1000,6 +1000,30 @@ the device's **Actions** menu on **Assets**:
   the corner of the page follows the session until it opens.
 - **RMM agent and install history**: the device's Scripts card.
 
+### Bulk actions on the Assets list
+
+Super admins and technicians (helpdesk technicians with write access to assets) get a
+checkbox column at the far left of **Assets**. Tick devices, or use the header checkbox to
+select every row shown, then choose an action from **Bulk actions** in the page header:
+
+| Action | Applies to | How it runs |
+|---|---|---|
+| Run script | Devices with the RMM agent | Opens the run editor with every selected device chosen. |
+| Execute command | Devices with the RMM agent | One command form; it goes to the selected devices that offer the chosen shell. |
+| Install package | Windows devices with the RMM agent | One Chocolatey form, pushed through `POST /api/rmm/chocolatey/push`. |
+| Check in now | Devices with the RMM agent | `POST /api/rmm/assets/{id}/checkin` per device. |
+| Run health check | Devices with the RMM agent and the tray app | `POST /api/assets/{id}/health-checks` per device. |
+| Upgrade agents, Repair RMM agent | Devices whose tray app can take the RMM agent | The same agent pushes as the row menu. |
+| Wake on LAN | Any device | `POST /api/wol/assets/{id}/wake` per device. |
+| Uninstall agents | Devices with the RMM agent (super admins only) | One uninstall form, queued per device. |
+| Delete assets | Any device (super admins only) | `DELETE /assets/{id}` per device. |
+
+Each action goes to the same endpoint as the row's own menu item, once per device, so the
+usual permission checks, audit entries and run history apply to every device. Items that none
+of the selected devices can take are disabled; devices that cannot take an action are skipped
+and named in the confirmation. A notice afterwards lists how many devices the action reached
+and why any failed.
+
 To install it by hand, as an administrator:
 
 ```text
