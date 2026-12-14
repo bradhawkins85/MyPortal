@@ -280,7 +280,7 @@
   const SIDEBAR_GROUP_KEY_PREFIX = '__group__:';
   const enabledModules = layoutData.enabledModules || {};
   const sidebarItemRegistry = new Map();
-  let activeSidebarPreferences = { navigation_style: 'top', role_switcher_display: 'full', top_menu_labels: 'auto', order: [], hidden: [], groups: [] };
+  let activeSidebarPreferences = { navigation_style: 'top', role_switcher_display: 'full', top_menu_labels: 'always', order: [], hidden: [], groups: [] };
   const sidebarDefaultPreferences = layoutData.sidebarDefaultPreferences || { order: [], hidden: [], groups: [] };
 
   // Shared with the profile page editor so both render the same glyphs.
@@ -567,7 +567,7 @@
     document.body.classList.remove('navigation--top-compact');
     syncTopMenuLabels(false);
     let compactTopMenu = false;
-    if (useTopNavigation && sidebarMenuRoot && activeSidebarPreferences.top_menu_labels !== 'always') {
+    if (useTopNavigation && sidebarMenuRoot && activeSidebarPreferences.top_menu_labels === 'fit') {
       const items = Array.from(sidebarMenuRoot.children).filter((item) => item.getClientRects().length);
       const style = window.getComputedStyle(sidebarMenuRoot);
       const gap = parseFloat(style.columnGap) || 0;
@@ -621,9 +621,8 @@
       role_switcher_display: ['full', 'icon', 'hidden'].includes(preferences?.role_switcher_display)
         ? preferences.role_switcher_display
         : 'full',
-      top_menu_labels: ['auto', 'always'].includes(preferences?.top_menu_labels)
-        ? preferences.top_menu_labels
-        : 'auto',
+      // Labels default to on; only an explicit 'fit' collapses them to icons.
+      top_menu_labels: preferences?.top_menu_labels === 'fit' ? 'fit' : 'always',
       order: Array.isArray(preferences?.order) ? preferences.order : [],
       hidden: Array.isArray(preferences?.hidden) ? preferences.hidden : [],
       groups: Array.isArray(preferences?.groups) ? preferences.groups : [],

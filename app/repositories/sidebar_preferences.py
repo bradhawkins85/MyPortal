@@ -179,11 +179,13 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
 
 
 ROLE_SWITCHER_DISPLAY_MODES = ("full", "icon", "hidden")
-# Top-menu label modes. "auto" shows full labels on high-resolution displays
-# but collapses the top menu to icons only (with hover tooltips) on standard
-# resolution displays (1080p or lower) where the labelled menu overflows the
-# screen. "always" keeps the labels visible at every resolution.
-TOP_MENU_LABEL_MODES = ("auto", "always")
+# Top-menu label modes. "always" (the default) keeps the labels visible at
+# every resolution. "fit" collapses the top menu to icons only (with hover
+# tooltips) when the labelled menu would overflow the screen. "auto" was the
+# old default and was saved for every user, so it cannot be told apart from a
+# deliberate choice: it is read as the new default, "always".
+TOP_MENU_LABEL_MODES = ("always", "fit")
+DEFAULT_TOP_MENU_LABELS = "always"
 
 
 def build_default_sidebar_preferences() -> dict[str, Any]:
@@ -200,7 +202,7 @@ def build_default_sidebar_preferences() -> dict[str, Any]:
         "version": SIDEBAR_LAYOUT_VERSION,
         "navigation_style": "top",
         "role_switcher_display": "full",
-        "top_menu_labels": "auto",
+        "top_menu_labels": DEFAULT_TOP_MENU_LABELS,
         "order": order,
         "hidden": [],
         "groups": groups,
@@ -224,7 +226,7 @@ def _coerce_preferences(payload: Any) -> dict[str, Any]:
             "version": SIDEBAR_LAYOUT_VERSION,
             "navigation_style": "top",
             "role_switcher_display": "full",
-            "top_menu_labels": "auto",
+            "top_menu_labels": DEFAULT_TOP_MENU_LABELS,
             "order": [],
             "hidden": [],
             "groups": [],
@@ -236,11 +238,11 @@ def _coerce_preferences(payload: Any) -> dict[str, Any]:
     role_switcher_display = payload.get("role_switcher_display")
     if role_switcher_display not in ROLE_SWITCHER_DISPLAY_MODES:
         role_switcher_display = "full"
-    # Standard-resolution displays get an icon-only top menu unless the user
-    # asked for the labels at every resolution.
+    # Labels show at every resolution unless the user chose to fit the menu
+    # to the available space.
     top_menu_labels = payload.get("top_menu_labels")
     if top_menu_labels not in TOP_MENU_LABEL_MODES:
-        top_menu_labels = "auto"
+        top_menu_labels = DEFAULT_TOP_MENU_LABELS
 
     order_values = payload.get("order") if isinstance(payload.get("order"), list) else []
     hidden_values = payload.get("hidden") if isinstance(payload.get("hidden"), list) else []

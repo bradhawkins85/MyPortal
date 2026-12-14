@@ -27,7 +27,7 @@ def browser():
 
 
 @pytest.mark.parametrize("style", ["top", "sidebar"])
-@pytest.mark.parametrize("labels", ["auto", "always"])
+@pytest.mark.parametrize("labels", ["fit", "always"])
 def test_mobile_navigation_portrait_landscape_and_desktop(browser, style, labels):
     from playwright.sync_api import expect
 
@@ -118,7 +118,7 @@ def test_mobile_navigation_portrait_landscape_and_desktop(browser, style, labels
 def test_top_menu_labels_follow_available_space(browser, screen_height):
     from playwright.sync_api import expect
 
-    preferences = {"navigation_style": "top", "top_menu_labels": "auto"}
+    preferences = {"navigation_style": "top", "top_menu_labels": "fit"}
     env = Environment(loader=FileSystemLoader(ROOT / "app/templates"), autoescape=True)
     env.globals.update(static_url=lambda path: path, feature_pack_available=lambda name: False,
                        sidebar_default_preferences=lambda: preferences)

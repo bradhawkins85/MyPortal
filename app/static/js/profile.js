@@ -587,12 +587,9 @@
     roleSwitcherDisplayInputs.forEach((input) => { input.checked = input.value === roleSwitcherDisplay; });
   };
   const topMenuLabelsInput = root.querySelector('input[name="top-menu-labels"]');
-  const TOP_MENU_LABEL_MODES = ['auto', 'always'];
-  let topMenuLabels = 'auto';
+  let topMenuLabels = 'always';
   const syncTopMenuLabelsInput = (preferences) => {
-    topMenuLabels = TOP_MENU_LABEL_MODES.includes(preferences?.top_menu_labels)
-      ? preferences.top_menu_labels
-      : 'auto';
+    topMenuLabels = preferences?.top_menu_labels === 'fit' ? 'fit' : 'always';
     if (topMenuLabelsInput) topMenuLabelsInput.checked = topMenuLabels === 'always';
   };
   const sidebarResetButton = root.querySelector('[data-sidebar-reset]');
@@ -1350,7 +1347,7 @@
     }));
 
     topMenuLabelsInput?.addEventListener('change', () => {
-      topMenuLabels = topMenuLabelsInput.checked ? 'always' : 'auto';
+      topMenuLabels = topMenuLabelsInput.checked ? 'always' : 'fit';
       setSidebarDirty(true);
     });
 
