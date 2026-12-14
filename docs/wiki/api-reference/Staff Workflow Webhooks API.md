@@ -106,8 +106,24 @@ secret, even when sent in `values`. Up to 50 values (32 KB) may be sent.
 ```
 
 The workflow resumes immediately; the response (`202`) reports the resulting state, for example
-`completed`, or `waiting_external` if it paused again at a later step. Later steps can then use
+`completed`, or `waiting_external` if it paused again at a later step. A call that arrives before
+the workflow reaches its Pause For Webhook step reports `held` (see below). Later steps can then use
 `${vars.ad_username}` or send `${vars.ad_password}` in an email or credential share step.
+
+### Calling the webhook from a Run Script step
+
+A **Run Script** step runs an RMM script on one of the company's devices and holds the workflow until
+the script finishes: the workflow continues on one of the step's *continue* exit codes (`0` by
+default) and the step fails on a *stop* exit code. Any other exit code either fails the step or, when
+the step is set to, runs the script again after a wait until the step's time limit.
+
+A Pause For Webhook step after a Run Script step still waits for its webhook. The script may call
+that webhook itself (for example to return the account it created): while a Run Script step is still
+running, or the workflow has not yet reached the Pause For Webhook step, the call is recorded and the
+response reports the state `held`. The workflow does not resume early. Once the script has finished
+and the workflow reaches the Pause For Webhook step, the step uses the held call (its values, or its
+`failed` outcome) and carries on without pausing. If nothing called the webhook, the step pauses as
+usual.
 
 ## PowerShell example
 

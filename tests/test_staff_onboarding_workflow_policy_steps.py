@@ -338,6 +338,11 @@ async def test_execute_policy_steps_wait_checkpoint_returns_pause(monkeypatch):
         workflows.workflow_repo, "create_external_checkpoint", checkpoint_mock
     )
     monkeypatch.setattr(
+        workflows.workflow_repo,
+        "get_latest_external_checkpoint_for_webhook",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
         workflows.workflow_repo, "update_execution_state", update_state_mock
     )
 

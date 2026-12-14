@@ -512,6 +512,16 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        if not self._scheduler.get_job("staff-workflow-script-runner"):
+            self._scheduler.add_job(
+                self._run_staff_workflow_script_runner,
+                "interval",
+                seconds=30,
+                id="staff-workflow-script-runner",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("service-status-ai-lookup"):
             self._scheduler.add_job(
                 self._run_service_status_ai_lookup,
@@ -920,6 +930,19 @@ class SchedulerService:
                     "Staff workflow license resume runner processed executions",
                     **result,
                 )
+
+    async def _run_staff_workflow_script_runner(self) -> None:
+        """Resume workflows whose Run Script step has finished, retries or timed out."""
+        async with db.acquire_lock(
+            "staff_workflow_script_runner", timeout=1
+        ) as lock_acquired:
+            if not lock_acquired:
+                return
+            result = (
+                await staff_onboarding_workflows_service.process_waiting_script_steps()
+            )
+            if result.get("resumed", 0) or result.get("skipped", 0):
+                log_info("Staff workflow script runner processed executions", **result)
 
     async def _run_service_status_ai_lookup(self) -> None:
         """Run AI lookups for service status monitors with distributed lock."""

@@ -50,6 +50,7 @@
     integrations: 'I',
     web: 'W',
     flow: 'P',
+    rmm: 'D',
     records: 'R',
   };
 

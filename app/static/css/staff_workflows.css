@@ -17,6 +17,7 @@
   --swf-cat-integrations: var(--hf-accent-strong);
   --swf-cat-web: var(--hf-muted);
   --swf-cat-flow: var(--hf-warning);
+  --swf-cat-rmm: var(--hf-accent-strong);
   --swf-cat-records: var(--hf-muted);
   display: flex;
   flex-direction: column;
@@ -385,6 +386,7 @@
 .swf-cat-icon--integrations { --swf-icon-color: var(--swf-cat-integrations); }
 .swf-cat-icon--web { --swf-icon-color: var(--swf-cat-web); }
 .swf-cat-icon--flow { --swf-icon-color: var(--swf-cat-flow); }
+.swf-cat-icon--rmm { --swf-icon-color: var(--swf-cat-rmm); }
 .swf-cat-icon--records { --swf-icon-color: var(--swf-cat-records); }
 .swf-cat-icon--trigger { --swf-icon-color: var(--hf-accent); }
 .swf-cat-icon--end { --swf-icon-color: var(--hf-success); }

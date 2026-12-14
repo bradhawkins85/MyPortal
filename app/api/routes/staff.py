@@ -1175,7 +1175,10 @@ async def list_pending_workflow_webhooks(
         "the request body must include the matching postKey before the workflow resumes. "
         "Send staffId to choose which paused workflow to resume. Optional values and "
         "secretValues become workflow variables (${vars.<name>}) for later steps; "
-        "set outcome to 'failed' (with error) to fail the workflow instead."
+        "set outcome to 'failed' (with error) to fail the workflow instead. A call made "
+        "before the workflow reaches this step (for example by the script of an earlier "
+        "Run Script step that is still running) is recorded and reported as 'held'; the "
+        "step then uses it once the workflow gets there."
     ),
 )
 async def confirm_workflow_webhook(

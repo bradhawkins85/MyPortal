@@ -91,6 +91,8 @@
     Check
   {%- elif run.run_source == 'ticket' -%}
     Ticket automation
+  {%- elif run.run_source == 'staff_workflow' -%}
+    Staff workflow
   {%- elif run.run_source == 'tray_repair' -%}
     Tray agent repair{% if run.requested_by_email %} <span class="text-muted">({{ run.requested_by_email }})</span>{% endif %}
   {%- elif run.run_source == 'agent_uninstall' -%}
