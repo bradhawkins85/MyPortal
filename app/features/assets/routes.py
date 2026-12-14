@@ -335,6 +335,9 @@ async def assets_page(request: Request):
         user, membership, "menu.assets"
     )
     can_wake = can_write_assets and await main_module._is_helpdesk_technician(user, request)
+    # Super admins and technicians select rows for bulk actions; each action's
+    # own endpoint still checks its permission (delete and uninstall: super admins).
+    can_bulk_actions = can_wake
 
     rows = await asset_repo.list_company_assets(company_id)
     # A technician-maintained status is never replaced by a sync or tray value.
@@ -634,6 +637,7 @@ async def assets_page(request: Request):
             )
             record["rmm_tray_repair"] = bool(rmm_agent.get("tray_repair"))
             record["rmm_uninstall"] = bool(rmm_agent.get("uninstall"))
+            record["rmm_agent_id"] = rmm_agent.get("agent_id")
             record["can_health_check"] = can_health_check
             record["health_check_ready"] = bool(tray_device)
         if show_health_score and record.get("id"):
@@ -731,6 +735,7 @@ async def assets_page(request: Request):
         "can_export_assets": can_export_assets,
         "can_write_assets": can_write_assets,
         "can_wake": can_wake,
+        "can_bulk_actions": can_bulk_actions and bool(prepared),
         "is_super_admin": bool(user.get("is_super_admin")),
         "can_push_rmm_agent": any(bool(asset.get("can_push_rmm_agent")) for asset in prepared),
         "rmm_actions": rmm_actions,

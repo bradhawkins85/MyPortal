@@ -3082,6 +3082,18 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   position: relative;
 }
 
+.asset-bulk {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+}
+
+.asset-bulk__count {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm, 0.875rem);
+  white-space: nowrap;
+}
+
 .asset-columns__toggle {
   display: inline-flex;
   align-items: center;

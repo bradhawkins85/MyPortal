@@ -252,6 +252,7 @@ async def company_agent_details(company_id: int) -> dict[int, dict[str, Any]]:
             "command_languages": rmm_commands.languages_for(agent),
             "tray_repair": rmm_tray_repair.supported(agent),
             "uninstall": rmm_agent_uninstall.supported(agent),
+            "agent_id": agent.get("id"),
         }
         for asset_id, agent in agents.items()
     }
@@ -811,12 +812,7 @@ async def run_script_api(
     return result
 
 
-@router.post("/rmm/assets/{asset_id:int}/checkin", summary="Queue a one-off full agent check-in")
-async def checkin_now(asset_id: int, request: Request):
-    context = await _context(request, write=True, asset_id=asset_id)
-    if isinstance(context, RedirectResponse):
-        return context
-    user, _company, company_id, _can_run = context
+async def _queue_checkin(asset_id: int, request: Request, user: dict[str, Any], company_id: int) -> int:
     agent = await rmm_repo.get_asset_agent(asset_id)
     if not agent or int(agent.get("company_id") or 0) != int(company_id):
         raise HTTPException(404, "No RMM agent is installed on this device.")
@@ -831,7 +827,24 @@ async def checkin_now(asset_id: int, request: Request):
         logger.warning("Tray check-in wakeup failed for asset {asset}: {error}", asset=asset_id, error=str(exc))
     await audit_service.record(action="rmm.checkin.queued", request=request, user_id=user.get("id"),
         entity_type="asset", entity_id=asset_id, metadata={"company_id": company_id, "run_id": run_id})
+    return run_id
+
+
+@router.post("/rmm/assets/{asset_id:int}/checkin", summary="Queue a one-off full agent check-in")
+async def checkin_now(asset_id: int, request: Request):
+    context = await _context(request, write=True, asset_id=asset_id)
+    if isinstance(context, RedirectResponse):
+        return context
+    user, _company, company_id, _can_run = context
+    run_id = await _queue_checkin(asset_id, request, user, company_id)
     return flash_redirect(f"/assets/{asset_id}#scripts", f"Full check-in queued as task #{run_id}. View its progress in run history. The normal reporting schedule is unchanged.", "success")
+
+
+@router.post("/api/rmm/assets/{asset_id:int}/checkin", summary="Queue a one-off full agent check-in (JSON)")
+async def checkin_now_api(asset_id: int, request: Request):
+    user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    run_id = await _queue_checkin(asset_id, request, user, company_id)
+    return {"run_id": run_id}
 
 
 class CommandRequest(BaseModel):

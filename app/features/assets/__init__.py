@@ -20,7 +20,7 @@ from .routes import router as assets_router
 
 PACK = FeaturePack(
     slug="assets",
-    version="1.28.1",
+    version="1.29.0",
     routers=(assets_router,),
 )
 

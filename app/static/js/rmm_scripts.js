@@ -168,7 +168,7 @@
 
   // mode: 'run' pushes the script now; 'schedule' and 'onboarding' save it
   // with its values for later (on /rmm/automation). item is the record being edited.
-  const state = { detail: null, dirty: false, done: false, scriptsLoaded: false, mode: 'run', item: null, onSaved: null };
+  const state = { detail: null, dirty: false, done: false, scriptsLoaded: false, mode: 'run', item: null, onSaved: null, preselect: null };
 
   const rulesField = runModal.querySelector('[data-rmm-rules-field]');
   const targeting = window.MyPortalRmmTargeting ? window.MyPortalRmmTargeting.create({
@@ -612,7 +612,7 @@
       const item = el('li', { className: 'rmm-device', 'data-search': ((agent.asset_name || '') + ' ' + (agent.hostname || '') + ' ' + (agent.os || '')).toLowerCase() });
       const box = el('input', { type: 'checkbox', id: id, value: agent.asset_id });
       const chosen = state.item && (state.mode === 'schedule' || state.mode === 'run')
-        ? (state.item.asset_ids || []).map(Number) : [Number(config.asset_id)];
+        ? (state.item.asset_ids || []).map(Number) : (state.preselect || [Number(config.asset_id)]);
       if (chosen.includes(Number(agent.asset_id))) {
         box.checked = true;
       }
@@ -832,8 +832,13 @@
     const opener = event.target.closest('[data-rmm-run-open]');
     if (opener && config.can_run) {
       event.preventDefault();
-      // The Assets list opens the editor from each row, with that device chosen.
-      if (opener.hasAttribute('data-rmm-run-asset')) {
+      // The Assets list opens the editor from each row, with that device chosen,
+      // or from its Bulk actions menu with every selected device chosen.
+      state.preselect = null;
+      if (opener.hasAttribute('data-rmm-run-assets')) {
+        state.preselect = (opener.getAttribute('data-rmm-run-assets') || '').split(',').map(Number).filter(Boolean);
+        config.asset_id = null;
+      } else if (opener.hasAttribute('data-rmm-run-asset')) {
         config.asset_id = Number(opener.getAttribute('data-rmm-run-asset')) || null;
       } else {
         config.asset_id = pageAssetId;
