@@ -1,0 +1,7 @@
+{
+  "guid": "bda7d573-6a5c-4fd7-87bd-7074f7f6a512",
+  "occurred_at": "2026-12-14T05:14Z",
+  "change_type": "Feature",
+  "summary": "Added Microsoft 365 license reports for dashboard Status text tiles: show whether a company holds Business Premium (SPB), whether it holds SPB or Entra ID P1, and flag staff who have neither assigned.",
+  "content_hash": "c257e6448396b72c5dace386d97af07986cda86daa477667c7efeed9404f93a2"
+}
