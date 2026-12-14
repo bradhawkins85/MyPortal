@@ -854,6 +854,83 @@ async def _attempt_step(
     )
 
 
+_BUILD_VARIABLE_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,99}$")
+# Names the engine fills itself; a built variable must not overwrite them.
+_RESERVED_VARIABLE_NAMES = frozenset(
+    {
+        "company_id",
+        "company_name",
+        "staff_id",
+        "staff_email",
+        "staff_custom_fields",
+        "staff_first_name",
+        "staff_last_name",
+        "staff_full_name",
+        "requestor_email",
+    }
+)
+_RESERVED_VARIABLE_PREFIXES = (
+    "staff.",
+    "system.",
+    "now.",
+    "custom_fields.",
+    "staff_custom_fields.",
+    "offboarding.",
+)
+
+
+def _build_variable_output_name(step: Mapping[str, Any]) -> str:
+    name = str(step.get("output_var") or "").strip()
+    if not name:
+        raise WorkflowStepError("Build variable needs a variable name to save the value as")
+    if not _BUILD_VARIABLE_NAME_PATTERN.fullmatch(name) or ".." in name or name.endswith("."):
+        raise WorkflowStepError(
+            f"'{name}' is not a valid variable name; use letters, numbers, dots, dashes and underscores"
+        )
+    lowered = name.lower()
+    if lowered in _RESERVED_VARIABLE_NAMES or lowered.startswith(_RESERVED_VARIABLE_PREFIXES):
+        raise WorkflowStepError(
+            f"'{name}' is a built-in variable name; choose a different name"
+        )
+    return name
+
+
+def _run_build_variable_step(step: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the step's already-resolved value under its chosen variable name."""
+
+    name = _build_variable_output_name(step)
+    raw_value = step.get("value")
+    if isinstance(raw_value, (dict, list)):
+        raise WorkflowStepError("Build variable value must be text")
+    value = "" if raw_value is None else str(raw_value).strip()
+    if _VAR_PATTERN.search(value):
+        raise WorkflowStepError(
+            "Build variable could not work out every part of its value; check the variable functions",
+            request_payload={"output_var": name},
+        )
+    if not value and not _step_flag(step, "allow_empty", False):
+        raise WorkflowStepError(
+            f"Build variable '{name}' worked out empty; turn on 'Allow an empty result' if that is expected",
+            request_payload={"output_var": name},
+        )
+    return {name: value}
+
+
+def _build_variable_is_secret(
+    raw_step: Mapping[str, Any], *, secret_vars: Iterable[str]
+) -> bool:
+    if _step_flag(raw_step, "secret", False):
+        return True
+    known_secrets = {str(name) for name in secret_vars}
+    for match in _VAR_PATTERN.finditer(str(raw_step.get("value") or "")):
+        referenced = match.group(1)
+        if _is_secret_var(referenced) or referenced in known_secrets:
+            return True
+        if any(referenced.startswith(f"{name}.") for name in known_secrets):
+            return True
+    return False
+
+
 def _is_secret_var(name: str) -> bool:
     lowered = name.strip().lower()
     return any(token in lowered for token in _SECRET_KEY_TOKENS)
@@ -2440,6 +2517,9 @@ async def _execute_policy_step(
             "subject": subject,
             "provider_metadata": provider_metadata or {},
         }
+
+    if step_type == "build_variable":
+        return _run_build_variable_step(step)
 
     if step_type == "generate_password":
         pw_length = max(8, min(int(step.get("length") or 16), 128))
@@ -4392,6 +4472,16 @@ async def _execute_policy_steps(
                 ).strip()
                 if generated_output:
                     step_secret_vars.add(generated_output)
+            build_variable_secret_name: str | None = None
+            if str(effective_precheck_step.get("type") or "").strip().lower() == "build_variable":
+                if _build_variable_is_secret(step, secret_vars=secret_vars):
+                    build_variable_secret_name = (
+                        str(effective_precheck_step.get("output_var") or "").strip() or None
+                    )
+                if build_variable_secret_name:
+                    step_secret_vars.add(build_variable_secret_name)
+                    if isinstance(request_payload, dict):
+                        request_payload = {**request_payload, "value": _REDACTED}
             if str(effective_precheck_step.get("type") or "").strip().lower() == "share_myportal_credential":
                 # A standing portal URL is harmless, but treating every share URL
                 # as sensitive prevents external bearer URLs entering logs/tickets.
@@ -4482,7 +4572,13 @@ async def _execute_policy_steps(
             ).strip()
             if generated_output:
                 secret_vars.add(generated_output)
+        if build_variable_secret_name:
+            secret_vars.add(build_variable_secret_name)
+            context_patch["secret_vars"].append(build_variable_secret_name)
         output_var = str(effective_step.get("output_var") or "").strip()
+        if output_var and str(effective_step.get("type") or "").strip().lower() == "build_variable":
+            # The step's outputs already hold the value under this name.
+            output_var = ""
         if output_var:
             vars_map[output_var] = step_outputs
             context_patch["vars"][output_var] = step_outputs
@@ -4503,7 +4599,7 @@ async def _execute_policy_steps(
                 if key in {"generated_password", "secret", "token"}:
                     secret_vars.add(key)
                 vars_map[key] = value
-                if _is_secret_var(key):
+                if _is_secret_var(key) or key == build_variable_secret_name:
                     context_patch["secret_vars"].append(key)
                 else:
                     context_patch["vars"][key] = value

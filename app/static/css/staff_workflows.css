@@ -12,6 +12,7 @@
   --swf-cat-m365: var(--hf-accent);
   --swf-cat-tickets: var(--hf-warning);
   --swf-cat-email: var(--hf-success);
+  --swf-cat-variables: var(--hf-success);
   --swf-cat-passwords: var(--hf-danger);
   --swf-cat-integrations: var(--hf-accent-strong);
   --swf-cat-web: var(--hf-muted);
@@ -379,6 +380,7 @@
 .swf-cat-icon--m365 { --swf-icon-color: var(--swf-cat-m365); }
 .swf-cat-icon--tickets { --swf-icon-color: var(--swf-cat-tickets); }
 .swf-cat-icon--email { --swf-icon-color: var(--swf-cat-email); }
+.swf-cat-icon--variables { --swf-icon-color: var(--swf-cat-variables); }
 .swf-cat-icon--passwords { --swf-icon-color: var(--swf-cat-passwords); }
 .swf-cat-icon--integrations { --swf-icon-color: var(--swf-cat-integrations); }
 .swf-cat-icon--web { --swf-icon-color: var(--swf-cat-web); }
