@@ -1,0 +1,7 @@
+{
+  "guid": "ddc3c7a1-d9ff-4a42-b129-b78acd68978e",
+  "occurred_at": "2026-12-14T02:22Z",
+  "change_type": "Feature",
+  "summary": "Dashboard tiles can show a button with a custom label and link, and count tiles can send users to a different page depending on whether the result is below, equal to or above the target.",
+  "content_hash": "ed588c04892f53fa813c8258e5f6606ed254d87d010cffab25aea867354a68ec"
+}

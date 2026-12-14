@@ -1,0 +1,7 @@
+{
+  "guid": "e6b5e7ac-9c64-4ad0-ae48-553c1d53ad8c",
+  "occurred_at": "2026-12-14T02:22Z",
+  "change_type": "Feature",
+  "summary": "Admins and technicians can save, duplicate and switch between named dashboard layouts, assign them to companies, and pick a default layout for companies with nothing assigned.",
+  "content_hash": "b0a05d9551908af65b36ddf555a3287c52ee259fabed78c673bfe6124d1805cb"
+}
