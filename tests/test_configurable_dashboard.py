@@ -670,3 +670,19 @@ def test_dashboard_modals_wire_close_controls():
         assert "data-modal-close" in template[start:end if end != -1 else None]
     assert "[dialog, libraryModal, saveAsModal, assignModal].forEach(modal => {" in script
     assert "event.target.closest('[data-modal-close]')" in script
+
+
+def test_edit_mode_shows_screen_resolution_guides():
+    template = Path("app/templates/dashboard.html").read_text()
+    dashboard = Path("app/static/js/dashboard.js").read_text()
+    guides = Path("app/static/js/dashboard_screen_guides.js").read_text()
+
+    assert 'data-dashboard-screens aria-labelledby="dashboard-screens-title" hidden' in template
+    assert '<script src="/static/js/dashboard_screen_guides.js" defer></script>' in template
+    # The dashboard announces each render so guides follow edit mode and layout changes.
+    assert "new CustomEvent('dashboard:rendered', {detail: {editable}})" in dashboard
+    assert "app.addEventListener('dashboard:relayout'" in dashboard
+    for size in ("1280x720", "1366x768", "1920x1080", "2560x1440", "3840x2160"):
+        assert f"id: '{size}'" in guides
+    assert "bar.hidden = !active;" in guides
+    assert "localStorage.setItem(STORAGE_KEY" in guides
