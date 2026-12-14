@@ -35,8 +35,11 @@ add its client ID and client secret to `.env`:
 ```
 CURRICULA_API_KEY=<OAuth2 client ID>
 CURRICULA_API_SECRET=<OAuth2 client secret>
-CURRICULA_BASE_URL=https://dev.curricula.com/api/v1
+CURRICULA_BASE_URL=https://mycurricula.com/api/v1
 ```
+
+Use `https://dev.curricula.com/api/v1` only for Curricula's development
+sandbox; production Partner Centre credentials do not work there.
 
 If Huntress supplies a tenant-specific API URL, use that as
 `CURRICULA_BASE_URL`. MyPortal derives both OAuth2 endpoints from that URL by
@@ -52,9 +55,19 @@ secret as HTTP Basic credentials. It then sends the returned access token as
 `Authorization: Bearer ...` on every Curricula API request. Tokens and secrets
 are never stored in the database or written to logs.
 
-In each company's edit page, set **Huntress SAT account ID** to the child
-account ID used in the learner URL. This is distinct from the Huntress
-organisation ID used by EDR and other product endpoints.
+Curricula account IDs are hashed strings such as `yJ4v65rAVnxW`, not the
+numeric IDs shown in the Huntress portal. At each sync MyPortal checks the
+company's **Huntress SAT account ID** against `GET /accounts`; if it is blank
+or is not a Curricula account ID, MyPortal looks up the account linked to the
+company's Huntress organisation (`GET /accounts?filter[ioOrgId][]=<org id>`)
+and saves that account ID on the company. You normally only need to set the
+Huntress organisation ID.
+
+SAT progress comes from the account's learners
+(`GET /accounts/{id}/learners`), its assignments
+(`GET /accounts/{id}/assignments`) and each assignment's learner activity
+(`GET /assignments/{id}/learner-activity?include=learner`), which holds each
+learner's progress, score and completion date.
 
 ## Linking companies to Huntress organisations
 

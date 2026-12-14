@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
+from urllib.parse import quote
 
 import httpx
 
@@ -130,7 +131,8 @@ def _bearer_client(
         base_url=credentials["base_url"],
         timeout=REQUEST_TIMEOUT,
         headers={
-            "Accept": "application/json",
+            # Curricula is a JSON:API service and expects its media type.
+            "Accept": "application/vnd.api+json",
             "Authorization": f"Bearer {access_token}",
         },
     )
@@ -356,27 +358,108 @@ async def get_itdr_summary(org_id: str) -> dict[str, int]:
     }
 
 
-async def get_sat_summary(org_id: str) -> dict[str, Any] | None:
-    """Return Huntress Managed SAT learner and progress rollups for an account.
+_CURRICULA_PAGE_SIZE = 100
+_CURRICULA_MAX_PAGES = 50
+_SAT_LEARNER_SUMMARY_ASSIGNMENT = "learner-summary"
+# Draft and cancelled assignments never enrol learners, so skip their activity.
+_SAT_SKIPPED_ASSIGNMENT_STATUSES = frozenset({"draft", "canceled"})
 
-    Curricula/Huntress Managed SAT uses the JSON:API REST API at
-    ``https://dev.curricula.com/api/v1`` with client-credentials API clients. The
-    useful billing/reporting metric exposed by third-party reconciliation docs
-    is the active learner count; where assignment progress is returned, we also
-    calculate average completion and score from the learner rows.
+
+async def _get_curricula_pages(
+    client: httpx.AsyncClient,
+    path: str,
+    params: Mapping[str, Any] | None = None,
+    *,
+    allow_not_found: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """Return every ``data`` row and ``included`` resource of a JSON:API list.
+
+    Curricula paginates with ``page[number]`` / ``page[size]``. ``None`` is
+    returned when *allow_not_found* is set and the first page is a 404.
     """
-    rows = await get_sat_learner_breakdown(org_id)
-    if rows is None:
-        return None
+    rows: list[dict[str, Any]] = []
+    included: list[dict[str, Any]] = []
+    for page in range(1, _CURRICULA_MAX_PAGES + 1):
+        query = dict(params or {})
+        query["page[number]"] = page
+        query["page[size]"] = _CURRICULA_PAGE_SIZE
+        payload = await _get_json(
+            client, path, query, allow_not_found=allow_not_found and page == 1
+        )
+        if payload is None:
+            return None
+        chunk = [row for row in _extract_list(payload, key="data") if isinstance(row, Mapping)]
+        rows.extend(dict(row) for row in chunk)
+        if isinstance(payload, Mapping) and isinstance(payload.get("included"), list):
+            included.extend(
+                dict(item) for item in payload["included"] if isinstance(item, Mapping)
+            )
+        if len(chunk) < _CURRICULA_PAGE_SIZE:
+            break
+    return rows, included
 
+
+async def resolve_sat_account_id(
+    sat_account_id: str | None, huntress_organization_id: str | None
+) -> str | None:
+    """Return the Curricula account ID to use for a company's Managed SAT data.
+
+    Curricula account IDs are hashed strings (for example ``yJ4v65rAVnxW``),
+    not the numeric IDs shown in the Huntress portal. A partner-level API
+    client can see every managed account, so the configured ID is checked
+    first and, when it is not a Curricula account ID, the account linked to
+    the company's Huntress organisation (``ioOrgId``) is used instead.
+    Returns ``None`` when neither identifies an account visible to the client.
+    """
+    credentials = _get_curricula_credentials()
+    if not credentials:
+        raise HuntressConfigurationError(
+            "Curricula credentials are not configured (set CURRICULA_API_KEY and "
+            "CURRICULA_API_SECRET)."
+        )
+    async with await _curricula_oauth_client(credentials) as client:
+        if sat_account_id:
+            payload = await _get_json(
+                client, "/accounts", {"filter[id][]": str(sat_account_id)}
+            )
+            for row in _extract_list(payload, key="data"):
+                if isinstance(row, Mapping) and str(row.get("id")) == str(sat_account_id):
+                    return str(sat_account_id)
+        if huntress_organization_id:
+            payload = await _get_json(
+                client,
+                "/accounts",
+                {"filter[ioOrgId][]": str(huntress_organization_id)},
+            )
+            for row in _extract_list(payload, key="data"):
+                if not isinstance(row, Mapping) or row.get("id") is None:
+                    continue
+                attrs = _jsonapi_attrs(row)
+                if str(attrs.get("ioOrgId") or "") == str(huntress_organization_id):
+                    return str(row.get("id"))
+    return None
+
+
+def summarise_sat_rows(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return SAT dashboard rollups from :func:`get_sat_learner_breakdown` rows.
+
+    Learners are counted once each; completion and score are averaged over
+    real assignment activity, not the placeholder rows for learners who have
+    not been enrolled in an assignment yet.
+    """
     learner_ids = {
         str(row.get("learner_external_id") or row.get("learner_email") or "").strip()
         for row in rows
         if row.get("learner_external_id") or row.get("learner_email")
     }
-    completions = [float(row.get("completion_percent") or 0) for row in rows]
+    activity = [
+        row
+        for row in rows
+        if row.get("assignment_id") != _SAT_LEARNER_SUMMARY_ASSIGNMENT
+    ]
+    completions = [float(row.get("completion_percent") or 0) for row in activity]
     scores = [
-        float(row.get("score") or 0) for row in rows if row.get("score") is not None
+        float(row.get("score") or 0) for row in activity if row.get("score") is not None
     ]
     return {
         "enrolled_learners": len(learner_ids) or len(rows),
@@ -396,13 +479,54 @@ async def get_sat_summary(org_id: str) -> dict[str, Any] | None:
     }
 
 
-async def get_sat_learner_breakdown(org_id: str) -> list[dict[str, Any]] | None:
-    """Return per-learner SAT progress rows from the Curricula JSON:API.
+async def get_sat_summary(account_id: str) -> dict[str, Any] | None:
+    """Return Huntress Managed SAT learner and progress rollups for an account.
 
-    The public Stoplight docs describe Curricula as a JSON:API REST API for
-    channel partners. Tenant responses can vary by API version, so this parser
-    accepts common JSON:API shapes and normalises learner/account assignment
-    fields into the snapshot table schema used by reports.
+    *account_id* is a Curricula account ID (see :func:`resolve_sat_account_id`).
+    Returns ``None`` when the account is not visible to the API client.
+    """
+    rows = await get_sat_learner_breakdown(account_id)
+    if rows is None:
+        return None
+    return summarise_sat_rows(rows)
+
+
+def _sat_learner_details(resource: Mapping[str, Any]) -> dict[str, Any]:
+    attrs = _jsonapi_attrs(resource)
+    name = " ".join(
+        part
+        for part in (
+            str(attrs.get("firstName") or "").strip(),
+            str(attrs.get("lastName") or "").strip(),
+        )
+        if part
+    )
+    return {
+        "learner_email": attrs.get("email"),
+        "learner_name": name or attrs.get("name"),
+        "status": attrs.get("status"),
+    }
+
+
+def _sat_activity_status(attrs: Mapping[str, Any], progress: float) -> str:
+    if attrs.get("completedAt") or progress >= 100:
+        return "completed"
+    if progress > 0:
+        return "in-progress"
+    return "not-started"
+
+
+async def get_sat_learner_breakdown(account_id: str) -> list[dict[str, Any]] | None:
+    """Return per-learner, per-assignment SAT progress rows for an account.
+
+    Uses the documented Curricula JSON:API endpoints: the account's learners
+    (``/accounts/{id}/learners``), its assignments
+    (``/accounts/{id}/assignments``) and each assignment's learner activity
+    (``/assignments/{id}/learner-activity``), which holds ``progress``,
+    ``score`` and ``completedAt``. Inactive learners are left out; active
+    learners with no assignment activity get one ``learner-summary`` row so
+    they are still counted. Returns ``None`` when the account is not visible
+    to the API client.
     """
     credentials = _get_curricula_credentials()
     if not credentials:
@@ -411,17 +535,98 @@ async def get_sat_learner_breakdown(org_id: str) -> list[dict[str, Any]] | None:
             "CURRICULA_API_SECRET)."
         )
 
+    account_path = f"/accounts/{quote(str(account_id), safe='')}"
     async with await _curricula_oauth_client(credentials) as client:
-        payload = await _get_json(
-            client,
-            f"/accounts/{org_id}/learners",
-            {"include": "assignments,progress", "page[size]": 100},
-            allow_not_found=True,
+        learner_pages = await _get_curricula_pages(
+            client, f"{account_path}/learners", allow_not_found=True
         )
-    if payload is None:
-        return None
-    learners = _extract_list(payload, key="learners")
-    return [_normalise_sat_learner(row) for row in learners if isinstance(row, Mapping)]
+        if learner_pages is None:
+            return None
+        learners: dict[str, dict[str, Any]] = {}
+        for resource in learner_pages[0]:
+            if resource.get("id") is None:
+                continue
+            details = _sat_learner_details(resource)
+            if str(details.get("status") or "").lower() == "inactive":
+                continue
+            learners[str(resource["id"])] = details
+
+        assignment_pages = await _get_curricula_pages(
+            client, f"{account_path}/assignments"
+        )
+        rows: list[dict[str, Any]] = []
+        learners_with_activity: set[str] = set()
+        for assignment in (assignment_pages or ([], []))[0]:
+            assignment_id = assignment.get("id")
+            if assignment_id is None:
+                continue
+            assignment_attrs = _jsonapi_attrs(assignment)
+            status = str(assignment_attrs.get("status") or "").lower()
+            if status in _SAT_SKIPPED_ASSIGNMENT_STATUSES:
+                continue
+            activity_pages = await _get_curricula_pages(
+                client,
+                f"/assignments/{quote(str(assignment_id), safe='')}/learner-activity",
+                {"include": "learner"},
+            )
+            if activity_pages is None:
+                continue
+            activities, included = activity_pages
+            included_learners = {
+                str(item.get("id")): _sat_learner_details(item)
+                for item in included
+                if item.get("type") == "learners" and item.get("id") is not None
+            }
+            for activity in activities:
+                attrs = _jsonapi_attrs(activity)
+                relationship = (activity.get("relationships") or {}).get("learner") or {}
+                rel_data = relationship.get("data") if isinstance(relationship, Mapping) else None
+                learner_id = (
+                    rel_data.get("id") if isinstance(rel_data, Mapping) else None
+                ) or attrs.get("learnerId")
+                if not learner_id:
+                    continue
+                learner_id = str(learner_id)
+                details = learners.get(learner_id) or included_learners.get(learner_id)
+                if details is None or str(details.get("status") or "").lower() == "inactive":
+                    continue
+                progress = _coerce_float(attrs.get("progress"))
+                learners_with_activity.add(learner_id)
+                rows.append(
+                    {
+                        "learner_external_id": learner_id,
+                        "learner_email": details.get("learner_email"),
+                        "learner_name": details.get("learner_name"),
+                        "assignment_id": str(assignment_id),
+                        "assignment_name": assignment_attrs.get("name"),
+                        "status": _sat_activity_status(attrs, progress),
+                        "completion_percent": progress,
+                        "score": _coerce_float(attrs.get("score")),
+                        "click_rate": 0.0,
+                        "compromise_rate": 0.0,
+                        "report_rate": 0.0,
+                    }
+                )
+
+    for learner_id, details in learners.items():
+        if learner_id in learners_with_activity:
+            continue
+        rows.append(
+            {
+                "learner_external_id": learner_id,
+                "learner_email": details.get("learner_email"),
+                "learner_name": details.get("learner_name"),
+                "assignment_id": _SAT_LEARNER_SUMMARY_ASSIGNMENT,
+                "assignment_name": None,
+                "status": details.get("status"),
+                "completion_percent": 0.0,
+                "score": 0.0,
+                "click_rate": 0.0,
+                "compromise_rate": 0.0,
+                "report_rate": 0.0,
+            }
+        )
+    return rows
 
 
 async def get_siem_data_volume(org_id: str, days: int = 30) -> dict[str, Any] | None:
@@ -468,6 +673,60 @@ async def get_soc_event_count(org_id: str) -> dict[str, int] | None:
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
+
+
+async def _resolve_company_sat_account(
+    company_id: int,
+    sat_id: str | None,
+    org_id: str,
+    summary: dict[str, Any],
+    safe: Any,
+) -> str | None:
+    """Return the Curricula account ID to sync for a company, or ``None``.
+
+    The stored ``huntress_sat_account_id`` is replaced with the Curricula
+    account ID when it was a non-API ID (such as the numeric ID shown in the
+    Huntress portal) or was blank and the account is found by the company's
+    Huntress organisation ID.
+    """
+    if not _get_curricula_credentials():
+        if sat_id:
+            await safe("sat", resolve_sat_account_id(sat_id, org_id))
+        return None
+    resolved = await safe("sat", resolve_sat_account_id(sat_id, org_id))
+    if "sat" in summary["errors"]:
+        return None
+    if not resolved:
+        if sat_id:
+            summary["errors"]["sat"] = (
+                f"Managed SAT account {sat_id} was not found with the configured "
+                "Curricula API credentials, and no Managed SAT account is linked to "
+                f"Huntress organisation {org_id}. Curricula account IDs are hashed "
+                "strings (for example yJ4v65rAVnxW); use Lookup on the company to "
+                "find the right one."
+            )
+        return None
+    if resolved != (str(sat_id) if sat_id else None):
+        log_info(
+            "Huntress SAT account ID resolved from Curricula",
+            company_id=company_id,
+            previous=sat_id,
+            resolved=resolved,
+        )
+        try:
+            await company_repo.update_company(
+                company_id, huntress_sat_account_id=resolved
+            )
+        except Exception as exc:  # noqa: BLE001 - syncing must still proceed
+            log_error(
+                "Failed to store resolved Huntress SAT account ID",
+                company_id=company_id,
+                error=str(exc),
+            )
+        summary["huntress_sat_account_id"] = resolved
+        if sat_id:
+            summary["huntress_sat_account_id_previous"] = str(sat_id)
+    return resolved
 
 
 async def refresh_company(company: Mapping[str, Any]) -> dict[str, Any]:
@@ -547,8 +806,16 @@ async def refresh_company(company: Mapping[str, Any]) -> dict[str, Any]:
         )
         summary["itdr"] = itdr
 
-    sat = await _safe("sat", get_sat_summary(str(sat_id))) if sat_id else None
-    if sat is not None:
+    sat_account_id = await _resolve_company_sat_account(
+        company_id, sat_id, org_id, summary, _safe
+    )
+    sat_rows = (
+        await _safe("sat_learners", get_sat_learner_breakdown(sat_account_id))
+        if sat_account_id
+        else None
+    )
+    if sat_rows is not None:
+        sat = summarise_sat_rows(sat_rows)
         await huntress_repo.upsert_sat_stats(
             company_id,
             enrolled_learners=sat.get("enrolled_learners", 0),
@@ -560,28 +827,15 @@ async def refresh_company(company: Mapping[str, Any]) -> dict[str, Any]:
             snapshot_at=snapshot_at,
         )
         summary["sat"] = sat
-    elif sat_id and "sat" not in summary["errors"]:
-        summary["errors"]["sat"] = (
-            "Managed SAT account was not accessible with the configured Curricula "
-            "API credentials (the learners endpoint returned 404). Confirm that "
-            "huntress_sat_account_id identifies an account visible to the parent "
-            "Curricula API client."
-        )
-
-    sat_rows = (
-        await _safe("sat_learners", get_sat_learner_breakdown(str(sat_id)))
-        if sat_id
-        else None
-    )
-    if sat_rows is not None:
         await huntress_repo.replace_sat_learner_progress(
             company_id, sat_rows, snapshot_at=snapshot_at
         )
         summary["sat_learner_rows"] = len(sat_rows)
-    elif sat_id and "sat_learners" not in summary["errors"]:
+    elif sat_account_id and "sat_learners" not in summary["errors"]:
         summary["errors"]["sat_learners"] = (
-            "Managed SAT learners were not accessible with the configured Curricula "
-            "API credentials (the learners endpoint returned 404)."
+            f"Managed SAT account {sat_account_id} was not accessible with the "
+            "configured Curricula API credentials (the learners endpoint returned "
+            "404)."
         )
 
     siem = await _safe("siem", get_siem_data_volume(org_id, days=30))
@@ -702,58 +956,6 @@ def _jsonapi_attrs(row: Mapping[str, Any]) -> dict[str, Any]:
     return dict(row)
 
 
-def _first_value(payload: Mapping[str, Any], *keys: str) -> Any:
-    for key in keys:
-        if key in payload and payload.get(key) is not None:
-            return payload.get(key)
-    return None
-
-
-def _normalise_sat_learner(row: Mapping[str, Any]) -> dict[str, Any]:
-    data = _jsonapi_attrs(row)
-    learner_id = _first_value(
-        data, "learner_external_id", "learner_id", "user_id", "id", "uuid"
-    )
-    assignment_id = _first_value(
-        data, "assignment_id", "training_assignment_id", "campaign_id", "course_id"
-    )
-    if not assignment_id:
-        assignment_id = "learner-summary"
-    completion = _first_value(
-        data,
-        "completion_percent",
-        "progress",
-        "progress_percent",
-        "percent_complete",
-        "completion_rate",
-    )
-    return {
-        "learner_external_id": str(learner_id or data.get("email") or "").strip(),
-        "learner_email": _first_value(data, "learner_email", "email", "user_email"),
-        "learner_name": _first_value(
-            data, "learner_name", "name", "full_name", "display_name"
-        ),
-        "assignment_id": str(assignment_id),
-        "assignment_name": _first_value(
-            data, "assignment_name", "training_name", "course_name", "campaign_name"
-        ),
-        "status": _first_value(data, "status", "state", "enrollment_status"),
-        "completion_percent": _coerce_float(completion),
-        "score": _coerce_float(
-            _first_value(data, "score", "average_score", "quiz_score")
-        ),
-        "click_rate": _coerce_float(
-            _first_value(data, "click_rate", "phishing_click_rate")
-        ),
-        "compromise_rate": _coerce_float(
-            _first_value(data, "compromise_rate", "phishing_compromise_rate")
-        ),
-        "report_rate": _coerce_float(
-            _first_value(data, "report_rate", "phishing_report_rate")
-        ),
-    }
-
-
 def _extract_next_page_token(payload: Any) -> str | None:
     """Return the ``next_page_token`` from a Huntress paginated response, or ``None``."""
     if not isinstance(payload, Mapping):
@@ -815,4 +1017,6 @@ __all__ = [
     "list_sat_accounts",
     "refresh_all_companies",
     "refresh_company",
+    "resolve_sat_account_id",
+    "summarise_sat_rows",
 ]
