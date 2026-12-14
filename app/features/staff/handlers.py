@@ -1023,6 +1023,14 @@ _OFFBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "description": "Fetches data from an external web source using CURL and stores response as plain text only.",
     },
     {
+        "type": "build_variable",
+        "name": "Build variable",
+        "description": (
+            "Combines staff details, system variables and earlier step results into one reusable "
+            "variable, e.g. an email address in the company's format, so every later step uses the same value."
+        ),
+    },
+    {
         "type": "generate_password",
         "name": "Generate password",
         "description": "Generates a cryptographically random password with configurable complexity and stores it as a workflow variable.",
@@ -1168,6 +1176,14 @@ _ONBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "type": "curl_text",
         "name": "CURL text fetch",
         "description": "Fetches data from an external web source using CURL and stores response as plain text only.",
+    },
+    {
+        "type": "build_variable",
+        "name": "Build variable",
+        "description": (
+            "Combines staff details, system variables and earlier step results into one reusable "
+            "variable, e.g. an email address in the company's format, so every later step uses the same value."
+        ),
     },
     {
         "type": "generate_password",
@@ -2073,6 +2089,50 @@ _WORKFLOW_STEP_FORM_SCHEMA: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "build_variable": {
+        "fields": [
+            {
+                "name": "value",
+                "label": "Value",
+                "type": "text",
+                "default": "",
+                "required": True,
+                "description": (
+                    "Combine text with workflow variables. Shape each variable with functions such as "
+                    "lower, left(1) or nospace. Extra spaces at the start and end are removed."
+                ),
+                "example": "${vars.staff.first_name | lower}${vars.staff.last_name | left(1) | lower}@example.com",
+            },
+            {
+                "name": "output_var",
+                "label": "Save as variable",
+                "type": "text",
+                "default": "built_value",
+                "required": True,
+                "description": (
+                    "Name later steps use to insert this value, e.g. ${vars.staff_email_address}. "
+                    "Letters, numbers, dots, dashes and underscores only."
+                ),
+            },
+            {
+                "name": "allow_empty",
+                "label": "Allow an empty result",
+                "type": "checkbox",
+                "default": False,
+                "description": "When off, the step fails if the value works out empty so later steps never use a blank value.",
+            },
+            {
+                "name": "secret",
+                "label": "Treat as a secret",
+                "type": "checkbox",
+                "default": False,
+                "description": (
+                    "Hides the value in workflow history. Values built from a password or other "
+                    "secret are always hidden."
+                ),
+            },
+        ],
+    },
     "generate_password": {
         "fields": [
             {
@@ -2324,6 +2384,7 @@ _WORKFLOW_STEP_CATEGORIES: list[dict[str, str]] = [
     {"key": "m365", "label": "Microsoft 365"},
     {"key": "tickets", "label": "Tickets"},
     {"key": "email", "label": "Email"},
+    {"key": "variables", "label": "Variables"},
     {"key": "passwords", "label": "Passwords & credentials"},
     {"key": "integrations", "label": "Integrations"},
     {"key": "web", "label": "Web requests"},
@@ -2473,6 +2534,13 @@ _WORKFLOW_STEP_DESIGNER_META: dict[str, dict[str, Any]] = {
     "send_welcome_email": {"category": "email", "outputs": list(_EMAIL_OUTPUTS)},
     "send_custom_email": {"category": "email", "outputs": list(_EMAIL_OUTPUTS)},
     "email_requestor": {"category": "email", "outputs": list(_EMAIL_OUTPUTS)},
+    "build_variable": {
+        "category": "variables",
+        "outputs": [],
+        "output_fields": [
+            {"field": "output_var", "label": "Built value", "sample_from": "value", "secret_field": "secret"}
+        ],
+    },
     "generate_password": {
         "category": "passwords",
         "outputs": list(_GENERATED_PASSWORD_OUTPUTS),

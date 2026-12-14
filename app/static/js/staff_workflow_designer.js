@@ -45,6 +45,7 @@
     m365: 'M',
     tickets: 'T',
     email: '@',
+    variables: 'x',
     passwords: '*',
     integrations: 'I',
     web: 'W',
@@ -465,10 +466,14 @@
   function stepOutputs(step) {
     const entry = catalogEntry(step.type);
     const outputs = new Map();
-    const add = (name, label, secret) => {
+    const add = (name, label, secret, template) => {
       const clean = String(name || '').trim();
       if (clean && !outputs.has(clean)) {
-        outputs.set(clean, { name: clean, label: label || clean, secret: Boolean(secret) });
+        const output = { name: clean, label: label || clean, secret: Boolean(secret) };
+        if (template) {
+          output.template = template;
+        }
+        outputs.set(clean, output);
       }
     };
     (entry.outputs || []).forEach((output) => add(output.name, output.label, output.secret));
@@ -483,7 +488,9 @@
       if (Array.isArray(spec.suffixes) && spec.suffixes.length) {
         spec.suffixes.forEach((suffix) => add(`${name}.${suffix}`, `${spec.label} (${suffix.replace(/_/g, ' ')})`, spec.secret || suffix === 'url'));
       } else {
-        add(name, spec.label, spec.secret);
+        const secret = spec.secret || (spec.secret_field && Boolean(getNested(step.config, spec.secret_field)));
+        const template = spec.sample_from ? String(getNested(step.config, spec.sample_from) || '') : '';
+        add(name, spec.label, secret, template);
       }
     });
     (entry.mapping_fields || []).forEach((path) => {
@@ -527,6 +534,14 @@
           notes.push('empty if the step fails');
         }
       }
+      if (outputs.some((output) => output.template)) {
+        const lookup = variableLookup(groups);
+        outputs.forEach((output) => {
+          if (output.template) {
+            Object.assign(output, renderTemplateSample(output.template, lookup));
+          }
+        });
+      }
       groups.push({
         key: `step-${step.uid}`,
         label: `Step ${stepIndex + 1} · ${step.name}`,
@@ -537,6 +552,38 @@
       });
     });
     return groups;
+  }
+
+  // Works out a sample for a built variable from the samples it combines, so
+  // later steps preview the finished value. A secret input keeps it secret.
+  function renderTemplateSample(template, lookup) {
+    let secret = false;
+    let complete = true;
+    const sample = template.replace(VAR_PATTERN, (match, name, pipes) => {
+      const variable = lookup.get(name);
+      if (!variable) {
+        complete = false;
+        return '';
+      }
+      if (variable.secret) {
+        secret = true;
+        return '';
+      }
+      if (variable.sample === undefined) {
+        complete = false;
+        return '';
+      }
+      try {
+        return applyVarFunctions(variable.sample, pipes);
+      } catch (error) {
+        complete = false;
+        return '';
+      }
+    }).trim();
+    if (secret) {
+      return { secret: true };
+    }
+    return complete && sample ? { sample } : {};
   }
 
   function isAlwaysKnown(name) {
