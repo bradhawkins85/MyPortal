@@ -156,14 +156,20 @@ def test_role_switcher_display_defaults_to_full_and_accepts_known_modes():
     assert _coerce_preferences({"role_switcher_display": "hidden"})["role_switcher_display"] == "hidden"
 
 
-def test_top_menu_labels_defaults_to_auto_and_accepts_known_modes():
+def test_top_menu_labels_default_to_always_and_accept_known_modes():
     from app.repositories.sidebar_preferences import build_default_sidebar_preferences
 
-    assert build_default_sidebar_preferences()["top_menu_labels"] == "auto"
-    assert _coerce_preferences({})["top_menu_labels"] == "auto"
-    assert _coerce_preferences(None)["top_menu_labels"] == "auto"
-    assert _coerce_preferences({"top_menu_labels": "bogus"})["top_menu_labels"] == "auto"
+    assert build_default_sidebar_preferences()["top_menu_labels"] == "always"
+    assert _coerce_preferences({})["top_menu_labels"] == "always"
+    assert _coerce_preferences(None)["top_menu_labels"] == "always"
+    assert _coerce_preferences({"top_menu_labels": "bogus"})["top_menu_labels"] == "always"
     assert _coerce_preferences({"top_menu_labels": "always"})["top_menu_labels"] == "always"
+    assert _coerce_preferences({"top_menu_labels": "fit"})["top_menu_labels"] == "fit"
+
+
+def test_legacy_auto_top_menu_labels_turn_labels_on():
+    # "auto" was saved for every user as the old default, so it reads as on.
+    assert _coerce_preferences({"top_menu_labels": "auto"})["top_menu_labels"] == "always"
 
 
 def test_profile_offers_always_show_top_menu_labels():

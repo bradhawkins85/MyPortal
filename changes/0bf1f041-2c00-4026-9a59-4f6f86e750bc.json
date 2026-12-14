@@ -1,0 +1,7 @@
+{
+  "guid": "0bf1f041-2c00-4026-9a59-4f6f86e750bc",
+  "occurred_at": "2026-12-14T02:37Z",
+  "change_type": "Improvement",
+  "summary": "Top menu labels now show for everyone by default; if the menu doesn't fit your screen, turn off Always show menu labels in My Profile.",
+  "content_hash": "5d9f7b79d96a042ec153507e6c2fa10145b5baed8b277316b5dfb3c8307011c6"
+}
