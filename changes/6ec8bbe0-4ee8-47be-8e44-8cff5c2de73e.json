@@ -1,0 +1,7 @@
+{
+  "guid": "6ec8bbe0-4ee8-47be-8e44-8cff5c2de73e",
+  "occurred_at": "2026-12-14T02:33Z",
+  "change_type": "Feature",
+  "summary": "Dashboard tiles can now be limited to chosen roles, so for example Managers see a tile that general Members do not.",
+  "content_hash": "9b4a79a4558eed76cbcb551e843396381601a1e5dd70c44e599756cd60f1d1e2"
+}

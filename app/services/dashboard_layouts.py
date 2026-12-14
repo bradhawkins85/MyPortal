@@ -13,7 +13,8 @@ from app.services.stat_strips import build_items
 from app.services.system_variables import get_system_variables
 
 MAX_PANELS = 80
-PANEL_TYPES = {"link", "stat", "stat_strip", "variable", "graph"}
+PANEL_TYPES = {"link", "stat", "stat_strip", "status", "variable", "graph"}
+REPORT_PANEL_TYPES = {"stat", "stat_strip", "status", "graph"}
 GRAPH_TYPES = {"bar", "line", "area", "doughnut"}
 COLOUR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 GRAPH_Y_RE = re.compile(r"^Y(?:[1-9][0-9]*)?$")
@@ -64,6 +65,72 @@ class InvalidDashboardLayout(ValueError):
 
 
 COUNT_OUTCOMES = ("less", "equal", "greater")
+STATUS_RULES = ("value", "rows", "equals")
+STATUS_OUTCOMES = ("positive", "negative")
+STATUS_DEFAULTS = {
+    "positive_label": "Active",
+    "negative_label": "Not active",
+    "positive_colour": "#14532d",
+    "negative_colour": "#7f1d1d",
+}
+MAX_PANEL_ROLES = 50
+_FALSE_WORDS = frozenset(
+    {"", "0", "false", "no", "n", "off", "none", "null", "disabled", "inactive"}
+)
+
+
+def _clean_roles(value: Any) -> list[int]:
+    """Return the role ids allowed to see a panel; empty means everyone."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    roles: list[int] = []
+    for item in value:
+        try:
+            role_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if role_id > 0 and role_id not in roles:
+            roles.append(role_id)
+    return roles[:MAX_PANEL_ROLES]
+
+
+def panel_visible_to_role(panel: Mapping[str, Any], role_id: int | None) -> bool:
+    roles = panel.get("roles") or []
+    return not roles or (role_id is not None and role_id in roles)
+
+
+def is_truthy_value(value: Any) -> bool:
+    """Whether a report value means "set": not blank, false, zero or off."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, Number):
+        return value != 0
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", "replace")
+    text = str(value).strip().lower()
+    if text in _FALSE_WORDS:
+        return False
+    try:
+        return float(text) != 0
+    except ValueError:
+        return True
+
+
+def status_outcome(
+    panel: Mapping[str, Any], rows: list[Mapping[str, Any]], columns: list[str]
+) -> str:
+    """Reduce a report result to ``positive`` or ``negative`` for a status tile."""
+    rule = panel.get("status_rule") or "value"
+    if rule == "rows":
+        return "positive" if rows else "negative"
+    first = rows[0].get(columns[0]) if rows and columns else None
+    if rule == "equals":
+        expected = str(panel.get("match_value") or "").strip().lower()
+        actual = "" if first is None else str(first).strip().lower()
+        return "positive" if rows and actual == expected else "negative"
+    return "positive" if is_truthy_value(first) else "negative"
 
 
 def _clean_url(value: Any, index: int, *, required: bool) -> str:
@@ -79,22 +146,27 @@ def _clean_url(value: Any, index: int, *, required: bool) -> str:
 
 
 def _clean_actions(raw: Mapping[str, Any], panel: dict[str, Any], index: int) -> None:
-    """Copy a panel's optional button, and per-result overrides for counts.
+    """Copy a panel's optional button, and per-result overrides.
 
     ``action_url``/``action_label`` add a button to any tile. Count statistics
     may also set ``<outcome>_action_url``/``<outcome>_action_label`` for the
-    less/equal/greater comparison results; blanks fall back to the main button.
+    less/equal/greater comparison results, and status tiles for the
+    positive/negative results; blanks fall back to the main button.
     """
     panel["action_url"] = _clean_url(raw.get("action_url"), index, required=False)
     panel["action_label"] = str(raw.get("action_label") or "").strip()[:80]
+    outcomes: tuple[str, ...] = ()
     if panel.get("type") == "stat" and panel.get("function") == "count":
-        for outcome in COUNT_OUTCOMES:
-            panel[f"{outcome}_action_url"] = _clean_url(
-                raw.get(f"{outcome}_action_url"), index, required=False
-            )
-            panel[f"{outcome}_action_label"] = str(
-                raw.get(f"{outcome}_action_label") or ""
-            ).strip()[:80]
+        outcomes = COUNT_OUTCOMES
+    elif panel.get("type") == "status":
+        outcomes = STATUS_OUTCOMES
+    for outcome in outcomes:
+        panel[f"{outcome}_action_url"] = _clean_url(
+            raw.get(f"{outcome}_action_url"), index, required=False
+        )
+        panel[f"{outcome}_action_label"] = str(
+            raw.get(f"{outcome}_action_label") or ""
+        ).strip()[:80]
 
 
 def count_outcome(value: Any, compare_value: Any) -> str | None:
@@ -111,11 +183,14 @@ def resolve_action(panel: Mapping[str, Any]) -> dict[str, str] | None:
     """Return the button a viewer sees for ``panel``, or ``None``."""
     url = panel.get("action_url") or ""
     label = panel.get("action_label") or ""
+    outcome = None
     if panel.get("type") == "stat" and panel.get("function") == "count":
         outcome = count_outcome(panel.get("value"), panel.get("compare_value"))
-        if outcome:
-            url = panel.get(f"{outcome}_action_url") or url
-            label = panel.get(f"{outcome}_action_label") or label
+    elif panel.get("type") == "status":
+        outcome = panel.get("status")
+    if outcome in COUNT_OUTCOMES or outcome in STATUS_OUTCOMES:
+        url = panel.get(f"{outcome}_action_url") or url
+        label = panel.get(f"{outcome}_action_label") or label
     if not url:
         return None
     return {"url": url, "label": label or "Open"}
@@ -205,12 +280,25 @@ def validate_layout(value: Any) -> dict[str, Any]:
                     ):
                         colour = str(raw.get(key) or fallback)
                         panel[key] = colour if COLOUR_RE.fullmatch(colour) else fallback
-            else:
+            elif panel_type == "status":
+                rule = raw.get("status_rule")
+                panel["status_rule"] = rule if rule in STATUS_RULES else "value"
+                panel["match_value"] = str(raw.get("match_value") or "").strip()[:120]
+                for key in ("positive_label", "negative_label"):
+                    label = " ".join(str(raw.get(key) or "").split())[:60]
+                    panel[key] = label or STATUS_DEFAULTS[key]
+                for key in ("positive_colour", "negative_colour"):
+                    colour = str(raw.get(key) or "")
+                    panel[key] = (
+                        colour if COLOUR_RE.fullmatch(colour) else STATUS_DEFAULTS[key]
+                    )
+            elif panel_type == "graph":
                 panel["chart"] = (
                     raw.get("chart") if raw.get("chart") in GRAPH_TYPES else "bar"
                 )
         if panel_type != "link":
             _clean_actions(raw, panel, index)
+        panel["roles"] = _clean_roles(raw.get("roles"))
         clean["panels"].append(panel)
     return clean
 
@@ -222,23 +310,34 @@ async def resolve_layout(
     can_run_all: bool,
     user_id: int,
     include_restricted: bool = False,
+    filter_roles: bool = False,
+    role_id: int | None = None,
 ) -> dict[str, Any]:
     """Run each panel's data source for the viewer.
 
     Viewers never see panels whose report they cannot run. Editors pass
     ``include_restricted`` so those panels stay in the layout as placeholders;
     otherwise saving an edited layout would silently drop them.
+
+    With ``filter_roles`` a panel limited to some roles is left out entirely
+    unless ``role_id`` is one of them, so its data never runs for the viewer.
     """
     variables = get_system_variables()
     output = {**layout, "panels": []}
     for panel in layout["panels"]:
+        if (
+            filter_roles
+            and not include_restricted
+            and not panel_visible_to_role(panel, role_id)
+        ):
+            continue
         item = dict(panel)
         try:
             if panel["type"] == "variable":
                 item["value"] = variables.get(
                     panel.get("variable", ""), "Not available"
                 )
-            elif panel["type"] in {"stat", "stat_strip", "graph"}:
+            elif panel["type"] in REPORT_PANEL_TYPES:
                 report = await reporting_repo.get_query_by_slug(panel.get("report", ""))
                 permitted = report and (
                     can_run_all
@@ -262,6 +361,12 @@ async def resolve_layout(
                 rows, columns = result["rows"], result["columns"]
                 if panel["type"] == "stat_strip":
                     item["stat_strip_data"] = build_items(result)
+                elif panel["type"] == "status":
+                    outcome = status_outcome(panel, rows, columns)
+                    item["status"] = outcome
+                    item["value"] = panel.get(f"{outcome}_label") or STATUS_DEFAULTS[
+                        f"{outcome}_label"
+                    ]
                 elif panel["type"] == "stat":
                     detail_slug = panel.get("detail_report", "")
                     if detail_slug:

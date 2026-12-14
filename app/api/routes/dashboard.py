@@ -16,6 +16,7 @@ from app.repositories import companies as company_repo
 from app.repositories import company_memberships as membership_repo
 from app.repositories import dashboard_layouts as layouts_repo
 from app.repositories import reporting as reporting_repo
+from app.repositories import roles as roles_repo
 from app.repositories import user_companies as user_company_repo
 from app.security.menu_permissions import menu_has_access, normalize_menu_permissions
 from app.services import audit as audit_service
@@ -69,6 +70,34 @@ async def _can_manage_library(user: dict) -> bool:
         )
     except (KeyError, TypeError, ValueError):
         return False
+
+
+async def _viewer_role_id(user: dict, company_id: int | None) -> int | None:
+    """The role the viewer holds in the active company, for tile visibility.
+
+    A super admin previewing a role through the role switcher is treated as
+    holding that role.
+    """
+    selected = user.get("selected_role_id")
+    if selected is not None:
+        try:
+            return int(selected)
+        except (TypeError, ValueError):
+            return None
+    if company_id is None:
+        return None
+    try:
+        membership = await membership_repo.get_membership_by_company_user(
+            int(company_id), int(user["id"])
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not membership or membership.get("status") not in (None, "active"):
+        return None
+    try:
+        return int(membership["role_id"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 async def _require_editable(user: dict, request: Request) -> None:
@@ -133,11 +162,20 @@ async def get_dashboard(request: Request, user: dict = Depends(get_current_user)
     except layouts_service.InvalidDashboardLayout:
         layout = layouts_service.validate_layout(layouts_service.DEFAULT_LAYOUT)
         source, layout_name = "built-in", None
+    # Role visibility is for shared layouts. A personal layout belongs to its
+    # editor, and super admins see every tile so they can manage them.
+    filter_roles = (
+        source != "personal"
+        and not user.get("is_super_admin")
+        and any(panel.get("roles") for panel in layout["panels"])
+    )
     resolved = await layouts_service.resolve_layout(
         layout,
         company_id=company_id,
         can_run_all=bool(user.get("is_super_admin")),
         user_id=user_id,
+        filter_roles=filter_roles,
+        role_id=await _viewer_role_id(user, company_id) if filter_roles else None,
     )
     return {
         "layout": resolved,
@@ -190,7 +228,7 @@ async def reset_dashboard(request: Request, user: dict = Depends(get_current_use
 
 
 @router.get("/catalog")
-async def dashboard_catalog(user: dict = Depends(get_current_user)):
+async def dashboard_catalog(request: Request, user: dict = Depends(get_current_user)):
     reports = await (
         reporting_repo.list_queries()
         if user.get("is_super_admin")
@@ -203,7 +241,18 @@ async def dashboard_catalog(user: dict = Depends(get_current_user)):
             for r in reports
         ],
         "variables": [{"name": k, "preview": v} for k, v in sorted(variables.items())],
+        "roles": await _catalog_roles(user, request),
     }
+
+
+async def _catalog_roles(user: dict, request: Request) -> list[dict[str, Any]]:
+    """Roles a dashboard editor may limit tiles to."""
+    if not (await _editable(user, request) or await _can_manage_library(user)):
+        return []
+    return [
+        {"id": int(role["id"]), "name": role["name"]}
+        for role in await roles_repo.list_roles()
+    ]
 
 
 @router.put("/companies/{company_id}")
