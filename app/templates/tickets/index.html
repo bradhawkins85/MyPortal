@@ -387,6 +387,15 @@
             closeModal();
           }
         });
+
+        if (window.location.hash === '#new') {
+          try {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          } catch (error) {
+            // Ignore history errors; the modal still opens.
+          }
+          openModal(triggerButtons[0]);
+        }
       }
 
       document.addEventListener('DOMContentLoaded', () => {

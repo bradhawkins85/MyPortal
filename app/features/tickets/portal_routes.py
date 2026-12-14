@@ -2,7 +2,7 @@
 
 Mirrors the routes that used to live in ``app/main.py``:
 
-* ``GET  /tickets/new``           — legacy redirect to ``/tickets``.
+* ``GET  /tickets/new``           — redirect to ``/tickets#new`` (opens the create modal).
 * ``GET  /tickets``               — portal ticket list.
 * ``POST /tickets``               — create a ticket from the portal.
 * ``GET  /tickets/{ticket_id}``   — portal ticket detail.
@@ -152,7 +152,7 @@ async def portal_tickets_new_redirect(request: Request):
     user, redirect = await _main()._require_menu_page_access(request, "menu.tickets")
     if redirect:
         return redirect
-    return RedirectResponse(url="/tickets", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url="/tickets#new", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/tickets", response_class=HTMLResponse)
