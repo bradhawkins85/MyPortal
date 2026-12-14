@@ -1,0 +1,7 @@
+{
+  "guid": "d38cc0db-1a5b-4992-b0d0-f61a4bc63382",
+  "occurred_at": "2026-12-14T03:49Z",
+  "change_type": "Fix",
+  "summary": "Huntress Managed SAT sync now works with Partner Centre credentials: each company's SAT account is found from its Huntress organisation, and learner progress and scores come through instead of failing with \"learners endpoint returned 404\".",
+  "content_hash": "36a3639198475b390c2ae5f940fded88641ea4add1dd949a3f16e2f164b0af21"
+}

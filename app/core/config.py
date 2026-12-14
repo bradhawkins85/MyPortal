@@ -1378,7 +1378,7 @@ class Settings(BaseSettings):
         validation_alias="CURRICULA_API_SECRET",
     )
     curricula_base_url: str = Field(
-        default="https://dev.curricula.com/api/v1",
+        default="https://mycurricula.com/api/v1",
         validation_alias="CURRICULA_BASE_URL",
     )
     # Asset warranty lookup. Each vendor's free warranty interface is used

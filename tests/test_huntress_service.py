@@ -173,7 +173,9 @@ async def test_missing_curricula_credentials_do_not_abort_edr_sync(monkeypatch):
     )
 
     assert result["status"] == "partial"
-    assert set(result["errors"]) == {"sat", "sat_learners"}
+    assert set(result["errors"]) == {"sat"}
+    assert "not configured" in result["errors"]["sat"]
+    missing_sat.assert_not_awaited()
     repo.upsert_edr_stats.assert_awaited_once()
     repo.upsert_itdr_stats.assert_awaited_once()
 
@@ -320,10 +322,10 @@ async def test_get_sat_learner_breakdown_returns_none_on_404(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_get_sat_learner_breakdown_uses_documented_account_endpoint(
+async def test_get_sat_learner_breakdown_uses_documented_curricula_endpoints(
     monkeypatch,
 ):
-    """Curricula exposes learners through the documented account URL."""
+    """Learners, assignments and learner activity come from the JSON:API."""
     from app.services import huntress as huntress_service
 
     _set_credentials(monkeypatch)
@@ -331,46 +333,209 @@ async def test_get_sat_learner_breakdown_uses_documented_account_endpoint(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        if request.url.path.endswith("/accounts/57777/learners"):
+        path = request.url.path
+        if path == "/api/v1/accounts/yJ4v65rAVnxW/learners":
             return httpx.Response(
                 200,
                 json={
                     "data": [
                         {
-                            "id": "learner-1",
+                            "id": "lrn-1",
                             "type": "learners",
                             "attributes": {
-                                "email": "learner@example.com",
-                                "name": "Example Learner",
-                                "progress": 75,
+                                "firstName": "Julia",
+                                "lastName": "Gulia",
+                                "email": "julia@example.com",
+                                "status": "active",
                             },
-                        }
+                        },
+                        {
+                            "id": "lrn-2",
+                            "type": "learners",
+                            "attributes": {
+                                "firstName": "New",
+                                "lastName": "Starter",
+                                "email": "new@example.com",
+                                "status": "active",
+                            },
+                        },
+                        {
+                            "id": "lrn-3",
+                            "type": "learners",
+                            "attributes": {"email": "gone@example.com", "status": "inactive"},
+                        },
                     ]
+                },
+            )
+        if path == "/api/v1/accounts/yJ4v65rAVnxW/assignments":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "asg-1",
+                            "type": "assignments",
+                            "attributes": {"name": "New Hire Training", "status": "in-progress"},
+                        },
+                        {
+                            "id": "asg-draft",
+                            "type": "assignments",
+                            "attributes": {"name": "Draft", "status": "draft"},
+                        },
+                    ]
+                },
+            )
+        if path == "/api/v1/assignments/asg-1/learner-activity":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "act-1",
+                            "type": "learner-activities",
+                            "attributes": {
+                                "progress": 100,
+                                "score": 88,
+                                "completedAt": "2026-12-01T00:00:00Z",
+                            },
+                            "relationships": {
+                                "learner": {"data": {"type": "learners", "id": "lrn-1"}}
+                            },
+                        },
+                        {
+                            "id": "act-3",
+                            "type": "learner-activities",
+                            "attributes": {"progress": 0, "score": 0},
+                            "relationships": {
+                                "learner": {"data": {"type": "learners", "id": "lrn-3"}}
+                            },
+                        },
+                    ],
+                    "included": [
+                        {
+                            "id": "lrn-3",
+                            "type": "learners",
+                            "attributes": {"email": "gone@example.com", "status": "inactive"},
+                        }
+                    ],
                 },
             )
         return httpx.Response(500)
 
     with _patch_curricula_oauth_client(httpx.MockTransport(handler)):
-        result = await huntress_service.get_sat_learner_breakdown("57777")
+        result = await huntress_service.get_sat_learner_breakdown("yJ4v65rAVnxW")
 
     assert [request.url.path for request in requests] == [
-        "/api/v1/accounts/57777/learners",
+        "/api/v1/accounts/yJ4v65rAVnxW/learners",
+        "/api/v1/accounts/yJ4v65rAVnxW/assignments",
+        "/api/v1/assignments/asg-1/learner-activity",
     ]
+    # Only documented query parameters are sent (the learners endpoint rejects
+    # unknown ``include`` values).
+    assert "include" not in requests[0].url.params
+    assert requests[0].url.params["page[number]"] == "1"
+    assert requests[2].url.params["include"] == "learner"
     assert result == [
         {
-            "learner_external_id": "learner-1",
-            "learner_email": "learner@example.com",
-            "learner_name": "Example Learner",
+            "learner_external_id": "lrn-1",
+            "learner_email": "julia@example.com",
+            "learner_name": "Julia Gulia",
+            "assignment_id": "asg-1",
+            "assignment_name": "New Hire Training",
+            "status": "completed",
+            "completion_percent": 100.0,
+            "score": 88.0,
+            "click_rate": 0.0,
+            "compromise_rate": 0.0,
+            "report_rate": 0.0,
+        },
+        {
+            "learner_external_id": "lrn-2",
+            "learner_email": "new@example.com",
+            "learner_name": "New Starter",
             "assignment_id": "learner-summary",
             "assignment_name": None,
-            "status": None,
-            "completion_percent": 75.0,
+            "status": "active",
+            "completion_percent": 0.0,
             "score": 0.0,
             "click_rate": 0.0,
             "compromise_rate": 0.0,
             "report_rate": 0.0,
-        }
+        },
     ]
+
+    summary = huntress_service.summarise_sat_rows(result)
+    assert summary["enrolled_learners"] == 2
+    # The un-enrolled learner does not drag the averages down.
+    assert summary["avg_completion_rate"] == 100.0
+    assert summary["avg_score"] == 88.0
+
+
+@pytest.mark.asyncio
+async def test_resolve_sat_account_id_keeps_a_valid_curricula_account_id(monkeypatch):
+    from app.services import huntress as huntress_service
+
+    _set_credentials(monkeypatch)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200, json={"data": [{"id": "yJ4v65rAVnxW", "type": "accounts", "attributes": {}}]}
+        )
+
+    with _patch_curricula_oauth_client(httpx.MockTransport(handler)):
+        resolved = await huntress_service.resolve_sat_account_id("yJ4v65rAVnxW", "584577")
+
+    assert resolved == "yJ4v65rAVnxW"
+    assert len(requests) == 1
+    assert requests[0].url.params["filter[id][]"] == "yJ4v65rAVnxW"
+
+
+@pytest.mark.asyncio
+async def test_resolve_sat_account_id_falls_back_to_huntress_organisation(monkeypatch):
+    """A numeric portal ID is replaced by the account linked to the Huntress org."""
+    from app.services import huntress as huntress_service
+
+    _set_credentials(monkeypatch)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "filter[id][]" in request.url.params:
+            return httpx.Response(200, json={"data": []})
+        assert request.url.params["filter[ioOrgId][]"] == "584577"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "Kp9xQ2mZ7aLb",
+                        "type": "accounts",
+                        "attributes": {"name": "Client", "ioOrgId": "584577"},
+                    }
+                ]
+            },
+        )
+
+    with _patch_curricula_oauth_client(httpx.MockTransport(handler)):
+        resolved = await huntress_service.resolve_sat_account_id("57777", "584577")
+
+    assert resolved == "Kp9xQ2mZ7aLb"
+    assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_resolve_sat_account_id_returns_none_when_nothing_matches(monkeypatch):
+    from app.services import huntress as huntress_service
+
+    _set_credentials(monkeypatch)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": []})
+
+    with _patch_curricula_oauth_client(httpx.MockTransport(handler)):
+        assert await huntress_service.resolve_sat_account_id("57777", "584577") is None
 
 
 @pytest.mark.asyncio
@@ -447,10 +612,12 @@ async def test_refresh_company_reports_inaccessible_sat_account(monkeypatch):
 
     monkeypatch.setattr(huntress_service, "get_edr_summary", AsyncMock(return_value=None))
     monkeypatch.setattr(huntress_service, "get_itdr_summary", AsyncMock(return_value=None))
-    monkeypatch.setattr(huntress_service, "get_sat_summary", AsyncMock(return_value=None))
+    _set_credentials(monkeypatch)
     monkeypatch.setattr(
-        huntress_service, "get_sat_learner_breakdown", AsyncMock(return_value=None)
+        huntress_service, "resolve_sat_account_id", AsyncMock(return_value=None)
     )
+    breakdown = AsyncMock(return_value=None)
+    monkeypatch.setattr(huntress_service, "get_sat_learner_breakdown", breakdown)
     monkeypatch.setattr(
         huntress_service, "get_siem_data_volume", AsyncMock(return_value=None)
     )
@@ -467,8 +634,61 @@ async def test_refresh_company_reports_inaccessible_sat_account(monkeypatch):
     )
 
     assert result["status"] == "partial"
-    assert set(result["errors"]) == {"sat", "sat_learners"}
-    assert "parent Curricula API client" in result["errors"]["sat"]
+    assert set(result["errors"]) == {"sat"}
+    assert "57778 was not found" in result["errors"]["sat"]
+    assert "559776" in result["errors"]["sat"]
+    breakdown.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_refresh_company_stores_resolved_sat_account_id(monkeypatch):
+    """A portal ID is swapped for the Curricula account ID and SAT data syncs."""
+    from app.services import huntress as huntress_service
+
+    _set_credentials(monkeypatch)
+    monkeypatch.setattr(huntress_service, "get_edr_summary", AsyncMock(return_value=None))
+    monkeypatch.setattr(huntress_service, "get_itdr_summary", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        huntress_service, "get_siem_data_volume", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        huntress_service, "get_soc_event_count", AsyncMock(return_value=None)
+    )
+    resolver = AsyncMock(return_value="Kp9xQ2mZ7aLb")
+    monkeypatch.setattr(huntress_service, "resolve_sat_account_id", resolver)
+    rows = [
+        {
+            "learner_external_id": "lrn-1",
+            "assignment_id": "asg-1",
+            "completion_percent": 50.0,
+            "score": 70.0,
+        }
+    ]
+    breakdown = AsyncMock(return_value=rows)
+    monkeypatch.setattr(huntress_service, "get_sat_learner_breakdown", breakdown)
+    update_company = AsyncMock(return_value={})
+    monkeypatch.setattr(huntress_service.company_repo, "update_company", update_company)
+    repo = huntress_service.huntress_repo
+    monkeypatch.setattr(repo, "upsert_sat_stats", AsyncMock())
+    monkeypatch.setattr(repo, "replace_sat_learner_progress", AsyncMock(return_value=1))
+
+    result = await huntress_service.refresh_company(
+        {
+            "id": 76,
+            "huntress_organization_id": "584577",
+            "huntress_sat_account_id": "57777",
+        }
+    )
+
+    assert result["status"] == "ok"
+    resolver.assert_awaited_once_with("57777", "584577")
+    update_company.assert_awaited_once_with(76, huntress_sat_account_id="Kp9xQ2mZ7aLb")
+    breakdown.assert_awaited_once_with("Kp9xQ2mZ7aLb")
+    assert result["huntress_sat_account_id"] == "Kp9xQ2mZ7aLb"
+    assert result["huntress_sat_account_id_previous"] == "57777"
+    assert result["sat"]["enrolled_learners"] == 1
+    assert result["sat_learner_rows"] == 1
+    repo.upsert_sat_stats.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -512,17 +732,7 @@ async def test_refresh_company_tolerates_partial_failure(monkeypatch):
         AsyncMock(side_effect=RuntimeError("boom")),
     )
     monkeypatch.setattr(
-        huntress_service,
-        "get_sat_summary",
-        AsyncMock(
-            return_value={
-                "avg_completion_rate": 80.0,
-                "avg_score": 90.0,
-                "phishing_clicks": 4,
-                "phishing_compromises": 1,
-                "phishing_reports": 7,
-            }
-        ),
+        huntress_service, "resolve_sat_account_id", AsyncMock(return_value="sat-1")
     )
     monkeypatch.setattr(
         huntress_service,
