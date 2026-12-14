@@ -387,3 +387,82 @@ def test_company_variable_list_and_coverage_reports():
     ]
     assert _run("company-variables-huntress-subscribed-companies") == [(1, "Acme", "acme")]
     assert _run("company-variables-huntress-not-subscribed-companies") == [(2, "Beta")]
+
+
+def test_tile_role_lets_that_role_run_its_report(monkeypatch):
+    """A tile shown to a role shows its data to that role without a
+    separate report permission, and only to that role."""
+    _patch_report(monkeypatch, rows=[{"v": "yes"}], columns=["v"])
+    report_permission = AsyncMock(return_value=False)
+    monkeypatch.setattr(
+        dashboard_layouts.reporting_repo, "user_has_permission", report_permission
+    )
+    layout = _status_layout(roles=[2])
+
+    allowed = asyncio.run(
+        dashboard_layouts.resolve_layout(
+            layout, company_id=1, can_run_all=False, user_id=9,
+            filter_roles=True, role_id=2,
+        )
+    )
+    assert allowed["panels"][0]["status"] == "positive"
+    assert "restricted" not in allowed["panels"][0]
+
+    editor = asyncio.run(
+        dashboard_layouts.resolve_layout(
+            layout, company_id=1, can_run_all=False, user_id=9,
+            include_restricted=True, role_id=2,
+        )
+    )
+    assert "restricted" not in editor["panels"][0]
+
+    other = asyncio.run(
+        dashboard_layouts.resolve_layout(
+            layout, company_id=1, can_run_all=False, user_id=9,
+            include_restricted=True, role_id=3,
+        )
+    )
+    assert other["panels"][0]["restricted"] is True
+
+
+def test_unsaved_tiles_only_use_roles_for_published_reports(monkeypatch):
+    _patch_report(monkeypatch, rows=[{"v": "yes"}], columns=["v"])
+    monkeypatch.setattr(
+        dashboard_layouts.reporting_repo,
+        "user_has_permission",
+        AsyncMock(return_value=False),
+    )
+    layout = _status_layout(roles=[2])
+
+    draft = asyncio.run(
+        dashboard_layouts.resolve_layout(
+            layout, company_id=1, can_run_all=False, user_id=9,
+            include_restricted=True, role_id=2, role_reports=set(),
+        )
+    )
+    assert draft["panels"][0]["restricted"] is True
+
+
+def test_editors_cannot_add_reports_they_cannot_run(monkeypatch):
+    monkeypatch.setattr(
+        dashboard_layouts.reporting_repo,
+        "get_query_by_slug",
+        AsyncMock(side_effect=lambda slug: {"id": 1 if slug == "mine" else 2}),
+    )
+    monkeypatch.setattr(
+        dashboard_layouts.reporting_repo,
+        "user_has_permission",
+        AsyncMock(side_effect=lambda report_id, user_id: report_id == 1),
+    )
+    layout = {
+        "panels": [
+            {"id": "a", "type": "stat", "report": "mine"},
+            {"id": "b", "type": "status", "report": "secret"},
+            {"id": "c", "type": "graph", "report": "kept"},
+        ]
+    }
+    previous = {"panels": [{"id": "c", "type": "graph", "report": "kept"}]}
+
+    assert asyncio.run(
+        dashboard_layouts.unrunnable_reports(layout, previous, user_id=9)
+    ) == ["secret"]

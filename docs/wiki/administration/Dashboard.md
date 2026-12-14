@@ -28,9 +28,20 @@ The server picks the first layout that applies:
 Other users never get a personal layout, even one saved before editing was
 limited to technicians, so a centrally managed layout always reaches them.
 
+When a shared layout is assigned to a company, it is the only dashboard
+everyone in that company sees, technicians included: no personal layout, no
+**Actions ▾** menu, no *Layouts* library and no editing. Only super admins
+keep the editing tools while that company is active.
+
 Tiles whose report the viewer may not run are left out of the page
-completely. When a customer should see a tile, give their role permission to
-run its report under *Reporting*.
+completely. A tile limited to some roles (see *Who sees it*) counts as
+permission for those roles, so they see its data without a separate report
+permission. For a tile shown to everyone, give the role permission to run its
+report under *Reporting*.
+
+Viewers see the tiles packed up and to the left: when tiles are hidden from
+them, the rest move up and left to fill the space rather than leaving blank
+rows or columns. Editors see the saved positions.
 
 ## Status text tiles
 
@@ -77,6 +88,10 @@ Role limits apply to shared, assigned, company and default layouts. A
 personal layout belongs to its editor, so all of its tiles are shown. While
 editing, role-limited tiles show "Shown to: …" under their title.
 
+Ticking a role publishes the tile's data to it. An editor can therefore only
+add tiles for reports they can run themselves; saving a shared layout that
+adds any other report is refused. Tiles already in the layout are kept.
+
 ## Shared layouts
 
 Admins and technicians (super admins and users with the
@@ -100,8 +115,9 @@ dashboard to manage a library of named layouts:
 Migration 643 seeds a non-default **Security posture** starter layout
 (compliance and backup tiles plus a *Create a ticket* button).
 
-While editing a shared layout, tiles whose report you cannot run stay in the
-layout and show a placeholder, so saving never drops them.
+While editing a shared layout, tiles whose report you cannot run, and whose
+roles do not include yours, stay in the layout and show a placeholder, so
+saving never drops them.
 
 ## Tile buttons
 
@@ -133,6 +149,10 @@ All endpoints are listed in Swagger UI under **Dashboard**.
 | PUT / DELETE | `/api/dashboard/library/{id}/default` | technicians | Set or clear the default flag |
 | PUT | `/api/dashboard/library/{id}/companies` | technicians | Set the companies using a layout |
 | GET | `/api/dashboard/library-companies` | technicians | Companies with their assigned layout |
+
+"Technicians" excludes anyone whose active company has an assigned layout;
+those endpoints answer 403 for them. `GET /api/dashboard` reports this as
+`locked: true`.
 
 Library changes are written to the audit log as `dashboard.layout.*`.
 

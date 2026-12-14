@@ -4,14 +4,13 @@
 {% block title %}Dashboard{% endblock %}
 {% block header_title %}<span class="header__title-text">Dashboard</span>{% endblock %}
 {% block header_actions %}
-{% if is_super_admin or is_helpdesk_technician | default(false) %}
+{% if (is_super_admin or is_helpdesk_technician | default(false)) and not dashboard_locked | default(false) %}
   {{ page_header_actions([
     {"label":"Layouts","attrs":{"data-dashboard-library-modal-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-library-modal", "hidden":true}},
     {"label":"Back To My Dashboard","attrs":{"data-dashboard-library-exit":"", "hidden":true}},
     {"label":"Edit Layout","attrs":{"data-dashboard-edit-layout":"", "hidden":true}},
     {"label":"Assign To Company","attrs":{"data-dashboard-assign":"", "hidden":true}},
     {"label":"Add Panel","attrs":{"data-dashboard-add":"", "hidden":true}},
-    {"label":"Screen Size Guides","attrs":{"data-dashboard-screens-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-screens-modal", "hidden":true}},
     {"label":"Import","attrs":{"data-dashboard-import":"", "hidden":true}},
     {"label":"Export","attrs":{"data-dashboard-export":"", "hidden":true}},
     {"label":"Save Layout","attrs":{"data-dashboard-save":"", "hidden":true, "disabled":true}},
@@ -25,7 +24,7 @@
     <div><p class="dashboard-hero__eyebrow">Workspace overview</p><h1>Your dashboard</h1><p>Live company insights, shortcuts and automation data in one flexible view.</p></div>
   </header>
   <div class="dashboard-context"><span class="dashboard-context__dot"></span><span data-dashboard-source role="status" aria-live="polite">Loading dashboard…</span></div>
-  {% if is_super_admin or is_helpdesk_technician | default(false) %}
+  {% if (is_super_admin or is_helpdesk_technician | default(false)) and not dashboard_locked | default(false) %}
   <div class="u-only-mobile">
     {% call mobile_collapsible('Dashboard help', open=False, id='dashboard-help-mobile') %}
       <p class="text-muted">Use the top-right Actions menu to edit the layout, add panels, import or export a layout, and save changes. Admins and technicians can open <strong>Layouts</strong> to build shared layouts and assign them to companies.</p>
@@ -170,43 +169,5 @@
     </footer>
   </form>
 </div>
-<div class="modal" id="dashboard-screens-modal" role="dialog" aria-modal="true" aria-labelledby="dashboard-screens-title" data-dashboard-screens hidden>
-  <div class="modal__panel">
-    <header class="modal__header">
-      <div>
-        <p class="dashboard-hero__eyebrow">Dashboard builder</p>
-        <h2 class="modal__title" id="dashboard-screens-title">Screen size guides</h2>
-        <p class="text-muted">Outline the area each screen shows, so the layout fits the displays it is made for.</p>
-      </div>
-      <button type="button" class="modal__close" data-modal-close aria-label="Close screen size guides"></button>
-    </header>
-    <div class="modal__body dash-screens">
-      <label class="dash-screens__show"><input type="checkbox" data-dashboard-screens-show checked> Show guides on the dashboard while editing</label>
-      <fieldset class="dash-screens__group">
-        <legend>Screens to outline</legend>
-        <p class="form-help">Each outline ends where that screen does: its right edge and its bottom edge. Panels outside an outline need scrolling on that screen. Sizes are at 100% display scaling; a 1920 × 1080 laptop at 125% behaves like 1536 × 864.</p>
-        <div class="dash-screens__sizes" role="group" aria-label="Screens to outline" data-dashboard-screens-sizes></div>
-      </fieldset>
-      <fieldset class="dash-screens__group">
-        <legend>How the dashboard is shown</legend>
-        <div class="mt-segmented" role="radiogroup" aria-label="How the dashboard is shown">
-          <label class="mt-segmented__option"><input type="radio" name="dashboard_screen_mode" value="browser" data-dashboard-screens-mode checked><span>Browser window</span></label>
-          <label class="mt-segmented__option"><input type="radio" name="dashboard_screen_mode" value="fullscreen" data-dashboard-screens-mode><span>Full screen / wall display</span></label>
-        </div>
-        <p class="form-help">A browser window loses some height to the taskbar and browser toolbars.</p>
-      </fieldset>
-      <div class="form-field">
-        <label class="form-label" for="dashboard-screens-preview">Preview width</label>
-        <select id="dashboard-screens-preview" class="form-input" data-dashboard-screens-preview></select>
-        <p class="form-help">Narrows the panels to the width they would have on a smaller screen.</p>
-      </div>
-      <p class="dash-screens__summary" role="status" aria-live="polite" data-dashboard-screens-summary></p>
-    </div>
-    <footer class="modal__footer">
-      <button type="button" class="button button--primary" data-modal-close>Done</button>
-    </footer>
-  </div>
-</div>
 <script src="/static/js/dashboard.js" defer></script>
-<script src="/static/js/dashboard_screen_guides.js" defer></script>
 {% endblock %}
