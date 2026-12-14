@@ -1,0 +1,7 @@
+{
+  "guid": "66ae16f4-0f4e-4eda-b9da-1ed6f302010a",
+  "occurred_at": "2026-12-14T02:35Z",
+  "change_type": "Improvement",
+  "summary": "The dashboard's Actions menu is now shown only to super admins and helpdesk technicians, so customers see a cleaner dashboard without layout editing options.",
+  "content_hash": "528a3e05e8e5ad0a98479007bdfd947b7c9c9ef2000868dd526bc7fb4e3b5252"
+}
