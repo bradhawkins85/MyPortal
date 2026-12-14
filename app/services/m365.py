@@ -8418,13 +8418,12 @@ async def get_shared_mailboxes(company_id: int) -> list[dict[str, Any]]:
 _SHARED_MAILBOX_TYPE = "SharedMailbox"
 
 
-async def _get_mailbox_recipient_type(exo_token: str, tenant_id: str, upn: str) -> str:
-    data = await _exo_invoke_command(
-        exo_token,
-        tenant_id,
-        "Get-Mailbox",
-        {"Identity": upn},
-    )
+_ENTRA_OBJECT_ID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _first_exo_row(data: Any) -> dict[str, Any]:
     rows = data.get("value") if isinstance(data, dict) else None
     if isinstance(rows, list):
         row = rows[0] if rows else {}
@@ -8432,15 +8431,80 @@ async def _get_mailbox_recipient_type(exo_token: str, tenant_id: str, upn: str) 
         row = rows
     else:
         row = data if isinstance(data, dict) else {}
-    if not isinstance(row, dict):
-        return ""
-    return _coerce_exo_string(row.get("RecipientTypeDetails")).strip()
+    return row if isinstance(row, dict) else {}
+
+
+async def _get_mailbox_recipient_type(exo_token: str, tenant_id: str, upn: str) -> str:
+    data = await _exo_invoke_command(
+        exo_token,
+        tenant_id,
+        "Get-Mailbox",
+        {"Identity": upn},
+    )
+    return _coerce_exo_string(_first_exo_row(data).get("RecipientTypeDetails")).strip()
+
+
+async def _find_mailbox_by_object_id(
+    exo_token: str, tenant_id: str, object_id: str | None
+) -> dict[str, Any]:
+    """Look a mailbox up by its Entra object ID, or return ``{}``.
+
+    Exchange Online can fail to resolve a mailbox by UPN (for example when the
+    Entra UPN and the mailbox's identity differ) even though Microsoft Graph
+    finds the user.  ``ExternalDirectoryObjectId`` is the Entra object ID, so
+    it matches the user offboarding has already resolved through Graph.
+    """
+    candidate = str(object_id or "").strip()
+    if not _ENTRA_OBJECT_ID_RE.fullmatch(candidate):
+        return {}
+    data = await _exo_invoke_command(
+        exo_token,
+        tenant_id,
+        "Get-Mailbox",
+        {"Filter": f"ExternalDirectoryObjectId -eq {_opath_quote(candidate)}"},
+    )
+    return _first_exo_row(data)
+
+
+def _mailbox_row_identity(row: Mapping[str, Any]) -> str:
+    for key in ("Guid", "ExchangeGuid", "DistinguishedName", "PrimarySmtpAddress"):
+        value = _coerce_exo_string(row.get(key)).strip()
+        if value:
+            return value
+    return ""
+
+
+async def _resolve_mailbox_identity(
+    exo_token: str, tenant_id: str, upn: str, object_id: str | None
+) -> str:
+    """Return an identity Exchange Online accepts for the mailbox of *upn*.
+
+    Raises :exc:`M365Error` (404) when no mailbox can be found by either the
+    UPN or the Entra object ID.
+    """
+    row = await _find_mailbox_by_object_id(exo_token, tenant_id, object_id)
+    identity = _mailbox_row_identity(row) if row else ""
+    if identity:
+        log_info(
+            "M365 mailbox resolved by Entra object ID after UPN lookup failed",
+            upn=upn,
+            identity=identity,
+        )
+        return identity
+    raise M365Error(
+        f"Exchange Online has no mailbox for {upn}"
+        + (" (also looked up by its Entra object ID)" if object_id else "")
+        + ". Check the user still has an Exchange Online mailbox and that the "
+        "MyPortal app is connected to this customer's tenant.",
+        http_status=404,
+    )
 
 
 async def convert_mailbox_to_shared(
     company_id: int,
     upn: str,
     *,
+    object_id: str | None = None,
     verify_attempts: int = 12,
     verify_delay_seconds: float = 5.0,
 ) -> None:
@@ -8452,7 +8516,9 @@ async def convert_mailbox_to_shared(
     licences straight after this call, and a mailbox that is still a user
     mailbox when its licence goes is deprovisioned by Microsoft, so the
     conversion must be confirmed rather than assumed.  A mailbox that is
-    already shared is left as it is, which keeps retries safe.
+    already shared is left as it is, which keeps retries safe.  When Exchange
+    cannot find the mailbox by UPN, it is looked up by *object_id* (the Entra
+    object ID) before giving up.
 
     Raises :exc:`M365Error` when the conversion cannot be confirmed.
     """
@@ -8461,7 +8527,16 @@ async def convert_mailbox_to_shared(
         raise M365Error("A user principal name is required", http_status=400)
 
     exo_token, tenant_id = await _acquire_exo_access_token(company_id)
-    current_type = await _get_mailbox_recipient_type(exo_token, tenant_id, normalised)
+    identity = normalised
+    try:
+        current_type = await _get_mailbox_recipient_type(exo_token, tenant_id, identity)
+    except M365Error as exc:
+        if exc.http_status != 404:
+            raise
+        identity = await _resolve_mailbox_identity(
+            exo_token, tenant_id, normalised, object_id
+        )
+        current_type = await _get_mailbox_recipient_type(exo_token, tenant_id, identity)
     if current_type == _SHARED_MAILBOX_TYPE:
         log_info(
             "M365 mailbox already shared for offboarded user",
@@ -8474,13 +8549,13 @@ async def convert_mailbox_to_shared(
         exo_token,
         tenant_id,
         "Set-Mailbox",
-        {"Identity": normalised, "Type": "Shared"},
+        {"Identity": identity, "Type": "Shared"},
     )
 
     attempts = max(1, int(verify_attempts))
     for attempt in range(attempts):
         current_type = await _get_mailbox_recipient_type(
-            exo_token, tenant_id, normalised
+            exo_token, tenant_id, identity
         )
         if current_type == _SHARED_MAILBOX_TYPE:
             log_info(
@@ -8506,6 +8581,7 @@ async def set_mailbox_forwarding(
     forwarding_address: str,
     *,
     deliver_to_mailbox: bool = True,
+    object_id: str | None = None,
 ) -> None:
     """Forward a mailbox's mail to an SMTP address using Exchange Online.
 
@@ -8524,16 +8600,20 @@ async def set_mailbox_forwarding(
         raise M365Error("A valid forwarding email address is required", http_status=400)
 
     exo_token, tenant_id = await _acquire_exo_access_token(company_id)
-    await _exo_invoke_command(
-        exo_token,
-        tenant_id,
-        "Set-Mailbox",
-        {
-            "Identity": normalised_upn,
-            "ForwardingSmtpAddress": f"smtp:{address}",
-            "DeliverToMailboxAndForward": bool(deliver_to_mailbox),
-        },
-    )
+    parameters: dict[str, Any] = {
+        "Identity": normalised_upn,
+        "ForwardingSmtpAddress": f"smtp:{address}",
+        "DeliverToMailboxAndForward": bool(deliver_to_mailbox),
+    }
+    try:
+        await _exo_invoke_command(exo_token, tenant_id, "Set-Mailbox", parameters)
+    except M365Error as exc:
+        if exc.http_status != 404:
+            raise
+        parameters["Identity"] = await _resolve_mailbox_identity(
+            exo_token, tenant_id, normalised_upn, object_id
+        )
+        await _exo_invoke_command(exo_token, tenant_id, "Set-Mailbox", parameters)
     log_info(
         "M365 mailbox forwarding set for offboarded user",
         company_id=company_id,

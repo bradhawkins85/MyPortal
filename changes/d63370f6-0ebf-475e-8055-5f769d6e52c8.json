@@ -1,0 +1,7 @@
+{
+  "guid": "d63370f6-0ebf-475e-8055-5f769d6e52c8",
+  "occurred_at": "2026-12-14T05:07Z",
+  "change_type": "Fix",
+  "summary": "Offboarding no longer reports a mailbox as converted to shared when Exchange Online could not find it, and converting or forwarding a mailbox now finds it by the user's Microsoft 365 account when its sign-in name does not match.",
+  "content_hash": "a3f85e3ee96f314d794807c58d4da8a67b6cdce442b217a25c3adfc7942bc045"
+}

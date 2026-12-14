@@ -1406,10 +1406,11 @@ async def test_run_offboarding_step_converts_mailbox_before_license_removal(
     )
     call_order: list[str] = []
 
-    async def _convert(company_id: int, upn: str) -> None:
+    async def _convert(company_id: int, upn: str, *, object_id: str) -> None:
         call_order.append("convert")
         assert company_id == 9
         assert upn == "offboard.user@example.com"
+        assert object_id == "user-2"
 
     async def _graph_get(_token: str, url: str) -> dict[str, object]:
         call_order.append("get_licenses")
@@ -1496,6 +1497,49 @@ async def test_run_offboarding_step_keeps_licenses_when_mailbox_conversion_fails
         )
 
     graph_get.assert_not_awaited()
+    graph_post.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_fails_when_mailbox_not_found_for_conversion(
+    monkeypatch,
+):
+    """A 404 must fail the step, not report it done without converting."""
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(
+            return_value={"id": "user-2", "userPrincipalName": "offboard.user@example.com"}
+        ),
+    )
+    monkeypatch.setattr(
+        workflows.m365_service,
+        "convert_mailbox_to_shared",
+        AsyncMock(
+            side_effect=workflows.M365Error("couldn't be found", http_status=404)
+        ),
+    )
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+
+    with pytest.raises(workflows.M365Error, match="shared mailbox failed") as excinfo:
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704, "email": "offboard.user@example.com"},
+            policy_config={},
+            step_config={
+                "disable_sign_in": False,
+                "convert_to_shared_mailbox": True,
+                "revoke_licenses": False,
+                "remove_from_groups": False,
+            },
+            vars_map={},
+        )
+
+    assert excinfo.value.http_status == 404
     graph_post.assert_not_awaited()
 
 
@@ -1897,7 +1941,7 @@ async def test_run_offboarding_step_sets_forwarding_via_exchange_not_graph(
     )
 
     forwarding_mock.assert_awaited_once_with(
-        9, "offboard.user@example.com", "manager@example.com"
+        9, "offboard.user@example.com", "manager@example.com", object_id="user-2"
     )
     graph_patch.assert_awaited_once()
     patch_body = graph_patch.await_args.args[2]

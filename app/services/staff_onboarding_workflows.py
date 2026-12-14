@@ -4014,7 +4014,7 @@ async def _run_offboarding_step(
             )
         try:
             await m365_service.set_mailbox_forwarding(
-                company_id, user_upn, forwarding_address
+                company_id, user_upn, forwarding_address, object_id=user_id
             )
         except M365Error as exc:
             raise M365Error(
@@ -4113,21 +4113,19 @@ async def _run_offboarding_step(
         )
 
     if convert_to_shared_mailbox and user_upn:
+        # A mailbox that cannot be found must fail the step: reporting success
+        # here let later steps remove licences from a mailbox that was never
+        # converted.
         try:
-            await m365_service.convert_mailbox_to_shared(company_id, user_upn)
-            steps_executed.append("convert_to_shared_mailbox")
+            await m365_service.convert_mailbox_to_shared(
+                company_id, user_upn, object_id=user_id
+            )
         except M365Error as exc:
-            if exc.http_status == 404:
-                log_warning(
-                    "Offboarding: mailbox conversion skipped (mailbox not found)",
-                    user_id=user_id,
-                    user_upn=user_upn,
-                )
-            else:
-                raise M365Error(
-                    f"Converting the mailbox to a shared mailbox failed: {exc}",
-                    http_status=exc.http_status,
-                ) from exc
+            raise M365Error(
+                f"Converting the mailbox to a shared mailbox failed: {exc}",
+                http_status=exc.http_status,
+            ) from exc
+        steps_executed.append("convert_to_shared_mailbox")
 
     if remove_licenses:
         license_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]

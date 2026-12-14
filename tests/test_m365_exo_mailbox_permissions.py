@@ -1182,6 +1182,111 @@ async def test_set_mailbox_forwarding_invokes_set_mailbox(monkeypatch):
     )
 
 
+_OBJECT_ID = "2732216d-c28d-4bc9-8154-7f29a342154b"
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_falls_back_to_entra_object_id(monkeypatch):
+    calls: list[tuple[str, dict]] = []
+
+    async def _invoke(_token, _tenant, cmdlet, params):
+        calls.append((cmdlet, params))
+        if cmdlet == "Get-Mailbox" and "Filter" in params:
+            return {"value": [{"Guid": "mbx-guid", "RecipientTypeDetails": "UserMailbox"}]}
+        if params.get("Identity") == "user@example.com":
+            raise m365_service.M365Error("couldn't be found", http_status=404)
+        if cmdlet == "Set-Mailbox":
+            return {}
+        shared = any(c == "Set-Mailbox" for c, _ in calls)
+        return {"value": [{"RecipientTypeDetails": "SharedMailbox" if shared else "UserMailbox"}]}
+
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", AsyncMock(side_effect=_invoke))
+
+    await m365_service.convert_mailbox_to_shared(
+        42, "user@example.com", object_id=_OBJECT_ID, verify_delay_seconds=0
+    )
+
+    assert calls[1] == (
+        "Get-Mailbox",
+        {"Filter": f"ExternalDirectoryObjectId -eq '{_OBJECT_ID}'"},
+    )
+    assert ("Set-Mailbox", {"Identity": "mbx-guid", "Type": "Shared"}) in calls
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_raises_404_when_mailbox_missing(monkeypatch):
+    async def _invoke(_token, _tenant, cmdlet, params):
+        if "Filter" in params:
+            return {"value": []}
+        raise m365_service.M365Error("couldn't be found", http_status=404)
+
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    invoke = AsyncMock(side_effect=_invoke)
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error, match="no mailbox") as excinfo:
+        await m365_service.convert_mailbox_to_shared(
+            42, "user@example.com", object_id=_OBJECT_ID, verify_delay_seconds=0
+        )
+
+    assert excinfo.value.http_status == 404
+    assert all(c.args[2] != "Set-Mailbox" for c in invoke.await_args_list)
+
+
+@pytest.mark.anyio
+async def test_convert_mailbox_to_shared_ignores_malformed_object_id(monkeypatch):
+    invoke = AsyncMock(side_effect=m365_service.M365Error("missing", http_status=404))
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error):
+        await m365_service.convert_mailbox_to_shared(
+            42, "user@example.com", object_id="x' -or 1 -eq 1"
+        )
+
+    invoke.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_set_mailbox_forwarding_falls_back_to_entra_object_id(monkeypatch):
+    async def _invoke(_token, _tenant, cmdlet, params):
+        if cmdlet == "Get-Mailbox":
+            return {"value": [{"Guid": "mbx-guid"}]}
+        if params["Identity"] == "user@example.com":
+            raise m365_service.M365Error("couldn't be found", http_status=404)
+        return {}
+
+    invoke = AsyncMock(side_effect=_invoke)
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    await m365_service.set_mailbox_forwarding(
+        42, "user@example.com", "manager@example.com", object_id=_OBJECT_ID
+    )
+
+    last = invoke.await_args_list[-1].args
+    assert last[2] == "Set-Mailbox"
+    assert last[3]["Identity"] == "mbx-guid"
+    assert last[3]["ForwardingSmtpAddress"] == "smtp:manager@example.com"
+
+
 @pytest.mark.anyio
 async def test_set_mailbox_forwarding_rejects_invalid_address(monkeypatch):
     invoke = AsyncMock(return_value={})
