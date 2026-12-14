@@ -25760,6 +25760,45 @@ div.trx-line {
   text-decoration: none;
 }
 
+.dashboard-builder__status-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  gap: var(--space-gap-tight);
+}
+
+.dashboard-builder__status-grid input[type="color"] {
+  height: 2.5rem;
+}
+
+.dashboard-builder__roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.dashboard-builder .dashboard-builder__role {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  font-weight: 500;
+}
+
+.dashboard-builder .dashboard-builder__role input {
+  width: auto;
+}
+
+.dashboard-panel__status {
+  margin: auto 0;
+  font-size: clamp(1.4rem, 3vw, 2.2rem);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.dashboard-panel__roles {
+  font-size: var(--font-size-xs, 0.75rem);
+  color: #cbd5e1;
+}
+
 @media (max-width: 640px) {
   .dashboard-builder__outcome {
     grid-template-columns: 1fr;

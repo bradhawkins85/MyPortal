@@ -172,6 +172,9 @@
   }
 
   function countColour(panel) {
+    if (panel.type === 'status' && !panel.restricted && !panel.error) {
+      return panel.status === 'positive' ? panel.positive_colour : panel.status === 'negative' ? panel.negative_colour : '';
+    }
     if (panel.type !== 'stat' || panel.function !== 'count' || !Number.isFinite(Number(panel.value))) return '';
     const value = Number(panel.value);
     const target = Number(panel.compare_value) || 0;
@@ -192,6 +195,11 @@
     const items = panel.stat_strip_data || [];
     if (!items.length) return '<p>No stat strip data.</p>';
     return `<div class="stat-strip dashboard-panel__stat-strip">${items.map(item => `<div class="stat-strip__stat stat-strip__stat--${esc(item.variant || 'neutral')}"><span class="stat-strip__stat-label">${esc(item.label)}</span><span class="stat-strip__stat-value">${esc(item.value)}</span></div>`).join('')}</div>`;
+  }
+
+  function roleNames(panel) {
+    const names = new Map((catalog?.roles || []).map(role => [role.id, role.name]));
+    return (panel.roles || []).map(id => names.get(id) || `Role ${id}`);
   }
 
   function render() {
@@ -215,6 +223,7 @@
       else if (panel.type === 'link') body = `<a class="dashboard-panel__link" href="${esc(panel.url)}"><span class="button">${esc(panel.label)}</span></a>`;
       else if (panel.type === 'graph') body = chart(panel);
       else if (panel.type === 'stat_strip') body = statStrip(panel);
+      else if (panel.type === 'status') body = `<div class="dashboard-panel__status">${esc(panel.value)}</div>`;
       else if (panel.table_data) body = table(panel);
       else if (Array.isArray(panel.value)) body = `<ul class="dashboard-panel__list">${panel.value.map(value => `<li>${esc(value)}</li>`).join('')}</ul>`;
       else body = `<div class="dashboard-panel__value">${esc(panel.value)}</div>`;
@@ -223,7 +232,8 @@
         ? `<div class="dashboard-panel__action"><a class="button button--small" href="${esc(panel.action.url)}"${/^https?:/i.test(panel.action.url) ? ' rel="noopener noreferrer"' : ''}>${esc(panel.action.label || 'Open')}</a></div>`
         : '';
       const controls = editable ? '<div class="dashboard-panel__controls"><button class="button button--secondary dashboard-panel__edit" type="button" aria-label="Edit panel">Edit</button><button class="dashboard-panel__remove" type="button" aria-label="Remove panel">×</button></div>' : '';
-      const title = `<h2>${esc(panel.title)}</h2>`;
+      const audience = editable && panel.roles?.length ? `<p class="dashboard-panel__roles">Shown to: ${esc(roleNames(panel).join(', '))}</p>` : '';
+      const title = `<h2>${esc(panel.title)}</h2>${audience}`;
       if (panel.type === 'stat' && panel.detail_url) {
         element.classList.add('dashboard-panel--linked');
         element.innerHTML = `<div class="dashboard-panel__top">${controls}</div><a class="dashboard-panel__detail-link" href="${esc(panel.detail_url)}" aria-label="Open ${esc(panel.title)} report">${title}${body}</a>${action}`;
@@ -291,7 +301,10 @@
   function updateBuilderVisibility() {
     const type = builderForm.elements.type.value;
     const func = builderForm.elements.function.value;
-    dialog.querySelector('[data-panel-report]').hidden = !['stat', 'stat_strip', 'graph'].includes(type);
+    dialog.querySelector('[data-panel-report]').hidden = !['stat', 'stat_strip', 'status', 'graph'].includes(type);
+    dialog.querySelector('[data-panel-status]').hidden = type !== 'status';
+    dialog.querySelector('[data-panel-status-match]').hidden = builderForm.elements.status_rule.value !== 'equals';
+    dialog.querySelector('[data-panel-action-status]').hidden = type !== 'status';
     dialog.querySelector('[data-panel-function]').hidden = type !== 'stat';
     dialog.querySelector('[data-panel-detail-report]').hidden = type !== 'stat';
     dialog.querySelector('[data-panel-count-colours]').hidden = type !== 'stat' || func !== 'count';
@@ -321,8 +334,29 @@
     for (const [name, value] of Object.entries(defaults)) {
       if (builderForm.elements[name] && value !== undefined) builderForm.elements[name].value = value;
     }
+    renderRoleChoices(panel?.roles || []);
     updateBuilderVisibility();
     openModal(dialog, builderForm.elements.type);
+  }
+
+  function renderRoleChoices(selected) {
+    const list = dialog.querySelector('[data-panel-role-list]');
+    const roles = catalog?.roles || [];
+    list.innerHTML = roles.length
+      ? roles.map(role => `<label class="dashboard-builder__role"><input type="checkbox" name="panel_role" value="${esc(role.id)}"${selected.includes(role.id) ? ' checked' : ''}>${esc(role.name)}</label>`).join('')
+      : '<p class="text-muted">No roles are available to choose from.</p>';
+    updateRoleSummary();
+  }
+
+  function selectedRoles() {
+    return Array.from(dialog.querySelectorAll('input[name="panel_role"]:checked')).map(input => Number(input.value));
+  }
+
+  function updateRoleSummary() {
+    const names = roleNames({roles: selectedRoles()});
+    dialog.querySelector('[data-panel-role-summary]').textContent = names.length
+      ? `Shown only to: ${names.join(', ')} (and super admins).`
+      : 'Shown to everyone.';
   }
 
   async function load() {
@@ -399,6 +433,8 @@
   document.querySelector('[data-dashboard-add]')?.addEventListener('click', () => openBuilder());
   builderForm?.elements.type.addEventListener('change', updateBuilderVisibility);
   builderForm?.elements.function.addEventListener('change', updateBuilderVisibility);
+  builderForm?.elements.status_rule.addEventListener('change', updateBuilderVisibility);
+  dialog?.querySelector('[data-panel-role-list]')?.addEventListener('change', updateRoleSummary);
   builderForm?.addEventListener('submit', async event => {
     event.preventDefault();
     if (!builderForm.reportValidity()) return;
@@ -423,11 +459,21 @@
       equal_colour: form.get('equal_colour'), greater_colour: form.get('greater_colour')
     });
     if (type === 'stat_strip') panel.report = form.get('report');
+    if (type === 'status') Object.assign(panel, {
+      report: form.get('report'), status_rule: form.get('status_rule'),
+      match_value: String(form.get('match_value') || '').trim(),
+      positive_label: form.get('positive_label'), positive_colour: form.get('positive_colour'),
+      negative_label: form.get('negative_label'), negative_colour: form.get('negative_colour')
+    });
+    panel.roles = selectedRoles();
     if (type === 'graph') Object.assign(panel, {report: form.get('report'), chart: form.get('chart')});
     if (type !== 'link') {
       const actionFields = ['action_label', 'action_url'];
       if (type === 'stat' && panel.function === 'count') {
         ['less', 'equal', 'greater'].forEach(outcome => actionFields.push(`${outcome}_action_label`, `${outcome}_action_url`));
+      }
+      if (type === 'status') {
+        ['positive', 'negative'].forEach(outcome => actionFields.push(`${outcome}_action_label`, `${outcome}_action_url`));
       }
       actionFields.forEach(name => { panel[name] = String(form.get(name) || '').trim(); });
     }

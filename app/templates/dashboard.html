@@ -34,12 +34,21 @@
  <form class="modal__panel" novalidate>
   <header class="modal__header"><div><p class="dashboard-hero__eyebrow">Dashboard builder</p><h2 class="modal__title" id="dashboard-builder-title" data-panel-dialog-title>Add a panel</h2></div><button type="button" class="modal__close" data-modal-close aria-label="Close panel editor"></button></header>
   <div class="modal__body dashboard-builder">
-  <label>Panel type<select name="type"><option value="stat">Reporting statistic</option><option value="stat_strip">Stat Strip</option><option value="graph">Reporting graph</option><option value="variable">Automation variable</option><option value="link">Button / link</option></select></label>
+  <label>Panel type<select name="type"><option value="stat">Reporting statistic</option><option value="status">Status text (e.g. Subscribed / Not subscribed)</option><option value="stat_strip">Stat Strip</option><option value="graph">Reporting graph</option><option value="variable">Automation variable</option><option value="link">Button / link</option></select></label>
   <label>Title<input name="title" maxlength="120" required value="New panel"></label>
   <div data-panel-report><label>Reporting query<select name="report"></select></label></div>
   <div data-panel-detail-report><label>Open report when clicked<select name="detail_report"><option value="">No linked report</option></select></label><p class="form-help">Optional. Clicking the statistic opens this existing report with its full details.</p></div>
   <div data-panel-function><label>Function<select name="function"><option value="count">.count — number of rows</option><option value="list">.list — first-column values</option><option value="listall">.listall — all columns</option></select></label></div>
   <fieldset data-panel-count-colours><legend>Count background colours</legend><label>Compare count with<input name="compare_value" type="number" step="any" value="0"></label><div class="dashboard-builder__colour-grid"><label>Less than<input name="less_colour" type="color" value="#7c2d12"></label><label>Equal to<input name="equal_colour" type="color" value="#1e3a8a"></label><label>Greater than<input name="greater_colour" type="color" value="#14532d"></label></div></fieldset>
+  <fieldset data-panel-status hidden><legend>Status result</legend>
+    <p class="form-help">Turns the report into one word or phrase. Use it for company variables such as <code>HUNTRESS_SLUG</code> to show whether a service is active.</p>
+    <label>Show the first result when<select name="status_rule"><option value="value">the first value is set (not blank, 0, false, no or off)</option><option value="rows">the report returns any rows</option><option value="equals">the first value equals…</option></select></label>
+    <label data-panel-status-match hidden>Value to match <span class="text-muted">not case-sensitive</span><input name="match_value" maxlength="120" placeholder="True"></label>
+    <div class="dashboard-builder__status-grid">
+      <label>When it matches<input name="positive_label" maxlength="60" value="Active" placeholder="Subscribed"></label><label>Colour<input name="positive_colour" type="color" value="#14532d"></label>
+      <label>Otherwise<input name="negative_label" maxlength="60" value="Not active" placeholder="Not subscribed"></label><label>Colour<input name="negative_colour" type="color" value="#7f1d1d"></label>
+    </div>
+  </fieldset>
   <div data-panel-chart hidden><label>Graph style<select name="chart"><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="doughnut">Doughnut</option></select></label></div>
   <div data-panel-variable hidden><label>Automation variable<select name="variable"></select></label></div>
   <div data-panel-link hidden><label>Button label<input name="label" value="Open"></label><label>URL<input name="url" placeholder="/tickets/new"></label></div>
@@ -52,6 +61,16 @@
       <div class="dashboard-builder__outcome"><span class="dashboard-builder__outcome-name">Equal to</span><label><span class="visually-hidden">Button label when equal to</span><input name="equal_action_label" maxlength="80" placeholder="Label"></label><label><span class="visually-hidden">URL when equal to</span><input name="equal_action_url" maxlength="500" placeholder="URL"></label></div>
       <div class="dashboard-builder__outcome"><span class="dashboard-builder__outcome-name">Greater than</span><label><span class="visually-hidden">Button label when greater than</span><input name="greater_action_label" maxlength="80" placeholder="Label"></label><label><span class="visually-hidden">URL when greater than</span><input name="greater_action_url" maxlength="500" placeholder="URL"></label></div>
     </div>
+    <div data-panel-action-status hidden>
+      <p class="form-help">Change the button by result. Blank rows use the button above.</p>
+      <div class="dashboard-builder__outcome"><span class="dashboard-builder__outcome-name">When it matches</span><label><span class="visually-hidden">Button label when it matches</span><input name="positive_action_label" maxlength="80" placeholder="Label"></label><label><span class="visually-hidden">URL when it matches</span><input name="positive_action_url" maxlength="500" placeholder="URL"></label></div>
+      <div class="dashboard-builder__outcome"><span class="dashboard-builder__outcome-name">Otherwise</span><label><span class="visually-hidden">Button label otherwise</span><input name="negative_action_label" maxlength="80" placeholder="Label"></label><label><span class="visually-hidden">URL otherwise</span><input name="negative_action_url" maxlength="500" placeholder="URL"></label></div>
+    </div>
+  </fieldset>
+  <fieldset data-panel-roles><legend>Who sees it</legend>
+    <p class="form-help">Leave every role unticked to show the tile to everyone. Tick roles to show it only to people with those roles in the company; super admins always see it.</p>
+    <div class="dashboard-builder__roles" data-panel-role-list></div>
+    <p class="form-help" data-panel-role-summary role="status" aria-live="polite">Shown to everyone.</p>
   </fieldset>
   <fieldset><legend>Panel size</legend><div class="dashboard-builder__size-grid"><label>Width (1–12 columns)<input name="w" type="number" min="1" max="12" value="4" required></label><label>Height (0 for automatic, 1–12 rows)<input name="h" type="number" min="0" max="12" value="2" required></label></div></fieldset>
   </div>

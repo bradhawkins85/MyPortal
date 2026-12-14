@@ -1,8 +1,8 @@
 # Dashboard
 
 The portal home page (`/`) is a configurable grid of tiles (panels). Each
-tile shows a reporting statistic, a stat strip, a graph, an automation
-variable or a button. The page is rendered by `app/templates/dashboard.html`
+tile shows a reporting statistic, a status result, a stat strip, a graph, an
+automation variable or a button. The page is rendered by `app/templates/dashboard.html`
 and drawn by `app/static/js/dashboard.js` from the `/api/dashboard` API.
 
 ## Which layout a user sees
@@ -25,6 +25,51 @@ always reaches them.
 Tiles whose report the viewer may not run are left out of the page
 completely. When a customer should see a tile, give their role permission to
 run its report under *Reporting*.
+
+## Status text tiles
+
+A *Status text* tile turns a report into one word or phrase, such as
+"Subscribed" or "Not subscribed", on a coloured background. Choose when the
+tile shows its first result:
+
+- **the first value is set** — the first column of the first row is not
+  blank, `0`, `false`, `no`, `off`, `none`, `null`, `disabled` or
+  `inactive`.
+- **the report returns any rows** — useful with list reports, for example
+  "companies not subscribed to Huntress".
+- **the first value equals…** — a text match that ignores case.
+
+Each result has its own label and colour (green and red by default) and can
+override the tile's button. A report that returns no rows shows the second
+result.
+
+Migration 644 adds sample reports under the **Company Variables** category
+of the catalogue, built on company custom variables:
+
+| Report | Use |
+| --- | --- |
+| Huntress Subscribed (Company Scoped) | `1` when `HUNTRESS_SLUG` has a value for the active company |
+| ThreatLocker Enabled (Company Scoped) | `1` when `THREATLOCKER_ENABLED` is true, 1, yes, on or enabled |
+| Values for This Company (Company Scoped) | Every company variable and its value |
+| Security Stack by Company | Huntress and ThreatLocker status for every active company |
+| Companies Subscribed to Huntress | List, or `.count` for the number of companies |
+| Companies Not Subscribed to Huntress | Pair with *returns any rows* to flag coverage gaps |
+
+Copy one of these in *Reporting* and change the variable name to build a
+status tile for another service.
+
+## Who sees a tile
+
+Every tile has a *Who sees it* list of roles. Leave every role unticked to
+show the tile to everyone. Tick roles (for example *Manager*) to show the
+tile only to people whose role in the active company is one of them; the
+tile's report never runs for anyone else. Super admins always see every
+tile, and a super admin previewing a role with the role switcher sees what
+that role sees.
+
+Role limits apply to shared, assigned, company and default layouts. A
+personal layout belongs to its editor, so all of its tiles are shown. While
+editing, role-limited tiles show "Shown to: …" under their title.
 
 ## Shared layouts
 
@@ -74,7 +119,7 @@ All endpoints are listed in Swagger UI under **Dashboard**.
 | GET | `/api/dashboard` | any user | Resolved layout, where it came from, and what the user may do |
 | PUT / DELETE | `/api/dashboard` | dashboard editors | Save or reset the personal layout |
 | POST | `/api/dashboard/resolve` | editors, technicians | Preview an unsaved layout with live data |
-| GET | `/api/dashboard/catalog` | any user | Reports and variables for the tile builder |
+| GET | `/api/dashboard/catalog` | any user | Reports, variables and (for editors) roles for the tile builder |
 | PUT | `/api/dashboard/companies/{company_id}` | super admins | Older per-company layout |
 | GET / POST | `/api/dashboard/library` | technicians | List or create shared layouts |
 | GET / PUT / DELETE | `/api/dashboard/library/{id}` | technicians | Load, update or delete a shared layout |

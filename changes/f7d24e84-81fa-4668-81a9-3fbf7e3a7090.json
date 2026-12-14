@@ -1,0 +1,7 @@
+{
+  "guid": "f7d24e84-81fa-4668-81a9-3fbf7e3a7090",
+  "occurred_at": "2026-12-14T02:33Z",
+  "change_type": "Feature",
+  "summary": "Dashboard tiles can now show a single status such as Subscribed or Not subscribed in green or red, built from new sample Company Variables reports for Huntress and ThreatLocker.",
+  "content_hash": "1745b491cfbe851a07a9d59bba6e481d44dafcae5ca34243b36eae1b57e9d6ed"
+}
