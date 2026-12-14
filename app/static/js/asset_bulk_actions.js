@@ -165,8 +165,6 @@
       const targets = eligible(item, selected);
       const ids = targets.map((row) => row.getAttribute('data-asset-id'));
       const name = described(targets);
-      let disabled = targets.length === 0;
-      let title = '';
       switch (item.getAttribute('data-asset-bulk')) {
         case 'run-script':
           item.setAttribute('data-rmm-run-assets', ids.join(','));
@@ -188,12 +186,13 @@
         default:
           break;
       }
-      if (!title && selected.length && targets.length < selected.length) {
+      let title = '';
+      if (selected.length && targets.length < selected.length) {
         title = targets.length
           ? 'Applies to ' + targets.length + ' of the ' + selected.length + ' selected; the others cannot take this action.'
           : 'None of the selected devices can take this action.';
       }
-      item.disabled = disabled;
+      item.disabled = targets.length === 0;
       if (title) {
         item.setAttribute('title', title);
       } else {
