@@ -1,0 +1,7 @@
+{
+  "guid": "ba935973-547e-41fa-b16a-4031b723a6a5",
+  "occurred_at": "2026-12-14T01:40Z",
+  "change_type": "Feature",
+  "summary": "Selected messages and call recordings in a ticket's conversation history can now be moved to an existing ticket, so a note or call recording added to the wrong ticket can be put on the right one.",
+  "content_hash": "4707ef542c03d76c3b5fa2f16bb96898fe3075265534441b630293c5756016c9"
+}
