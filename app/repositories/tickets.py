@@ -2506,6 +2506,70 @@ async def split_ticket(
     return original_ticket, new_ticket, moved_count
 
 
+async def move_entries_to_existing_ticket(
+    source_ticket_id: int,
+    target_ticket_id: int,
+    reply_ids: list[int],
+    call_recording_ids: list[int] | None = None,
+) -> tuple[TicketRecord | None, TicketRecord | None, int, int]:
+    """Move replies and call recordings from one ticket to another existing ticket.
+
+    Each ticket gets an internal note recording the move so the history stays
+    traceable. Returns (source_ticket, target_ticket, moved_replies, moved_recordings).
+    """
+    source_ticket = await get_ticket(source_ticket_id)
+    target_ticket = await get_ticket(target_ticket_id)
+    if not source_ticket or not target_ticket:
+        return None, None, 0, 0
+
+    # Time entries and billed-time records are reply-based, so the minutes
+    # follow the moved replies to the target ticket.
+    moved_replies = await move_replies_to_ticket(reply_ids, target_ticket_id)
+    moved_recordings = 0
+    if call_recording_ids:
+        moved_recordings = await move_call_recordings_to_ticket(
+            call_recording_ids, source_ticket_id, target_ticket_id
+        )
+
+    source_label = source_ticket.get("ticket_number") or source_ticket_id
+    target_label = target_ticket.get("ticket_number") or target_ticket_id
+    summary = _describe_moved_entries(moved_replies, moved_recordings)
+    await create_reply(
+        ticket_id=source_ticket_id,
+        author_id=None,
+        body=f"Moved {summary} to ticket #{target_label}.",
+        is_internal=True,
+        minutes_spent=None,
+        is_billable=False,
+        external_reference=f"moved-to:{target_ticket_id}",
+    )
+    await create_reply(
+        ticket_id=target_ticket_id,
+        author_id=None,
+        body=f"Moved {summary} from ticket #{source_label}.",
+        is_internal=True,
+        minutes_spent=None,
+        is_billable=False,
+        external_reference=f"moved-from:{source_ticket_id}",
+    )
+
+    return (
+        await get_ticket(source_ticket_id),
+        await get_ticket(target_ticket_id),
+        moved_replies,
+        moved_recordings,
+    )
+
+
+def _describe_moved_entries(reply_count: int, recording_count: int) -> str:
+    parts: list[str] = []
+    if reply_count:
+        parts.append(f"{reply_count} conversation {'entry' if reply_count == 1 else 'entries'}")
+    if recording_count:
+        parts.append(f"{recording_count} call {'recording' if recording_count == 1 else 'recordings'}")
+    return " and ".join(parts) or "no entries"
+
+
 async def list_split_replies_for_original(
     original_ticket_id: int,
 ) -> list[TicketRecord]:

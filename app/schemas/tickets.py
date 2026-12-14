@@ -572,6 +572,39 @@ class TicketSplitResponse(BaseModel):
     moved_reply_count: int
 
 
+class TicketMoveEntriesRequest(BaseModel):
+    """Request to move selected replies to another existing ticket"""
+
+    target_ticket_id: int = Field(
+        ..., ge=1, description="ID of the existing ticket to move the entries to"
+    )
+    reply_ids: list[int] = Field(
+        default_factory=list, description="List of reply IDs to move"
+    )
+    call_recording_ids: list[int] = Field(
+        default_factory=list,
+        description=(
+            "List of call recording IDs to move. Each recording's AI summary "
+            "note moves with it."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _require_selection(self) -> "TicketMoveEntriesRequest":
+        if not self.reply_ids and not self.call_recording_ids:
+            raise ValueError("Select at least one reply or call recording to move")
+        return self
+
+
+class TicketMoveEntriesResponse(BaseModel):
+    """Response after moving entries to an existing ticket"""
+
+    source_ticket: TicketResponse
+    target_ticket: TicketResponse
+    moved_reply_count: int
+    moved_call_recording_count: int
+
+
 class TicketMergeRequest(BaseModel):
     """Request to merge multiple tickets into one"""
 

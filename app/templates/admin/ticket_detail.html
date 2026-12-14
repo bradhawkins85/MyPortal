@@ -1826,7 +1826,8 @@
               <div class="ticket-split-toolbar__actions">
                 <button type="button" class="button button--secondary button--small" data-ticket-select-mode aria-pressed="false">Select messages</button>
                 <button type="button" class="button button--secondary button--small" data-show-split-hidden hidden>Show hidden split history</button>
-                <button type="button" class="button button--primary button--small" data-split-selected disabled hidden>Split selected</button>
+                <button type="button" class="button button--secondary button--small" data-move-selected disabled hidden aria-haspopup="dialog" aria-controls="ticket-move-modal">Move to existing ticket</button>
+                <button type="button" class="button button--primary button--small" data-split-selected disabled hidden>Split to new ticket</button>
               </div>
             </header>
             <div class="card__body">
@@ -2431,6 +2432,57 @@
       </div>
     </div>
   {% endif %}
+
+  <div
+    class="modal"
+    id="ticket-move-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="ticket-move-modal-title"
+    aria-describedby="ticket-move-modal-subtitle"
+    hidden
+    data-ticket-move-modal
+    data-ticket-id="{{ ticket.id }}"
+    data-company-id="{{ ticket.company_id or '' }}"
+  >
+    <div class="modal__backdrop" data-ticket-move-close></div>
+    <div class="modal__panel ticket-move-modal">
+      <header class="modal__header">
+        <div>
+          <p class="ticket-move-modal__eyebrow">Conversation history</p>
+          <h2 class="modal__title" id="ticket-move-modal-title">Move to an existing ticket</h2>
+          <p class="form-help" id="ticket-move-modal-subtitle" data-ticket-move-summary>Move the selected entries to the ticket they belong on.</p>
+        </div>
+        <button type="button" class="modal__close" data-ticket-move-close aria-label="Close">&times;</button>
+      </header>
+      <form class="modal__body" data-ticket-move-form novalidate>
+        <div class="form-field">
+          <label class="form-label" for="ticket-move-search">Find the ticket</label>
+          <input
+            id="ticket-move-search"
+            class="form-input"
+            type="search"
+            autocomplete="off"
+            placeholder="Ticket number or subject"
+            data-ticket-move-search
+          />
+          <p class="form-help">Showing recent tickets for this company. Type a ticket number or words from the subject to search all tickets.</p>
+        </div>
+        <fieldset class="ticket-move-modal__results-field">
+          <legend class="visually-hidden">Ticket to move the entries to</legend>
+          <p class="form-help" role="status" aria-live="polite" data-ticket-move-status></p>
+          <div class="ticket-move-modal__results" data-ticket-move-results></div>
+        </fieldset>
+        <p class="form-help">Time entries move with their notes. Call recordings take their AI summary with them. Both tickets get an internal note recording the move.</p>
+        <p class="form-help form-help--error" role="alert" data-ticket-move-error hidden></p>
+        <footer class="modal__footer scf-editor__footer">
+          <span class="scf-editor__spacer"></span>
+          <button type="button" class="button button--ghost" data-ticket-move-close>Cancel</button>
+          <button type="submit" class="button" data-ticket-move-submit disabled>Move entries</button>
+        </footer>
+      </form>
+    </div>
+  </div>
 
   {% include "tickets/_email_recipients_modal.html" %}
 {% endblock %}

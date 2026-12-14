@@ -14499,6 +14499,69 @@ a.service-card__ai-icon:hover {
   width: min(92vw, 32rem);
 }
 
+.ticket-move-modal {
+  width: min(92vw, 36rem);
+}
+
+.ticket-move-modal__eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hf-muted);
+}
+
+.ticket-move-modal__results-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ticket-move-modal__results {
+  display: grid;
+  gap: var(--space-gap-tight);
+  max-height: min(18rem, 40vh);
+  overflow-y: auto;
+}
+
+.ticket-move-modal__option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-sm);
+  cursor: pointer;
+}
+
+.ticket-move-modal__option.is-selected {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.ticket-move-modal__option input {
+  margin-top: 0.2rem;
+}
+
+.ticket-move-modal__option-main {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.ticket-move-modal__option-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ticket-move-modal__option-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
 .ticket-phone-modal__eyebrow {
   margin: 0 0 0.2rem;
   font-size: 0.75rem;

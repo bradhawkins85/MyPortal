@@ -3460,6 +3460,7 @@
     if (!timeline) return;
     const ticketId = timeline.getAttribute('data-ticket-id');
     const splitButton = document.querySelector('[data-split-selected]');
+    const moveButton = document.querySelector('[data-move-selected]');
     const selectModeButton = document.querySelector('[data-ticket-select-mode]');
     const showHiddenButton = document.querySelector('[data-show-split-hidden]');
     const checkboxes = Array.from(document.querySelectorAll('[data-split-reply-checkbox]'));
@@ -3474,12 +3475,14 @@
         selectModeButton.setAttribute('aria-pressed', active ? 'true' : 'false');
         selectModeButton.textContent = active ? 'Cancel selection' : 'Select messages';
         if (splitButton) splitButton.hidden = !active;
+        if (moveButton) moveButton.hidden = !active;
         if (!active) {
           allCheckboxes.forEach((checkbox) => {
             checkbox.checked = false;
             checkbox.disabled = false;
           });
           if (splitButton) splitButton.disabled = true;
+          if (moveButton) moveButton.disabled = true;
         }
       });
     }
@@ -3506,6 +3509,7 @@
 
     function updateButton() {
       splitButton.disabled = selectedCount() === 0;
+      if (moveButton) moveButton.disabled = selectedCount() === 0;
     }
 
     function syncRecordingSummaries(recordingBox) {
@@ -3522,6 +3526,14 @@
       syncRecordingSummaries(box);
       updateButton();
     }));
+
+    if (moveButton) {
+      initialiseTicketMove({
+        ticketId,
+        trigger: moveButton,
+        getSelection: () => ({ replyIds: checkedIds(checkboxes), recordingIds: checkedIds(recordingCheckboxes) }),
+      });
+    }
 
     splitButton.addEventListener('click', async () => {
       const ids = checkedIds(checkboxes);
@@ -3563,6 +3575,194 @@
     });
 
     updateButton();
+  }
+
+  function initialiseTicketMove({ ticketId, trigger, getSelection }) {
+    const modal = document.querySelector('[data-ticket-move-modal]');
+    if (!modal) return;
+    const form = modal.querySelector('[data-ticket-move-form]');
+    const search = modal.querySelector('[data-ticket-move-search]');
+    const results = modal.querySelector('[data-ticket-move-results]');
+    const statusText = modal.querySelector('[data-ticket-move-status]');
+    const summary = modal.querySelector('[data-ticket-move-summary]');
+    const error = modal.querySelector('[data-ticket-move-error]');
+    const submit = modal.querySelector('[data-ticket-move-submit]');
+    const companyId = modal.dataset.companyId || '';
+    let searchTimer = null;
+    let requestSerial = 0;
+
+    function plural(count, singular, pluralLabel) {
+      return `${count} ${count === 1 ? singular : pluralLabel}`;
+    }
+
+    function setError(message) {
+      if (!error) return;
+      error.hidden = !message;
+      error.textContent = message || '';
+    }
+
+    function selectedTargetId() {
+      const checked = results.querySelector('input[name="ticket_move_target"]:checked');
+      return checked ? Number.parseInt(checked.value, 10) : null;
+    }
+
+    function syncSelection() {
+      results.querySelectorAll('.ticket-move-modal__option').forEach((option) => {
+        option.classList.toggle('is-selected', Boolean(option.querySelector('input')?.checked));
+      });
+      submit.disabled = !selectedTargetId();
+    }
+
+    function renderResults(tickets, emptyMessage) {
+      const sameTicket = String(ticketId);
+      const candidates = tickets.filter((item) => item && String(item.id) !== sameTicket);
+      results.innerHTML = '';
+      if (candidates.length === 0) {
+        statusText.textContent = emptyMessage;
+        syncSelection();
+        return;
+      }
+      statusText.textContent = `${plural(candidates.length, 'ticket', 'tickets')} found.`;
+      candidates.forEach((item) => {
+        const differentCompany = companyId && String(item.company_id ?? '') !== companyId;
+        const option = document.createElement('label');
+        option.className = 'ticket-move-modal__option';
+        option.innerHTML = `
+          <input type="radio" name="ticket_move_target" value="${escapeHtml(String(item.id))}" />
+          <span class="ticket-move-modal__option-main">
+            <span class="ticket-move-modal__option-title">#${escapeHtml(String(item.id))} · ${escapeHtml(item.subject || 'Untitled ticket')}</span>
+            <span class="ticket-move-modal__option-meta">
+              <span class="status status--neutral">${escapeHtml(item.status || 'unknown')}</span>
+              ${differentCompany ? '<span class="status status--warning">Different company</span>' : ''}
+            </span>
+          </span>`;
+        results.appendChild(option);
+      });
+      syncSelection();
+    }
+
+    async function fetchJson(url) {
+      const response = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!response.ok) return null;
+      return response.json();
+    }
+
+    async function loadTickets(term) {
+      const serial = ++requestSerial;
+      statusText.textContent = 'Searching…';
+      const params = new URLSearchParams({ limit: '15' });
+      const trimmed = term.trim().replace(/^#/, '');
+      if (trimmed) {
+        params.set('search', trimmed);
+      } else if (companyId) {
+        params.set('company_id', companyId);
+      }
+      try {
+        const lookups = [fetchJson(`/api/tickets/?${params.toString()}`)];
+        if (/^\d+$/.test(trimmed)) {
+          lookups.push(fetchJson(`/api/tickets/${encodeURIComponent(trimmed)}`));
+        }
+        const [list, direct] = await Promise.all(lookups);
+        if (serial !== requestSerial) return;
+        const items = Array.isArray(list?.items) ? list.items.slice() : [];
+        if (direct && direct.id && !items.some((item) => String(item.id) === String(direct.id))) {
+          items.unshift(direct);
+        }
+        renderResults(items, trimmed ? 'No tickets match that search.' : 'No other recent tickets for this company. Search to find a ticket.');
+      } catch (_err) {
+        if (serial !== requestSerial) return;
+        results.innerHTML = '';
+        statusText.textContent = 'Unable to load tickets. Try searching again.';
+        syncSelection();
+      }
+    }
+
+    function open() {
+      const { replyIds, recordingIds } = getSelection();
+      if (replyIds.length === 0 && recordingIds.length === 0) return;
+      const parts = [];
+      if (replyIds.length) parts.push(plural(replyIds.length, 'conversation entry', 'conversation entries'));
+      if (recordingIds.length) parts.push(plural(recordingIds.length, 'call recording', 'call recordings'));
+      if (summary) summary.textContent = `Move ${parts.join(' and ')} to the ticket they belong on.`;
+      form.reset();
+      setError('');
+      results.innerHTML = '';
+      syncSelection();
+      modal.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      search.focus();
+      loadTickets('');
+    }
+
+    function close() {
+      modal.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.focus();
+    }
+
+    trigger.addEventListener('click', open);
+    modal.querySelectorAll('[data-ticket-move-close]').forEach((button) => {
+      button.addEventListener('click', close);
+    });
+    modal.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      }
+    });
+    results.addEventListener('change', () => {
+      setError('');
+      syncSelection();
+    });
+    search.addEventListener('input', () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => loadTickets(search.value), 250);
+    });
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        window.clearTimeout(searchTimer);
+        loadTickets(search.value);
+      }
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const targetId = selectedTargetId();
+      if (!targetId) {
+        setError('Choose the ticket to move the entries to.');
+        return;
+      }
+      const { replyIds, recordingIds } = getSelection();
+      submit.disabled = true;
+      const originalLabel = submit.textContent;
+      submit.textContent = 'Moving…';
+      setError('');
+      try {
+        const response = await fetch(`/api/tickets/${encodeURIComponent(ticketId)}/move-entries`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': getCsrfToken(),
+          },
+          body: JSON.stringify({ target_ticket_id: targetId, reply_ids: replyIds, call_recording_ids: recordingIds }),
+        });
+        if (!response.ok) {
+          let message = 'Unable to move the selected entries.';
+          try {
+            const payload = await response.json();
+            if (payload && typeof payload.detail === 'string') message = payload.detail;
+          } catch (_err) {}
+          throw new Error(message);
+        }
+        window.location.reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to move the selected entries.');
+        submit.textContent = originalLabel;
+        syncSelection();
+      }
+    });
   }
 
   function initialiseTicketHistory() {
