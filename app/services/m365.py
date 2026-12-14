@@ -8621,6 +8621,98 @@ async def set_mailbox_forwarding(
     )
 
 
+_EMAIL_ADDRESS_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+async def grant_mailbox_full_access(
+    company_id: int,
+    upn: str,
+    delegates: Iterable[str],
+    *,
+    object_id: str | None = None,
+    auto_mapping: bool = True,
+) -> list[str]:
+    """Give each delegate FullAccess to the mailbox of *upn*.
+
+    Runs ``Add-MailboxPermission -AccessRights FullAccess -InheritanceType All``
+    via the Exchange Online PowerShell REST ``InvokeCommand`` API.  The mailbox
+    is resolved first (by UPN, then by Entra *object_id*) so a missing mailbox
+    is reported as such rather than blamed on a delegate.  Every delegate is
+    attempted; if any fail, :exc:`M365Error` names them.  Exchange accepts a
+    permission that is already present, so retries are safe.
+
+    Returns the delegates that were granted access.
+    """
+    normalised = str(upn or "").strip()
+    if not normalised:
+        raise M365Error("A user principal name is required", http_status=400)
+    addresses: list[str] = []
+    for raw in delegates:
+        address = str(raw or "").strip()
+        if address.lower().startswith("smtp:"):
+            address = address[5:].strip()
+        if not address:
+            continue
+        if not _EMAIL_ADDRESS_RE.fullmatch(address):
+            raise M365Error(
+                f"{address} is not a valid email address for mailbox access",
+                http_status=400,
+            )
+        if address.lower() not in {a.lower() for a in addresses}:
+            addresses.append(address)
+    if not addresses:
+        return []
+
+    exo_token, tenant_id = await _acquire_exo_access_token(company_id)
+    identity = normalised
+    try:
+        await _get_mailbox_recipient_type(exo_token, tenant_id, identity)
+    except M365Error as exc:
+        if exc.http_status != 404:
+            raise
+        identity = await _resolve_mailbox_identity(
+            exo_token, tenant_id, normalised, object_id
+        )
+
+    granted: list[str] = []
+    failures: list[str] = []
+    for address in addresses:
+        try:
+            await _exo_invoke_command(
+                exo_token,
+                tenant_id,
+                "Add-MailboxPermission",
+                {
+                    "Identity": identity,
+                    "User": address,
+                    "AccessRights": ["FullAccess"],
+                    "InheritanceType": "All",
+                    "AutoMapping": bool(auto_mapping),
+                },
+            )
+        except M365Error as exc:
+            failures.append(f"{address} ({exc})")
+            continue
+        granted.append(address)
+        log_info(
+            "M365 mailbox FullAccess granted for offboarded user",
+            company_id=company_id,
+            upn=normalised,
+            delegate=address,
+        )
+    if failures:
+        granted_note = (
+            f" Access was granted to {', '.join(granted)}." if granted else ""
+        )
+        raise M365Error(
+            "Granting FullAccess to the mailbox failed for "
+            + "; ".join(failures)
+            + "."
+            + granted_note
+        )
+    return granted
+
+
 def _exo_rows(data: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     rows = (data or {}).get("value") or []
     if isinstance(rows, dict):

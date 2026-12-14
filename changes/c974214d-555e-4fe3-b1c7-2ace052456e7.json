@@ -1,0 +1,7 @@
+{
+  "guid": "c974214d-555e-4fe3-b1c7-2ace052456e7",
+  "occurred_at": "2026-12-14T05:12Z",
+  "change_type": "Feature",
+  "summary": "Offboarding workflows now give the people listed under Grant Full Access real Full Access to the leaver's mailbox, before licences are removed, and keep the licences if an earlier conversion to a shared mailbox did not finish.",
+  "content_hash": "2b9626f196b74a666cff75cb341d0734a844ec6ec37afbc8c2887efe59ed3a0c"
+}

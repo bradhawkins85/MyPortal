@@ -1296,3 +1296,97 @@ async def test_set_mailbox_forwarding_rejects_invalid_address(monkeypatch):
         await m365_service.set_mailbox_forwarding(42, "user@example.com", "not-an-email")
 
     invoke.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_grant_mailbox_full_access_adds_permission_per_delegate(monkeypatch):
+    invoke = AsyncMock(return_value={"value": [{"RecipientTypeDetails": "UserMailbox"}]})
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    granted = await m365_service.grant_mailbox_full_access(
+        42,
+        " user@example.com ",
+        ["manager@example.com", "SMTP:Manager@example.com", "it@example.com", ""],
+    )
+
+    assert granted == ["manager@example.com", "it@example.com"]
+    adds = [c.args for c in invoke.await_args_list if c.args[2] == "Add-MailboxPermission"]
+    assert adds[0] == (
+        "exo-token",
+        "tenant-1",
+        "Add-MailboxPermission",
+        {
+            "Identity": "user@example.com",
+            "User": "manager@example.com",
+            "AccessRights": ["FullAccess"],
+            "InheritanceType": "All",
+            "AutoMapping": True,
+        },
+    )
+    assert len(adds) == 2
+
+
+@pytest.mark.anyio
+async def test_grant_mailbox_full_access_uses_object_id_when_upn_missing(monkeypatch):
+    async def _invoke(_token, _tenant, cmdlet, params):
+        if cmdlet == "Get-Mailbox" and "Filter" in params:
+            return {"value": [{"Guid": "mbx-guid"}]}
+        if cmdlet == "Get-Mailbox":
+            raise m365_service.M365Error("couldn't be found", http_status=404)
+        return {}
+
+    invoke = AsyncMock(side_effect=_invoke)
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    await m365_service.grant_mailbox_full_access(
+        42, "user@example.com", ["manager@example.com"], object_id=_OBJECT_ID
+    )
+
+    last = invoke.await_args_list[-1].args
+    assert last[2] == "Add-MailboxPermission"
+    assert last[3]["Identity"] == "mbx-guid"
+
+
+@pytest.mark.anyio
+async def test_grant_mailbox_full_access_reports_failed_delegates(monkeypatch):
+    async def _invoke(_token, _tenant, cmdlet, params):
+        if cmdlet == "Add-MailboxPermission" and params["User"] == "gone@example.com":
+            raise m365_service.M365Error("user not found", http_status=404)
+        return {}
+
+    invoke = AsyncMock(side_effect=_invoke)
+    monkeypatch.setattr(
+        m365_service,
+        "_acquire_exo_access_token",
+        AsyncMock(return_value=("exo-token", "tenant-1")),
+    )
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error, match="gone@example.com") as excinfo:
+        await m365_service.grant_mailbox_full_access(
+            42, "user@example.com", ["gone@example.com", "ok@example.com"]
+        )
+
+    assert "granted to ok@example.com" in str(excinfo.value)
+    assert sum(1 for c in invoke.await_args_list if c.args[2] == "Add-MailboxPermission") == 2
+
+
+@pytest.mark.anyio
+async def test_grant_mailbox_full_access_rejects_invalid_address(monkeypatch):
+    invoke = AsyncMock(return_value={})
+    monkeypatch.setattr(m365_service, "_exo_invoke_command", invoke)
+
+    with pytest.raises(m365_service.M365Error, match="not a valid email"):
+        await m365_service.grant_mailbox_full_access(42, "user@example.com", ["nope"])
+
+    invoke.assert_not_awaited()

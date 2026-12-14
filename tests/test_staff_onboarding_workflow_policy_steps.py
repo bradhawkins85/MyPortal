@@ -1543,6 +1543,159 @@ async def test_run_offboarding_step_fails_when_mailbox_not_found_for_conversion(
     graph_post.assert_not_awaited()
 
 
+def _patch_offboarding_user(monkeypatch):
+    monkeypatch.setattr(
+        workflows.m365_service, "acquire_access_token", AsyncMock(return_value="token")
+    )
+    monkeypatch.setattr(
+        workflows,
+        "_resolve_staff_m365_user",
+        AsyncMock(
+            return_value={"id": "user-2", "userPrincipalName": "offboard.user@example.com"}
+        ),
+    )
+
+
+@pytest.mark.anyio
+async def test_later_license_step_keeps_licenses_after_failed_conversion(monkeypatch):
+    """Licences stay when an earlier step's conversion failed, even under "continue"."""
+    _patch_offboarding_user(monkeypatch)
+    monkeypatch.setattr(
+        workflows.m365_service,
+        "convert_mailbox_to_shared",
+        AsyncMock(side_effect=workflows.M365Error("couldn't be found", http_status=404)),
+    )
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+    vars_map: dict[str, object] = {"staff": {}}
+    base = {"disable_sign_in": False, "revoke_licenses": False, "remove_from_groups": False}
+
+    with pytest.raises(workflows.M365Error):
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704, "email": "offboard.user@example.com"},
+            policy_config={},
+            step_config={**base, "convert_to_shared_mailbox": True},
+            vars_map=vars_map,
+        )
+    with pytest.raises(workflows.WorkflowStepError, match="Licences were not removed"):
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704, "email": "offboard.user@example.com"},
+            policy_config={},
+            step_config={**base, "revoke_licenses": True},
+            vars_map=vars_map,
+        )
+
+    graph_post.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_later_license_step_runs_after_confirmed_conversion(monkeypatch):
+    _patch_offboarding_user(monkeypatch)
+    monkeypatch.setattr(
+        workflows.m365_service, "convert_mailbox_to_shared", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        workflows.m365_service,
+        "_graph_get",
+        AsyncMock(return_value={"value": [{"skuId": "sku-1"}]}),
+    )
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+    vars_map: dict[str, object] = {"staff": {}}
+    base = {"disable_sign_in": False, "revoke_licenses": False, "remove_from_groups": False}
+
+    await workflows._run_offboarding_step(
+        company_id=9,
+        staff={"id": 704, "email": "offboard.user@example.com"},
+        policy_config={},
+        step_config={**base, "convert_to_shared_mailbox": True},
+        vars_map=vars_map,
+    )
+    result = await workflows._run_offboarding_step(
+        company_id=9,
+        staff={"id": 704, "email": "offboard.user@example.com"},
+        policy_config={},
+        step_config={**base, "revoke_licenses": True},
+        vars_map=vars_map,
+    )
+
+    assert result["licenses_removed"] == 1
+    graph_post.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_grants_full_access_before_license_removal(
+    monkeypatch,
+):
+    _patch_offboarding_user(monkeypatch)
+    call_order: list[str] = []
+
+    async def _grant(company_id, upn, delegates, *, object_id):
+        call_order.append("grant")
+        assert (company_id, upn, object_id) == (9, "offboard.user@example.com", "user-2")
+        assert delegates == ["manager@example.com", "it@example.com"]
+        return list(delegates)
+
+    async def _graph_get(_token, _url):
+        call_order.append("get_licenses")
+        return {"value": [{"skuId": "sku-1"}]}
+
+    monkeypatch.setattr(
+        workflows.m365_service, "grant_mailbox_full_access", AsyncMock(side_effect=_grant)
+    )
+    monkeypatch.setattr(
+        workflows.m365_service, "_graph_get", AsyncMock(side_effect=_graph_get)
+    )
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", AsyncMock(return_value={}))
+
+    result = await workflows._run_offboarding_step(
+        company_id=9,
+        staff={"id": 704, "email": "offboard.user@example.com"},
+        policy_config={},
+        step_config={
+            "disable_sign_in": False,
+            "revoke_licenses": True,
+            "remove_from_groups": False,
+            "mailbox_grant_emails": "manager@example.com, it@example.com",
+        },
+        vars_map={},
+    )
+
+    assert call_order == ["grant", "get_licenses"]
+    assert "grant_mailbox_access" in result["steps_executed"]
+    assert result["mailbox_access_granted_to"] == ["manager@example.com", "it@example.com"]
+
+
+@pytest.mark.anyio
+async def test_run_offboarding_step_fails_when_full_access_grant_fails(monkeypatch):
+    _patch_offboarding_user(monkeypatch)
+    monkeypatch.setattr(
+        workflows.m365_service,
+        "grant_mailbox_full_access",
+        AsyncMock(side_effect=workflows.M365Error("denied", http_status=403)),
+    )
+    graph_post = AsyncMock(return_value={})
+    monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
+
+    with pytest.raises(workflows.M365Error, match="Granting mailbox access failed"):
+        await workflows._run_offboarding_step(
+            company_id=9,
+            staff={"id": 704, "email": "offboard.user@example.com"},
+            policy_config={},
+            step_config={
+                "disable_sign_in": False,
+                "revoke_licenses": True,
+                "remove_from_groups": False,
+                "mailbox_grant_emails": "manager@example.com",
+            },
+            vars_map={},
+        )
+
+    graph_post.assert_not_awaited()
+
+
 @pytest.mark.anyio
 async def test_run_offboarding_step_keeps_licenses_when_upn_missing_for_conversion(
     monkeypatch,
