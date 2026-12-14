@@ -263,8 +263,13 @@
       element.addEventListener('dragend', () => { element.classList.remove('is-dragging'); dragged = null; });
       grid.append(element);
     });
-    requestAnimationFrame(resizeAutomaticPanels);
+    requestAnimationFrame(() => {
+      resizeAutomaticPanels();
+      app.dispatchEvent(new CustomEvent('dashboard:rendered', {detail: {editable}}));
+    });
   }
+
+  app.addEventListener('dashboard:relayout', () => { if (state) render(); });
 
   function resizeAutomaticPanels() {
     const style = getComputedStyle(grid);

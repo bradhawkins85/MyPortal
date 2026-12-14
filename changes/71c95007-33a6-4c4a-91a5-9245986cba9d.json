@@ -1,0 +1,7 @@
+{
+  "guid": "71c95007-33a6-4c4a-91a5-9245986cba9d",
+  "occurred_at": "2026-12-14T03:49Z",
+  "change_type": "Feature",
+  "summary": "Editing a dashboard layout now shows screen size guides, with dashed lines where common screens from 1280 \u00d7 720 to 4K end, a summary of which screens fit the layout without scrolling, and a preview at smaller screen widths.",
+  "content_hash": "7c1c5d55cae9dace22c69f3d224b5c99947629081fc6398cdd4251125015603e"
+}
