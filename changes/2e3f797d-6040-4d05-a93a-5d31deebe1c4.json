@@ -1,0 +1,7 @@
+{
+  "guid": "2e3f797d-6040-4d05-a93a-5d31deebe1c4",
+  "occurred_at": "2026-12-14T06:35Z",
+  "change_type": "Improvement",
+  "summary": "Dashboards assigned to a company are now the only dashboard its staff see, with no layout editing; tiles shown to a role display their data to that role, tiles move up and left to fill gaps left by hidden tiles, and the screen size guides are removed.",
+  "content_hash": "212985f0ed78a834f36903c249209af5f0776f7c5e93722c632a963d109ffbd1"
+}
