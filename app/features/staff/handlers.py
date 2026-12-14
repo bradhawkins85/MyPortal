@@ -24,7 +24,9 @@ from app.schemas.staff_onboarding_workflows import (
     WorkflowConfigSchema,
 )
 from app.security.menu_permissions import normalize_menu_permissions
+from app.core.logging import log_warning
 from app.services import notifications as notifications_service
+from app.services import staff_workflow_scripts
 
 from .helpers import (
     _filter_staff_for_offboarding_choices,
@@ -1000,6 +1002,16 @@ _OFFBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "description": "Adds a public reply or internal note to the workflow ticket as the assigned technician, or System if unassigned.",
     },
     {
+        "type": "run_rmm_script",
+        "name": "Run Script",
+        "description": (
+            "Runs an RMM script on one of the company's devices and waits for it to finish. "
+            "The workflow continues on a success exit code and stops on a failure exit code, so "
+            "on-premises work is done before the rest of the workflow runs. A Pause For Webhook "
+            "step after it still waits for its webhook, even when the script calls that webhook itself."
+        ),
+    },
+    {
         "type": "wait_for_webhook",
         "name": "Pause For Webhook",
         "description": (
@@ -1153,6 +1165,16 @@ _ONBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "type": "reply_ticket",
         "name": "Reply Ticket",
         "description": "Adds a public reply or internal note to the workflow ticket as the assigned technician, or System if unassigned.",
+    },
+    {
+        "type": "run_rmm_script",
+        "name": "Run Script",
+        "description": (
+            "Runs an RMM script on one of the company's devices and waits for it to finish. "
+            "The workflow continues on a success exit code and stops on a failure exit code, so "
+            "on-premises work is done before the rest of the workflow runs. A Pause For Webhook "
+            "step after it still waits for its webhook, even when the script calls that webhook itself."
+        ),
     },
     {
         "type": "wait_for_webhook",
@@ -2353,6 +2375,87 @@ _WORKFLOW_STEP_FORM_SCHEMA: dict[str, dict[str, Any]] = {
             {"name": "output_var", "label": "Output object variable", "type": "text", "default": "credential_share", "required": True},
         ],
     },
+    "run_rmm_script": {
+        "fields": [
+            {
+                "name": "script_id",
+                "label": "Script",
+                "type": "select",
+                "default": "",
+                "required": True,
+                "options": [{"value": "", "label": "Choose a script…"}],
+                "description": "Scripts synced to RMM for this company, including Common scripts.",
+            },
+            {
+                "name": "asset_id",
+                "label": "Run on device",
+                "type": "select",
+                "default": "",
+                "required": True,
+                "options": [{"value": "", "label": "Choose a device…"}],
+                "description": "Devices of this company with the MyPortal RMM agent installed.",
+            },
+            {
+                "name": "script_values_json",
+                "label": "Script values",
+                "type": "text",
+                "default": "",
+                "required": False,
+                "description": (
+                    "Optional values for the script's parameters or environment variables, by name. "
+                    "Values can use workflow variables, e.g. the staff member's email address."
+                ),
+            },
+            {
+                "name": "success_exit_codes",
+                "label": "Continue on exit code",
+                "type": "text",
+                "default": "0",
+                "description": "The workflow continues when the script finishes with one of these codes.",
+                "example": "0, 3010",
+            },
+            {
+                "name": "failure_exit_codes",
+                "label": "Stop on exit code",
+                "type": "text",
+                "default": "",
+                "required": False,
+                "description": "The step fails when the script finishes with one of these codes.",
+                "example": "1, 2",
+            },
+            {
+                "name": "other_exit_codes",
+                "label": "Any other result",
+                "type": "select",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the step"},
+                    {"value": "retry", "label": "Run the script again after a wait"},
+                ],
+                "description": (
+                    "What happens on any other exit code, or when the device does not run the script. "
+                    "Running it again suits a script that checks whether on-premises work is done yet."
+                ),
+            },
+            {
+                "name": "retry_interval_minutes",
+                "label": "Wait before running again (minutes)",
+                "type": "number",
+                "default": 5,
+                "min": 1,
+                "max": 1440,
+            },
+            {
+                "name": "timeout_minutes",
+                "label": "Give up after (minutes)",
+                "type": "number",
+                "default": 60,
+                "min": 1,
+                "max": 10080,
+                "description": "The step fails if the script has not finished with a continue or stop exit code by then.",
+            },
+        ],
+    },
     "wait_for_webhook": {
         "fields": [
             {
@@ -2389,6 +2492,7 @@ _WORKFLOW_STEP_CATEGORIES: list[dict[str, str]] = [
     {"key": "integrations", "label": "Integrations"},
     {"key": "web", "label": "Web requests"},
     {"key": "flow", "label": "Pauses & callbacks"},
+    {"key": "rmm", "label": "Devices (RMM)"},
     {"key": "records", "label": "MyPortal records"},
 ]
 
@@ -2603,6 +2707,16 @@ _WORKFLOW_STEP_DESIGNER_META: dict[str, dict[str, Any]] = {
         "outputs": list(_HTTP_OUTPUTS),
         "mapping_fields": ["store_json"],
     },
+    "run_rmm_script": {
+        "category": "rmm",
+        "outputs": [
+            _out("script_exit_code", "Script exit code"),
+            _out("script_output", "Script output"),
+            _out("script_status", "Script run status"),
+            _out("script_run_id", "Script run ID"),
+            _out("script_name", "Script name"),
+        ],
+    },
     "wait_for_webhook": {
         "category": "flow",
         "outputs": [],
@@ -2634,6 +2748,9 @@ _WORKFLOW_FIELD_WIDGETS: dict[str, str] = {
     "mailbox_grant_emails": "tags",
     "permissions": "tags",
     "expected_values": "tags",
+    "success_exit_codes": "tags",
+    "failure_exit_codes": "tags",
+    "script_values_json": "mapping",
     "headers_json": "mapping",
     "query_params_json": "mapping",
     "store_json": "mapping",
@@ -2819,6 +2936,37 @@ def _designer_payload_extras(direction: str) -> dict[str, Any]:
         "step_categories": [dict(item) for item in _WORKFLOW_STEP_CATEGORIES],
     }
 
+
+
+async def _add_rmm_script_step_choices(
+    step_form_schema: dict[str, dict[str, Any]], company_id: int
+) -> None:
+    """Offer this company's RMM scripts and devices in the Run Script step."""
+    schema = step_form_schema.get(staff_workflow_scripts.STEP_TYPE)
+    if not schema:
+        return
+    try:
+        choices = await staff_workflow_scripts.designer_choices(company_id)
+    except Exception as exc:  # noqa: BLE001 - the designer still opens without RMM
+        log_warning(
+            "Could not list RMM scripts for the workflow designer",
+            company_id=company_id,
+            error=str(exc),
+        )
+        choices = {"scripts": [], "assets": []}
+    sources = {"script_id": choices["scripts"], "asset_id": choices["assets"]}
+    for field in schema.get("fields", []):
+        extra = sources.get(str(field.get("name") or ""))
+        if extra is None:
+            continue
+        placeholder = [dict(option) for option in field.get("options") or []][:1]
+        field["options"] = placeholder + [dict(option) for option in extra]
+        if not extra:
+            field["description"] = (
+                "No scripts are synced for this company yet."
+                if field["name"] == "script_id"
+                else "No device of this company has the MyPortal RMM agent installed yet."
+            )
 
 
 def _collect_validation_errors(exc: ValidationError) -> list[str]:
@@ -3321,13 +3469,15 @@ async def list_staff_workflow_policies(direction: str, request: Request):
     variables = await _build_workflow_variable_catalog(
         company_id, direction=direction, company=company
     )
+    designer_extras = _designer_payload_extras(direction)
+    await _add_rmm_script_step_choices(designer_extras["step_form_schema"], company_id)
     return JSONResponse(
         {
             "policies": [
                 _normalise_workflow_policy_response(p, default_workflow_key=default_key)
                 for p in policies
             ],
-            **_designer_payload_extras(direction),
+            **designer_extras,
             "variables": variables,
             "company_id": int(company_id),
             "companies": await _workflow_copy_target_companies(company_id),

@@ -37,6 +37,7 @@ from app.services import email as email_service
 from app.services import m365 as m365_service
 from app.services.m365 import M365Error
 from app.services import notifications as notifications_service
+from app.services import staff_workflow_scripts
 from app.services import system_variables
 from app.services import workflow_variable_functions
 from app.services.sanitization import sanitize_rich_text
@@ -4234,6 +4235,176 @@ async def _run_offboarding_step(
     }
 
 
+_WEBHOOK_STEP_TYPES = frozenset({"wait_external_checkpoint", "wait_for_webhook"})
+
+
+async def _advance_script_step(
+    *,
+    execution_id: int,
+    company_id: int,
+    staff: dict[str, Any],
+    step: Mapping[str, Any],
+    raw_values: Any,
+    vars_map: dict[str, Any],
+    step_name: str,
+    request_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Advance a Run Script step, logging its outcome once it has one.
+
+    Script values are read before workflow variables are filled in, so a
+    value holding quotes cannot break the stored name/value list."""
+    try:
+        values = {
+            name: _resolve_template_value(value, vars_map=vars_map)
+            for name, value in staff_workflow_scripts.parse_values(raw_values).items()
+        }
+        script_state = await staff_workflow_scripts.advance(
+            execution_id=execution_id,
+            company_id=company_id,
+            staff_id=int(staff["id"]),
+            step={**step, "script_values_json": values},
+            step_name=step_name,
+        )
+    except staff_workflow_scripts.ScriptStepFailed as exc:
+        await workflow_repo.append_step_log(
+            execution_id=execution_id,
+            step_name=step_name,
+            status="failed",
+            attempt=1,
+            request_payload=request_payload,
+            response_payload=exc.details,
+            error_message=str(exc),
+        )
+        raise WorkflowStepError(
+            str(exc), step_name=step_name, request_payload=request_payload
+        ) from None
+    if script_state["state"] == "succeeded":
+        await workflow_repo.append_step_log(
+            execution_id=execution_id,
+            step_name=step_name,
+            status="success",
+            attempt=1,
+            request_payload=request_payload,
+            response_payload=script_state["outputs"],
+        )
+    return script_state
+
+
+async def _prepare_held_webhook_checkpoints(
+    *,
+    execution_id: int,
+    company_id: int,
+    staff_id: int,
+    direction: str,
+    policy_config: dict[str, Any],
+    steps: list[dict[str, Any]],
+    succeeded_steps: set[str],
+) -> None:
+    """Open the checkpoints of Pause For Webhook steps after a running script.
+
+    A script often calls the webhook of a later Pause For Webhook step itself.
+    With its checkpoint already open the call is recorded and held (the
+    workflow does not resume while the script runs), and the webhook step
+    continues straight away once the workflow reaches it."""
+    for offset, step in enumerate(steps):
+        if str(step.get("type") or "").strip().lower() not in _WEBHOOK_STEP_TYPES:
+            continue
+        step_name = str(
+            step.get("_workflow_step_name") or step.get("name") or f"step_{offset + 1}"
+        )
+        if step_name in succeeded_steps:
+            continue
+        webhook_public_id, webhook_post_key = _build_static_workflow_webhook_credentials(
+            company_id=company_id,
+            direction=direction,
+            workflow_key=str(policy_config.get("workflow_key") or ""),
+            step_name=step_name,
+        )
+        if await workflow_repo.get_latest_external_checkpoint_for_webhook(
+            execution_id=execution_id, webhook_public_id=webhook_public_id
+        ):
+            continue
+        await workflow_repo.create_external_checkpoint(
+            execution_id=execution_id,
+            company_id=company_id,
+            staff_id=staff_id,
+            confirmation_token_hash=hash_api_key(secrets.token_urlsafe(32)),
+            webhook_public_id=webhook_public_id,
+            webhook_post_key_hash=hash_api_key(webhook_post_key),
+            step_name=step_name,
+        )
+
+
+def _checkpoint_callback_payload(checkpoint: Mapping[str, Any]) -> dict[str, Any]:
+    raw_payload = checkpoint.get("callback_payload_json")
+    if isinstance(raw_payload, str):
+        try:
+            raw_payload = json.loads(raw_payload)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+    return raw_payload if isinstance(raw_payload, dict) else {}
+
+
+async def _continue_from_held_webhook(
+    *,
+    execution_id: int,
+    step_name: str,
+    checkpoint: Mapping[str, Any],
+    vars_map: dict[str, Any],
+    secret_vars: set[str],
+) -> None:
+    """Complete a Pause For Webhook step whose webhook was called earlier.
+
+    The caller has claimed ``checkpoint`` (marked it used). A held call that
+    reported failure fails the step."""
+    payload = _checkpoint_callback_payload(checkpoint)
+    _apply_checkpoint_values(
+        payload, execution_id=execution_id, vars_map=vars_map, secret_vars=secret_vars
+    )
+    outcome = str(payload.get("outcome") or WEBHOOK_OUTCOME_SUCCESS)
+    plain_values = payload.get("values") if isinstance(payload.get("values"), dict) else {}
+    secret_names = (
+        payload.get("secret_values_encrypted")
+        if isinstance(payload.get("secret_values_encrypted"), dict)
+        else {}
+    )
+    step_response = {
+        "webhook_public_id": checkpoint.get("webhook_public_id"),
+        "outcome": outcome,
+        "held_until_step": True,
+        "values": {**plain_values, **{name: _REDACTED for name in secret_names}},
+    }
+    request_payload = {
+        "source": checkpoint.get("source") or "webhook",
+        "received_at": _serialise_dt(checkpoint.get("confirmed_at")),
+    }
+    if outcome == WEBHOOK_OUTCOME_FAILED:
+        error_text = (
+            str(payload.get("error") or "").strip()
+            or "External script reported failure via workflow webhook"
+        )
+        await workflow_repo.append_step_log(
+            execution_id=execution_id,
+            step_name=step_name,
+            status="failed",
+            attempt=1,
+            request_payload=request_payload,
+            response_payload=step_response,
+            error_message=error_text,
+        )
+        raise WorkflowStepError(
+            error_text, step_name=step_name, request_payload=request_payload
+        )
+    await workflow_repo.append_step_log(
+        execution_id=execution_id,
+        step_name=step_name,
+        status="success",
+        attempt=1,
+        request_payload=request_payload,
+        response_payload=step_response,
+    )
+
+
 async def _execute_policy_steps(
     *,
     execution_id: int,
@@ -4403,7 +4574,6 @@ async def _execute_policy_steps(
             "wait_external_checkpoint",
             "wait_for_webhook",
         }:
-            confirmation_token = secrets.token_urlsafe(32)
             webhook_public_id, webhook_post_key = (
                 _build_static_workflow_webhook_credentials(
                     company_id=company_id,
@@ -4412,6 +4582,39 @@ async def _execute_policy_steps(
                     step_name=step_name,
                 )
             )
+            # A webhook called while an earlier Run Script step was still
+            # running (often by that script itself) was recorded and held;
+            # use it now instead of pausing again.
+            existing_checkpoint = (
+                await workflow_repo.get_latest_external_checkpoint_for_webhook(
+                    execution_id=execution_id, webhook_public_id=webhook_public_id
+                )
+            )
+            if (
+                existing_checkpoint
+                and str(existing_checkpoint.get("status") or "") == "confirmed"
+                and await workflow_repo.mark_external_checkpoint_used(
+                    int(existing_checkpoint["id"])
+                )
+            ):
+                await _continue_from_held_webhook(
+                    execution_id=execution_id,
+                    step_name=step_name,
+                    checkpoint=existing_checkpoint,
+                    vars_map=vars_map,
+                    secret_vars=secret_vars,
+                )
+                await workflow_repo.update_execution_state(
+                    execution_id,
+                    state=(
+                        STATE_OFFBOARDING_IN_PROGRESS
+                        if direction == DIRECTION_OFFBOARDING
+                        else STATE_PROVISIONING
+                    ),
+                    current_step=f"{index + 1}:{step_name}",
+                )
+                continue
+            confirmation_token = secrets.token_urlsafe(32)
             await workflow_repo.create_external_checkpoint(
                 execution_id=execution_id,
                 company_id=company_id,
@@ -4419,7 +4622,14 @@ async def _execute_policy_steps(
                 confirmation_token_hash=hash_api_key(confirmation_token),
                 webhook_public_id=webhook_public_id,
                 webhook_post_key_hash=hash_api_key(webhook_post_key),
+                step_name=step_name,
             )
+            if existing_checkpoint:
+                # Replaced by the checkpoint above, which carries a token
+                # the caller can use.
+                await workflow_repo.cancel_external_checkpoint(
+                    int(existing_checkpoint["id"])
+                )
             settings = get_settings()
             base_url = (
                 str(settings.public_base_url or settings.portal_url or "")
@@ -4432,8 +4642,41 @@ async def _execute_policy_steps(
                 state=waiting_external_state,
                 current_step=f"{index}:{step_name}",
             )
+            # A call that arrived before the pause was recorded was held;
+            # whoever claims it (this run or the webhook) carries on.
+            latest_checkpoint = (
+                await workflow_repo.get_latest_external_checkpoint_for_webhook(
+                    execution_id=execution_id, webhook_public_id=webhook_public_id
+                )
+            )
+            if (
+                latest_checkpoint
+                and str(latest_checkpoint.get("status") or "") == "confirmed"
+            ):
+                if not await workflow_repo.mark_external_checkpoint_used(
+                    int(latest_checkpoint["id"])
+                ):
+                    return {"paused": True, "superseded": True}
+                await _continue_from_held_webhook(
+                    execution_id=execution_id,
+                    step_name=step_name,
+                    checkpoint=latest_checkpoint,
+                    vars_map=vars_map,
+                    secret_vars=secret_vars,
+                )
+                await workflow_repo.update_execution_state(
+                    execution_id,
+                    state=(
+                        STATE_OFFBOARDING_IN_PROGRESS
+                        if direction == DIRECTION_OFFBOARDING
+                        else STATE_PROVISIONING
+                    ),
+                    current_step=f"{index + 1}:{step_name}",
+                )
+                continue
             return {
                 "paused": True,
+                "current_step": f"{index}:{step_name}",
                 "confirmation_token": confirmation_token,
                 "webhook_post_key": webhook_post_key,
                 "webhook_url": (
@@ -4525,27 +4768,74 @@ async def _execute_policy_steps(
                         "Destructive step is blocked until the OneDrive export is verified or an authorized exception is recorded",
                         request_payload={"dependency": "verified_onedrive_export"},
                     )
-            response_payload = await _attempt_step(
-                execution_id=execution_id,
-                step_name=step_name,
-                max_retries=step_max_retries,
-                request_payload=(
-                    request_payload
-                    if isinstance(request_payload, dict)
-                    else {"request": request_payload}
-                ),
-                callback=lambda: _execute_policy_step(
-                    step=resolved_step if isinstance(resolved_step, dict) else step,
+            if (
+                str(effective_precheck_step.get("type") or "").strip().lower()
+                == staff_workflow_scripts.STEP_TYPE
+            ):
+                script_state = await _advance_script_step(
+                    execution_id=execution_id,
                     company_id=company_id,
                     staff=staff,
-                    policy_config=policy_config,
+                    step=effective_precheck_step,
+                    raw_values=step.get("script_values_json"),
                     vars_map=vars_map,
+                    step_name=step_name,
+                    request_payload=(
+                        request_payload
+                        if isinstance(request_payload, dict)
+                        else {"request": request_payload}
+                    ),
+                )
+                if script_state["state"] == "waiting":
+                    await _prepare_held_webhook_checkpoints(
+                        execution_id=execution_id,
+                        company_id=company_id,
+                        staff_id=int(staff["id"]),
+                        direction=direction,
+                        policy_config=policy_config,
+                        steps=steps[index + 1 :],
+                        succeeded_steps=succeeded_steps,
+                    )
+                    status_text = str(
+                        script_state.get("message") or "Waiting for the script to finish"
+                    )
+                    await workflow_repo.update_execution_state(
+                        execution_id,
+                        state=waiting_external_state,
+                        current_step=f"{index}:{step_name}",
+                        last_error=status_text,
+                    )
+                    return {
+                        "paused": True,
+                        "pause_reason": "rmm_script",
+                        "current_step": f"{index}:{step_name}",
+                        "status_text": status_text,
+                        "step_name": step_name,
+                        "confirmation_token": None,
+                    }
+                response_payload = script_state["outputs"]
+            else:
+                response_payload = await _attempt_step(
                     execution_id=execution_id,
                     step_name=step_name,
-                ),
-                secret_vars=step_secret_vars,
-                secret_values=secret_values,
-            )
+                    max_retries=step_max_retries,
+                    request_payload=(
+                        request_payload
+                        if isinstance(request_payload, dict)
+                        else {"request": request_payload}
+                    ),
+                    callback=lambda: _execute_policy_step(
+                        step=resolved_step if isinstance(resolved_step, dict) else step,
+                        company_id=company_id,
+                        staff=staff,
+                        policy_config=policy_config,
+                        vars_map=vars_map,
+                        execution_id=execution_id,
+                        step_name=step_name,
+                    ),
+                    secret_vars=step_secret_vars,
+                    secret_values=secret_values,
+                )
         except WorkflowStepError as exc:
             if isinstance(exc, LicenseExhaustionError):
                 raise
@@ -4811,6 +5101,19 @@ async def run_staff_onboarding_workflow(
     )
 
 
+async def _close_execution_waits(execution_id: int) -> None:
+    """Stop waiting on webhooks and scripts once an execution has finished."""
+    try:
+        await workflow_repo.cancel_pending_external_checkpoints(execution_id)
+        await workflow_repo.cancel_waiting_script_step_runs(execution_id)
+    except Exception as exc:  # noqa: BLE001 - the outcome is recorded regardless
+        log_warning(
+            "Could not close a finished workflow's pending waits",
+            execution_id=execution_id,
+            error=str(exc),
+        )
+
+
 async def resume_staff_onboarding_workflow_after_external_confirmation(
     *,
     company_id: int,
@@ -4921,6 +5224,9 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 else STATE_WAITING_EXTERNAL
             ),
         )
+        if execution_result.get("superseded"):
+            # A webhook call claimed the pause and resumed the workflow itself.
+            return {"state": "superseded", "execution_id": execution_id}
         if execution_result.get("paused"):
             paused_state = (
                 STATE_OFFBOARDING_WAITING_EXTERNAL
@@ -4959,9 +5265,13 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             await workflow_repo.update_execution_state(
                 execution_id,
                 state=paused_state,
-                current_step=f"paused_{execution_result.get('step_name') or 'workflow_step'}",
+                current_step=str(
+                    execution_result.get("current_step")
+                    or f"paused_{execution_result.get('step_name') or 'workflow_step'}"
+                ),
                 last_error=str(
                     execution_result.get("error_text")
+                    or execution_result.get("status_text")
                     or execution_result.get("pause_reason")
                     or "paused"
                 ),
@@ -5002,6 +5312,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 "helpdesk_ticket_id": ticket_id,
             }
 
+        await _close_execution_waits(execution_id)
         completed_at = _utc_now_naive()
         await workflow_repo.update_execution_state(
             execution_id,
@@ -5205,6 +5516,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                     error=str(ticket_exc),
                 )
 
+        await _close_execution_waits(execution_id)
         await workflow_repo.update_execution_state(
             execution_id,
             state=failed_state,
@@ -5412,6 +5724,46 @@ async def process_paused_license_executions(
     return {"resumed": resumed, "skipped": skipped}
 
 
+async def process_waiting_script_steps(*, limit: int = 20) -> dict[str, int]:
+    """Resume workflows paused on a Run Script step that has something due.
+
+    A step is due when its RMM run has finished, it is time to run the script
+    again, or its time limit has passed. The workflow only resumes while it is
+    still paused on that step, so a workflow an admin resumed by hand is left
+    alone."""
+    resumed = 0
+    skipped = 0
+    due = await workflow_repo.list_due_script_step_runs(
+        waiting_states=(STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL),
+        now_utc=_utc_now_naive(),
+        limit=limit,
+    )
+    for record in due:
+        execution_id = int(record["execution_id"])
+        if _external_checkpoint_step_name(
+            {"current_step": record.get("execution_current_step")}
+        ) != str(record.get("step_name") or ""):
+            continue
+        try:
+            await resume_staff_onboarding_workflow_after_external_confirmation(
+                company_id=int(record["company_id"]),
+                staff_id=int(record["staff_id"]),
+                execution_id=execution_id,
+                initiated_by_user_id=None,
+            )
+            resumed += 1
+        except Exception as exc:  # noqa: BLE001 - one workflow must not stop the rest
+            skipped += 1
+            log_error(
+                "Failed resuming staff workflow after its RMM script",
+                execution_id=execution_id,
+                company_id=record.get("company_id"),
+                staff_id=record.get("staff_id"),
+                error=str(exc),
+            )
+    return {"resumed": resumed, "skipped": skipped}
+
+
 async def get_staff_workflow_status(staff_id: int) -> dict[str, Any] | None:
     execution = await workflow_repo.get_execution_by_staff_id(staff_id)
     if not execution:
@@ -5572,6 +5924,8 @@ async def resume_paused_workflow_execution(
         source="manual_resume",
         response_payload={"resumed_by_user_id": initiated_by_user_id},
     )
+    # Resuming by hand skips a Run Script step that is still waiting.
+    await workflow_repo.cancel_waiting_script_step_runs(execution_id)
     return await resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=company_id,
         staff_id=staff_id,
@@ -5742,34 +6096,41 @@ async def _apply_webhook_callback_values(
         await workflow_repo.list_external_checkpoints_for_execution_ids([execution_id])
     ).get(execution_id, [])
     for checkpoint in checkpoints:
-        if str(checkpoint.get("status") or "") != "confirmed":
+        if str(checkpoint.get("status") or "") not in {"confirmed", "used"}:
             continue
-        raw_payload = checkpoint.get("callback_payload_json")
-        if isinstance(raw_payload, str):
+        _apply_checkpoint_values(
+            _checkpoint_callback_payload(checkpoint),
+            execution_id=execution_id,
+            vars_map=vars_map,
+            secret_vars=secret_vars,
+        )
+
+
+def _apply_checkpoint_values(
+    payload: Mapping[str, Any],
+    *,
+    execution_id: int,
+    vars_map: dict[str, Any],
+    secret_vars: set[str],
+) -> None:
+    plain_values = payload.get("values")
+    if isinstance(plain_values, dict):
+        for name, value in plain_values.items():
+            vars_map[str(name)] = value
+    encrypted_values = payload.get("secret_values_encrypted")
+    if isinstance(encrypted_values, dict):
+        for name, ciphertext in encrypted_values.items():
             try:
-                raw_payload = json.loads(raw_payload)
-            except (TypeError, json.JSONDecodeError):
+                vars_map[str(name)] = decrypt_secret(str(ciphertext))
+            except Exception as exc:  # noqa: BLE001
+                log_warning(
+                    "Unable to decrypt workflow webhook secret value",
+                    execution_id=execution_id,
+                    name=str(name),
+                    error=str(exc),
+                )
                 continue
-        if not isinstance(raw_payload, dict):
-            continue
-        plain_values = raw_payload.get("values")
-        if isinstance(plain_values, dict):
-            for name, value in plain_values.items():
-                vars_map[str(name)] = value
-        encrypted_values = raw_payload.get("secret_values_encrypted")
-        if isinstance(encrypted_values, dict):
-            for name, ciphertext in encrypted_values.items():
-                try:
-                    vars_map[str(name)] = decrypt_secret(str(ciphertext))
-                except Exception as exc:  # noqa: BLE001
-                    log_warning(
-                        "Unable to decrypt workflow webhook secret value",
-                        execution_id=execution_id,
-                        name=str(name),
-                        error=str(exc),
-                    )
-                    continue
-                secret_vars.add(str(name))
+            secret_vars.add(str(name))
 
 
 def _workflow_webhook_url(webhook_public_id: str) -> str:
@@ -5930,6 +6291,21 @@ async def list_pending_webhook_checkpoints(
     return items
 
 
+def _execution_waits_on_checkpoint(
+    execution: Mapping[str, Any], checkpoint: Mapping[str, Any]
+) -> bool:
+    """True when the execution is paused on the webhook step of ``checkpoint``.
+
+    Checkpoints from before steps were recorded on them resume as they always did."""
+    step_name = str(checkpoint.get("step_name") or "").strip()
+    if not step_name:
+        return True
+    state = str(execution.get("state") or "").strip().lower()
+    if state not in {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL}:
+        return False
+    return _external_checkpoint_step_name(dict(execution)) == step_name
+
+
 async def confirm_webhook_checkpoint_and_resume(
     *,
     webhook_public_id: str,
@@ -5996,6 +6372,25 @@ async def confirm_webhook_checkpoint_and_resume(
     execution = await workflow_repo.get_execution_by_id(execution_id) or {
         "id": execution_id
     }
+    if not _execution_waits_on_checkpoint(execution, checkpoint) or (
+        checkpoint.get("step_name")
+        and not await workflow_repo.mark_external_checkpoint_used(int(checkpoint["id"]))
+    ):
+        # Called before the workflow reached this webhook step, usually by a
+        # Run Script step's own script: keep the call and let the step use it
+        # once the script has finished and the workflow gets there.
+        log_info(
+            "Workflow webhook call held until its step is reached",
+            execution_id=execution_id,
+            step_name=checkpoint.get("step_name"),
+            outcome=outcome,
+        )
+        return {
+            "state": "held",
+            "execution_id": execution_id,
+            "company_id": company_id,
+            "staff_id": staff_id,
+        }
     step_response = {
         "webhook_public_id": webhook_public_id,
         "outcome": outcome,

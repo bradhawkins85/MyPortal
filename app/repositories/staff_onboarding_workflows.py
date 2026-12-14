@@ -697,12 +697,13 @@ async def create_external_checkpoint(
     confirmation_token_hash: str,
     webhook_public_id: str | None = None,
     webhook_post_key_hash: str | None = None,
+    step_name: str | None = None,
 ) -> dict[str, Any]:
     await db.execute(
         """
         INSERT INTO staff_onboarding_external_checkpoints
-            (execution_id, company_id, staff_id, confirmation_token_hash, webhook_public_id, webhook_post_key_hash, status, created_at, updated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s)
+            (execution_id, company_id, staff_id, confirmation_token_hash, webhook_public_id, webhook_post_key_hash, step_name, status, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)
         """,
         (
             execution_id,
@@ -711,6 +712,7 @@ async def create_external_checkpoint(
             confirmation_token_hash,
             webhook_public_id,
             webhook_post_key_hash,
+            step_name,
             _utc_now_naive(),
             _utc_now_naive(),
         ),
@@ -874,6 +876,208 @@ async def confirm_external_checkpoint(
             checkpoint_id,
         ),
     )
+
+
+async def get_latest_external_checkpoint_for_webhook(
+    *,
+    execution_id: int,
+    webhook_public_id: str,
+) -> dict[str, Any] | None:
+    """The newest pending or confirmed checkpoint of one webhook step in one execution."""
+    row = await db.fetch_one(
+        """
+        SELECT *
+        FROM staff_onboarding_external_checkpoints
+        WHERE execution_id = %s
+          AND webhook_public_id = %s
+          AND status IN ('pending', 'confirmed')
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (execution_id, webhook_public_id),
+    )
+    return dict(row) if row else None
+
+
+async def mark_external_checkpoint_used(checkpoint_id: int) -> bool:
+    """Claim a confirmed checkpoint for the one run that continues its step.
+
+    False when another run already claimed it."""
+    return await db.execute_rowcount(
+        """
+        UPDATE staff_onboarding_external_checkpoints
+        SET status = 'used', updated_at = %s
+        WHERE id = %s AND status = 'confirmed'
+        """,
+        (_utc_now_naive(), checkpoint_id),
+    ) > 0
+
+
+async def cancel_external_checkpoint(checkpoint_id: int) -> None:
+    await db.execute(
+        """
+        UPDATE staff_onboarding_external_checkpoints
+        SET status = 'cancelled', updated_at = %s
+        WHERE id = %s AND status = 'pending'
+        """,
+        (_utc_now_naive(), checkpoint_id),
+    )
+
+
+async def cancel_pending_external_checkpoints(execution_id: int) -> None:
+    """Close the checkpoints an execution no longer waits on (it finished or failed)."""
+    await db.execute(
+        """
+        UPDATE staff_onboarding_external_checkpoints
+        SET status = 'cancelled', updated_at = %s
+        WHERE execution_id = %s AND status = 'pending'
+        """,
+        (_utc_now_naive(), execution_id),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Run Script steps
+# --------------------------------------------------------------------------- #
+
+
+async def get_script_step_run(execution_id: int, step_name: str) -> dict[str, Any] | None:
+    row = await db.fetch_one(
+        """
+        SELECT *
+        FROM staff_workflow_script_runs
+        WHERE execution_id = %s AND step_name = %s
+        """,
+        (execution_id, step_name),
+    )
+    return dict(row) if row else None
+
+
+async def create_script_step_run(
+    *,
+    execution_id: int,
+    company_id: int,
+    staff_id: int,
+    step_name: str,
+    script_id: int,
+    asset_id: int,
+    deadline_at: datetime,
+) -> dict[str, Any]:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        INSERT INTO staff_workflow_script_runs
+            (execution_id, company_id, staff_id, step_name, script_id, asset_id, run_id, attempts, status,
+             deadline_at, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, NULL, 0, 'waiting', %s, %s, %s)
+        """,
+        (execution_id, company_id, staff_id, step_name, script_id, asset_id, deadline_at, now, now),
+    )
+    record = await get_script_step_run(execution_id, step_name)
+    if not record:
+        raise RuntimeError("Failed to record the workflow script run")
+    return record
+
+
+async def record_script_step_attempt(record_id: int, *, run_id: int) -> None:
+    """Remember the RMM run just queued for a Run Script step."""
+    await db.execute(
+        """
+        UPDATE staff_workflow_script_runs
+        SET run_id = %s, attempts = attempts + 1, next_attempt_at = NULL, exit_code = NULL,
+            error_message = NULL, updated_at = %s
+        WHERE id = %s
+        """,
+        (run_id, _utc_now_naive(), record_id),
+    )
+
+
+async def schedule_script_step_retry(
+    record_id: int, *, next_attempt_at: datetime, exit_code: int | None, error_message: str | None
+) -> None:
+    """Run the script again at ``next_attempt_at`` (an exit code that neither passes nor fails)."""
+    await db.execute(
+        """
+        UPDATE staff_workflow_script_runs
+        SET run_id = NULL, next_attempt_at = %s, exit_code = %s, error_message = %s, updated_at = %s
+        WHERE id = %s
+        """,
+        (next_attempt_at, exit_code, error_message, _utc_now_naive(), record_id),
+    )
+
+
+async def finish_script_step_run(
+    record_id: int, *, status: str, exit_code: int | None, error_message: str | None
+) -> None:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        UPDATE staff_workflow_script_runs
+        SET status = %s, exit_code = %s, error_message = %s, next_attempt_at = NULL,
+            completed_at = %s, updated_at = %s
+        WHERE id = %s
+        """,
+        (status, exit_code, error_message, now, now, record_id),
+    )
+
+
+async def restart_script_step_run(record_id: int, *, deadline_at: datetime) -> None:
+    """Start a Run Script step's wait again (the step is run once more)."""
+    await db.execute(
+        """
+        UPDATE staff_workflow_script_runs
+        SET status = 'waiting', run_id = NULL, attempts = 0, exit_code = NULL, error_message = NULL,
+            next_attempt_at = NULL, deadline_at = %s, completed_at = NULL, updated_at = %s
+        WHERE id = %s
+        """,
+        (deadline_at, _utc_now_naive(), record_id),
+    )
+
+
+async def cancel_waiting_script_step_runs(execution_id: int) -> None:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        UPDATE staff_workflow_script_runs
+        SET status = 'cancelled', next_attempt_at = NULL, completed_at = %s, updated_at = %s
+        WHERE execution_id = %s AND status = 'waiting'
+        """,
+        (now, now, execution_id),
+    )
+
+
+async def list_due_script_step_runs(
+    *, waiting_states: Iterable[str], now_utc: datetime | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Run Script steps whose paused workflow has something to act on: the
+    script finished, it is time to run it again, or the wait has run out."""
+    states = [str(item) for item in waiting_states if item]
+    if not states:
+        return []
+    now = now_utc or _utc_now_naive()
+    rows = await db.fetch_all(
+        """
+        SELECT
+            w.*,
+            e.state AS execution_state,
+            e.current_step AS execution_current_step,
+            r.status AS run_status
+        FROM staff_workflow_script_runs AS w
+        INNER JOIN staff_onboarding_workflow_executions AS e ON e.id = w.execution_id
+        LEFT JOIN rmm_script_runs AS r ON r.id = w.run_id
+        WHERE w.status = 'waiting'
+          AND FIND_IN_SET(e.state, %s) > 0
+          AND (
+            (w.run_id IS NOT NULL AND (r.id IS NULL OR r.status NOT IN ('queued', 'dispatched', 'running')))
+            OR (w.run_id IS NULL AND w.next_attempt_at IS NOT NULL AND w.next_attempt_at <= %s)
+            OR (w.deadline_at IS NOT NULL AND w.deadline_at <= %s)
+          )
+        ORDER BY w.updated_at ASC, w.id ASC
+        LIMIT %s
+        """,
+        (",".join(states), now, now, int(limit)),
+    )
+    return [dict(row) for row in rows or []]
 
 
 async def try_create_external_confirmation_idempotency(

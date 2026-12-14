@@ -1086,6 +1086,8 @@
       source = ' · tray menu';
     } else if (run.run_source === 'ticket') {
       source = ' · ticket automation';
+    } else if (run.run_source === 'staff_workflow') {
+      source = ' · staff onboarding/offboarding workflow';
     } else if (run.run_source === 'result_rule') {
       source = ' · script result rule';
     } else if (run.run_source === 'command') {
