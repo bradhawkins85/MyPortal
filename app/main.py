@@ -3960,6 +3960,9 @@ async def index(request: Request):
     extra: dict[str, Any] = {
         "title": "Dashboard",
         "dashboard": overview,
+        "dashboard_locked": await dashboard_api.dashboard_locked_for_request(
+            user, request
+        ),
     }
     if isinstance(overview, dict) and "unread_notifications" in overview:
         extra["notification_unread_count"] = overview.get("unread_notifications", 0)

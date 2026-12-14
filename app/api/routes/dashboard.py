@@ -32,19 +32,46 @@ def _company_id(request: Request) -> int | None:
         return None
 
 
+async def _assigned_layout(user: dict, company_id: int | None) -> dict | None:
+    """The library layout a company is locked to, for anyone but super admins.
+
+    Once a layout is assigned to a company, everyone in it sees only that
+    layout: no personal layout, no library and no editing.
+    """
+    if user.get("is_super_admin") or not company_id:
+        return None
+    assigned = await layouts_repo.get_company_assignment(company_id)
+    return assigned if assigned and assigned.get("layout") else None
+
+
+async def dashboard_locked(user: dict, company_id: int | None) -> bool:
+    """Whether ``user`` is limited to their company's assigned layout."""
+    return await _assigned_layout(user, company_id) is not None
+
+
+async def dashboard_locked_for_request(user: dict, request: Request) -> bool:
+    """:func:`dashboard_locked` for the request's active company."""
+    return await dashboard_locked(user, _company_id(request))
+
+
 async def _editable(user: dict, request: Request | None = None) -> bool:
     """Only super admins and helpdesk technicians edit dashboard layouts.
 
     Everyone else always sees the layout assigned to their company (or the
     default), even if they saved a personal layout in the past.
     """
-    return await _can_manage_library(user)
+    return await _can_manage_library(user, request)
 
 
-async def _can_manage_library(user: dict) -> bool:
-    """Admins and technicians build and assign shared dashboard layouts."""
+async def _can_manage_library(user: dict, request: Request | None = None) -> bool:
+    """Admins and technicians build and assign shared dashboard layouts.
+
+    Staff of a company with an assigned layout cannot, whatever their role.
+    """
     if user.get("is_super_admin"):
         return True
+    if request is not None and await dashboard_locked(user, _company_id(request)):
+        return False
     try:
         return bool(
             await membership_repo.user_has_permission(
@@ -91,6 +118,47 @@ async def _require_editable(user: dict, request: Request) -> None:
         )
 
 
+async def require_layout_manager(
+    request: Request, user: dict = Depends(require_helpdesk_technician)
+) -> dict:
+    """A technician or super admin whose company is not locked to a layout."""
+    await _require_editable(user, request)
+    return user
+
+
+async def _require_runnable_reports(
+    user: dict, layout: dict[str, Any], previous: Any = None
+) -> None:
+    """Refuse a layout that adds a report its editor cannot run.
+
+    A tile's audience lets viewers in those roles see its report's data, so
+    an editor may only add reports they can run themselves. Reports already
+    in ``previous`` were vetted when they were added and stay as they are.
+    """
+    if user.get("is_super_admin"):
+        return
+    blocked = await layouts_service.unrunnable_reports(
+        layout, previous, user_id=int(user["id"])
+    )
+    if blocked:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot add panels for reports you cannot run: "
+            + ", ".join(blocked),
+        )
+
+
+async def _published_reports() -> set[str]:
+    """Reports used by a saved shared layout.
+
+    An unsaved layout is the editor's own draft, so a tile's audience only
+    lets it run a report some saved shared layout already publishes.
+    """
+    return layouts_service.layout_reports(
+        *(item.get("layout") for item in await layouts_repo.list_library())
+    )
+
+
 async def _audit(action: str, user: dict, request: Request, layout_id: int, **metadata):
     try:
         await audit_service.log_action(
@@ -112,7 +180,8 @@ async def _viewer_layout(
 
     Order: the editor's personal layout, the library layout assigned to the
     active company, the older per-company layout, the library default, then the
-    built-in layout.
+    built-in layout. Staff of a company with an assigned layout only ever see
+    that layout, so the editor's personal layout is not used for them.
     """
     if editable:
         personal = await layouts_repo.get_personal(user_id)
@@ -139,6 +208,7 @@ async def get_dashboard(request: Request, user: dict = Depends(get_current_user)
     # Read-only roles must always inherit the layout assigned to their active
     # company.  In particular, do not let an old personal layout continue to
     # override the centrally managed layout after a role loses write access.
+    locked = await dashboard_locked(user, company_id)
     raw, source, layout_name = await _viewer_layout(user_id, company_id, editable)
     try:
         layout = layouts_service.validate_layout(raw)
@@ -147,8 +217,9 @@ async def get_dashboard(request: Request, user: dict = Depends(get_current_user)
         source, layout_name = "built-in", None
     # Role visibility is for shared layouts. A personal layout belongs to its
     # editor, and super admins see every tile so they can manage them.
+    shared = source != "personal"
     filter_roles = (
-        source != "personal"
+        shared
         and not user.get("is_super_admin")
         and any(panel.get("roles") for panel in layout["panels"])
     )
@@ -165,8 +236,9 @@ async def get_dashboard(request: Request, user: dict = Depends(get_current_user)
         "source": source,
         "layout_name": layout_name,
         "editable": editable,
+        "locked": locked,
         "can_assign_company": bool(user.get("is_super_admin")),
-        "can_manage_library": await _can_manage_library(user),
+        "can_manage_library": await _can_manage_library(user, request),
     }
 
 
@@ -193,12 +265,15 @@ async def resolve_dashboard(
         layout = layouts_service.validate_layout(payload)
     except layouts_service.InvalidDashboardLayout as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    company_id = _company_id(request)
     resolved = await layouts_service.resolve_layout(
         layout,
-        company_id=_company_id(request),
+        company_id=company_id,
         can_run_all=bool(user.get("is_super_admin")),
         user_id=int(user["id"]),
         include_restricted=True,
+        role_id=await _viewer_role_id(user, company_id),
+        role_reports=await _published_reports(),
     )
     return {"layout": resolved}
 
@@ -300,7 +375,7 @@ def _validated(payload: LibraryLayoutPayload) -> tuple[str, str | None, dict[str
 
 
 @router.get("/library", summary="List shared dashboard layouts")
-async def list_library_layouts(_: dict = Depends(require_helpdesk_technician)):
+async def list_library_layouts(_: dict = Depends(require_layout_manager)):
     return {"layouts": [_summary(item) for item in await layouts_repo.list_library()]}
 
 
@@ -308,9 +383,10 @@ async def list_library_layouts(_: dict = Depends(require_helpdesk_technician)):
 async def create_library_layout(
     payload: LibraryLayoutPayload,
     request: Request,
-    user: dict = Depends(require_helpdesk_technician),
+    user: dict = Depends(require_layout_manager),
 ):
     name, description, layout = _validated(payload)
+    await _require_runnable_reports(user, layout)
     layout_id = await layouts_repo.create_library(name, description, layout, int(user["id"]))
     await _audit("dashboard.layout.create", user, request, layout_id, name=name)
     return _summary(await _library_or_404(layout_id))
@@ -318,19 +394,21 @@ async def create_library_layout(
 
 @router.get("/library/{layout_id}", summary="Load a shared dashboard layout")
 async def get_library_layout(
-    layout_id: int, request: Request, user: dict = Depends(require_helpdesk_technician)
+    layout_id: int, request: Request, user: dict = Depends(require_layout_manager)
 ):
     item = await _library_or_404(layout_id)
     try:
         layout = layouts_service.validate_layout(item.get("layout"))
     except layouts_service.InvalidDashboardLayout as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    company_id = _company_id(request)
     resolved = await layouts_service.resolve_layout(
         layout,
-        company_id=_company_id(request),
+        company_id=company_id,
         can_run_all=bool(user.get("is_super_admin")),
         user_id=int(user["id"]),
         include_restricted=True,
+        role_id=await _viewer_role_id(user, company_id),
     )
     return {
         **_summary(item),
@@ -344,10 +422,11 @@ async def update_library_layout(
     layout_id: int,
     payload: LibraryLayoutPayload,
     request: Request,
-    user: dict = Depends(require_helpdesk_technician),
+    user: dict = Depends(require_layout_manager),
 ):
-    await _library_or_404(layout_id)
+    previous = await _library_or_404(layout_id)
     name, description, layout = _validated(payload)
+    await _require_runnable_reports(user, layout, previous.get("layout"))
     await layouts_repo.update_library(layout_id, name, description, layout, int(user["id"]))
     await _audit("dashboard.layout.update", user, request, layout_id, name=name)
     return _summary(await _library_or_404(layout_id))
@@ -362,7 +441,7 @@ async def clone_library_layout(
     layout_id: int,
     request: Request,
     payload: LibraryClonePayload | None = None,
-    user: dict = Depends(require_helpdesk_technician),
+    user: dict = Depends(require_layout_manager),
 ):
     source = await _library_or_404(layout_id)
     existing = {item["name"] for item in await layouts_repo.list_library()}
@@ -382,7 +461,7 @@ async def clone_library_layout(
 
 @router.delete("/library/{layout_id}", summary="Delete a shared dashboard layout")
 async def delete_library_layout(
-    layout_id: int, request: Request, user: dict = Depends(require_helpdesk_technician)
+    layout_id: int, request: Request, user: dict = Depends(require_layout_manager)
 ):
     item = await _library_or_404(layout_id)
     await layouts_repo.delete_library(layout_id)
@@ -395,7 +474,7 @@ async def delete_library_layout(
     summary="Make this the default layout for companies with no assignment",
 )
 async def set_default_library_layout(
-    layout_id: int, request: Request, user: dict = Depends(require_helpdesk_technician)
+    layout_id: int, request: Request, user: dict = Depends(require_layout_manager)
 ):
     item = await _library_or_404(layout_id)
     await layouts_repo.set_default_library(layout_id)
@@ -408,7 +487,7 @@ async def set_default_library_layout(
     summary="Stop using this layout as the default",
 )
 async def clear_default_library_layout(
-    layout_id: int, request: Request, user: dict = Depends(require_helpdesk_technician)
+    layout_id: int, request: Request, user: dict = Depends(require_layout_manager)
 ):
     item = await _library_or_404(layout_id)
     if item.get("is_default"):
@@ -421,7 +500,7 @@ async def clear_default_library_layout(
     "/library-companies",
     summary="List companies with the shared dashboard layout each one uses",
 )
-async def list_library_companies(_: dict = Depends(require_helpdesk_technician)):
+async def list_library_companies(_: dict = Depends(require_layout_manager)):
     assignments = await layouts_repo.list_assignments()
     companies = await company_repo.list_companies()
     return {
@@ -445,7 +524,7 @@ async def assign_library_layout(
     layout_id: int,
     payload: LibraryAssignmentPayload,
     request: Request,
-    user: dict = Depends(require_helpdesk_technician),
+    user: dict = Depends(require_layout_manager),
 ):
     item = await _library_or_404(layout_id)
     known = {int(company["id"]) for company in await company_repo.list_companies(include_archived=True)}

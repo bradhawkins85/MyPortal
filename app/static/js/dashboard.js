@@ -168,6 +168,38 @@
     }
   }
 
+  // Viewers see the tiles packed up and to the left, so tiles hidden from
+  // them leave no empty rows or columns. Editors see the saved positions.
+  function packedPositions() {
+    const placed = [];
+    const positions = new Map();
+    const collides = box => placed.some(other => box.x < other.x + other.w && box.x + box.w > other.x && box.y < other.y + other.h && box.y + box.h > other.y);
+    [...state.panels].sort((a, b) => a.y - b.y || a.x - b.x).forEach(panel => {
+      const box = {x: Math.min(panel.x, 12 - panel.w), y: panel.y, w: panel.w, h: panelHeight(panel)};
+      let moved = true;
+      while (moved) {
+        moved = false;
+        while (box.y > 0 && !collides({...box, y: box.y - 1})) { box.y -= 1; moved = true; }
+        while (box.x > 0 && !collides({...box, x: box.x - 1})) { box.x -= 1; moved = true; }
+      }
+      placed.push(box);
+      positions.set(panel.id, box);
+    });
+    return positions;
+  }
+
+  function placePanels() {
+    const positions = editable ? null : packedPositions();
+    state.panels.forEach(panel => {
+      const element = grid.querySelector(`[data-id="${CSS.escape(panel.id)}"]`);
+      if (!element) return;
+      const box = positions?.get(panel.id) || panel;
+      element.style.setProperty('--panel-h', panelHeight(panel));
+      element.style.gridColumn = `${box.x + 1} / span ${panel.w}`;
+      element.style.gridRow = `${box.y + 1} / span ${panelHeight(panel)}`;
+    });
+  }
+
   function gridPosition(event, panel) {
     const bounds = grid.getBoundingClientRect();
     const style = getComputedStyle(grid);
@@ -220,9 +252,6 @@
       element.draggable = editable;
       element.style.setProperty('--panel-w', panel.w);
       element.classList.toggle('dashboard-panel--auto-height', panel.h === 0);
-      element.style.setProperty('--panel-h', panelHeight(panel));
-      element.style.gridColumn = `${panel.x + 1} / span ${panel.w}`;
-      element.style.gridRow = `${panel.y + 1} / span ${panelHeight(panel)}`;
       const background = countColour(panel);
       if (background) element.style.setProperty('--panel-background', background);
 
@@ -263,13 +292,9 @@
       element.addEventListener('dragend', () => { element.classList.remove('is-dragging'); dragged = null; });
       grid.append(element);
     });
-    requestAnimationFrame(() => {
-      resizeAutomaticPanels();
-      app.dispatchEvent(new CustomEvent('dashboard:rendered', {detail: {editable}}));
-    });
+    placePanels();
+    requestAnimationFrame(resizeAutomaticPanels);
   }
-
-  app.addEventListener('dashboard:relayout', () => { if (state) render(); });
 
   function resizeAutomaticPanels() {
     const style = getComputedStyle(grid);
@@ -306,10 +331,7 @@
     });
     if (!changed) return;
     state.panels.filter(panel => panel.h === 0).forEach(makeRoom);
-    state.panels.forEach(panel => {
-      const element = grid.querySelector(`[data-id="${CSS.escape(panel.id)}"]`);
-      if (element) element.style.gridRow = `${panel.y + 1} / span ${panelHeight(panel)}`;
-    });
+    placePanels();
   }
 
   function updateBuilderVisibility() {

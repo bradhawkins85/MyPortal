@@ -672,23 +672,104 @@ def test_dashboard_modals_wire_close_controls():
     assert "event.target.closest('[data-modal-close]')" in script
 
 
-def test_edit_mode_shows_screen_resolution_guides():
+def test_screen_resolution_guides_are_removed():
     template = Path("app/templates/dashboard.html").read_text()
-    dashboard = Path("app/static/js/dashboard.js").read_text()
-    guides = Path("app/static/js/dashboard_screen_guides.js").read_text()
+    css = Path("app/static/css/app.css").read_text()
 
-    # Guides live in a modal opened from the header Actions menu, not a banner.
-    assert '"data-dashboard-screens-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-screens-modal"' in template
-    assert '<div class="modal" id="dashboard-screens-modal" role="dialog"' in template
-    assert "<section class=\"dash-screens\"" not in template
-    assert '<script src="/static/js/dashboard_screen_guides.js" defer></script>' in template
-    # The dashboard announces each render so guides follow edit mode and layout changes.
-    assert "new CustomEvent('dashboard:rendered', {detail: {editable}})" in dashboard
-    assert "app.addEventListener('dashboard:relayout'" in dashboard
-    for size in ("1280x720", "1366x768", "1920x1080", "2560x1440", "3840x2160"):
-        assert f"id: '{size}'" in guides
-    # Each screen is outlined to its right and bottom edges, up to the page top.
-    assert "box.style.width = wide ? `${available}px` : `${width}px`;" in guides
-    assert "box.style.top = `${pageTop}px`;" in guides
-    assert "if (openButton) openButton.hidden = !active;" in guides
-    assert "localStorage.setItem(STORAGE_KEY" in guides
+    # Tiles scale with the screen, so fixed resolution outlines were misleading.
+    assert not Path("app/static/js/dashboard_screen_guides.js").exists()
+    assert "dashboard-screens-modal" not in template
+    assert "Screen Size Guides" not in template
+    assert ".dash-screens" not in css
+
+
+def test_viewers_see_tiles_packed_up_and_left():
+    script = Path("app/static/js/dashboard.js").read_text()
+
+    # Tiles hidden from a viewer leave no blank rows or columns; editors keep
+    # the saved positions so they can arrange the layout.
+    assert "const positions = editable ? null : packedPositions();" in script
+    assert "while (box.y > 0 && !collides({...box, y: box.y - 1}))" in script
+    assert "while (box.x > 0 && !collides({...box, x: box.x - 1}))" in script
+
+
+def _locked_request(monkeypatch, technician=True):
+    monkeypatch.setattr(
+        dashboard_routes.membership_repo,
+        "user_has_permission",
+        AsyncMock(return_value=technician),
+    )
+    monkeypatch.setattr(
+        dashboard_routes.layouts_repo,
+        "get_company_assignment",
+        AsyncMock(
+            return_value={
+                "id": 5,
+                "name": "Finance",
+                "layout": {
+                    "title": "Finance",
+                    "panels": [{"id": "a", "type": "link", "url": "/a"}],
+                },
+            }
+        ),
+    )
+    return dashboard_request("none")
+
+
+def test_assigned_company_layout_is_the_only_dashboard(monkeypatch):
+    request = _locked_request(monkeypatch)
+    get_personal = AsyncMock(
+        return_value={
+            "title": "Personal",
+            "panels": [{"id": "p", "type": "link", "url": "/p"}],
+        }
+    )
+    monkeypatch.setattr(dashboard_routes.layouts_repo, "get_personal", get_personal)
+    monkeypatch.setattr(
+        dashboard_routes.layouts_service,
+        "resolve_layout",
+        AsyncMock(side_effect=lambda layout, **_: layout),
+    )
+    user = {"id": 42, "is_super_admin": False}
+
+    result = asyncio.run(dashboard_routes.get_dashboard(request, user))
+
+    assert result["source"] == "assigned"
+    assert result["layout"]["title"] == "Finance"
+    assert result["locked"] is True
+    assert result["editable"] is False
+    assert result["can_manage_library"] is False
+    get_personal.assert_not_awaited()
+    for operation in (
+        dashboard_routes.save_dashboard({}, request, user),
+        dashboard_routes.resolve_dashboard({}, request, user),
+        dashboard_routes.require_layout_manager(request, user),
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            asyncio.run(operation)
+        assert exc_info.value.status_code == 403
+
+
+def test_super_admin_is_not_locked_to_assigned_layout(monkeypatch):
+    request = _locked_request(monkeypatch)
+    user = {"id": 1, "is_super_admin": True}
+
+    assert asyncio.run(dashboard_routes.dashboard_locked_for_request(user, request)) is False
+    assert asyncio.run(dashboard_routes._editable(user, request)) is True
+
+
+def test_locked_staff_get_no_dashboard_actions_menu():
+    from jinja2 import Environment, FileSystemLoader
+
+    environment = Environment(loader=FileSystemLoader("app/templates"))
+    template = environment.get_template("dashboard.html")
+    context = {
+        "is_super_admin": False,
+        "is_helpdesk_technician": True,
+        "dashboard_locked": True,
+        "page_header_actions": environment.get_template(
+            "macros/header.html"
+        ).module.page_header_actions,
+    }
+    header = "".join(template.blocks["header_actions"](template.new_context(context)))
+    assert "dashboard-actions-menu" not in header

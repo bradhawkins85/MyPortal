@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import inspect
 from pathlib import Path
 import sqlite3
 from unittest.mock import AsyncMock
@@ -236,7 +237,9 @@ def test_library_routes_require_technician():
     assert paths
     for route in paths.values():
         dependencies = {dep.call for dep in route.dependant.dependencies}
-        assert dashboard_routes.require_helpdesk_technician in dependencies, route.path
+        assert dashboard_routes.require_layout_manager in dependencies, route.path
+    default = inspect.signature(dashboard_routes.require_layout_manager).parameters["user"].default
+    assert default.dependency is dashboard_routes.require_helpdesk_technician
 
 
 @pytest.mark.anyio

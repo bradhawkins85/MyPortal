@@ -99,6 +99,48 @@ def panel_visible_to_role(panel: Mapping[str, Any], role_id: int | None) -> bool
     return not roles or (role_id is not None and role_id in roles)
 
 
+def layout_reports(*layouts: Any) -> set[str]:
+    """Every report slug a tile of ``layouts`` runs."""
+    reports: set[str] = set()
+    for layout in layouts:
+        panels = layout.get("panels") if isinstance(layout, Mapping) else None
+        for panel in panels if isinstance(panels, list) else []:
+            if (
+                isinstance(panel, Mapping)
+                and panel.get("type") in REPORT_PANEL_TYPES
+                and panel.get("report")
+            ):
+                reports.add(str(panel["report"]))
+    return reports
+
+
+async def unrunnable_reports(
+    layout: Mapping[str, Any], previous: Any = None, *, user_id: int
+) -> list[str]:
+    """Reports ``layout`` adds over ``previous`` that ``user_id`` cannot run."""
+    blocked: list[str] = []
+    for slug in sorted(layout_reports(layout) - layout_reports(previous)):
+        report = await reporting_repo.get_query_by_slug(slug)
+        if not report or not await reporting_repo.user_has_permission(
+            report["id"], user_id
+        ):
+            blocked.append(slug)
+    return blocked
+
+
+def role_grants_report(
+    panel: Mapping[str, Any], role_id: int | None, role_reports: set[str] | None
+) -> bool:
+    """Whether a tile's audience lets ``role_id`` see its report's data.
+
+    Choosing who sees a tile in a shared layout publishes its data to those
+    roles, so they need no separate permission on the report itself.
+    """
+    if role_id is None or role_id not in (panel.get("roles") or []):
+        return False
+    return role_reports is None or panel.get("report") in role_reports
+
+
 def is_truthy_value(value: Any) -> bool:
     """Whether a report value means "set": not blank, false, zero or off."""
     if value is None:
@@ -312,6 +354,7 @@ async def resolve_layout(
     include_restricted: bool = False,
     filter_roles: bool = False,
     role_id: int | None = None,
+    role_reports: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run each panel's data source for the viewer.
 
@@ -321,6 +364,10 @@ async def resolve_layout(
 
     With ``filter_roles`` a panel limited to some roles is left out entirely
     unless ``role_id`` is one of them, so its data never runs for the viewer.
+
+    A panel limited to ``role_id`` runs its report for that viewer even
+    without a separate report permission; ``role_reports``, when given,
+    limits that to the listed report slugs.
     """
     variables = get_system_variables()
     output = {**layout, "panels": []}
@@ -341,6 +388,7 @@ async def resolve_layout(
                 report = await reporting_repo.get_query_by_slug(panel.get("report", ""))
                 permitted = report and (
                     can_run_all
+                    or role_grants_report(panel, role_id, role_reports)
                     or await reporting_repo.user_has_permission(report["id"], user_id)
                 )
                 # An inherited layout may contain panels its viewer cannot run.
