@@ -104,6 +104,15 @@
 
   const closeModal = modal => { if (modal) modal.hidden = true; };
 
+  [dialog, libraryModal, saveAsModal, assignModal].forEach(modal => {
+    modal?.addEventListener('click', event => {
+      if (!event.target.closest('[data-modal-close]')) return;
+      event.preventDefault();
+      if (modal === dialog) editingId = null;
+      closeModal(modal);
+    });
+  });
+
   function describeSource() {
     if (!source || !state) return;
     if (libraryItem) {
