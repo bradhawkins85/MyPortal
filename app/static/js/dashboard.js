@@ -12,6 +12,10 @@
   let editable = false;
   let canEdit = false;
   let canAssign = false;
+  let canManageLibrary = false;
+  let viewSource = null;
+  let libraryItem = null;
+  let libraryItems = [];
   let dragged;
   let editingId = null;
   let dirty = false;
@@ -20,6 +24,20 @@
   const editActions = Array.from(document.querySelectorAll('[data-dashboard-add], [data-dashboard-import], [data-dashboard-save]'));
   const saveButton = document.querySelector('[data-dashboard-save]');
   const exportButton = document.querySelector('[data-dashboard-export]');
+  const libraryButton = document.querySelector('[data-dashboard-library-modal-open]');
+  const libraryExitButton = document.querySelector('[data-dashboard-library-exit]');
+  const saveAsButton = document.querySelector('[data-dashboard-save-as-modal-open]');
+  const libraryModal = document.querySelector('[data-dashboard-library]');
+  const libraryList = libraryModal?.querySelector('[data-dashboard-library-list]');
+  const librarySearch = libraryModal?.querySelector('[data-dashboard-library-search]');
+  const libraryStatus = libraryModal?.querySelector('[data-dashboard-library-status]');
+  const saveAsModal = document.querySelector('[data-dashboard-save-as]');
+  const saveAsForm = saveAsModal?.querySelector('form');
+  const assignModal = document.querySelector('[data-dashboard-assign-modal]');
+  const assignForm = assignModal?.querySelector('form');
+  const assignList = assignModal?.querySelector('[data-dashboard-assign-list]');
+  const assignSearch = assignModal?.querySelector('[data-dashboard-assign-search]');
+  let assignLayoutId = null;
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -76,9 +94,37 @@
     return `<div class="dashboard-chart-wrap"><svg class="dashboard-chart" viewBox="0 0 100 85" role="img" aria-label="${esc(panel.title)} ${esc(panel.chart)} graph">${marks}</svg><div class="dashboard-chart__legend" aria-label="Graph legend">${legend}</div></div>`;
   }
 
+  const canEditCurrent = () => canEdit || Boolean(libraryItem);
+
+  function openModal(modal, focusTarget) {
+    if (!modal) return;
+    modal.hidden = false;
+    (focusTarget || modal.querySelector('input, select, button:not(.modal__close)'))?.focus();
+  }
+
+  const closeModal = modal => { if (modal) modal.hidden = true; };
+
+  function describeSource() {
+    if (!source || !state) return;
+    if (libraryItem) {
+      const count = libraryItem.assigned_count || 0;
+      const used = count === 1 ? 'used by 1 company' : `used by ${count} companies`;
+      source.textContent = `Editing shared layout “${libraryItem.name}” · ${libraryItem.is_default ? 'default layout · ' : ''}${used}`;
+      return;
+    }
+    const label = {
+      personal: 'your personal layout',
+      assigned: 'assigned to this company',
+      company: 'company layout',
+      default: 'default layout',
+      'built-in': 'standard layout'
+    }[viewSource] || `${viewSource} layout`;
+    source.textContent = `${state.title} · ${label}`;
+  }
+
   function setToolbarVisibility() {
     if (editButton) {
-      editButton.hidden = !canEdit;
+      editButton.hidden = !canEditCurrent();
       editButton.textContent = editable ? 'Finish Editing' : 'Edit Layout';
       editButton.setAttribute('aria-pressed', String(editable));
     }
@@ -86,8 +132,12 @@
       button.hidden = !editable;
       button.disabled = !editable || (button === saveButton && !dirty);
     });
-    if (exportButton) exportButton.hidden = !canEdit;
-    if (assignButton) assignButton.hidden = !canAssign;
+    if (exportButton) exportButton.hidden = !canEditCurrent();
+    if (assignButton) assignButton.hidden = !canAssign || Boolean(libraryItem);
+    if (libraryButton) libraryButton.hidden = !canManageLibrary;
+    if (saveAsButton) saveAsButton.hidden = !canManageLibrary;
+    if (libraryExitButton) libraryExitButton.hidden = !libraryItem;
+    if (saveButton) saveButton.textContent = libraryItem ? 'Save Shared Layout' : 'Save Layout';
   }
 
   function setDirty(value = true) {
@@ -160,7 +210,8 @@
       if (background) element.style.setProperty('--panel-background', background);
 
       let body = '';
-      if (panel.error) body = `<p class="error">${esc(panel.error)}</p>`;
+      if (panel.restricted) body = `<p class="text-muted">${esc(panel.error)}</p>`;
+      else if (panel.error) body = `<p class="error">${esc(panel.error)}</p>`;
       else if (panel.type === 'link') body = `<a class="dashboard-panel__link" href="${esc(panel.url)}"><span class="button">${esc(panel.label)}</span></a>`;
       else if (panel.type === 'graph') body = chart(panel);
       else if (panel.type === 'stat_strip') body = statStrip(panel);
@@ -168,13 +219,16 @@
       else if (Array.isArray(panel.value)) body = `<ul class="dashboard-panel__list">${panel.value.map(value => `<li>${esc(value)}</li>`).join('')}</ul>`;
       else body = `<div class="dashboard-panel__value">${esc(panel.value)}</div>`;
 
+      const action = panel.action?.url
+        ? `<div class="dashboard-panel__action"><a class="button button--small" href="${esc(panel.action.url)}"${/^https?:/i.test(panel.action.url) ? ' rel="noopener noreferrer"' : ''}>${esc(panel.action.label || 'Open')}</a></div>`
+        : '';
       const controls = editable ? '<div class="dashboard-panel__controls"><button class="button button--secondary dashboard-panel__edit" type="button" aria-label="Edit panel">Edit</button><button class="dashboard-panel__remove" type="button" aria-label="Remove panel">×</button></div>' : '';
       const title = `<h2>${esc(panel.title)}</h2>`;
       if (panel.type === 'stat' && panel.detail_url) {
         element.classList.add('dashboard-panel--linked');
-        element.innerHTML = `<div class="dashboard-panel__top">${controls}</div><a class="dashboard-panel__detail-link" href="${esc(panel.detail_url)}" aria-label="Open ${esc(panel.title)} report">${title}${body}</a>`;
+        element.innerHTML = `<div class="dashboard-panel__top">${controls}</div><a class="dashboard-panel__detail-link" href="${esc(panel.detail_url)}" aria-label="Open ${esc(panel.title)} report">${title}${body}</a>${action}`;
       } else {
-        element.innerHTML = `<div class="dashboard-panel__top">${title}${controls}</div>${body}`;
+        element.innerHTML = `<div class="dashboard-panel__top">${title}${controls}</div>${body}${action}`;
       }
       element.querySelector('.dashboard-panel__edit')?.addEventListener('click', () => openBuilder(panel));
       element.querySelector('.dashboard-panel__remove')?.addEventListener('click', () => {
@@ -244,6 +298,8 @@
     dialog.querySelector('[data-panel-chart]').hidden = type !== 'graph';
     dialog.querySelector('[data-panel-variable]').hidden = type !== 'variable';
     dialog.querySelector('[data-panel-link]').hidden = type !== 'link';
+    dialog.querySelector('[data-panel-action]').hidden = type === 'link';
+    dialog.querySelector('[data-panel-action-outcomes]').hidden = type !== 'stat' || func !== 'count';
   }
 
   function openBuilder(panel = null) {
@@ -266,20 +322,23 @@
       if (builderForm.elements[name] && value !== undefined) builderForm.elements[name].value = value;
     }
     updateBuilderVisibility();
-    dialog.showModal();
+    openModal(dialog, builderForm.elements.type);
   }
 
   async function load() {
     try {
       const data = await api('/api/dashboard');
       state = data.layout;
+      libraryItem = null;
+      viewSource = data.source;
       canEdit = data.editable;
       editable = false;
       canAssign = data.can_assign_company;
+      canManageLibrary = Boolean(data.can_manage_library);
       setToolbarVisibility();
-      source.textContent = `${state.title} · ${data.source} layout`;
+      describeSource();
       // Populate the builder before exposing edit controls for existing panels.
-      if (canEdit) catalog = await api('/api/dashboard/catalog');
+      if ((canEdit || canManageLibrary) && !catalog) catalog = await api('/api/dashboard/catalog');
       render();
       setDirty(false);
     } catch (error) {
@@ -302,9 +361,22 @@
     if (id) await api(`/api/dashboard/companies/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify(state)});
   });
   saveButton?.addEventListener('click', async () => {
-    await api('/api/dashboard', {method: 'PUT', body: JSON.stringify(state)});
-    source.textContent = `${state.title} · personal layout saved`;
-    setDirty(false);
+    try {
+      if (libraryItem) {
+        libraryItem = {...libraryItem, ...await api(`/api/dashboard/library/${libraryItem.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({name: libraryItem.name, description: libraryItem.description, layout: state})
+        })};
+        describeSource();
+      } else {
+        await api('/api/dashboard', {method: 'PUT', body: JSON.stringify(state)});
+        viewSource = 'personal';
+        source.textContent = `${state.title} · personal layout saved`;
+      }
+      setDirty(false);
+    } catch (error) {
+      alert(`Unable to save the layout: ${error.message}`);
+    }
   });
   exportButton?.addEventListener('click', () => {
     const anchor = document.createElement('a');
@@ -327,7 +399,7 @@
   document.querySelector('[data-dashboard-add]')?.addEventListener('click', () => openBuilder());
   builderForm?.elements.type.addEventListener('change', updateBuilderVisibility);
   builderForm?.elements.function.addEventListener('change', updateBuilderVisibility);
-  dialog?.querySelector('[data-panel-confirm]').addEventListener('click', async event => {
+  builderForm?.addEventListener('submit', async event => {
     event.preventDefault();
     if (!builderForm.reportValidity()) return;
     const form = new FormData(builderForm);
@@ -352,13 +424,20 @@
     });
     if (type === 'stat_strip') panel.report = form.get('report');
     if (type === 'graph') Object.assign(panel, {report: form.get('report'), chart: form.get('chart')});
+    if (type !== 'link') {
+      const actionFields = ['action_label', 'action_url'];
+      if (type === 'stat' && panel.function === 'count') {
+        ['less', 'equal', 'greater'].forEach(outcome => actionFields.push(`${outcome}_action_label`, `${outcome}_action_url`));
+      }
+      actionFields.forEach(name => { panel[name] = String(form.get(name) || '').trim(); });
+    }
     if (previous) state.panels[state.panels.indexOf(previous)] = panel;
     else state.panels.push(panel);
     makeRoom(panel);
     try {
       await resolveState();
       editingId = null;
-      dialog.close();
+      closeModal(dialog);
       setDirty();
       render();
     } catch (error) {
@@ -375,5 +454,239 @@
     setDirty();
     render();
   });
+
+  // ---- Shared layout library -------------------------------------------
+
+  const confirmDiscard = () => !dirty || confirm('You have unsaved changes to this layout. Discard them?');
+  const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+  function setLibraryStatus(message) {
+    if (libraryStatus) libraryStatus.textContent = message || '';
+  }
+
+  function renderLibrary() {
+    if (!libraryList) return;
+    const query = (librarySearch?.value || '').trim().toLowerCase();
+    const shown = libraryItems.filter(item => !query || `${item.name} ${item.description || ''}`.toLowerCase().includes(query));
+    libraryList.innerHTML = shown.map(item => {
+      const chips = [
+        item.is_default ? '<li class="dash-lib__chip dash-lib__chip--default">Default</li>' : '',
+        libraryItem?.id === item.id ? '<li class="dash-lib__chip dash-lib__chip--open">Open now</li>' : '',
+        `<li class="dash-lib__chip">${esc(plural(item.assigned_count, 'company', 'companies'))}</li>`,
+        `<li class="dash-lib__chip">${esc(plural(item.panel_count, 'panel'))}</li>`
+      ].join('');
+      const defaultAction = item.is_default
+        ? '<button type="button" class="dash-lib__menu-item" role="menuitem" data-lib-action="undefault">Stop using as default</button>'
+        : '<button type="button" class="dash-lib__menu-item" role="menuitem" data-lib-action="default">Make default</button>';
+      return `<li class="dash-lib__item${libraryItem?.id === item.id ? ' dash-lib__item--current' : ''}" data-lib-id="${item.id}">
+        <div class="dash-lib__main">
+          <button type="button" class="dash-lib__name" data-lib-action="open">${esc(item.name)}</button>
+          ${item.description ? `<p class="dash-lib__description">${esc(item.description)}</p>` : ''}
+          <ul class="dash-lib__chips" aria-label="Layout summary">${chips}</ul>
+        </div>
+        <div class="dash-lib__actions">
+          <button type="button" class="button button--small" data-lib-action="open">Open</button>
+          <button type="button" class="button button--ghost button--small" data-lib-action="assign" aria-haspopup="dialog" aria-controls="dashboard-assign-modal">Assign…</button>
+          <details class="dash-lib__menu" data-floating-menu>
+            <summary class="button button--ghost button--small dash-lib__menu-toggle" aria-label="More actions for ${esc(item.name)}">Actions <span aria-hidden="true">▾</span></summary>
+            <div class="dash-lib__menu-panel" data-floating-menu-panel role="menu" aria-label="Actions for ${esc(item.name)}">
+              <button type="button" class="dash-lib__menu-item" role="menuitem" data-lib-action="clone">Duplicate</button>
+              ${defaultAction}
+              <button type="button" class="dash-lib__menu-item dash-lib__menu-item--danger" role="menuitem" data-lib-action="delete">Delete…</button>
+            </div>
+          </details>
+        </div>
+      </li>`;
+    }).join('');
+    libraryModal.querySelector('[data-dashboard-library-empty]').hidden = libraryItems.length > 0;
+    libraryModal.querySelector('[data-dashboard-library-no-results]').hidden = !libraryItems.length || shown.length > 0;
+  }
+
+  async function refreshLibrary() {
+    const data = await api('/api/dashboard/library');
+    libraryItems = data.layouts || [];
+    if (libraryItem) {
+      const current = libraryItems.find(item => item.id === libraryItem.id);
+      if (current) libraryItem = {...libraryItem, ...current};
+      describeSource();
+    }
+    renderLibrary();
+  }
+
+  async function openLibrary() {
+    openModal(libraryModal, librarySearch);
+    setLibraryStatus('Loading layouts…');
+    try {
+      await refreshLibrary();
+      setLibraryStatus('');
+    } catch (error) {
+      setLibraryStatus(`Unable to load layouts: ${error.message}`);
+    }
+  }
+
+  async function openLibraryLayout(id) {
+    if (!confirmDiscard()) return;
+    const data = await api(`/api/dashboard/library/${id}`);
+    libraryItem = {id: data.id, name: data.name, description: data.description, is_default: data.is_default, assigned_count: data.assigned_count};
+    state = data.layout;
+    editable = true;
+    automaticHeights.clear();
+    closeModal(libraryModal);
+    setDirty(false);
+    describeSource();
+    render();
+  }
+
+  async function libraryAction(action, id) {
+    const item = libraryItems.find(entry => entry.id === id);
+    if (!item) return;
+    try {
+      if (action === 'open') return await openLibraryLayout(id);
+      if (action === 'assign') return await openAssign(item);
+      if (action === 'clone') {
+        const copy = await api(`/api/dashboard/library/${id}/clone`, {method: 'POST', body: '{}'});
+        setLibraryStatus(`Created “${copy.name}”.`);
+      } else if (action === 'default') {
+        await api(`/api/dashboard/library/${id}/default`, {method: 'PUT'});
+        setLibraryStatus(`“${item.name}” is now the default for companies with no layout assigned.`);
+      } else if (action === 'undefault') {
+        await api(`/api/dashboard/library/${id}/default`, {method: 'DELETE'});
+        setLibraryStatus('No default layout. Companies with no layout assigned see the standard dashboard.');
+      } else if (action === 'delete') {
+        const warning = item.assigned_count ? ` ${plural(item.assigned_count, 'company', 'companies')} using it will go back to the default layout.` : '';
+        if (!confirm(`Delete “${item.name}”?${warning}`)) return;
+        await api(`/api/dashboard/library/${id}`, {method: 'DELETE'});
+        if (libraryItem?.id === id) {
+          dirty = false;
+          await load();
+        }
+        setLibraryStatus(`Deleted “${item.name}”.`);
+      }
+      await refreshLibrary();
+    } catch (error) {
+      setLibraryStatus(`Unable to update the layout: ${error.message}`);
+    }
+  }
+
+  libraryList?.addEventListener('click', event => {
+    const control = event.target.closest('[data-lib-action]');
+    if (!control) return;
+    control.closest('details')?.removeAttribute('open');
+    libraryAction(control.dataset.libAction, Number(control.closest('[data-lib-id]').dataset.libId));
+  });
+  librarySearch?.addEventListener('input', renderLibrary);
+  libraryButton?.addEventListener('click', openLibrary);
+  libraryExitButton?.addEventListener('click', () => {
+    if (!confirmDiscard()) return;
+    dirty = false;
+    load();
+  });
+
+  function openSaveAs() {
+    if (!saveAsForm) return;
+    saveAsForm.reset();
+    saveAsForm.elements.name.value = libraryItem ? `${libraryItem.name} (copy)` : (state?.title && state.title !== 'My dashboard' ? state.title : '');
+    saveAsModal.querySelector('[data-dashboard-save-as-error]').hidden = true;
+    openModal(saveAsModal, saveAsForm.elements.name);
+  }
+
+  saveAsButton?.addEventListener('click', openSaveAs);
+  libraryModal?.querySelectorAll('[data-dashboard-library-save-current]').forEach(button => button.addEventListener('click', () => {
+    closeModal(libraryModal);
+    openSaveAs();
+  }));
+  saveAsForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const error = saveAsModal.querySelector('[data-dashboard-save-as-error]');
+    const name = saveAsForm.elements.name.value.trim();
+    if (!name) {
+      error.textContent = 'Give the layout a name.';
+      error.hidden = false;
+      saveAsForm.elements.name.focus();
+      return;
+    }
+    try {
+      const created = await api('/api/dashboard/library', {
+        method: 'POST',
+        body: JSON.stringify({name, description: saveAsForm.elements.description.value.trim() || null, layout: state})
+      });
+      closeModal(saveAsModal);
+      dirty = false;
+      await openLibraryLayout(created.id);
+    } catch (problem) {
+      error.textContent = problem.message;
+      error.hidden = false;
+    }
+  });
+
+  function updateAssignCount() {
+    const ticked = assignList.querySelectorAll('input[type="checkbox"]:checked').length;
+    assignModal.querySelector('[data-dashboard-assign-count]').textContent = `${plural(ticked, 'company', 'companies')} will see this layout.`;
+  }
+
+  function filterAssign() {
+    const query = (assignSearch.value || '').trim().toLowerCase();
+    let shown = 0;
+    assignList.querySelectorAll('[data-company-name]').forEach(row => {
+      row.hidden = Boolean(query) && !row.dataset.companyName.includes(query);
+      if (!row.hidden) shown += 1;
+    });
+    assignModal.querySelector('[data-dashboard-assign-no-results]').hidden = shown > 0;
+  }
+
+  async function openAssign(item) {
+    assignLayoutId = item.id;
+    assignModal.querySelector('[data-dashboard-assign-layout]').textContent = item.name;
+    assignModal.querySelector('[data-dashboard-assign-error]').hidden = true;
+    assignSearch.value = '';
+    assignList.innerHTML = '<p class="dash-lib__empty">Loading companies…</p>';
+    closeModal(libraryModal);
+    openModal(assignModal, assignSearch);
+    const names = new Map(libraryItems.map(entry => [entry.id, entry.name]));
+    const defaultName = libraryItems.find(entry => entry.is_default)?.name;
+    const data = await api('/api/dashboard/library-companies');
+    assignList.innerHTML = (data.companies || []).map(company => {
+      const current = company.layout_id === item.id ? ''
+        : company.layout_id ? `Currently: ${names.get(company.layout_id) || 'another layout'}`
+        : `Currently: ${defaultName ? `${defaultName} (default)` : 'standard dashboard'}`;
+      return `<label class="dash-lib__company" data-company-name="${esc(company.name.toLowerCase())}">
+        <input type="checkbox" name="company_ids" value="${company.id}"${company.layout_id === item.id ? ' checked' : ''}>
+        <span class="dash-lib__company-name">${esc(company.name)}</span>
+        ${current ? `<span class="dash-lib__company-current">${esc(current)}</span>` : ''}
+      </label>`;
+    }).join('');
+    filterAssign();
+    updateAssignCount();
+  }
+
+  assignSearch?.addEventListener('input', filterAssign);
+  assignList?.addEventListener('change', updateAssignCount);
+  const tickShown = value => {
+    assignList.querySelectorAll('[data-company-name]:not([hidden]) input').forEach(input => { input.checked = value; });
+    updateAssignCount();
+  };
+  assignModal?.querySelector('[data-dashboard-assign-all]')?.addEventListener('click', () => tickShown(true));
+  assignModal?.querySelector('[data-dashboard-assign-none]')?.addEventListener('click', () => tickShown(false));
+  assignForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const companyIds = Array.from(assignList.querySelectorAll('input:checked')).map(input => Number(input.value));
+    try {
+      await api(`/api/dashboard/library/${assignLayoutId}/companies`, {method: 'PUT', body: JSON.stringify({company_ids: companyIds})});
+      closeModal(assignModal);
+      await openLibrary();
+      setLibraryStatus('Assignments saved.');
+    } catch (error) {
+      const message = assignModal.querySelector('[data-dashboard-assign-error]');
+      message.textContent = error.message;
+      message.hidden = false;
+    }
+  });
+
+  window.addEventListener('beforeunload', event => {
+    if (!dirty) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+
   load();
 })();

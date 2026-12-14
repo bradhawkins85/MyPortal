@@ -63,6 +63,82 @@ class InvalidDashboardLayout(ValueError):
     pass
 
 
+COUNT_OUTCOMES = ("less", "equal", "greater")
+
+
+def _clean_url(value: Any, index: int, *, required: bool) -> str:
+    url = str(value or "").strip()[:500]
+    if not url and not required:
+        return ""
+    parsed = urlparse(url)
+    if parsed.scheme not in {"", "http", "https", "mailto"} or (
+        not url.startswith("/") and not parsed.scheme
+    ):
+        raise InvalidDashboardLayout(f"Panel {index + 1} has an invalid link URL.")
+    return url
+
+
+def _clean_actions(raw: Mapping[str, Any], panel: dict[str, Any], index: int) -> None:
+    """Copy a panel's optional button, and per-result overrides for counts.
+
+    ``action_url``/``action_label`` add a button to any tile. Count statistics
+    may also set ``<outcome>_action_url``/``<outcome>_action_label`` for the
+    less/equal/greater comparison results; blanks fall back to the main button.
+    """
+    panel["action_url"] = _clean_url(raw.get("action_url"), index, required=False)
+    panel["action_label"] = str(raw.get("action_label") or "").strip()[:80]
+    if panel.get("type") == "stat" and panel.get("function") == "count":
+        for outcome in COUNT_OUTCOMES:
+            panel[f"{outcome}_action_url"] = _clean_url(
+                raw.get(f"{outcome}_action_url"), index, required=False
+            )
+            panel[f"{outcome}_action_label"] = str(
+                raw.get(f"{outcome}_action_label") or ""
+            ).strip()[:80]
+
+
+def count_outcome(value: Any, compare_value: Any) -> str | None:
+    try:
+        number, target = float(value), float(compare_value or 0)
+    except (TypeError, ValueError):
+        return None
+    if number < target:
+        return "less"
+    return "greater" if number > target else "equal"
+
+
+def resolve_action(panel: Mapping[str, Any]) -> dict[str, str] | None:
+    """Return the button a viewer sees for ``panel``, or ``None``."""
+    url = panel.get("action_url") or ""
+    label = panel.get("action_label") or ""
+    if panel.get("type") == "stat" and panel.get("function") == "count":
+        outcome = count_outcome(panel.get("value"), panel.get("compare_value"))
+        if outcome:
+            url = panel.get(f"{outcome}_action_url") or url
+            label = panel.get(f"{outcome}_action_label") or label
+    if not url:
+        return None
+    return {"url": url, "label": label or "Open"}
+
+
+def clean_library_details(name: Any, description: Any) -> tuple[str, str | None]:
+    clean_name = " ".join(str(name or "").split())[:100]
+    if not clean_name:
+        raise InvalidDashboardLayout("Give the layout a name.")
+    clean_description = " ".join(str(description or "").split())[:255] or None
+    return clean_name, clean_description
+
+
+def clone_name(name: str, existing: set[str]) -> str:
+    base = f"{name} (copy)"[:100]
+    candidate, counter = base, 2
+    lowered = {item.lower() for item in existing}
+    while candidate.lower() in lowered:
+        candidate = f"{name} (copy {counter})"[:100]
+        counter += 1
+    return candidate
+
+
 def validate_layout(value: Any) -> dict[str, Any]:
     if not isinstance(value, Mapping) or not isinstance(value.get("panels"), list):
         raise InvalidDashboardLayout(
@@ -104,14 +180,7 @@ def validate_layout(value: Any) -> dict[str, Any]:
             except (TypeError, ValueError):
                 panel[key] = default
         if panel_type == "link":
-            url = str(raw.get("url") or "")[:500]
-            parsed = urlparse(url)
-            if parsed.scheme not in {"", "http", "https", "mailto"} or (
-                not url.startswith("/") and not parsed.scheme
-            ):
-                raise InvalidDashboardLayout(
-                    f"Panel {index + 1} has an invalid link URL."
-                )
+            url = _clean_url(raw.get("url"), index, required=True)
             panel.update(url=url, label=str(raw.get("label") or "Open")[:80])
         elif panel_type == "variable":
             panel["variable"] = str(raw.get("variable") or "")[:120].upper()
@@ -140,13 +209,26 @@ def validate_layout(value: Any) -> dict[str, Any]:
                 panel["chart"] = (
                     raw.get("chart") if raw.get("chart") in GRAPH_TYPES else "bar"
                 )
+        if panel_type != "link":
+            _clean_actions(raw, panel, index)
         clean["panels"].append(panel)
     return clean
 
 
 async def resolve_layout(
-    layout: dict[str, Any], *, company_id: int | None, can_run_all: bool, user_id: int
+    layout: dict[str, Any],
+    *,
+    company_id: int | None,
+    can_run_all: bool,
+    user_id: int,
+    include_restricted: bool = False,
 ) -> dict[str, Any]:
+    """Run each panel's data source for the viewer.
+
+    Viewers never see panels whose report they cannot run. Editors pass
+    ``include_restricted`` so those panels stay in the layout as placeholders;
+    otherwise saving an edited layout would silently drop them.
+    """
     variables = get_system_variables()
     output = {**layout, "panels": []}
     for panel in layout["panels"]:
@@ -166,6 +248,13 @@ async def resolve_layout(
                 # Omit those panels completely rather than leaking their title,
                 # report slug, or the fact that data exists.
                 if not permitted:
+                    if include_restricted:
+                        item["restricted"] = True
+                        item["error"] = (
+                            "You cannot run this panel's report, so its data is "
+                            "hidden here. Viewers with access still see it."
+                        )
+                        output["panels"].append(item)
                     continue
                 result = await reporting_service.run_query_with_context(
                     report["sql_query"], company_id=company_id
@@ -232,5 +321,9 @@ async def resolve_layout(
                         )
         except Exception as exc:
             item["error"] = str(exc)
+        if panel["type"] != "link":
+            action = None if item.get("restricted") else resolve_action(item)
+            if action:
+                item["action"] = action
         output["panels"].append(item)
     return output

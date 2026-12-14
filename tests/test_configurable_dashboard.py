@@ -11,6 +11,26 @@ from app.services import dashboard_layouts
 from app.services.dashboard_layouts import InvalidDashboardLayout, validate_layout
 
 
+@pytest.fixture(autouse=True)
+def _no_library(monkeypatch):
+    """These tests cover personal and per-company layouts, not the library."""
+    monkeypatch.setattr(
+        dashboard_routes.membership_repo,
+        "user_has_permission",
+        AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(
+        dashboard_routes.layouts_repo,
+        "get_company_assignment",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        dashboard_routes.layouts_repo,
+        "get_default_library",
+        AsyncMock(return_value=None),
+    )
+
+
 def dashboard_request(permission: str) -> Request:
     request = Request(
         {"type": "http", "method": "GET", "path": "/api/dashboard", "headers": []}

@@ -1,73 +1,93 @@
 # Dashboard
 
-The portal home page (`/`) is a single, opinionated, server-rendered
-dashboard. It replaces the previous customisable card grid (which exposed an
-`/api/dashboard/...` namespace, a per-user JSON layout stored in
-`user_preferences`, and a JavaScript drag-and-drop editor).
+The portal home page (`/`) is a configurable grid of tiles (panels). Each
+tile shows a reporting statistic, a stat strip, a graph, an automation
+variable or a button. The page is rendered by `app/templates/dashboard.html`
+and drawn by `app/static/js/dashboard.js` from the `/api/dashboard` API.
 
-There is no "add card" / "edit layout" flow, no JavaScript, and no client-side
-state. The page is rebuilt on every request from a single function call.
+## Which layout a user sees
 
-## Sections
+The server picks the first layout that applies:
 
-The view template `app/templates/dashboard.html` renders, in order:
+1. **Personal layout** — only for users whose role has Read/Write access to
+   *Dashboard*. Saved with *Save Layout*.
+2. **Assigned layout** — the shared layout assigned to the user's active
+   company (see *Shared layouts* below).
+3. **Company layout** — an older per-company layout set with *Assign To
+   Company* (super admins). Kept for existing installs.
+4. **Default layout** — the shared layout flagged as the default.
+5. **Standard layout** — the built-in layout (`DEFAULT_LAYOUT` in
+   `app/services/dashboard_layouts.py`).
 
-1. **Greeting** — name, role, active company, optional "Switch company" link.
-2. **Needs your attention** — a single grouped list of things the user can
-   act on right now. Empty state shows "all clear".
-3. **Quick actions** — small button row, gated by permissions.
-4. **Recent activity** — last few notifications for the current user, plus
-   (when present) recent change-log entries.
-5. **System health** — super admin only: webhook queue depth + failures, with
-   links to `/admin/webhooks` and `/service-status`.
+Read-only users never get a personal layout, so a centrally managed layout
+always reaches them.
 
-Sections that the user is not allowed to see are simply omitted from the
-mapping returned by the builder; the template renders only what's present.
+Tiles whose report the viewer may not run are left out of the page
+completely. When a customer should see a tile, give their role permission to
+run its report under *Reporting*.
 
-## Building the data
+## Shared layouts
 
-`app/services/dashboard.py` exposes a single coroutine:
+Admins and technicians (super admins and users with the
+`helpdesk.technician` permission) open **Actions ▾ → Layouts** on the
+dashboard to manage a library of named layouts:
 
-```python
-async def build_dashboard(request: Request, user: Mapping[str, Any]) -> dict[str, Any]:
-    ...
-```
+- **Save current layout** / **Save As New Layout** — saves the tiles on
+  screen as a new shared layout.
+- **Open** — switches the dashboard to that layout so it can be edited.
+  *Save Shared Layout* writes changes back to the library, and every company
+  assigned to it sees the change. *Back To My Dashboard* returns to your own
+  view.
+- **Assign…** — tick the companies that should see the layout. A company can
+  use one layout at a time, so ticking it here moves it from any other
+  layout; unticked companies fall back to the default.
+- **Duplicate** — clones a layout as "<name> (copy)".
+- **Make default** — the default layout is shown to every company with no
+  layout assigned. Only one layout can be the default.
+- **Delete…** — companies using it fall back to the default.
 
-It resolves the per-request context (active company, membership row,
-super-admin flag, available companies) once, then calls each section
-builder. Every section builder reuses the existing repositories
-(`tickets_repo`, `invoices_repo`, `notifications_repo`,
-`webhook_events_repo`, `licenses_repo`, `change_log_repo`) — there is
-no new data plumbing.
+Migration 643 seeds a non-default **Security posture** starter layout
+(compliance and backup tiles plus a *Create a ticket* button).
 
-Each section builder is defensive: any repository exception is logged
-via `app.core.logging.log_error` and treated as zero / empty, so a
-single failure can never produce a 500 on the home page.
+While editing a shared layout, tiles whose report you cannot run stay in the
+layout and show a placeholder, so saving never drops them.
 
-## Permissions
+## Tile buttons
 
-Server-side only. Three signals:
+Any tile except a *Button / link* tile can have an optional button with its
+own label and URL (a relative path such as `/tickets/new`, or an `http`,
+`https` or `mailto` link).
 
-* `ctx.is_super_admin` — from `user["is_super_admin"]`.
-* `ctx.has_permission(flag)` — true for super admins, otherwise reads the
-  active membership row (`can_manage_invoices`, `can_manage_assets`,
-  `can_manage_licenses`, `can_manage_staff`, …).
-* `ctx.active_company_id` — required for any section scoped to a single
-  company (invoices, licenses).
+A *Reporting statistic* using `.count` can change its button by result. Each
+of *Less than*, *Equal to* and *Greater than* the comparison value can set
+its own label and URL; blank rows use the main button. For example, a
+"Failed backups" tile compared with 0 can send customers to a backup
+service page when the count is greater than 0, and to the backup report
+otherwise.
 
-If a section's data depends on a permission the user lacks, the
-section builder should return early *before* hitting any repository.
+## API
 
-## Adding a new section
+All endpoints are listed in Swagger UI under **Dashboard**.
 
-1. Add an `if`-guarded coroutine call in `build_dashboard` that populates
-   a key on the returned mapping. Do its permission check first.
-2. Render that key in `app/templates/dashboard.html` inside its own
-   `<article class="card card--panel">` wrapper.
-3. (Optional) add a unit test in `tests/test_dashboard.py` that monkey
-   patches the relevant repository.
+| Method | Path | Who | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/dashboard` | any user | Resolved layout, where it came from, and what the user may do |
+| PUT / DELETE | `/api/dashboard` | dashboard editors | Save or reset the personal layout |
+| POST | `/api/dashboard/resolve` | editors, technicians | Preview an unsaved layout with live data |
+| GET | `/api/dashboard/catalog` | any user | Reports and variables for the tile builder |
+| PUT | `/api/dashboard/companies/{company_id}` | super admins | Older per-company layout |
+| GET / POST | `/api/dashboard/library` | technicians | List or create shared layouts |
+| GET / PUT / DELETE | `/api/dashboard/library/{id}` | technicians | Load, update or delete a shared layout |
+| POST | `/api/dashboard/library/{id}/clone` | technicians | Duplicate a shared layout |
+| PUT / DELETE | `/api/dashboard/library/{id}/default` | technicians | Set or clear the default flag |
+| PUT | `/api/dashboard/library/{id}/companies` | technicians | Set the companies using a layout |
+| GET | `/api/dashboard/library-companies` | technicians | Companies with their assigned layout |
 
-That's all — no registry, no JavaScript, no API endpoint. If a future
-section legitimately needs partial refresh, add a single
-`GET /api/dashboard/summary` endpoint at that point; do not pre-build
-the API surface.
+Library changes are written to the audit log as `dashboard.layout.*`.
+
+## Storage
+
+- `user_preferences` key `dashboard:layout:v2` — personal layouts.
+- `company_dashboard_layouts` — older per-company layouts.
+- `dashboard_layout_library` — shared layouts and the `is_default` flag.
+- `company_dashboard_assignments` — one shared layout per company.
