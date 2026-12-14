@@ -160,11 +160,14 @@ class CompanyWorkflowPolicyUpsertSchema(BaseModel):
     @field_validator("delay_type", mode="before")
     @classmethod
     def validate_delay_type(cls, value: Any) -> str:
+        # Every workflow is scheduled. "immediate" is still accepted from older
+        # clients but is stored as scheduled, so a leaver is never offboarded
+        # ahead of the date and time that was requested.
         text = str(value or "scheduled").strip().lower()
         allowed = {"scheduled", "immediate"}
         if text not in allowed:
-            raise ValueError(f"delay_type must be one of: {', '.join(sorted(allowed))}.")
-        return text
+            raise ValueError("delay_type must be scheduled.")
+        return "scheduled"
 
     @field_validator("workflow_key", "workflow_name", mode="before")
     @classmethod

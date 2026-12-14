@@ -406,7 +406,7 @@
       id: policy.id || null,
       workflow_key: String(policy.workflow_key || DEFAULT_KEY),
       workflow_name: String(policy.workflow_name || ''),
-      delay_type: policy.delay_type === 'immediate' ? 'immediate' : 'scheduled',
+      delay_type: 'scheduled',
       enabled: policy.enabled !== false,
       max_retries: Number(policy.max_retries ?? 2),
       existingConfig: config,
@@ -690,7 +690,7 @@
   }
 
   function timingSentence(wf) {
-    return wf.delay_type === 'immediate' ? pageConfig.trigger_immediate : pageConfig.trigger_scheduled;
+    return pageConfig.trigger_scheduled;
   }
 
   // ------------------------------------------------------- workflow list
@@ -701,7 +701,7 @@
 
   function workflowChips(wf) {
     const chips = [
-      chip(wf.delay_type === 'immediate' ? 'Immediate' : 'Scheduled', 'swf-chip--timing', timingSentence(wf)),
+      chip('Scheduled', 'swf-chip--timing', timingSentence(wf)),
       chip(plural(wf.steps.length, 'step')),
     ];
     if (!wf.enabled) {
@@ -2012,7 +2012,7 @@
     return {
       workflow_name: settings.name.value.trim(),
       workflow_key: slugifyKey(settings.key.value),
-      delay_type: ($('[data-swf-settings-delay]:checked', settings.modal) || {}).value || 'scheduled',
+      delay_type: 'scheduled',
       max_retries: Math.max(0, Math.min(20, Number(settings.retries.value || 0))),
       enabled: settings.enabled.checked,
     };
@@ -2031,7 +2031,7 @@
     settings.title.textContent = mode === 'edit' ? 'Workflow settings' : (mode === 'duplicate' ? 'Duplicate workflow' : 'New workflow');
     settings.subtitle.textContent = mode === 'duplicate'
       ? 'Choose where the copy goes, then name it.'
-      : 'Name the workflow and choose when it runs.';
+      : 'Name the workflow and set how it retries.';
     settings.submit.textContent = mode === 'edit' ? 'Apply' : 'Create workflow';
     const showTarget = mode === 'duplicate' && state.companies.length > 1;
     settings.targetField.hidden = !showTarget;
@@ -2049,9 +2049,6 @@
     settings.keyHelp.textContent = settings.keyTouched
       ? 'Webhook callback URLs are built from the key, so changing it issues new URLs after saving.'
       : 'Generated from the name. Webhook callback URLs are built from it.';
-    $$('[data-swf-settings-delay]', settings.modal).forEach((radio) => {
-      radio.checked = radio.value === (values.delay_type === 'immediate' ? 'immediate' : 'scheduled');
-    });
     settings.retries.value = String(Number(values.max_retries ?? 2));
     settings.enabled.checked = values.enabled !== false;
     settings.enabledDefault = settings.enabled.checked;

@@ -243,23 +243,10 @@
           <p class="form-help" data-swf-settings-key-help>Generated from the name. Webhook callback URLs are built from it, so changing it later issues new URLs.</p>
           <p class="scf-error" data-swf-error="workflow_key" hidden></p>
         </div>
-        <fieldset class="scf-grid__full scf-fieldset">
-          <legend class="form-label">When it runs</legend>
-          <div class="scf-type-grid swf-timing">
-            <label class="scf-type-card">
-              <input type="radio" name="swf_delay_type" value="scheduled" data-swf-settings-delay />
-              <span class="swf-type-icon swf-type-icon--scheduled" aria-hidden="true"></span>
-              <span class="scf-type-card__label">Scheduled</span>
-              <span class="scf-type-card__help">{{ swf.scheduled_help }}</span>
-            </label>
-            <label class="scf-type-card">
-              <input type="radio" name="swf_delay_type" value="immediate" data-swf-settings-delay />
-              <span class="swf-type-icon swf-type-icon--immediate" aria-hidden="true"></span>
-              <span class="scf-type-card__label">Immediate</span>
-              <span class="scf-type-card__help">{{ swf.immediate_help }}</span>
-            </label>
-          </div>
-        </fieldset>
+        <div class="form-field scf-grid__full">
+          <span class="form-label">When it runs</span>
+          <p class="form-help">{{ swf.trigger_scheduled }}</p>
+        </div>
         <div class="form-field">
           <label class="form-label" for="swf-settings-retries">Default retries</label>
           <input class="form-input" id="swf-settings-retries" type="number" min="0" max="20" step="1" data-swf-settings-retries />

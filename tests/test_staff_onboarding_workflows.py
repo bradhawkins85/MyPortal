@@ -649,6 +649,60 @@ async def test_enqueue_offboarding_schedules_run_at_requested_offboard_time(monk
 
 
 @pytest.mark.anyio
+async def test_enqueue_offboarding_schedules_legacy_immediate_workflow(monkeypatch):
+    """A workflow saved as "immediate" must still wait for the offboard time."""
+    staff_record = {"id": 702, "date_offboarded": "2026-11-20T09:00:00+00:00"}
+    monkeypatch.setattr(workflows.staff_repo, "get_staff_by_id", AsyncMock(return_value=staff_record))
+    monkeypatch.setattr(
+        workflows.workflow_repo,
+        "list_company_workflow_policies",
+        AsyncMock(return_value=[{"workflow_key": "notify", "delay_type": "immediate"}]),
+    )
+    create_mock = AsyncMock(return_value={"id": 90})
+    monkeypatch.setattr(workflows.workflow_repo, "create_or_reset_execution", create_mock)
+    monkeypatch.setattr(workflows.workflow_repo, "update_execution_state", AsyncMock())
+
+    await workflows.enqueue_staff_onboarding_workflow(
+        company_id=5,
+        staff_id=702,
+        initiated_by_user_id=None,
+        direction=workflows.DIRECTION_OFFBOARDING,
+    )
+
+    create_mock.assert_awaited_once()
+    assert create_mock.await_args.kwargs["scheduled_for_utc"].isoformat() == "2026-11-20T09:00:00"
+
+
+@pytest.mark.anyio
+async def test_run_legacy_immediate_offboarding_waits_for_approval(monkeypatch):
+    """An unapproved leaver is never offboarded, whatever the workflow was saved as."""
+    monkeypatch.setattr(
+        workflows.staff_repo,
+        "get_staff_by_id",
+        AsyncMock(return_value={"id": 703, "onboarding_status": "requested"}),
+    )
+    monkeypatch.setattr(
+        workflows.workflow_repo,
+        "get_company_workflow_policy_by_key",
+        AsyncMock(return_value={"workflow_key": "notify", "delay_type": "immediate", "is_enabled": True}),
+    )
+    create_mock = AsyncMock(return_value={"id": 91})
+    monkeypatch.setattr(workflows.workflow_repo, "create_or_reset_execution", create_mock)
+
+    result = await workflows.run_staff_onboarding_workflow(
+        company_id=5,
+        staff_id=703,
+        initiated_by_user_id=None,
+        direction=workflows.DIRECTION_OFFBOARDING,
+        workflow_key="notify",
+    )
+
+    assert result["state"] == "ignored"
+    assert result["reason"] == "not_actionable"
+    create_mock.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_enqueue_offboarding_without_configured_policy_does_not_create_execution(monkeypatch):
     staff_record = {"id": 700, "date_offboarded": None}
     monkeypatch.setattr(workflows.staff_repo, "get_staff_by_id", AsyncMock(return_value=staff_record))

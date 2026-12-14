@@ -76,7 +76,8 @@ def _normalise_policy(row: dict[str, Any] | None, *, default_workflow_key: str =
         "direction": str(row.get("direction") or DIRECTION_ONBOARDING),
         "workflow_key": str(row.get("workflow_key") or default_workflow_key),
         "workflow_name": str(row.get("workflow_name") or "").strip() or None,
-        "delay_type": str(row.get("delay_type") or "scheduled").strip().lower() or "scheduled",
+        # Every workflow is scheduled; legacy "immediate" rows are read as scheduled.
+        "delay_type": "scheduled",
         "sort_order": int(row.get("sort_order") or 0),
         "is_enabled": bool(int(row.get("is_enabled") or 0)),
         "max_retries": max(0, int(row.get("max_retries") or 0)),
@@ -252,9 +253,9 @@ async def upsert_company_workflow_policy(
             direction=direction,
         )
         clean_key = str(existing_policy.get("workflow_key") or "").strip() or default_workflow_key
-    clean_delay_type = str(delay_type or "scheduled").strip().lower()
-    if clean_delay_type not in ("scheduled", "immediate"):
-        clean_delay_type = "scheduled"
+    # Every workflow is scheduled. A workflow whose scheduled time has already
+    # passed still runs straight away, so there is no separate "immediate" kind.
+    clean_delay_type = "scheduled"
     # Update the legacy company_onboarding_workflow_id field only for the primary (first) onboarding workflow
     if direction == DIRECTION_ONBOARDING:
         existing = await list_company_workflow_policies(company_id, direction=direction)

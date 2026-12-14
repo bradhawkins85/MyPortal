@@ -320,7 +320,7 @@ def test_copy_workflow_to_another_company(monkeypatch):
     assert kwargs["company_id"] == 4
     assert kwargs["direction"] == "onboarding"
     assert kwargs["is_enabled"] is False
-    assert kwargs["delay_type"] == "immediate"
+    assert kwargs["delay_type"] == "scheduled"
     assert kwargs["sort_order"] == 4
     assert [step["name"] for step in kwargs["config"]["steps"]] == ["Ticket"]
     assert payload["policy"]["company_id"] == 4
@@ -362,3 +362,28 @@ def test_copy_workflow_rejects_invalid_requests(monkeypatch, body, source, targe
 
     assert excinfo.value.status_code == expected
     upsert.assert_not_awaited()
+
+
+def test_policy_schema_stores_legacy_immediate_as_scheduled():
+    from app.schemas.staff_onboarding_workflows import CompanyWorkflowPolicyUpsertSchema
+
+    policy = CompanyWorkflowPolicyUpsertSchema(workflow_name="Leaver", delay_type="immediate")
+
+    assert policy.delay_type == "scheduled"
+
+
+def test_policy_schema_rejects_unknown_delay_type():
+    from pydantic import ValidationError
+
+    from app.schemas.staff_onboarding_workflows import CompanyWorkflowPolicyUpsertSchema
+
+    with pytest.raises(ValidationError):
+        CompanyWorkflowPolicyUpsertSchema(workflow_name="Leaver", delay_type="later")
+
+
+def test_saved_immediate_policy_reads_as_scheduled():
+    from app.repositories.staff_onboarding_workflows import _normalise_policy
+
+    policy = _normalise_policy({"id": 1, "company_id": 2, "delay_type": "immediate"})
+
+    assert policy["delay_type"] == "scheduled"

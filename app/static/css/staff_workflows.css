@@ -389,17 +389,6 @@
 .swf-cat-icon--trigger { --swf-icon-color: var(--hf-accent); }
 .swf-cat-icon--end { --swf-icon-color: var(--hf-success); }
 
-.swf-type-icon--scheduled { --swf-icon-color: var(--hf-accent); }
-.swf-type-icon--immediate { --swf-icon-color: var(--hf-warning); }
-
-.swf-type-icon--scheduled::before {
-  content: "◷";
-}
-
-.swf-type-icon--immediate::before {
-  content: "⚡";
-}
-
 /* Insert points ------------------------------------------------------------ */
 
 .swf-insert {
@@ -789,10 +778,6 @@
   width: min(94vw, 40rem);
 }
 
-.swf-timing {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 /* Responsive ------------------------------------------------------------------ */
 
 @media (max-width: 1024px) {
@@ -858,10 +843,6 @@
 
   .swf-map__row .swf-map__value {
     grid-column: 1;
-  }
-
-  .swf-timing {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

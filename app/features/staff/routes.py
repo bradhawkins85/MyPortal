@@ -75,7 +75,7 @@ router.add_api_route(
     description=(
         "Copies a saved onboarding or offboarding workflow from the active company "
         "into another company. Body: target_company_id, workflow_name, workflow_key, "
-        "delay_type, max_retries, enabled. Steps come from the saved source workflow. "
+        "max_retries, enabled. Every workflow is scheduled. Steps come from the saved source workflow. "
         "Returns 409 when the target company already uses the workflow key. Super admin only."
     ),
 )
