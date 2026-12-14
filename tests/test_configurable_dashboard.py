@@ -567,3 +567,37 @@ def test_graph_requires_explicit_x_and_y_columns(monkeypatch):
     )
 
     assert "columns named X and Y" in result["panels"][0]["error"]
+
+
+@pytest.mark.parametrize(
+    "context, shown",
+    [
+        ({"is_super_admin": True}, True),
+        ({"is_super_admin": False, "is_helpdesk_technician": True}, True),
+        ({"is_super_admin": False, "is_helpdesk_technician": False}, False),
+        ({"is_super_admin": False}, False),
+    ],
+)
+def test_dashboard_actions_menu_is_only_for_technicians_and_super_admins(context, shown):
+    from jinja2 import Environment, FileSystemLoader
+
+    environment = Environment(loader=FileSystemLoader("app/templates"))
+    template = environment.get_template("dashboard.html")
+    # Rendering one block skips the template's top-level macro imports.
+    context = {
+        **context,
+        "page_header_actions": environment.get_template(
+            "macros/header.html"
+        ).module.page_header_actions,
+        "mobile_collapsible": environment.get_template(
+            "macros/mobile.html"
+        ).module.mobile_collapsible,
+    }
+
+    def render(block: str) -> str:
+        return "".join(template.blocks[block](template.new_context(context)))
+
+    header = render("header_actions")
+    assert ("dashboard-actions-menu" in header) is shown
+    assert ("Edit Layout" in header) is shown
+    assert ("dashboard-help-mobile" in render("content")) is shown

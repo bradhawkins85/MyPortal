@@ -4,6 +4,7 @@
 {% block title %}Dashboard{% endblock %}
 {% block header_title %}<span class="header__title-text">Dashboard</span>{% endblock %}
 {% block header_actions %}
+{% if is_super_admin or is_helpdesk_technician | default(false) %}
   {{ page_header_actions([
     {"label":"Layouts","attrs":{"data-dashboard-library-modal-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-library-modal", "hidden":true}},
     {"label":"Back To My Dashboard","attrs":{"data-dashboard-library-exit":"", "hidden":true}},
@@ -15,6 +16,7 @@
     {"label":"Save Layout","attrs":{"data-dashboard-save":"", "hidden":true, "disabled":true}},
     {"label":"Save As New Layout","attrs":{"data-dashboard-save-as-modal-open":"", "aria-haspopup":"dialog", "aria-controls":"dashboard-save-as-modal", "hidden":true}}
   ], menu_id='dashboard-actions-menu') }}
+{% endif %}
 {% endblock %}
 {% block content %}
 <section class="dashboard-workspace" data-dashboard-app>
@@ -22,11 +24,13 @@
     <div><p class="dashboard-hero__eyebrow">Workspace overview</p><h1>Your dashboard</h1><p>Live company insights, shortcuts and automation data in one flexible view.</p></div>
   </header>
   <div class="dashboard-context"><span class="dashboard-context__dot"></span><span data-dashboard-source role="status" aria-live="polite">Loading dashboard…</span></div>
+  {% if is_super_admin or is_helpdesk_technician | default(false) %}
   <div class="u-only-mobile">
     {% call mobile_collapsible('Dashboard help', open=False, id='dashboard-help-mobile') %}
       <p class="text-muted">Use the top-right Actions menu to edit the layout, add panels, import or export a layout, and save changes. Admins and technicians can open <strong>Layouts</strong> to build shared layouts and assign them to companies.</p>
     {% endcall %}
   </div>
+  {% endif %}
   <div class="dashboard-grid" data-dashboard-grid aria-live="polite"><div class="dashboard-loading">Loading your panels…</div></div>
 </section>
 

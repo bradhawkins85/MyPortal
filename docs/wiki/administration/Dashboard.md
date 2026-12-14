@@ -5,6 +5,10 @@ tile shows a reporting statistic, a status result, a stat strip, a graph, an
 automation variable or a button. The page is rendered by `app/templates/dashboard.html`
 and drawn by `app/static/js/dashboard.js` from the `/api/dashboard` API.
 
+The **Actions ▾** menu in the page header (Layouts, Edit Layout, Add Panel,
+Import, Export, Save) is shown only to super admins and helpdesk
+technicians. Other users see the dashboard without it.
+
 ## Which layout a user sees
 
 The server picks the first layout that applies:
