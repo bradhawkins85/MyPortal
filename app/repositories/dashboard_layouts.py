@@ -211,30 +211,22 @@ async def assign_companies(
     previously on this layout but not listed fall back to the default.
     """
     wanted = sorted({int(company_id) for company_id in company_ids})
-    if wanted:
-        placeholders = ", ".join(["?"] * len(wanted))
+    current = set(await list_assigned_company_ids(layout_id))
+    for company_id in sorted(current - set(wanted)):
         await db.execute(
-            "DELETE FROM company_dashboard_assignments WHERE layout_id = ?"
-            " AND company_id NOT IN (" + placeholders + ")",
-            (int(layout_id), *wanted),
+            "DELETE FROM company_dashboard_assignments WHERE company_id = ? AND layout_id = ?",
+            (company_id, int(layout_id)),
+        )
+    for company_id in wanted:
+        if company_id in current:
+            continue
+        # A company uses one layout: move it off any other layout first.
+        await db.execute(
+            "DELETE FROM company_dashboard_assignments WHERE company_id = ?",
+            (company_id,),
         )
         await db.execute(
-            "DELETE FROM company_dashboard_assignments WHERE company_id IN ("
-            + placeholders
-            + ") AND layout_id <> ?",
-            (*wanted, int(layout_id)),
-        )
-        existing = set(await list_assigned_company_ids(layout_id))
-        for company_id in wanted:
-            if company_id in existing:
-                continue
-            await db.execute(
-                """INSERT INTO company_dashboard_assignments
-                   (company_id, layout_id, assigned_by) VALUES (?, ?, ?)""",
-                (company_id, int(layout_id), int(user_id)),
-            )
-    else:
-        await db.execute(
-            "DELETE FROM company_dashboard_assignments WHERE layout_id = ?",
-            (int(layout_id),),
+            """INSERT INTO company_dashboard_assignments
+               (company_id, layout_id, assigned_by) VALUES (?, ?, ?)""",
+            (company_id, int(layout_id), int(user_id)),
         )
