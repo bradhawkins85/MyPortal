@@ -5,16 +5,18 @@ tile shows a reporting statistic, a status result, a stat strip, a graph, an
 automation variable or a button. The page is rendered by `app/templates/dashboard.html`
 and drawn by `app/static/js/dashboard.js` from the `/api/dashboard` API.
 
-The **Actions ▾** menu in the page header (Layouts, Edit Layout, Add Panel,
-Import, Export, Save) is shown only to super admins and helpdesk
-technicians. Other users see the dashboard without it.
+Only super admins and helpdesk technicians edit dashboards. They alone see
+the **Actions ▾** menu in the page header (Layouts, Edit Layout, Add Panel,
+Import, Export, Save), and the API refuses layout changes from anyone else.
+There is no separate Dashboard permission on roles: every signed-in user can
+view the dashboard.
 
 ## Which layout a user sees
 
 The server picks the first layout that applies:
 
-1. **Personal layout** — only for users whose role has Read/Write access to
-   *Dashboard*. Saved with *Save Layout*.
+1. **Personal layout** — only for super admins and helpdesk technicians.
+   Saved with *Save Layout*.
 2. **Assigned layout** — the shared layout assigned to the user's active
    company (see *Shared layouts* below).
 3. **Company layout** — an older per-company layout set with *Assign To
@@ -23,8 +25,8 @@ The server picks the first layout that applies:
 5. **Standard layout** — the built-in layout (`DEFAULT_LAYOUT` in
    `app/services/dashboard_layouts.py`).
 
-Read-only users never get a personal layout, so a centrally managed layout
-always reaches them.
+Other users never get a personal layout, even one saved before editing was
+limited to technicians, so a centrally managed layout always reaches them.
 
 Tiles whose report the viewer may not run are left out of the page
 completely. When a customer should see a tile, give their role permission to
@@ -121,8 +123,8 @@ All endpoints are listed in Swagger UI under **Dashboard**.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/dashboard` | any user | Resolved layout, where it came from, and what the user may do |
-| PUT / DELETE | `/api/dashboard` | dashboard editors | Save or reset the personal layout |
-| POST | `/api/dashboard/resolve` | editors, technicians | Preview an unsaved layout with live data |
+| PUT / DELETE | `/api/dashboard` | technicians | Save or reset the personal layout |
+| POST | `/api/dashboard/resolve` | technicians | Preview an unsaved layout with live data |
 | GET | `/api/dashboard/catalog` | any user | Reports, variables and (for editors) roles for the tile builder |
 | PUT | `/api/dashboard/companies/{company_id}` | super admins | Older per-company layout |
 | GET / POST | `/api/dashboard/library` | technicians | List or create shared layouts |

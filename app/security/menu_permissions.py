@@ -43,7 +43,6 @@ class MenuPermission:
 
 
 MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
-    MenuPermission("menu.dashboard", "Dashboard", "General", "View the company dashboard and overview; write access allows layout customisation."),
     MenuPermission("menu.service_status", "Service status", "General", "View service status dashboards."),
     MenuPermission("menu.notifications", "Notifications", "General", "View and manage notification settings.", admin_only=True),
     MenuPermission("menu.knowledge_base", "Knowledge base", "General", "View knowledge base articles."),
@@ -302,7 +301,7 @@ def build_menu_access_map(
             menu_access[key] = level
 
     # Baseline authenticated pages remain readable unless explicitly controlled by a role.
-    for key in ("menu.dashboard", "menu.service_status", "menu.knowledge_base", "menu.admin.profile"):
+    for key in ("menu.service_status", "menu.knowledge_base", "menu.admin.profile"):
         promote(key, "read")
 
     legacy_boolean_to_menu = {

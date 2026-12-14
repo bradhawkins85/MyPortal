@@ -1,0 +1,7 @@
+{
+  "guid": "99587992-a811-4da9-ac0d-5457cfc21dad",
+  "occurred_at": "2026-12-14T02:40Z",
+  "change_type": "Improvement",
+  "summary": "Only super admins and technicians can now edit dashboard layouts; everyone else sees their company's assigned layout, and the Dashboard permission has been removed from roles.",
+  "content_hash": "dc6cb3f0f56284096f429ee3d053b71f7a092248140fccfaac94f04f41eaeaf4"
+}
