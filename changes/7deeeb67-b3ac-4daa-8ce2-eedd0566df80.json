@@ -1,0 +1,7 @@
+{
+  "guid": "7deeeb67-b3ac-4daa-8ce2-eedd0566df80",
+  "occurred_at": "2026-12-14T04:42Z",
+  "change_type": "Improvement",
+  "summary": "Dashboard screen size guides now outline each screen's right and bottom edges, and their settings have moved into a Screen Size Guides window in the Actions menu so they no longer take up space on the dashboard.",
+  "content_hash": "fb18acdd603288ccf124355cbdc28f505112d4a8091f0d936a52d64f5d22b389"
+}
