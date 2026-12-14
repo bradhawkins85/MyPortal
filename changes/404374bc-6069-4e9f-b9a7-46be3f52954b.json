@@ -1,0 +1,7 @@
+{
+  "guid": "404374bc-6069-4e9f-b9a7-46be3f52954b",
+  "occurred_at": "2026-12-14T03:10Z",
+  "change_type": "Feature",
+  "summary": "Onboarding and offboarding workflows have a new Build variable step that combines staff details, system variables and earlier step results into one reusable value, such as an email address in the company's format, so every later step uses the same result.",
+  "content_hash": "2912be5d819914f3f6c6702101a7b7820c857a605efae94acf966a392e573ba5"
+}
