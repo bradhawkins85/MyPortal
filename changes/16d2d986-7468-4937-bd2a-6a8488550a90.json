@@ -1,0 +1,7 @@
+{
+  "guid": "16d2d986-7468-4937-bd2a-6a8488550a90",
+  "occurred_at": "2026-12-14T03:13Z",
+  "change_type": "Fix",
+  "summary": "The close button, Cancel and Escape now close the dashboard Layouts, Assign companies, Save as new layout and panel editor windows.",
+  "content_hash": "c8ad5f6e62b574cf3016de0523104bd9cc3603857b3b1af2dcd14237a791f4d1"
+}
