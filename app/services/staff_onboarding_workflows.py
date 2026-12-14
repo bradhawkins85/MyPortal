@@ -3900,6 +3900,9 @@ async def _run_export_onedrive_step(
     return result
 
 
+_SHARED_MAILBOX_CONVERSION_PENDING = "shared_mailbox_conversion_pending"
+
+
 async def _run_offboarding_step(
     *,
     company_id: int,
@@ -3908,7 +3911,7 @@ async def _run_offboarding_step(
     step_config: dict[str, Any] | None = None,
     vars_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    _vars = vars_map or {}
+    _vars = vars_map if vars_map is not None else {}
     _step = step_config or {}
 
     disable_sign_in = bool(
@@ -4014,7 +4017,7 @@ async def _run_offboarding_step(
             )
         try:
             await m365_service.set_mailbox_forwarding(
-                company_id, user_upn, forwarding_address
+                company_id, user_upn, forwarding_address, object_id=user_id
             )
         except M365Error as exc:
             raise M365Error(
@@ -4022,6 +4025,25 @@ async def _run_offboarding_step(
                 http_status=exc.http_status,
             ) from exc
         steps_executed.append("set_email_forwarding")
+
+    # Grant FullAccess while the mailbox still has its licence, for the same
+    # reason as forwarding above.
+    mailbox_access_granted_to: list[str] = []
+    if mailbox_grant_email_list:
+        if not user_upn:
+            raise WorkflowStepError(
+                "Granting mailbox access requires the user's principal name"
+            )
+        try:
+            mailbox_access_granted_to = await m365_service.grant_mailbox_full_access(
+                company_id, user_upn, mailbox_grant_email_list, object_id=user_id
+            )
+        except M365Error as exc:
+            raise M365Error(
+                f"Granting mailbox access failed: {exc}",
+                http_status=exc.http_status,
+            ) from exc
+        steps_executed.append("grant_mailbox_access")
 
     if out_of_office_message:
         mailbox_settings_patch: dict[str, Any] = {
@@ -4113,21 +4135,30 @@ async def _run_offboarding_step(
         )
 
     if convert_to_shared_mailbox and user_upn:
+        # A mailbox that cannot be found must fail the step: reporting success
+        # here let later steps remove licences from a mailbox that was never
+        # converted.  The marker stays set if conversion fails, so a later
+        # step (even one run under a "continue" failure policy) keeps the
+        # licences rather than letting Microsoft delete the mailbox.
+        _vars[_SHARED_MAILBOX_CONVERSION_PENDING] = True
         try:
-            await m365_service.convert_mailbox_to_shared(company_id, user_upn)
-            steps_executed.append("convert_to_shared_mailbox")
+            await m365_service.convert_mailbox_to_shared(
+                company_id, user_upn, object_id=user_id
+            )
         except M365Error as exc:
-            if exc.http_status == 404:
-                log_warning(
-                    "Offboarding: mailbox conversion skipped (mailbox not found)",
-                    user_id=user_id,
-                    user_upn=user_upn,
-                )
-            else:
-                raise M365Error(
-                    f"Converting the mailbox to a shared mailbox failed: {exc}",
-                    http_status=exc.http_status,
-                ) from exc
+            raise M365Error(
+                f"Converting the mailbox to a shared mailbox failed: {exc}",
+                http_status=exc.http_status,
+            ) from exc
+        _vars[_SHARED_MAILBOX_CONVERSION_PENDING] = False
+        steps_executed.append("convert_to_shared_mailbox")
+
+    if remove_licenses and _vars.get(_SHARED_MAILBOX_CONVERSION_PENDING):
+        raise WorkflowStepError(
+            "Licences were not removed because converting the mailbox to a "
+            "shared mailbox did not complete earlier in this workflow. Removing "
+            "them now would delete the mailbox. Fix the conversion, then retry."
+        )
 
     if remove_licenses:
         license_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
@@ -4186,12 +4217,6 @@ async def _run_offboarding_step(
                 )
         steps_executed.append("remove_groups")
 
-    if mailbox_grant_email_list and user_upn:
-        # Mailbox access delegation (e.g. FullAccess) requires Exchange Online PowerShell
-        # or Graph-based user consent flows. We record the request here so downstream
-        # workflow steps or manual processes can action it.
-        steps_executed.append("mailbox_access_requested")
-
     return {
         "company_id": int(company_id),
         "staff_id": int(staff["id"]),
@@ -4205,6 +4230,7 @@ async def _run_offboarding_step(
         "out_of_office_set": "set_out_of_office" in steps_executed,
         "email_forwarding_set": "set_email_forwarding" in steps_executed,
         "mailbox_access_requested_for": mailbox_grant_email_list,
+        "mailbox_access_granted_to": mailbox_access_granted_to,
     }
 
 

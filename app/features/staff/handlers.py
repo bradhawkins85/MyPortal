@@ -1713,13 +1713,13 @@ _WORKFLOW_STEP_FORM_SCHEMA: dict[str, dict[str, Any]] = {
             },
             {
                 "name": "mailbox_grant_emails",
-                "label": "Grant mailbox access to (comma-separated emails)",
+                "label": "Grant Full Access to mailbox (comma-separated emails)",
                 "type": "text",
                 "default": "",
                 "description": (
-                    "Comma-separated list of email addresses to record as mailbox access requests. "
-                    "Supports ${vars.offboarding.mailbox_grant_emails} to use the list from the request. "
-                    "Note: actual Exchange Online delegation must be actioned separately."
+                    "Gives each address Full Access to the mailbox in Exchange Online, so it "
+                    "appears in their Outlook. Runs before licences are removed. "
+                    "Supports ${vars.offboarding.mailbox_grant_emails} to use the list from the request."
                 ),
                 "example": "${vars.offboarding.mailbox_grant_emails}",
             },
