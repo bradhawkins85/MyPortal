@@ -92,6 +92,8 @@ from app.schemas.tickets import (
     TicketWatcher,
     TicketWatcherUpdate,
     TicketSplitRequest,
+    TicketMoveEntriesRequest,
+    TicketMoveEntriesResponse,
     TicketSplitResponse,
     TicketMergeRequest,
     TicketMergeResponse,
@@ -3098,6 +3100,100 @@ async def split_ticket(
         original_ticket=TicketResponse(**original),
         new_ticket=TicketResponse(**new_ticket),
         moved_reply_count=moved_count,
+    )
+
+
+@router.post(
+    "/{ticket_id}/move-entries",
+    response_model=TicketMoveEntriesResponse,
+)
+async def move_ticket_entries(
+    ticket_id: int,
+    payload: TicketMoveEntriesRequest,
+    request: Request,
+    current_user: dict = Depends(require_helpdesk_technician),
+) -> TicketMoveEntriesResponse:
+    """
+    Move selected replies and call recordings to another existing ticket,
+    for example when a note or call recording was added to the wrong ticket.
+    Both tickets get an internal note recording the move.
+    Requires helpdesk technician permission.
+    """
+    source_ticket = await tickets_repo.get_ticket(ticket_id)
+    if not source_ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+    target_before = await tickets_repo.get_ticket(payload.target_ticket_id)
+    if not target_before:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Target ticket not found"
+        )
+
+    try:
+        source, target, moved_replies, moved_recordings = (
+            await tickets_service.move_entries_to_ticket(
+                source_ticket_id=ticket_id,
+                target_ticket_id=payload.target_ticket_id,
+                reply_ids=payload.reply_ids,
+                call_recording_ids=payload.call_recording_ids,
+            )
+        )
+    except ValueError as exc:
+        error_id = new_error_id()
+        log_exception_with_error_id(
+            "Ticket entry move validation failed",
+            error_id=error_id,
+            route="tickets.move_ticket_entries",
+            ticket_id=ticket_id,
+            target_ticket_id=payload.target_ticket_id,
+        )
+        raise build_client_http_error(
+            status.HTTP_400_BAD_REQUEST,
+            "Unable to move the selected entries to that ticket.",
+            error_id=error_id,
+        ) from exc
+
+    if not source or not target:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to move entries",
+        )
+
+    metadata = {
+        "source_ticket_id": ticket_id,
+        "target_ticket_id": payload.target_ticket_id,
+        "reply_ids": payload.reply_ids,
+        "call_recording_ids": payload.call_recording_ids,
+        "moved_reply_count": moved_replies,
+        "moved_call_recording_count": moved_recordings,
+    }
+    await audit_service.record(
+        action="ticket.entries_moved_out",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="ticket",
+        entity_id=ticket_id,
+        before=_audit_ticket_view(source_ticket),
+        after=_audit_ticket_view(source),
+        metadata=metadata,
+    )
+    await audit_service.record(
+        action="ticket.entries_moved_in",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="ticket",
+        entity_id=payload.target_ticket_id,
+        before=_audit_ticket_view(target_before),
+        after=_audit_ticket_view(target),
+        metadata=metadata,
+    )
+
+    return TicketMoveEntriesResponse(
+        source_ticket=TicketResponse(**source),
+        target_ticket=TicketResponse(**target),
+        moved_reply_count=moved_replies,
+        moved_call_recording_count=moved_recordings,
     )
 
 
