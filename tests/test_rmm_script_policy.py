@@ -167,12 +167,59 @@ async def test_device_picker_and_policy_permissions(sqlite_db, monkeypatch):
 def test_policy_forms_keep_queue_and_execution_separate():
     html = _render_library(is_super_admin=True, selected_script=_detail(default_queue_timeout_seconds=18000))
     assert 'Global script timeout' not in html
-    assert 'Save offline wait timeout' in html and 'Save platforms' in html
     assert 'name="queue_timeout_minutes"' in html and 'value="300"' in html
-    assert 'Save execution timeout' in html and 'name="timeout_minutes"' in html
+    assert 'name="timeout_minutes"' in html and 'name="platforms"' in html
     assert 'data-rmm-queue-timeout' in html and 'max="240"' in html
     html = _render_library(is_super_admin=False, selected_script=_detail())
-    assert 'Save offline wait timeout' not in html and 'Save platforms' not in html and 'Save execution timeout' not in html
+    assert 'name="queue_timeout_minutes"' not in html and 'data-rmm-savebar' not in html
+
+
+def test_script_settings_share_one_form_and_save_bar():
+    html = _render_library(is_super_admin=True, selected_script=_detail())
+    assert html.count('action="/rmm/scripts/7/settings"') == 1
+    form = html.split('id="rmm-script-settings-form"', 1)[1].split('</form>', 1)[0]
+    for name in ('timeout_minutes', 'queue_timeout_minutes', 'platforms', 'execution_mode', 'run_as', 'is_default_offboarding'):
+        assert f'name="{name}"' in form
+    for label in ('Save execution timeout', 'Save offline wait timeout', 'Save platforms',
+                  'Save execution setting', 'Save Run As', 'Save offboarding default'):
+        assert label not in html
+    assert 'data-rmm-savebar' in html and 'form="rmm-script-settings-form"' in html and 'Save changes' in html
+
+
+@pytest.mark.anyio
+async def test_script_settings_route_saves_only_changes(sqlite_db, monkeypatch):
+    await _sync(monkeypatch, {'rmm/Common/setup.ps1': 'echo hi'})
+    context = AsyncMock(return_value=({'id': 9}, {}, 1, True))
+    monkeypatch.setattr(routes, '_context', context)
+    audit = AsyncMock()
+    monkeypatch.setattr(routes.audit_service, 'record', audit)
+    broadcast = AsyncMock()
+    monkeypatch.setattr(routes.tray_service, 'broadcast_config_changed', broadcast)
+    app = FastAPI()
+    app.include_router(routes.router)
+    script = (await repo.list_scripts())[0]
+    url = f'/rmm/scripts/{script["id"]}/settings'
+    unchanged = {'timeout_minutes': '10', 'queue_timeout_minutes': '0', 'platforms': list(script['platforms']),
+                 'execution_mode': 'sequential', 'run_as': 'system'}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://portal') as api:
+        assert (await api.post(url, data=unchanged)).status_code == 403
+        context.return_value = ({'id': 9, 'is_super_admin': True}, {}, 1, True)
+        assert (await api.post(url, data=unchanged)).status_code == 303
+        assert audit.await_count == 0 and broadcast.await_count == 0
+        # A bad value saves nothing, even alongside valid changes.
+        assert (await api.post(url, data={**unchanged, 'run_as': 'user', 'timeout_minutes': '241'})).status_code == 400
+        assert (await repo.get_script(script['id']))['default_run_as'] == 'system'
+        changed = {'timeout_minutes': '45', 'queue_timeout_minutes': '300', 'platforms': ['linux'],
+                   'execution_mode': 'run_anyway', 'run_as': 'user', 'is_default_offboarding': 'on'}
+        assert (await api.post(url, data=changed)).status_code == 303
+    saved = await repo.get_script(script['id'])
+    assert saved['default_timeout_seconds'] == 2700 and saved['default_queue_timeout_seconds'] == 18000
+    assert saved['platforms'] == ['linux'] and saved['execution_mode'] == 'run_anyway'
+    assert saved['default_run_as'] == 'user' and saved['is_default_offboarding'] is True
+    assert broadcast.await_count == 1
+    assert {call.kwargs['action'] for call in audit.await_args_list} == {
+        'rmm.script.timeout.update', 'rmm.script.queue_timeout.update', 'rmm.script.platforms.update',
+        'rmm.script.execution.update', 'rmm.script.run_as.update', 'rmm.script.default_offboarding.update'}
 
 
 @pytest.mark.anyio

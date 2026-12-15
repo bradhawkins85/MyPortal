@@ -683,6 +683,75 @@ async def update_script_run_as(script_id: int, request: Request):
     return flash_redirect(f"/rmm/scripts?script={script_id}", "Default Run As saved.", "success")
 
 
+@router.post("/rmm/scripts/{script_id:int}/settings", summary="Save a script's settings in one step")
+async def update_script_settings(script_id: int, request: Request):
+    """Save the script page's settings form: only changed values are written and audited."""
+    user, _company, company_id, _can_run = await _context(request, api=True)
+    if not user.get("is_super_admin"):
+        raise HTTPException(status_code=403, detail="Super admin privileges required")
+    script = await rmm_repo.get_script(script_id)
+    if not rmm_repo.script_available_to(script, company_id):
+        raise HTTPException(status_code=404, detail="Script not found")
+    form = await request.form()
+
+    # Validate every value before saving any, so a bad field changes nothing.
+    try:
+        timeout_minutes = int(str(form.get("timeout_minutes")))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Enter the execution timeout in whole minutes") from None
+    if not 1 <= timeout_minutes <= rmm_scripts.MAX_TIMEOUT_SECONDS // 60:
+        raise HTTPException(status_code=400, detail="Choose an execution timeout between 1 and 240 minutes")
+    timeout_seconds = timeout_minutes * 60
+    queue_seconds = _policy_timeout(form.get("queue_timeout_minutes"))
+    platforms = list(dict.fromkeys(str(item) for item in form.getlist("platforms")))
+    if any(item not in rmm_scripts.SCRIPT_PLATFORMS for item in platforms):
+        raise HTTPException(status_code=400, detail="Choose valid platforms")
+    execution_mode = str(form.get("execution_mode") or "")
+    if execution_mode not in {"sequential", "parallel", "run_anyway"}:
+        raise HTTPException(status_code=400, detail="Choose a valid execution mode")
+    run_as = str(form.get("run_as") or "")
+    if run_as not in rmm_scripts.RUN_AS_OPTIONS:
+        raise HTTPException(status_code=400, detail="Choose System or Logged in user")
+    is_default_offboarding = form.get("is_default_offboarding") == "on"
+
+    async def audit(action: str, metadata: dict) -> None:
+        await audit_service.record(action=action, request=request, user_id=user.get("id"),
+                                   entity_type="rmm_script", entity_id=script_id, metadata=metadata)
+
+    changed = False
+    if timeout_seconds != script.get("default_timeout_seconds"):
+        await rmm_repo.set_script_timeout(script_id, timeout_seconds)
+        await audit("rmm.script.timeout.update", {"timeout_seconds": timeout_seconds})
+        changed = True
+    if queue_seconds != int(script.get("default_queue_timeout_seconds") or 0):
+        await rmm_repo.set_script_queue_timeout(script_id, queue_seconds)
+        await audit("rmm.script.queue_timeout.update", {"queue_timeout_seconds": queue_seconds})
+        changed = True
+    if set(platforms) != set(script.get("platforms") or []):
+        await rmm_repo.set_script_platforms(script_id, platforms)
+        # Tray menus hide rmm_script items by platform; refresh devices' cached menus.
+        await tray_service.broadcast_config_changed()
+        await audit("rmm.script.platforms.update", {"platforms": platforms})
+        changed = True
+    if execution_mode != script.get("execution_mode"):
+        await rmm_repo.set_script_execution(script_id, execution_mode)
+        await audit("rmm.script.execution.update", {"execution_mode": execution_mode})
+        changed = True
+    if run_as != script.get("default_run_as"):
+        await rmm_repo.set_script_run_as(script_id, run_as)
+        await audit("rmm.script.run_as.update", {"run_as": run_as})
+        changed = True
+    if is_default_offboarding != bool(script.get("is_default_offboarding")):
+        owner = script.get("company_id")
+        await rmm_repo.set_default_offboarding_script(
+            script_id, owner_company_id=int(owner) if owner is not None else None, enabled=is_default_offboarding,
+        )
+        await audit("rmm.script.default_offboarding.update", {"is_default_offboarding": is_default_offboarding})
+        changed = True
+    message = "Script settings saved." if changed else "No changes to save."
+    return flash_redirect(f"/rmm/scripts?script={script_id}", message, "success" if changed else "info")
+
+
 async def _editable_script_files(request: Request, script_id: int) -> tuple[dict, dict, int]:
     user, _company, company_id, _can_run = await _context(request, api=True)
     if await gitea_sign_in.access_level(user) != "write":

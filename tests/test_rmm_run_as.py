@@ -203,7 +203,7 @@ async def test_default_run_as_setting_requires_admin_and_visible_script(monkeypa
 
 def test_script_page_offers_a_default_run_as_and_the_run_form_starts_on_it():
     template = (ROOT / "app/templates/rmm/_script_detail.html").read_text()
-    assert 'action="/rmm/scripts/{{ script.id }}/run-as"' in template
+    assert 'action="/rmm/scripts/{{ script.id }}/settings"' in template
     assert 'name="run_as"' in template
     script = (ROOT / "app/static/js/rmm_scripts.js").read_text()
     assert "detail.script.default_run_as" in script

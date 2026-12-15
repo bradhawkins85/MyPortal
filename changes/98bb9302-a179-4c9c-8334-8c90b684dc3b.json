@@ -1,0 +1,7 @@
+{
+  "guid": "98bb9302-a179-4c9c-8334-8c90b684dc3b",
+  "occurred_at": "2026-12-15T03:45Z",
+  "change_type": "Improvement",
+  "summary": "Script settings are now saved together with one Save changes button in a bar that appears when you have unsaved changes, instead of a separate save button for each setting.",
+  "content_hash": "c262b307f64c07ea444bd6b8ebc1561918902fda2826d0ead108379f8bf10d9b"
+}

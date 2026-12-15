@@ -1524,3 +1524,12 @@ body.patch-install-open { overflow: hidden; }
 @media (max-width: 1024px) {
   .patch-install__body.modal__body { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Script settings: one form saved from the sticky save bar. */
+.rmm-settings {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-gap-roomy) * 1.25);
+}
+
+.rmm-detail .rmm-savebar { margin-left: 0; }
