@@ -11,11 +11,17 @@
   const confirmBox = modal.querySelector('[data-asset-uninstall-confirm]');
   const submit = modal.querySelector('[data-asset-uninstall-submit]');
   const device = modal.querySelector('[data-asset-uninstall-device]');
+  const defaultHint = modal.querySelector('[data-asset-uninstall-default]');
   let assetId = null;
+  let defaultId = '';
   let opener = null;
 
   function assetIds() {
     return String(assetId || '').split(',').filter(Boolean);
+  }
+
+  function showDefaultHint() {
+    if (defaultHint) defaultHint.hidden = !defaultId || select.value !== defaultId;
   }
 
   function clearErrors() {
@@ -30,6 +36,8 @@
 
   async function loadScripts() {
     select.replaceChildren(new Option('None – uninstall straight away', ''));
+    defaultId = '';
+    showDefaultHint();
     select.disabled = true;
     try {
       // Several devices (Bulk actions) share the scripts of the first one.
@@ -37,6 +45,10 @@
       (data.scripts || []).forEach((script) => {
         select.add(new Option(script.folder ? script.folder + ' / ' + script.name : script.name, String(script.id)));
       });
+      // Preselect the default offboarding script; the technician can still change it.
+      defaultId = data.default_offboarding_script_id ? String(data.default_offboarding_script_id) : '';
+      if (defaultId) select.value = defaultId;
+      showDefaultHint();
     } catch (error) {
       showError('offboarding_script_id', 'Could not list the device\'s scripts: ' + error.message);
     } finally {
@@ -70,6 +82,7 @@
   document.querySelectorAll('[data-asset-uninstall]').forEach((button) => button.addEventListener('click', () => open(button)));
   modal.querySelectorAll('[data-asset-uninstall-close]').forEach((button) => button.addEventListener('click', close));
   modal.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+  select.addEventListener('change', showDefaultHint);
   confirmBox.addEventListener('change', () => { submit.disabled = !confirmBox.checked; });
 
   form.addEventListener('submit', async (event) => {

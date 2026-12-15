@@ -423,7 +423,7 @@ async def sqlite_db(monkeypatch):
                  "548_rmm_script_run_scheduled_for.sql", "551_rmm_agent_key.sql",
                  "559_rmm_schedule_run_once.sql", "571_rmm_private_files.sql",
                  "591_rmm_check_ticket_escalation.sql", "636_rmm_script_run_next.sql",
-                 "635_rmm_onboarding_package_version.sql"):
+                 "635_rmm_onboarding_package_version.sql", "648_rmm_script_default_offboarding.sql"):
         await conn.executescript(adapter._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text()))
     await conn.executescript("""
         INSERT INTO asset_custom_field_definitions (id, name, field_type) VALUES

@@ -8,6 +8,8 @@ Technician side (company scoped, ``menu.rmm_scripts``; write access runs scripts
 * ``POST /api/rmm/scripts/{id}/summary`` (re)generate a script's AI summary
 * ``GET/PUT /api/rmm/scripts/{id}/files`` list/set associated Gitea files
 * ``POST /api/rmm/scripts/{id}/runs`` push a script to devices
+* ``PUT /api/rmm/scripts/{id}/default-offboarding`` mark the script the
+  Uninstall agents dialog preselects (super admin)
 * ``POST /api/rmm/assets/{id}/tray-repair`` repair the device's tray agent
 * ``POST /api/rmm/assets/{id}/uninstall`` remove the tray and RMM agent from the
   device, after an optional offboarding script (super admin)
@@ -138,6 +140,7 @@ def _script_summary(script: dict[str, Any]) -> dict[str, Any]:
         "allow_parallel": bool(script.get("allow_parallel")),
         "execution_mode": rmm_repo.script_execution_mode(script),
         "default_run_as": "user" if script.get("default_run_as") == "user" else "system",
+        "is_default_offboarding": bool(script.get("is_default_offboarding")),
         "synced_at": _iso(script.get("synced_at")),
         "files": script.get("files") or [],
     }
@@ -442,7 +445,14 @@ async def list_scripts_api(request: Request, asset_id: int | None = Query(defaul
             if int(agent.get("company_id") or 0) != company_id:
                 raise HTTPException(status_code=404, detail="Device not found")
             scripts = [script for script in scripts if not rmm_scripts.device_problem(script, agent)]
-    return {"scripts": [_script_summary(script) for script in scripts]}
+    default_id = await rmm_repo.default_offboarding_script_id(company_id)
+    if default_id not in {int(script["id"]) for script in scripts}:
+        default_id = None
+    return {
+        "scripts": [_script_summary(script) for script in scripts],
+        # Preselected in the Uninstall agents dialog; technicians can change it.
+        "default_offboarding_script_id": default_id,
+    }
 
 
 @router.get("/api/rmm/scripts/{script_id:int}", summary="Get a script, its fields and the variables techs can use")
@@ -509,6 +519,43 @@ async def update_script_queue_timeout(script_id: int, request: Request):
                                entity_type="rmm_script", entity_id=script_id,
                                metadata={"queue_timeout_seconds": seconds})
     return flash_redirect(f"/rmm/scripts?script={script_id}", "Offline wait timeout saved.", "success")
+
+
+class ScriptDefaultOffboardingRequest(BaseModel):
+    is_default_offboarding: bool
+
+
+async def _save_default_offboarding(request: Request, script_id: int, enabled: bool) -> None:
+    user, _company, company_id, _can_run = await _context(request, api=True)
+    if not user.get("is_super_admin"):
+        raise HTTPException(status_code=403, detail="Super admin privileges required")
+    script = await rmm_repo.get_script(script_id)
+    if not rmm_repo.script_available_to(script, company_id):
+        raise HTTPException(status_code=404, detail="Script not found")
+    owner = script.get("company_id")
+    await rmm_repo.set_default_offboarding_script(
+        script_id, owner_company_id=int(owner) if owner is not None else None, enabled=enabled,
+    )
+    await audit_service.record(
+        action="rmm.script.default_offboarding.update", request=request, user_id=user.get("id"),
+        entity_type="rmm_script", entity_id=script_id, metadata={"is_default_offboarding": enabled},
+    )
+
+
+@router.put("/api/rmm/scripts/{script_id:int}/default-offboarding",
+            summary="Set or clear a script as the default offboarding script for Uninstall agents")
+async def update_script_default_offboarding_api(script_id: int, payload: ScriptDefaultOffboardingRequest, request: Request):
+    await _save_default_offboarding(request, script_id, payload.is_default_offboarding)
+    return {"is_default_offboarding": payload.is_default_offboarding}
+
+
+@router.post("/rmm/scripts/{script_id:int}/default-offboarding", summary="Save whether a script is the default offboarding script")
+async def update_script_default_offboarding(script_id: int, request: Request):
+    form = await request.form()
+    enabled = form.get("is_default_offboarding") == "on"
+    await _save_default_offboarding(request, script_id, enabled)
+    message = "Default offboarding script saved." if enabled else "No longer the default offboarding script."
+    return flash_redirect(f"/rmm/scripts?script={script_id}", message, "success")
 
 
 @router.post("/rmm/scripts/{script_id:int}/timeout", summary="Save a script's execution timeout")
