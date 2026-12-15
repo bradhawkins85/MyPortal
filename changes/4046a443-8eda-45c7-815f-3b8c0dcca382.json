@@ -1,0 +1,7 @@
+{
+  "guid": "4046a443-8eda-45c7-815f-3b8c0dcca382",
+  "occurred_at": "2026-12-15T01:42Z",
+  "change_type": "Feature",
+  "summary": "User mailboxes now have a Groups & access action that shows the groups and shared mailboxes a user belongs to, and lets technicians copy the ones they pick to another user, such as someone taking over a departing colleague's role.",
+  "content_hash": "6963e3c3e4fc2355dac9d647ba190d597b7c5090b9b10f1ce1eaea522cb4dda0"
+}

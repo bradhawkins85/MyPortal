@@ -83,6 +83,18 @@
                       aria-controls="mailbox-perm-modal"
                     >Mailbox Permissions</button>
                   </li>
+                  <li class="header-title-menu__item" role="none">
+                    <button
+                      type="button"
+                      class="header-title-menu__link"
+                      role="menuitem"
+                      data-copy-access-btn
+                      data-upn="{{ mb.user_principal_name }}"
+                      data-display-name="{{ mb.display_name or mb.user_principal_name }}"
+                      aria-haspopup="dialog"
+                      aria-controls="copy-access-modal"
+                    >{% if mailbox_capabilities.user_write %}Groups &amp; access (copy to user){% else %}Groups &amp; access{% endif %}</button>
+                  </li>
                   {% if mailbox_capabilities.destructive %}
                   <li class="header-title-menu__item" role="none">
                     <button
@@ -187,6 +199,74 @@
     </div>
   </div>
 
+  {% if mailboxes %}
+  {% set copy_access_users = [] %}
+  {% for mb in mailboxes %}{% set _ = copy_access_users.append({"upn": mb.user_principal_name, "name": mb.display_name or mb.user_principal_name}) %}{% endfor %}
+  <div class="modal mca-modal" id="copy-access-modal" role="dialog" aria-modal="true" aria-labelledby="mca-title" hidden
+    data-copy-access-config='{{ {"canCopy": mailbox_capabilities.user_write, "csrfToken": csrf_token or "", "users": copy_access_users} | tojson | e }}'>
+    <form class="modal__panel modal__panel--wide mca-editor" data-mca-form novalidate>
+      <header class="modal__header">
+        <div>
+          <p class="mca-eyebrow">Groups &amp; mailbox access</p>
+          <h2 class="modal__title" id="mca-title" data-mca-title>User</h2>
+          <p class="mca-subtitle" data-mca-subtitle>Groups this user belongs to and shared mailboxes they can open.</p>
+        </div>
+        <button type="button" class="modal__close" data-mca-close aria-label="Close groups and access"></button>
+      </header>
+
+      <div class="modal__body mca-editor__body">
+        <div class="mca-editor__main">
+          <p data-mca-loading>Loading&hellip;</p>
+          <p class="alert alert--error" role="alert" data-mca-error hidden></p>
+          <div data-mca-content hidden>
+            <div class="mca-toolbar">
+              <label class="visually-hidden" for="mca-search">Find a group or mailbox</label>
+              <input class="form-input" type="search" id="mca-search" placeholder="Find a group or mailbox&hellip;" autocomplete="off" data-mca-search>
+              {% if mailbox_capabilities.user_write %}
+              <button type="button" class="button button--ghost button--small" data-mca-select-all aria-pressed="false">Select all</button>
+              {% endif %}
+            </div>
+            <section class="mca-section" aria-labelledby="mca-groups-heading">
+              <h3 class="mca-section__title" id="mca-groups-heading">Groups <span class="mca-count" data-mca-group-count></span></h3>
+              <p class="mca-section__help">Microsoft 365 groups, distribution lists and security groups this user is a direct member of.</p>
+              <div data-mca-groups></div>
+            </section>
+            <section class="mca-section" aria-labelledby="mca-mailboxes-heading">
+              <h3 class="mca-section__title" id="mca-mailboxes-heading">Shared mailboxes <span class="mca-count" data-mca-mailbox-count></span></h3>
+              <p class="mca-section__help">Mailboxes this user has full access to, as of the latest mailbox sync. Mailboxes reached through a group are covered by that group.</p>
+              <div data-mca-mailboxes></div>
+            </section>
+            <p class="mca-empty-search" data-mca-no-results hidden>No groups or mailboxes match your search.</p>
+          </div>
+        </div>
+
+        {% if mailbox_capabilities.user_write %}
+        <aside class="mca-aside" aria-labelledby="mca-aside-heading">
+          <p class="mca-eyebrow" id="mca-aside-heading">Copy to another user</p>
+          <div class="form-field">
+            <label class="form-label" for="mca-target">Give this access to</label>
+            <select class="form-input" id="mca-target" data-mca-target>
+              <option value="">Choose a user&hellip;</option>
+            </select>
+            <p class="form-help">For example, the person taking over this role. They keep any access they already have.</p>
+          </div>
+          <p class="mca-summary" role="status" aria-live="polite" data-mca-summary>Tick the groups and mailboxes to copy, then choose who should get them.</p>
+          <ul class="mca-results" data-mca-results hidden></ul>
+        </aside>
+        {% endif %}
+      </div>
+
+      <footer class="modal__footer mca-editor__footer">
+        <span class="mca-editor__spacer"></span>
+        <button type="button" class="button button--ghost" data-mca-close>{% if mailbox_capabilities.user_write %}Cancel{% else %}Close{% endif %}</button>
+        {% if mailbox_capabilities.user_write %}
+        <button type="submit" class="button button--primary" data-mca-submit disabled>Copy access</button>
+        {% endif %}
+      </footer>
+    </form>
+  </div>
+  {% endif %}
+
   {% if mailbox_capabilities.destructive %}
   <div
     class="modal"
@@ -218,4 +298,5 @@
   {{ super() }}
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/m365_mailboxes.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/m365_copy_access.js') }}" defer></script>
 {% endblock %}
