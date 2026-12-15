@@ -379,3 +379,67 @@ async def test_connect_callback_return_to_diagnostics(async_client):
     location = response.headers["location"]
     assert "/m365/diagnostics" in location
     assert "success" in location
+
+
+def _degraded_page_patches(*, live_all_ok: bool, check_results, rendered: dict):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    async def fake_load_license_context(request):
+        return {"id": 1, "is_super_admin": True}, None, {"id": 1, "name": "Test Co"}, 1, None
+
+    async def fake_render(template, request, user, *, extra=None, **_):
+        from fastapi.responses import HTMLResponse
+
+        rendered.update(extra or {})
+        return HTMLResponse("ok")
+
+    stale = [{"name": "Microsoft Graph", "app_id": "graph", "permissions": [], "all_ok": False}]
+    active = {
+        "mode": "managed",
+        "verification_tenant": True,
+        "verification_workload": True,
+        "verification_renewal": True,
+        "verified_at": now,
+    }
+    check = AsyncMock(return_value=check_results)
+    return check, (
+        patch("app.main._load_license_context", side_effect=fake_load_license_context),
+        patch("app.main._render_template", side_effect=fake_render),
+        patch("app.main.m365_service.get_credentials", AsyncMock(return_value={"tenant_id": "t"})),
+        patch("app.main.m365_service.get_last_enterprise_app_permissions", AsyncMock(return_value=stale)),
+        patch("app.main.m365_connection_repo.get_active", AsyncMock(return_value=active)),
+        patch("app.main.m365_connection_repo.get_pending", AsyncMock(return_value=None)),
+        patch("app.main.m365_service.run_purview_preflight", AsyncMock(return_value={"ready": True, "checks": []})),
+        patch(
+            "app.main.m365_service.diagnose_required_m365_access",
+            AsyncMock(return_value={"all_ok": live_all_ok, "resources": [], "directory_roles": []}),
+        ),
+        patch("app.main.m365_service.check_enterprise_app_permissions", check),
+    )
+
+
+@pytest.mark.anyio("asyncio")
+async def test_diagnostics_refreshes_stale_results_when_live_access_is_verified(async_client):
+    """A repaired tenant must not stay degraded until a scheduled refresh runs."""
+    rendered: dict = {}
+    fresh = [{"name": "Microsoft Graph", "app_id": "graph", "permissions": [], "all_ok": True}]
+    check, patches = _degraded_page_patches(live_all_ok=True, check_results=fresh, rendered=rendered)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8]:
+        response = await async_client.get("/m365/diagnostics")
+
+    assert response.status_code == 200
+    check.assert_awaited_once_with(1)
+    assert rendered["connection_health"]["state"] == "healthy"
+    assert rendered["results"] == fresh
+
+
+@pytest.mark.anyio("asyncio")
+async def test_diagnostics_keeps_degraded_when_live_access_still_fails(async_client):
+    rendered: dict = {}
+    check, patches = _degraded_page_patches(live_all_ok=False, check_results=[], rendered=rendered)
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8]:
+        response = await async_client.get("/m365/diagnostics")
+
+    assert response.status_code == 200
+    check.assert_not_awaited()
+    assert rendered["connection_health"]["state"] == "degraded"

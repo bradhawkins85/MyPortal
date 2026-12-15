@@ -14,6 +14,8 @@
   .m365-step__status { margin-left: auto; }
   .m365-step--done { border-color: var(--color-success); }
   .m365-step--done .m365-step__number { color: var(--color-surface); background: var(--color-success); }
+  .m365-step--repair { border-color: var(--color-warning, #d97706); }
+  .m365-step--repair .m365-step__number { color: var(--color-surface); background: var(--color-warning, #d97706); }
   .m365-step p { margin: 0; color: rgba(226, 232, 240, .62); font-size: .76rem; line-height: 1.4; }
   .m365-step .button { align-self: flex-start; margin-top: auto; }
   .m365-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
@@ -162,9 +164,10 @@
           {% if not trusted_network %}<p class="alert alert--warning" role="status">Connection set-up is only available from your organisation's trusted network. Connect from the office or VPN to change these settings.</p>{% endif %}
           <p class="alert alert--{{ connection_health.variant }}" role="status">{{ connection_health.message }}</p>
           {% set tenant_done = has_credentials %}
-          {% set consent_done = has_credentials and consent_granted %}
-          {% set activate_done = connection_health.state in ('healthy', 'degraded') and not connection_health.has_pending_candidate %}
-          {% macro step_top(number, title, done) %}<div class="m365-step__top"><span class="m365-step__number" aria-hidden="true">{{ '✓' if done else number }}</span><span class="m365-step__title"><span class="visually-hidden">Step {{ number }}: </span>{{ title }}</span>{% if done %}<span class="status status--success m365-step__status">Completed</span>{% endif %}</div>{% endmacro %}
+          {% set needs_repair = connection_health.state == 'degraded' %}
+          {% set consent_done = has_credentials and consent_granted and not needs_repair %}
+          {% set activate_done = connection_health.state == 'healthy' and not connection_health.has_pending_candidate %}
+          {% macro step_top(number, title, done, repair=false) %}<div class="m365-step__top"><span class="m365-step__number" aria-hidden="true">{{ '✓' if done else ('!' if repair else number) }}</span><span class="m365-step__title"><span class="visually-hidden">Step {{ number }}: </span>{{ title }}</span>{% if done %}<span class="status status--success m365-step__status">Completed</span>{% elif repair %}<span class="status status--warning m365-step__status">Needs repair</span>{% endif %}</div>{% endmacro %}
           <ol class="m365-steps" role="list">
             <li class="m365-step{% if tenant_done %} m365-step--done{% endif %}">
               {{ step_top(1, "Confirm tenant", tenant_done) }}
@@ -176,8 +179,8 @@
               <a href="/m365/discover" class="button">Sign in with Microsoft</a>
               {% endif %}
             </li>
-            <li class="m365-step{% if consent_done %} m365-step--done{% endif %}">{{ step_top(2, "Grant consent", consent_done) }}<p>One sign-in grants Microsoft permissions, assigns the Exchange, Teams and Compliance Administrator roles, and captures Security &amp; Compliance access. Run it again to repair access.</p>{% if has_credentials %}<a href="/m365/connect" class="button">Grant Microsoft consent</a>{% else %}<button type="button" class="button button--secondary" disabled>Confirm tenant first</button>{% endif %}</li>
-            <li class="m365-step{% if activate_done %} m365-step--done{% endif %}">{{ step_top(3, "Verify and activate", activate_done) }}<p>Run the readiness checks in the overview, then activate the staged connection. Successful sync jobs do not complete this setup step.</p>{% if connection_health.has_pending_candidate %}<form method="post" action="/m365/connection/complete">{% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}<button type="submit" class="button">Complete setup</button></form>{% else %}<a href="{{ connection_health.next_action_url }}" class="button button--ghost">{{ connection_health.next_action_label }}</a>{% endif %}</li>
+            <li class="m365-step{% if consent_done %} m365-step--done{% elif needs_repair %} m365-step--repair{% endif %}">{{ step_top(2, "Grant consent", consent_done, needs_repair) }}<p>One sign-in grants Microsoft permissions, assigns the Exchange, Teams and Compliance Administrator roles, and captures Security &amp; Compliance access. Run it again to repair access.</p>{% if has_credentials %}<a href="/m365/connect" class="button">Grant Microsoft consent</a>{% else %}<button type="button" class="button button--secondary" disabled>Confirm tenant first</button>{% endif %}</li>
+            <li class="m365-step{% if activate_done %} m365-step--done{% elif needs_repair %} m365-step--repair{% endif %}">{{ step_top(3, "Verify and activate", activate_done, needs_repair) }}<p>Run the readiness checks in the overview, then activate the staged connection. Successful sync jobs do not complete this setup step.</p>{% if connection_health.has_pending_candidate %}<form method="post" action="/m365/connection/complete">{% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}<button type="submit" class="button">Complete setup</button></form>{% else %}<a href="{{ connection_health.next_action_url }}" class="button button--ghost">{{ connection_health.next_action_label }}</a>{% endif %}</li>
           </ol>
         </div>
       </section>

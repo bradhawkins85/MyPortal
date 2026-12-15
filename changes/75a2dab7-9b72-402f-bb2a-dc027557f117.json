@@ -1,0 +1,7 @@
+{
+  "guid": "75a2dab7-9b72-402f-bb2a-dc027557f117",
+  "occurred_at": "2026-12-15T02:09Z",
+  "change_type": "Fix",
+  "summary": "Microsoft 365 guided setup now marks the consent and activation steps as needing repair while a connection is degraded, and a repaired company stops showing as degraded or needing re-consent as soon as its access is verified.",
+  "content_hash": "89316bbc76730380b12711f2506db9fa6214de8c295b30a8c1aabdfe20414d0b"
+}

@@ -56,10 +56,23 @@ def test_guided_setup_has_three_steps_with_completion_ticks() -> None:
     # Reviewing diagnostics before consent always failed, so it is not a step.
     assert "Review access" not in source
     assert 'step_top(1, "Confirm tenant", tenant_done)' in source
-    assert 'step_top(2, "Grant consent", consent_done)' in source
-    assert 'step_top(3, "Verify and activate", activate_done)' in source
+    assert 'step_top(2, "Grant consent", consent_done, needs_repair)' in source
+    assert 'step_top(3, "Verify and activate", activate_done, needs_repair)' in source
     assert "m365-step--done" in source and "Completed" in source
-    assert "{% set consent_done = has_credentials and consent_granted %}" in source
+    assert "{% set consent_done = has_credentials and consent_granted and not needs_repair %}" in source
+
+
+def test_guided_setup_steps_leave_completed_while_connection_needs_repair() -> None:
+    source = TEMPLATE_PATH.read_text(encoding="utf-8")
+
+    # A degraded connection shows the repair banner, so consent and activation
+    # must not read as completed until it is repaired.
+    assert "{% set needs_repair = connection_health.state == 'degraded' %}" in source
+    assert (
+        "{% set activate_done = connection_health.state == 'healthy' "
+        "and not connection_health.has_pending_candidate %}"
+    ) in source
+    assert "m365-step--repair" in source and "Needs repair" in source
 
 
 def test_diagnostics_is_linked_from_the_workspace_nav_not_the_sidebar() -> None:
