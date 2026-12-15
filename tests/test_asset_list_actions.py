@@ -121,7 +121,8 @@ def test_health_check_score_links_to_the_latest_report(page):
                {"key": "health_score", "label": "Health check score", "sort": "number"}]
     html = _render(page,
                    {"id": 10, "name": "PC", "health_score": 72, "health_score_sort": 72,
-                    "health_check_status": "attention", "health_check_url": "/health-checks/5"},
+                    "health_check_status": "attention", "health_check_variant": "warning",
+                    "health_check_label": "Needs attention", "health_check_url": "/health-checks/5"},
                    {"id": 11, "name": "New PC", "health_score": None, "health_score_sort": ""},
                    columns=columns)
     assert "Health check score" in html.split("</thead>", 1)[0]
@@ -129,6 +130,7 @@ def test_health_check_score_links_to_the_latest_report(page):
     cell = scored.split('data-column="health_score"', 1)[1].split("</td>", 1)[0]
     assert 'data-value="72"' in cell
     assert 'class="status status--warning" href="/health-checks/5"' in cell and "72/100" in cell
+    assert "Needs attention" in cell
     unscored = html.split('id="asset-11"', 1)[1].split("</tr>", 1)[0]
     assert "/100" not in unscored and "—" in unscored.split('data-column="health_score"', 1)[1].split("</td>", 1)[0]
 

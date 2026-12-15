@@ -62,7 +62,7 @@
   <section class="card card--panel" aria-labelledby="hc-summary-title">
     <header class="ce-section__header"><div class="ce-section__heading"><h2 class="card__title" id="hc-summary-title">Summary</h2></div></header>
     <div class="hc-summary">
-      {% if check.health_score is not none %}<div class="hc-score" title="100 minus 20 per critical, 7 per warning and 1 per informational flag from the automatic checks">{{ check.health_score }}<small>of 100</small></div>{% endif %}
+      {% if check.health_score is not none %}<div class="hc-score" title="100 minus 20 per critical, 7 per warning and 1 per informational flag from the automatic checks, kept within the overall result's range: Healthy 90–100, Needs attention 60–89, Critical 0–59">{{ check.health_score }}<small>of 100</small></div>{% endif %}
       <div class="hc-summary__text">
         <p>{{ report.summary or check.summary or 'No summary was produced.' }}</p>
         {% if report.ai_error %}<p class="hc-muted">The AI model could not be reached ({{ report.ai_error }}), so this report shows the automatic checks only.</p>{% endif %}

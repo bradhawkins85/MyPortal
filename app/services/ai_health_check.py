@@ -97,6 +97,9 @@ RUN_SOURCE_SCHEDULED = "scheduled"
 RUN_SOURCE_LABELS = {RUN_SOURCE_MANUAL: "Run by a technician", RUN_SOURCE_SCHEDULED: "Monthly check"}
 
 OVERALL_LABELS = {"healthy": "Healthy", "attention": "Needs attention", "critical": "Critical", "unknown": "Unknown"}
+# The score range each overall result covers, so a score and its result never disagree.
+SCORE_BANDS: dict[str, tuple[int, int]] = {"healthy": (90, 100), "attention": (60, 89), "critical": (0, 59)}
+OVERALL_VARIANTS = {"healthy": "success", "attention": "warning", "critical": "danger"}
 SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2, "ok": 3}
 
 AREAS: dict[str, str] = {
@@ -1319,6 +1322,29 @@ def _parse_report(data: Mapping[str, Any] | None, raw_text: str) -> dict[str, An
     }
 
 
+def status_for_score(value: int) -> str:
+    """The overall result a score falls in."""
+
+    return next(status for status, (low, _high) in SCORE_BANDS.items() if value >= low)
+
+
+def reconcile(health_score: Any, overall: str | None) -> tuple[int | None, str | None]:
+    """A score and overall result that agree: the score is kept inside the result's band.
+
+    The result is the worst of the automatic checks and the AI review, so the AI can
+    find a problem the rule score does not count; the score then drops into that band.
+    A result missing from older rows is taken from the score.
+    """
+
+    if health_score is None:
+        return None, overall
+    value = max(0, min(100, int(health_score)))
+    if overall not in SCORE_BANDS:
+        return value, status_for_score(value)
+    low, high = SCORE_BANDS[overall]
+    return max(low, min(high, value)), overall
+
+
 def _worst(*statuses: str | None) -> str:
     order = ["critical", "attention", "healthy"]
     present = [s for s in statuses if s in order]
@@ -1962,6 +1988,8 @@ async def run_report(health_check_id: int) -> None:
     overall = _worst(rule_overall, parsed.get("overall_status")) if snapshot or samples else "unknown"
     if not snapshot:
         overall = parsed.get("overall_status") or "unknown"
+    health_score, overall = reconcile(rule_score if snapshot else None, overall)
+    overall = overall or "unknown"
     summary = parsed.get("summary") or (
         f"{len(signals)} problem(s) flagged by the automatic checks." if signals
         else "The automatic checks found no problems."
@@ -1990,16 +2018,16 @@ async def run_report(health_check_id: int) -> None:
     })
     await repo.update(
         health_check_id, status=STATUS_COMPLETED, overall_status=overall,
-        health_score=rule_score if snapshot else None, summary=summary, report=report, completed=True,
+        health_score=health_score, summary=summary, report=report, completed=True,
         stage_message="Report ready." if not ai_error else "Report ready (the AI model could not be reached).",
     )
-    log_info("AI health check finished", health_check_id=health_check_id, overall=overall, score=rule_score)
+    log_info("AI health check finished", health_check_id=health_check_id, overall=overall, score=health_score)
     remediations = await _remediate(check, signals)
     if remediations:
         report["remediations"] = remediations
         await repo.update(health_check_id, report=report)
     if check.get("ticket_id"):
-        await _ticket_note(check.get("ticket_id"), report_note(check, overall, rule_score if snapshot else None, report))
+        await _ticket_note(check.get("ticket_id"), report_note(check, overall, health_score, report))
 
 
 def report_note(check: Mapping[str, Any], overall: str, health_score: int | None, report: Mapping[str, Any]) -> str:
@@ -2046,8 +2074,11 @@ def present(check: Mapping[str, Any]) -> dict[str, Any]:
     """Template-friendly view of a health check row."""
 
     item = dict(check)
+    if check.get("status") == STATUS_COMPLETED or check.get("health_score") is not None:
+        item["health_score"], item["overall_status"] = reconcile(check.get("health_score"), check.get("overall_status"))
+    item["overall_variant"] = OVERALL_VARIANTS.get(str(item.get("overall_status") or ""), "neutral")
     item["status_label"] = STATUS_LABELS.get(str(check.get("status") or ""), str(check.get("status") or ""))
-    item["overall_label"] = OVERALL_LABELS.get(str(check.get("overall_status") or ""), "")
+    item["overall_label"] = OVERALL_LABELS.get(str(item.get("overall_status") or ""), "")
     item["is_active"] = check.get("status") in ACTIVE_STATUSES
     item["url"] = report_url(int(check["id"]))
     item["is_scheduled"] = check.get("run_source") == RUN_SOURCE_SCHEDULED
@@ -2076,7 +2107,9 @@ __all__ = [
     "rmm_agent_deployed",
     "run_report",
     "run_triage",
+    "reconcile",
     "score",
+    "status_for_score",
     "start_health_check",
     "tray_can_run",
 ]

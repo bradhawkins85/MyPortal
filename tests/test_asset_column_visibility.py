@@ -220,7 +220,7 @@ async def test_role_preview_cannot_inherit_underlying_admin_visibility(monkeypat
 async def test_hidden_health_check_score_is_never_loaded(monkeypatch):
     from app.repositories import ai_health_checks
 
-    scores = AsyncMock(return_value={10: {"id": 5, "health_score": 88, "overall_status": "healthy"}})
+    scores = AsyncMock(return_value={10: {"id": 5, "health_score": 100, "overall_status": "critical"}})
     monkeypatch.setattr(ai_health_checks, "latest_scores_for_company", scores)
 
     captured, _ = _wire_assets_page(monkeypatch, technician=False, hidden={"health_score"}, rmm=True)
@@ -232,7 +232,9 @@ async def test_hidden_health_check_score_is_never_loaded(monkeypatch):
     captured, _ = _wire_assets_page(monkeypatch, technician=False, hidden=set(), rmm=True)
     await assets_routes.assets_page(_request())
     assert "health_score" in _keys(captured)
-    assert captured["assets"][0]["health_score"] == 88
+    # A stored score that disagrees with its result is shown inside the result's range.
+    asset = captured["assets"][0]
+    assert (asset["health_score"], asset["health_check_status"], asset["health_check_variant"]) == (59, "critical", "danger")
 
 
 class _Form(dict):

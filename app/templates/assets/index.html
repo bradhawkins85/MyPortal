@@ -205,8 +205,7 @@
                     {% if mobile_priority %}data-mobile-priority="{{ mobile_priority }}"{% endif %}
                   >
                     {% if value is not none and asset.health_check_url %}
-                      {% set health_variant = {'healthy': 'success', 'attention': 'warning', 'critical': 'danger'}.get(asset.health_check_status, 'neutral') %}
-                      <a class="status status--{{ health_variant }}" href="{{ asset.health_check_url }}" title="Open the latest health check report">{{ value }}/100</a>
+                      <a class="status status--{{ asset.health_check_variant or 'neutral' }}" href="{{ asset.health_check_url }}" title="{% if asset.health_check_label %}{{ asset.health_check_label }}: {% endif %}open the latest health check report">{{ value }}/100{% if asset.health_check_label %}<span class="visually-hidden"> ({{ asset.health_check_label }})</span>{% endif %}</a>
                     {% else %}<span class="text-muted">—</span>{% endif %}
                   </td>
                 {% elif key == 'last_sync' %}

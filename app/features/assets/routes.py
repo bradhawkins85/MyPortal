@@ -554,6 +554,7 @@ async def assets_page(request: Request):
     health_scores: dict[int, dict[str, Any]] = {}
     if show_health_score:
         from app.repositories import ai_health_checks as health_checks_repo
+        from app.services import ai_health_check as health_check_service
 
         health_scores = await health_checks_repo.latest_scores_for_company(company_id)
     if can_push_rmm_agent:
@@ -642,10 +643,14 @@ async def assets_page(request: Request):
             record["health_check_ready"] = bool(tray_device)
         if show_health_score and record.get("id"):
             check = health_scores.get(int(record["id"]))
-            score = check.get("health_score") if check else None
-            record["health_score"] = int(score) if score is not None else None
-            record["health_score_sort"] = record["health_score"] if score is not None else ""
-            record["health_check_status"] = (check or {}).get("overall_status")
+            score, overall = health_check_service.reconcile(
+                (check or {}).get("health_score"), (check or {}).get("overall_status")
+            )
+            record["health_score"] = score
+            record["health_score_sort"] = score if score is not None else ""
+            record["health_check_status"] = overall
+            record["health_check_variant"] = health_check_service.OVERALL_VARIANTS.get(str(overall or ""), "neutral")
+            record["health_check_label"] = health_check_service.OVERALL_LABELS.get(str(overall or ""), "")
             record["health_check_url"] = f"/health-checks/{int(check['id'])}" if check else None
         if show_rmm_agent and record.get("id"):
             rmm_agent = rmm_agents.get(int(record["id"])) or {}
