@@ -14,6 +14,7 @@
           {% if script.parameter_count %}<li class="rmm-chip">{{ script.parameter_count }} parameter{{ '' if script.parameter_count == 1 else 's' }}</li>{% endif %}
           {% if script.env_count %}<li class="rmm-chip rmm-chip--env">{{ script.env_count }} environment variable{{ '' if script.env_count == 1 else 's' }}</li>{% endif %}
           {% if not script.parameter_count and not script.env_count %}<li class="rmm-chip rmm-chip--muted">No inputs</li>{% endif %}
+          {% if script.is_default_offboarding %}<li class="rmm-chip">Default offboarding script</li>{% endif %}
         </ul>
       </div>
       <div class="ce-section__meta">
@@ -89,6 +90,14 @@
           <p class="form-help" id="rmm-script-run-as-help">The account this script runs as unless a technician chooses otherwise. Use Logged in user for scripts that change the signed-in person's settings, profile or drive mappings; those runs fail if nobody is signed in and need an updated agent. Rules, tray menu items and ticket automations that do not choose also use this. Existing schedules and onboarding steps keep the account they were saved with.</p>
         </div>
         <button type="submit" class="button button--ghost button--small">Save Run As</button>
+      </form>
+      <form method="post" action="/rmm/scripts/{{ script.id }}/default-offboarding">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div class="form-field">
+          <label class="form-checkbox" for="rmm-script-default-offboarding"><span><input type="checkbox" id="rmm-script-default-offboarding" name="is_default_offboarding"{% if script.is_default_offboarding %} checked{% endif %} aria-describedby="rmm-script-default-offboarding-help"> Default offboarding script</span></label>
+          <p class="form-help" id="rmm-script-default-offboarding-help">Preselected as the offboarding script when a technician uninstalls the agents from a device, so it is not forgotten. They can still choose another script or none. {{ 'Replaces any other default for this company; it wins over the default for all companies.' if script.scope == 'company' else 'Replaces any other default for all companies; a company with its own default uses that instead.' }} Its inputs need default values to run here.</p>
+        </div>
+        <button type="submit" class="button button--ghost button--small">Save offboarding default</button>
       </form>
       {% endif %}
     </div>

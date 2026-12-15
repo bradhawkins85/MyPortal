@@ -135,6 +135,66 @@ async def test_uninstall_api_is_for_super_admins_and_audited(sqlite_db, monkeypa
     assert (await routes.asset_rmm_context(1, 10, can_run=False))["uninstall"] is False
 
 
+@pytest.mark.anyio
+async def test_default_offboarding_script_is_preselected_per_company(sqlite_db, monkeypatch):
+    await _sync(monkeypatch, {
+        "rmm/Common/Offboard.ps1": "Write-Output 'common'\n",
+        "rmm/Common/Other.ps1": "Write-Output 'other'\n",
+        "rmm/Companies/Contoso/.myportal-company": '{"company_id": 1}',
+        "rmm/Companies/Contoso/Leaver.ps1": "Write-Output 'contoso'\n",
+    })
+    scripts = {script["name"]: script for script in await rmm_repo.list_scripts()}
+    common, other = scripts["Offboard"]["id"], scripts["Other"]["id"]
+    assert await rmm_repo.default_offboarding_script_id(1) is None
+
+    audit = AsyncMock()
+    monkeypatch.setattr(routes.audit_service, "record", audit)
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": 9}, {}, 1, True)))
+    with pytest.raises(HTTPException) as exc:
+        await routes.update_script_default_offboarding_api(
+            common, routes.ScriptDefaultOffboardingRequest(is_default_offboarding=True), None)
+    assert exc.value.status_code == 403
+
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": 9, "is_super_admin": True}, {}, 1, True)))
+    await routes.update_script_default_offboarding_api(
+        common, routes.ScriptDefaultOffboardingRequest(is_default_offboarding=True), None)
+    assert audit.await_args.kwargs["action"] == "rmm.script.default_offboarding.update"
+    assert await rmm_repo.default_offboarding_script_id(1) == common
+    assert await rmm_repo.default_offboarding_script_id(2) == common
+    # Only one Common default at a time.
+    await routes.update_script_default_offboarding_api(
+        other, routes.ScriptDefaultOffboardingRequest(is_default_offboarding=True), None)
+    assert (await rmm_repo.get_script(common))["is_default_offboarding"] is False
+    assert await rmm_repo.default_offboarding_script_id(1) == other
+
+    leaver = scripts["Leaver"]
+    assert leaver["company_id"] == 1
+    await routes.update_script_default_offboarding_api(
+        leaver["id"], routes.ScriptDefaultOffboardingRequest(is_default_offboarding=True), None)
+    # The company's own default wins for its devices; others keep the Common one.
+    assert await rmm_repo.default_offboarding_script_id(1) == leaver["id"]
+    assert await rmm_repo.default_offboarding_script_id(2) == other
+    assert (await rmm_repo.get_script(other))["is_default_offboarding"] is True
+
+    listed = await routes.list_scripts_api(None, asset_id=None)
+    assert listed["default_offboarding_script_id"] == leaver["id"]
+    assert {s["id"] for s in listed["scripts"] if s["is_default_offboarding"]} == {leaver["id"], other}
+    # Clearing the defaults leaves nothing preselected.
+    for script_id in (leaver["id"], other):
+        await routes.update_script_default_offboarding_api(
+            script_id, routes.ScriptDefaultOffboardingRequest(is_default_offboarding=False), None)
+    assert await rmm_repo.default_offboarding_script_id(1) is None
+    assert (await routes.list_scripts_api(None, asset_id=None))["default_offboarding_script_id"] is None
+
+
+def test_uninstall_modal_explains_the_preselected_default():
+    env = Environment(loader=FileSystemLoader(ROOT / "app/templates"))
+    html = env.get_template("assets/_uninstall_modal.html").render()
+    assert "data-asset-uninstall-default" in html
+    script = (ROOT / "app/static/js/asset_uninstall.js").read_text()
+    assert "default_offboarding_script_id" in script
+
+
 def test_asset_pages_offer_uninstall_and_delete():
     for page in ("index.html", "detail.html"):
         source = (ROOT / "app/templates/assets" / page).read_text()

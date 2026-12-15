@@ -19,6 +19,7 @@
         <select class="form-input" id="asset-uninstall-script" data-asset-uninstall-script>
           <option value="">None – uninstall straight away</option>
         </select>
+        <p class="form-help" data-asset-uninstall-default hidden>The default offboarding script is selected. Choose another script or None if this device needs something different.</p>
         <p class="form-help">Runs first, with its default values, to clean up anything else on the device. The agents are removed only if it finishes with exit code 0; if it fails, times out or is aborted they stay installed.</p>
         <p class="form-help form-help--error" data-asset-uninstall-error="offboarding_script_id" hidden></p>
       </div>
