@@ -1,0 +1,7 @@
+{
+  "guid": "414c947f-4a20-4c19-b70f-d520e6e159d4",
+  "occurred_at": "2026-12-15T03:45Z",
+  "change_type": "Feature",
+  "summary": "The task manager in RMM live tools now shows how much each process is reading from and writing to disk and sending and receiving over the network, so you can sort to find the busiest process.",
+  "content_hash": "24ff84e0acc633b6375159febffa9f9dc77b524393b6cb8786fcc045210528df"
+}

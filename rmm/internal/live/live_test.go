@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -403,4 +405,97 @@ func TestServeAnswersTheChallenge(t *testing.T) {
 	if got["type"] != "auth" || got["signature"] != "signed:n1" {
 		t.Fatalf("challenge answer = %v", got)
 	}
+}
+
+func TestSocketRatesCountNewSocketsAndIgnoreClosedOnes(t *testing.T) {
+	before := map[string]socketTraffic{
+		"a":      {PID: 10, RX: 1000, TX: 500},
+		"closed": {PID: 10, RX: 9000, TX: 9000},
+		"reused": {PID: 11, RX: 4000, TX: 4000},
+	}
+	now := map[string]socketTraffic{
+		"a":      {PID: 10, RX: 3000, TX: 1500},
+		"new":    {PID: 10, RX: 200, TX: 100},
+		"reused": {PID: 12, RX: 50, TX: 60},
+	}
+	rx, tx := socketRates(before, now, 2)
+	if rx[10] != 1100 || tx[10] != 550 {
+		t.Fatalf("pid 10 = %v in / %v out per second", rx[10], tx[10])
+	}
+	if rx[12] != 25 || tx[12] != 30 || rx[11] != 0 {
+		t.Fatalf("a socket reused by another process: rx=%v tx=%v", rx, tx)
+	}
+}
+
+func TestCounterRateNeverGoesNegative(t *testing.T) {
+	if got := counterRate(100, 50, 1); got != 0 {
+		t.Fatalf("a counter that went backwards = %v", got)
+	}
+	if got := counterRate(100, 400, 0.5); got != 600 {
+		t.Fatalf("rate = %v, want 600", got)
+	}
+}
+
+func TestParseNettop(t *testing.T) {
+	text := "time,,bytes_in,bytes_out,\n" +
+		"10:00:00.000000,launchd.1,0,0,\n" +
+		"10:00:00.000000,Google Chrome He.812,52000,1300,\n" +
+		"10:00:00.000000,odd,name.99,7,8,\n" +
+		"garbage\n"
+	got := parseNettop(text)
+	if got["812"] != (socketTraffic{PID: 812, RX: 52000, TX: 1300}) {
+		t.Fatalf("chrome = %+v", got["812"])
+	}
+	if got["99"] != (socketTraffic{PID: 99, RX: 7, TX: 8}) || got["1"].PID != 1 || len(got) != 3 {
+		t.Fatalf("parsed = %+v", got)
+	}
+}
+
+func TestProcessReportsDiskAndNetworkRates(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("disk and network counters are read from /proc and sockets on Linux")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	sampler := newProcSampler()
+	if _, err := sampler.list(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(make([]byte, 4<<20)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	procs, err := sampler.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proc := range procs {
+		if proc.PID != os.Getpid() {
+			continue
+		}
+		if proc.NetTxBps == nil || *proc.NetTxBps <= 0 || proc.NetRxBps == nil {
+			t.Fatalf("network rates = %v / %v", proc.NetRxBps, proc.NetTxBps)
+		}
+		if proc.DiskReadBps == nil || proc.DiskWriteBps == nil {
+			t.Fatal("disk rates are missing")
+		}
+		return
+	}
+	t.Fatal("the test process is missing from the process list")
 }

@@ -148,12 +148,17 @@
               <th data-live-sort="user">User</th>
               <th data-live-sort="cpu_percent" class="rmm-live__num">CPU %</th>
               <th data-live-sort="memory_bytes" class="rmm-live__num">Memory</th>
+              <th data-live-sort="disk_read_bps" class="rmm-live__num" title="Bytes read from disk per second">Disk read</th>
+              <th data-live-sort="disk_write_bps" class="rmm-live__num" title="Bytes written to disk per second">Disk write</th>
+              <th data-live-sort="net_rx_bps" class="rmm-live__num" title="Network bytes received per second">Net in</th>
+              <th data-live-sort="net_tx_bps" class="rmm-live__num" title="Network bytes sent per second">Net out</th>
               <th class="rmm-live__num">Threads</th>
-              <th></th>
+              <th><span class="sr-only">Actions</span></th>
             </tr></thead>
-            <tbody data-live-proc-body><tr><td colspan="7" class="text-muted">Loading…</td></tr></tbody>
+            <tbody data-live-proc-body><tr><td colspan="11" class="text-muted">Loading…</td></tr></tbody>
           </table>
         </div>
+        <p class="rmm-live__hint">Disk and network show each process's activity per second since the last refresh. Network covers TCP traffic on Windows and Linux, and all traffic on macOS. A dash means the device or agent version cannot report it.</p>
       </section>
 
       {# Services #}

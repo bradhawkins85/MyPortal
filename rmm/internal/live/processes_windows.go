@@ -8,7 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var procGetProcessMemoryInfo = kernel32.NewProc("K32GetProcessMemoryInfo")
+var (
+	procGetProcessMemoryInfo = kernel32.NewProc("K32GetProcessMemoryInfo")
+	procGetProcessIoCounters = kernel32.NewProc("GetProcessIoCounters")
+)
 
 type processMemoryCounters struct {
 	CB                         uint32
@@ -79,6 +82,13 @@ func readProcesses() ([]Process, error) {
 			counters.CB = uint32(unsafe.Sizeof(counters))
 			if ok, _, _ := procGetProcessMemoryInfo.Call(uintptr(handle), uintptr(unsafe.Pointer(&counters)), uintptr(counters.CB)); ok != 0 {
 				proc.MemoryBytes = uint64(counters.WorkingSetSize)
+			}
+			// The process's read and write counts, as Process Explorer shows
+			// them: file and device I/O, which is mostly disk.
+			var io windows.IO_COUNTERS
+			if ok, _, _ := procGetProcessIoCounters.Call(uintptr(handle), uintptr(unsafe.Pointer(&io))); ok != 0 {
+				proc.io = diskIO{read: io.ReadTransferCount, write: io.WriteTransferCount}
+				proc.ioKnown = true
 			}
 			buf := make([]uint16, windows.MAX_LONG_PATH)
 			size := uint32(len(buf))

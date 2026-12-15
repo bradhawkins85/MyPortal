@@ -39,7 +39,20 @@ that shell.
 
 ### Task manager
 
-Every running process with its CPU and memory use, owner and thread count.
+Every running process with its CPU and memory use, disk reads and writes,
+network traffic in and out, owner and thread count. Disk and network are shown
+per second since the last refresh, so sort by them to find the process that is
+busy right now.
+
+- **Disk read / Disk write** — bytes the process read from or wrote to disk.
+  On Windows this is the process's file and device I/O, as Process Explorer
+  shows it.
+- **Net in / Net out** — bytes the process received and sent. On Windows and
+  Linux this counts TCP traffic; on macOS it counts all traffic. On Windows a
+  connection is counted from the first time the task manager sees it.
+
+A dash means the device, or an older agent version, cannot report the value.
+
 Filter by name, PID or user, sort any column, and **End** a process — with a
 prompt to end its child processes too. Core operating-system processes and the
 agent itself cannot be ended.
