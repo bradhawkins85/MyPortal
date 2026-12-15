@@ -141,10 +141,21 @@
           <button type="button" class="button button--secondary button--small" data-live-proc-refresh>Refresh</button>
         </div>
         <div class="rmm-live__table-wrap">
-          <table class="table rmm-live__table" data-live-proc-table>
+          <table class="table rmm-live__table rmm-live__table--procs" data-live-proc-table>
+            {# Fixed widths, so values changing on each refresh never move the columns. #}
+            <colgroup>
+              <col class="rmm-live__col-name">
+              <col class="rmm-live__col-pid">
+              <col class="rmm-live__col-user">
+              <col class="rmm-live__col-cpu">
+              <col class="rmm-live__col-mem">
+              <col class="rmm-live__col-rate" span="4">
+              <col class="rmm-live__col-threads">
+              <col class="rmm-live__col-actions">
+            </colgroup>
             <thead><tr>
               <th data-live-sort="name">Name</th>
-              <th data-live-sort="pid">PID</th>
+              <th data-live-sort="pid" class="rmm-live__num">PID</th>
               <th data-live-sort="user">User</th>
               <th data-live-sort="cpu_percent" class="rmm-live__num">CPU %</th>
               <th data-live-sort="memory_bytes" class="rmm-live__num">Memory</th>
