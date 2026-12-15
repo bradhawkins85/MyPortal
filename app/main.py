@@ -5643,6 +5643,24 @@ async def m365_diagnostics_page(request: Request):
             required_access = await m365_service.diagnose_required_m365_access(company_id)
         except m365_service.M365Error as exc:
             required_access = {"all_ok": False, "error": str(exc), "resources": [], "directory_roles": []}
+        if (required_access or {}).get("all_ok") and connection_health["state"] == "degraded":
+            # The live check proves access was repaired, but the stored
+            # permission results (which drive the health state here and the
+            # companies table) predate the repair.  Refresh them now so the
+            # company no longer reads as degraded or needing re-consent.
+            try:
+                last_results = await m365_service.check_enterprise_app_permissions(company_id)
+            except m365_service.M365Error as exc:
+                log_error(
+                    "M365 permission re-check failed on diagnostics load",
+                    company_id=company_id,
+                    error=str(exc),
+                )
+            else:
+                connection_health = build_connection_health(
+                    credentials, active=active_connection, pending=pending_connection,
+                    permission_results=last_results,
+                )
 
     permission_status_counts = {"total": 0, "pass": 0, "fail": 0, "unavailable": 0}
     for resource in (required_access or {}).get("resources", []):
@@ -7156,6 +7174,16 @@ async def m365_callback(request: Request, code: str | None = None, state: str | 
                 else "Permissions and Purview configuration repaired and re-checked"
             ),
             variant="warning" if problems else "success",
+        )
+    # Consent may have repaired permissions, so refresh the stored results that
+    # drive connection health and the companies table's consent status.
+    try:
+        await m365_service.check_enterprise_app_permissions(company_id)
+    except Exception as exc:  # noqa: BLE001 - must not block the connection
+        log_error(
+            "M365 permission re-check failed after consent",
+            company_id=company_id,
+            error=str(exc),
         )
     if problems:
         return await _complete_connect_with_scc_consent(
