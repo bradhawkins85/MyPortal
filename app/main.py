@@ -232,6 +232,7 @@ from app.services import user_m365_contacts as user_m365_contacts_service
 from app.services import m365_oauth_transactions
 from app.services import rag_relationships as rag_relationship_service
 from app.services import m365 as m365_service
+from app.services import m365_access_copy as m365_access_copy_service
 from app.services import m365_sync_schedule as m365_sync_schedule_service
 from app.services.m365_connection_health import build_connection_health
 from app.repositories import m365_connections as m365_connection_repo
@@ -5348,6 +5349,118 @@ async def get_m365_mailbox_permissions(request: Request, upn: str):
             {"error": "Unable to retrieve mailbox permissions at this time."},
             status_code=503,
         )
+
+
+def _find_known_user_mailbox(user_mbs: list[dict[str, Any]], upn: str) -> dict[str, Any] | None:
+    wanted = str(upn or "").strip().lower()
+    if not wanted:
+        return None
+    return next(
+        (mb for mb in user_mbs if str(mb.get("user_principal_name") or "").strip().lower() == wanted),
+        None,
+    )
+
+
+@app.get("/m365/mailboxes/access-profile", response_class=JSONResponse, tags=["Microsoft 365"])
+async def get_m365_user_access_profile(request: Request, upn: str):
+    """Return the groups and shared mailboxes a user mailbox has access to.
+
+    ``groups`` lists direct group memberships (with ``kind``, ``copyable`` and
+    a plain-language ``blocked_reason`` when the membership cannot be copied);
+    ``mailboxes`` lists mailboxes the user holds FullAccess to. Requires
+    user-mailbox read access; the UPN must be a known user mailbox.
+    """
+    user, membership, _, company_id, redirect = await _load_m365_mailbox_api_context(request)
+    if redirect:
+        return JSONResponse({"error": "Authentication required"}, status_code=401)
+    _require_mailbox_capability(_m365_mailbox_capabilities(user, membership), "user_read")
+    mailbox = _find_known_user_mailbox(await m365_service.get_user_mailboxes(company_id), upn)
+    if mailbox is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
+    try:
+        profile = await m365_access_copy_service.get_access_profile(
+            company_id, mailbox["user_principal_name"]
+        )
+    except m365_service.M365Error:
+        logger.exception("Failed to load M365 access profile for UPN %s", upn)
+        return JSONResponse(
+            {"error": "Unable to load this user's groups and mailbox access at this time."},
+            status_code=503,
+        )
+    return JSONResponse(profile)
+
+
+@app.post("/m365/mailboxes/copy-access", response_class=JSONResponse, tags=["Microsoft 365"])
+async def copy_m365_user_access(request: Request):
+    """Copy selected group memberships and mailbox access from one user to another.
+
+    Body: ``source_upn``, ``target_upn``, ``group_ids`` (list) and
+    ``mailbox_emails`` (list). Both users must be known user mailboxes in the
+    active company. Only access the source user currently holds is applied.
+    Returns per-item results (``added``, ``already``, ``skipped``, ``failed``).
+    Requires user-mailbox write access.
+    """
+    user, membership, _, company_id, redirect = await _load_m365_mailbox_api_context(request)
+    if redirect:
+        return JSONResponse({"error": "Authentication required"}, status_code=401)
+    _require_mailbox_capability(_m365_mailbox_capabilities(user, membership), "user_write")
+    try:
+        body = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    def _string_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item).strip() for item in value if isinstance(item, str) and item.strip()][:500]
+
+    group_ids = _string_list(body.get("group_ids"))
+    mailbox_emails = _string_list(body.get("mailbox_emails"))
+    if not group_ids and not mailbox_emails:
+        return JSONResponse({"error": "Select at least one group or mailbox to copy."}, status_code=400)
+
+    user_mbs = await m365_service.get_user_mailboxes(company_id)
+    source = _find_known_user_mailbox(user_mbs, str(body.get("source_upn") or ""))
+    target = _find_known_user_mailbox(user_mbs, str(body.get("target_upn") or ""))
+    if source is None or target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mailbox not found")
+    if source["user_principal_name"].lower() == target["user_principal_name"].lower():
+        return JSONResponse({"error": "Choose a different user to copy access to."}, status_code=400)
+
+    try:
+        result = await m365_access_copy_service.copy_access(
+            company_id,
+            source_upn=source["user_principal_name"],
+            target_upn=target["user_principal_name"],
+            group_ids=group_ids,
+            mailbox_emails=mailbox_emails,
+        )
+    except m365_service.M365Error:
+        logger.exception("Failed to copy M365 access from %s", source["user_principal_name"])
+        return JSONResponse(
+            {"error": "Unable to copy access at this time. Nothing further was changed."},
+            status_code=503,
+        )
+
+    await audit_service.record(
+        action="m365.mailbox.access_copied",
+        request=request,
+        user_id=int(user["id"]),
+        entity_type="company",
+        entity_id=company_id,
+        after={
+            "groups_added": [g["display_name"] for g in result["groups"] if g["status"] == "added"],
+            "mailboxes_added": [m["email"] for m in result["mailboxes"] if m["status"] == "added"],
+        },
+        metadata={
+            "source_upn": source["user_principal_name"],
+            "target_upn": target["user_principal_name"],
+            "summary": result["summary"],
+        },
+    )
+    return JSONResponse(result)
 
 
 @app.post("/m365/mailboxes/permissions/request", response_class=JSONResponse, tags=["Microsoft 365"])

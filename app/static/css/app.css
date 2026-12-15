@@ -25816,3 +25816,248 @@ div.trx-line {
     grid-template-columns: 1fr;
   }
 }
+
+/* M365 user mailboxes – groups & access copy (.mca-*) */
+body.mca-modal-open {
+  overflow: hidden;
+}
+
+.mca-editor.modal__panel--wide {
+  width: min(96vw, 64rem);
+  max-height: min(92vh, 56rem);
+}
+
+.mca-modal [hidden] {
+  display: none !important;
+}
+
+.mca-eyebrow {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hf-muted);
+}
+
+.mca-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
+.mca-editor__body.modal__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  align-items: start;
+  gap: calc(var(--space-gap-roomy) * 2);
+  flex: 1 1 auto;
+}
+
+.mca-editor__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  min-width: 0;
+}
+
+.mca-toolbar {
+  display: flex;
+  gap: var(--space-gap-tight);
+  align-items: center;
+}
+
+.mca-toolbar .form-input {
+  flex: 1 1 auto;
+}
+
+.mca-toolbar .button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.mca-section + .mca-section {
+  margin-top: var(--space-gap-roomy);
+}
+
+.mca-section__title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 1rem;
+}
+
+.mca-section__help {
+  margin: 0.25rem 0 var(--space-gap-tight);
+  font-size: 0.85rem;
+  color: var(--hf-muted);
+}
+
+.mca-count {
+  min-width: 1.35rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.35rem;
+  text-align: center;
+  color: var(--hf-copy);
+  background: color-mix(in srgb, var(--hf-muted) 18%, transparent);
+}
+
+.mca-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  overflow: hidden;
+}
+
+.mca-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  padding: 0.6rem 0.85rem;
+  cursor: pointer;
+}
+
+.mca-item + .mca-item {
+  border-top: 1px solid var(--hf-line-soft);
+}
+
+.mca-item:hover {
+  background: color-mix(in srgb, var(--hf-muted) 8%, transparent);
+}
+
+.mca-item.is-blocked {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.mca-item__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mca-item__title {
+  font-weight: 600;
+  color: var(--hf-copy-strong);
+}
+
+.mca-item__detail {
+  font-size: 0.8rem;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
+.mca-item__note {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--hf-warning);
+}
+
+.mca-item__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  justify-content: flex-end;
+}
+
+.mca-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--hf-copy);
+  background: color-mix(in srgb, var(--hf-muted) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hf-line);
+}
+
+.mca-empty,
+.mca-empty-search {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--hf-muted);
+}
+
+.mca-aside {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+}
+
+.mca-aside .form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.mca-aside .form-help {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--hf-muted);
+}
+
+.mca-summary {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--hf-copy);
+}
+
+.mca-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.mca-results__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.mca-results__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mca-editor__footer {
+  flex: 0 0 auto;
+  align-items: center;
+  margin: 0 !important;
+}
+
+.mca-editor__spacer {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 900px) {
+  .mca-editor__body.modal__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mca-aside {
+    position: static;
+  }
+}
