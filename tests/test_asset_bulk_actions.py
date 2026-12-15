@@ -147,3 +147,18 @@ async def test_company_agent_details_name_each_agent(sqlite_db):
     _, agent = await _enrol(sqlite_db)
     details = await rmm_routes.company_agent_details(1)
     assert details[10]["agent_id"] == agent["id"]
+
+
+def test_page_actions_sit_beside_bulk_actions_and_hold_create_asset():
+    html = _block("header_title").render(**_values())
+    group = html.split('class="header-actions asset-header-actions"', 1)[1]
+    assert group.index('id="asset-bulk-actions"') < group.index('id="asset-page-actions"')
+    menu = group.split('id="asset-page-actions"', 1)[1]
+    assert 'href="/assets/new"' in menu and "Create asset" in menu
+    assert 'button--primary' not in html.split('id="asset-page-actions"', 1)[0].split('asset-header-actions', 1)[1].split('asset-bulk-actions', 1)[0]
+
+
+def test_page_actions_without_write_access_omit_create_asset():
+    html = _block("header_title").render(**_values(can_write_assets=False, can_bulk_actions=False))
+    assert 'id="asset-page-actions"' in html
+    assert "/assets/new" not in html
