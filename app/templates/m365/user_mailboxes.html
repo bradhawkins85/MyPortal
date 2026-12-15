@@ -202,8 +202,8 @@
   {% if mailboxes %}
   {% set copy_access_users = [] %}
   {% for mb in mailboxes %}{% set _ = copy_access_users.append({"upn": mb.user_principal_name, "name": mb.display_name or mb.user_principal_name}) %}{% endfor %}
-  <script type="application/json" data-copy-access-config>{{ {"canCopy": mailbox_capabilities.user_write, "csrfToken": csrf_token or "", "users": copy_access_users} | tojson }}</script>
-  <div class="modal mca-modal" id="copy-access-modal" role="dialog" aria-modal="true" aria-labelledby="mca-title" hidden>
+  <div class="modal mca-modal" id="copy-access-modal" role="dialog" aria-modal="true" aria-labelledby="mca-title" hidden
+    data-copy-access-config='{{ {"canCopy": mailbox_capabilities.user_write, "csrfToken": csrf_token or "", "users": copy_access_users} | tojson | e }}'>
     <form class="modal__panel modal__panel--wide mca-editor" data-mca-form novalidate>
       <header class="modal__header">
         <div>

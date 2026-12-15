@@ -15,10 +15,10 @@
   };
 
   function readConfig() {
-    var node = document.querySelector('script[data-copy-access-config]');
+    var node = document.querySelector('[data-copy-access-config]');
     if (!node) return null;
     try {
-      return JSON.parse(node.textContent || '{}');
+      return JSON.parse(node.getAttribute('data-copy-access-config') || '{}');
     } catch (error) {
       return null;
     }
