@@ -216,6 +216,9 @@
     if (link.getAttribute('aria-current') === 'true') {
       return;
     }
+    if (settingsDirty() && !window.confirm('You have unsaved script settings. Leave without saving?')) {
+      return;
+    }
     loadPanel(scriptIdFrom(link.href));
   });
 
@@ -423,7 +426,69 @@
     });
   }
 
+  // ------------------------------------------------------------------ //
+  // Script settings: one form, saved from the sticky save bar
+  // ------------------------------------------------------------------ //
+
+  let settingsDirty = () => false;
+  let settingsSubmitting = false;
+
+  function initSettingsForm() {
+    settingsDirty = () => false;
+    settingsSubmitting = false;
+    const form = detail.querySelector('[data-rmm-settings-form]');
+    const savebar = detail.querySelector('[data-rmm-savebar]');
+    if (!form || !savebar) {
+      return;
+    }
+    const count = savebar.querySelector('[data-rmm-savebar-count]');
+    const discard = savebar.querySelector('[data-rmm-settings-discard]');
+    const fields = Array.from(form.elements).filter((element) =>
+      element.matches('input, select, textarea') && element.name && element.name !== '_csrf');
+    const valueOf = (element) => (element.type === 'checkbox' || element.type === 'radio' ? element.checked : element.value);
+    const initial = new Map(fields.map((element) => [element, valueOf(element)]));
+    const dirtyFields = () => fields.filter((element) => valueOf(element) !== initial.get(element));
+
+    function refresh() {
+      const dirty = dirtyFields().length;
+      savebar.hidden = dirty === 0;
+      if (count) {
+        count.textContent = dirty === 1 ? '1 unsaved change' : dirty + ' unsaved changes';
+      }
+    }
+
+    fields.forEach((element) => {
+      element.addEventListener('input', refresh);
+      element.addEventListener('change', refresh);
+    });
+    if (discard) {
+      discard.addEventListener('click', () => {
+        fields.forEach((element) => {
+          if (element.type === 'checkbox' || element.type === 'radio') {
+            element.checked = initial.get(element);
+          } else {
+            element.value = initial.get(element);
+          }
+        });
+        refresh();
+      });
+    }
+    form.addEventListener('submit', (event) => {
+      queueMicrotask(() => { settingsSubmitting = !event.defaultPrevented; });
+    });
+    settingsDirty = () => !settingsSubmitting && dirtyFields().length > 0;
+    refresh();
+  }
+
+  window.addEventListener('beforeunload', (event) => {
+    if (settingsDirty()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
   function initPanel() {
+    initSettingsForm();
     initFileEditor();
     detail.querySelectorAll('[data-utc]').forEach((node) => {
       node.textContent = formatDate(node.getAttribute('data-utc'));

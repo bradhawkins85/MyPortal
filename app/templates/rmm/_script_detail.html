@@ -41,22 +41,18 @@
       </dl>
       <p>Platforms: {{ script.platform_labels | join(', ') if script.platform_labels else 'None (disabled on all devices)' }}</p>
       {% if is_super_admin %}
-      <form method="post" action="/rmm/scripts/{{ script.id }}/timeout">
+      <form method="post" action="/rmm/scripts/{{ script.id }}/settings" class="rmm-settings" id="rmm-script-settings-form" data-rmm-settings-form>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <label class="form-label" for="rmm-script-timeout">Execution timeout (minutes)</label>
-        <input class="form-input" id="rmm-script-timeout" name="timeout_minutes" type="number" min="1" max="240" step="1" required value="{{ [script.default_timeout_seconds // 60, 1] | max }}" aria-describedby="rmm-script-timeout-help">
-        <p class="form-help" id="rmm-script-timeout-help">How long this script can execute after the agent collects it, from 1 to 240 minutes. The device stops it if it runs longer. Technicians can override this when running or scheduling. Changes apply to newly queued runs.</p>
-        <button type="submit" class="button button--ghost button--small">Save execution timeout</button>
-      </form>
-      <form method="post" action="/rmm/scripts/{{ script.id }}/queue-timeout">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <label class="form-label" for="rmm-script-queue-timeout">Offline wait timeout (minutes)</label>
-        <input class="form-input" id="rmm-script-queue-timeout" name="queue_timeout_minutes" type="number" min="0" max="35791394" step="1" required value="{{ (script.default_queue_timeout_seconds or 0) // 60 }}" aria-describedby="rmm-script-queue-timeout-help">
-        <p class="form-help" id="rmm-script-queue-timeout-help">How long this script may wait for an offline agent to collect it. Enter 0 for Forever, or at least 1 minute (for example, 300 for five hours). Technicians can override this when running or scheduling. The execution timeout starts separately when the agent collects the script.</p>
-        <button type="submit" class="button button--ghost button--small">Save offline wait timeout</button>
-      </form>
-      <form method="post" action="/rmm/scripts/{{ script.id }}/platforms">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div class="form-field">
+          <label class="form-label" for="rmm-script-timeout">Execution timeout (minutes)</label>
+          <input class="form-input" id="rmm-script-timeout" name="timeout_minutes" type="number" min="1" max="240" step="1" required value="{{ [script.default_timeout_seconds // 60, 1] | max }}" aria-describedby="rmm-script-timeout-help">
+          <p class="form-help" id="rmm-script-timeout-help">How long this script can execute after the agent collects it, from 1 to 240 minutes. The device stops it if it runs longer. Technicians can override this when running or scheduling. Changes apply to newly queued runs.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="rmm-script-queue-timeout">Offline wait timeout (minutes)</label>
+          <input class="form-input" id="rmm-script-queue-timeout" name="queue_timeout_minutes" type="number" min="0" max="35791394" step="1" required value="{{ (script.default_queue_timeout_seconds or 0) // 60 }}" aria-describedby="rmm-script-queue-timeout-help">
+          <p class="form-help" id="rmm-script-queue-timeout-help">How long this script may wait for an offline agent to collect it. Enter 0 for Forever, or at least 1 minute (for example, 300 for five hours). Technicians can override this when running or scheduling. The execution timeout starts separately when the agent collects the script.</p>
+        </div>
         <fieldset class="form-field">
           <legend class="form-label">Allowed platforms</legend>
           {% for key, label in script_platforms.items() %}
@@ -64,10 +60,6 @@
           {% endfor %}
           <p class="form-help">Only matching devices can run this script manually, on a schedule or during onboarding. Clear all platforms to prevent execution. Shell requirements still apply.</p>
         </fieldset>
-        <button type="submit" class="button button--ghost button--small">Save platforms</button>
-      </form>
-      <form method="post" action="/rmm/scripts/{{ script.id }}/execution">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="form-field">
           <label class="form-label" for="rmm-execution-mode">Execution mode</label>
           <select class="form-input" id="rmm-execution-mode" name="execution_mode" aria-describedby="rmm-execution-help">
@@ -77,10 +69,6 @@
           </select>
           <p class="form-help" id="rmm-execution-help">Sequential runs alone. Parallel runs share up to four slots and wait behind sequential scripts. Run Anyway bypasses the queue and runs regardless of other scripts, for independent tasks or urgent actions such as rebooting. Run Anyway requires an updated agent. Onboarding always runs in sequence. Changes apply to newly queued runs.</p>
         </div>
-        <button type="submit" class="button button--ghost button--small">Save execution setting</button>
-      </form>
-      <form method="post" action="/rmm/scripts/{{ script.id }}/run-as">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="form-field">
           <label class="form-label" for="rmm-script-run-as">Default Run As</label>
           <select class="form-input" id="rmm-script-run-as" name="run_as" aria-describedby="rmm-script-run-as-help">
@@ -89,15 +77,11 @@
           </select>
           <p class="form-help" id="rmm-script-run-as-help">The account this script runs as unless a technician chooses otherwise. Use Logged in user for scripts that change the signed-in person's settings, profile or drive mappings; those runs fail if nobody is signed in and need an updated agent. Rules, tray menu items and ticket automations that do not choose also use this. Existing schedules and onboarding steps keep the account they were saved with.</p>
         </div>
-        <button type="submit" class="button button--ghost button--small">Save Run As</button>
-      </form>
-      <form method="post" action="/rmm/scripts/{{ script.id }}/default-offboarding">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div class="form-field">
           <label class="form-checkbox" for="rmm-script-default-offboarding"><span><input type="checkbox" id="rmm-script-default-offboarding" name="is_default_offboarding"{% if script.is_default_offboarding %} checked{% endif %} aria-describedby="rmm-script-default-offboarding-help"> Default offboarding script</span></label>
           <p class="form-help" id="rmm-script-default-offboarding-help">Preselected as the offboarding script when a technician uninstalls the agents from a device, so it is not forgotten. They can still choose another script or none. {{ 'Replaces any other default for this company; it wins over the default for all companies.' if script.scope == 'company' else 'Replaces any other default for all companies; a company with its own default uses that instead.' }} Its inputs need default values to run here.</p>
         </div>
-        <button type="submit" class="button button--ghost button--small">Save offboarding default</button>
+        <noscript><button type="submit" class="button button--primary">Save changes</button></noscript>
       </form>
       {% endif %}
     </div>
@@ -301,4 +285,12 @@
 {% endfor %}</code></pre>
     </div>
   </section>
+  {% if is_super_admin %}
+  <div class="ce-savebar rmm-savebar" data-rmm-savebar role="region" aria-label="Unsaved script settings" hidden>
+    <p class="ce-savebar__text" aria-live="polite"><strong data-rmm-savebar-count>Unsaved changes</strong> <span class="text-muted">in script settings</span></p>
+    <span class="ae-savebar__spacer" aria-hidden="true"></span>
+    <button type="button" class="button button--ghost" data-rmm-settings-discard>Discard</button>
+    <button type="submit" class="button button--primary" form="rmm-script-settings-form">Save changes</button>
+  </div>
+  {% endif %}
 </div>
