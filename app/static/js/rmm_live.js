@@ -544,6 +544,10 @@
     let sortKey = 'cpu_percent';
     let sortDir = -1;
     let timer = null;
+    const NUMERIC_KEYS = new Set(['pid', 'cpu_percent', 'memory_bytes', 'disk_read_bps', 'disk_write_bps', 'net_rx_bps', 'net_tx_bps']);
+    const numberOr = (value, fallback) => (typeof value === 'number' && isFinite(value) ? value : fallback);
+    // Older agents do not send disk or network rates; show those as a dash.
+    const fmtRate = (value) => (typeof value === 'number' && isFinite(value) ? h.fmtBytes(Math.max(value, 0)) + '/s' : '—');
 
     function render() {
       const query = (filter.value || '').toLowerCase();
@@ -551,12 +555,13 @@
         .filter((p) => !query || (p.name || '').toLowerCase().includes(query) || String(p.pid).includes(query) || (p.user || '').toLowerCase().includes(query))
         .sort((a, b) => {
           const x = a[sortKey], y = b[sortKey];
-          if (typeof x === 'number') return (x - y) * sortDir;
+          // A rate the device cannot report sorts below every known value.
+          if (NUMERIC_KEYS.has(sortKey)) return (numberOr(x, -1) - numberOr(y, -1)) * sortDir;
           return String(x || '').localeCompare(String(y || '')) * sortDir;
         })
         .slice(0, 500);
       body.innerHTML = '';
-      if (!rows.length) { body.innerHTML = '<tr><td colspan="7" class="text-muted">No processes match.</td></tr>'; return; }
+      if (!rows.length) { body.innerHTML = '<tr><td colspan="11" class="text-muted">No processes match.</td></tr>'; return; }
       const frag = document.createDocumentFragment();
       rows.forEach((p) => {
         const tr = document.createElement('tr');
@@ -568,6 +573,10 @@
           '<td>' + escapeHtml(p.user || '') + '</td>' +
           '<td class="rmm-live__num">' + (Number(p.cpu_percent) || 0).toFixed(1) + '</td>' +
           '<td class="rmm-live__num">' + escapeHtml(h.fmtBytes(p.memory_bytes)) + '</td>' +
+          '<td class="rmm-live__num">' + escapeHtml(fmtRate(p.disk_read_bps)) + '</td>' +
+          '<td class="rmm-live__num">' + escapeHtml(fmtRate(p.disk_write_bps)) + '</td>' +
+          '<td class="rmm-live__num">' + escapeHtml(fmtRate(p.net_rx_bps)) + '</td>' +
+          '<td class="rmm-live__num">' + escapeHtml(fmtRate(p.net_tx_bps)) + '</td>' +
           '<td class="rmm-live__num">' + escapeHtml(String(p.threads || '')) + '</td>' +
           '<td class="rmm-live__num"></td>';
         const actions = tr.lastChild;
@@ -584,7 +593,7 @@
         const result = await client.request('process.list');
         processes = result.processes || [];
         render();
-      } catch (err) { if (client.state.connected) body.innerHTML = '<tr><td colspan="7" class="text-muted">' + escapeHtml(err.message) + '</td></tr>'; }
+      } catch (err) { if (client.state.connected) body.innerHTML = '<tr><td colspan="11" class="text-muted">' + escapeHtml(err.message) + '</td></tr>'; }
     }
     async function endProcess(p) {
       const tree = p.name && confirmEndTree(p);

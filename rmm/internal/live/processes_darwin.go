@@ -1,10 +1,13 @@
 package live
 
 import (
+	"encoding/binary"
 	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
+	"unsafe"
 )
 
 // readProcesses uses ps, which reports each process's recent CPU share
@@ -17,6 +20,9 @@ func readProcesses() ([]Process, error) {
 	procs := parsePsProcesses(out)
 	if len(procs) == 0 {
 		return nil, errors.New("ps listed no processes")
+	}
+	for i := range procs {
+		procs[i].io, procs[i].ioKnown = processDiskIO(procs[i].PID)
 	}
 	return procs, nil
 }
@@ -43,4 +49,27 @@ func parsePsProcesses(text string) []Process {
 		})
 	}
 	return procs
+}
+
+const (
+	procInfoCallPIDRusage = 9 // PROC_INFO_CALL_PIDRUSAGE
+	rusageInfoV2          = 2 // RUSAGE_INFO_V2
+	// Offsets of ri_diskio_bytesread and ri_diskio_byteswritten in
+	// struct rusage_info_v2.
+	rusageDiskRead  = 144
+	rusageDiskWrite = 152
+)
+
+// processDiskIO is proc_pid_rusage without cgo: the bytes the process has
+// read from and written to disk.
+func processDiskIO(pid int) (diskIO, bool) {
+	var buf [512]byte // larger than any rusage_info version
+	_, _, errno := syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoCallPIDRusage, uintptr(pid), rusageInfoV2, 0, uintptr(unsafe.Pointer(&buf[0])), 0)
+	if errno != 0 {
+		return diskIO{}, false
+	}
+	return diskIO{
+		read:  binary.LittleEndian.Uint64(buf[rusageDiskRead:]),
+		write: binary.LittleEndian.Uint64(buf[rusageDiskWrite:]),
+	}, true
 }

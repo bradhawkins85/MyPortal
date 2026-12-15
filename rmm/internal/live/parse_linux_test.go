@@ -1,6 +1,7 @@
 package live
 
 import (
+	"encoding/binary"
 	"testing"
 	"time"
 )
@@ -105,5 +106,43 @@ func TestReadDisksReportsConsistentSizes(t *testing.T) {
 		if disk.Total == 0 || disk.Used > disk.Total {
 			t.Fatalf("disk = %+v", disk)
 		}
+	}
+}
+
+func TestParseProcPIDIO(t *testing.T) {
+	text := "rchar: 900\nwchar: 800\nsyscr: 3\nsyscw: 2\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n"
+	io, ok := parseProcPIDIO(text)
+	if !ok || io.read != 4096 || io.write != 8192 {
+		t.Fatalf("io = %+v ok=%v", io, ok)
+	}
+	if _, ok := parseProcPIDIO("rchar: 1\n"); ok {
+		t.Fatal("a file without read_bytes and write_bytes should be unknown")
+	}
+}
+
+func TestParseInetDiagMsg(t *testing.T) {
+	msg := make([]byte, inetDiagMsgLen+4+tcpInfoBytesReceived+8)
+	binary.NativeEndian.PutUint32(msg[68:72], 4242)
+	attr := msg[inetDiagMsgLen:]
+	binary.NativeEndian.PutUint16(attr[0:2], uint16(len(attr)))
+	binary.NativeEndian.PutUint16(attr[2:4], inetDiagInfo)
+	binary.NativeEndian.PutUint64(attr[4+tcpInfoBytesAcked:], 1500)
+	binary.NativeEndian.PutUint64(attr[4+tcpInfoBytesReceived:], 64000)
+	inode, sock, ok := parseInetDiagMsg(msg)
+	if !ok || inode != 4242 || sock.TX != 1500 || sock.RX != 64000 {
+		t.Fatalf("inode=%d sock=%+v ok=%v", inode, sock, ok)
+	}
+	binary.NativeEndian.PutUint32(msg[68:72], 0)
+	if _, _, ok := parseInetDiagMsg(msg); ok {
+		t.Fatal("a socket without an inode has no owner to credit")
+	}
+}
+
+func TestSocketInode(t *testing.T) {
+	if inode, ok := socketInode("socket:[123456]"); !ok || inode != 123456 {
+		t.Fatalf("inode = %d ok=%v", inode, ok)
+	}
+	if _, ok := socketInode("/dev/null"); ok {
+		t.Fatal("a file is not a socket")
 	}
 }

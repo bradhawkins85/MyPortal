@@ -63,6 +63,9 @@ func readProcesses() ([]Process, error) {
 		if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
 			proc.Path = exe
 		}
+		if io, err := os.ReadFile(filepath.Join(dir, "io")); err == nil {
+			proc.io, proc.ioKnown = parseProcPIDIO(string(io))
+		}
 		procs = append(procs, proc)
 	}
 	if len(procs) == 0 {
@@ -100,6 +103,32 @@ func parseProcPIDStat(text string, pageSize uint64, boot time.Time) (Process, er
 		proc.Started = &started
 	}
 	return proc, nil
+}
+
+// parseProcPIDIO reads the bytes a process caused to be fetched from or
+// sent to storage, which excludes reads served from the page cache.
+func parseProcPIDIO(text string) (diskIO, bool) {
+	var io diskIO
+	found := 0
+	for _, line := range strings.Split(text, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch key {
+		case "read_bytes":
+			io.read = n
+			found++
+		case "write_bytes":
+			io.write = n
+			found++
+		}
+	}
+	return io, found == 2
 }
 
 func statusUID(text string) string {
