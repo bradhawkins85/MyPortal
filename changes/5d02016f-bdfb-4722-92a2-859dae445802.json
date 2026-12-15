@@ -1,0 +1,7 @@
+{
+  "guid": "5d02016f-bdfb-4722-92a2-859dae445802",
+  "occurred_at": "2026-12-15T08:06Z",
+  "change_type": "Fix",
+  "summary": "The task manager in RMM live tools now keeps its columns at a steady width, with disk and network rates shown to two decimal places, so the table no longer shifts around as the values refresh.",
+  "content_hash": "3d92377a7a6d2af35f58516a9413fa519225d3ae44d29ec3d4bf415c57e017fb"
+}

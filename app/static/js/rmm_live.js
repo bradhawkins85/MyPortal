@@ -533,6 +533,15 @@
     });
   }
 
+  // A byte rate always with two decimals, so its width stays steady as the
+  // value changes between refreshes.
+  function fmtRateValue(bytesPerSecond) {
+    const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
+    let value = Number(bytesPerSecond) || 0, unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+    return value.toFixed(2) + ' ' + units[unit];
+  }
+
   /* =====================================================================
      Task manager
      ===================================================================== */
@@ -547,7 +556,7 @@
     const NUMERIC_KEYS = new Set(['pid', 'cpu_percent', 'memory_bytes', 'disk_read_bps', 'disk_write_bps', 'net_rx_bps', 'net_tx_bps']);
     const numberOr = (value, fallback) => (typeof value === 'number' && isFinite(value) ? value : fallback);
     // Older agents do not send disk or network rates; show those as a dash.
-    const fmtRate = (value) => (typeof value === 'number' && isFinite(value) ? h.fmtBytes(Math.max(value, 0)) + '/s' : '—');
+    const fmtRate = (value) => (typeof value === 'number' && isFinite(value) ? fmtRateValue(Math.max(value, 0)) : '—');
 
     function render() {
       const query = (filter.value || '').toLowerCase();
@@ -570,7 +579,7 @@
           // Every value comes from the device, so even "numeric" fields are
           // coerced or escaped before they reach innerHTML.
           '<td class="rmm-live__num">' + escapeHtml(String(p.pid ?? '')) + '</td>' +
-          '<td>' + escapeHtml(p.user || '') + '</td>' +
+          '<td title="' + escapeHtml(p.user || '') + '">' + escapeHtml(p.user || '') + '</td>' +
           '<td class="rmm-live__num">' + (Number(p.cpu_percent) || 0).toFixed(1) + '</td>' +
           '<td class="rmm-live__num">' + escapeHtml(h.fmtBytes(p.memory_bytes)) + '</td>' +
           '<td class="rmm-live__num">' + escapeHtml(fmtRate(p.disk_read_bps)) + '</td>' +
