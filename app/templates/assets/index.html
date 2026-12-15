@@ -77,30 +77,35 @@
           {%- if rmm_actions %}{% set _ = bulk_actions.append({"label": "Uninstall agents", "variant": "danger", "icon": action_icons.ref("uninstall"), "attrs": {"data-asset-bulk": "uninstall", "data-asset-bulk-needs": "uninstall", "data-asset-uninstall": "", "data-asset-uninstall-name": "", "aria-haspopup": "dialog", "aria-controls": "asset-uninstall-modal", "disabled": true}}) %}{% endif -%}
           {%- set _ = bulk_actions.append({"label": "Delete assets", "variant": "danger", "icon": action_icons.ref("delete"), "attrs": {"data-asset-bulk": "delete", "data-asset-bulk-needs": "any", "disabled": true}}) -%}
         {%- endif -%}
+      {% endif %}
+    </div>
+    {#- Page actions sit beside Bulk actions; creating an asset is the first item. -#}
+    {%- set asset_actions = [] -%}
+    {%- if can_write_assets -%}
+      {%- set _ = asset_actions.append({"label": "Create asset", "type": "link", "href": "/assets/new"}) -%}
+      {%- set _ = asset_actions.append({"type": "section"}) -%}
+    {%- endif -%}
+    {%- if is_super_admin -%}
+      {%- set _ = asset_actions.append({"label": "Settings", "type": "link", "href": "/assets/settings"}) -%}
+      {%- set _ = asset_actions.append({"label": "CPU launch dates", "type": "link", "href": "/assets/cpu-launch-dates", "attrs": {"title": "Review the processor launch dates used to estimate each device's age"}}) -%}
+      {%- if show_tags %}{% set _ = asset_actions.append({"label": "Tags", "type": "link", "href": "/admin/tags"}) %}{% endif -%}
+    {%- endif -%}
+    {%- set _ = asset_actions.append({"label": "Network devices", "type": "link", "href": "/devices"}) -%}
+    {%- set _ = asset_actions.append({"label": "Integration health", "type": "link", "href": "/assets/integration-health"}) -%}
+    <div class="header-actions asset-header-actions">
+      {% if can_bulk_actions %}
         <div class="asset-bulk" data-asset-bulk-bar>
           <span class="asset-bulk__count" data-asset-bulk-count role="status" aria-live="polite">None selected</span>
           {{ page_header_overflow("asset-bulk-actions", "Bulk actions", bulk_actions) }}
         </div>
       {% endif %}
+      {{ page_header_overflow("asset-page-actions", "Actions", asset_actions) }}
     </div>
   </div>
 {% endblock %}
 
-{% block header_actions %}
-  {% from "macros/header.html" import page_header_actions %}
-  {% set asset_actions = [] %}
-  {% if can_write_assets %}
-    {% set _ = asset_actions.append({"label": "Create asset", "type": "link", "href": "/assets/new", "variant": "primary"}) %}
-  {% endif %}
-  {% if is_super_admin %}
-    {% set _ = asset_actions.append({"label": "Settings", "type": "link", "href": "/assets/settings"}) %}
-    {% set _ = asset_actions.append({"label": "CPU launch dates", "type": "link", "href": "/assets/cpu-launch-dates", "attrs": {"title": "Review the processor launch dates used to estimate each device's age"}}) %}
-    {% if show_tags %}{% set _ = asset_actions.append({"label": "Tags", "type": "link", "href": "/admin/tags"}) %}{% endif %}
-  {% endif %}
-  {% set _ = asset_actions.append({"label": "Network devices", "type": "link", "href": "/devices"}) %}
-  {% set _ = asset_actions.append({"label": "Integration health", "type": "link", "href": "/assets/integration-health"}) %}
-  {{ page_header_actions(asset_actions) }}
-{% endblock %}
+{#- Page actions render in the header bar beside Bulk actions (see header_title). -#}
+{% block header_actions %}{% endblock %}
 
 {% block content %}
 <div class="admin-grid admin-grid--columns">
