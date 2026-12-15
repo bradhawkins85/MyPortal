@@ -560,7 +560,7 @@
           <tr>
             <td data-label="Started"><a href="{{ check.url }}"><span data-utc="{{ check.created_at }}">{{ check.created_at }}</span></a></td>
             <td data-label="Status"><span class="status status--{{ {'completed': 'success', 'failed': 'error'}.get(check.status, 'processing') }}">{{ check.status_label }}</span></td>
-            <td data-label="Result">{% if check.overall_status %}<span class="status status--{{ {'healthy': 'success', 'attention': 'warning', 'critical': 'error'}.get(check.overall_status, 'neutral') }}">{{ check.overall_label }}</span>{% if check.health_score is not none %} {{ check.health_score }}/100{% endif %}{% else %}—{% endif %}</td>
+            <td data-label="Result">{% if check.overall_status %}<span class="status status--{{ check.overall_variant or 'neutral' }}">{{ check.overall_label }}</span>{% if check.health_score is not none %} {{ check.health_score }}/100{% endif %}{% else %}—{% endif %}</td>
             <td data-label="Summary">{{ (check.summary or check.error or check.stage_message or '') | truncate(160) }}</td>
           </tr>
           {% endfor %}

@@ -154,8 +154,11 @@ async def test_asset_page_lists_scripts_from_the_asset_company(monkeypatch):
     list_scripts = AsyncMock(return_value=[])
     monkeypatch.setattr(rmm_routes.rmm_repo, "list_scripts", list_scripts)
     monkeypatch.setattr(rmm_routes.rmm_repo, "get_asset_agent", AsyncMock(return_value=None))
+    default_script = AsyncMock(return_value=None)
+    monkeypatch.setattr(rmm_routes.rmm_repo, "default_offboarding_script_id", default_script)
 
     result = await rmm_routes.list_scripts_api(object(), asset_id=ASSET_ID)
 
-    assert result == {"scripts": []}
+    assert result == {"scripts": [], "default_offboarding_script_id": None}
+    default_script.assert_awaited_once_with(ASSET_COMPANY)
     list_scripts.assert_awaited_once_with(company_id=ASSET_COMPANY)

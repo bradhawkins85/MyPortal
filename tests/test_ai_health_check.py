@@ -1258,3 +1258,61 @@ def test_asset_actions_menu_offers_the_health_check_only_with_an_rmm_agent():
     form = source[source.index('<form id="asset-health-check-form"'):].split("</form>", 1)[0] + "</form>"
     rendered = env.from_string(form).render(asset={"id": 10}, csrf_token="test-csrf")
     assert 'method="post"' in rendered and "/rmm/assets/10/health-check" in rendered and "test-csrf" in rendered
+
+
+@pytest.mark.parametrize(
+    ("score", "overall", "expected"),
+    [
+        (100, "healthy", (100, "healthy")),
+        (100, "attention", (89, "attention")),
+        (100, "critical", (59, "critical")),
+        (80, "critical", (59, "critical")),
+        (93, "attention", (89, "attention")),
+        (40, "attention", (60, "attention")),
+        (85, "healthy", (90, "healthy")),
+        (100, None, (100, "healthy")),
+        (75, "unknown", (75, "attention")),
+        (10, "", (10, "critical")),
+        (None, "critical", (None, "critical")),
+    ],
+)
+def test_score_and_result_always_agree(score, overall, expected):
+    assert hc.reconcile(score, overall) == expected
+
+
+def test_score_bands_cover_every_score_once():
+    for value in range(0, 101):
+        status = hc.status_for_score(value)
+        low, high = hc.SCORE_BANDS[status]
+        assert low <= value <= high
+        assert hc.reconcile(value, status) == (value, status)
+
+
+def test_present_shows_a_matching_score_result_and_colour_for_older_rows():
+    row = {"id": 4, "status": "completed", "overall_status": "critical", "health_score": 100}
+    item = hc.present(row)
+    assert (item["health_score"], item["overall_status"], item["overall_label"], item["overall_variant"]) == (
+        59, "critical", "Critical", "danger")
+    item = hc.present({"id": 5, "status": "completed", "overall_status": "healthy", "health_score": 100})
+    assert (item["health_score"], item["overall_label"], item["overall_variant"]) == (100, "Healthy", "success")
+    item = hc.present({"id": 6, "status": "completed", "overall_status": "attention", "health_score": None})
+    assert (item["health_score"], item["overall_variant"]) == (None, "warning")
+    assert hc.present({"id": 7, "status": "failed", "overall_status": None, "health_score": None})["overall_variant"] == "neutral"
+
+
+@pytest.mark.anyio
+async def test_report_score_follows_the_ai_result(store, monkeypatch):
+    check_id = await repo.create(company_id=1, asset_id=10, tray_device_id=5, ticket_id=None, platform="windows",
+                                 model="m", allow_pawnio=False, requested_by_user_id=None)
+    await repo.update(check_id, status="analysing", snapshot=WINDOWS_SNAPSHOT, logs={"sources": []})
+    monkeypatch.setattr(hc, "evaluate_snapshot", lambda snapshot: [])
+
+    async def chat(llm, messages):
+        return json.dumps({"overall_status": "critical", "summary": "Kernel crashes every hour.", "areas": [],
+                           "findings": [], "steps": [], "required_logs": []})
+
+    monkeypatch.setattr(hc, "_chat", chat)
+    await hc.run_report(check_id)
+    check = await repo.get(check_id)
+    # No rule flags would score 100, but a critical result never shows a healthy score.
+    assert check["overall_status"] == "critical" and check["health_score"] == 59

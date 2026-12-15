@@ -7,8 +7,7 @@
 
 {% macro overall_chip(check) -%}
   {%- if check.overall_status -%}
-    {%- set variant = {"healthy": "success", "attention": "warning", "critical": "error"}.get(check.overall_status, "neutral") -%}
-    <span class="status status--{{ variant }}">{{ check.overall_label or check.overall_status }}</span>
+    <span class="status status--{{ check.overall_variant or 'neutral' }}">{{ check.overall_label or check.overall_status }}</span>
   {%- endif -%}
 {%- endmacro %}
 
