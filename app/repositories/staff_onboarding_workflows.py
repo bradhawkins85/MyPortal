@@ -1128,6 +1128,106 @@ async def list_due_script_step_runs(
     return [dict(row) for row in rows or []]
 
 
+async def get_workflow_suspension(execution_id: int, step_name: str) -> dict[str, Any] | None:
+    row = await db.fetch_one(
+        """
+        SELECT *
+        FROM staff_workflow_suspensions
+        WHERE execution_id = %s AND step_name = %s
+        """,
+        (execution_id, step_name),
+    )
+    return dict(row) if row else None
+
+
+async def get_waiting_workflow_suspension(execution_id: int) -> dict[str, Any] | None:
+    """The Suspend Until step an execution is still waiting on, if any."""
+    row = await db.fetch_one(
+        """
+        SELECT *
+        FROM staff_workflow_suspensions
+        WHERE execution_id = %s AND status = 'waiting'
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (execution_id,),
+    )
+    return dict(row) if row else None
+
+
+async def create_workflow_suspension(
+    *,
+    execution_id: int,
+    company_id: int,
+    staff_id: int,
+    step_name: str,
+    resume_at: datetime,
+) -> dict[str, Any]:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        INSERT INTO staff_workflow_suspensions
+            (execution_id, company_id, staff_id, step_name, resume_at, status, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, %s, 'waiting', %s, %s)
+        """,
+        (execution_id, company_id, staff_id, step_name, resume_at, now, now),
+    )
+    record = await get_workflow_suspension(execution_id, step_name)
+    if not record:
+        raise RuntimeError("Failed to record the workflow suspension")
+    return record
+
+
+async def finish_workflow_suspension(record_id: int) -> None:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        UPDATE staff_workflow_suspensions
+        SET status = 'resumed', resumed_at = %s, updated_at = %s
+        WHERE id = %s AND status = 'waiting'
+        """,
+        (now, now, record_id),
+    )
+
+
+async def cancel_waiting_workflow_suspensions(execution_id: int) -> None:
+    now = _utc_now_naive()
+    await db.execute(
+        """
+        UPDATE staff_workflow_suspensions
+        SET status = 'cancelled', updated_at = %s
+        WHERE execution_id = %s AND status = 'waiting'
+        """,
+        (now, execution_id),
+    )
+
+
+async def list_due_workflow_suspensions(
+    *, waiting_states: tuple[str, str], now_utc: datetime | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Suspend Until steps whose time has come, on executions still paused in
+    one of the two waiting states (onboarding and offboarding)."""
+    now = now_utc or _utc_now_naive()
+    onboarding_state, offboarding_state = waiting_states
+    rows = await db.fetch_all(
+        """
+        SELECT
+            s.*,
+            e.state AS execution_state,
+            e.current_step AS execution_current_step
+        FROM staff_workflow_suspensions AS s
+        INNER JOIN staff_onboarding_workflow_executions AS e ON e.id = s.execution_id
+        WHERE s.status = 'waiting'
+          AND s.resume_at <= %s
+          AND e.state IN (%s, %s)
+        ORDER BY s.resume_at ASC, s.id ASC
+        LIMIT %s
+        """,
+        (now, str(onboarding_state), str(offboarding_state), int(limit)),
+    )
+    return [dict(row) for row in rows or []]
+
+
 async def try_create_external_confirmation_idempotency(
     *,
     api_key_id: int,
