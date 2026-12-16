@@ -1029,6 +1029,16 @@ _OFFBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         ),
     },
     {
+        "type": "suspend_until",
+        "name": "Suspend Until",
+        "description": (
+            "Suspends the workflow, then resumes it automatically after a set time, at the offboarding "
+            "date and time, or at a specific date and time. Use it to give cloud services time to process "
+            "earlier changes, or to action part of an offboarding straight away (such as notifying external "
+            "parties) and finish the rest when the offboarding is due."
+        ),
+    },
+    {
         "type": "http_get",
         "name": "HTTP GET request",
         "description": "Calls an external endpoint with optional headers/query parameters and stores response variables.",
@@ -1191,6 +1201,15 @@ _ONBOARDING_STEP_CATALOG: list[dict[str, Any]] = [
         "description": (
             "Pauses the workflow until the generated webhook URL receives a POST callback with the matching postKey. "
             "Use this when an external automation must complete before the workflow continues."
+        ),
+    },
+    {
+        "type": "suspend_until",
+        "name": "Suspend Until",
+        "description": (
+            "Suspends the workflow, then resumes it automatically after a set time, on the staff member's "
+            "start date, or at a specific date and time. Use it to give cloud services time to process "
+            "earlier changes before the next steps run."
         ),
     },
     {
@@ -2481,6 +2500,60 @@ _WORKFLOW_STEP_FORM_SCHEMA: dict[str, dict[str, Any]] = {
             },
         ],
     },
+    "suspend_until": {
+        "fields": [
+            {
+                "name": "resume_mode",
+                "label": "Resume the workflow",
+                "type": "select",
+                "default": "duration",
+                "required": True,
+                "options": [
+                    {"value": "duration", "label": "After a set amount of time"},
+                    {"value": "scheduled_date", "label": "At the offboarding (or start) date and time"},
+                    {"value": "datetime", "label": "At a specific date and time"},
+                ],
+                "description": (
+                    "The offboarding date is the date and time chosen on the offboarding request, even when "
+                    "the request was actioned immediately. Onboarding workflows use the start date."
+                ),
+            },
+            {
+                "name": "duration_value",
+                "label": "Wait for",
+                "type": "number",
+                "default": 15,
+                "min": 1,
+                "max": 527040,
+                "required": False,
+                "description": "Used when resuming after a set amount of time.",
+            },
+            {
+                "name": "duration_unit",
+                "label": "Unit",
+                "type": "select",
+                "default": "minutes",
+                "required": False,
+                "options": [
+                    {"value": "minutes", "label": "Minutes"},
+                    {"value": "hours", "label": "Hours"},
+                    {"value": "days", "label": "Days"},
+                ],
+            },
+            {
+                "name": "resume_at",
+                "label": "Resume at",
+                "type": "text",
+                "default": "",
+                "required": False,
+                "description": (
+                    "Used when resuming at a specific date and time. A date and time in the company's "
+                    "time zone, or a workflow variable holding one."
+                ),
+                "example": "2027-01-31 17:00",
+            },
+        ],
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -2730,6 +2803,13 @@ _WORKFLOW_STEP_DESIGNER_META: dict[str, dict[str, Any]] = {
         "category": "flow",
         "outputs": [],
         "list_fields": ["expected_values"],
+    },
+    "suspend_until": {
+        "category": "flow",
+        "outputs": [
+            _out("suspended_until", "Suspended until (UTC)"),
+            _out("resumed_at", "Resumed at (UTC)"),
+        ],
     },
     "delete_staff_record": {
         "category": "records",

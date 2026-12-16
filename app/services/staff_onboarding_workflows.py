@@ -729,6 +729,19 @@ async def _escalate_stale_non_actionable_state(
         }
 
     execution = await workflow_repo.get_execution_by_staff_id(int(staff["id"]))
+    if (
+        execution
+        and onboarding_status
+        in {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL}
+        and await workflow_repo.get_waiting_workflow_suspension(int(execution["id"]))
+    ):
+        # A Suspend Until step waits on purpose; it is not stuck.
+        return {
+            "state": "ignored",
+            "reason": "suspended",
+            "required_state": f"{STATE_APPROVED}|{STATE_PROVISIONING}",
+            "current_state": onboarding_status or None,
+        }
     if execution and execution.get("helpdesk_ticket_id"):
         return {
             "state": "ignored",
@@ -4301,6 +4314,175 @@ async def _advance_script_step(
     return script_state
 
 
+SUSPEND_STEP_TYPE = "suspend_until"
+SUSPEND_MODE_DURATION = "duration"
+SUSPEND_MODE_SCHEDULED_DATE = "scheduled_date"
+SUSPEND_MODE_DATETIME = "datetime"
+_SUSPEND_UNIT_MINUTES = {"minutes": 1, "hours": 60, "days": 1440}
+_SUSPEND_MAX_MINUTES = 366 * 1440
+
+
+def _suspend_duration_minutes(step: Mapping[str, Any]) -> int:
+    unit = str(step.get("duration_unit") or "minutes").strip().lower()
+    if unit not in _SUSPEND_UNIT_MINUTES:
+        raise WorkflowStepError(f"Unsupported suspend duration unit: {unit}")
+    try:
+        amount = float(str(step.get("duration_value") or "").strip())
+    except ValueError:
+        raise WorkflowStepError(
+            "Suspend Until needs how long to wait, as a number"
+        ) from None
+    minutes = int(round(amount * _SUSPEND_UNIT_MINUTES[unit]))
+    if minutes <= 0:
+        raise WorkflowStepError("Suspend Until needs a wait longer than zero")
+    return min(minutes, _SUSPEND_MAX_MINUTES)
+
+
+def _scheduled_date_utc(
+    staff: Mapping[str, Any], *, direction: str, requested_timezone: str | None
+) -> datetime | None:
+    """The staff member's offboarding (or start) date and time in UTC.
+
+    Read in the request's timezone, as when the workflow itself is scheduled,
+    so a workflow actioned immediately can still suspend until that date."""
+    field = "date_offboarded" if direction == DIRECTION_OFFBOARDING else "date_onboarded"
+    value = _parse_datetime(staff.get(field))
+    if value is None:
+        return None
+    requested_zone, _zone_name = _resolve_timezone(requested_timezone)
+    return _to_utc_naive(value, requested_zone=requested_zone)
+
+
+def _resolve_suspend_until(
+    step: Mapping[str, Any],
+    *,
+    staff: Mapping[str, Any],
+    direction: str,
+    requested_timezone: str | None,
+    local_timezone: str | None,
+    now: datetime,
+) -> datetime:
+    """When a Suspend Until step reached ``now`` should resume, in naive UTC."""
+    mode = str(step.get("resume_mode") or SUSPEND_MODE_DURATION).strip().lower()
+    if mode == SUSPEND_MODE_DURATION:
+        return now + timedelta(minutes=_suspend_duration_minutes(step))
+    if mode == SUSPEND_MODE_SCHEDULED_DATE:
+        resume_at = _scheduled_date_utc(
+            staff, direction=direction, requested_timezone=requested_timezone
+        )
+        if resume_at is None:
+            label = "offboarding" if direction == DIRECTION_OFFBOARDING else "start"
+            raise WorkflowStepError(
+                f"Suspend Until cannot wait for the {label} date because the staff member has none"
+            )
+        return resume_at
+    if mode == SUSPEND_MODE_DATETIME:
+        raw = str(step.get("resume_at") or "").strip()
+        value = _parse_datetime(raw)
+        if value is None:
+            raise WorkflowStepError(
+                f"Suspend Until needs a valid date and time to resume at (got '{raw}')"
+            )
+        zone, _zone_name = _resolve_timezone(local_timezone)
+        return _to_utc_naive(value, requested_zone=zone)
+    raise WorkflowStepError(f"Unsupported Suspend Until mode: {mode}")
+
+
+def _suspend_status_text(resume_at: datetime, local_timezone: str | None) -> str:
+    zone, zone_name = _resolve_timezone(local_timezone)
+    if zone is not None and zone_name:
+        local = resume_at.replace(tzinfo=timezone.utc).astimezone(zone)
+        return f"Suspended until {local:%d %b %Y %H:%M} ({zone_name})"
+    return f"Suspended until {resume_at:%d %b %Y %H:%M} UTC"
+
+
+def _utc_iso(value: datetime) -> str:
+    return value.replace(microsecond=0).isoformat() + "Z"
+
+
+async def _advance_suspend_step(
+    *,
+    execution_id: int,
+    company_id: int,
+    staff: dict[str, Any],
+    step: Mapping[str, Any],
+    step_name: str,
+    direction: str,
+    vars_map: Mapping[str, Any],
+    request_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Suspend the workflow at this step until its resume time.
+
+    Returns ``{"state": "waiting", ...}`` while the time is still to come and
+    ``{"state": "succeeded", "outputs": ...}`` (logged) once it has passed."""
+    now = _utc_now_naive()
+    execution = await workflow_repo.get_execution_by_id(execution_id) or {}
+    requested_timezone = (
+        str(execution.get("requested_timezone") or "").strip() or None
+    )
+    # Times typed into the step are read in the company's time zone, else the
+    # time zone the request was made in.
+    local_timezone = (
+        str(vars_map.get("now.local.timezone") or "").strip() or requested_timezone
+    )
+    record = await workflow_repo.get_workflow_suspension(execution_id, step_name)
+    if record is None:
+        resume_at = _resolve_suspend_until(
+            step,
+            staff=staff,
+            direction=direction,
+            requested_timezone=requested_timezone,
+            local_timezone=local_timezone,
+            now=now,
+        )
+        if resume_at > now:
+            record = await workflow_repo.create_workflow_suspension(
+                execution_id=execution_id,
+                company_id=company_id,
+                staff_id=int(staff["id"]),
+                step_name=step_name,
+                resume_at=resume_at,
+            )
+            status_text = _suspend_status_text(resume_at, local_timezone)
+            await workflow_repo.append_step_log(
+                execution_id=execution_id,
+                step_name=step_name,
+                status="paused",
+                attempt=1,
+                request_payload={
+                    **request_payload,
+                    "pause_reason": "suspended",
+                    "resume_at": _utc_iso(resume_at),
+                },
+                response_payload={"message": status_text},
+            )
+            return {"state": "waiting", "resume_at": resume_at, "message": status_text}
+    else:
+        resume_at = _parse_datetime(record.get("resume_at")) or now
+        if str(record.get("status") or "") == "waiting":
+            if resume_at > now:
+                return {
+                    "state": "waiting",
+                    "resume_at": resume_at,
+                    "message": _suspend_status_text(resume_at, local_timezone),
+                }
+            await workflow_repo.finish_workflow_suspension(int(record["id"]))
+
+    outputs = {
+        "suspended_until": _utc_iso(resume_at),
+        "resumed_at": _utc_iso(now),
+    }
+    await workflow_repo.append_step_log(
+        execution_id=execution_id,
+        step_name=step_name,
+        status="success",
+        attempt=1,
+        request_payload=request_payload,
+        response_payload=outputs,
+    )
+    return {"state": "succeeded", "outputs": outputs}
+
+
 async def _prepare_held_webhook_checkpoints(
     *,
     execution_id: int,
@@ -4899,6 +5081,42 @@ async def _execute_policy_steps(
                         "confirmation_token": None,
                     }
                 response_payload = script_state["outputs"]
+            elif (
+                str(effective_precheck_step.get("type") or "").strip().lower()
+                == SUSPEND_STEP_TYPE
+            ):
+                suspend_state = await _advance_suspend_step(
+                    execution_id=execution_id,
+                    company_id=company_id,
+                    staff=staff,
+                    step=effective_precheck_step,
+                    step_name=step_name,
+                    direction=direction,
+                    vars_map=vars_map,
+                    request_payload=(
+                        request_payload
+                        if isinstance(request_payload, dict)
+                        else {"request": request_payload}
+                    ),
+                )
+                if suspend_state["state"] == "waiting":
+                    status_text = str(suspend_state["message"])
+                    await workflow_repo.update_execution_state(
+                        execution_id,
+                        state=waiting_external_state,
+                        current_step=f"{index}:{step_name}",
+                        last_error=status_text,
+                    )
+                    return {
+                        "paused": True,
+                        "pause_reason": "suspended",
+                        "current_step": f"{index}:{step_name}",
+                        "status_text": status_text,
+                        "step_name": step_name,
+                        "resume_at": _utc_iso(suspend_state["resume_at"]),
+                        "confirmation_token": None,
+                    }
+                response_payload = suspend_state["outputs"]
             else:
                 response_payload = await _attempt_step(
                     execution_id=execution_id,
@@ -5191,6 +5409,7 @@ async def _close_execution_waits(execution_id: int) -> None:
     try:
         await workflow_repo.cancel_pending_external_checkpoints(execution_id)
         await workflow_repo.cancel_waiting_script_step_runs(execution_id)
+        await workflow_repo.cancel_waiting_workflow_suspensions(execution_id)
     except Exception as exc:  # noqa: BLE001 - the outcome is recorded regardless
         log_warning(
             "Could not close a finished workflow's pending waits",
@@ -5990,6 +6209,44 @@ async def process_waiting_script_steps(*, limit: int = 20) -> dict[str, int]:
     return {"resumed": resumed, "skipped": skipped}
 
 
+async def process_due_suspended_steps(*, limit: int = 20) -> dict[str, int]:
+    """Resume workflows whose Suspend Until step has reached its resume time.
+
+    The workflow only resumes while it is still paused on that step, so a
+    workflow an admin resumed by hand is left alone."""
+    resumed = 0
+    skipped = 0
+    due = await workflow_repo.list_due_workflow_suspensions(
+        waiting_states=(STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL),
+        now_utc=_utc_now_naive(),
+        limit=limit,
+    )
+    for record in due:
+        execution_id = int(record["execution_id"])
+        if _external_checkpoint_step_name(
+            {"current_step": record.get("execution_current_step")}
+        ) != str(record.get("step_name") or ""):
+            continue
+        try:
+            await resume_staff_onboarding_workflow_after_external_confirmation(
+                company_id=int(record["company_id"]),
+                staff_id=int(record["staff_id"]),
+                execution_id=execution_id,
+                initiated_by_user_id=None,
+            )
+            resumed += 1
+        except Exception as exc:  # noqa: BLE001 - one workflow must not stop the rest
+            skipped += 1
+            log_error(
+                "Failed resuming suspended staff workflow",
+                execution_id=execution_id,
+                company_id=record.get("company_id"),
+                staff_id=record.get("staff_id"),
+                error=str(exc),
+            )
+    return {"resumed": resumed, "skipped": skipped}
+
+
 async def get_staff_workflow_status(staff_id: int) -> dict[str, Any] | None:
     execution = await workflow_repo.get_execution_by_staff_id(staff_id)
     if not execution:
@@ -6150,8 +6407,9 @@ async def resume_paused_workflow_execution(
         source="manual_resume",
         response_payload={"resumed_by_user_id": initiated_by_user_id},
     )
-    # Resuming by hand skips a Run Script step that is still waiting.
+    # Resuming by hand skips a Run Script or Suspend Until step that is still waiting.
     await workflow_repo.cancel_waiting_script_step_runs(execution_id)
+    await workflow_repo.cancel_waiting_workflow_suspensions(execution_id)
     return await resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=company_id,
         staff_id=staff_id,

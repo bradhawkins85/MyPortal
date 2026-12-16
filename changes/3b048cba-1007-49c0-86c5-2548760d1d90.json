@@ -1,0 +1,7 @@
+{
+  "guid": "3b048cba-1007-49c0-86c5-2548760d1d90",
+  "occurred_at": "2026-12-16T01:56Z",
+  "change_type": "Feature",
+  "summary": "Onboarding and offboarding workflows have a new Suspend Until step that pauses the workflow and resumes it automatically after a set time, at the offboarding or start date and time, or at a specific date and time.",
+  "content_hash": "d53a8d10ccd78071a776e9fad17a911b7c6d825fa11015af1a6d223b797384fb"
+}
