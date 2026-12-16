@@ -886,6 +886,31 @@ class Settings(BaseSettings):
             "Set empty to hide the ban list."
         ),
     )
+    fail2ban_whois_enabled: bool = Field(
+        default=True,
+        validation_alias="FAIL2BAN_WHOIS_ENABLED",
+        description=(
+            "Look up WHOIS details (ISP, network, country) for addresses on /admin/fail2ban. "
+            "Needs outbound TCP port 43 to the regional registries."
+        ),
+    )
+    fail2ban_whois_daily_limit: int = Field(
+        default=500,
+        ge=10,
+        le=5000,
+        validation_alias="FAIL2BAN_WHOIS_DAILY_LIMIT",
+        description=(
+            "Most WHOIS queries sent to each registry server in 24 hours. The background "
+            "backfill uses at most 80% of it so manual refreshes still work."
+        ),
+    )
+    fail2ban_whois_cache_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        validation_alias="FAIL2BAN_WHOIS_CACHE_DAYS",
+        description="Days a saved WHOIS answer is reused before it is looked up again.",
+    )
     log_rotation: str | None = Field(
         default="00:00",
         validation_alias="LOG_ROTATION",

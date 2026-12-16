@@ -1,0 +1,70 @@
+% [whois.apnic.net]
+% Whois data copyright terms    http://www.apnic.net/db/dbcopyright.html
+
+% Information related to '115.186.230.0 - 115.186.230.255'
+
+% Abuse contact for '115.186.230.0 - 115.186.230.255' is 'abuse@origininternet.com.au'
+
+inetnum:        115.186.230.0 - 115.186.230.255
+netname:        Origin
+descr:          Origin Internet
+country:        AU
+admin-c:        NA1088-AP
+tech-c:         NA1088-AP
+status:         ALLOCATED NON-PORTABLE
+mnt-by:         MAINT-ORIGIN-AU
+mnt-irt:        IRT-ORIGININTERNET-AU
+abuse-c:        AO500-AP
+last-modified:  2025-08-05T00:49:38Z
+source:         APNIC
+
+irt:            IRT-ORIGININTERNET-AU
+address:        321 Exhibition St, Melbourne Victoria 3000
+e-mail:         help@originbroadband.com.au
+abuse-mailbox:  abuse@origininternet.com.au
+admin-c:        NA1088-AP
+tech-c:         NA1088-AP
+auth:           # Filtered
+remarks:        help@originbroadband.com.au was validated on 2026-06-04
+remarks:        abuse@origininternet.com.au was validated on 2026-09-08
+mnt-by:         MAINT-ORIGIN-AU
+last-modified:  2026-10-28T22:18:26Z
+source:         APNIC
+
+role:           ABUSE ORIGININTERNETAU
+country:        ZZ
+address:        321 Exhibition St, Melbourne Victoria 3000
+phone:          +000000000
+e-mail:         help@originbroadband.com.au
+admin-c:        NA1088-AP
+tech-c:         NA1088-AP
+nic-hdl:        AO500-AP
+remarks:        Generated from irt object IRT-ORIGININTERNET-AU
+remarks:        help@originbroadband.com.au was validated on 2026-06-04
+remarks:        abuse@origininternet.com.au was validated on 2026-09-08
+abuse-mailbox:  abuse@origininternet.com.au
+mnt-by:         APNIC-ABUSE
+last-modified:  2026-09-08T21:18:25Z
+source:         APNIC
+
+person:         Network Admin
+address:        321 Exhibition St, Melbourne Victoria 3000
+country:        AU
+phone:          +61 1300 980 711
+e-mail:         help@originbroadband.com.au
+nic-hdl:        NA1088-AP
+mnt-by:         MAINT-ORIGIN-AU
+last-modified:  2024-05-24T04:14:25Z
+source:         APNIC
+
+% Information related to '115.186.230.0/24AS38195'
+
+route:          115.186.230.0/24
+origin:         AS38195
+descr:          SUPERLOOP (AUSTRALIA) PTY LTD L1, 545 Queen St
+mnt-by:         MAINT-SUPERLOOP-AU
+last-modified:  2026-05-21T03:14:09Z
+source:         APNIC
+remarks:        bfb78f69-ce2c-4ed7-8c7b-63ff1fcab8fa
+
+% This query was served by the APNIC Whois Service version 1.88.53 (WHOIS-AU4)

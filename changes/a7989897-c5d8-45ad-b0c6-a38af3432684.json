@@ -1,0 +1,7 @@
+{
+  "guid": "a7989897-c5d8-45ad-b0c6-a38af3432684",
+  "occurred_at": "2026-12-16T04:49Z",
+  "change_type": "Feature",
+  "summary": "The Fail2ban page now shows each address's country, ISP and upstream network from WHOIS in Recent activity and Recent connections, with filters, a full WHOIS record and refresh in the row actions, and fills in earlier addresses in the background within the registries' query limits.",
+  "content_hash": "e4b83d8df758a73491a5ce316bc52a6520b51ac474a30a609322acd91f851af2"
+}
