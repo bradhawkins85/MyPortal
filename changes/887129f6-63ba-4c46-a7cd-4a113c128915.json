@@ -1,0 +1,7 @@
+{
+  "guid": "887129f6-63ba-4c46-a7cd-4a113c128915",
+  "occurred_at": "2026-12-16T03:15Z",
+  "change_type": "Feature",
+  "summary": "Office 365 now has an Org Chart that draws your active staff top-down from their managers, lists people with no manager assigned separately, leaves out anyone without a job title, and lets you hide anyone who doesn't need to be shown.",
+  "content_hash": "f6b09e0d5782fbf5427384f7f69f4208af69c5430a7813a17b173cdb03ac9d82"
+}
