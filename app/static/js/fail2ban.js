@@ -6,6 +6,11 @@
  * - "Check reputation" posts to /admin/fail2ban/reputation and shows what
  *   Shodan knows about the address in #f2b-rep-modal (a fresh lookup spends
  *   one Shodan credit; recent results are reused for free).
+ * - "View WHOIS" gets /admin/fail2ban/whois?ip=… (the saved answer, no
+ *   query) and shows the ISP, network, country and full record in
+ *   #f2b-whois-modal; "Refresh WHOIS" (and "Look up now" when nothing is
+ *   saved) posts to /admin/fail2ban/whois, which queries the registry within
+ *   its daily limit.
  * - "Block command" fills #f2b-block-modal with a fail2ban-client command for
  *   the myportal-manual jail (permanent, manual blocks only) that the admin
  *   copies and runs on the server. The page itself never blocks anyone.
@@ -37,7 +42,7 @@
     if (focusTarget && document.contains(focusTarget)) focusTarget.focus();
   }
 
-  document.querySelectorAll('#f2b-lines-modal, #f2b-block-modal, #f2b-rep-modal').forEach((modal) => {
+  document.querySelectorAll('#f2b-lines-modal, #f2b-block-modal, #f2b-rep-modal, #f2b-whois-modal').forEach((modal) => {
     modal.addEventListener('click', (event) => {
       if (event.target.closest('[data-modal-close]')) {
         event.preventDefault();
@@ -358,6 +363,124 @@
     }
   }
 
+  /* ---------------------------------------------------------------- whois */
+
+  const whoisModal = document.getElementById('f2b-whois-modal');
+  let whoisRequest = 0;
+  let whoisIp = '';
+
+  function setWhoisStatus(text) {
+    const status = whoisModal.querySelector('[data-f2b-whois-status]');
+    if (status) {
+      status.textContent = text;
+      status.hidden = !text;
+    }
+  }
+
+  function whoisTime(value) {
+    if (!value) return '';
+    return formatTime(/[zZ]|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`);
+  }
+
+  function renderWhois(saved) {
+    const summary = saved.summary || {};
+    const facts = [];
+    if (saved.status !== 'found') {
+      facts.push(['Result', 'The registry has no network record for this address.']);
+    }
+    if (summary.isp) facts.push(['ISP', summary.isp]);
+    if (summary.upstream) facts.push(['Network', summary.upstream]);
+    if (summary.asn) facts.push(['AS number', summary.route ? `${summary.asn} (route ${summary.route})` : summary.asn]);
+    if (summary.country) {
+      facts.push(['Country', summary.country_name ? `${summary.country_name} (${summary.country})` : summary.country]);
+    }
+    if (summary.netname) facts.push(['Network name', summary.netname]);
+    if (summary.description && summary.description !== summary.isp) facts.push(['Description', summary.description]);
+    if (summary.range) facts.push(['Address range', summary.range]);
+    if (summary.abuse_email) facts.push(['Report abuse to', summary.abuse_email]);
+    if (saved.registry || saved.server) facts.push(['Registry', [saved.registry, saved.server].filter(Boolean).join(' · ')]);
+    const list = whoisModal.querySelector('[data-f2b-whois-facts]');
+    list.textContent = '';
+    facts.forEach(([label, value]) => {
+      const wrap = document.createElement('div');
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const detail = document.createElement('dd');
+      detail.textContent = value;
+      wrap.append(term, detail);
+      list.append(wrap);
+    });
+    list.hidden = facts.length === 0;
+    const raw = whoisModal.querySelector('[data-f2b-whois-raw]');
+    const rawWrap = whoisModal.querySelector('[data-f2b-whois-raw-wrap]');
+    raw.textContent = saved.raw_text || '';
+    rawWrap.hidden = !saved.raw_text;
+    whoisModal.querySelector('[data-f2b-whois-body]').hidden = false;
+    const when = whoisTime(saved.looked_up_at);
+    let note;
+    if (!saved.from_cache) note = `Looked up just now (${when}).`;
+    else if (saved.source_ip) note = `Saved from the lookup of ${saved.source_ip} in the same network range, ${when}.`;
+    else note = `Saved result from ${when}.`;
+    setWhoisStatus(note);
+    whoisModal.querySelector('[data-f2b-whois-refresh]').hidden = false;
+    whoisModal.querySelector('[data-f2b-whois-lookup]').hidden = true;
+  }
+
+  async function loadWhois(mode) {
+    if (!whoisIp) return;
+    const requestId = ++whoisRequest;
+    whoisModal.querySelector('[data-f2b-whois-body]').hidden = true;
+    whoisModal.querySelector('[data-f2b-whois-refresh]').hidden = true;
+    whoisModal.querySelector('[data-f2b-whois-lookup]').hidden = true;
+    const url = new URL(whoisModal.getAttribute('data-f2b-whois-url'), window.location.origin);
+    let options;
+    if (mode === 'view') {
+      setWhoisStatus('Loading…');
+      url.searchParams.set('ip', whoisIp);
+      options = { headers: { Accept: 'application/json' }, credentials: 'same-origin' };
+    } else {
+      setWhoisStatus('Asking the registry…');
+      options = {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ip: whoisIp, refresh: mode === 'refresh' }),
+      };
+    }
+    try {
+      const response = await fetch(url.toString(), options);
+      const result = await response.json().catch(() => ({}));
+      if (requestId !== whoisRequest) return;
+      if (!response.ok) {
+        setWhoisStatus(result.detail || 'WHOIS could not be loaded.');
+        whoisModal.querySelector('[data-f2b-whois-refresh]').hidden = mode === 'view';
+        return;
+      }
+      if (!result.saved) {
+        setWhoisStatus('MyPortal hasn\u2019t looked this address up yet. It will in the background soon, or look it up now.');
+        whoisModal.querySelector('[data-f2b-whois-lookup]').hidden = false;
+        return;
+      }
+      renderWhois(result.saved);
+    } catch (error) {
+      if (requestId === whoisRequest) setWhoisStatus('WHOIS could not be loaded. Check your connection and try again.');
+    }
+  }
+
+  function openWhois(trigger, ip, refresh) {
+    if (!whoisModal || !ip) return;
+    whoisIp = ip;
+    const title = whoisModal.querySelector('[data-f2b-whois-title]');
+    if (title) title.textContent = ip;
+    openModal(whoisModal, trigger);
+    loadWhois(refresh ? 'refresh' : 'view');
+  }
+
+  if (whoisModal) {
+    whoisModal.querySelector('[data-f2b-whois-refresh]').addEventListener('click', () => loadWhois('refresh'));
+    whoisModal.querySelector('[data-f2b-whois-lookup]').addEventListener('click', () => loadWhois('lookup'));
+  }
+
   /* ------------------------------------------------------------- triggers */
 
   function blockDataFor(ip) {
@@ -385,6 +508,13 @@
       event.preventDefault();
       closeMenu(rep);
       openRep(rep, blockDataFor(rep.getAttribute('data-ip') || ''));
+      return;
+    }
+    const whoisTrigger = event.target.closest('[data-f2b-whois-open]');
+    if (whoisTrigger) {
+      event.preventDefault();
+      closeMenu(whoisTrigger);
+      openWhois(whoisTrigger, whoisTrigger.getAttribute('data-ip') || '', whoisTrigger.getAttribute('data-refresh') === 'true');
       return;
     }
     const block = event.target.closest('[data-f2b-block-open]');

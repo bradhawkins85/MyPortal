@@ -312,3 +312,24 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.f2b-whois {
+  display: grid;
+  gap: var(--space-3, 0.75rem);
+}
+
+.f2b-whois__raw summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.f2b-whois__text {
+  margin: var(--space-2, 0.5rem) 0 0;
+  padding: 0.55rem 0.7rem;
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+  font-size: 0.8rem;
+  white-space: pre;
+}

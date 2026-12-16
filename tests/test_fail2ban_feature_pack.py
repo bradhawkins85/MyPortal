@@ -16,6 +16,8 @@ EXPECTED = {
     ("GET", "/admin/fail2ban"),
     ("GET", "/admin/fail2ban/address"),
     ("POST", "/admin/fail2ban/reputation"),
+    ("GET", "/admin/fail2ban/whois"),
+    ("POST", "/admin/fail2ban/whois"),
 }
 
 
@@ -36,6 +38,7 @@ def test_fail2ban_pack_routes():
     assert PACK.version
     assert declared == EXPECTED
     assert fail2ban_routes.router.routes[0].endpoint == fail2ban_handlers.admin_fail2ban_page
+    assert [job.__name__ for job in PACK.background_jobs] == ["backfill_job"]
 
 
 def test_fail2ban_pack_loads_and_reloads_cleanly():

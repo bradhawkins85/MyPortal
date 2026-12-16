@@ -1,0 +1,9 @@
+% IANA WHOIS server
+
+refer:        whois.apnic.net
+
+inetnum:      115.0.0.0 - 115.255.255.255
+organisation: APNIC
+status:       ALLOCATED
+
+whois:        whois.apnic.net

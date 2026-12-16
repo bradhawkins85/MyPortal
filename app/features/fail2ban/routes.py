@@ -44,5 +44,31 @@ router.add_api_route(
     ),
 )
 
+router.add_api_route(
+    "/admin/fail2ban/whois",
+    handlers.admin_fail2ban_whois,
+    methods=["GET"],
+    summary="Saved WHOIS answer for one address",
+    description=(
+        "Super admins only. Returns `{\"ip\": …, \"saved\": …}` where `saved` is the WHOIS answer MyPortal "
+        "saved for the address in `ip` (ISP, upstream network and AS number, country, abuse contact, network "
+        "range and the full text), or null when it hasn't been looked up. Never queries a registry."
+    ),
+)
+
+router.add_api_route(
+    "/admin/fail2ban/whois",
+    handlers.admin_fail2ban_whois_lookup,
+    methods=["POST"],
+    summary="Look up WHOIS for one address",
+    description=(
+        "Super admins only. JSON body `{\"ip\": \"203.0.113.5\", \"refresh\": false}`. Reuses an answer "
+        "younger than FAIL2BAN_WHOIS_CACHE_DAYS (or one saved for the same network range) unless `refresh` is "
+        "true, otherwise queries the registry that manages the address. Fails with 429 when that registry's "
+        "FAIL2BAN_WHOIS_DAILY_LIMIT is used up or it refused a query in the last 24 hours, and 503 when WHOIS "
+        "is switched off or unreachable."
+    ),
+)
+
 
 __all__ = ["router"]

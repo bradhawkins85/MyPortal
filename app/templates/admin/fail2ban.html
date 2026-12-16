@@ -6,6 +6,17 @@
   {%- if value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}{{ fallback }}{%- endif -%}
 {%- endmacro %}
 
+{% macro country_cell(row) -%}
+  {%- if row.country_code -%}<span title="{{ row.country_code }}">{{ row.country_label }}</span>
+  {%- else -%}<span class="muted"{% if not row.whois %} title="Not looked up yet"{% endif %}>{{ row.country_label or "—" }}</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro whois_cell(row, field) -%}
+  {%- set value = row[field] or "—" -%}
+  {%- if value in ("—", "No record") -%}<span class="muted"{% if not row.whois %} title="Not looked up yet"{% endif %}>{{ value }}</span>
+  {%- else -%}{{ value }}{%- endif -%}
+{%- endmacro %}
+
 {% set check_labels = {"success": "OK", "warning": "Check", "danger": "Problem", "info": "Info", "off": "Off"} %}
 {% set snap = f2b.snapshot %}
 
@@ -153,47 +164,58 @@
           <div class="stat"><dt class="stat__label">Addresses</dt><dd class="stat__value">{{ activity.addresses }}</dd></div>
         </dl>
 
-        <h3 class="f2b-subheading">Busiest addresses</h3>
+        <h3 class="f2b-subheading" id="f2b-top-title">Busiest addresses</h3>
         {% if activity.top_addresses %}
-        <div class="table-wrapper">
-          <table class="table">
-            <caption class="visually-hidden">Addresses with the most failed sign-ins, scanner traps and unknown pages</caption>
-            <thead><tr><th scope="col">Address</th><th scope="col">Events</th><th scope="col" class="f2b-optional">Breakdown</th><th scope="col" class="f2b-optional">Last seen</th><th scope="col">Status</th></tr></thead>
-            <tbody>
-              {% for row in activity.top_addresses %}
-              <tr>
-                <td><code>{{ row.ip }}</code></td>
-                <td>{{ row.total }}</td>
-                <td class="f2b-optional">{{ row.breakdown }}</td>
-                <td class="f2b-optional">{{ utc(row.last_seen) }}</td>
-                <td>{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
+        {% set top_columns = [
+          {"key": "ip", "label": "Address", "mobile_priority": "essential"},
+          {"key": "country", "label": "Country", "filter_options": "multiple", "width": "12%"},
+          {"key": "isp", "label": "ISP", "filter_options": "multiple"},
+          {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
+          {"key": "breakdown", "label": "Breakdown"},
+          {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "15%"},
+          {"key": "status", "label": "Status", "filter_options": "multiple", "width": "11%", "mobile_priority": "essential"}
+        ] %}
+        {{ table_toolbar("f2b-top", search=false, columns=top_columns) }}
+        {% call data_table(top_columns, table_id="f2b-top", columns=top_columns, aria_label="Addresses with the most failed sign-ins, scanner traps and unknown pages") %}
+          {% for row in activity.top_addresses %}
+          <tr>
+            <td data-column-key="ip"><code>{{ row.ip }}</code></td>
+            <td data-column-key="country">{{ country_cell(row) }}</td>
+            <td data-column-key="isp">{{ whois_cell(row, "isp_label") }}</td>
+            <td data-column-key="events" data-sort-value="{{ row.total }}">{{ row.total }}</td>
+            <td data-column-key="breakdown">{{ row.breakdown }}</td>
+            <td data-column-key="last_seen" data-sort-value="{{ row.last_seen }}">{{ utc(row.last_seen) }}</td>
+            <td data-column-key="status">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        {% endcall %}
         {% else %}
         <p class="muted">No failed sign-ins or bot scans in the last 24 hours.</p>
         {% endif %}
 
         <h3 class="f2b-subheading">Latest events</h3>
         {% if activity.latest %}
-        <div class="table-wrapper">
-          <table class="table">
-            <caption class="visually-hidden">The latest {{ activity.latest | length }} events MyPortal logged for Fail2ban</caption>
-            <thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Address</th><th scope="col">Detail</th></tr></thead>
-            <tbody>
-              {% for event in activity.latest %}
-              <tr>
-                <td>{{ utc(event.occurred_at) }}</td>
-                <td>{{ event.label }}</td>
-                <td><code>{{ event.ip }}</code></td>
-                <td class="f2b-detail">{{ event.detail or "—" }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
+        {% set latest_columns = [
+          {"key": "when", "label": "When", "sort_type": "date", "width": "15%"},
+          {"key": "event", "label": "Event", "filter_options": "multiple", "width": "14%"},
+          {"key": "ip", "label": "Address", "mobile_priority": "essential"},
+          {"key": "country", "label": "Country", "filter_options": "multiple", "width": "12%"},
+          {"key": "isp", "label": "ISP", "filter_options": "multiple"},
+          {"key": "detail", "label": "Detail", "mobile_priority": "essential"}
+        ] %}
+        {{ table_toolbar("f2b-latest", search=false, columns=latest_columns) }}
+        {% call data_table(latest_columns, table_id="f2b-latest", columns=latest_columns, aria_label="The latest " ~ (activity.latest | length) ~ " events MyPortal logged for Fail2ban") %}
+          {% for event in activity.latest %}
+          <tr>
+            <td data-column-key="when" data-sort-value="{{ event.occurred_at }}">{{ utc(event.occurred_at) }}</td>
+            <td data-column-key="event">{{ event.label }}</td>
+            <td data-column-key="ip"><code>{{ event.ip }}</code></td>
+            <td data-column-key="country">{{ country_cell(event) }}</td>
+            <td data-column-key="isp">{{ whois_cell(event, "isp_label") }}</td>
+            <td data-column-key="detail" class="f2b-detail">{{ event.detail or "—" }}</td>
+          </tr>
+          {% endfor %}
+        {% endcall %}
         {% else %}
         <p class="muted">No events yet. They appear here as soon as MyPortal logs a failed sign-in or a bot scan.</p>
         {% endif %}
@@ -213,6 +235,12 @@
         {% elif f2b_shodan.reason == "switched_off" %}
         <p class="muted">Shodan reputation checks are switched off to save credits. Turn them on in <a href="/admin/shodan">Shodan settings</a>.</p>
         {% endif %}
+        {% if f2b_whois.enabled %}
+        <p class="muted">Country, ISP and Network come from WHOIS. MyPortal fills them in for new and earlier addresses in the background, a few at a time to stay within each registry's limits; choose <strong>View WHOIS</strong> in a row's actions for the full record or to refresh it.</p>
+        {% endif %}
+        {% if not f2b_whois.ok %}
+        <p class="f2b-note" role="status">MyPortal couldn't read saved WHOIS details, so Country, ISP and Network are blank.</p>
+        {% endif %}
         {% if not f2b_known_lookup_ok %}
         <p class="f2b-note" role="status">MyPortal couldn't look up the addresses tray agents report, so every address shows as Unknown.</p>
         {% endif %}
@@ -223,6 +251,9 @@
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
           {"key": "known", "label": "Known", "filter_options": "multiple", "width": "16%", "mobile_priority": "essential"},
           {"key": "devices", "label": "Reported by"},
+          {"key": "country", "label": "Country", "filter_options": "multiple", "width": "10%"},
+          {"key": "isp", "label": "ISP", "filter_options": "multiple"},
+          {"key": "network", "label": "Network", "filter_options": "multiple"},
           {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "15%"},
           {"key": "first_seen", "label": "First seen", "sort_type": "date", "width": "15%", "default_visible": false},
           {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
@@ -233,7 +264,7 @@
           {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
         {{ table_toolbar("f2b-connections", search=true, search_name="conn_q",
-                         search_placeholder="Search addresses, events or devices", search_value=f2b_connection_search,
+                         search_placeholder="Search addresses, events, devices, ISPs or countries", search_value=f2b_connection_search,
                          columns=connection_columns) }}
         <div id="f2b-connections">
         {% call data_table(connection_columns, table_id="f2b-connections", columns=connection_columns, aria_label="Addresses that connected to MyPortal recently") %}
@@ -251,6 +282,9 @@
               {%- else -%}<span class="status status--neutral">{{ row.known_label }}</span>{%- endif -%}
             </td>
             <td data-column-key="devices">{{ row.known_assets | join(", ") if row.known_assets else "—" }}</td>
+            <td data-column-key="country">{{ country_cell(row) }}</td>
+            <td data-column-key="isp">{{ whois_cell(row, "isp_label") }}</td>
+            <td data-column-key="network">{{ whois_cell(row, "network_label") }}</td>
             <td data-column-key="last_seen" data-sort-value="{{ row.last_seen }}">{{ utc(row.last_seen) }}</td>
             <td data-column-key="first_seen" data-sort-value="{{ row.first_seen }}">{{ utc(row.first_seen) }}</td>
             <td data-column-key="events" data-sort-value="{{ row.total }}">{{ row.total }}</td>
@@ -267,6 +301,12 @@
                 <div class="f2b-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ row.ip }}">
                   <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-lines-open
                           data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-lines-modal">View log lines</button>
+                  {% if f2b_whois.enabled and row.blockable and not row.private %}
+                  <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-whois-open
+                          data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-whois-modal">View WHOIS</button>
+                  <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-whois-open data-refresh="true"
+                          data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-whois-modal">Refresh WHOIS</button>
+                  {% endif %}
                   {% if row.reputation_checkable %}
                   <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-rep-open
                           data-ip="{{ row.ip }}" aria-haspopup="dialog" aria-controls="f2b-rep-modal">Check reputation</button>
@@ -282,7 +322,7 @@
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="11" class="table__empty">
+          <tr><td colspan="14" class="table__empty">
             {%- if f2b_connection_search -%}No addresses match this search.
             {%- else -%}No connections in the last 24 hours. Addresses appear here as soon as MyPortal logs a sign-in or a bot scan.{%- endif -%}
           </td></tr>
@@ -320,6 +360,38 @@
               aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
       <span class="f2b-modal__spacer"></span>
       <button type="button" class="button button--ghost" data-f2b-rep-refresh hidden>Check again</button>
+      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+    </footer>
+  </div>
+</div>
+{% endif %}
+
+{% if f2b_whois.enabled %}
+<div class="modal" id="f2b-whois-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-whois-title" hidden
+     data-f2b-whois-url="/admin/fail2ban/whois">
+  <div class="modal__panel modal__panel--wide">
+    <header class="modal__header">
+      <div>
+        <p class="f2b-modal__eyebrow muted">WHOIS</p>
+        <h2 class="modal__title" id="f2b-whois-title" data-f2b-whois-title>Address</h2>
+        <p class="text-muted">Who runs the network this address belongs to, where it is registered and who to report abuse to.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close WHOIS"></button>
+    </header>
+    <div class="modal__body">
+      <p class="f2b-modal__status muted" role="status" aria-live="polite" data-f2b-whois-status>Loading…</p>
+      <div class="f2b-whois" data-f2b-whois-body hidden>
+        <dl class="f2b-rep__facts f2b-whois__facts" data-f2b-whois-facts></dl>
+        <details class="f2b-whois__raw" data-f2b-whois-raw-wrap>
+          <summary>Full WHOIS record</summary>
+          <pre class="f2b-whois__text"><code data-f2b-whois-raw></code></pre>
+        </details>
+      </div>
+    </div>
+    <footer class="modal__footer f2b-modal__footer">
+      <span class="f2b-modal__spacer"></span>
+      <button type="button" class="button button--secondary" data-f2b-whois-lookup hidden>Look up now</button>
+      <button type="button" class="button button--ghost" data-f2b-whois-refresh hidden>Refresh WHOIS</button>
       <button type="button" class="button button--ghost" data-modal-close>Close</button>
     </footer>
   </div>

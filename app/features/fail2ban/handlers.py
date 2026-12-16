@@ -11,6 +11,7 @@ from app.core.logging import log_warning
 from app.repositories import wan_ip_history
 
 from . import service
+from . import whois
 
 KNOWN_LABELS = {
     wan_ip_history.KNOWN_CURRENT: "Known",
@@ -83,6 +84,8 @@ def _filter_connections(connections: list[dict], *, query: str) -> list[dict]:
         or query in row["ip"].lower()
         or query in row["breakdown"].lower()
         or any(query in label.lower() for label in row["known_assets"])
+        or any(query in str(row.get(field) or "").lower()
+               for field in ("isp_label", "network_label", "country_label", "country_code"))
     ]
 
 
@@ -107,6 +110,9 @@ async def admin_fail2ban_page(request: Request):
     search = (request.query_params.get("q") or "").strip()[:100]
     known_lookup_ok = await _annotate_known(overview["connections"])
     shodan_state = await _annotate_reputation(overview["connections"])
+    whois_ok = await whois.annotate(
+        overview["connections"] + overview["activity"]["top_addresses"] + overview["activity"]["latest"]
+    )
     connection_search = (request.query_params.get("conn_q") or "").strip()[:100]
 
     response = await main._render_template(
@@ -123,6 +129,7 @@ async def admin_fail2ban_page(request: Request):
             "f2b_known_lookup_ok": known_lookup_ok,
             "f2b_connection_search": connection_search,
             "f2b_shodan": shodan_state,
+            "f2b_whois": {"enabled": whois.current_limits().enabled, "ok": whois_ok},
         },
     )
     response.headers["Cache-Control"] = "no-store"
@@ -177,5 +184,54 @@ async def admin_fail2ban_reputation(request: Request):
         code = 429 if isinstance(exc, shodan_service.BudgetExhausted) else 503
         return JSONResponse({"detail": shodan_service.public_message(exc.reason)}, status_code=code)
     response = JSONResponse(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def admin_fail2ban_whois(request: Request):
+    """The saved WHOIS answer for one address; never queries a registry."""
+
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return JSONResponse({"detail": "Sign in as a super admin."}, status_code=401)
+    raw = (request.query_params.get("ip") or "").strip()[:64]
+    try:
+        result = await whois.saved(raw)
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
+    response = JSONResponse({"ip": whois.normalise_ip(raw), "saved": result})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def admin_fail2ban_whois_lookup(request: Request):
+    """Look up WHOIS for one address (reusing a fresh answer unless ``refresh``)."""
+
+    main = _main()
+    user, redirect = await main._require_super_admin_page(request)
+    if redirect:
+        return JSONResponse({"detail": "Sign in as a super admin."}, status_code=401)
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = {}
+    payload = payload if isinstance(payload, dict) else {}
+    raw = str(payload.get("ip") or "").strip()[:64]
+    refresh = bool(payload.get("refresh"))
+    try:
+        result = await whois.lookup(raw, purpose=whois.PURPOSE_MANUAL, refresh=refresh)
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
+    except whois.WhoisError as exc:
+        log_warning("WHOIS lookup failed", ip=raw, reason=exc.reason, detail=exc.detail)
+        if isinstance(exc, whois.LimitReached):
+            code = 429
+        elif exc.reason == "private":
+            code = 400
+        else:
+            code = 503
+        return JSONResponse({"detail": whois.public_message(exc.reason)}, status_code=code)
+    response = JSONResponse({"ip": result["ip"], "saved": result})
     response.headers["Cache-Control"] = "no-store"
     return response

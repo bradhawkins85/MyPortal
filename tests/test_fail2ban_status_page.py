@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -848,3 +849,125 @@ def test_subnet_ban_with_only_requests_and_single_address_ban_with_requests(file
     assert bans["57.141.0.0/16"]["reason"] == "Request from 57.141.2.3"
     assert bans["43.173.72.74"]["reason"] == "Request"
     assert bans["43.130.59.67"]["reason"] is None
+
+
+# --- WHOIS --------------------------------------------------------------------
+
+def _whois_row(ip, isp, country, upstream=None):
+    from app.features.fail2ban import whois
+
+    return {
+        "ip": ip, "status": "found", "looked_up_at": datetime(2026, 12, 1),
+        "summary": {"isp": isp, "country": country, "country_name": whois.country_name(country),
+                    "network_label": f"{upstream} (AS38195)" if upstream else None},
+    }
+
+
+@pytest.fixture
+def saved_whois(monkeypatch):
+    from app.features.fail2ban import whois
+
+    rows: dict[str, dict] = {}
+
+    async def get_results(addresses):
+        return {ip: rows[ip] for ip in addresses if ip in rows}
+
+    monkeypatch.setattr(whois.repo, "get_results", get_results)
+    return rows
+
+
+@pytest.mark.asyncio
+async def test_page_shows_whois_country_isp_and_network(page_env, saved_whois):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        trap(now - timedelta(minutes=3), "115.186.230.40")
+        + fail(now - timedelta(minutes=2), "8.8.4.4")
+        + request(now - timedelta(minutes=1), "203.0.113.5")
+    )
+    saved_whois["115.186.230.40"] = _whois_row("115.186.230.40", "Origin Internet", "AU", "SUPERLOOP (AUSTRALIA) PTY LTD")
+    saved_whois["8.8.4.4"] = _whois_row("8.8.4.4", "<b>Google LLC</b>", "US")
+
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    for table in ("f2b-top", "f2b-latest", "f2b-connections"):
+        section = body.split(f'data-table-id="{table}"', 1)[1].split("</table>", 1)[0]
+        assert re.search(r'data-column-key="country"\s+data-filter-options="multiple"', section)
+        assert re.search(r'data-column-key="isp"\s+data-filter-options="multiple"', section)
+        assert '<span title="AU">Australia</span>' in section
+        assert "Origin Internet" in section
+    connections = body.split('data-table-id="f2b-connections"', 1)[1].split("</table>", 1)[0]
+    assert "SUPERLOOP (AUSTRALIA) PTY LTD (AS38195)" in connections
+    assert "&lt;b&gt;Google LLC&lt;/b&gt;" in connections and "<b>Google LLC</b>" not in body
+    assert 'id="f2b-whois-modal"' in body
+    # WHOIS actions only for public addresses (203.0.113.5 is a documentation range).
+    assert body.count("data-f2b-whois-open\n") == 2
+    assert body.count('data-f2b-whois-open data-refresh="true"') == 2
+
+    filtered = (await handlers.admin_fail2ban_page(page_request(b"conn_q=australia"))).body.decode()
+    filtered = filtered.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
+    assert "<code>115.186.230.40</code>" in filtered and "<code>8.8.4.4</code>" not in filtered
+
+
+@pytest.mark.asyncio
+async def test_page_renders_when_whois_storage_fails(page_env, monkeypatch):
+    from app.features.fail2ban import whois
+
+    async def broken(addresses):
+        raise RuntimeError("no table")
+
+    monkeypatch.setattr(whois.repo, "get_results", broken)
+    page_env.log.write_text(fail(datetime.now(timezone.utc) - timedelta(minutes=1), "8.8.4.4"))
+    response = await handlers.admin_fail2ban_page(page_request())
+    assert response.status_code == 200
+    assert "read saved WHOIS details, so Country, ISP and Network are blank" in response.body.decode()
+
+
+def whois_post(payload: dict):
+    async def receive():
+        return {"type": "http.request", "body": json.dumps(payload).encode(), "more_body": False}
+
+    return Request({"type": "http", "method": "POST", "path": "/admin/fail2ban/whois", "headers": [],
+                    "query_string": b""}, receive)
+
+
+@pytest.mark.asyncio
+async def test_whois_endpoints(page_env, monkeypatch):
+    from app.features.fail2ban import whois
+
+    async def get_result(ip):
+        return {"ip": ip, "status": "found", "summary": {"isp": "Origin Internet"}, "raw_text": "inetnum: x",
+                "registry": "APNIC", "server": "whois.apnic.net", "source_ip": ip,
+                "looked_up_at": datetime(2026, 12, 1)} if ip == "115.186.230.40" else None
+
+    monkeypatch.setattr(whois.repo, "get_result", get_result)
+    request_for = lambda query: Request({  # noqa: E731
+        "type": "http", "method": "GET", "path": "/admin/fail2ban/whois", "headers": [], "query_string": query,
+    })
+
+    data = json.loads((await handlers.admin_fail2ban_whois(request_for(b"ip=115.186.230.40"))).body)
+    assert data["saved"]["summary"]["isp"] == "Origin Internet"
+    assert data["saved"]["raw_text"] == "inetnum: x"
+    assert data["saved"]["source_ip"] is None
+    assert json.loads((await handlers.admin_fail2ban_whois(request_for(b"ip=8.8.4.4"))).body)["saved"] is None
+    assert (await handlers.admin_fail2ban_whois(request_for(b"ip=nope"))).status_code == 400
+
+    calls = []
+
+    async def lookup(ip, *, purpose, refresh):
+        calls.append((ip, purpose, refresh))
+        if ip == "9.9.9.9":
+            raise whois.LimitReached("limit", detail="whois.arin.net")
+        if ip == "10.0.0.1":
+            raise whois.WhoisError("private")
+        if ip == "1.1.1.1":
+            raise whois.WhoisError("unreachable", detail="secret detail")
+        return {"ip": ip, "summary": {}, "from_cache": False}
+
+    monkeypatch.setattr(whois, "lookup", lookup)
+    response = await handlers.admin_fail2ban_whois_lookup(whois_post({"ip": "8.8.4.4", "refresh": True}))
+    assert response.status_code == 200 and calls[-1] == ("8.8.4.4", "manual", True)
+    limited = await handlers.admin_fail2ban_whois_lookup(whois_post({"ip": "9.9.9.9"}))
+    assert limited.status_code == 429
+    assert json.loads(limited.body)["detail"] == whois.ERROR_MESSAGES["limit"]
+    assert (await handlers.admin_fail2ban_whois_lookup(whois_post({"ip": "10.0.0.1"}))).status_code == 400
+    down = await handlers.admin_fail2ban_whois_lookup(whois_post({"ip": "1.1.1.1"}))
+    assert down.status_code == 503 and "secret detail" not in down.body.decode()

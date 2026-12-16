@@ -79,7 +79,8 @@ to see, without signing in to the server:
 - **Blocked now**: every blocked address, when it was blocked, when it is
   unblocked and the last event MyPortal logged for it.
 - **Recent activity**: failed sign-ins, scanner traps and unknown pages from
-  the last 24 hours, and the busiest addresses. **Addresses** counts every
+  the last 24 hours, and the busiest addresses, each with its **Country** and
+  **ISP** (see *WHOIS details* below) so you can filter by them. **Addresses** counts every
   address seen in that time. The page reads the whole 24 hours from the log
   and its rotated files; if that is more than 512 MB it says how far back it
   could read.
@@ -91,10 +92,15 @@ to see, without signing in to the server:
   IP now (**Known**), one they reported before (**Historical**), or neither
   (**Unknown**). **Reported by** names the devices. MyPortal keeps every WAN
   IP a tray agent reports, so historical matches survive an address change.
-  IPv6 addresses must match exactly. Each row's **Actions** menu offers:
+  IPv6 addresses must match exactly. **Country**, **ISP** and **Network**
+  (the upstream carrier and AS number) come from WHOIS and can be filtered
+  and searched. Each row's **Actions** menu offers:
   - **View log lines**: everything that address did in the last 24 hours
     (up to the newest 200 entries): sign-ins, failures, bot scans and each
     request with its method, path and status.
+  - **View WHOIS** / **Refresh WHOIS**: the saved WHOIS summary (ISP,
+    network, AS number, country, address range, abuse contact) and the full
+    WHOIS record; refresh asks the registry again.
   - **Block command**: a `sudo fail2ban-client set myportal-manual banip <address>`
     command to copy and run on the server, plus the matching `unbanip`
     command. The block goes into the **Manual blocks** jail and is permanent
@@ -126,6 +132,31 @@ sudo systemctl enable --now myportal-fail2ban-snapshot.timer
 Set `FAIL2BAN_STATUS_PATH` in `.env` if you move the snapshot, or leave it
 empty to hide the ban list. Docker deployments have no systemd timer: set
 `FAIL2BAN_STATUS_PATH=` (empty) there and the page shows MyPortal's own events.
+
+### WHOIS details
+
+MyPortal asks `whois.iana.org` which regional registry (APNIC, ARIN, RIPE NCC,
+LACNIC or AFRINIC) manages an address, then asks that registry, just like
+`whois -h whois.apnic.net 115.186.230.40`. For example, an APNIC answer can
+show the ISP *Origin Internet* on a range routed by *SUPERLOOP (AUSTRALIA) PTY
+LTD (AS38195)* in Australia. The server needs outbound TCP port 43.
+
+Registries block clients that query too often, so MyPortal:
+
+- saves every answer for `FAIL2BAN_WHOIS_CACHE_DAYS` (default 30) and reuses
+  it for any other address in the same network range without a new query;
+- asks APNIC, RIPE NCC and AFRINIC with `-r`, which leaves out personal
+  contact objects (what their daily limits count);
+- sends each registry at most `FAIL2BAN_WHOIS_DAILY_LIMIT` queries (default
+  500) in 24 hours, at least 3 seconds apart;
+- pauses a registry for 24 hours if it answers with a refusal such as
+  *access denied* or *query limit exceeded*.
+
+A background job fills in addresses that have no WHOIS details yet: those in
+the last 24 hours of the log and on the ban list, newest first, up to 30
+queries every 15 minutes with a pause between each, using at most 80% of the
+daily limit so **Refresh WHOIS** keeps working. Set `FAIL2BAN_WHOIS_ENABLED=false`
+to turn WHOIS off.
 
 ## Blocking scanning bots
 

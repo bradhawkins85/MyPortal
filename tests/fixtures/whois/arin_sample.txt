@@ -1,0 +1,24 @@
+#
+# ARIN WHOIS data and services are subject to the Terms of Use
+#
+
+NetRange:       198.51.0.0 - 198.51.255.255
+CIDR:           198.51.0.0/16
+NetName:        EXAMPLE-BIG
+NetType:        Direct Allocation
+OriginAS:       AS64500
+Organization:   Example Carrier Inc. (EXC-12)
+Updated:        2024-01-01
+
+NetRange:       198.51.100.0 - 198.51.100.255
+CIDR:           198.51.100.0/24
+NetName:        EXAMPLE-CUST
+NetType:        Reassigned
+Organization:   Example Hosting LLC (EXH-3)
+
+OrgName:        Example Hosting LLC
+OrgId:          EXH-3
+Country:        US
+
+OrgAbuseHandle: ABUSE1-ARIN
+OrgAbuseEmail:  abuse@example-hosting.test
