@@ -279,3 +279,113 @@ def test_template_lays_out_teams_vertically_with_wrapping_peers():
     css = Path("app/static/css/m365_org_chart.css").read_text()
     assert "width: max-content" not in css
     assert "flex-wrap: wrap" in css.split("\n.orgc-peer-list {", 1)[1].split("}", 1)[0]
+
+
+def _export_chart():
+    return service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director", department="Leadership"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Ava", "Assistant", "Assistant", manager="Dana Director"),
+            _staff(4, "Tom", "Tech", "Tech", manager="Mia Manager"),
+            _staff(5, "Una", "Unassigned", "Receptionist"),
+            _staff(6, "Gus", "Ghost", "Engineer", manager="Somebody Left"),
+            _staff(7, "Hal", "Hidden", "Tech", manager="Dana Director"),
+        ],
+        {7},
+    )
+
+
+def test_table_rows_follow_the_chart_then_list_people_without_a_manager():
+    rows = service.table_rows(_export_chart())
+
+    assert [(row.name, row.level, row.reports_to) for row in rows] == [
+        ("Dana Director", 0, ""),
+        ("Ava Assistant", 1, "Dana Director"),
+        ("Mia Manager", 1, "Dana Director"),
+        ("Tom Tech", 2, "Mia Manager"),
+        ("Gus Ghost", 0, "Somebody Left"),
+        ("Una Unassigned", 0, ""),
+    ]
+    dana = rows[0]
+    assert (dana.direct_reports, dana.team_size, dana.department) == (2, 3, "Leadership")
+    assert rows[4].on_chart is False and rows[4].manager_status == "not_found"
+    assert "Hal Hidden" not in [row.name for row in rows]
+
+
+def _pdf_env():
+    return Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
+
+
+def test_pdf_template_shows_the_chart_and_the_table():
+    chart = _export_chart()
+    html = _pdf_env().get_template("m365/org_chart_pdf.html").render(
+        chart=chart, rows=service.table_rows(chart), company={"name": "Acme <Pty>"},
+        generated="16 Dec 2026 05:00 UTC",
+    )
+
+    drawing = html.split('class="pdf-chart"', 1)[1].split('class="pdf-table"', 1)[0]
+    assert "Dana Director" in drawing and "Tom Tech" in drawing
+    assert "Una Unassigned" not in drawing
+    table = html.split('class="pdf-table"', 1)[1]
+    assert table.count("<tr") == 1 + 6
+    assert "Somebody Left" in table and "Manager not found" in table
+    assert "Acme &lt;Pty&gt;" in html
+    assert "Hal Hidden" not in html
+
+
+def test_pdf_template_without_reporting_lines_explains_why():
+    chart = service.build_org_chart([_staff(5, "Una", "Unassigned", "Receptionist")], set())
+    html = _pdf_env().get_template("m365/org_chart_pdf.html").render(
+        chart=chart, rows=service.table_rows(chart), company=None, generated="today",
+    )
+    assert "No reporting lines yet" in html
+    assert "Una Unassigned" in html.split('class="pdf-table"', 1)[1]
+
+
+@pytest.mark.anyio("asyncio")
+async def test_export_pdf_route_renders_audits_and_downloads(monkeypatch):
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": 9}, 5, None)))
+    monkeypatch.setattr(routes.org_chart_service, "get_org_chart", AsyncMock(return_value=_export_chart()))
+    monkeypatch.setattr(routes.company_repo, "get_company_by_id", AsyncMock(return_value={"name": "Acme Pty Ltd"}))
+    audit = AsyncMock()
+    monkeypatch.setattr(routes.audit_service, "record", audit)
+    rendered: list[str] = []
+
+    def fake_render(html: str) -> bytes:
+        rendered.append(html)
+        return b"%PDF-1.7 fake"
+
+    monkeypatch.setattr(routes, "_html_to_pdf", fake_render)
+    monkeypatch.setattr(routes, "_main", lambda: type("M", (), {"templates": type("T", (), {"env": _pdf_env()})()})())
+
+    response = await routes.export_org_chart_pdf(object())
+
+    assert response.status_code == 200
+    assert response.media_type == "application/pdf"
+    assert response.body == b"%PDF-1.7 fake"
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="org-chart-acme-pty-ltd-') and disposition.endswith('.pdf"')
+    assert response.headers["cache-control"] == "no-store"
+    assert "Tom Tech" in rendered[0]
+    assert audit.await_args.kwargs["action"] == "m365.org_chart.export"
+    assert audit.await_args.kwargs["after"] == {"company_id": 5, "format": "pdf"}
+    assert routes._context.await_args.kwargs == {}
+
+
+@pytest.mark.anyio("asyncio")
+async def test_export_pdf_route_respects_page_access(monkeypatch):
+    denied = object()
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=(None, None, denied)))
+    assert await routes.export_org_chart_pdf(object()) is denied
+
+
+def test_page_offers_pdf_export():
+    chart = _export_chart()
+    base = "".join("{% block " + b + " %}{% endblock %}" for b in ("header_actions", "styles", "content", "scripts"))
+    env = Environment(loader=ChoiceLoader([DictLoader({"base.html": base}), FileSystemLoader("app/templates")]))
+    html = env.get_template("m365/org_chart.html").render(
+        chart=chart, can_write=False, csrf_token="tok", static_url=lambda p: p,
+    )
+    assert 'href="/m365/org-chart/export.pdf"' in html
+    assert "Export to PDF" in html

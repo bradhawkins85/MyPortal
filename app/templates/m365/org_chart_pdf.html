@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Org Chart{% if company %} — {{ company.name }}{% endif %}</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; color: #64748b; } }
+  @page table { size: A4 portrait; margin: 14mm; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; font-size: 8pt; }
+  h1 { font-size: 15pt; margin: 0 0 1mm; }
+  .subtitle { color: #475569; font-size: 8.5pt; margin: 0 0 5mm; }
+  .muted { color: #64748b; }
+
+  /* Drawing: top-left, each person's reports indented below them on a line;
+     people with no team of their own sit side by side and wrap. */
+  .pdf-tree, .pdf-reports, .pdf-peers { list-style: none; margin: 0; padding: 0; }
+  .pdf-tree + .pdf-tree { margin-top: 6mm; }
+  .pdf-reports { margin-left: 5.5mm; padding-left: 5mm; }
+  .pdf-reports > li { position: relative; padding-top: 2.5mm; }
+  .pdf-reports > li::before { content: ""; position: absolute; left: -5mm; top: 0; bottom: 0; border-left: .3mm solid #94a3b8; }
+  .pdf-reports > li:last-child::before { bottom: auto; height: 8mm; }
+  /* The stub across to each card belongs to the card, so a page break never strands it. */
+  .pdf-reports > li > .pdf-card::before,
+  .pdf-reports > li > .pdf-peers > li:first-child > .pdf-card::before { content: ""; position: absolute; left: -5.3mm; top: 5.5mm; width: 5mm; border-top: .3mm solid #94a3b8; }
+  .pdf-peers > li { display: inline-block; vertical-align: top; width: 56mm; margin: 0 2mm 2mm 0; }
+  .pdf-card { position: relative; display: flex; gap: 2mm; align-items: flex-start; box-sizing: border-box; width: 56mm; padding: 2mm 2.5mm; border: .3mm solid #cbd5e1; border-radius: 2mm; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+  .pdf-card__avatar { flex: none; width: 7mm; height: 7mm; line-height: 7mm; border-radius: 50%; text-align: center; font-weight: 600; font-size: 7.5pt; color: #1d4ed8; background: #dbeafe; }
+  .pdf-card__text { flex: 1; min-width: 0; }
+  .pdf-card__name { font-weight: 600; font-size: 8.5pt; }
+  .pdf-card__line { font-size: 7.5pt; }
+  .pdf-empty { padding: 4mm; border: .3mm dashed #cbd5e1; border-radius: 2mm; color: #475569; }
+
+  /* Table view. */
+  .pdf-table-page { page: table; break-before: page; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.5pt; }
+  thead { display: table-header-group; }
+  th { text-align: left; background: #f1f5f9; border-bottom: .3mm solid #cbd5e1; padding: 1.5mm 2mm; }
+  td { border-bottom: .2mm solid #e2e8f0; padding: 1.3mm 2mm; vertical-align: top; }
+  tr { page-break-inside: avoid; }
+  .num { text-align: right; }
+  td.num { white-space: nowrap; }
+  th.num { width: 12mm; }
+  th:first-child { width: 30%; }
+  .pill { display: inline-block; padding: .2mm 1.5mm; border-radius: 3mm; font-size: 6.5pt; font-weight: 600; }
+  .pill--warning { color: #92400e; background: #fef3c7; }
+  .pill--neutral { color: #334155; background: #e2e8f0; }
+</style>
+</head>
+<body>
+{% macro card(node) -%}
+  <div class="pdf-card">
+    <span class="pdf-card__avatar">{{ node.initials }}</span>
+    <div class="pdf-card__text">
+      <div class="pdf-card__name">{{ node.name }}</div>
+      {% if node.job_title %}<div class="pdf-card__line">{{ node.job_title }}</div>{% endif %}
+      {% if node.department %}<div class="pdf-card__line muted">{{ node.department }}</div>{% endif %}
+      {% if node.reports %}<div class="pdf-card__line muted">{{ node.reports | length }} direct report{{ 's' if node.reports | length != 1 }}{% if node.team_size > node.reports | length %} · {{ node.team_size }} in team{% endif %}</div>{% endif %}
+    </div>
+  </div>
+{%- endmacro %}
+{% macro branch(node) -%}
+  <li>
+    {{ card(node) }}
+    {% if node.reports %}
+      <ul class="pdf-reports">
+        {% set peers = node.reports | rejectattr('reports') | list %}
+        {% if peers %}<li><ul class="pdf-peers">{% for report in peers %}<li>{{ card(report) }}</li>{% endfor %}</ul></li>{% endif %}
+        {% for report in node.reports if report.reports %}{{ branch(report) }}{% endfor %}
+      </ul>
+    {% endif %}
+  </li>
+{%- endmacro %}
+
+<section class="pdf-chart">
+  <h1>Org Chart{% if company %} — {{ company.name }}{% endif %}</h1>
+  <p class="subtitle">{{ chart.shown_count }} on the chart · {{ chart.no_manager | length }} with no manager assigned · Generated {{ generated }}</p>
+  {% if chart.roots %}
+    {% for root in chart.roots %}<ul class="pdf-tree">{{ branch(root) }}</ul>{% endfor %}
+  {% else %}
+    <p class="pdf-empty"><strong>No reporting lines yet.</strong> The chart is drawn from the Manager on each staff record.</p>
+  {% endif %}
+</section>
+
+<section class="pdf-table-page">
+  <h1>Staff list</h1>
+  <p class="subtitle">Everyone on the chart in chart order, followed by people with no manager assigned.</p>
+  <table class="pdf-table">
+    <thead><tr><th>Name</th><th>Job title</th><th>Department</th><th>Email</th><th>Reports to</th><th class="num">Direct reports</th><th class="num">Team</th></tr></thead>
+    <tbody>
+      {% for row in rows %}<tr>
+        <td style="padding-left: {{ 2 + row.level * 4 }}mm"><strong>{{ row.name }}</strong></td>
+        <td>{{ row.job_title or '—' }}</td>
+        <td>{{ row.department or '—' }}</td>
+        <td>{{ row.email or '—' }}</td>
+        <td>
+          {%- if row.on_chart -%}{{ row.reports_to or '—' }}
+          {%- elif row.manager_status == 'not_found' -%}{{ row.reports_to }} <span class="pill pill--warning">Manager not found</span>
+          {%- elif row.manager_status == 'not_shown' -%}{{ row.reports_to }} <span class="pill pill--neutral">Manager not shown</span>
+          {%- else -%}<span class="pill pill--neutral">No manager assigned</span>{%- endif -%}
+        </td>
+        <td class="num">{{ row.direct_reports if row.on_chart else '—' }}</td>
+        <td class="num">{{ row.team_size if row.on_chart else '—' }}</td>
+      </tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+</body>
+</html>

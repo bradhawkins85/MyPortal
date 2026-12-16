@@ -1,0 +1,7 @@
+{
+  "guid": "b2079a19-d748-45be-89e8-baf5dcca519c",
+  "occurred_at": "2026-12-16T05:55Z",
+  "change_type": "Feature",
+  "summary": "Export the Org Chart to PDF: the download includes the chart drawing and a staff table showing who reports to whom.",
+  "content_hash": "dc7a1a12b51c46cae724ec2ca2d72d74da79f13a083432ac8e2d97566b770eb2"
+}

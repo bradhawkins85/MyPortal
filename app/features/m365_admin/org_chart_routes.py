@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+import asyncio
+import re
+from datetime import datetime, timezone
 
+from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.responses import HTMLResponse, Response
+
+from app.repositories import companies as company_repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
 from app.services import m365_org_chart as org_chart_service
@@ -48,6 +53,62 @@ async def org_chart_page(request: Request):
         request,
         user,
         extra={"title": "Org Chart", "chart": chart, "can_write": can_write},
+    )
+
+
+def _html_to_pdf(html: str) -> bytes:
+    try:
+        from weasyprint import HTML  # type: ignore
+
+        from app.services.pdf_rendering import pdf_url_fetcher
+    except (ImportError, OSError) as exc:  # pragma: no cover - depends on system packages
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PDF export requires WeasyPrint and its native dependencies.",
+        ) from exc
+    return HTML(string=html, url_fetcher=pdf_url_fetcher()).write_pdf()
+
+
+def _pdf_filename(company: dict | None, now: datetime) -> str:
+    name = re.sub(r"[^A-Za-z0-9]+", "-", str((company or {}).get("name") or "company")).strip("-").lower()
+    return f"org-chart-{name or 'company'}-{now:%Y%m%d}.pdf"
+
+
+@router.get(
+    PAGE + "/export.pdf",
+    summary="Export the org chart as PDF",
+    description="Downloads the company's org chart as a PDF: the chart drawing, then a table of "
+    "everyone on it in chart order followed by people with no manager assigned. Hidden staff are left out.",
+)
+async def export_org_chart_pdf(request: Request):
+    """Download the org chart drawing and a staff table as one PDF."""
+    user, company_id, redirect = await _context(request)
+    if redirect:
+        return redirect
+    chart = await org_chart_service.get_org_chart(company_id)
+    company = await company_repo.get_company_by_id(company_id)
+    now = datetime.now(timezone.utc)
+    html = _main().templates.env.get_template("m365/org_chart_pdf.html").render(
+        chart=chart,
+        rows=org_chart_service.table_rows(chart),
+        company=company,
+        generated=f"{now:%d %b %Y %H:%M} UTC",
+    )
+    pdf_bytes = await asyncio.to_thread(_html_to_pdf, html)
+    await audit_service.record(
+        action="m365.org_chart.export",
+        request=request,
+        user_id=int(user["id"]),
+        entity_type="org_chart",
+        after={"company_id": company_id, "format": "pdf"},
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{_pdf_filename(company, now)}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
