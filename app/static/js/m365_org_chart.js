@@ -95,7 +95,7 @@
       }
     });
     const first = root.querySelector('.orgc-tree .orgc-card.is-match');
-    if (first) first.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (first) first.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (searchStatus) {
       searchStatus.textContent = term === ''
         ? ''

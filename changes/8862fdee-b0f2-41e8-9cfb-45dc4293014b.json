@@ -1,0 +1,7 @@
+{
+  "guid": "8862fdee-b0f2-41e8-9cfb-45dc4293014b",
+  "occurred_at": "2026-12-16T05:51Z",
+  "change_type": "Improvement",
+  "summary": "The Org Chart now fits the width of the screen: it starts top-left and runs down the page, with each manager's staff laid out side by side and wrapping onto new rows.",
+  "content_hash": "eec3d57fa71b09d8a9d3bac32e6ffce2063c8bad33aab5cc11fdd9197902da11"
+}

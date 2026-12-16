@@ -246,3 +246,36 @@ def test_template_renders_chart_sections_and_hide_forms():
         chart=chart, can_write=False, csrf_token="tok", static_url=lambda p: p,
     )
     assert "/m365/org-chart/staff/" not in read_only
+
+
+def test_template_lays_out_teams_vertically_with_wrapping_peers():
+    """Staff without reports wrap side by side; managers stack below them."""
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Ava", "Assistant", "Assistant", manager="Dana Director"),
+            _staff(4, "Tom", "Tech", "Tech", manager="Mia Manager"),
+            _staff(5, "Tia", "Tech", "Tech", manager="Mia Manager"),
+        ],
+        set(),
+    )
+    base = "".join("{% block " + b + " %}{% endblock %}" for b in ("header_actions", "styles", "content", "scripts"))
+    env = Environment(loader=ChoiceLoader([DictLoader({"base.html": base}), FileSystemLoader("app/templates")]))
+    html = env.get_template("m365/org_chart.html").render(
+        chart=chart, can_write=False, csrf_token="tok", static_url=lambda p: p,
+    )
+
+    tree = html.split('class="orgc-canvas"', 1)[1].split("orgc-unassigned-title", 1)[0]
+    # Dana's reports: the assistant sits in the wrapping peer row, ahead of Mia's team.
+    dana_reports = tree.split('id="orgc-reports-1"', 1)[1]
+    assert dana_reports.index("orgc-peers") < dana_reports.index("Ava Assistant")
+    assert dana_reports.index("Ava Assistant") < dana_reports.index("Mia Manager")
+    assert 'class="orgc-branch orgc-branch--team"' in dana_reports
+    # Mia's two techs share one peer row.
+    mia_reports = tree.split('id="orgc-reports-2"', 1)[1]
+    assert mia_reports.count("orgc-peers") == 1
+    assert mia_reports.count("orgc-peer-list") == 1
+    css = Path("app/static/css/m365_org_chart.css").read_text()
+    assert "width: max-content" not in css
+    assert "flex-wrap: wrap" in css.split("\n.orgc-peer-list {", 1)[1].split("}", 1)[0]

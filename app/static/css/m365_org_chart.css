@@ -3,6 +3,9 @@
   --orgc-line: var(--color-border);
   --orgc-card-width: 13.5rem;
   --orgc-gap: var(--space-3, .75rem);
+  --orgc-indent: var(--space-5, 1.5rem);
+  /* Card padding plus half the avatar: where connector lines meet a card. */
+  --orgc-anchor: calc(var(--space-3, .75rem) + 1.125rem);
   display: grid;
   gap: var(--space-4, 1rem);
   min-width: 0;
@@ -26,73 +29,69 @@
 .orgc-tools .form-input { flex: 1 1 16rem; max-width: 26rem; }
 .orgc-search-status { margin: 0; font-size: var(--font-size-sm, .875rem); color: var(--color-text-muted); }
 
-/* The chart scrolls inside its card so wide organisations never widen the page. */
+/* The chart fits the card's width and scrolls down inside it, so a large
+   organisation never widens the page. */
 .orgc-canvas {
   overflow: auto;
   max-height: 75vh;
   padding: var(--space-2, .5rem) 0 var(--space-4, 1rem);
 }
 
-/* max-content + auto margins centre narrow trees and left-align wide ones so
-   every card stays reachable by scrolling. */
-.orgc-canvas > .orgc-tree { width: max-content; margin: 0 auto var(--space-5, 1.5rem); }
-.orgc-canvas > .orgc-tree:last-child { margin-bottom: 0; }
-
-.orgc-tree, .orgc-reports {
+/* Top-down from the top-left: each person's reports sit indented below them
+   on a connector line. */
+.orgc-tree, .orgc-reports, .orgc-peer-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  justify-content: center;
 }
+.orgc-canvas > .orgc-tree { margin-bottom: var(--space-5, 1.5rem); }
+.orgc-canvas > .orgc-tree:last-child { margin-bottom: 0; }
 
-.orgc-reports { padding-top: calc(var(--orgc-gap) * 2); position: relative; }
+.orgc-reports {
+  margin-left: calc(var(--orgc-anchor) - .5px);
+  padding-left: var(--orgc-indent);
+}
 .orgc-reports[hidden] { display: none; }
 
-/* Vertical line from a manager down to the bar above their reports. */
-.orgc-reports::before {
+.orgc-reports > li { position: relative; padding-top: var(--orgc-gap); }
+
+/* Line down from the manager, then across to each card's avatar. */
+.orgc-reports > li::before,
+.orgc-reports > li::after {
   content: "";
   position: absolute;
+  left: calc(var(--orgc-indent) * -1);
+}
+.orgc-reports > li::before {
   top: 0;
-  left: 50%;
-  height: var(--orgc-gap);
+  bottom: 0;
   border-left: 1px solid var(--orgc-line);
 }
-
-.orgc-branch {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: var(--orgc-gap) calc(var(--orgc-gap) / 2) 0;
+.orgc-reports > li:last-child::before {
+  bottom: auto;
+  height: calc(var(--orgc-gap) + var(--orgc-anchor));
+  border-bottom: 1px solid var(--orgc-line);
+  border-bottom-left-radius: var(--radius-sm, .5rem);
+  width: var(--orgc-indent);
 }
-.orgc-tree > .orgc-branch { padding-top: 0; }
-
-/* Horizontal bar joining siblings, plus a short drop to each report. */
-.orgc-reports > .orgc-branch::before,
-.orgc-reports > .orgc-branch::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  width: 50%;
-  height: var(--orgc-gap);
+.orgc-reports > li:not(:last-child)::after {
+  top: calc(var(--orgc-gap) + var(--orgc-anchor));
+  width: var(--orgc-indent);
   border-top: 1px solid var(--orgc-line);
 }
-.orgc-reports > .orgc-branch::before { right: 50%; }
-.orgc-reports > .orgc-branch::after { left: 50%; border-left: 1px solid var(--orgc-line); }
-.orgc-reports > .orgc-branch:first-child::before,
-.orgc-reports > .orgc-branch:last-child::after { border-top: 0; }
-.orgc-reports > .orgc-branch:only-child::before { display: none; }
-.orgc-reports > .orgc-branch:only-child::after { border-top: 0; }
-.orgc-reports > .orgc-branch:last-child::before { border-right: 1px solid var(--orgc-line); border-top-right-radius: var(--radius-sm, .5rem); }
-.orgc-reports > .orgc-branch:first-child::after { border-top-left-radius: var(--radius-sm, .5rem); }
-.orgc-reports > .orgc-branch:only-child::after { border-radius: 0; }
+
+/* People with no team of their own fill the width, then wrap down. */
+.orgc-peer-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--orgc-gap);
+}
 
 /* Branches with no match while searching fade back. */
 .orgc-branch.is-dimmed > .orgc-node .orgc-card { opacity: 0.35; }
 .orgc-card.is-match { box-shadow: 0 0 0 2px var(--color-accent); }
 
-.orgc-node { position: relative; display: flex; flex-direction: column; align-items: center; }
+.orgc-node { position: relative; display: flex; flex-direction: column; align-items: flex-start; }
 
 .orgc-card {
   position: relative;
@@ -158,7 +157,8 @@
   z-index: 1;
   width: 1.5rem;
   height: 1.5rem;
-  margin-top: calc(var(--space-2, .5rem) * -1);
+  /* Sits on the line running down to this person's reports. */
+  margin: calc(var(--space-2, .5rem) * -1) 0 0 calc(var(--orgc-anchor) - .75rem);
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: 50%;
@@ -195,7 +195,7 @@
 [data-orgc-card][hidden] { display: none; }
 
 @media (max-width: 640px) {
-  .orgc-workspace { --orgc-card-width: 11rem; }
+  .orgc-workspace { --orgc-card-width: 11rem; --orgc-indent: var(--space-3, .75rem); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
