@@ -18,7 +18,7 @@ import ipaddress
 import json
 import os
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -230,8 +230,18 @@ def _rotated_logs(path: Path) -> list[Path]:
     """Return rotated siblings of ``path`` (loguru naming), newest first."""
 
     pattern = f"{path.stem}.*{path.suffix}*"
-    candidates = [p for p in path.parent.glob(pattern) if p != path and p.is_file()]
-    return sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
+    candidates: list[tuple[float, Path]] = []
+    for candidate in path.parent.glob(pattern):
+        if candidate == path:
+            continue
+        try:
+            # Another worker can compress (and so remove) a rotated file
+            # between the glob and this check.
+            if candidate.is_file():
+                candidates.append((candidate.stat().st_mtime, candidate))
+        except OSError:
+            continue
+    return [candidate for _, candidate in sorted(candidates, key=lambda item: item[0], reverse=True)]
 
 
 @dataclass
@@ -263,6 +273,9 @@ class LogRead:
     # covers only ``covered_since`` onwards.
     truncated: bool = False
     covered_since: datetime | None = None
+    # Rotated files that could not be read ("path: error"); the page leaves
+    # out what they hold rather than refusing the whole log.
+    skipped: list[str] = field(default_factory=list)
 
 
 class _WindowScanner:
@@ -369,29 +382,45 @@ class _WindowScanner:
             seen.last_seen = at
 
 
-def _scan_files(path: Path, scanner: "_WindowScanner", max_bytes: int | None = None) -> bool:
+def _scan_files(
+    path: Path,
+    scanner: "_WindowScanner",
+    max_bytes: int | None = None,
+    skipped: list[str] | None = None,
+) -> bool:
     """Feed ``scanner`` the log and its rotated files, newest first.
 
     Plain files are read backwards and reading stops at the first line older
     than the window, or when ``scanner.done`` says it has enough. Compressed
     rotated files are read whole. Returns ``True`` when ``max_bytes`` ran out
     before the window was covered.
+
+    An error reading the current log is raised. A rotated file that cannot be
+    read (wrong owner, removed by compression mid-read) is passed over and
+    noted in ``skipped`` as ``"path: error"``.
     """
 
     since = scanner.since
     budget = max_bytes or MAX_SCAN_BYTES
     for index, file in enumerate([path] + _rotated_logs(path)):
-        if index and file.stat().st_mtime < since.timestamp():
-            return False
-        compressed = file.suffix == ".gz"
-        chunks = _gzip_chunks(file) if compressed else _plain_chunks_newest_first(file)
-        for size, lines in chunks:
-            budget -= size
-            scanner.feed(lines)
-            if budget <= 0:
-                break
-            if not compressed and (scanner.done or (scanner.oldest is not None and scanner.oldest < since)):
-                break
+        try:
+            if index and file.stat().st_mtime < since.timestamp():
+                return False
+            compressed = file.suffix == ".gz"
+            chunks = _gzip_chunks(file) if compressed else _plain_chunks_newest_first(file)
+            for size, lines in chunks:
+                budget -= size
+                scanner.feed(lines)
+                if budget <= 0:
+                    break
+                if not compressed and (scanner.done or (scanner.oldest is not None and scanner.oldest < since)):
+                    break
+        except (OSError, EOFError) as exc:
+            if not index:
+                raise
+            if skipped is not None:
+                skipped.append(f"{file}: {exc}")
+            continue
         if scanner.done or (scanner.oldest is not None and scanner.oldest < since):
             return False
         if budget <= 0:
@@ -422,7 +451,7 @@ def read_recent_events(
     since = now - window
     scanner = _WindowScanner(since, now + timedelta(minutes=5))
     try:
-        result.truncated = _scan_files(path, scanner, max_bytes)
+        result.truncated = _scan_files(path, scanner, max_bytes, result.skipped)
     except OSError as exc:
         result.readable = False
         result.error = str(exc)
@@ -705,6 +734,17 @@ def build_health(
                 "info", "No failed sign-ins in the last 24 hours",
                 "Nobody has entered a wrong password. Failed sign-ins appear here as soon as they happen.",
             ))
+
+    if log.readable and log.skipped:
+        count = len(log.skipped)
+        checks.append(_check(
+            "warning",
+            f"{_plural(count, 'older Fail2ban log file')} couldn't be read",
+            "The figures below leave out what "
+            f"{'it holds' if count == 1 else 'they hold'}. Fail2ban itself reads only {log.path}, so blocking "
+            "is not affected. Make the rotated files readable by the MyPortal service account. "
+            + "; ".join(log.skipped),
+        ))
 
     blocking = [event for event in events if event.kind != EVENT_LOGIN_SUCCESS]
     if len(blocking) >= PROXY_CHECK_MIN_EVENTS:

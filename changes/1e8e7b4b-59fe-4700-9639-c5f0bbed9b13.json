@@ -1,0 +1,7 @@
+{
+  "guid": "1e8e7b4b-59fe-4700-9639-c5f0bbed9b13",
+  "occurred_at": "2026-12-16T03:40Z",
+  "change_type": "Fix",
+  "summary": "The Fail2ban page no longer says the whole log can't be read after the daily log rotation; an older log file it can't open is skipped and named in a warning instead.",
+  "content_hash": "c539d262a001dd34caa7da497a88fb042ae04c9cd9e0b20c283304dc86a9d4f0"
+}
