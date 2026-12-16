@@ -945,6 +945,28 @@ async def reset_staff_onboarding_status(
     )
 
 
+async def mark_scheduled_workflow_cancelled(
+    staff_id: int, *, onboarding_status: str, clear_offboarding: bool
+) -> None:
+    """Record that a scheduled on/offboarding was cancelled before it ran."""
+    if clear_offboarding:
+        await db.execute(
+            """
+            UPDATE staff
+            SET onboarding_status = %s,
+                account_action = NULL,
+                date_offboarded = NULL
+            WHERE id = %s
+            """,
+            (onboarding_status, staff_id),
+        )
+    else:
+        await db.execute(
+            "UPDATE staff SET onboarding_status = %s WHERE id = %s",
+            (onboarding_status, staff_id),
+        )
+
+
 async def delete_staff(staff_id: int) -> None:
     await db.execute("DELETE FROM staff_licenses WHERE staff_id = %s", (staff_id,))
     await db.execute("DELETE FROM staff WHERE id = %s", (staff_id,))

@@ -1442,6 +1442,45 @@ async def resume_staff_workflow_execution(
 
 
 @router.post(
+    "/{staff_id}/workflow/cancel",
+    response_model=StaffWorkflowManualActionResponse,
+    summary="Cancel a scheduled on/offboarding workflow",
+    description=(
+        "Cancels an approved onboarding or offboarding that is scheduled but has not "
+        "started yet. Cancelling an offboarding also clears the offboard date. Returns "
+        "409 when the workflow has already started or finished."
+    ),
+)
+async def cancel_staff_scheduled_workflow(
+    staff_id: int,
+    payload: StaffWorkflowManualActionRequest | None = None,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(get_current_user),
+):
+    staff, execution = await _get_staff_execution_or_404(staff_id)
+    await _require_staff_approval_access(current_user, int(staff["company_id"]))
+    try:
+        result = await staff_onboarding_workflow_service.cancel_scheduled_workflow(
+            staff_id=staff_id,
+            initiated_by_user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
+            reason=(payload.reason if payload else None),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    execution_ids = result.get("execution_ids") or [int(execution["id"])]
+    return StaffWorkflowManualActionResponse.model_validate(
+        {
+            "state": str(result.get("state") or "cancelled"),
+            "executionId": int(execution_ids[0]),
+            "staffId": staff_id,
+            "companyId": int(staff["company_id"]),
+            "idempotentReplay": False,
+            "detail": "Scheduled workflow cancelled",
+        }
+    )
+
+
+@router.post(
     "/{staff_id}/workflow/force-complete-step",
     response_model=StaffWorkflowManualActionResponse,
     status_code=status.HTTP_202_ACCEPTED,
@@ -1754,6 +1793,13 @@ async def update_staff(
             values=custom_fields,
         )
         updated = await staff_repo.get_staff_by_id(staff_id) or updated
+
+    changed_fields = payload.model_dump(exclude_unset=True, by_alias=False)
+    if {"date_onboarded", "date_offboarded"} & changed_fields.keys():
+        await staff_onboarding_workflow_service.reschedule_pending_executions(
+            staff_id=staff_id,
+            initiated_by_user_id=acting_user_id,
+        )
 
     status_value = str((data.get("onboarding_status") or "")).strip().lower()
     if status_value in {
