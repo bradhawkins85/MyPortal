@@ -387,6 +387,11 @@ def _to_utc_naive(value: datetime, *, requested_zone: ZoneInfo | None) -> dateti
     return value
 
 
+def _offboarding_actions_immediately(staff: Mapping[str, Any] | None) -> bool:
+    """True when an offboarding request asked for its workflow to run once approved."""
+    return bool((staff or {}).get("offboarding_action_immediately"))
+
+
 def _compute_scheduled_execution(
     *,
     staff: dict[str, Any],
@@ -395,6 +400,10 @@ def _compute_scheduled_execution(
 ) -> tuple[datetime | None, str | None]:
     requested_zone, requested_zone_name = _resolve_timezone(requested_timezone)
     if direction == DIRECTION_OFFBOARDING:
+        if _offboarding_actions_immediately(staff):
+            # The configured offboarding date stays on the staff record for
+            # external scripts; only the workflow itself starts straight away.
+            return _utc_now_naive(), requested_zone_name
         offboard_local = _parse_datetime(staff.get("date_offboarded"))
         if offboard_local is None:
             return None, requested_zone_name
@@ -5411,6 +5420,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             date_offboarded=(
                 completed_at
                 if direction == DIRECTION_OFFBOARDING
+                and not _offboarding_actions_immediately(staff)
                 else staff.get("date_offboarded")
             ),
             enabled=(
@@ -5754,6 +5764,12 @@ async def reschedule_pending_executions(
     moved: list[dict[str, Any]] = []
     for execution in pending:
         direction = str(execution.get("direction") or DIRECTION_ONBOARDING)
+        if direction == DIRECTION_OFFBOARDING and _offboarding_actions_immediately(
+            staff
+        ):
+            # Runs as soon as it is approved, so a changed offboarding date
+            # does not move it.
+            continue
         new_time, _ = _compute_scheduled_execution(
             staff=staff,
             direction=direction,

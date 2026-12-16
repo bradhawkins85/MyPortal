@@ -685,6 +685,13 @@
               <p class="stf-error" data-stf-error-for="offboarding_time" hidden></p>
             </div>
           </div>
+          <div class="form-field form-field--checkbox" data-stf-field="action_immediately">
+            <label class="form-checkbox">
+              <input type="checkbox" id="offboarding-action-immediately" name="action_immediately" value="1" aria-describedby="offboarding-action-immediately-help" />
+              <span>Action immediately</span>
+            </label>
+            <p class="form-help" id="offboarding-action-immediately-help">Run the offboarding workflow as soon as the request is approved, instead of waiting for the date and time above. The date and time are kept and passed to your scripts, so an external system can finish the offboarding then. The workflow is marked complete once this run finishes.</p>
+          </div>
           <fieldset class="form-field stf-fieldset" data-stf-field="offboarding_type">
             <legend class="form-label">Why are they leaving?</legend>
             <div class="stf-choice-cards">

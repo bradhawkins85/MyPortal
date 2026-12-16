@@ -841,9 +841,14 @@ async def request_staff_offboarding(
             detail="Offboarding type must be Resignation or Termination",
         )
     notes = (payload.notes or "").strip() or None
-    request_notes = f"Type: {offboarding_type}" + (
-        f"\n\nNotes: {notes}" if notes else ""
-    )
+    request_notes = f"Type: {offboarding_type}"
+    if payload.action_immediately:
+        request_notes += (
+            "\nAction immediately: Yes (the workflow runs once approved; "
+            "the offboarding date and time are kept)"
+        )
+    if notes:
+        request_notes += f"\n\nNotes: {notes}"
     requested_at = payload.date_offboarded
     if requested_at.tzinfo is None:
         requested_at = requested_at.replace(tzinfo=timezone.utc)
@@ -882,6 +887,10 @@ async def request_staff_offboarding(
         request_notes=request_notes,
         approval_notes=None,
     )
+    await staff_repo.set_offboarding_action_immediately(
+        staff_id, payload.action_immediately
+    )
+    updated["offboarding_action_immediately"] = payload.action_immediately
     approvers = await staff_onboarding_workflow_service.notify_staff_approval_requested(
         company_id=company_id,
         staff=updated,
@@ -897,6 +906,7 @@ async def request_staff_offboarding(
             "company_id": company_id,
             "api_key_id": api_key_record.get("id"),
             "approver_user_ids": approvers,
+            "action_immediately": payload.action_immediately,
         },
     )
     updated["workflow_status"] = (

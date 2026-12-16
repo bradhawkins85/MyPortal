@@ -4915,6 +4915,14 @@ async def request_staff_offboarding(staff_id: int, request: Request):
         timezone_name=requested_timezone,
     )
     notes = str(payload.get("notes") or "").strip() or None
+    action_immediately_raw = payload.get(
+        "actionImmediately", payload.get("action_immediately", False)
+    )
+    action_immediately = (
+        action_immediately_raw
+        if isinstance(action_immediately_raw, bool)
+        else str(action_immediately_raw or "").strip().lower() in {"1", "true", "on", "yes"}
+    )
     company_email_domains = list((company or {}).get("email_domains") or [])
 
     # Optional offboarding request fields
@@ -5080,11 +5088,14 @@ async def request_staff_offboarding(staff_id: int, request: Request):
         target_company_id,
     )
 
-    request_notes = (
-        f"Type: {offboarding_type}"
-        if not notes
-        else f"Type: {offboarding_type}\n\nNotes: {notes}"
-    )
+    request_notes = f"Type: {offboarding_type}"
+    if action_immediately:
+        request_notes += (
+            "\nAction immediately: Yes (the workflow runs once approved; "
+            "the offboarding date and time are kept)"
+        )
+    if notes:
+        request_notes += f"\n\nNotes: {notes}"
     submitter_id = int(user["id"]) if user.get("id") is not None else None
     requester_id = submitter_id
     requested_by_name, requested_by_email = (
@@ -5141,6 +5152,8 @@ async def request_staff_offboarding(staff_id: int, request: Request):
     linked_ticket_id = int(linked_ticket["id"]) if linked_ticket else None
     await staff_repo.set_offboarding_ticket(staff_id, linked_ticket_id)
     updated["offboarding_ticket_id"] = linked_ticket_id
+    await staff_repo.set_offboarding_action_immediately(staff_id, action_immediately)
+    updated["offboarding_action_immediately"] = action_immediately
 
     approver_user_ids = (
         await staff_onboarding_workflow_service.notify_staff_approval_requested(
@@ -5174,6 +5187,7 @@ async def request_staff_offboarding(staff_id: int, request: Request):
             ),
             "requested_by_user_id": requester_id,
             "offboarding_ticket_id": linked_ticket_id,
+            "action_immediately": action_immediately,
         },
     )
 

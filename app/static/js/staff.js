@@ -469,6 +469,7 @@
     const offboardingEmailForwardToField = getField('offboarding-email-forward-to');
     const offboardingMailboxGrantField = getField('offboarding-mailbox-grant');
     const offboardingImmediateButton = getField('offboarding-immediate');
+    const offboardingActionImmediatelyField = getField('offboarding-action-immediately');
     const offboardingFormError = getField('offboarding-form-error');
     const addForm = container.querySelector('[data-staff-add-form]');
     const editModalTitle = editModal ? editModal.querySelector('[data-stf-title]') : null;
@@ -1048,6 +1049,7 @@
         input.checked = input.value === 'Resignation';
       });
       if (offboardingTicketField) offboardingTicketField.value = '';
+      if (offboardingActionImmediatelyField) offboardingActionImmediatelyField.checked = false;
       if (offboardingOnBehalfField) {
         // The person leaving cannot be the one asking for their own offboarding.
         Array.from(offboardingOnBehalfField.options).forEach((option) => {
@@ -1471,6 +1473,7 @@
               mailboxGrantStaffIds,
               requestedOnBehalfOfStaffId: onBehalfOf ? Number(onBehalfOf) : null,
               ticketId: ticketId || null,
+              actionImmediately: Boolean(offboardingActionImmediatelyField && offboardingActionImmediatelyField.checked),
             }),
           });
           window.location.reload();

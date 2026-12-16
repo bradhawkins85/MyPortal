@@ -97,6 +97,14 @@ class StaffOffboardingRequestCreate(BaseModel):
     date_offboarded: datetime = Field(validation_alias="dateOffboarded")
     offboarding_type: str = Field(validation_alias="offboardingType")
     notes: Optional[str] = Field(default=None, max_length=2000)
+    action_immediately: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("actionImmediately", "action_immediately"),
+        description=(
+            "Run the offboarding workflow as soon as the request is approved. "
+            "dateOffboarded is kept and still passed to workflow scripts."
+        ),
+    )
 
 
 class StaffWorkflowStatus(BaseModel):

@@ -472,7 +472,14 @@
       } else {
         addRule('Ready to send.', 'success');
       }
-      if (when) {
+      const actionImmediately = Boolean((control('action_immediately') || {}).checked);
+      if (actionImmediately) {
+        addChip('Action immediately', 'warning');
+        addRule('The workflow runs as soon as the request is approved and is complete once that run finishes.', 'danger');
+        if (when) {
+          addRule(`${when} is kept and passed to your scripts, so an external system can finish the offboarding then.`, 'info');
+        }
+      } else if (when) {
         addRule(`Access is removed ${when}, once the request is approved.`, 'danger');
       }
       if (ticket) {
