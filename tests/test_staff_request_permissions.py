@@ -315,6 +315,10 @@ async def test_api_key_can_flag_staff_for_offboarding_approval(monkeypatch):
         }
     )
     monkeypatch.setattr(staff.staff_repo, "update_staff", update_mock)
+    action_immediately_mock = AsyncMock()
+    monkeypatch.setattr(
+        staff.staff_repo, "set_offboarding_action_immediately", action_immediately_mock
+    )
     monkeypatch.setattr(
         staff.staff_onboarding_workflow_service,
         "notify_staff_approval_requested",
@@ -344,6 +348,7 @@ async def test_api_key_can_flag_staff_for_offboarding_approval(monkeypatch):
     assert kwargs["account_action"] == "Offboard Requested"
     assert kwargs["onboarding_status"] == "offboarding_awaiting_approval"
     assert kwargs["date_offboarded"].isoformat() == "2026-08-10T02:00:00+00:00"
+    action_immediately_mock.assert_awaited_once_with(44, False)
 
 
 @pytest.mark.anyio
