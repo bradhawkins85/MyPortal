@@ -1,0 +1,203 @@
+/* Office 365 org chart (.orgc-*) */
+.orgc-workspace {
+  --orgc-line: var(--color-border);
+  --orgc-card-width: 13.5rem;
+  --orgc-gap: var(--space-3, .75rem);
+  display: grid;
+  gap: var(--space-4, 1rem);
+  min-width: 0;
+}
+
+.orgc-summary { display: grid; gap: var(--space-3, .75rem); }
+
+.orgc-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4, 1rem);
+  margin: 0;
+}
+.orgc-stats div { min-width: 7rem; }
+.orgc-stats dt { font-size: var(--font-size-xs, .75rem); color: var(--color-text-muted); }
+.orgc-stats dd { margin: 0; font-size: var(--font-size-xl, 1.5rem); font-weight: 600; }
+.orgc-stats a { color: inherit; text-decoration: none; }
+.orgc-stats a:hover, .orgc-stats a:focus-visible { text-decoration: underline; }
+
+.orgc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, .5rem); }
+.orgc-tools .form-input { flex: 1 1 16rem; max-width: 26rem; }
+.orgc-search-status { margin: 0; font-size: var(--font-size-sm, .875rem); color: var(--color-text-muted); }
+
+/* The chart scrolls inside its card so wide organisations never widen the page. */
+.orgc-canvas {
+  overflow: auto;
+  max-height: 75vh;
+  padding: var(--space-2, .5rem) 0 var(--space-4, 1rem);
+}
+
+/* max-content + auto margins centre narrow trees and left-align wide ones so
+   every card stays reachable by scrolling. */
+.orgc-canvas > .orgc-tree { width: max-content; margin: 0 auto var(--space-5, 1.5rem); }
+.orgc-canvas > .orgc-tree:last-child { margin-bottom: 0; }
+
+.orgc-tree, .orgc-reports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.orgc-reports { padding-top: calc(var(--orgc-gap) * 2); position: relative; }
+.orgc-reports[hidden] { display: none; }
+
+/* Vertical line from a manager down to the bar above their reports. */
+.orgc-reports::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: var(--orgc-gap);
+  border-left: 1px solid var(--orgc-line);
+}
+
+.orgc-branch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--orgc-gap) calc(var(--orgc-gap) / 2) 0;
+}
+.orgc-tree > .orgc-branch { padding-top: 0; }
+
+/* Horizontal bar joining siblings, plus a short drop to each report. */
+.orgc-reports > .orgc-branch::before,
+.orgc-reports > .orgc-branch::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: var(--orgc-gap);
+  border-top: 1px solid var(--orgc-line);
+}
+.orgc-reports > .orgc-branch::before { right: 50%; }
+.orgc-reports > .orgc-branch::after { left: 50%; border-left: 1px solid var(--orgc-line); }
+.orgc-reports > .orgc-branch:first-child::before,
+.orgc-reports > .orgc-branch:last-child::after { border-top: 0; }
+.orgc-reports > .orgc-branch:only-child::before { display: none; }
+.orgc-reports > .orgc-branch:only-child::after { border-top: 0; }
+.orgc-reports > .orgc-branch:last-child::before { border-right: 1px solid var(--orgc-line); border-top-right-radius: var(--radius-sm, .5rem); }
+.orgc-reports > .orgc-branch:first-child::after { border-top-left-radius: var(--radius-sm, .5rem); }
+.orgc-reports > .orgc-branch:only-child::after { border-radius: 0; }
+
+/* Branches with no match while searching fade back. */
+.orgc-branch.is-dimmed > .orgc-node .orgc-card { opacity: 0.35; }
+.orgc-card.is-match { box-shadow: 0 0 0 2px var(--color-accent); }
+
+.orgc-node { position: relative; display: flex; flex-direction: column; align-items: center; }
+
+.orgc-card {
+  position: relative;
+  display: flex;
+  gap: var(--space-2, .5rem);
+  align-items: flex-start;
+  width: var(--orgc-card-width);
+  padding: var(--space-3, .75rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, .75rem);
+  background: var(--color-surface);
+  text-align: left;
+}
+.orgc-card--flat { width: auto; height: 100%; }
+
+.orgc-card__avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  font-size: var(--font-size-sm, .875rem);
+  font-weight: 600;
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+.orgc-card__avatar--muted {
+  color: var(--color-text-muted);
+  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
+}
+
+.orgc-card__text { min-width: 0; flex: 1; }
+.orgc-card__name { margin: 0; font-size: var(--font-size-sm, .875rem); font-weight: 600; overflow-wrap: anywhere; }
+.orgc-card__title { margin: 0; font-size: var(--font-size-sm, .875rem); overflow-wrap: anywhere; }
+.orgc-card__meta { display: block; margin: 0; font-size: var(--font-size-xs, .75rem); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.orgc-card__team { margin: var(--space-1, .25rem) 0 0; font-size: var(--font-size-xs, .75rem); color: var(--color-text-muted); }
+.orgc-card__note { margin: var(--space-2, .5rem) 0 0; font-size: var(--font-size-xs, .75rem); color: var(--color-text-muted); }
+
+.orgc-visibility { flex: none; margin: 0; }
+.orgc-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, .5rem);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.orgc-icon-button svg { width: 1.1rem; height: 1.1rem; fill: currentColor; }
+.orgc-icon-button:hover, .orgc-icon-button:focus-visible {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
+}
+
+.orgc-toggle {
+  position: relative;
+  z-index: 1;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: calc(var(--space-2, .5rem) * -1);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.orgc-toggle__icon::before { content: "−"; font-size: var(--font-size-sm, .875rem); line-height: 1; }
+.orgc-toggle[aria-expanded="false"] .orgc-toggle__icon::before { content: "+"; }
+.orgc-toggle:hover, .orgc-toggle:focus-visible { color: var(--color-text); border-color: var(--color-accent); }
+
+.orgc-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-3, .75rem);
+}
+
+.orgc-hidden-list { list-style: none; margin: 0; padding: 0; }
+.orgc-hidden-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, .75rem);
+  padding: var(--space-2, .5rem) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.orgc-hidden-item:last-child { border-bottom: 0; }
+.orgc-hidden-item__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.orgc-empty p { margin: 0 0 var(--space-2, .5rem); }
+
+[data-orgc-card][hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .orgc-workspace { --orgc-card-width: 11rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orgc-card { transition: opacity 0.15s ease, box-shadow 0.15s ease; }
+}

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "m365/_org_chart_macros.html" import branch, person_card, visibility_form %}
+
+{% block title %}Org Chart{% endblock %}
+{% block header_title %}Org Chart{% endblock %}
+
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/m365_org_chart.css') }}">{% endblock %}
+
+{% block content %}
+<div class="orgc-workspace" data-orgc-root>
+  <section class="card card--panel" aria-labelledby="orgc-summary-title">
+    <header class="card__header card__header--stacked">
+      <h2 class="card__title" id="orgc-summary-title">Overview</h2>
+      <p class="card__subtitle">People who have no manager but lead a team sit at the top; everyone else follows their manager down the chart.</p>
+    </header>
+    <div class="card__body orgc-summary">
+      <dl class="orgc-stats">
+        <div><dt>On the chart</dt><dd>{{ chart.shown_count }}</dd></div>
+        <div><dt>Top level</dt><dd><a href="#orgc-chart-title">{{ chart.roots | length }}</a></dd></div>
+        <div><dt>No manager assigned</dt><dd><a href="#orgc-unassigned-title">{{ chart.no_manager | length }}</a></dd></div>
+        <div><dt>Hidden</dt><dd><a href="#orgc-hidden-title">{{ chart.hidden | length }}</a></dd></div>
+      </dl>
+      <div class="orgc-tools">
+        <label class="sr-only" for="orgc-search">Find a person</label>
+        <input type="search" id="orgc-search" class="form-input" placeholder="Find a person, title or department…" data-orgc-search-input hidden>
+        <button type="button" class="button button--small button--secondary" data-orgc-expand-all hidden>Expand all</button>
+        <button type="button" class="button button--small button--secondary" data-orgc-collapse-all hidden>Collapse all</button>
+        <p class="orgc-search-status" role="status" aria-live="polite" data-orgc-search-status></p>
+      </div>
+      {% if chart.without_job_title %}
+        <p class="form-help">{{ chart.without_job_title }} active staff member{{ 's are' if chart.without_job_title != 1 else ' is' }} left off because they have no job title. Add a job title on their staff record to include them; anyone reporting to them is shown under the next manager up.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="orgc-chart-title">
+    <header class="card__header card__header--stacked">
+      <h2 class="card__title" id="orgc-chart-title">Organisation</h2>
+      {% if can_write %}<p class="card__subtitle">Use the eye button on a person to hide them; the people reporting to them move up to the next manager shown.</p>{% endif %}
+    </header>
+    <div class="card__body">
+      {% if chart.roots %}
+        <div class="orgc-canvas" tabindex="0" aria-label="Org chart, scroll to see all of it">
+          {% for root in chart.roots %}
+            <ul class="orgc-tree" aria-label="Team led by {{ root.name }}">{{ branch(root, can_write, csrf_token) }}</ul>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="orgc-empty">
+          <p><strong>No reporting lines yet.</strong></p>
+          <p class="form-help">The chart is drawn from the <em>Manager</em> on each staff record. Once active staff with job titles list their manager, the chart appears here starting from the people at the top.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="orgc-unassigned-title">
+    <header class="card__header card__header--stacked">
+      <h2 class="card__title" id="orgc-unassigned-title">No manager assigned</h2>
+      <p class="card__subtitle">People with a job title who don't report to anyone on the chart and have no one reporting to them.</p>
+    </header>
+    <div class="card__body">
+      {% if chart.no_manager %}
+        <ul class="orgc-grid">
+          {% for person in chart.no_manager %}
+            <li>
+              {% call person_card(person, can_write, csrf_token, 'orgc-card--flat') %}
+                {% if person.manager_status == 'not_found' %}
+                  <p class="orgc-card__note"><span class="status status--warning">Manager not found</span> “{{ person.listed_manager }}” isn't an active staff member</p>
+                {% elif person.manager_status == 'not_shown' %}
+                  <p class="orgc-card__note"><span class="status status--neutral">Manager not shown</span> {{ person.listed_manager }} is hidden or has no job title</p>
+                {% endif %}
+              {% endcall %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="form-help">Everyone on the chart has a manager assigned.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="orgc-hidden-title">
+    <header class="card__header card__header--stacked">
+      <h2 class="card__title" id="orgc-hidden-title">Hidden from the chart</h2>
+      <p class="card__subtitle">People you've chosen not to show. Hidden people are hidden for everyone viewing this company's chart.</p>
+    </header>
+    <div class="card__body">
+      {% if chart.hidden %}
+        <ul class="orgc-hidden-list">
+          {% for person in chart.hidden %}
+            <li class="orgc-hidden-item" data-orgc-card data-orgc-search="{{ (person.name ~ ' ' ~ person.job_title ~ ' ' ~ person.department ~ ' ' ~ person.email) | lower }}">
+              <span class="orgc-card__avatar orgc-card__avatar--muted" aria-hidden="true">{{ person.initials }}</span>
+              <span class="orgc-hidden-item__text"><strong>{{ person.name }}</strong>{% if person.job_title %}<span class="orgc-card__meta">{{ person.job_title }}</span>{% endif %}</span>
+              {{ visibility_form(person, 'show', can_write, csrf_token) }}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="form-help">No one is hidden.{% if can_write %} Hide a person with the eye button on their card.{% endif %}</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_url('/static/js/m365_org_chart.js') }}" defer></script>{% endblock %}
