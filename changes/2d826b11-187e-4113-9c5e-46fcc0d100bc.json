@@ -1,0 +1,7 @@
+{
+  "guid": "2d826b11-187e-4113-9c5e-46fcc0d100bc",
+  "occurred_at": "2026-12-16T08:15Z",
+  "change_type": "Fix",
+  "summary": "The staff list in the Org Chart PDF now stays within the page; long email addresses and job titles wrap instead of pushing columns off the right edge.",
+  "content_hash": "f04b5e2c32e967e5b2f0d2b9ed4c17c825c49c78d87e99428d6f43134d4be0c4"
+}

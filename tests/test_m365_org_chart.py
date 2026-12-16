@@ -389,3 +389,46 @@ def test_page_offers_pdf_export():
     )
     assert 'href="/m365/org-chart/export.pdf"' in html
     assert "Export to PDF" in html
+
+
+def test_pdf_staff_table_stays_within_the_page_width():
+    """Long unbroken emails and titles must wrap, not push the table off the page."""
+    from weasyprint import HTML
+
+    long_email = "chong.yeechua.executiveassistanttothechiefexecutive@biglaboratoriesaustralia.com.au"
+    staff = [_staff(1, "Chong Yew", "Chua", "Executive", email=long_email, department="Leadership")]
+    staff += [
+        _staff(
+            index,
+            f"Person{index}",
+            "Withaverylonglastnamethatdoesnotbreak",
+            "Seniorprincipalinfrastructureandoperationsengineer",
+            manager="Chong Yew Chua",
+            email=f"person{index}.withaverylonglastnamethatdoesnotbreak@biglaboratoriesaustralia.com.au",
+            department="Infrastructureandoperationsdepartment",
+        )
+        for index in range(2, 6)
+    ]
+    chart = service.build_org_chart(staff, set())
+    html = _pdf_env().get_template("m365/org_chart_pdf.html").render(
+        chart=chart, rows=service.table_rows(chart), company={"name": "Big Laboratories"}, generated="today",
+    )
+    html = html.replace("<style>", "<style>body { font-family: 'DejaVu Sans', sans-serif !important; }", 1)
+    document = HTML(string=html).render()
+
+    def boxes(box):
+        yield box
+        for child in getattr(box, "children", []) or []:
+            yield from boxes(child)
+
+    overflowing = []
+    for number, page in enumerate(document.pages, start=1):
+        page_box = page._page_box
+        right_edge = page_box.margin_width() - page_box.margin_right
+        for box in boxes(page_box):
+            if box is page_box or not hasattr(box, "border_width"):
+                continue
+            box_right = box.position_x + box.margin_left + box.border_width()
+            if box_right > right_edge + 0.5:
+                overflowing.append((number, type(box).__name__, round(box_right - right_edge, 1)))
+    assert overflowing == []
