@@ -774,3 +774,51 @@ def test_bundled_manual_jail_is_permanent_and_its_filter_never_matches():
     ):
         # Fail2ban matches what follows the timestamp.
         assert not regex.search(sample.split(" ", 1)[1].rstrip("\n"))
+
+
+def _manual_ban(ip, banned_at="2026-11-26T11:00:00+00:00"):
+    return {"ip": ip, "banned_at": banned_at, "ban_seconds": -1, "unbans_at": None}
+
+
+def _manual_snapshot(files, bans):
+    data = snapshot(log_path=str(files.log))
+    for jail in data["jails"]:
+        if jail["name"] == "myportal-manual":
+            jail["bans"] = bans
+            jail["currently_banned"] = len(bans)
+    write_status(files, data)
+
+
+def test_subnet_ban_reports_activity_from_addresses_inside_it(files):
+    files.log.write_text(
+        request(NOW - timedelta(minutes=9), "57.141.2.3")
+        + probe(NOW - timedelta(minutes=8), "57.141.9.9", path="/wp-admin")
+        + request(NOW - timedelta(minutes=7), "57.141.4.4")
+        + request(NOW - timedelta(minutes=6), "57.142.0.1")
+    )
+    _manual_snapshot(files, [_manual_ban("57.141.0.0/16")])
+
+    overview = service.build_overview(files.log, files.status, NOW)
+
+    ban = next(row for row in overview["bans"] if row["ip"] == "57.141.0.0/16")
+    assert ban["reason"] == "Unknown page: GET /wp-admin from 57.141.9.9 (3 addresses in this range seen)"
+    rows = {row["ip"]: row for row in overview["connections"]}
+    assert rows["57.141.2.3"]["blocked"] is True
+    assert rows["57.141.9.9"]["blocked"] is True
+    assert rows["57.142.0.1"]["blocked"] is False
+    top = {row["ip"]: row for row in overview["activity"]["top_addresses"]}
+    assert top["57.141.9.9"]["blocked"] is True
+
+
+def test_subnet_ban_with_only_requests_and_single_address_ban_with_requests(files):
+    files.log.write_text(
+        request(NOW - timedelta(minutes=5), "57.141.2.3")
+        + request(NOW - timedelta(minutes=4), "43.173.72.74")
+    )
+    _manual_snapshot(files, [_manual_ban("57.141.0.0/16"), _manual_ban("43.173.72.74"), _manual_ban("43.130.59.67")])
+
+    bans = {row["ip"]: row for row in service.build_overview(files.log, files.status, NOW)["bans"]}
+
+    assert bans["57.141.0.0/16"]["reason"] == "Request from 57.141.2.3"
+    assert bans["43.173.72.74"]["reason"] == "Request"
+    assert bans["43.130.59.67"]["reason"] is None

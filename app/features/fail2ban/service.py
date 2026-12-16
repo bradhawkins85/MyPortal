@@ -861,16 +861,103 @@ def build_jails(snapshot: SnapshotRead) -> list[dict[str, Any]]:
     return jails
 
 
-def build_bans(snapshot: SnapshotRead, jails: list[dict[str, Any]], events: Iterable[LogEvent]) -> list[dict[str, Any]]:
+class _BanMatcher:
+    """Tell whether an address is covered by a ban, including subnet bans.
+
+    Fail2ban jails can hold a range such as ``57.141.0.0/16``; the log only
+    ever names single addresses, so ranges are matched by membership.
+    """
+
+    def __init__(self, banned: Iterable[str]) -> None:
+        self.exact: set[str] = set()
+        self.networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for value in banned:
+            network = _ban_network(value)
+            if network is not None and network.num_addresses > 1:
+                self.networks.append(network)
+            else:
+                self.exact.add(_canonical_ip(value))
+
+    def __call__(self, ip: str) -> bool:
+        canonical = _canonical_ip(ip)
+        if canonical in self.exact:
+            return True
+        if not self.networks:
+            return False
+        try:
+            address = ipaddress.ip_address(canonical)
+        except ValueError:
+            return False
+        return any(address in network for network in self.networks)
+
+
+def _ban_network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        return ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        return None
+
+
+def _latest_in_network(
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+    events: list[LogEvent],
+    requests: dict[str, AddressRequests],
+) -> str | None:
+    """Describe the newest log activity from any address inside ``network``."""
+
+    seen: set[str] = set()
+    latest: LogEvent | None = None
+    latest_request: tuple[datetime, str] | None = None
+    for event in events:
+        ip = _canonical_ip(event.ip)
+        try:
+            inside = ipaddress.ip_address(ip) in network
+        except ValueError:
+            inside = False
+        if not inside:
+            continue
+        seen.add(ip)
+        if event.kind != EVENT_LOGIN_SUCCESS:
+            latest = event
+    for ip, seen_requests in requests.items():
+        try:
+            inside = ipaddress.ip_address(ip) in network
+        except ValueError:
+            inside = False
+        if not inside:
+            continue
+        seen.add(ip)
+        if latest_request is None or seen_requests.last_seen > latest_request[0]:
+            latest_request = (seen_requests.last_seen, ip)
+    if latest is not None:
+        text = f"{latest.label}: {latest.detail}".rstrip(": ") + f" from {_canonical_ip(latest.ip)}"
+    elif latest_request is not None:
+        text = f"{EVENT_LABELS[EVENT_REQUEST]} from {latest_request[1]}"
+    else:
+        return None
+    if len(seen) > 1:
+        text += f" ({len(seen)} addresses in this range seen)"
+    return text
+
+
+def build_bans(
+    snapshot: SnapshotRead,
+    jails: list[dict[str, Any]],
+    events: Iterable[LogEvent],
+    requests: dict[str, AddressRequests] | None = None,
+) -> list[dict[str, Any]]:
     labels = {jail["name"]: jail["label"] for jail in jails}
+    events = list(events)
+    requests = requests or {}
     latest: dict[tuple[str, str], LogEvent] = {}
     latest_any: dict[str, LogEvent] = {}
     for event in events:
         if event.kind == EVENT_LOGIN_SUCCESS:
             continue
-        latest_any[event.ip] = event
+        ip = _canonical_ip(event.ip)
+        latest_any[ip] = event
         if event.jail:
-            latest[(event.jail, event.ip)] = event
+            latest[(event.jail, ip)] = event
     rows = []
     for jail in (snapshot.data or {}).get("jails") or []:
         if not isinstance(jail, dict):
@@ -880,7 +967,18 @@ def build_bans(snapshot: SnapshotRead, jails: list[dict[str, Any]], events: Iter
             if not isinstance(ban, dict) or not ban.get("ip"):
                 continue
             ip = str(ban["ip"])
-            reason = latest.get((name, ip)) or latest_any.get(ip)
+            network = _ban_network(ip)
+            if network is not None and network.num_addresses > 1:
+                reason = _latest_in_network(network, events, requests)
+            else:
+                canonical = _canonical_ip(ip)
+                event = latest.get((name, canonical)) or latest_any.get(canonical)
+                if event is not None:
+                    reason = f"{event.label}: {event.detail}".rstrip(": ")
+                elif canonical in requests:
+                    reason = EVENT_LABELS[EVENT_REQUEST]
+                else:
+                    reason = None
             seconds = ban.get("ban_seconds")
             rows.append({
                 "ip": ip,
@@ -889,7 +987,7 @@ def build_bans(snapshot: SnapshotRead, jails: list[dict[str, Any]], events: Iter
                 "banned_at": ban.get("banned_at"),
                 "unbans_at": ban.get("unbans_at"),
                 "permanent": isinstance(seconds, int) and seconds < 0,
-                "reason": f"{reason.label}: {reason.detail}".rstrip(": ") if reason else None,
+                "reason": reason,
             })
     rows.sort(key=lambda row: row["banned_at"] or "", reverse=True)
     return rows
@@ -905,6 +1003,7 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
         per_ip.setdefault(event.ip, Counter())[event.kind] += 1
         last_seen[event.ip] = event.occurred_at
     ranked = sorted(per_ip.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:TOP_ADDRESSES]
+    is_banned = _BanMatcher(banned_ips)
     return {
         "counts": [
             {"kind": kind, "label": EVENT_LABELS[kind], "count": counts.get(kind, 0)}
@@ -921,7 +1020,7 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
                     if kinds.get(kind)
                 ),
                 "last_seen": last_seen[ip].isoformat(),
-                "blocked": ip in banned_ips,
+                "blocked": is_banned(ip),
             }
             for ip, kinds in ranked
         ],
@@ -965,7 +1064,7 @@ def build_connections(
         note(ip, EVENT_REQUEST, seen.count, seen.first_seen, seen.last_seen)
     for event in events:
         note(_canonical_ip(event.ip), event.kind, 1, event.occurred_at, event.occurred_at)
-    banned = {_canonical_ip(ip) for ip in banned_ips}
+    is_banned = _BanMatcher(banned_ips)
     ordered = sorted(rows.values(), key=lambda row: (row["last_seen"], row["ip"]), reverse=True)
     return [
         {
@@ -975,7 +1074,7 @@ def build_connections(
             "total": sum(row["kinds"].values()),
             "breakdown": _breakdown(row["kinds"]),
             "last_event": row["latest"][1],
-            "blocked": row["ip"] in banned,
+            "blocked": is_banned(row["ip"]),
             **_address_flags(row["ip"]),
         }
         for row in ordered[:MAX_CONNECTIONS]
@@ -1013,7 +1112,7 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
     snapshot = load_snapshot(status_path, now)
     jails = build_jails(snapshot) if snapshot.state == "ok" else []
     events = log.events or []
-    bans = build_bans(snapshot, jails, events) if snapshot.state == "ok" else []
+    bans = build_bans(snapshot, jails, events, log.requests) if snapshot.state == "ok" else []
     banned_ips = {row["ip"] for row in bans}
     fail2ban = (snapshot.data or {}).get("fail2ban") or {}
     connections = build_connections(events, banned_ips, log.requests)
