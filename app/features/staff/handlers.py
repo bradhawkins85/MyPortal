@@ -3059,7 +3059,12 @@ def _add_wait_for_webhook_previews(
     config: dict[str, Any], *, company_id: int, direction: str, workflow_key: str
 ) -> dict[str, Any]:
     normalised = _normalise_workflow_config(config)
-    steps = normalised.get("steps")
+    step_list_key = (
+        "offboarding_steps"
+        if direction == staff_workflow_repo.DIRECTION_OFFBOARDING
+        else "steps"
+    )
+    steps = normalised.get(step_list_key)
     if not isinstance(steps, list):
         return normalised
     base_url = _workflow_webhook_base_url()
