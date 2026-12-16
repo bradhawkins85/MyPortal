@@ -97,6 +97,9 @@ def _map_staff_row(row: dict[str, Any]) -> dict[str, Any]:
     mapped = dict(row)
     mapped["enabled"] = bool(int(mapped.get("enabled", 0)))
     mapped["is_ex_staff"] = bool(int(mapped.get("is_ex_staff", 0)))
+    mapped["offboarding_action_immediately"] = bool(
+        int(mapped.get("offboarding_action_immediately") or 0)
+    )
     if "company_id" in mapped and mapped["company_id"] is not None:
         mapped["company_id"] = int(mapped["company_id"])
     if "verification_code" in mapped and mapped["verification_code"] is None:
@@ -577,6 +580,18 @@ async def set_offboarding_ticket(staff_id: int, ticket_id: int | None) -> None:
     await db.execute(
         "UPDATE staff SET offboarding_ticket_id = %s WHERE id = %s",
         (ticket_id, staff_id),
+    )
+
+
+async def set_offboarding_action_immediately(staff_id: int, enabled: bool) -> None:
+    """Record whether an offboarding request runs its workflow once approved.
+
+    The configured ``date_offboarded`` is kept either way; it is only the
+    workflow's start time that this changes.
+    """
+    await db.execute(
+        "UPDATE staff SET offboarding_action_immediately = %s WHERE id = %s",
+        (1 if enabled else 0, staff_id),
     )
 
 
