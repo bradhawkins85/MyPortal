@@ -149,7 +149,7 @@ def test_sidebar_hides_disabled_core_components(monkeypatch):
     body = _render_sidebar(monkeypatch, *EXPECTED_SLUGS)
     for path in SIDEBAR_LINKS:
         assert f'href="{path}"' not in body, path
-    assert "Office 365" not in body
+    assert ">M365<" not in body
     assert 'href="/m365/best-practices"' not in body
 
 
@@ -158,7 +158,7 @@ def test_disabled_office365_removes_entire_menu_including_policies(monkeypatch):
     # entry so neither the sidebar nor the navigation editor lists it.
     assert 'href="/m365/policies"' in _render_sidebar(monkeypatch)
     body = _render_sidebar(monkeypatch, "office365")
-    assert "Office 365" not in body
+    assert ">M365<" not in body
     assert 'data-menu-key="/m365"' not in body
     assert 'href="/m365/policies"' not in body
 

@@ -3,7 +3,7 @@
 
 {% block header_title %}User mailboxes{% endblock %}
 
-{% block title %}User Mailboxes – Office 365{% endblock %}
+{% block title %}User Mailboxes – M365{% endblock %}
 
 {% block header_actions %}
   {% set actions = [] %}
@@ -22,7 +22,7 @@
     {% include "m365/_mailbox_freshness.html" %}
     <div class="panel__body" {% if mailboxes %}style="padding:0"{% endif %}>
       {% if not has_credentials %}
-      <p class="text-muted">Microsoft 365 credentials have not been configured for this company. Configure them on the <a href="/m365">Office 365</a> page before syncing mailboxes.</p>
+      <p class="text-muted">Microsoft 365 credentials have not been configured for this company. Configure them on the <a href="/m365">M365</a> page before syncing mailboxes.</p>
       {% elif not mailboxes %}
       <p class="text-muted">No mailbox data found. Click <strong>Sync mailboxes</strong> to fetch the latest data from Microsoft 365.</p>
       {% else %}
