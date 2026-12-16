@@ -280,6 +280,29 @@ async def test_sync_staff_assignments_follows_pagination_with_consistency_level(
     assert captured_urls[1] == "https://graph.microsoft.com/v1.0/users?$skiptoken=page2"
 
 
+@pytest.mark.anyio("asyncio")
+async def test_get_all_users_expands_manager():
+    """get_all_users expands each user's manager so the org chart can be built."""
+    captured_urls: list[str] = []
+
+    async def mock_graph_get(
+        token: str,
+        url: str,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        captured_urls.append(url)
+        return {"value": []}
+
+    with (
+        patch.object(m365_service, "acquire_access_token", AsyncMock(return_value="fake-token")),
+        patch.object(m365_service, "_graph_get", side_effect=mock_graph_get),
+    ):
+        await m365_service.get_all_users(1)
+
+    assert "$expand=manager(" in captured_urls[0]
+
+
 # ---------------------------------------------------------------------------
 # get_all_users fetches all users (including disabled) with accountEnabled in $select
 # ---------------------------------------------------------------------------

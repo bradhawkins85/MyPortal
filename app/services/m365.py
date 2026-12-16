@@ -5151,7 +5151,8 @@ async def get_all_users(
     page size are fully returned.
 
     The returned user objects include ``accountEnabled`` so callers can
-    distinguish active users from blocked/disabled (ex-staff) accounts.
+    distinguish active users from blocked/disabled (ex-staff) accounts, and a
+    ``manager`` object (absent when no manager is set) for the org chart.
 
     Pass ``force_client_credentials=True`` to bypass any cached/delegated token
     and always acquire a fresh application-permission token.  This is recommended
@@ -5164,7 +5165,8 @@ async def get_all_users(
         "https://graph.microsoft.com/v1.0/users?"
         "$select=id,displayName,mail,userPrincipalName,givenName,surname,"
         "mobilePhone,businessPhones,streetAddress,city,state,postalCode,country,"
-        "department,jobTitle,signInActivity,accountEnabled,onPremisesSecurityIdentifier"
+        "department,jobTitle,signInActivity,accountEnabled,onPremisesSecurityIdentifier&"
+        "$expand=manager($select=id,displayName,givenName,surname,mail,userPrincipalName)"
     )
     users: list[dict[str, Any]] = []
     try:
@@ -5191,7 +5193,8 @@ async def get_all_users(
                 "https://graph.microsoft.com/v1.0/users?"
                 "$select=id,displayName,mail,userPrincipalName,givenName,surname,"
                 "mobilePhone,businessPhones,streetAddress,city,state,postalCode,country,"
-                "department,jobTitle,accountEnabled,onPremisesSecurityIdentifier"
+                "department,jobTitle,accountEnabled,onPremisesSecurityIdentifier&"
+                "$expand=manager($select=id,displayName,givenName,surname,mail,userPrincipalName)"
             )
             users = []
             while url:

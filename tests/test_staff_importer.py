@@ -1015,3 +1015,71 @@ async def test_import_m365_keeps_older_m365_record_with_same_name(monkeypatch):
 
     assert calls["deleted"] == []
     assert [c["id"] for c in calls["updated"]] == [3]
+
+
+@pytest.mark.anyio
+async def test_import_m365_sets_manager_name_from_m365(monkeypatch):
+    """The manager recorded in M365 is copied onto existing and new staff."""
+    manager = {
+        "id": "m-1",
+        "displayName": "Alice Boss (CEO)",
+        "givenName": "Alice",
+        "surname": "Boss",
+        "mail": "alice@example.com",
+    }
+    users = [
+        {"givenName": "Dave", "surname": "Brown", "mail": "dave@example.com", "manager": manager},
+        {"givenName": "Erin", "surname": "Green", "mail": "erin@example.com", "manager": manager},
+    ]
+    existing = [
+        {
+            "id": 99,
+            "first_name": "Dave",
+            "last_name": "Brown",
+            "email": "dave@example.com",
+            "manager_name": "Old Manager",
+        }
+    ]
+    calls = _patch_m365_import(monkeypatch, users=users, existing=existing)
+    updated_calls, created_calls = calls["updated"], calls["created"]
+
+    await staff_importer.import_contacts_for_company(20)
+
+    assert updated_calls[0]["manager_name"] == "Alice Boss"
+    assert created_calls[0]["manager_name"] == "Alice Boss"
+
+
+@pytest.mark.anyio
+async def test_import_m365_manager_falls_back_to_display_name(monkeypatch):
+    users = [
+        {
+            "givenName": "Dave",
+            "surname": "Brown",
+            "mail": "dave@example.com",
+            "manager": {"id": "m-1", "displayName": "Alice Boss"},
+        }
+    ]
+    created_calls = _patch_m365_import(monkeypatch, users=users, existing=[])["created"]
+
+    await staff_importer.import_contacts_for_company(20)
+
+    assert created_calls[0]["manager_name"] == "Alice Boss"
+
+
+@pytest.mark.anyio
+async def test_import_m365_keeps_existing_manager_when_m365_has_none(monkeypatch):
+    users = [{"givenName": "Dave", "surname": "Brown", "mail": "dave@example.com"}]
+    existing = [
+        {
+            "id": 99,
+            "first_name": "Dave",
+            "last_name": "Brown",
+            "email": "dave@example.com",
+            "manager_name": "Typed In Portal",
+        }
+    ]
+    updated_calls = _patch_m365_import(monkeypatch, users=users, existing=existing)["updated"]
+
+    await staff_importer.import_contacts_for_company(20)
+
+    assert updated_calls[0]["manager_name"] == "Typed In Portal"

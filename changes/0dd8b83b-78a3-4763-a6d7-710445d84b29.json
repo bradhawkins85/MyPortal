@@ -1,0 +1,7 @@
+{
+  "guid": "0dd8b83b-78a3-4763-a6d7-710445d84b29",
+  "occurred_at": "2026-12-16T05:34Z",
+  "change_type": "Fix",
+  "summary": "Staff synced from Microsoft 365 now pick up their manager from Microsoft 365, so the Org Chart builds itself without typing managers in by hand.",
+  "content_hash": "57674add76683ee9f3dff57521bfd578aa75260af7065cdbc5ede703a8280731"
+}
