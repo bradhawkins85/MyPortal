@@ -1203,14 +1203,12 @@ async def cancel_waiting_workflow_suspensions(execution_id: int) -> None:
 
 
 async def list_due_workflow_suspensions(
-    *, waiting_states: Iterable[str], now_utc: datetime | None = None, limit: int = 50
+    *, waiting_states: tuple[str, str], now_utc: datetime | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
-    """Suspend Until steps whose time has come, on executions still paused."""
-    states = [str(item) for item in waiting_states if item]
-    if not states:
-        return []
+    """Suspend Until steps whose time has come, on executions still paused in
+    one of the two waiting states (onboarding and offboarding)."""
     now = now_utc or _utc_now_naive()
-    placeholders = ", ".join(["%s"] * len(states))
+    onboarding_state, offboarding_state = waiting_states
     rows = await db.fetch_all(
         """
         SELECT
@@ -1221,13 +1219,11 @@ async def list_due_workflow_suspensions(
         INNER JOIN staff_onboarding_workflow_executions AS e ON e.id = s.execution_id
         WHERE s.status = 'waiting'
           AND s.resume_at <= %s
-          AND e.state IN ("""
-        + placeholders
-        + """)
+          AND e.state IN (%s, %s)
         ORDER BY s.resume_at ASC, s.id ASC
         LIMIT %s
         """,
-        (now, *states, int(limit)),
+        (now, str(onboarding_state), str(offboarding_state), int(limit)),
     )
     return [dict(row) for row in rows or []]
 
