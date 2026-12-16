@@ -1804,6 +1804,9 @@
         children.push(el('div', { className: 'form-field' }, [el('label', { className: 'form-label', for: id, text: label }), el('div', { className: 'swf-copy-row' }, [input, copy])]));
       });
       children.push(el('p', { className: 'form-help', text: 'Renaming this step or the workflow key creates a new URL and key after saving.' }));
+      if (DIRECTION === 'offboarding') {
+        children.push(el('p', { className: 'form-help', text: 'While a workflow waits here, a GET request to the callback URL with /pending added and the POST key in the X-Webhook-Post-Key header lists each departing staff member with their on-premises SID (onPremisesSid) and termination date and time in UTC (terminationAt), so your automation offboards the correct Active Directory account. Both are also shown on the staff page.' }));
+      }
     } else {
       children.push(el('p', { className: 'text-muted', text: 'Save the workflow to generate this step\'s callback URL and POST key.' }));
     }

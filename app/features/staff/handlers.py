@@ -688,7 +688,8 @@ async def staff_page(
             )
             timeline = cast(list[dict[str, Any]], _serialise_for_json(timeline))
             member["onboarding_timeline"] = timeline
-            if workflow_state == "waiting_external":
+            member["workflow_pause_details"] = None
+            if workflow_state in {"waiting_external", "offboarding_waiting_external"}:
                 current_step = str(
                     (execution or {}).get("current_step")
                     or "await_external_confirmation"
@@ -697,6 +698,14 @@ async def staff_page(
                     f"Waiting for external completion: callback pending for step "
                     f"{current_step.replace('_', ' ')}."
                 )
+                if workflow_state == "offboarding_waiting_external":
+                    member["workflow_pause_details"] = {
+                        "on_premises_sid": str(
+                            member.get("m365_on_premises_sid") or ""
+                        ).strip()
+                        or None,
+                        "termination_at": member.get("date_offboarded"),
+                    }
             elif workflow_state in {
                 "awaiting_approval",
                 "offboarding_awaiting_approval",
@@ -2837,6 +2846,11 @@ async def _build_workflow_variable_catalog(
                 _variable("staff.department", "Department", "Finance"),
                 _variable("staff.office_location", "Office location", "Head office"),
                 _variable("staff.mobile_phone", "Mobile phone", "0400 000 000"),
+                _variable(
+                    "staff.on_premises_sid",
+                    "On-premises SID (Active Directory)",
+                    "S-1-5-21-1004336348-1177238915-682003330-1105",
+                ),
                 _variable("staff.company_name", "Company name", company_name),
                 _variable("staff_id", "MyPortal staff ID", 1024),
             ],
@@ -2876,6 +2890,11 @@ async def _build_workflow_variable_catalog(
                         "offboarding.ticket_number",
                         "Linked ticket number",
                         "1042",
+                    ),
+                    _variable(
+                        "offboarding.termination_at",
+                        "Termination date and time (UTC)",
+                        "2026-12-18T07:00:00Z",
                     ),
                 ],
             }

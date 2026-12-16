@@ -961,6 +961,18 @@ async def update_m365_last_sign_in(
     )
 
 
+async def update_m365_on_premises_sid(staff_id: int, sid: str | None) -> None:
+    """Store the M365 on-premises security identifier for a staff record.
+
+    A blank value clears it: the account is cloud-only or no longer synced
+    from Active Directory."""
+    value = str(sid or "").strip() or None
+    await db.execute(
+        "UPDATE staff SET m365_on_premises_sid = %s WHERE id = %s",
+        (value, staff_id),
+    )
+
+
 async def delete_m365_staff_not_in(company_id: int, keep_emails: set[str]) -> int:
     """Delete M365-sourced staff for the company whose emails are not in *keep_emails*.
 

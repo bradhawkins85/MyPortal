@@ -256,6 +256,17 @@ async def _import_from_syncro(company_id: int, syncro_id: str) -> ImportSummary:
     return ImportSummary(company_id=company_id, created=created, updated=updated, skipped=skipped)
 
 
+async def _store_on_premises_sid(
+    staff: dict[str, Any] | None, on_premises_sid: str | None
+) -> None:
+    if not staff or staff.get("id") is None:
+        return
+    if (str(staff.get("m365_on_premises_sid") or "").strip() or None) == on_premises_sid:
+        return
+    await staff_repo.update_m365_on_premises_sid(int(staff["id"]), on_premises_sid)
+    staff["m365_on_premises_sid"] = on_premises_sid
+
+
 async def _import_from_m365(company_id: int) -> ImportSummary:
     log_info("Starting M365 directory staff import", company_id=company_id)
     users = await m365_service.get_all_users(company_id)
@@ -295,6 +306,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
         )
         account_enabled = bool(user.get("accountEnabled", True))
         is_ex_staff = not account_enabled
+        on_premises_sid = _normalise(user.get("onPremisesSecurityIdentifier")) or None
 
         existing = _find_existing_staff(
             existing_staff,
@@ -342,6 +354,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
             )
             if updated_staff:
                 existing.update(updated_staff)
+            await _store_on_premises_sid(existing, on_premises_sid)
             updated += 1
         else:
             created_staff = await staff_repo.create_staff(
@@ -368,6 +381,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
                 source="m365",
                 m365_last_sign_in=m365_last_sign_in,
             )
+            await _store_on_premises_sid(created_staff, on_premises_sid)
             existing_staff.append(created_staff)
             created += 1
 

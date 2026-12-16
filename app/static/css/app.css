@@ -7049,6 +7049,18 @@ body:has(.stf-modal.is-visible) {
   gap: var(--space-gap-base);
 }
 
+.stf-pause-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1, 0.25rem) var(--space-2, 0.5rem);
+  margin: var(--space-1, 0.25rem) 0 0;
+}
+
+.stf-pause-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .stf-choice-card {
   position: relative;
   display: flex;

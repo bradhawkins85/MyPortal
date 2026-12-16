@@ -46,6 +46,8 @@ step, oldest first. A wrong POST key returns `403`; an empty array means nothing
     "requestedAt": "2026-09-29T23:00:00",
     "requestedByName": "Sam Manager",
     "requestedByEmail": "sam.manager@example.com",
+    "onPremisesSid": null,
+    "terminationAt": null,
     "resumeUrl": "https://portal.example.com/api/staff/workflow-webhooks/{webhookId}",
     "staff": {
       "id": 1001,
@@ -71,6 +73,21 @@ submitted the onboarding or offboarding request (they are `null` when the reques
 key rather than a signed-in user). Offboarding items include an `offboarding` object with
 `outOfOfficeMessage`, `emailForwardTo` and `mailboxGrantEmails` when they were captured. Custom
 fields are keyed by their internal name.
+
+### Identifying the account to offboard
+
+Each item carries `onPremisesSid`, the staff member's Microsoft 365 on-premises security identifier
+(the Active Directory SID, e.g. `S-1-5-21-1004336348-1177238915-682003330-1105`). It is also in
+`staff.onPremisesSid`. Match on the SID rather than the name or email so the correct Active
+Directory account is offboarded. It is `null` for cloud-only accounts.
+
+Offboarding items also carry `terminationAt`, the requested termination date and time in UTC
+(ISO 8601, e.g. `2026-12-18T07:00:00Z`); it is `null` for onboarding items.
+
+MyPortal reads the SID from Microsoft 365 during the staff and licence syncs. If none is stored when an
+offboarding workflow reaches a Pause For Webhook step, MyPortal looks it up for that user before
+pausing. Both values are shown on the staff page while the workflow waits, and are available to
+workflow steps as `${vars.staff.on_premises_sid}` and `${vars.offboarding.termination_at}`.
 
 ## Resume a workflow
 
