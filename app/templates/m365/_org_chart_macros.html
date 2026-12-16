@@ -1,0 +1,53 @@
+{# Reusable pieces of the Office 365 org chart. #}
+
+{% macro visibility_form(person, action, can_write, csrf_token) %}
+  {% if can_write %}
+    <form method="post" action="/m365/org-chart/staff/{{ person.staff_id }}/{{ action }}" class="orgc-visibility">
+      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+      {% if action == 'hide' %}
+        <button type="submit" class="orgc-icon-button" title="Hide from chart">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7a5 5 0 0 1 5 5c0 .65-.13 1.26-.36 1.83l2.92 2.92A11.8 11.8 0 0 0 23 12c-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.8 11.8 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3zM7.53 9.8l1.55 1.55A3 3 0 0 0 9 12a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.55 1.55A5 5 0 0 1 7 12c0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16a3 3 0 0 0-3-3z"/></svg>
+          <span class="sr-only">Hide {{ person.name }} from the org chart</span>
+        </button>
+      {% else %}
+        <button type="submit" class="button button--small button--secondary">Show<span class="sr-only"> {{ person.name }} on the org chart</span></button>
+      {% endif %}
+    </form>
+  {% endif %}
+{% endmacro %}
+
+{% macro person_card(person, can_write, csrf_token, extra_class='') %}
+  <article class="orgc-card {{ extra_class }}" data-orgc-card data-orgc-search="{{ (person.name ~ ' ' ~ person.job_title ~ ' ' ~ person.department ~ ' ' ~ person.email) | lower }}">
+    <span class="orgc-card__avatar" aria-hidden="true">{{ person.initials }}</span>
+    <div class="orgc-card__text">
+      <h3 class="orgc-card__name">{{ person.name }}</h3>
+      {% if person.job_title %}<p class="orgc-card__title">{{ person.job_title }}</p>{% endif %}
+      {% if person.department %}<p class="orgc-card__meta">{{ person.department }}</p>{% endif %}
+      {{ caller() if caller else '' }}
+    </div>
+    {{ visibility_form(person, 'hide', can_write, csrf_token) }}
+  </article>
+{% endmacro %}
+
+{% macro branch(node, can_write, csrf_token) %}
+  <li class="orgc-branch" data-orgc-branch>
+    <div class="orgc-node">
+      {% call person_card(node, can_write, csrf_token) %}
+        {% if node.reports %}
+          <p class="orgc-card__team">{{ node.reports | length }} direct report{{ 's' if node.reports | length != 1 }}{% if node.team_size > node.reports | length %} · {{ node.team_size }} in team{% endif %}</p>
+        {% endif %}
+      {% endcall %}
+      {% if node.reports %}
+        <button type="button" class="orgc-toggle" data-orgc-toggle aria-expanded="true" aria-controls="orgc-reports-{{ node.staff_id }}" hidden>
+          <span class="orgc-toggle__icon" aria-hidden="true"></span>
+          <span class="sr-only">Show or hide the people reporting to {{ node.name }}</span>
+        </button>
+      {% endif %}
+    </div>
+    {% if node.reports %}
+      <ul class="orgc-reports" id="orgc-reports-{{ node.staff_id }}" data-orgc-reports data-orgc-key="{{ node.staff_id }}">
+        {% for report in node.reports %}{{ branch(report, can_write, csrf_token) }}{% endfor %}
+      </ul>
+    {% endif %}
+  </li>
+{% endmacro %}

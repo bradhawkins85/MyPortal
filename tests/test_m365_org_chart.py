@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+
+from app.features.m365_admin import org_chart_routes as routes
+from app.security.menu_permissions import MENU_PERMISSIONS
+from app.services import m365_org_chart as service
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def _staff(staff_id, first, last, title="Staff", manager=None, email=None, department=None):
+    return {
+        "id": staff_id,
+        "first_name": first,
+        "last_name": last,
+        "job_title": title,
+        "manager_name": manager,
+        "email": email or f"{first.lower()}@example.com",
+        "department": department,
+    }
+
+
+def _names(nodes):
+    return [node.name for node in nodes]
+
+
+def test_chart_runs_top_down_from_the_person_without_a_manager():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Sam", "Smith", "Engineer", manager="Mia Manager"),
+            _staff(4, "Alex", "Adams", "Engineer", manager="mia@example.com"),
+            _staff(5, "Lee", "Long", "Accountant", manager="Director, Dana"),
+        ],
+        set(),
+    )
+
+    assert _names(chart.roots) == ["Dana Director"]
+    director = chart.roots[0]
+    assert _names(director.reports) == ["Lee Long", "Mia Manager"]
+    assert _names(director.reports[1].reports) == ["Alex Adams", "Sam Smith"]
+    assert director.team_size == 4
+    assert chart.no_manager == []
+    assert chart.shown_count == 5
+
+
+def test_people_without_a_job_title_are_skipped_and_their_reports_move_up():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "  ", manager="Dana Director"),
+            _staff(3, "Sam", "Smith", "Engineer", manager="Mia Manager"),
+            _staff(4, "Nora", "None", None),
+        ],
+        set(),
+    )
+
+    assert _names(chart.roots[0].reports) == ["Sam Smith"]
+    assert chart.without_job_title == 2
+    assert chart.shown_count == 2
+    assert chart.no_manager == []
+
+
+def test_hidden_people_are_listed_separately_and_their_reports_move_up():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Sam", "Smith", "Engineer", manager="Mia Manager"),
+        ],
+        {2},
+    )
+
+    assert _names(chart.roots[0].reports) == ["Sam Smith"]
+    assert [person.name for person in chart.hidden] == ["Mia Manager"]
+
+
+def test_hiding_the_top_person_promotes_their_reports():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Sam", "Smith", "Engineer", manager="Mia Manager"),
+        ],
+        {1},
+    )
+
+    assert _names(chart.roots) == ["Mia Manager"]
+
+
+def test_people_without_a_manager_or_team_are_listed_separately():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Una", "Unassigned", "Receptionist"),
+            _staff(4, "Gus", "Ghost", "Engineer", manager="Somebody Left"),
+            _staff(5, "Hal", "Hidden-boss", "Tech", manager="Bea Boss"),
+            _staff(6, "Bea", "Boss", "Lead"),
+        ],
+        {6},
+    )
+
+    assert _names(chart.roots) == ["Dana Director"]
+    by_name = {person.name: person for person in chart.no_manager}
+    assert list(by_name) == ["Gus Ghost", "Hal Hidden-boss", "Una Unassigned"]
+    assert by_name["Una Unassigned"].manager_status == "none"
+    assert by_name["Gus Ghost"].manager_status == "not_found"
+    assert by_name["Gus Ghost"].listed_manager == "Somebody Left"
+    assert by_name["Hal Hidden-boss"].manager_status == "not_shown"
+
+
+def test_manager_loops_and_self_references_do_not_lose_anyone():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Ann", "A", "Lead", manager="Bob B"),
+            _staff(2, "Bob", "B", "Lead", manager="Ann A"),
+            _staff(3, "Cat", "C", "Tech", manager="Cat C"),
+        ],
+        set(),
+    )
+
+    def walk(nodes):
+        for node in nodes:
+            yield node.staff_id
+            yield from walk(node.reports)
+
+    placed = list(walk(chart.roots)) + [person.staff_id for person in chart.no_manager]
+    assert sorted(placed) == [1, 2, 3]
+    assert [person.staff_id for person in chart.no_manager] == [3]
+
+
+def test_ambiguous_manager_names_match_no_one():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Chris", "Lee", "Director", email="chris1@example.com"),
+            _staff(2, "Chris", "Lee", "Director", email="chris2@example.com"),
+            _staff(3, "Sam", "Smith", "Engineer", manager="Chris Lee"),
+            _staff(4, "Pat", "Park", "Engineer", manager="chris2@example.com"),
+        ],
+        set(),
+    )
+
+    assert _names(chart.roots) == ["Chris Lee"]
+    assert chart.roots[0].staff_id == 2
+    assert {person.name: person.manager_status for person in chart.no_manager}["Sam Smith"] == "not_found"
+
+
+@pytest.mark.anyio("asyncio")
+async def test_set_hidden_rejects_staff_outside_the_company(monkeypatch):
+    monkeypatch.setattr(service, "list_active_staff", AsyncMock(return_value=[_staff(1, "Dana", "D")]))
+    hide = AsyncMock()
+    monkeypatch.setattr(service.org_chart_repo, "hide_staff", hide)
+
+    with pytest.raises(LookupError):
+        await service.set_hidden(5, 99, True, 1)
+    hide.assert_not_awaited()
+
+    await service.set_hidden(5, 1, True, 7)
+    hide.assert_awaited_once_with(5, 1, 7)
+
+
+@pytest.mark.anyio("asyncio")
+async def test_hide_route_audits_and_redirects(monkeypatch):
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": 9}, 5, None)))
+    set_hidden = AsyncMock(return_value={"first_name": "Dana", "last_name": "Director"})
+    monkeypatch.setattr(routes.org_chart_service, "set_hidden", set_hidden)
+    audit = AsyncMock()
+    monkeypatch.setattr(routes.audit_service, "record", audit)
+
+    response = await routes.hide_from_org_chart(object(), 3)
+
+    assert response.status_code == 303
+    assert set_hidden.await_args.args == (5, 3, True, 9)
+    assert audit.await_args.kwargs["action"] == "m365.org_chart.hide"
+    assert routes._context.await_args.kwargs == {"write": True}
+
+
+@pytest.mark.anyio("asyncio")
+async def test_show_route_handles_unknown_staff(monkeypatch):
+    monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": 9}, 5, None)))
+    monkeypatch.setattr(routes.org_chart_service, "set_hidden", AsyncMock(side_effect=LookupError()))
+    audit = AsyncMock()
+    monkeypatch.setattr(routes.audit_service, "record", audit)
+
+    response = await routes.show_on_org_chart(object(), 3)
+
+    assert response.status_code == 303
+    audit.assert_not_awaited()
+
+
+def test_menu_permission_registered():
+    keys = {p.key: p for p in MENU_PERMISSIONS}
+    assert keys["menu.m365.org_chart"].group == "Office 365"
+
+
+def test_migration_creates_hidden_staff_table():
+    sql = (Path(__file__).parent.parent / "migrations" / "652_m365_org_chart_hidden_staff.sql").read_text()
+    assert sql.startswith("-- phase: expand")
+    assert "CREATE TABLE IF NOT EXISTS m365_org_chart_hidden_staff" in sql
+    assert "UNIQUE (company_id, staff_id)" in sql
+
+
+def test_sidebar_links_the_org_chart():
+    base = (Path(__file__).parent.parent / "app" / "templates" / "base.html").read_text()
+    assert base.count('href="/m365/org-chart"') == 2
+    assert "menu_access.get('menu.m365.org_chart')" in base
+
+
+def test_template_renders_chart_sections_and_hide_forms():
+    chart = service.build_org_chart(
+        [
+            _staff(1, "Dana", "Director", "Director"),
+            _staff(2, "Mia", "Manager", "Ops Manager", manager="Dana Director"),
+            _staff(3, "Una", "Unassigned", "Receptionist"),
+            _staff(4, "Hal", "Hidden", "Tech"),
+            _staff(5, "Gus", "Ghost", "Engineer", manager="Somebody Left"),
+        ],
+        {4},
+    )
+    base = "".join("{% block " + b + " %}{% endblock %}" for b in ("header_actions", "styles", "content", "scripts"))
+    env = Environment(loader=ChoiceLoader([DictLoader({"base.html": base}), FileSystemLoader("app/templates")]))
+    html = env.get_template("m365/org_chart.html").render(
+        chart=chart, can_write=True, csrf_token="tok", static_url=lambda p: p,
+    )
+
+    tree = html.split('class="orgc-canvas"', 1)[1].split("orgc-unassigned-title", 1)[0]
+    assert "Dana Director" in tree and "Mia Manager" in tree
+    assert "Una Unassigned" not in tree
+    assert "/m365/org-chart/staff/2/hide" in html
+    assert "/m365/org-chart/staff/4/show" in html
+    assert "/m365/org-chart/staff/4/hide" not in html
+    assert "Somebody Left" in html
+    assert 'name="_csrf" value="tok"' in html
+
+    read_only = env.get_template("m365/org_chart.html").render(
+        chart=chart, can_write=False, csrf_token="tok", static_url=lambda p: p,
+    )
+    assert "/m365/org-chart/staff/" not in read_only
