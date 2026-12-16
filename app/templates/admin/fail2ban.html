@@ -204,7 +204,7 @@
       <header class="card__header">
         <div>
           <h2 class="card__title" id="f2b-connections-title">Recent connections</h2>
-          <p class="card__subtitle">Every address in the last 24 hours of the log, listed once, including sign-ins, bot scans and ordinary page and agent requests. Known addresses are the public IPs your tray agents report now; historical ones were reported before.</p>
+          <p class="card__subtitle">Every address in the last 24 hours of the log, listed once, including sign-ins, bot scans and ordinary page and agent requests. Known addresses are the public IPs your tray agents report now; historical ones were reported before; blocked ones are banned by Fail2ban, so filter Known to show or hide them.</p>
         </div>
       </header>
       <div class="card__body">
@@ -241,7 +241,12 @@
           <tr>
             <td data-column-key="ip"><code>{{ row.ip }}</code></td>
             <td data-column-key="known" data-sort-value="{{ row.known_label }}">
-              {%- if row.known == "current" -%}<span class="status status--success">{{ row.known_label }}</span>
+              {%- if row.blocked -%}<span class="status status--danger"
+                {%- if row.known == "current" %} title="Fail2ban is blocking this address. Your tray agents report it as their public IP right now."
+                {%- elif row.known == "historical" %} title="Fail2ban is blocking this address. Your tray agents used it before."
+                {%- else %} title="Fail2ban is blocking this address."{%- endif -%}
+              >{{ row.known_label }}</span>
+              {%- elif row.known == "current" -%}<span class="status status--success">{{ row.known_label }}</span>
               {%- elif row.known == "historical" -%}<span class="status status--info">{{ row.known_label }}</span>
               {%- else -%}<span class="status status--neutral">{{ row.known_label }}</span>{%- endif -%}
             </td>

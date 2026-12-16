@@ -580,6 +580,32 @@ async def test_page_shows_known_historical_and_unknown_connections(page_env):
 
 
 @pytest.mark.asyncio
+async def test_page_shows_blocked_as_a_known_status(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        fail(now - timedelta(minutes=3), "203.0.113.10")
+        + trap(now - timedelta(minutes=2), "198.51.100.7")
+        + success(now - timedelta(minutes=1), "192.0.2.77")
+    )
+    write_status(page_env, snapshot(now - timedelta(seconds=10), log_path=str(page_env.log)))
+    page_env.known = {"203.0.113.10": {"status": "current", "assets": ["PC-01 (Acme)"]}}
+
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    rows = {
+        row.split("<code>", 1)[1].split("</code>", 1)[0]: row
+        for row in body.split('<div id="f2b-connections">', 1)[1].split("</tbody>", 1)[0].split("<tr>")[1:]
+        if "<code>" in row
+    }
+    blocked_known = rows["203.0.113.10"].split('data-column-key="known"', 1)[1].split("</td>", 1)[0]
+    assert 'data-sort-value="Blocked"' in blocked_known
+    assert 'class="status status--danger"' in blocked_known and ">Blocked</span>" in blocked_known
+    assert "report it as their public IP right now" in blocked_known
+    assert 'data-known="current"' in rows["203.0.113.10"]  # the block warning still knows it's a customer
+    assert 'data-sort-value="Blocked"' in rows["198.51.100.7"]
+    assert 'data-sort-value="Unknown"' in rows["192.0.2.77"]
+
+
+@pytest.mark.asyncio
 async def test_page_renders_when_known_lookup_fails(page_env, monkeypatch):
     page_env.log.write_text(success(datetime.now(timezone.utc), "203.0.113.5"))
 

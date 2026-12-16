@@ -17,6 +17,7 @@ KNOWN_LABELS = {
     wan_ip_history.KNOWN_HISTORICAL: "Historical",
     wan_ip_history.KNOWN_UNKNOWN: "Unknown",
 }
+BLOCKED_LABEL = "Blocked"
 
 
 def _main():
@@ -47,7 +48,9 @@ async def _annotate_known(connections: list[dict]) -> bool:
     for row in connections:
         entry = known.get(wan_ip_history.normalise_address(row["ip"]) or "") or {}
         row["known"] = entry.get("status", wan_ip_history.KNOWN_UNKNOWN)
-        row["known_label"] = KNOWN_LABELS[row["known"]]
+        # A blocked address shows as Blocked so the Known filter can hide or
+        # show blocked addresses; ``known`` keeps the tray-agent status.
+        row["known_label"] = BLOCKED_LABEL if row.get("blocked") else KNOWN_LABELS[row["known"]]
         row["known_assets"] = entry.get("assets", [])
     return ok
 
