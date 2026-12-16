@@ -1,0 +1,7 @@
+{
+  "guid": "57edf0b1-6667-47cd-84d2-e5cc667e580a",
+  "occurred_at": "2026-12-16T01:48Z",
+  "change_type": "Feature",
+  "summary": "Offboarding requests now have an Action immediately option that runs the offboarding workflow as soon as the request is approved, while keeping the chosen offboarding date and time for external scripts that finish the offboarding then.",
+  "content_hash": "766a66994bb7df4b26ff428bd1b047ccbc3c765696c3be0f54f3ef04830ac8e1"
+}
