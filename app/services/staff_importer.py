@@ -267,6 +267,18 @@ async def _store_on_premises_sid(
     staff["m365_on_premises_sid"] = on_premises_sid
 
 
+def _m365_manager_name(user: dict[str, Any]) -> str | None:
+    """Name of the user's manager in M365, written as the staff record names them."""
+    manager = user.get("manager")
+    if not isinstance(manager, dict):
+        return None
+    first = _normalise(manager.get("givenName"))
+    last = _normalise(manager.get("surname"))
+    if first and last:
+        return f"{first} {last}"
+    return _normalise(manager.get("displayName")) or first or last or None
+
+
 async def _import_from_m365(company_id: int) -> ImportSummary:
     log_info("Starting M365 directory staff import", company_id=company_id)
     users = await m365_service.get_all_users(company_id)
@@ -307,6 +319,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
         account_enabled = bool(user.get("accountEnabled", True))
         is_ex_staff = not account_enabled
         on_premises_sid = _normalise(user.get("onPremisesSecurityIdentifier")) or None
+        manager_name = _m365_manager_name(user)
 
         existing = _find_existing_staff(
             existing_staff,
@@ -346,7 +359,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
                 department=department or existing.get("department"),
                 job_title=job_title or existing.get("job_title"),
                 org_company=existing.get("org_company"),
-                manager_name=existing.get("manager_name"),
+                manager_name=manager_name or existing.get("manager_name"),
                 account_action=existing.get("account_action")
                 or _default_account_action(account_enabled=account_enabled),
                 syncro_contact_id=existing.get("syncro_contact_id"),
@@ -375,7 +388,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
                 department=department,
                 job_title=job_title,
                 org_company=None,
-                manager_name=None,
+                manager_name=manager_name,
                 account_action=_default_account_action(account_enabled=account_enabled),
                 syncro_contact_id=None,
                 source="m365",
