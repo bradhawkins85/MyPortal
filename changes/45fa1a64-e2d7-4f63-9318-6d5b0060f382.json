@@ -1,0 +1,7 @@
+{
+  "guid": "45fa1a64-e2d7-4f63-9318-6d5b0060f382",
+  "occurred_at": "2026-12-16T00:39Z",
+  "change_type": "Feature",
+  "summary": "Scheduled staff onboardings and offboardings can now be cancelled before they run, and changing a staff member's start or offboard date moves the scheduled run to the new date.",
+  "content_hash": "c86d44ffa89e0cfd4b612866aaae7d12c81486a12c996d78df5f7f6270ca93a0"
+}
