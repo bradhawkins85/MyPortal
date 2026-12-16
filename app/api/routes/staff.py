@@ -1142,7 +1142,9 @@ async def _confirm_external_checkpoint(
     description=(
         "Returns every onboarding/offboarding workflow currently paused on the "
         "Pause For Webhook step identified by this webhook URL, including the "
-        "staff details and custom fields captured by the request. Authenticate "
+        "staff details and custom fields captured by the request. Each item gives the "
+        "staff member's M365 on-premises SID (onPremisesSid) and, for offboarding, the "
+        "termination date and time in UTC (terminationAt). Authenticate "
         "with the step's POST key in the X-Webhook-Post-Key header. Resume each "
         "workflow by POSTing to resumeUrl with the staffId."
     ),

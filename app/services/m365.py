@@ -4642,6 +4642,17 @@ async def _adopt_or_create_license_staff(
     )
 
 
+async def _store_on_premises_sid(
+    staff: dict[str, Any], user: dict[str, Any]
+) -> None:
+    """Keep the staff record's on-premises SID in step with Microsoft 365."""
+    sid = str(user.get("onPremisesSecurityIdentifier") or "").strip() or None
+    if sid == (str(staff.get("m365_on_premises_sid") or "").strip() or None):
+        return
+    await staff_repo.update_m365_on_premises_sid(int(staff["id"]), sid)
+    staff["m365_on_premises_sid"] = sid
+
+
 async def _sync_staff_assignments(
     *,
     company_id: int,
@@ -4663,7 +4674,7 @@ async def _sync_staff_assignments(
     url: str | None = (
         "https://graph.microsoft.com/v1.0/users?"
         f"$filter=assignedLicenses/any(x:x/skuId eq {sku_id})&"
-        "$select=id,displayName,mail,userPrincipalName,givenName,surname,signInActivity,accountEnabled&"
+        "$select=id,displayName,mail,userPrincipalName,givenName,surname,signInActivity,accountEnabled,onPremisesSecurityIdentifier&"
         "$count=true"
     )
     consistency_headers = {"ConsistencyLevel": "eventual"}
@@ -4700,6 +4711,7 @@ async def _sync_staff_assignments(
                     await staff_repo.update_m365_last_sign_in(
                         int(staff["id"]), last_sign_in
                     )
+                await _store_on_premises_sid(staff, user)
                 assigned_emails.add(email)
                 await license_repo.link_staff_to_license(int(staff["id"]), license_id)
             url = payload.get("@odata.nextLink")
@@ -4717,7 +4729,7 @@ async def _sync_staff_assignments(
             url = (
                 "https://graph.microsoft.com/v1.0/users?"
                 f"$filter=assignedLicenses/any(x:x/skuId eq {sku_id})&"
-                "$select=id,displayName,mail,userPrincipalName,givenName,surname,accountEnabled&"
+                "$select=id,displayName,mail,userPrincipalName,givenName,surname,accountEnabled,onPremisesSecurityIdentifier&"
                 "$count=true"
             )
             assigned_emails = set()
@@ -4745,6 +4757,7 @@ async def _sync_staff_assignments(
                             account_enabled=account_enabled,
                             last_sign_in=None,
                         )
+                    await _store_on_premises_sid(staff, user)
                     assigned_emails.add(email)
                     await license_repo.link_staff_to_license(int(staff["id"]), license_id)
                 url = payload.get("@odata.nextLink")
@@ -5151,7 +5164,7 @@ async def get_all_users(
         "https://graph.microsoft.com/v1.0/users?"
         "$select=id,displayName,mail,userPrincipalName,givenName,surname,"
         "mobilePhone,businessPhones,streetAddress,city,state,postalCode,country,"
-        "department,jobTitle,signInActivity,accountEnabled"
+        "department,jobTitle,signInActivity,accountEnabled,onPremisesSecurityIdentifier"
     )
     users: list[dict[str, Any]] = []
     try:
@@ -5178,7 +5191,7 @@ async def get_all_users(
                 "https://graph.microsoft.com/v1.0/users?"
                 "$select=id,displayName,mail,userPrincipalName,givenName,surname,"
                 "mobilePhone,businessPhones,streetAddress,city,state,postalCode,country,"
-                "department,jobTitle,accountEnabled"
+                "department,jobTitle,accountEnabled,onPremisesSecurityIdentifier"
             )
             users = []
             while url:

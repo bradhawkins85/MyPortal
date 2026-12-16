@@ -173,6 +173,16 @@ class StaffWorkflowPendingWebhookItem(BaseModel):
     requested_at: Optional[str] = Field(default=None, alias="requestedAt")
     requested_by_name: Optional[str] = Field(default=None, alias="requestedByName")
     requested_by_email: Optional[str] = Field(default=None, alias="requestedByEmail")
+    on_premises_sid: Optional[str] = Field(
+        default=None,
+        alias="onPremisesSid",
+        description="The staff member's M365 on-premises security identifier (Active Directory SID).",
+    )
+    termination_at: Optional[str] = Field(
+        default=None,
+        alias="terminationAt",
+        description="Offboarding workflows only: the requested termination date and time (UTC, ISO 8601).",
+    )
     resume_url: str = Field(alias="resumeUrl")
     staff: dict[str, Any]
 

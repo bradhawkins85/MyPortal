@@ -125,6 +125,9 @@ def test_variable_catalog_lists_custom_fields_and_offboarding_values(monkeypatch
     assert custom["custom_fields.shirt_size"]["label"] == "shirt_size"
     staff_vars = {item["name"]: item for item in by_key["staff"]["variables"]}
     assert staff_vars["staff.company_name"]["sample"] == "Acme"
+    assert "staff.on_premises_sid" in staff_vars
+    offboarding_vars = {item["name"] for item in by_key["offboarding"]["variables"]}
+    assert "offboarding.termination_at" in offboarding_vars
 
 
 def test_variable_catalog_tolerates_custom_field_errors(monkeypatch):

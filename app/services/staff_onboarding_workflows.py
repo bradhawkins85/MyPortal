@@ -4405,6 +4405,58 @@ async def _continue_from_held_webhook(
     )
 
 
+def _termination_at_utc(staff: Mapping[str, Any]) -> str | None:
+    """The requested offboarding (termination) date and time as UTC ISO 8601."""
+    value = _parse_datetime(staff.get("date_offboarded"))
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value.replace(microsecond=0).isoformat() + "Z"
+
+
+def _on_premises_sid(staff: Mapping[str, Any]) -> str | None:
+    return str(staff.get("m365_on_premises_sid") or "").strip() or None
+
+
+async def _refresh_on_premises_sid(
+    company_id: int, staff: dict[str, Any]
+) -> str | None:
+    """Return the staff member's on-premises SID, asking M365 when none is stored.
+
+    Staff synced before the SID was collected have none yet; look it up so the
+    external automation is told which Active Directory account to offboard.
+    Best effort: a cloud-only account or a failed lookup leaves it empty."""
+    sid = _on_premises_sid(staff)
+    if sid:
+        return sid
+    email = str(staff.get("email") or "").strip().lower()
+    if not email:
+        return None
+    try:
+        access_token = await m365_service.acquire_access_token(
+            company_id, force_client_credentials=True
+        )
+        user_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
+            access_token,
+            f"https://graph.microsoft.com/v1.0/users/{quote(email, safe='')}"
+            "?$select=id,onPremisesSecurityIdentifier",
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_warning(
+            "Unable to look up the staff member's on-premises SID",
+            company_id=company_id,
+            staff_id=staff.get("id"),
+            error=str(exc),
+        )
+        return None
+    sid = str(user_payload.get("onPremisesSecurityIdentifier") or "").strip() or None
+    if sid and staff.get("id") is not None:
+        await staff_repo.update_m365_on_premises_sid(int(staff["id"]), sid)
+        staff["m365_on_premises_sid"] = sid
+    return sid
+
+
 async def _execute_policy_steps(
     *,
     execution_id: int,
@@ -4451,6 +4503,7 @@ async def _execute_policy_steps(
         "staff.office_location": str(staff.get("office_location") or "").strip()
         or None,
         "staff.mobile_phone": str(staff.get("mobile_phone") or "").strip() or None,
+        "staff.on_premises_sid": _on_premises_sid(staff),
         # Backward-compatible aliases.
         "staff_first_name": staff_first_name,
         "staff_last_name": staff_last_name,
@@ -4503,6 +4556,7 @@ async def _execute_policy_steps(
         vars_map["offboarding.out_of_office_message"] = ooo_message
         vars_map["offboarding.email_forward_to"] = forward_to
         vars_map["offboarding.mailbox_grant_emails"] = grant_emails
+        vars_map["offboarding.termination_at"] = _termination_at_utc(staff)
         linked_ticket_id = _coerce_positive_int(staff.get("offboarding_ticket_id"))
         linked_ticket = (
             await tickets_repo.get_ticket(linked_ticket_id) if linked_ticket_id else None
@@ -4637,6 +4691,25 @@ async def _execute_policy_steps(
                 .rstrip("/")
             )
             webhook_path = f"/api/staff/workflow-webhooks/{webhook_public_id}"
+            pause_details: dict[str, Any] = {}
+            if direction == DIRECTION_OFFBOARDING:
+                on_premises_sid = await _refresh_on_premises_sid(company_id, staff)
+                vars_map["staff.on_premises_sid"] = on_premises_sid
+                pause_details = {
+                    "on_premises_sid": on_premises_sid,
+                    "termination_at": _termination_at_utc(staff),
+                }
+                await workflow_repo.append_step_log(
+                    execution_id=execution_id,
+                    step_name=step_name,
+                    status="paused",
+                    attempt=1,
+                    request_payload={
+                        "pause_reason": "waiting_for_webhook",
+                        **pause_details,
+                    },
+                    response_payload={},
+                )
             await workflow_repo.update_execution_state(
                 execution_id,
                 state=waiting_external_state,
@@ -4682,6 +4755,7 @@ async def _execute_policy_steps(
                 "webhook_url": (
                     f"{base_url}{webhook_path}" if base_url else webhook_path
                 ),
+                **pause_details,
             }
 
         resolved_step = _resolve_template_value(step, vars_map=vars_map)
@@ -5309,6 +5383,8 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 "confirmation_token": execution_result.get("confirmation_token"),
                 "webhook_url": execution_result.get("webhook_url"),
                 "webhook_post_key": execution_result.get("webhook_post_key"),
+                "on_premises_sid": execution_result.get("on_premises_sid"),
+                "termination_at": execution_result.get("termination_at"),
                 "helpdesk_ticket_id": ticket_id,
             }
 
@@ -6169,6 +6245,7 @@ def _staff_detail_for_external_script(
         "country": staff.get("country"),
         "department": staff.get("department"),
         "jobTitle": staff.get("job_title"),
+        "onPremisesSid": _on_premises_sid(staff),
         "orgCompany": staff.get("org_company"),
         "managerName": staff.get("manager_name"),
         "accountAction": staff.get("account_action"),
@@ -6282,6 +6359,13 @@ async def list_pending_webhook_checkpoints(
                 "requestedAt": _serialise_dt(checkpoint.get("execution_requested_at")),
                 "requestedByName": staff.get("requested_by_name"),
                 "requestedByEmail": staff.get("requested_by_email"),
+                "onPremisesSid": _on_premises_sid(staff),
+                "terminationAt": (
+                    _termination_at_utc(staff)
+                    if str(checkpoint.get("execution_direction") or "")
+                    == DIRECTION_OFFBOARDING
+                    else None
+                ),
                 "resumeUrl": webhook_url,
                 "staff": _staff_detail_for_external_script(
                     staff, custom_fields_by_staff.get(staff_id, {})

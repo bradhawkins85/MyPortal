@@ -313,6 +313,14 @@
                 {% if member.onboarding_pending_details %}
                   <div class="text-small">{{ member.onboarding_pending_details }}</div>
                 {% endif %}
+                {% if member.workflow_pause_details %}
+                  <dl class="text-small stf-pause-details" aria-label="Offboarding details sent to the webhook automation">
+                    <dt class="text-muted">On-premises SID</dt>
+                    <dd>{% if member.workflow_pause_details.on_premises_sid %}<code>{{ member.workflow_pause_details.on_premises_sid }}</code>{% else %}<span class="text-muted">Not synced (cloud-only account)</span>{% endif %}</dd>
+                    <dt class="text-muted">Termination</dt>
+                    <dd>{% if member.workflow_pause_details.termination_at %}{{ local_time(member.workflow_pause_details.termination_at) }}{% else %}<span class="text-muted">Not set</span>{% endif %}</dd>
+                  </dl>
+                {% endif %}
                 {% if workflow.get('helpdesk_ticket_id') %}
                   <div class="text-small">Ticket #{{ workflow.get('helpdesk_ticket_id') }}</div>
                 {% endif %}
