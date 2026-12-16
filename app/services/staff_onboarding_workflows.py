@@ -4436,7 +4436,7 @@ async def _advance_suspend_step(
             now=now,
         )
         if resume_at > now:
-            record = await workflow_repo.create_workflow_suspension(
+            await workflow_repo.create_workflow_suspension(
                 execution_id=execution_id,
                 company_id=company_id,
                 staff_id=int(staff["id"]),
