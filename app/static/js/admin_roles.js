@@ -609,6 +609,189 @@
     });
   }
 
+  // "N members" pills open a read-only list of who holds the role, grouped by company.
+  function bindMembers(data) {
+    const modal = document.querySelector('[data-role-members-modal]');
+    const triggers = Array.from(document.querySelectorAll('[data-role-members-open]'));
+    if (!modal || !triggers.length) {
+      return;
+    }
+    const roles = new Map((data.roles || []).map((role) => [String(role.id), role]));
+    const title = modal.querySelector('[data-role-members-title]');
+    const subtitle = modal.querySelector('[data-role-members-subtitle]');
+    const search = modal.querySelector('[data-role-members-search]');
+    const statusText = modal.querySelector('[data-role-members-status]');
+    const list = modal.querySelector('[data-role-members-list]');
+    const noResults = modal.querySelector('[data-role-members-no-results]');
+    let lastTrigger = null;
+    let requestId = 0;
+
+    function setStatus(message) {
+      statusText.textContent = message;
+      statusText.hidden = !message;
+    }
+
+    function filter() {
+      const terms = normalize(search.value).split(/\s+/).filter(Boolean);
+      let visible = 0;
+      list.querySelectorAll('[data-role-members-group]').forEach((group) => {
+        let groupVisible = 0;
+        group.querySelectorAll('[data-role-member]').forEach((row) => {
+          const text = normalize(row.dataset.searchText);
+          row.hidden = !terms.every((term) => text.includes(term));
+          if (!row.hidden) {
+            groupVisible += 1;
+          }
+        });
+        group.hidden = groupVisible === 0;
+        visible += groupVisible;
+      });
+      noResults.hidden = visible > 0 || !list.childElementCount;
+    }
+
+    function render(members) {
+      list.replaceChildren();
+      const groups = new Map();
+      members.forEach((member) => {
+        const key = String(member.company_id);
+        if (!groups.has(key)) {
+          groups.set(key, { id: member.company_id, name: member.company_name, members: [] });
+        }
+        groups.get(key).members.push(member);
+      });
+      groups.forEach((group, key) => {
+        const headingId = `role-members-company-${key}`;
+        const rows = group.members.map((member) => {
+          const chips = [];
+          if (member.status && member.status !== 'active') {
+            chips.push(el('span', { className: 'scf-chip scf-chip--muted', text: member.status.charAt(0).toUpperCase() + member.status.slice(1) }));
+          }
+          return el('li', {
+            className: 'rol-member',
+            'data-role-member': '',
+            'data-search-text': `${member.name} ${member.email} ${group.name}`,
+          }, [
+            el('span', { className: 'rol-item__icon rol-member__avatar', 'aria-hidden': 'true', text: (member.name || member.email || '?').charAt(0).toUpperCase() }),
+            el('div', { className: 'rol-member__text' }, [
+              el('span', { className: 'rol-member__name', text: member.name }),
+              member.email && member.email !== member.name ? el('span', { className: 'rol-member__email', text: member.email }) : null,
+            ]),
+            ...chips,
+          ]);
+        });
+        list.append(el('section', { className: 'rol-members__group', 'data-role-members-group': '', 'aria-labelledby': headingId }, [
+          el('h3', { className: 'scf-group__title', id: headingId }, [
+            el('a', { href: `/admin/companies/${encodeURIComponent(group.id)}/edit`, text: group.name || `Company ${group.id}` }),
+            el('span', { className: 'rol-group__count', text: ` ${group.members.length}` }),
+          ]),
+          el('ul', { className: 'scf-list rol-members__list' }, rows),
+        ]));
+      });
+      search.hidden = members.length < 6;
+      if (members.length) {
+        setStatus('');
+      } else {
+        setStatus('No company members hold this role any more.');
+      }
+      filter();
+    }
+
+    async function load(roleId) {
+      const current = ++requestId;
+      list.replaceChildren();
+      noResults.hidden = true;
+      search.value = '';
+      search.hidden = true;
+      setStatus('Loading members…');
+      try {
+        const members = await requestJson(`/roles/${encodeURIComponent(roleId)}/members`, { method: 'GET' });
+        if (current === requestId) {
+          render(Array.isArray(members) ? members : []);
+        }
+      } catch (error) {
+        if (current === requestId) {
+          setStatus(`Couldn't load members: ${error.message}`);
+        }
+      }
+    }
+
+    function open(trigger) {
+      const roleId = trigger.dataset.roleMembersOpen;
+      const role = roles.get(String(roleId)) || {};
+      lastTrigger = trigger;
+      title.textContent = role.name ? `Who holds ${role.name}` : 'Role members';
+      subtitle.textContent = role.members
+        ? `${plural(role.members, 'company member')} hold this role. Change a member's role from their company.`
+        : 'Company members who hold this role.';
+      modal.hidden = false;
+      modal.classList.add('is-visible');
+      modal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('scf-modal-open');
+      load(roleId);
+      window.requestAnimationFrame(() => {
+        const closeButton = modal.querySelector('[data-role-members-close]');
+        if (closeButton) {
+          closeButton.focus();
+        }
+      });
+    }
+
+    function close() {
+      requestId += 1;
+      modal.hidden = true;
+      modal.classList.remove('is-visible');
+      modal.setAttribute('aria-hidden', 'true');
+      document.body.classList.remove('scf-modal-open');
+      if (lastTrigger && typeof lastTrigger.focus === 'function') {
+        lastTrigger.focus();
+      }
+    }
+
+    triggers.forEach((trigger) => {
+      trigger.addEventListener('click', (event) => {
+        event.preventDefault();
+        open(trigger);
+      });
+    });
+    modal.querySelectorAll('[data-role-members-close]').forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        close();
+      });
+    });
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal) {
+        close();
+      }
+    });
+    modal.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== 'Tab') {
+        return;
+      }
+      const focusable = Array.from(modal.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"])'
+      )).filter((node) => !node.hidden && node.offsetParent !== null);
+      if (!focusable.length) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+    search.addEventListener('input', filter);
+  }
+
   function init() {
     const data = parseJson('role-editor-data') || {};
     const root = document.querySelector('[data-role-root]');
@@ -616,6 +799,7 @@
       bindCatalogue(root);
     }
     bindEditor(data);
+    bindMembers(data);
   }
 
   if (document.readyState === 'loading') {

@@ -22610,6 +22610,91 @@ select.ss-native {
   color: var(--hf-danger);
 }
 
+.rol-chip-item {
+  display: inline-flex;
+}
+
+.rol-chip--members {
+  border: 0;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  color: var(--hf-accent-strong);
+  background: var(--hf-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--hf-accent-ring);
+}
+
+.rol-chip--members:hover,
+.rol-chip--members:focus-visible {
+  text-decoration: underline;
+}
+
+.rol-chip--members:focus-visible {
+  outline: 2px solid var(--hf-accent-ring);
+  outline-offset: 2px;
+}
+
+.rol-members__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-height: min(70vh, 36rem);
+  overflow-y: auto;
+}
+
+.rol-members__body .form-help:empty,
+.rol-members__body [hidden] {
+  display: none;
+}
+
+.rol-members__group .scf-group__title a {
+  color: inherit;
+}
+
+.rol-members__list {
+  margin: 0 0 var(--space-gap-tight);
+  padding: 0;
+  list-style: none;
+}
+
+.rol-member {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--hf-line);
+}
+
+.rol-member:last-child {
+  border-bottom: 0;
+}
+
+.rol-member__avatar {
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  font-size: 0.85rem;
+}
+
+.rol-member__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rol-member__name {
+  font-weight: 600;
+  color: var(--hf-copy-strong);
+  overflow-wrap: anywhere;
+}
+
+.rol-member__email {
+  font-size: 0.8rem;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 900px) {
   .rol-preview .scf-preview__rules {
     display: none;

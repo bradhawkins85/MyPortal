@@ -1,0 +1,7 @@
+{
+  "guid": "cc7ed88d-9e77-4083-b4c2-5b76b5913ab6",
+  "occurred_at": "2026-12-16T06:00Z",
+  "change_type": "Feature",
+  "summary": "Clicking a role's member count on the Roles page now shows who holds that role, grouped by company.",
+  "content_hash": "6eeb88188544fc774f13b11f78b0e002db9b08d680d5e0e5fd2a907aacc7f45a"
+}

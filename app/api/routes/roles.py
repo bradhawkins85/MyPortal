@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from app.api.dependencies.auth import require_super_admin
 from app.api.dependencies.database import require_database
 from app.repositories import roles as role_repo
-from app.schemas.roles import MenuPermissionResponse, RoleCreate, RoleResponse, RoleUpdate
+from app.schemas.roles import MenuPermissionResponse, RoleCreate, RoleMemberResponse, RoleResponse, RoleUpdate
 from app.security.menu_permissions import catalogue_for_api
 from app.services import audit as audit_service
 
@@ -66,6 +66,19 @@ async def get_role(
     if not role:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
     return role
+
+
+@router.get("/{role_id}/members", response_model=list[RoleMemberResponse])
+async def list_role_members(
+    role_id: int,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """List the company members who hold a role, grouped by company name."""
+    role = await role_repo.get_role_by_id(role_id)
+    if not role:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    return await role_repo.list_members_for_role(role_id)
 
 
 @router.patch("/{role_id}", response_model=RoleResponse)

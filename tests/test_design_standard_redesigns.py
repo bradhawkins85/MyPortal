@@ -724,6 +724,18 @@ def test_roles_page_empty_state_offers_first_role():
     assert "+ Add your first role" in html
 
 
+def test_roles_page_member_pill_opens_members_modal():
+    html = _render_roles([
+        {"id": 1, "name": "Staff", "description": None, "is_system": True, "member_count": 3, "permissions": {}},
+        {"id": 2, "name": "Unused", "description": None, "is_system": False, "member_count": 0, "permissions": {}},
+    ])
+
+    assert 'data-role-members-open="1"' in html
+    assert 'aria-controls="role-members-modal"' in html
+    assert 'data-role-members-open="2"' not in html  # unassigned roles have nothing to list
+    assert 'id="role-members-modal" role="dialog"' in html
+
+
 def _scheduled_tasks_context(**overrides):
     tasks = [
         {"id": 1, "name": "Acme — Sync to Xero", "command": "sync_to_xero", "command_label": "Sync to Xero",

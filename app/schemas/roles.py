@@ -81,3 +81,13 @@ class RoleResponse(RoleBase):
 
     class Config:
         from_attributes = True
+
+
+class RoleMemberResponse(BaseModel):
+    membership_id: int
+    user_id: int
+    company_id: int
+    company_name: str
+    name: str
+    email: str
+    status: str = "active"
