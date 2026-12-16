@@ -3353,6 +3353,14 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   text-align: left;
   top: calc(100% + 0.4rem);
   z-index: 1000;
+  /* Open panels live in <body>, so set what the table header used to pass down. */
+  color: var(--color-text);
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.4;
+  text-transform: none;
+  white-space: normal;
 }
 
 .table-column-filter__panel[hidden] { display: none; }
