@@ -3,7 +3,7 @@
 
 {% block header_title %}CIS benchmarks{% endblock %}
 
-{% block title %}CIS Benchmarks – Office 365{% endblock %}
+{% block title %}CIS Benchmarks – M365{% endblock %}
 
 {% block header_actions %}
   {% if has_credentials %}
@@ -28,7 +28,7 @@
     </header>
     <div class="panel__body">
       {% if not has_credentials %}
-      <p class="text-muted">Microsoft 365 credentials have not been configured for this company. Configure them on the <a href="/m365">Office 365</a> page before running benchmarks.</p>
+      <p class="text-muted">Microsoft 365 credentials have not been configured for this company. Configure them on the <a href="/m365">M365</a> page before running benchmarks.</p>
       {% elif not results %}
       <p class="text-muted">No benchmark results yet. Click <strong>Run benchmarks</strong> to perform the first scan.</p>
       {% endif %}

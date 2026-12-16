@@ -4303,7 +4303,7 @@ async def m365_page(request: Request):
             }
 
     extra = {
-        "title": "Office 365",
+        "title": "M365",
         "company": company,
         "credential": credential_view,
         "admin_credential": admin_credential_view,
