@@ -95,9 +95,15 @@
               </div>
               {% if role.description %}<p class="scf-item__help">{{ role.description }}</p>{% endif %}
               <ul class="scf-item__chips" aria-label="Role summary">
-                <li class="scf-chip{% if not role.member_count %} scf-chip--muted{% endif %}">
-                  {% if role.member_count %}{{ role.member_count }} member{{ 's' if role.member_count != 1 }}{% else %}Not assigned{% endif %}
-                </li>
+                {% if role.member_count %}
+                  <li class="rol-chip-item">
+                    <button type="button" class="scf-chip rol-chip--members" data-role-members-open="{{ role.id }}" aria-haspopup="dialog" aria-controls="role-members-modal" title="See who holds {{ role.name }}">
+                      {{ role.member_count }} member{{ 's' if role.member_count != 1 }}<span class="visually-hidden"> holding {{ role.name }}</span>
+                    </button>
+                  </li>
+                {% else %}
+                  <li class="scf-chip scf-chip--muted">Not assigned</li>
+                {% endif %}
                 {% if perms %}
                   {% if write_count %}<li class="scf-chip rol-chip--write">{{ write_count }} read &amp; write</li>{% endif %}
                   {% if read_count %}<li class="scf-chip rol-chip--read">{{ read_count }} read only</li>{% endif %}
@@ -350,6 +356,30 @@
       <button type="submit" class="button" data-role-submit>Create role</button>
     </footer>
   </form>
+</div>
+
+<div class="modal scf-modal" id="role-members-modal" role="dialog" aria-modal="true" aria-labelledby="role-members-title" aria-describedby="role-members-subtitle" aria-hidden="true" hidden data-role-members-modal>
+  <div class="modal__panel scf-editor rol-members">
+    <header class="modal__header scf-editor__header">
+      <div>
+        <p class="scf-preview__eyebrow">Role members</p>
+        <h2 class="modal__title" id="role-members-title" data-role-members-title>Members</h2>
+        <p class="scf-editor__subtitle" id="role-members-subtitle" data-role-members-subtitle>Company members who hold this role.</p>
+      </div>
+      <button type="button" class="modal__close" data-role-members-close aria-label="Close members list"></button>
+    </header>
+    <div class="modal__body rol-members__body">
+      <label class="visually-hidden" for="role-members-search">Search members</label>
+      <input id="role-members-search" type="search" class="form-input" placeholder="Search by name, email or company" data-role-members-search />
+      <p class="form-help" role="status" aria-live="polite" data-role-members-status>Loading members…</p>
+      <div class="rol-members__groups" data-role-members-list></div>
+      <p class="scf-empty scf-empty--search" data-role-members-no-results hidden>No members match.</p>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-role-members-close>Close</button>
+    </footer>
+  </div>
 </div>
 {% endblock %}
 

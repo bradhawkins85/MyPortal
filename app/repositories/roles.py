@@ -85,6 +85,38 @@ async def count_members_by_role() -> dict[int, int]:
     return {int(row["role_id"]): int(row["member_count"]) for row in rows if row.get("role_id") is not None}
 
 
+async def list_members_for_role(role_id: int) -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        """
+        SELECT m.id AS membership_id, m.user_id, m.company_id, m.status,
+               u.email, u.first_name, u.last_name, c.name AS company_name
+        FROM company_memberships AS m
+        INNER JOIN users AS u ON u.id = m.user_id
+        INNER JOIN companies AS c ON c.id = m.company_id
+        WHERE m.role_id = %s
+        ORDER BY c.name, u.first_name, u.last_name, u.email
+        """,
+        (role_id,),
+    )
+    members: list[dict[str, Any]] = []
+    for row in rows:
+        first = (row.get("first_name") or "").strip()
+        last = (row.get("last_name") or "").strip()
+        email = row.get("email") or ""
+        members.append(
+            {
+                "membership_id": int(row["membership_id"]),
+                "user_id": int(row["user_id"]),
+                "company_id": int(row["company_id"]),
+                "company_name": row.get("company_name") or "",
+                "name": " ".join(part for part in (first, last) if part) or email,
+                "email": email,
+                "status": row.get("status") or "active",
+            }
+        )
+    return members
+
+
 async def delete_role(role_id: int) -> None:
     await db.execute("DELETE FROM roles WHERE id = %s", (role_id,))
 
