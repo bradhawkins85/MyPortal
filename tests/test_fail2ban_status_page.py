@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -243,6 +244,69 @@ def test_reads_the_rotated_log_when_the_current_file_is_new(files):
     files.log.write_text(probe(NOW - timedelta(minutes=10), "192.0.2.4"))
     result = service.read_recent_events(files.log, NOW)
     assert [event.kind for event in result.events] == ["trap", "probe"]
+
+
+def _deny_rotated(monkeypatch, files):
+    """Make every rotated file fail to open, as one owned by another account does."""
+
+    real = service._plain_chunks_newest_first
+
+    def chunks(path, chunk_size=None):
+        if path != files.log:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, chunk_size)
+
+    monkeypatch.setattr(service, "_plain_chunks_newest_first", chunks)
+
+
+def test_unreadable_rotated_log_is_skipped_not_fatal(files, monkeypatch):
+    """Regression: a rotated file the portal cannot read made the whole log 'unreadable' daily."""
+    rotated = files.log.parent / "auth.2026-11-26_00-00-31_856831.log"
+    rotated.write_text(trap(NOW - timedelta(hours=20), "198.51.100.7"))
+    files.log.write_text(fail(NOW - timedelta(minutes=10), "203.0.113.10"))
+    write_status(files, snapshot(log_path=str(files.log)))
+    _deny_rotated(monkeypatch, files)
+
+    result = service.read_recent_events(files.log, NOW)
+    assert result.readable is True
+    assert [event.kind for event in result.events] == ["login_fail"]
+    assert result.skipped == [f"{rotated}: [Errno 13] Permission denied: '{rotated}'"]
+
+    overview = checks(service.build_overview(files.log, files.status, NOW))
+    assert overview["The Fail2ban log is receiving entries"] == "success"
+    assert overview["1 older Fail2ban log file couldn't be read"] == "warning"
+    assert "The Fail2ban log file can't be read" not in overview
+
+
+def test_address_lines_skip_an_unreadable_rotated_log(files, monkeypatch):
+    rotated = files.log.parent / "auth.2026-11-26_00-00-31_856831.log"
+    rotated.write_text(trap(NOW - timedelta(hours=20), "203.0.113.10"))
+    files.log.write_text(fail(NOW - timedelta(minutes=10), "203.0.113.10"))
+    _deny_rotated(monkeypatch, files)
+
+    result = service.read_address_lines(files.log, "203.0.113.10", NOW)
+    assert len(result["entries"]) == 1
+
+
+def test_unreadable_current_log_is_still_reported(files, monkeypatch):
+    files.log.write_text(fail(NOW - timedelta(minutes=10), "203.0.113.10"))
+
+    def chunks(path, chunk_size=None):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(service, "_plain_chunks_newest_first", chunks)
+    result = service.read_recent_events(files.log, NOW)
+    assert result.readable is False
+    assert "Permission denied" in result.error
+
+
+def test_rotated_file_removed_after_listing_is_ignored(files, monkeypatch):
+    files.log.write_text(fail(NOW - timedelta(minutes=10), "203.0.113.10"))
+    gone = files.log.parent / "auth.2026-11-26_00-00-31_856831.log"
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter([gone]))
+    # Listed as a file, then removed by compression before its mtime is read.
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+    assert service._rotated_logs(files.log) == []
 
 
 def request(at, ip, route="/api/rmm/agent/checks/report", status=200, level="INFO"):
