@@ -359,7 +359,7 @@ async def _import_from_m365(company_id: int) -> ImportSummary:
                 department=department or existing.get("department"),
                 job_title=job_title or existing.get("job_title"),
                 org_company=existing.get("org_company"),
-                manager_name=manager_name or existing.get("manager_name"),
+                manager_name=manager_name,
                 account_action=existing.get("account_action")
                 or _default_account_action(account_enabled=account_enabled),
                 syncro_contact_id=existing.get("syncro_contact_id"),

@@ -1067,7 +1067,8 @@ async def test_import_m365_manager_falls_back_to_display_name(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_import_m365_keeps_existing_manager_when_m365_has_none(monkeypatch):
+async def test_import_m365_clears_manager_when_m365_has_none(monkeypatch):
+    """M365 is the source of truth: a manager removed there is cleared here."""
     users = [{"givenName": "Dave", "surname": "Brown", "mail": "dave@example.com"}]
     existing = [
         {
@@ -1082,4 +1083,4 @@ async def test_import_m365_keeps_existing_manager_when_m365_has_none(monkeypatch
 
     await staff_importer.import_contacts_for_company(20)
 
-    assert updated_calls[0]["manager_name"] == "Typed In Portal"
+    assert updated_calls[0]["manager_name"] is None
