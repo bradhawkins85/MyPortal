@@ -29,8 +29,10 @@
   </article>
 {% endmacro %}
 
+{# Someone's reports: people with no team of their own share one row that
+   wraps across the screen; people who lead a team follow on their own lines. #}
 {% macro branch(node, can_write, csrf_token) %}
-  <li class="orgc-branch" data-orgc-branch>
+  <li class="orgc-branch{{ ' orgc-branch--team' if node.reports }}" data-orgc-branch>
     <div class="orgc-node">
       {% call person_card(node, can_write, csrf_token) %}
         {% if node.reports %}
@@ -46,7 +48,15 @@
     </div>
     {% if node.reports %}
       <ul class="orgc-reports" id="orgc-reports-{{ node.staff_id }}" data-orgc-reports data-orgc-key="{{ node.staff_id }}">
-        {% for report in node.reports %}{{ branch(report, can_write, csrf_token) }}{% endfor %}
+        {% set peers = node.reports | rejectattr('reports') | list %}
+        {% if peers %}
+          <li class="orgc-peers">
+            <ul class="orgc-peer-list" aria-label="Reporting to {{ node.name }}">
+              {% for report in peers %}{{ branch(report, can_write, csrf_token) }}{% endfor %}
+            </ul>
+          </li>
+        {% endif %}
+        {% for report in node.reports if report.reports %}{{ branch(report, can_write, csrf_token) }}{% endfor %}
       </ul>
     {% endif %}
   </li>

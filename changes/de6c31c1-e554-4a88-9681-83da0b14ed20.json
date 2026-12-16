@@ -1,0 +1,7 @@
+{
+  "guid": "de6c31c1-e554-4a88-9681-83da0b14ed20",
+  "occurred_at": "2026-12-16T05:48Z",
+  "change_type": "Fix",
+  "summary": "Removing someone's manager in Microsoft 365 now clears it in MyPortal on the next staff sync, so the Org Chart always matches Microsoft 365.",
+  "content_hash": "a11f82f648de8d49df09b924f11d1453a42d0f5ea86bbb19d4c75fc50b6e3ba3"
+}

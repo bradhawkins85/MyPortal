@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% from "m365/_org_chart_macros.html" import branch, person_card, visibility_form %}
+{% from "macros/header.html" import page_header_actions %}
 
 {% block title %}Org Chart{% endblock %}
 {% block header_title %}Org Chart{% endblock %}
+{% block header_actions %}{{ page_header_actions([{"label": "Export to PDF", "type": "link", "href": "/m365/org-chart/export.pdf", "variant": "primary"}]) }}{% endblock %}
 
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/m365_org_chart.css') }}">{% endblock %}
 

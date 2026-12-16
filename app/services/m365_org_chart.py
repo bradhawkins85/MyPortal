@@ -217,6 +217,62 @@ async def list_active_staff(company_id: int) -> list[dict[str, Any]]:
     )
 
 
+@dataclass
+class OrgChartRow:
+    """One person in the table view of the chart."""
+
+    name: str
+    job_title: str
+    department: str
+    email: str
+    reports_to: str
+    level: int
+    direct_reports: int
+    team_size: int
+    on_chart: bool = True
+    manager_status: str = "none"
+
+
+def table_rows(chart: OrgChart) -> list[OrgChartRow]:
+    """Everyone shown, in chart order, then the people with no manager assigned."""
+    rows: list[OrgChartRow] = []
+
+    def walk(node: OrgChartNode, level: int, manager: str) -> None:
+        rows.append(
+            OrgChartRow(
+                name=node.name,
+                job_title=node.job_title,
+                department=node.department,
+                email=node.email,
+                reports_to=manager,
+                level=level,
+                direct_reports=len(node.reports),
+                team_size=node.team_size,
+            )
+        )
+        for report in node.reports:
+            walk(report, level + 1, node.name)
+
+    for root in chart.roots:
+        walk(root, 0, "")
+    for person in chart.no_manager:
+        rows.append(
+            OrgChartRow(
+                name=person.name,
+                job_title=person.job_title,
+                department=person.department,
+                email=person.email,
+                reports_to=person.listed_manager,
+                level=0,
+                direct_reports=0,
+                team_size=0,
+                on_chart=False,
+                manager_status=person.manager_status,
+            )
+        )
+    return rows
+
+
 async def get_org_chart(company_id: int) -> OrgChart:
     staff = await list_active_staff(company_id)
     hidden_ids = await org_chart_repo.list_hidden_staff_ids(company_id)

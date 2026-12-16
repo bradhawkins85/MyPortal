@@ -18,7 +18,7 @@ from .routes import router as ui_router
 
 PACK = FeaturePack(
     slug="m365_admin",
-    version="1.8.0",
+    version="1.9.0",
     routers=(api_router, oof_router, addin_router, ui_router, group_cleanup_router, org_chart_router),
 )
 
