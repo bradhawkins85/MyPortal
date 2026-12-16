@@ -32,15 +32,20 @@
 
   /* Table view. */
   .pdf-table-page { page: table; break-before: page; }
-  table { width: 100%; border-collapse: collapse; font-size: 7.5pt; }
+  /* Fixed columns keep the table on the page; long emails and titles wrap. */
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 7.5pt; }
   thead { display: table-header-group; }
   th { text-align: left; background: #f1f5f9; border-bottom: .3mm solid #cbd5e1; padding: 1.5mm 2mm; }
-  td { border-bottom: .2mm solid #e2e8f0; padding: 1.3mm 2mm; vertical-align: top; }
+  td { border-bottom: .2mm solid #e2e8f0; padding: 1.3mm 2mm; vertical-align: top; overflow-wrap: anywhere; word-break: break-word; }
   tr { page-break-inside: avoid; }
   .num { text-align: right; }
   td.num { white-space: nowrap; }
-  th.num { width: 12mm; }
-  th:first-child { width: 30%; }
+  .col-name { width: 22%; }
+  .col-title { width: 15%; }
+  .col-department { width: 13%; }
+  .col-email { width: 22%; }
+  .col-manager { width: 14%; }
+  .col-num { width: 7%; }
   .pill { display: inline-block; padding: .2mm 1.5mm; border-radius: 3mm; font-size: 6.5pt; font-weight: 600; }
   .pill--warning { color: #92400e; background: #fef3c7; }
   .pill--neutral { color: #334155; background: #e2e8f0; }
@@ -85,10 +90,11 @@
   <h1>Staff list</h1>
   <p class="subtitle">Everyone on the chart in chart order, followed by people with no manager assigned.</p>
   <table class="pdf-table">
+    <colgroup><col class="col-name"><col class="col-title"><col class="col-department"><col class="col-email"><col class="col-manager"><col class="col-num"><col class="col-num"></colgroup>
     <thead><tr><th>Name</th><th>Job title</th><th>Department</th><th>Email</th><th>Reports to</th><th class="num">Direct reports</th><th class="num">Team</th></tr></thead>
     <tbody>
       {% for row in rows %}<tr>
-        <td style="padding-left: {{ 2 + row.level * 4 }}mm"><strong>{{ row.name }}</strong></td>
+        <td style="padding-left: {{ 2 + ([row.level, 4] | min) * 4 }}mm"><strong>{{ row.name }}</strong></td>
         <td>{{ row.job_title or '—' }}</td>
         <td>{{ row.department or '—' }}</td>
         <td>{{ row.email or '—' }}</td>
