@@ -68,6 +68,8 @@
     offboarding_awaiting_approval: ['Awaiting approval', 'neutral', 'waiting'],
     denied: ['Denied', 'neutral', 'other'],
     offboarding_denied: ['Denied', 'neutral', 'other'],
+    cancelled: ['Cancelled', 'neutral', 'other'],
+    offboarding_cancelled: ['Cancelled', 'neutral', 'other'],
   };
 
   function stateInfo(state) {

@@ -62,6 +62,8 @@ STATE_OFFBOARDING_WAITING_EXTERNAL = "offboarding_waiting_external"
 STATE_OFFBOARDING_IN_PROGRESS = "offboarding_in_progress"
 STATE_OFFBOARDING_COMPLETED = "offboarding_completed"
 STATE_OFFBOARDING_FAILED = "offboarding_failed"
+STATE_CANCELLED = "cancelled"
+STATE_OFFBOARDING_CANCELLED = "offboarding_cancelled"
 
 DIRECTION_ONBOARDING = "onboarding"
 DIRECTION_OFFBOARDING = "offboarding"
@@ -5655,6 +5657,138 @@ async def enqueue_staff_onboarding_workflow(
             ),
             requested_timezone=normalized_timezone,
         )
+
+
+async def reschedule_pending_executions(
+    *,
+    staff_id: int,
+    initiated_by_user_id: int | None,
+) -> list[dict[str, Any]]:
+    """Re-time queued executions after the staff member's on/offboard date changed.
+
+    Only executions that have not started are moved. A cleared date leaves the
+    existing schedule alone rather than making the workflow run immediately.
+    """
+    pending = await workflow_repo.list_scheduled_executions_for_staff(staff_id)
+    if not pending:
+        return []
+    staff = await staff_repo.get_staff_by_id(staff_id)
+    if not staff:
+        return []
+    moved: list[dict[str, Any]] = []
+    for execution in pending:
+        direction = str(execution.get("direction") or DIRECTION_ONBOARDING)
+        new_time, _ = _compute_scheduled_execution(
+            staff=staff,
+            direction=direction,
+            requested_timezone=execution.get("requested_timezone"),
+        )
+        old_time = _parse_datetime(execution.get("scheduled_for_utc"))
+        if old_time is not None and old_time.tzinfo is not None:
+            old_time = old_time.astimezone(timezone.utc).replace(tzinfo=None)
+        if new_time is None or new_time == old_time:
+            continue
+        if not await workflow_repo.reschedule_execution(
+            int(execution["id"]), scheduled_for_utc=new_time
+        ):
+            continue
+        moved.append(
+            {
+                "execution_id": int(execution["id"]),
+                "direction": direction,
+                "previous_scheduled_for_utc": _serialise_dt(old_time),
+                "scheduled_for_utc": _serialise_dt(new_time),
+            }
+        )
+    if moved:
+        await audit_service.log_action(
+            user_id=initiated_by_user_id,
+            action="staff.workflow.rescheduled",
+            entity_type="staff",
+            entity_id=staff_id,
+            metadata={
+                "company_id": int(staff.get("company_id") or 0),
+                "executions": moved,
+            },
+        )
+        log_info(
+            "Rescheduled staff workflow executions after date change",
+            staff_id=staff_id,
+            initiated_by_user_id=initiated_by_user_id,
+            executions=moved,
+        )
+    return moved
+
+
+async def cancel_scheduled_workflow(
+    *,
+    staff_id: int,
+    initiated_by_user_id: int | None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Cancel an on/offboarding that is scheduled but has not started yet.
+
+    Raises ``ValueError`` when nothing is waiting to run, e.g. the workflow is
+    already in progress or finished.
+    """
+    staff = await staff_repo.get_staff_by_id(staff_id)
+    if not staff:
+        raise ValueError("Staff member not found")
+    pending = await workflow_repo.list_scheduled_executions_for_staff(staff_id)
+    if not pending:
+        raise ValueError("There is no scheduled workflow waiting to run")
+
+    cancelled_ids: list[int] = []
+    directions: set[str] = set()
+    for execution in pending:
+        direction = str(execution.get("direction") or DIRECTION_ONBOARDING)
+        cancelled_state = (
+            STATE_OFFBOARDING_CANCELLED
+            if direction == DIRECTION_OFFBOARDING
+            else STATE_CANCELLED
+        )
+        if await workflow_repo.cancel_scheduled_execution(
+            int(execution["id"]), cancelled_state=cancelled_state
+        ):
+            cancelled_ids.append(int(execution["id"]))
+            directions.add(direction)
+    if not cancelled_ids:
+        raise ValueError("The scheduled workflow has already started")
+
+    is_offboarding = DIRECTION_OFFBOARDING in directions
+    await staff_repo.mark_scheduled_workflow_cancelled(
+        staff_id,
+        onboarding_status=(
+            STATE_OFFBOARDING_CANCELLED if is_offboarding else STATE_CANCELLED
+        ),
+        clear_offboarding=is_offboarding,
+    )
+    reason_text = (reason or "").strip() or None
+    for direction in sorted(directions):
+        await audit_service.log_action(
+            user_id=initiated_by_user_id,
+            action=f"staff.{direction}.workflow.cancelled",
+            entity_type="staff",
+            entity_id=staff_id,
+            metadata={
+                "company_id": int(staff.get("company_id") or 0),
+                "execution_ids": cancelled_ids,
+                "reason": reason_text,
+            },
+        )
+    log_info(
+        "Cancelled scheduled staff workflow",
+        staff_id=staff_id,
+        initiated_by_user_id=initiated_by_user_id,
+        execution_ids=cancelled_ids,
+        directions=sorted(directions),
+    )
+    return {
+        "state": STATE_OFFBOARDING_CANCELLED if is_offboarding else STATE_CANCELLED,
+        "staff_id": staff_id,
+        "execution_ids": cancelled_ids,
+        "directions": sorted(directions),
+    }
 
 
 async def process_due_approved_executions(*, limit: int = 20) -> dict[str, int]:

@@ -4717,6 +4717,15 @@ async def update_staff_member(staff_id: int, request: Request):
     else:
         updated["phone_numbers"] = existing["phone_numbers"]
 
+    if (
+        date_onboarded != _parse_input_datetime(existing.get("date_onboarded"))
+        or date_offboarded != _parse_input_datetime(existing.get("date_offboarded"))
+    ):
+        await staff_onboarding_workflow_service.reschedule_pending_executions(
+            staff_id=staff_id,
+            initiated_by_user_id=int(user["id"]) if user.get("id") is not None else None,
+        )
+
     requested_status = (
         str(get_value("onboardingStatus", "onboarding_status") or "").strip().lower()
     )

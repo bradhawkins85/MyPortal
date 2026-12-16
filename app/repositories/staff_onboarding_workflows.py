@@ -471,6 +471,54 @@ async def update_execution_state(
     )
 
 
+async def list_scheduled_executions_for_staff(staff_id: int) -> list[dict[str, Any]]:
+    """Return executions that are queued for a future run and not yet claimed."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff_onboarding_workflow_executions
+        WHERE staff_id = %s
+          AND state IN ('approved', 'offboarding_approved')
+        ORDER BY id ASC
+        """,
+        (staff_id,),
+    )
+    return [_normalise_execution(row) for row in rows if row]  # type: ignore[misc]
+
+
+async def reschedule_execution(
+    execution_id: int, *, scheduled_for_utc: datetime
+) -> bool:
+    """Move a still-queued execution to a new run time."""
+    updated = await db.execute_rowcount(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET scheduled_for_utc = %s
+        WHERE id = %s
+          AND state IN ('approved', 'offboarding_approved')
+        """,
+        (scheduled_for_utc, execution_id),
+    )
+    return updated > 0
+
+
+async def cancel_scheduled_execution(execution_id: int, *, cancelled_state: str) -> bool:
+    """Cancel a still-queued execution so the scheduler never claims it."""
+    updated = await db.execute_rowcount(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET state = %s,
+            current_step = 'cancelled',
+            last_error = NULL,
+            completed_at = %s
+        WHERE id = %s
+          AND state IN ('approved', 'offboarding_approved')
+        """,
+        (cancelled_state, _utc_now_naive(), execution_id),
+    )
+    return updated > 0
+
+
 async def claim_next_due_approved_execution(*, now_utc: datetime | None = None) -> dict[str, Any] | None:
     due_at = now_utc or _utc_now_naive()
     due_states = ("approved", "offboarding_approved")

@@ -708,6 +708,7 @@
       workflowRetry: container.querySelector('[data-edit-action="workflow-retry"]'),
       workflowResume: container.querySelector('[data-edit-action="workflow-resume"]'),
       workflowForceComplete: container.querySelector('[data-edit-action="workflow-force-complete"]'),
+      workflowCancel: container.querySelector('[data-edit-action="workflow-cancel"]'),
       m365ExportOneDrive: container.querySelector('[data-edit-action="m365-export-onedrive"]'),
       m365ResetPassword: container.querySelector('[data-edit-action="m365-reset-password"]'),
       m365EnableSignIn: container.querySelector('[data-edit-action="m365-enable-sign-in"]'),
@@ -1095,6 +1096,8 @@
         canRetry: flags && flags.isAdmin && workflowState === 'failed',
         canResume: flags && flags.isAdmin && ['paused', 'waiting_external'].includes(workflowState),
         canForceComplete: flags && flags.isSuperAdmin && Boolean(currentStep) && ['running', 'waiting_external'].includes(workflowState),
+        canCancel: flags && flags.isAdmin && ['approved', 'offboarding_approved'].includes(workflowState),
+        isOffboarding: String((workflow && workflow.direction) || '').toLowerCase() === 'offboarding',
       };
     }
 
@@ -1125,6 +1128,13 @@
       setActionVisibility(editActionButtons.workflowRetry, { visible: workflowContext.canRetry, disabled: false });
       setActionVisibility(editActionButtons.workflowResume, { visible: workflowContext.canResume, disabled: false });
       setActionVisibility(editActionButtons.workflowForceComplete, { visible: workflowContext.canForceComplete, disabled: false });
+      setActionVisibility(editActionButtons.workflowCancel, { visible: workflowContext.canCancel, disabled: false });
+      if (editActionButtons.workflowCancel) {
+        editActionButtons.workflowCancel.textContent = workflowContext.isOffboarding
+          ? 'Cancel scheduled offboarding'
+          : 'Cancel scheduled onboarding';
+        editActionButtons.workflowCancel.dataset.direction = workflowContext.isOffboarding ? 'offboarding' : 'onboarding';
+      }
       const canM365Actions = Boolean(flags && flags.isSuperAdmin && flags.hasM365 && member.email);
       const canExportOneDrive = Boolean(canM365Actions && flags.manualOneDriveExportEnabled);
       setActionVisibility(editActionButtons.m365ExportOneDrive, { visible: canExportOneDrive, disabled: false });
@@ -1285,6 +1295,14 @@
         headers: {
           'Idempotency-Key': makeIdempotencyKey('resume', staffId),
         },
+        body: JSON.stringify({ reason: reason.trim() || null }),
+      });
+      window.location.reload();
+    }
+
+    async function cancelScheduledWorkflow(staffId, reason) {
+      await requestJson(`/api/staff/${staffId}/workflow/cancel`, {
+        method: 'POST',
         body: JSON.stringify({ reason: reason.trim() || null }),
       });
       window.location.reload();
@@ -1775,6 +1793,28 @@
           }, getActionStep((editActionButtons.workflowForceComplete.dataset.currentStep || '').trim()), getActionNote() || '');
         } catch (error) {
           setInlineError(editActionError, `Failed to force-complete workflow step: ${error.message}`);
+        }
+      });
+    }
+    if (editActionButtons.workflowCancel) {
+      editActionButtons.workflowCancel.addEventListener('click', async () => {
+        if (!currentEditStaffId) {
+          return;
+        }
+        const member = staffById.get(currentEditStaffId) || {};
+        const name = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'this staff member';
+        const isOffboarding = editActionButtons.workflowCancel.dataset.direction === 'offboarding';
+        const message = isOffboarding
+          ? `Cancel the scheduled offboarding for ${name}? Nothing will run, their offboard date is cleared and they stay active.`
+          : `Cancel the scheduled onboarding for ${name}? Nothing will run until it is started again.`;
+        if (!window.confirm(message)) {
+          return;
+        }
+        try {
+          setInlineError(editActionError, '');
+          await cancelScheduledWorkflow(currentEditStaffId, getActionNote() || '');
+        } catch (error) {
+          setInlineError(editActionError, `Failed to cancel the scheduled workflow: ${error.message}`);
         }
       });
     }
