@@ -40,8 +40,22 @@ def test_open_filter_panels_float_above_scrolling_table_wrappers() -> None:
 
     assert "function positionColumnFilterPanel(panel, anchor)" in javascript
     assert "panel.style.position = 'fixed'" in javascript
-    assert "if (!panel.hidden) positionColumnFilterPanel(panel, wrapper);" in javascript
     assert "window.addEventListener('scroll', repositionOpenPanels, true);" in javascript
+
+
+def test_open_filter_panels_move_to_body_so_sticky_headers_cannot_clip_them() -> None:
+    """The sticky thead's backdrop-filter made it the fixed panel's containing
+    block, so short tables (e.g. Fail2ban recent connections) still clipped it."""
+    javascript = (ROOT / "app/static/js/tables.js").read_text(encoding="utf-8")
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+
+    assert "function openColumnFilterPanel(menu)" in javascript
+    assert "if (panel.parentNode !== document.body) document.body.append(panel);" in javascript
+    assert "function closeColumnFilterPanel(menu)" in javascript
+    assert "if (panel.parentNode !== menu) menu.append(panel);" in javascript
+    assert "forEach(closeColumnFilterPanel)" in javascript
+    panel_rule = css.split(".table-column-filter__panel {", 1)[1].split("}", 1)[0]
+    assert "text-transform: none;" in panel_rule
 
 
 def test_column_filters_offer_has_value_and_has_no_value() -> None:

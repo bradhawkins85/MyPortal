@@ -53,6 +53,29 @@
     panel.style.top = `${Math.round(top - originTop)}px`;
   }
 
+  /**
+   * Show a column-filter panel from <body>. A sticky table header with
+   * backdrop-filter becomes the containing block of a fixed panel left inside
+   * it, so the table's overflow wrapper would still clip it on short tables.
+   */
+  function openColumnFilterPanel(menu) {
+    const panel = menu.columnFilterPanel;
+    if (!panel) return;
+    if (panel.parentNode !== document.body) document.body.append(panel);
+    panel.hidden = false;
+    menu.querySelector('.table-column-filter__toggle')?.setAttribute('aria-expanded', 'true');
+    positionColumnFilterPanel(panel, menu);
+  }
+
+  /** Hide a column-filter panel and return it to its header. */
+  function closeColumnFilterPanel(menu) {
+    const panel = menu.columnFilterPanel;
+    if (!panel) return;
+    panel.hidden = true;
+    menu.querySelector('.table-column-filter__toggle')?.setAttribute('aria-expanded', 'false');
+    if (panel.parentNode !== menu) menu.append(panel);
+  }
+
   /** Operators that test only whether a cell is filled in, so they take no value. */
   const PRESENCE_FILTER_OPERATORS = [['has_value', 'Has a value'], ['no_value', 'Has no value']];
   const EMPTY_CELL_PLACEHOLDERS = new Set(['', '-', '\u2013', '\u2014', 'n/a']);
@@ -480,6 +503,7 @@
         if (type === 'multi') panel.append(optionsList);
         panel.append(actions);
         wrapper.append(labelNode, toggle, panel);
+        wrapper.columnFilterPanel = panel;
         header.textContent = '';
         header.appendChild(wrapper);
 
@@ -507,15 +531,14 @@
           wrapper.classList.add('table-column-filter--active');
         }
         syncValueControls();
-        const close = () => { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+        const close = () => closeColumnFilterPanel(wrapper);
         toggle.addEventListener('click', (event) => {
           event.stopPropagation();
           document.querySelectorAll('[data-table-column-filter-menu]').forEach((menu) => {
-            if (menu !== wrapper) menu.querySelector('.table-column-filter__panel')?.setAttribute('hidden', '');
+            if (menu !== wrapper) closeColumnFilterPanel(menu);
           });
-          panel.hidden = !panel.hidden;
-          toggle.setAttribute('aria-expanded', String(!panel.hidden));
-          if (!panel.hidden) positionColumnFilterPanel(panel, wrapper);
+          if (panel.hidden) openColumnFilterPanel(wrapper);
+          else close();
         });
         panel.addEventListener('click', (event) => event.stopPropagation());
         if (type === 'multi') {
@@ -576,17 +599,14 @@
       });
       const repositionOpenPanels = () => {
         this.table.querySelectorAll('[data-table-column-filter-menu]').forEach((menu) => {
-          const panel = menu.querySelector('.table-column-filter__panel');
+          const panel = menu.columnFilterPanel;
           if (panel && !panel.hidden) positionColumnFilterPanel(panel, menu);
         });
       };
       window.addEventListener('resize', repositionOpenPanels);
       window.addEventListener('scroll', repositionOpenPanels, true);
       document.addEventListener('click', () => {
-        this.table.querySelectorAll('[data-table-column-filter-menu]').forEach((menu) => {
-          menu.querySelector('.table-column-filter__panel').hidden = true;
-          menu.querySelector('.table-column-filter__toggle').setAttribute('aria-expanded', 'false');
-        });
+        this.table.querySelectorAll('[data-table-column-filter-menu]').forEach(closeColumnFilterPanel);
       });
     }
 
