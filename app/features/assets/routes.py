@@ -3197,16 +3197,6 @@ async def update_asset_documentation(request: Request, asset_id: int):
         review_status=review_status,
         external_references_json=json.dumps(references) if references else None,
     )
-    asset_name = str(record.get("name") or f"Asset #{asset_id}").strip()
-    try:
-        await tray_service.push_notification_to_company_devices(
-            company_id=company_id,
-            title="Asset updated",
-            body=f"{asset_name} has been updated.",
-            asset_ids=[asset_id],
-        )
-    except Exception as exc:  # A failed push must not undo a saved profile.
-        log_warning("Asset update tray notification failed", asset_id=asset_id, error=str(exc))
     await audit_service.record(
         action="asset.documentation.update", request=request,
         entity_type="asset", entity_id=asset_id,
