@@ -1,0 +1,7 @@
+{
+  "guid": "2ab61949-ffe9-4eca-8625-f3867a83e1dd",
+  "occurred_at": "2026-12-17T04:00Z",
+  "change_type": "Fix",
+  "summary": "Saving an asset no longer pops up an \"Asset updated\" desktop notification on that device's tray agent.",
+  "content_hash": "1acaa1b278062abedc3afbf84b48a754538cde2e48dad9ee920923014d8e94a8"
+}

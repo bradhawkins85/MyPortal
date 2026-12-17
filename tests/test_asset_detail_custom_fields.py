@@ -197,31 +197,18 @@ async def test_detail_form_saves_custom_fields_for_manual_asset(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_detail_form_always_fires_tray_notification(monkeypatch):
+async def test_detail_form_save_sends_no_tray_notification(monkeypatch):
+    """Saving the asset page must not pop an "Asset updated" toast on the device."""
     _set_value, notify = _patch_documentation(monkeypatch, provenance="syncro")
-
-    await routes.update_asset_documentation(_form_request(b"owner=Sam"), asset_id=1)
-
-    notify.assert_awaited_once_with(
-        company_id=4,
-        title="Asset updated",
-        body="Office Printer has been updated.",
-        asset_ids=[1],
-    )
-
-
-
-@pytest.mark.anyio
-async def test_detail_form_saves_even_when_tray_notification_fails(monkeypatch):
-    _set_value, notify = _patch_documentation(monkeypatch, provenance="syncro")
-    notify.side_effect = RuntimeError("tray offline")
     save = AsyncMock()
     monkeypatch.setattr(routes.asset_repo, "update_operational_documentation", save)
 
     response = await routes.update_asset_documentation(_form_request(b"owner=Sam"), asset_id=1)
 
     save.assert_awaited_once()
+    notify.assert_not_awaited()
     assert response.status_code == 303
+
 
 def test_detail_page_lists_custom_fields_vertically():
     """Fields stack as rows instead of squeezing into ever more grid columns."""
