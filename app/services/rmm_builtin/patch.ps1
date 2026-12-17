@@ -259,8 +259,9 @@ try {
                         # Driver offers (update type 2) do not always carry the Drivers classification.
                         $match = @($update.Categories | Where-Object { $allowed -contains $_.CategoryID }).Count -gt 0 -or
                             ($includeDrivers -and [int]$update.Type -eq 2)
+                        # Driver offers report CanRequestUserInput, yet install unattended.
                         if ($match -and $update.LastDeploymentChangeTime.ToUniversalTime() -le $cutoff -and
-                            -not $update.InstallationBehavior.CanRequestUserInput) {
+                            (-not $update.InstallationBehavior.CanRequestUserInput -or [int]$update.Type -eq 2)) {
                             if (-not $update.EulaAccepted) { $update.AcceptEula() }
                             [void]$updates.Add($update)
                             Write-Output "Windows Update: $($update.Title)"
@@ -285,7 +286,7 @@ try {
                 foreach ($update in $found.Updates) {
                     if ($wanted -notcontains ([string]$update.Identity.UpdateID).ToLowerInvariant()) { continue }
                     if (Test-MyPortalUpdateBlocked $update $blocks) { Write-Output "Blocked in MyPortal, skipped: $($update.Title)"; continue }
-                    if ($update.InstallationBehavior.CanRequestUserInput) {
+                    if ($update.InstallationBehavior.CanRequestUserInput -and [int]$update.Type -ne 2) {
                         Write-Output "Skipped, needs someone at the device: $($update.Title)"; continue
                     }
                     if ($update.IsHidden) { $update.IsHidden = $false }

@@ -113,7 +113,9 @@ function Get-MyPortalWindowsUpdateState {
                     released = Format-Time $update.LastDeploymentChangeTime 'yyyy-MM-dd'
                     downloaded = [bool]$update.IsDownloaded
                     reboot_behavior = [int]$update.InstallationBehavior.RebootBehavior
-                    interactive = [bool]$update.InstallationBehavior.CanRequestUserInput
+                    # Windows Update flags driver offers (type 2) as able to ask for input,
+                    # yet installs them unattended, so only other updates need someone present.
+                    interactive = [bool]$update.InstallationBehavior.CanRequestUserInput -and [int]$update.Type -ne 2
                     optional = $optional
                     hidden = [bool]$update.IsHidden
                 })
