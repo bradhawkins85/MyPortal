@@ -1,0 +1,7 @@
+{
+  "guid": "9e727813-b992-4b99-b9aa-00aa1763218b",
+  "occurred_at": "2026-12-17T05:22Z",
+  "change_type": "Fix",
+  "summary": "Windows driver updates are no longer marked as needing someone at the device, so they can be installed remotely from the asset page, the patch overview and patch policies.",
+  "content_hash": "e032cd0f2ed7268ece98e5c6eb34bfd89974f63d555962814cf0320f6354b701"
+}

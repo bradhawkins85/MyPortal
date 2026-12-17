@@ -28,6 +28,7 @@ CU = "0b3a2c51-6d6c-4b4e-9e57-6f7d4b0a1c01"
 EDGE = "1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5"
 DEFENDER = "2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6"
 OLD = "3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7"
+DRIVER = "4f5a6b7c-8d9e-4fa0-b1c2-d3e4f5a6b7c8"
 
 
 @pytest.fixture
@@ -515,10 +516,10 @@ async def test_routes_queue_scan_and_install_with_audit(updates_db, monkeypatch)
 
 COM_MOCKS = r'''
 $global:Installed = New-Object System.Collections.Generic.List[string]
-function New-FakeUpdate($id, $title, $interactive, $kb) {
-    $update = [pscustomobject]@{
+function New-FakeUpdate($id, $title, $interactive, $kb, $type = 1) {
+    $update = [pscustomobject]@{ Type = $type
         Identity = [pscustomobject]@{ UpdateID = $id; RevisionNumber = 1 }; Title = $title; KBArticleIDs = @($kb)
-        Categories = @([pscustomobject]@{ CategoryID = '0FA1201D-4330-4FA8-8AE9-B877473B6441'; Name = 'Sicherheit'; Type = 'UpdateClassification' })
+        Categories = @(if ($type -ne 2) { [pscustomobject]@{ CategoryID = '0FA1201D-4330-4FA8-8AE9-B877473B6441'; Name = 'Sicherheit'; Type = 'UpdateClassification' } })
         MsrcSeverity = 'Critical'; MaxDownloadSize = [decimal]1048576; LastDeploymentChangeTime = [datetime]'2026-10-08'
         IsDownloaded = $false; EulaAccepted = $false; BrowseOnly = $false; IsHidden = ($env:TEST_HIDDEN -eq $id)
         InstallationBehavior = [pscustomobject]@{ RebootBehavior = 1; CanRequestUserInput = $interactive }
@@ -537,7 +538,10 @@ function New-Object {
                 [pscustomobject]@{ Updates = @(
                     (New-FakeUpdate $env:TEST_CU '2026-10 Cumulative Update (KB5031356)' $false '5031356'),
                     (New-FakeUpdate $env:TEST_OTHER 'Other update (KB5031357)' $false '5031357'),
-                    (New-FakeUpdate $env:TEST_INTERACTIVE 'Interactive update (KB5031358)' $true '5031358')) } }
+                    (New-FakeUpdate $env:TEST_INTERACTIVE 'Interactive update (KB5031358)' $true '5031358')) +
+                    @(if ($env:TEST_DRIVER) {
+                        # Windows Update reports CanRequestUserInput on driver offers, yet installs them unattended.
+                        New-FakeUpdate $env:TEST_DRIVER 'Contoso - Display - 31.0.101.5592' $true $null 2 }) } }
             $searcher | Add-Member ScriptMethod GetTotalHistoryCount { 1 }
             $searcher | Add-Member ScriptMethod QueryHistory { param($start, $count) @(
                 [pscustomobject]@{ Title = 'Earlier (KB5030000)'; UpdateIdentity = [pscustomobject]@{ UpdateID = $env:TEST_OTHER }
@@ -582,6 +586,33 @@ function Start-Sleep { param($Seconds) $global:Slept += $Seconds }
 function Get-ItemProperty { param($Path, $Name, $ErrorAction) $null }
 function shutdown.exe { $global:LASTEXITCODE = 0; ($args -join ' ') | Set-Content $env:TEST_SHUTDOWN_LOG }
 '''
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Requires PowerShell; Windows Update is mocked")
+def test_scan_script_does_not_mark_driver_updates_as_needing_someone(tmp_path):
+    script = tmp_path / "scan.ps1"
+    script.write_text(updates.scan_script_content(), encoding="utf-8")
+    result = _run_powershell(tmp_path, f"& '{script}'\nexit $LASTEXITCODE\n", {
+        "TEST_CU": CU, "TEST_OTHER": OLD, "TEST_INTERACTIVE": EDGE, "TEST_DRIVER": DRIVER, "TEST_SEARCH_FAILS": ""})
+    assert result.returncode == 0, result.stdout + result.stderr
+    _, encoded = updates.take_marker(result.stdout)
+    missing = {item["update_id"]: item for item in updates.normalise(updates.decode(encoded))["missing"]}
+    assert missing[DRIVER]["classification"] == "Drivers" and not missing[DRIVER]["is_interactive"]
+    assert missing[EDGE]["is_interactive"]
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Requires PowerShell; Windows Update is mocked")
+def test_patch_script_installs_a_chosen_driver_update(tmp_path):
+    script = _patch_script_copy(tmp_path)
+    plan = {"manual_windows": {"update_ids": [DRIVER]}, "windows": None, "apps": [], "policies": [],
+            "reboot": {"reboot_mode": "never", "reboot_delay_minutes": 10, "immediate": True,
+                       "active_start": 0, "active_end": 0}}
+    result = _run_powershell(tmp_path, f"& '{script}'\n'INSTALLED=' + ($global:Installed -join ',')\n", {
+        "TEST_CU": CU, "TEST_OTHER": OLD, "TEST_INTERACTIVE": EDGE, "TEST_DRIVER": DRIVER, "TEST_SEARCH_FAILS": "",
+        "TEST_SHUTDOWN_LOG": str(tmp_path / "shutdown.txt"), "MYPORTAL_PATCH_PLAN": json.dumps(plan)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"INSTALLED={DRIVER}" in result.stdout
+    assert "needs someone at the device" not in result.stdout
 
 
 def _patch_script_copy(tmp_path) -> Path:
@@ -702,6 +733,18 @@ def test_patch_policy_still_installs_by_category_and_reports_status(tmp_path):
     # Interactive updates are never installed by a policy.
     assert f"INSTALLED={CU},{OLD}" in result.stdout and "Reboot pending: True" in result.stdout
     assert updates.take_marker(result.stdout)[1]
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Requires PowerShell; Windows Update is mocked")
+def test_patch_policy_with_drivers_installs_driver_updates(tmp_path):
+    script = _patch_script_copy(tmp_path)
+    plan = {"windows": {"categories": ["Drivers"], "deferral_days": 0}, "apps": [], "policies": [],
+            "reboot": {"reboot_mode": "never"}}
+    result = _run_powershell(tmp_path, f"& '{script}'\n'INSTALLED=' + ($global:Installed -join ',')\n", {
+        "TEST_CU": CU, "TEST_OTHER": OLD, "TEST_INTERACTIVE": EDGE, "TEST_DRIVER": DRIVER, "TEST_SEARCH_FAILS": "",
+        "TEST_SHUTDOWN_LOG": str(tmp_path / "shutdown.txt"), "MYPORTAL_PATCH_PLAN": json.dumps(plan)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"INSTALLED={DRIVER}" in result.stdout
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Requires PowerShell; Windows Update is mocked")
