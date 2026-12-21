@@ -52,9 +52,9 @@ def test_tokens_reopens_day_after():
     tokens = holidays.holiday_tokens(date(2026, 12, 25))
     assert tokens["holiday"] == "true"
     assert tokens["holiday.name"] == "Christmas 2026"
-    assert tokens["holiday.starts"] == "2026-12-18"
-    assert tokens["holiday.ends"] == "2027-01-11"
-    assert tokens["holiday.reopens"] == "2027-01-12"
+    assert tokens["holiday.starts"] == "Friday 18 December 2026"
+    assert tokens["holiday.ends"] == "Monday 11 January 2027"
+    assert tokens["holiday.reopens"] == "Tuesday 12 January 2027"
 
 
 def test_overlap_name_matches_any():

@@ -44,9 +44,9 @@ onboarding and so on).
 | `{{holiday}}` | `true` | empty |
 | `{{holiday.name}}` | The holiday's name (the earliest one if several overlap) | empty |
 | `{{holiday.names}}` | Every running holiday's name, separated by commas | empty |
-| `{{holiday.starts}}` | First closed day, e.g. `2026-12-18` | empty |
-| `{{holiday.ends}}` | Last closed day, e.g. `2027-01-11` | empty |
-| `{{holiday.reopens}}` | The day after the last closed day, e.g. `2027-01-12` | empty |
+| `{{holiday.starts}}` | First closed day, e.g. `Friday 18 December 2026` | empty |
+| `{{holiday.ends}}` | Last closed day, e.g. `Monday 11 January 2027` | empty |
+| `{{holiday.reopens}}` | The day after the last closed day, e.g. `Tuesday 12 January 2027` | empty |
 
 ## API
 

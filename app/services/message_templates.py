@@ -97,7 +97,13 @@ class _ContextTokens(dict):
         if not isinstance(key, str):
             return default
         value = _resolve_context_value(self._context, key)
-        return default if value in (None, "") else value
+        if value not in (None, ""):
+            return value
+        # A known context field that is blank or missing is false, not its name.
+        first = key.split(".", 1)[0]
+        if isinstance(self._context, Mapping) and first in self._context:
+            return ""
+        return default
 
 
 def _holiday_tokens() -> dict[str, Any]:

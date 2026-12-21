@@ -31,7 +31,7 @@ def test_render_string_holiday_block(christmas):
     out = value_templates.render_string(
         "{{if holiday}}Closed until {{holiday.reopens}}{{else}}Open{{endif}}", {}, include_templates=False
     )
-    assert out == "Closed until 2027-01-12"
+    assert out == "Closed until Tuesday 12 January 2027"
 
 
 def test_render_string_named_holiday(christmas):
@@ -54,7 +54,7 @@ def test_render_content_blocks_and_tokens(christmas):
         {"user": {"name": "Sam & Co"}},
         escape_html=True,
     )
-    assert out == "Hi Sam &amp; Co. We reopen 2027-01-12."
+    assert out == "Hi Sam &amp; Co. We reopen Tuesday 12 January 2027."
 
 
 def test_render_content_condition_uses_context(no_holiday):
@@ -67,3 +67,27 @@ def test_render_content_condition_uses_context(no_holiday):
 def test_render_content_without_holiday_syntax_unchanged(no_holiday):
     text = "Hello {{user.name}}, thanks."
     assert message_templates.render_content(text, {"user": {"name": "Sam"}}) == "Hello Sam, thanks."
+
+
+def test_render_content_blank_field_takes_else(no_holiday):
+    text = "{{if user.first_name}}Hi {{user.first_name}}{{else}}Hi there{{endif}}"
+    assert message_templates.render_content(text, {"user": {"first_name": ""}}) == "Hi there"
+    assert message_templates.render_content(text, {}) == "Hi there"
+    assert message_templates.render_content(text, {"user": {"first_name": "Sam"}}) == "Hi Sam"
+
+
+@pytest.mark.parametrize("tag", ["{{If Holiday}}", "{{if HOLIDAY}}", "{{if holidays}}"])
+def test_capitalised_or_unknown_holiday_check_false_when_open(no_holiday, tag):
+    text = tag + "Closed{{else}}Open{{End If}}"
+    assert message_templates.render_content(text, {}) == "Open"
+    assert value_templates.render_string(text, {}, include_templates=False) == "Open"
+
+
+def test_capitalised_holiday_check_true_when_closed(christmas):
+    text = '{{If Holiday}}Closed{{endif}}{{if Holiday.Name == "christmas 2026"}}!{{endif}}'
+    assert message_templates.render_content(text, {}) == "Closed!"
+
+
+def test_reopens_is_readable(christmas):
+    out = message_templates.render_content("Back {{holiday.reopens}}", {})
+    assert out == "Back Tuesday 12 January 2027"

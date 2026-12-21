@@ -303,3 +303,12 @@ async def test_company_schedule_excludes_holiday_days(monkeypatch, staff_day_hol
     schedule = await bh._load_schedule(5)
     assert date(2026, 12, 25) in schedule.closures
     assert date(2026, 12, 7) not in schedule.closures
+
+
+@pytest.mark.anyio("asyncio")
+async def test_company_without_own_schedule_excludes_holiday_days(monkeypatch, staff_day_holiday):
+    repo = bh.business_hours_repo
+    monkeypatch.setattr(repo, "get_schedule", AsyncMock(side_effect=lambda cid: {**WEEKDAYS, "timezone": "UTC"} if cid is None else None))
+    monkeypatch.setattr(repo, "list_closures", AsyncMock(return_value=[]))
+    schedule = await bh._load_schedule(5)
+    assert date(2026, 12, 7) not in schedule.closures

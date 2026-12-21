@@ -116,6 +116,12 @@ def name_is_active(name: str, on: date | None = None) -> bool:
     )
 
 
+def format_long_day(value: date) -> str:
+    """A day as customers read it, e.g. ``Tuesday 12 January 2027``."""
+
+    return f"{value:%A} {value.day} {value:%B %Y}"
+
+
 def holiday_tokens(on: date | None = None) -> dict[str, str]:
     active = active_holidays(on)
     if not active:
@@ -132,9 +138,9 @@ def holiday_tokens(on: date | None = None) -> dict[str, str]:
         "holiday": "true",
         "holiday.name": str(first.get("name") or ""),
         "holiday.names": ", ".join(str(record.get("name") or "") for record in active),
-        "holiday.starts": first["starts_on"].isoformat(),
-        "holiday.ends": first["ends_on"].isoformat(),
-        "holiday.reopens": (first["ends_on"] + timedelta(days=1)).isoformat(),
+        "holiday.starts": format_long_day(first["starts_on"]),
+        "holiday.ends": format_long_day(first["ends_on"]),
+        "holiday.reopens": format_long_day(first["ends_on"] + timedelta(days=1)),
     }
 
 

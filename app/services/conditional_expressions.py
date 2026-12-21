@@ -457,6 +457,16 @@ def _match_blocks(
     return pairs
 
 
+def _normalise_identifier(value: str) -> str:
+    """Holiday tokens are matched regardless of capitals (``Holiday.Name``)."""
+
+    trimmed = value.strip()
+    lowered = trimmed.lower()
+    if lowered == "holiday" or lowered.startswith("holiday."):
+        return lowered
+    return trimmed
+
+
 def _evaluate_block_condition(condition: str, token_map: Any) -> bool:
     negate = False
     trimmed = condition.strip()
@@ -464,7 +474,22 @@ def _evaluate_block_condition(condition: str, token_map: Any) -> bool:
         negate = True
         trimmed = trimmed[4:].strip()
     try:
-        result = _evaluate_condition(trimmed, token_map)
+        comparison = split_comparison(trimmed)
+        if comparison:
+            left, operator, right = comparison
+            result = _evaluate_condition(
+                f"{_normalise_identifier(left)} {operator} {_normalise_identifier(right)}",
+                token_map,
+            )
+        else:
+            identifier = _normalise_identifier(trimmed)
+            parsed = _parse_value(identifier)
+            quoted = identifier[:1] in {'"', "'"}
+            if isinstance(parsed, str) and not quoted and token_map.get(identifier) is None:
+                # An unknown name (a typo such as "holidays") is never true.
+                result = False
+            else:
+                result = _evaluate_condition(identifier, token_map)
     except ValueError:
         result = False
     return not result if negate else result
