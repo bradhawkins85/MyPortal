@@ -92,3 +92,39 @@ def test_macro_tables_bind_their_toolbar_search_by_data_table_id() -> None:
 
     assert "const dataTableId = table.getAttribute('data-table-id');" in javascript
     assert "controllers.set(dataTableId, controller);" in javascript
+
+
+def test_active_column_filters_are_listed_above_the_table_with_clear_buttons() -> None:
+    """A filter on a hidden column was invisible, so techs could not find or
+    remove it. Every filtered table now lists its filters above the table."""
+    javascript = (ROOT / "app/static/js/tables.js").read_text(encoding="utf-8")
+    css = (ROOT / "app/static/css/app.css").read_text(encoding="utf-8")
+
+    assert "function renderActiveFilterBar(table, items, onClearAll)" in javascript
+    assert "data-table-active-filter-remove" in javascript
+    assert "data-table-active-filters-clear" in javascript
+    assert "clearAll.textContent = 'Clear all filters';" in javascript
+    assert "note.textContent = 'Column hidden';" in javascript
+    assert "hidden: isColumnHidden(header)," in javascript
+    assert "clearAllColumnFilters()" in javascript
+    assert "this.table.addEventListener('table:columns-changed', () => this.renderActiveFilters());" in javascript
+    # The header menu's own Clear button and the bar share one code path.
+    assert "this.clearColumnFilters([key]);" in javascript
+    assert "window.MyPortalActiveFilters = {" in javascript
+    assert ".table-active-filters__chip--hidden-column" in css
+    assert ".table-active-filters[hidden] { display: none; }" in css
+
+
+def test_column_pickers_announce_visibility_changes_to_the_filter_bar() -> None:
+    for script in ("table_columns.js", "ticket_columns.js"):
+        javascript = (ROOT / "app/static/js" / script).read_text(encoding="utf-8")
+        assert "new CustomEvent('table:columns-changed')" in javascript
+
+
+def test_ticket_workspace_lists_and_clears_its_column_filters() -> None:
+    javascript = (ROOT / "app/static/js/ticket_views.js").read_text(encoding="utf-8")
+
+    assert "renderActiveFilterBar()" in javascript
+    assert "window.MyPortalActiveFilters" in javascript
+    assert "this.clearColumnFilters(Object.keys(this.filterState.columnFilters || {}))" in javascript
+    assert "table.addEventListener('table:columns-changed', () => this.renderActiveFilterBar());" in javascript

@@ -285,15 +285,46 @@
           this.applyFilters();
         });
         panel.querySelector('[data-column-filter-clear]').addEventListener('click', () => {
-          delete this.filterState.columnFilters[column];
-          this.populateColumnFilterPanel(column);
-          panel.hidden = true;
-          this.updateActiveFilterHeaders();
-          this.applyFilters();
+          this.clearColumnFilters([column]);
         });
       });
       document.addEventListener('click', () => this.closeColumnFilterMenus());
+      table.addEventListener('table:columns-changed', () => this.renderActiveFilterBar());
       this.updateActiveFilterHeaders();
+    }
+
+    /** Remove the filters on the given columns and reset their menus. */
+    clearColumnFilters(columns) {
+      columns.forEach((column) => {
+        delete this.filterState.columnFilters[column];
+        this.populateColumnFilterPanel(column);
+      });
+      this.closeColumnFilterMenus();
+      this.updateActiveFilterHeaders();
+      this.applyFilters();
+    }
+
+    /** List active column filters above the table, including hidden columns. */
+    renderActiveFilterBar() {
+      const api = window.MyPortalActiveFilters;
+      const table = this.container.querySelector('[data-table]');
+      if (!api || !table) return;
+      const headers = Array.from(table.querySelectorAll('thead th[data-column]'));
+      const items = Object.entries(this.filterState.columnFilters || {})
+        .filter(([, filter]) => Boolean(filter))
+        .map(([column, filter]) => {
+          const header = headers.find((th) => th.dataset.column === column) || null;
+          const labelNode = header ? header.querySelector('.ticket-column-filter__label') : null;
+          const label = ((labelNode || header)?.textContent || '').trim() || column;
+          return {
+            key: column,
+            label,
+            filter,
+            hidden: api.isColumnHidden(header),
+            onRemove: () => this.clearColumnFilters([column]),
+          };
+        });
+      api.render(table, items, () => this.clearColumnFilters(Object.keys(this.filterState.columnFilters || {})));
     }
 
     escapeHtml(value) {
@@ -359,6 +390,7 @@
         const active = Boolean(this.filterState.columnFilters[menu.dataset.columnFilterMenu]);
         menu.classList.toggle('ticket-column-filter--active', active);
       });
+      this.renderActiveFilterBar();
       const statusMenu = this.container.querySelector('[data-ticket-status-filter-menu]');
       if (statusMenu) {
         const total = this.container.querySelectorAll('[data-status-filter]').length;

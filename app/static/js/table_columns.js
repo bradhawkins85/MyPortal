@@ -53,6 +53,10 @@
       var key = td.getAttribute('data-column-key');
       td.classList.toggle('is-hidden', hiddenSet[key] === true);
     });
+    // tables.js redraws its active filter bar to flag filters on hidden columns.
+    if (typeof window.CustomEvent === 'function') {
+      table.dispatchEvent(new CustomEvent('table:columns-changed'));
+    }
   }
 
   function syncCheckboxes(panel, hiddenSet) {
