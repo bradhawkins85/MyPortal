@@ -16,7 +16,7 @@ person is not shown.
 | Reports | Reports, Reporting, Backup Summary |
 | — | My Profile |
 | Administration | Companies, Users, Roles, Sessions, Impersonation, Approvals, API Keys, Modules, Feature Packs, Tray Settings |
-| Automation & AI | Scheduled Tasks, Schedule, Webhook Monitor, Message Templates, RAG Index, AI Quality, AI Tag Synonyms |
+| Automation & AI | Scheduled Tasks, Schedule, Webhook Monitor, Message Templates, Holidays, RAG Index, AI Quality, AI Tag Synonyms |
 | Calls & Voice | Calls, Call Recordings, Voice Monitor settings |
 | Logs & History | Backup History, Change Log, Audit Trail |
 

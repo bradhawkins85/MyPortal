@@ -1,0 +1,7 @@
+{
+  "guid": "dcc5f433-7c3a-424c-8f70-9c6b58e4c050",
+  "occurred_at": "2026-12-21T11:46Z",
+  "change_type": "Feature",
+  "summary": "Admins can record holiday closures under Administration \u2192 Holidays; customers can't book on those days, and message templates can show, swap or hide text with checks like {{if holiday}}, {{if not holiday}} and {{if holiday.name == \"Christmas 2026\"}}.",
+  "content_hash": "e0ff7390196d0eeafc7a191b627362a8874ae89d8173a60e3158c16c9b9a1955"
+}
