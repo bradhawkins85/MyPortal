@@ -84,16 +84,18 @@ def _resolve_context_value(context: Mapping[str, Any], path: str) -> Any:
     return current
 
 
-class _ContextTokens(dict):
+class _ContextTokens:
     """Token lookup for block conditions: holiday tokens, then context paths."""
 
+    __slots__ = ("_context", "_holiday_tokens")
+
     def __init__(self, context: Mapping[str, Any], holiday_tokens: Mapping[str, Any]) -> None:
-        super().__init__(holiday_tokens)
         self._context = context
+        self._holiday_tokens = holiday_tokens
 
     def get(self, key: Any, default: Any = None) -> Any:
-        if dict.__contains__(self, key):
-            return dict.get(self, key)
+        if key in self._holiday_tokens:
+            return self._holiday_tokens[key]
         if not isinstance(key, str):
             return default
         value = _resolve_context_value(self._context, key)
