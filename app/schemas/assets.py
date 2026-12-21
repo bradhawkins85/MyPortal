@@ -20,6 +20,8 @@ class AssetResponse(BaseModel):
     hdd_size: Optional[str] = None
     last_sync: Optional[datetime] = None
     boot_time: Optional[datetime] = None
+    first_seen_at: Optional[datetime] = None
+    first_seen_estimated: bool = False
     motherboard_manufacturer: Optional[str] = None
     form_factor: Optional[str] = None
     last_user: Optional[str] = None

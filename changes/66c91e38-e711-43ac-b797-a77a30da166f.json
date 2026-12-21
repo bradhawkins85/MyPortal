@@ -1,0 +1,7 @@
+{
+  "guid": "66c91e38-e711-43ac-b797-a77a30da166f",
+  "occurred_at": "2026-12-21T04:26Z",
+  "change_type": "Feature",
+  "summary": "The Assets table has a First seen column showing when each device was first added to MyPortal; dates for devices added before this release are estimated from their earliest records and marked with \u2248.",
+  "content_hash": "d82508d783ed28eeddf8212fce396b2a7c3728aa76813d2ea0cf642adc56c74c"
+}

@@ -124,6 +124,8 @@ async def list_company_assets(company_id: int) -> list[dict[str, Any]]:
             hdd_size,
             last_sync,
             boot_time,
+            first_seen_at,
+            first_seen_estimated,
             motherboard_manufacturer,
             form_factor,
             last_user,
@@ -225,8 +227,8 @@ async def create_tray_asset(device: dict[str, Any]) -> int:
         serial = None
     query = """INSERT INTO assets
         (company_id, name, type, asset_type, serial_number, status, os_name,
-         last_user, provenance, tray_device_uid)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'integration', %s)"""
+         last_user, provenance, tray_device_uid, first_seen_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'integration', %s, %s)"""
     query += (
         " ON CONFLICT(tray_device_uid) DO NOTHING"
         if db.is_sqlite()
@@ -236,6 +238,7 @@ async def create_tray_asset(device: dict[str, Any]) -> int:
         device["company_id"], device.get("hostname") or f"Tray device {device['device_uid']}",
         "Workstation", asset_types.derive("Workstation", os_name=os_name), serial,
         "Active", os_name or None, device.get("console_user"), device["device_uid"],
+        _utc_now_db(),
     ))
     row = await db.fetch_one(
         "SELECT id FROM assets WHERE tray_device_uid = %s AND company_id = %s",
@@ -258,9 +261,10 @@ async def create_manual_asset(
     asset_id = await db.execute_returning_lastrowid(
         """INSERT INTO assets
            (company_id, name, type, asset_type, asset_type_source, status,
-            serial_number, location, provenance, manual_created_by)
-           VALUES (%s, %s, %s, %s, 'manual', %s, %s, %s, 'manual', %s)""",
-        (company_id, name, type, asset_type, status, serial_number, location, created_by),
+            serial_number, location, provenance, manual_created_by, first_seen_at)
+           VALUES (%s, %s, %s, %s, 'manual', %s, %s, %s, 'manual', %s, %s)""",
+        (company_id, name, type, asset_type, status, serial_number, location, created_by,
+         _utc_now_db()),
     )
     await _refresh_auto_tags(asset_id)
     await _record_unchecked_checkboxes(asset_id)
@@ -619,6 +623,23 @@ def _to_mysql_datetime(value: Any) -> str | None:
     return dt.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _utc_now_db() -> str:
+    return _to_mysql_datetime(datetime.now(timezone.utc)) or ""
+
+
+async def _record_reported_first_seen(asset_id: int, reported: str) -> None:
+    """Move first_seen_at back to the date an integration says it first saw the asset.
+
+    A source's own creation date is a recorded date, so it clears the estimate
+    flag; a later date never moves first_seen_at forward.
+    """
+    await db.execute(
+        """UPDATE assets SET first_seen_at = %s, first_seen_estimated = 0
+           WHERE id = %s AND (first_seen_at IS NULL OR first_seen_at > %s)""",
+        (reported, asset_id, reported),
+    )
+
+
 def _to_mysql_date(value: Any) -> str | None:
     dt = _ensure_datetime(value)
     if not dt:
@@ -777,6 +798,7 @@ async def upsert_asset(
     syncro_asset_id: str | None = None,
     tactical_asset_id: str | None = None,
     mac_address: str | None = None,
+    first_seen_at: Any = None,
     match_name: bool = False,
     source: str | None = None,
     source_external_id: str | None = None,
@@ -790,6 +812,7 @@ async def upsert_asset(
     last_sync_db = _to_mysql_datetime(last_sync)
     boot_time_db = _to_mysql_datetime(boot_time)
     warranty_end_db = _to_mysql_date(warranty_end_date)
+    reported_first_seen_db = _to_mysql_datetime(first_seen_at)
 
     row = None
     source_key = str(source_external_id or "").strip() or None
@@ -962,8 +985,9 @@ async def upsert_asset(
                 syncro_asset_id,
                 tactical_asset_id,
                 mac_address,
+                first_seen_at,
                 provenance
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'integration')
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'integration')
             """,
             (
                 company_id,
@@ -989,8 +1013,11 @@ async def upsert_asset(
                 sync_id,
                 tactical_id,
                 mac_address,
+                _utc_now_db(),
             ),
         )
+    if reported_first_seen_db:
+        await _record_reported_first_seen(asset_id, reported_first_seen_db)
     if source and source_key:
         await _record_asset_source(
             company_id, source, source_key, asset_id, "active", source_fields, None

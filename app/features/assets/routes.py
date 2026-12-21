@@ -158,6 +158,7 @@ _ASSET_TABLE_COLUMNS: list[dict[str, str]] = [
     {"key": "wan_country", "label": "WAN country", "sort": "string"},
     {"key": "last_sync", "label": "Last sync", "sort": "date", "priority": "essential"},
     {"key": "boot_time", "label": "Boot time", "sort": "date"},
+    {"key": "first_seen_at", "label": "First seen", "sort": "date"},
     {
         "key": "tray_agent_synced",
         "label": "TrayAgentID synced",
@@ -453,6 +454,12 @@ async def assets_page(request: Request):
         record["boot_time"] = boot_time_iso
         record["boot_time_iso"] = boot_time_iso
         record["boot_time_sort"] = boot_time_iso or ""
+
+        first_seen_iso = main_module._to_iso(row.get("first_seen_at"))
+        record["first_seen_at"] = first_seen_iso
+        record["first_seen_at_iso"] = first_seen_iso
+        record["first_seen_at_sort"] = first_seen_iso or ""
+        record["first_seen_estimated"] = bool(first_seen_iso and row.get("first_seen_estimated"))
 
         warranty_value = row.get("warranty_end_date")
         warranty_display: str | None
@@ -2606,6 +2613,7 @@ async def asset_detail_page(
         if latest:
             asset_view["last_sync"] = latest
     asset_view["last_sync_iso"] = main_module._to_iso(asset_view.get("last_sync"))
+    asset_view["first_seen_at_iso"] = main_module._to_iso(asset_view.get("first_seen_at"))
     asset_sources = [
         source for source in (
             await asset_repo.list_asset_sources(company_id, asset_id) if is_staff else []

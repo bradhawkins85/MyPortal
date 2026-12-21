@@ -226,6 +226,19 @@
                       <span class="text-muted">Never</span>
                     {% endif %}
                   </td>
+                {% elif key == 'first_seen_at' %}
+                  <td
+                    data-label="{{ column.label }}"
+                    data-column="{{ key }}"
+                    data-value="{{ asset.get('first_seen_at_sort', '') }}"
+                    {% if mobile_priority %}data-mobile-priority="{{ mobile_priority }}"{% endif %}
+                  >
+                    {% if asset.first_seen_at_iso %}
+                      {% if asset.first_seen_estimated %}<abbr class="asset-first-seen__estimate" title="Estimated from the earliest record that mentions this asset. It may be older.">≈</abbr><span class="visually-hidden">About </span>{% endif %}<span data-utc="{{ asset.first_seen_at_iso }}">{{ asset.first_seen_at_iso }}</span>
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
                 {% elif key == 'boot_time' %}
                   <td
                     data-label="{{ column.label }}"
