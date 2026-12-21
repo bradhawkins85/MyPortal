@@ -27,6 +27,8 @@ _COMMON_VARIABLES: tuple[tuple[str, str], ...] = (
     ("user.name", "Full name"),
     ("user.email", "Email"),
     ("company.name", "Company"),
+    ("holiday.name", "Holiday name (blank when open)"),
+    ("holiday.reopens", "Day the business reopens after the holiday"),
 )
 
 _RENEWAL_VARIABLES: tuple[tuple[str, str], ...] = (
