@@ -88,6 +88,192 @@
     return !EMPTY_CELL_PLACEHOLDERS.has(String(value ?? '').trim().toLowerCase());
   }
 
+  /* ---------------------------------------------------------------------
+   * Active filter bar
+   *
+   * A column filter lives in its column's header, so once the column is
+   * hidden (column picker or phone layout) nothing on screen shows that the
+   * table is filtered. The bar above each filtered table lists every active
+   * column filter, marks those on hidden columns, and offers a remove button
+   * per filter plus "Clear all filters". ticket_views.js reuses it through
+   * window.MyPortalActiveFilters.
+   * ------------------------------------------------------------------- */
+  const TABLE_WRAPPER_SELECTOR = '.table-wrapper, .table-container, .table-responsive, .table-scroll';
+  const FILTER_OPERATOR_LABELS = {
+    contains: 'contains',
+    not_contains: 'does not contain',
+    equals: 'equals',
+    not_equals: 'does not equal',
+    starts_with: 'starts with',
+    ends_with: 'ends with',
+    greater: 'is greater than',
+    greater_equal: 'is at least',
+    less: 'is less than',
+    less_equal: 'is at most',
+    on: 'is on',
+    before: 'is before',
+    after: 'is after',
+    on_or_before: 'is on or before',
+    on_or_after: 'is on or after',
+    relative: 'is in the last 30 days',
+    any_of: 'is any of',
+    has_value: 'has a value',
+    no_value: 'has no value',
+  };
+  const MAX_LISTED_FILTER_VALUES = 3;
+
+  /** True when a column header is not on screen. */
+  function isColumnHidden(header) {
+    if (!header) {
+      return true;
+    }
+    if (header.hidden || header.classList.contains('is-hidden') || header.getAttribute('data-mobile-hidden') === 'true') {
+      return true;
+    }
+    return typeof window.getComputedStyle === 'function' && window.getComputedStyle(header).display === 'none';
+  }
+
+  /** Split a filter into a plain-English operator phrase and value text. */
+  function describeColumnFilter(filter) {
+    if (typeof filter === 'string') {
+      return { operator: FILTER_OPERATOR_LABELS.contains, value: filter };
+    }
+    if (!filter || typeof filter !== 'object') {
+      return { operator: '', value: '' };
+    }
+    if (filter.operator === 'has_value' || filter.operator === 'no_value' || filter.operator === 'relative') {
+      return { operator: FILTER_OPERATOR_LABELS[filter.operator], value: '' };
+    }
+    if (filter.type === 'multi' || filter.operator === 'any_of') {
+      const values = Array.isArray(filter.values) ? filter.values.map(String) : [];
+      const listed = values.slice(0, MAX_LISTED_FILTER_VALUES).join(', ');
+      const extra = values.length - MAX_LISTED_FILTER_VALUES;
+      return {
+        operator: FILTER_OPERATOR_LABELS.any_of,
+        value: extra > 0 ? `${listed} +${extra} more` : listed,
+      };
+    }
+    if (filter.type === 'boolean') {
+      return { operator: 'is', value: String(filter.value) === 'false' ? 'No' : 'Yes' };
+    }
+    const operator = FILTER_OPERATOR_LABELS[filter.operator] || FILTER_OPERATOR_LABELS.contains;
+    return { operator, value: String(filter.value ?? '') };
+  }
+
+  /**
+   * Show the active filters above `table`.
+   * items: [{ key, label, filter, hidden, onRemove }]; onClearAll clears them all.
+   */
+  function renderActiveFilterBar(table, items, onClearAll) {
+    if (!table) {
+      return;
+    }
+    let bar = table.__activeFilterBar;
+    if (!bar) {
+      if (!items.length) {
+        return;
+      }
+      const anchor = table.closest(TABLE_WRAPPER_SELECTOR) || table;
+      if (!anchor.parentNode) {
+        return;
+      }
+      bar = document.createElement('div');
+      bar.className = 'table-active-filters';
+      bar.setAttribute('role', 'region');
+      bar.setAttribute('aria-label', 'Active column filters');
+      bar.setAttribute('data-table-active-filters', '');
+      bar.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button || !bar.contains(button)) {
+          return;
+        }
+        if (button.hasAttribute('data-table-active-filters-clear')) {
+          if (typeof bar.__onClearAll === 'function') bar.__onClearAll();
+          return;
+        }
+        const key = button.getAttribute('data-table-active-filter-remove');
+        const item = (bar.__items || []).find((entry) => entry.key === key);
+        if (!item || typeof item.onRemove !== 'function') {
+          return;
+        }
+        const buttons = Array.from(bar.querySelectorAll('[data-table-active-filter-remove]'));
+        const position = buttons.indexOf(button);
+        item.onRemove();
+        // Keep keyboard focus in the bar rather than losing it with the chip.
+        if (!bar.hidden) {
+          const remaining = Array.from(bar.querySelectorAll('[data-table-active-filter-remove]'));
+          const next = remaining[Math.min(position, remaining.length - 1)] || bar.querySelector('[data-table-active-filters-clear]');
+          if (next) next.focus();
+        }
+      });
+      anchor.parentNode.insertBefore(bar, anchor);
+      table.__activeFilterBar = bar;
+    }
+    bar.__items = items;
+    bar.__onClearAll = onClearAll;
+    const signature = JSON.stringify(items.map((item) => [item.key, item.label, item.filter, Boolean(item.hidden)]));
+    if (bar.__signature === signature) {
+      return;
+    }
+    bar.__signature = signature;
+    bar.hidden = !items.length;
+    bar.textContent = '';
+    if (!items.length) {
+      return;
+    }
+
+    const heading = document.createElement('span');
+    heading.className = 'table-active-filters__heading';
+    heading.textContent = items.length === 1 ? '1 column filter' : `${items.length} column filters`;
+    const list = document.createElement('ul');
+    list.className = 'table-active-filters__list';
+    items.forEach((item) => {
+      const { operator, value } = describeColumnFilter(item.filter);
+      const chip = document.createElement('li');
+      chip.className = 'table-active-filters__chip';
+      if (item.hidden) chip.classList.add('table-active-filters__chip--hidden-column');
+      const text = document.createElement('span');
+      text.className = 'table-active-filters__text';
+      const column = document.createElement('strong');
+      column.textContent = item.label;
+      text.append(column, document.createTextNode(` ${operator}`));
+      if (value) {
+        const valueNode = document.createElement('span');
+        valueNode.className = 'table-active-filters__value';
+        valueNode.textContent = ` ${value}`;
+        text.append(valueNode);
+      }
+      chip.append(text);
+      if (item.hidden) {
+        const note = document.createElement('span');
+        note.className = 'table-active-filters__note';
+        note.textContent = 'Column hidden';
+        chip.append(note);
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'table-active-filters__remove';
+      remove.setAttribute('data-table-active-filter-remove', item.key);
+      remove.setAttribute('aria-label', `Remove the ${item.label} filter`);
+      remove.title = `Remove the ${item.label} filter`;
+      remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.7 5.3a1 1 0 0 0-1.4 1.4L10.6 12l-5.3 5.3a1 1 0 1 0 1.4 1.4l5.3-5.3 5.3 5.3a1 1 0 0 0 1.4-1.4L13.4 12l5.3-5.3a1 1 0 0 0-1.4-1.4L12 10.6 6.7 5.3Z"/></svg>';
+      chip.append(remove);
+      list.append(chip);
+    });
+    const clearAll = document.createElement('button');
+    clearAll.type = 'button';
+    clearAll.className = 'button button--ghost button--compact table-active-filters__clear';
+    clearAll.setAttribute('data-table-active-filters-clear', '');
+    clearAll.textContent = 'Clear all filters';
+    bar.append(heading, list, clearAll);
+  }
+
+  window.MyPortalActiveFilters = {
+    render: renderActiveFilterBar,
+    describe: describeColumnFilter,
+    isColumnHidden,
+  };
+
   function parseFilterValues(raw) {
     if (!raw) {
       return null;
@@ -177,6 +363,9 @@
       this.filterTerm = '';
       this.filterInputValue = '';
       this.columnFilters = {};
+      this.columnFilterResets = new Map();
+      // The ticket workspace owns its own column filters (and their bar).
+      this.ownsColumnFilters = !table.hasAttribute('data-ticket-status-options');
       this.persistedFilterState = this.loadPersistedFilterState();
       this.page = 0;
       this.pageSize = 0;
@@ -218,6 +407,7 @@
       if (this.table) {
         this.table.addEventListener('table:rows-updated', this.externalRefreshListener);
         this.table.addEventListener('table:layout-change', this.layoutRefreshListener);
+        this.table.addEventListener('table:columns-changed', () => this.renderActiveFilters());
       }
 
       if (typeof window !== 'undefined') {
@@ -309,6 +499,7 @@
           }
         });
       });
+      this.renderActiveFilters();
     }
 
     getStorageKey() {
@@ -582,19 +773,18 @@
           this.render();
           close();
         });
-        actions.querySelector('[data-table-column-filter-clear]').addEventListener('click', () => {
+        // Reset this menu's controls; the active filter bar uses it too.
+        this.columnFilterResets.set(key, () => {
           operator.selectedIndex = 0;
           syncValueControls();
           valueInput.value = '';
           optionsList.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => { checkbox.checked = false; });
           optionsList.querySelectorAll('.table-column-filter__option').forEach((optionLabel) => { optionLabel.hidden = false; });
-          delete this.columnFilters[key];
           wrapper.classList.remove('table-column-filter--active');
-          this.page = 0;
-          this.updateFilterState();
-          this.persistFilterState();
-          this.render();
           close();
+        });
+        actions.querySelector('[data-table-column-filter-clear]').addEventListener('click', () => {
+          this.clearColumnFilters([key]);
         });
       });
       const repositionOpenPanels = () => {
@@ -608,6 +798,56 @@
       document.addEventListener('click', () => {
         this.table.querySelectorAll('[data-table-column-filter-menu]').forEach(closeColumnFilterPanel);
       });
+    }
+
+    /** Remove the filters on the given columns and reset their controls. */
+    clearColumnFilters(keys) {
+      keys.forEach((key) => {
+        const reset = this.columnFilterResets.get(key);
+        if (reset) reset();
+        this.columnFilterInputs.forEach((input) => {
+          if (input.getAttribute('data-table-column-filter') === key) input.value = '';
+        });
+        delete this.columnFilters[key];
+      });
+      this.page = 0;
+      this.updateFilterState();
+      this.persistFilterState();
+      this.render();
+    }
+
+    clearAllColumnFilters() {
+      this.clearColumnFilters(Object.keys(this.columnFilters));
+    }
+
+    /** Label shown for a column in the active filter bar. */
+    getColumnHeader(columnKey) {
+      const headerRow = this.table?.tHead?.rows?.[0];
+      if (!headerRow) {
+        return null;
+      }
+      return Array.from(headerRow.cells).find((header) => header.getAttribute('data-column-key') === columnKey) || null;
+    }
+
+    renderActiveFilters() {
+      if (!this.ownsColumnFilters) {
+        return;
+      }
+      const items = Object.entries(this.columnFilters)
+        .filter(([, filter]) => Boolean(filter))
+        .map(([key, filter]) => {
+          const header = this.getColumnHeader(key);
+          const labelNode = header ? header.querySelector('.table-column-filter__label') : null;
+          const label = ((labelNode || header)?.textContent || '').trim() || key;
+          return {
+            key,
+            label,
+            filter,
+            hidden: isColumnHidden(header),
+            onRemove: () => this.clearColumnFilters([key]),
+          };
+        });
+      renderActiveFilterBar(this.table, items, () => this.clearAllColumnFilters());
     }
 
     getColumnCellValue(row, columnKey) {

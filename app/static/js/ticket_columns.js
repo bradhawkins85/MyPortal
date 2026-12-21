@@ -84,6 +84,10 @@
         input.checked = shouldShow;
         setColumnVisibility(table, column, shouldShow);
       });
+      // ticket_views.js redraws its active filter bar to flag filters on hidden columns.
+      if (typeof window.CustomEvent === 'function') {
+        table.dispatchEvent(new CustomEvent('table:columns-changed'));
+      }
       return visibleColumns;
     }
 

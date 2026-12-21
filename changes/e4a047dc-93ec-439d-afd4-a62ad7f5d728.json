@@ -1,0 +1,7 @@
+{
+  "guid": "e4a047dc-93ec-439d-afd4-a62ad7f5d728",
+  "occurred_at": "2026-12-21T05:05Z",
+  "change_type": "Feature",
+  "summary": "Filtered tables now list their active column filters above the table, including filters on hidden columns, so you can remove one filter or clear them all in a click.",
+  "content_hash": "90b0019599ef80a0459ea17534eed141e53054347925836546bd589633040a0b"
+}

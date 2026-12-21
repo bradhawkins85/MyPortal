@@ -705,6 +705,15 @@ Use macros from `templates/macros/tables.html`: `data_table`, `table_toolbar`,
 `table_column_picker`, `empty_state`. Column visibility is persisted via
 `app/static/js/table_columns.js` with `localStorage` + server preferences API.
 
+Column filters (the funnel in each header, built by `app/static/js/tables.js`)
+are listed in an **active filter bar** above the table whenever any is set:
+one chip per filter, marked *Column hidden* when its column is not shown,
+each with a remove button, plus *Clear all filters*. The bar is automatic for
+every `data-table`; a column picker that hides columns some other way should
+dispatch `table:columns-changed` on the table so the chips stay accurate. Page
+scripts with their own filter state (the ticket workspace) reuse it through
+`window.MyPortalActiveFilters.render(table, items, onClearAll)`.
+
 #### Row and card action menus
 
 Every *Actions ▾* menu — page header, table toolbar, table row or card — must
