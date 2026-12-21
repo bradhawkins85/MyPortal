@@ -301,8 +301,14 @@ async def _load_schedule(company_id: int | None) -> BusinessHoursSchedule | None
             return build_schedule(company_record, closures, source="company")
     if not global_record:
         return None
+    # Holidays close the provider's own availability only, never a client's hours.
+    from app.services import holidays
+
+    await holidays.ensure_cache_current()
     return build_schedule(
-        {**global_record, "timezone": default_timezone_name()}, global_closures, source="global"
+        {**global_record, "timezone": default_timezone_name()},
+        global_closures | holidays.holiday_dates(),
+        source="global",
     )
 
 

@@ -262,3 +262,44 @@ def test_automation_form_business_hours_modes(kind, mode, expected_mode):
     assert error is None
     assert data["business_hours_mode"] == expected_mode
     assert data["business_hours_source"] == ("company" if expected_mode else None)
+
+
+WEEKDAYS = {"weekly_hours": {key: ([{"start": "09:00", "end": "17:00"}] if index < 5 else [])
+                             for index, key in enumerate(bh.WEEKDAY_KEYS)}}
+
+
+@pytest.fixture
+def staff_day_holiday(monkeypatch):
+    from app.services import holidays
+
+    monkeypatch.setattr(holidays, "ensure_cache_current", AsyncMock())
+    holidays.set_cache([{"id": 1, "name": "Staff Day", "starts_on": date(2026, 12, 7), "ends_on": date(2026, 12, 8)}])
+    bh.invalidate_cache()
+    yield
+    holidays.set_cache([])
+    bh.invalidate_cache()
+
+
+@pytest.mark.anyio("asyncio")
+async def test_global_schedule_includes_holiday_days(monkeypatch, staff_day_holiday):
+    repo = bh.business_hours_repo
+    monkeypatch.setattr(repo, "get_schedule", AsyncMock(side_effect=lambda cid: {**WEEKDAYS, "timezone": "UTC"} if cid is None else None))
+    monkeypatch.setattr(repo, "list_closures", AsyncMock(return_value=[]))
+    schedule = await bh._load_schedule(None)
+    assert {date(2026, 12, 7), date(2026, 12, 8)} <= schedule.closures
+
+
+@pytest.mark.anyio("asyncio")
+async def test_company_schedule_excludes_holiday_days(monkeypatch, staff_day_holiday):
+    repo = bh.business_hours_repo
+
+    async def get_schedule(company_id):
+        if company_id is None:
+            return {**WEEKDAYS, "timezone": "UTC"}
+        return {**WEEKDAYS, "timezone": "UTC", "include_global_closures": True}
+
+    monkeypatch.setattr(repo, "get_schedule", get_schedule)
+    monkeypatch.setattr(repo, "list_closures", AsyncMock(return_value=[{"closure_date": date(2026, 12, 25)}]))
+    schedule = await bh._load_schedule(5)
+    assert date(2026, 12, 25) in schedule.closures
+    assert date(2026, 12, 7) not in schedule.closures
