@@ -21379,6 +21379,14 @@ a.shop-product-card {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
 
+/* "≈" before a first-seen date worked out from other records. */
+.asset-first-seen__estimate {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  cursor: help;
+  margin-inline-end: 0.25em;
+}
+
 /* Asset inventory: synced inventory beside the manually-owned profile. */
 .asset-inv--with-profile {
   display: grid;

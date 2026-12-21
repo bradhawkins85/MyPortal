@@ -47,7 +47,8 @@ async def asset_db(monkeypatch):
           warranty_status TEXT, warranty_end_date TEXT, warranty_start_date TEXT,
           warranty_source TEXT, syncro_asset_id TEXT, tactical_asset_id TEXT,
           mac_address TEXT, customer_visible INT DEFAULT 1, provenance TEXT,
-          archived_at TEXT, location TEXT);
+          archived_at TEXT, location TEXT, first_seen_at TEXT,
+          first_seen_estimated INT NOT NULL DEFAULT 0);
         CREATE TABLE tray_devices (
           id INTEGER PRIMARY KEY, company_id INT, asset_id INT, device_uid TEXT UNIQUE,
           os TEXT, os_version TEXT, hostname TEXT, serial_number TEXT,

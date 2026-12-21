@@ -586,6 +586,7 @@
       {% if not customer_safe %}{% if integration_enabled.syncro %}<dt>Syncro ID</dt><dd>{{ asset.syncro_asset_id or '—' }}</dd>{% endif %}{% if integration_enabled.tacticalrmm %}<dt>Tactical ID</dt><dd>{{ asset.tactical_asset_id or '—' }}</dd>{% endif %}{% endif %}
       <dt>Provenance</dt><dd>{{ 'Manual' if asset.provenance == 'manual' else 'Integration' }}</dd>
       <dt>Last sync</dt><dd>{% if asset.last_sync_iso %}<span data-utc="{{ asset.last_sync_iso }}">{{ asset.last_sync_iso }}</span>{% else %}{{ 'Not applicable' if asset.provenance == 'manual' else 'Never' }}{% endif %}</dd>
+      <dt>First seen</dt><dd>{% if asset.first_seen_at_iso %}{% if asset.first_seen_estimated %}<abbr class="asset-first-seen__estimate" title="Estimated from the earliest record that mentions this asset. It may be older.">≈</abbr><span class="visually-hidden">About </span>{% endif %}<span data-utc="{{ asset.first_seen_at_iso }}">{{ asset.first_seen_at_iso }}</span>{% else %}<span class="text-muted">Unknown</span>{% endif %}</dd>
     </dl>{% if asset.provenance == 'manual' %}<p class="text-muted">Inventory and documentation are technician-maintained.</p>{% endif %}
     {% if can_manage_asset and asset.provenance != 'manual' %}<form class="form asset-inv__type" method="post" action="/assets/{{ asset.id }}/asset-type">{% include "partials/csrf.html" %}
       <label class="form-label" for="asset-type-override">Asset type</label>

@@ -86,6 +86,7 @@ async def import_assets_for_company(
             warranty_status=warranty_status,
             warranty_end_date=warranty_end,
             syncro_asset_id=syncro_asset_id,
+            first_seen_at=asset.get("created_at"),
             source="syncro",
             source_external_id=syncro_asset_id,
             source_fields=list(details.keys()),
