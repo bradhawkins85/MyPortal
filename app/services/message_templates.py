@@ -84,11 +84,47 @@ def _resolve_context_value(context: Mapping[str, Any], path: str) -> Any:
     return current
 
 
+class _ContextTokens(dict):
+    """Token lookup for block conditions: holiday tokens, then context paths."""
+
+    def __init__(self, context: Mapping[str, Any], holiday_tokens: Mapping[str, Any]) -> None:
+        super().__init__(holiday_tokens)
+        self._context = context
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        if dict.__contains__(self, key):
+            return dict.get(self, key)
+        if not isinstance(key, str):
+            return default
+        value = _resolve_context_value(self._context, key)
+        return default if value in (None, "") else value
+
+
+def _holiday_tokens() -> dict[str, Any]:
+    from app.services import conditional_expressions, holidays
+
+    tokens: dict[str, Any] = dict(holidays.holiday_tokens())
+    tokens[conditional_expressions.HOLIDAY_NAMES_KEY] = [
+        str(record.get("name") or "") for record in holidays.active_holidays()
+    ]
+    return tokens
+
+
 def render_content(content: str, context: Mapping[str, Any], *, escape_html: bool = False) -> str:
-    """Render ``{{ dotted.path }}`` tokens using the supplied context."""
+    """Render ``{{if …}}`` blocks and ``{{ dotted.path }}`` tokens using the supplied context."""
+
+    from app.services import conditional_expressions
+
+    holiday_tokens = _holiday_tokens()
+    content = conditional_expressions.process_blocks(
+        content, _ContextTokens(context, holiday_tokens)
+    )
 
     def replace(match: re.Match[str]) -> str:
-        value = _resolve_context_value(context, match.group(1))
+        name = match.group(1)
+        value = _resolve_context_value(context, name)
+        if value in (None, "") and name.startswith("holiday"):
+            value = holiday_tokens.get(name, "")
         rendered = "" if value is None else str(value)
         return html_escape(rendered, quote=True) if escape_html else rendered
 
@@ -127,6 +163,9 @@ async def render_template_content(
 ) -> tuple[str, str]:
     """Render a stored message template or a caller-provided default."""
 
+    from app.services import holidays
+
+    await holidays.ensure_cache_current()
     template = await get_template_by_slug(slug)
     content = str((template or {}).get("content") or default_content)
     content_type = _normalise_content_type((template or {}).get("content_type") or default_content_type)

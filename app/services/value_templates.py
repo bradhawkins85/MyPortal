@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services import (
     dynamic_variables,
+    holidays,
     message_templates,
     system_variables,
     conditional_expressions,
@@ -31,6 +32,10 @@ def build_base_token_map(context: Mapping[str, Any] | None) -> dict[str, Any]:
         if isinstance(possible_ticket, Mapping):
             ticket = possible_ticket
     tokens = dict(system_variables.get_system_variables(ticket=ticket))
+    tokens.update(holidays.holiday_tokens())
+    tokens[conditional_expressions.HOLIDAY_NAMES_KEY] = [
+        str(record.get("name") or "") for record in holidays.active_holidays()
+    ]
     if context:
         tokens.update(system_variables.build_context_variables(context))
     return tokens
@@ -49,6 +54,10 @@ def _collect_tokens(value: Any) -> list[str]:
         if isinstance(current, str):
             # Collect tokens from conditional expressions
             conditionals = conditional_expressions.find_conditionals(current)
+            conditionals += [
+                ("", condition, "", None)
+                for condition in conditional_expressions.find_block_conditions(current)
+            ]
             for _, condition, then_value, else_value in conditionals:
                 # Extract token references from condition, then, and else clauses
                 # These can be bare token names (not wrapped in {{}})
@@ -125,6 +134,7 @@ async def build_async_base_token_map(
     tokens: Iterable[str] | None = None,
     include_templates: bool = True,
 ) -> dict[str, Any]:
+    await holidays.ensure_cache_current()
     base_tokens = build_base_token_map(context)
     required_tokens: list[str] = []
     seen: set[str] = set()
@@ -497,8 +507,9 @@ def render_string(
     if include_templates:
         token_map.update(build_template_token_map(context, base_tokens=base_tokens))
 
-    # First, process conditional expressions
-    processed_value = conditional_expressions.process_conditionals(value, token_map)
+    # First, resolve block conditionals ({{if …}} … {{endif}}), then inline ones
+    processed_value = conditional_expressions.process_blocks(value, token_map)
+    processed_value = conditional_expressions.process_conditionals(processed_value, token_map)
 
     processed_value = _replace_var_tokens(processed_value, context)
 
