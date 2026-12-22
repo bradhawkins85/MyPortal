@@ -503,6 +503,35 @@ async def test_page_renders_health_jails_bans_and_activity(page_env):
 
 
 @pytest.mark.asyncio
+async def test_page_uses_a_section_workspace_with_a_left_nav(page_env):
+    write_status(page_env, snapshot(datetime.now(timezone.utc), log_path=str(page_env.log)))
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+
+    assert 'data-ae-workspace' in body and "asset_edit_sections.js" in body
+    nav = body.split("data-ae-nav>", 1)[1].split("</nav>", 1)[0]
+    sections = {
+        "health": "f2b-health",
+        "jails": "f2b-jails-section",
+        "bans": "f2b-bans-section",
+        "activity": "f2b-activity",
+        "latest": "f2b-latest-events",
+        "connections": "f2b-connections-section",
+    }
+    for key, section_id in sections.items():
+        assert f'href="#{section_id}" data-ae-link="{key}"' in nav
+        assert f'id="{section_id}" data-ae-section="{key}"' in body
+    # Section ids must not clash with the table wrappers the page already uses.
+    assert 'id="f2b-connections-section"' in body and '<div id="f2b-connections">' in body
+
+
+@pytest.mark.asyncio
+async def test_page_hides_ban_section_without_a_snapshot(page_env):
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert 'data-ae-link="bans"' not in body and 'data-ae-section="bans"' not in body
+    assert 'data-ae-link="health"' in body and 'data-ae-link="connections"' in body
+
+
+@pytest.mark.asyncio
 async def test_page_filters_bans_by_jail_and_search(page_env):
     write_status(page_env, snapshot(datetime.now(timezone.utc), log_path=str(page_env.log)))
 
@@ -632,8 +661,8 @@ async def test_page_counts_requests_and_explains_caps(page_env, monkeypatch):
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
     connections = body.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
     assert "<code>58.171.213.60</code>" in connections and "<code>220.253.96.24</code>" in connections
-    assert '<dt class="stat__label">Addresses</dt><dd class="stat__value">3</dd>' in body
-    assert '<dt class="stat__label">Signed in</dt><dd class="stat__value">1</dd>' in body
+    assert '<span class="stat-strip__stat-label">Addresses</span>\n    <span class="stat-strip__stat-value">3</span>' in body
+    assert '<span class="stat-strip__stat-label">Signed in</span>\n    <span class="stat-strip__stat-value">1</span>' in body
     assert "most recent of" not in body and "too large to read" not in body
 
     monkeypatch.setattr(service, "MAX_CONNECTIONS", 1)

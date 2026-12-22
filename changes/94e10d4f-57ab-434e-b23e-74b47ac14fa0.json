@@ -1,0 +1,7 @@
+{
+  "guid": "94e10d4f-57ab-434e-b23e-74b47ac14fa0",
+  "occurred_at": "2026-12-22T09:34Z",
+  "change_type": "Improvement",
+  "summary": "The Fail2ban page now has a left-hand menu for Health, Jails, Blocked now, Busiest addresses, Latest events and Recent connections, so you can switch straight to a section instead of scrolling down the page.",
+  "content_hash": "69ca856a18e73c0bba5c59ebe28c6dab116216b2358a320df7d8dd69d5bcd0c2"
+}
