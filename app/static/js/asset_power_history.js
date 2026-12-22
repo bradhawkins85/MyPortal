@@ -1,6 +1,8 @@
-// Draws the asset page's 7-day power and sign-in chart: one row per local day
-// (newest first), with a bar for each stretch the device was on, shaded by
-// whether someone was signed in. Data comes from [data-asset-power-data].
+// Draws the asset page's power and sign-in chart: one row per local day
+// (newest first) over the chosen days or date range, with a bar for each
+// stretch the device was on, shaded by whether someone was signed in. Data
+// comes from [data-asset-power-data]. Also sends the viewer's time zone with
+// the date range form, so its dates mean local midnights.
 (function () {
   'use strict';
 
@@ -59,14 +61,18 @@
       ongoing: Boolean(item.ongoing),
     }));
     const days = Number(data.days) || 7;
+    const until = data.until ? new Date(data.until) : now;
+    // The newest row is the day holding the range's last moment.
+    const anchor = new Date(Math.min(now.getTime(), until.getTime() - 1));
+    const showsToday = anchor.toDateString() === now.toDateString();
     const list = el('div', 'asset-power__rows');
     list.setAttribute('role', 'list');
     chart.replaceChildren(axis(), list);
 
     for (let offset = 0; offset < days; offset += 1) {
       // Local midnights, so a row is a whole day even across DST changes.
-      const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
-      const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset + 1);
+      const dayStart = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - offset);
+      const dayEnd = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - offset + 1);
       const span = dayEnd - dayStart;
       const label = dayStart.toLocaleDateString(undefined, DAY_FORMAT);
 
@@ -93,7 +99,7 @@
         track.appendChild(bar);
         count += 1;
       });
-      if (offset === 0) {
+      if (offset === 0 && showsToday) {
         const marker = el('span', 'asset-power__now');
         marker.style.left = `${((now - dayStart) / span) * 100}%`;
         marker.title = 'Now';
@@ -110,8 +116,37 @@
     }
   }
 
+  function bindRange(root) {
+    const form = root.querySelector('[data-asset-power-range]');
+    const tz = form && form.querySelector('[data-asset-power-tz]');
+    if (!form || !tz) return;
+    const today = new Date();
+    const localToday = [
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, '0'),
+      String(today.getDate()).padStart(2, '0'),
+    ].join('-');
+    form.querySelectorAll('input[type="date"]').forEach((input) => {
+      input.max = localToday;
+    });
+    const from = form.querySelector('input[name="power_from"]');
+    const to = form.querySelector('input[name="power_to"]');
+    if (from && to) {
+      from.addEventListener('change', () => {
+        to.min = from.value || to.getAttribute('min') || '';
+        if (from.value && to.value && to.value < from.value) to.value = from.value;
+      });
+    }
+    form.addEventListener('submit', () => {
+      tz.value = String(new Date().getTimezoneOffset());
+    });
+  }
+
   function init() {
-    document.querySelectorAll('[data-asset-power]').forEach(render);
+    document.querySelectorAll('[data-asset-power]').forEach((root) => {
+      bindRange(root);
+      render(root);
+    });
   }
 
   if (document.readyState === 'loading') {

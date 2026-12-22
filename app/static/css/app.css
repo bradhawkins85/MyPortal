@@ -26547,10 +26547,37 @@ body.hol-modal-open {
   gap: var(--space-gap-roomy);
 }
 
+.asset-power__range-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
 .asset-power__ranges {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-gap-tight);
+}
+
+.asset-power__custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-gap-tight);
+}
+
+.asset-power__date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  color: var(--hf-muted);
+  font-size: var(--font-size-sm, 0.875rem);
+}
+
+.asset-power__date .form-input {
+  width: auto;
 }
 
 .asset-power__stats {

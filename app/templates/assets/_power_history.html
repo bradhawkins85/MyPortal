@@ -1,12 +1,22 @@
 {% set ph = power_history %}<section class="card card--panel ce-section" id="power-history" data-asset-edit-section="power" aria-labelledby="asset-power-heading">
     <header class="ce-section__header"><div class="ce-section__heading">
       <h2 class="card__title" id="asset-power-heading">Power &amp; sign-ins</h2>
-      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. {% if ph.retention_days %}History is kept for {{ ph.retention_days }} days.{% else %}History is kept until it is removed.{% endif %} Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
+      <p class="card__subtitle">When this device was on {% if ph.custom %}from {{ ph.custom.label }}{% else %}over the last {{ ph.days }} days{% endif %} and who was signed in at the time, from its tray agent's check-ins. {% if ph.retention_days %}History is kept for {{ ph.retention_days }} days.{% else %}History is kept until it is removed.{% endif %} Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
     </div></header>
     <div class="ce-section__body asset-power" data-asset-power>
+      {% set ph_form = ph.form | default({}) %}<div class="asset-power__range-bar">
       {% if ph.ranges | length > 1 %}<nav class="asset-power__ranges" aria-label="Days shown">
-        {% for days in ph.ranges %}<a class="button button--small {{ 'button--primary' if days == ph.days else 'button--ghost' }}" href="{{ request.url.include_query_params(power_days=days).replace(fragment='power-history') }}"{% if days == ph.days %} aria-current="true"{% endif %}>{{ days }} days</a>{% endfor %}
+        {% for days in ph.ranges %}{% set ph_active = not ph.custom and days == ph.days %}<a class="button button--small {{ 'button--primary' if ph_active else 'button--ghost' }}" href="{{ request.url.remove_query_params(['power_from', 'power_to', 'power_tz']).include_query_params(power_days=days).replace(fragment='power-history') }}"{% if ph_active %} aria-current="true"{% endif %}>{{ days }} days</a>{% endfor %}
       </nav>{% endif %}
+      <form class="asset-power__custom" method="get" action="{{ request.url.path }}#power-history" aria-label="Choose dates" data-asset-power-range>
+        {% for key, value in request.query_params.multi_items() if key not in ('power_days', 'power_from', 'power_to', 'power_tz') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        <input type="hidden" name="power_tz" value="{{ ph.custom.tz if ph.custom else 0 }}" data-asset-power-tz>
+        <label class="asset-power__date"><span>From</span><input class="form-input" type="date" name="power_from" value="{{ ph_form.start }}"{% if ph_form.min %} min="{{ ph_form.min }}"{% endif %} max="{{ ph_form.max }}" required></label>
+        <label class="asset-power__date"><span>To</span><input class="form-input" type="date" name="power_to" value="{{ ph_form.end }}"{% if ph_form.min %} min="{{ ph_form.min }}"{% endif %} max="{{ ph_form.max }}" required></label>
+        <button type="submit" class="button button--small {{ 'button--primary' if ph.custom else 'button--secondary' }}"{% if ph.custom %} aria-current="true"{% endif %}>Show dates</button>
+      </form>
+      </div>
+      {% if ph.range_error %}<p class="form-error" role="alert" data-asset-power-error>{{ ph.range_error }} Showing the last {{ ph.days }} days instead.</p>{% endif %}
       {% if ph.sessions %}
       <dl class="asset-power__stats">
         <div><dt>Right now</dt><dd>{% if ph.online %}<span class="status status--success">On</span>{% else %}<span class="status status--neutral">Off or offline</span>{% endif %}</dd></div>
@@ -19,16 +29,16 @@
         <li><span class="asset-power__swatch asset-power__swatch--idle" aria-hidden="true"></span>On, nobody signed in</li>
         <li><span class="asset-power__swatch asset-power__swatch--off" aria-hidden="true"></span>Off or offline</li>
       </ul>
-      <script type="application/json" data-asset-power-data>{{ {"now": ph.now, "days": ph.days, "sessions": ph.sessions} | tojson }}</script>
+      <script type="application/json" data-asset-power-data>{{ {"now": ph.now, "until": ph.until, "days": ph.days, "custom": true if ph.custom else false, "sessions": ph.sessions} | tojson }}</script>
       <figure class="asset-power__figure">
-        <figcaption class="visually-hidden">{{ ph.days }}-day power state, newest day first. Each row is one day from midnight to midnight.</figcaption>
+        <figcaption class="visually-hidden">{% if ph.custom %}Power state from {{ ph.custom.label }}{% else %}{{ ph.days }}-day power state{% endif %}, newest day first. Each row is one day from midnight to midnight.</figcaption>
         <div class="asset-power__chart" data-asset-power-chart></div>
         <noscript><p class="text-muted">Turn on JavaScript to see the chart. Every session is listed below.</p></noscript>
       </figure>
       <details class="asset-power__sessions">
         <summary>Sessions ({{ ph.recent | length }})</summary>
         <div class="table-wrapper"><table class="table">
-          <caption class="visually-hidden">Power sessions over the last {{ ph.days }} days, newest first</caption>
+          <caption class="visually-hidden">Power sessions {% if ph.custom %}from {{ ph.custom.label }}{% else %}over the last {{ ph.days }} days{% endif %}, newest first</caption>
           <thead><tr><th scope="col">Turned on</th><th scope="col">Turned off</th><th scope="col">On for</th><th scope="col">Signed in</th></tr></thead>
           <tbody>{% for item in ph.recent %}<tr>
             <td><span data-utc="{{ item.start }}">{{ item.start }}</span></td>
@@ -40,8 +50,10 @@
       </details>
       {% else %}
       <div class="empty-state">
-        <p><strong>No power history yet.</strong></p>
-        <p class="text-muted">This section shows when the device was on and who was signed in. It fills in from the tray agent's check-ins, so it starts once the tray agent is installed on this device and connected.</p>
+        {% if ph.custom %}<p><strong>No power history from {{ ph.custom.label }}.</strong></p>
+        <p class="text-muted">The device was off or offline on these dates, or its tray agent was not yet connected. Choose other dates or one of the day ranges above.</p>
+        {% else %}<p><strong>No power history yet.</strong></p>
+        <p class="text-muted">This section shows when the device was on and who was signed in. It fills in from the tray agent's check-ins, so it starts once the tray agent is installed on this device and connected.</p>{% endif %}
       </div>
       {% endif %}
     </div>
