@@ -100,29 +100,6 @@ def _company_email_domain_set(company_email_domains: list[str]) -> set[str]:
     }
 
 
-def _staff_member_matches_company_email_domains(
-    staff_member: dict[str, Any], company_email_domains: list[str]
-) -> bool:
-    """Return whether a staff member should be visible for company domain filtering.
-
-    Staff without an email address are always visible. When no email domains are
-    configured for the company all staff are visible. Staff with email addresses
-    are only visible when the email domain is present in the company's configured
-    email domain list.
-    """
-
-    allowed_domains = _company_email_domain_set(company_email_domains)
-    if not allowed_domains:
-        return True
-    email = str(staff_member.get("email") or "").strip().lower()
-    if not email:
-        return True
-    if "@" not in email:
-        return False
-    _, domain = email.rsplit("@", 1)
-    return domain in allowed_domains
-
-
 def _staff_member_is_offboarding_mail_choice(
     staff_member: dict[str, Any], company_email_domains: list[str]
 ) -> bool:
@@ -157,9 +134,9 @@ def _filter_staff_for_offboarding_choices(
 
 
 __all__ = [
+    "_company_email_domain_set",
     "_filter_staff_for_offboarding_choices",
     "_load_staff_context",
     "_staff_member_is_offboarding_mail_choice",
     "_normalize_staff_access_scope",
-    "_staff_member_matches_company_email_domains",
 ]

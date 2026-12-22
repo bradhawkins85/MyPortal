@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 PAGE_SIZES = (25, 50, 100, 200)
 DEFAULT_PAGE_SIZE = 50
@@ -84,4 +84,9 @@ class ListPage:
         return {"key": self.sort, "order": self.order, "urls": urls}
 
 
-__all__ = ["DEFAULT_PAGE_SIZE", "PAGE_SIZES", "ListPage"]
+def submitted_query(value: Any, allowed: Collection[str]) -> str:
+    """Rebuild a ``ListPage.query`` a row action sent back, keeping known fields only."""
+    return urlencode([pair for pair in parse_qsl(str(value or "")) if pair[0] in allowed])
+
+
+__all__ = ["DEFAULT_PAGE_SIZE", "PAGE_SIZES", "ListPage", "submitted_query"]

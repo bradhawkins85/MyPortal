@@ -14,7 +14,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import ValidationError
 
 from app import main as main_module
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage, submitted_query
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
+from app.repositories import staff_directory
 from app.repositories import staff_onboarding_workflows as staff_workflow_repo
 from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import staff_requests as staff_requests_repo
@@ -29,11 +31,11 @@ from app.services import notifications as notifications_service
 from app.services import staff_workflow_scripts
 
 from .helpers import (
+    _company_email_domain_set,
     _filter_staff_for_offboarding_choices,
     _load_staff_context,
     _normalize_staff_access_scope,
     _staff_member_is_offboarding_mail_choice,
-    _staff_member_matches_company_email_domains,
 )
 
 _parse_input_datetime = main_module._parse_input_datetime
@@ -435,11 +437,21 @@ def _requested_approver_ids(audit_logs: list[dict[str, Any]]) -> list[int]:
     return []
 
 
+_STAFF_LIST_FIELDS = frozenset(
+    {"q", "enabled", "department", "show_ex_staff", "sort", "order", "page", "page_size"}
+)
+
+
 async def staff_page(
     request: Request,
     enabled: str = "",
     department: str = "",
     show_ex_staff: str = "",
+    q: str = "",
+    page: int = 1,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    sort: str = "last-name",
+    order: str = "asc",
 ):
     (
         user,
@@ -495,6 +507,10 @@ async def staff_page(
     custom_field_definitions: list[dict[str, Any]] = []
     active_staff_for_offboarding: list[dict[str, Any]] = []
     offboarding_email_forwarding_enabled: bool = True
+    listing = ListPage(
+        "/staff", filters={}, sorts=staff_directory.STAFF_SORTS, sort="", order="",
+        default_sort="last-name", page=1, page_size=DEFAULT_PAGE_SIZE, total=0,
+    )
     has_m365: bool = False
     if company_id is not None:
         field_config = (
@@ -517,13 +533,53 @@ async def staff_page(
                 include_restricted=is_super_admin,
             )
         )
-        staff_members = await staff_repo.list_staff(
-            company_id,
+        # Limited viewers see their own department only.
+        own_department_only = not is_super_admin and staff_permission == 1
+        if own_department_only:
+            visible_department = await _get_current_user_staff_department(user, company_id)
+        else:
+            visible_department = department_filter or None
+            departments = await staff_repo.list_departments(company_id)
+        filters = staff_directory.StaffFilters(
+            company_id=company_id,
             enabled=enabled_filter,
-            exclude_ex_staff=not show_ex_staff_flag,
-            exclude_package_staff=not show_ex_staff_flag,
-            include_portal_last_login=is_super_admin,
+            include_ex_staff=show_ex_staff_flag,
+            email_domains=frozenset(
+                _company_email_domain_set(list((company or {}).get("email_domains") or []))
+            ),
+            department=visible_department,
+            search=q,
+            custom_fields={str(item["name"]): item for item in custom_field_definitions},
         )
+        sorts = [*staff_directory.STAFF_SORTS]
+        if is_super_admin:
+            sorts.append(staff_directory.PORTAL_LAST_LOGIN_SORT)
+        sorts.extend(staff_directory.CUSTOM_SORT_PREFIX + name for name in filters.custom_fields)
+        nobody_visible = own_department_only and not visible_department
+        listing = ListPage(
+            "/staff",
+            filters={
+                "q": q, "enabled": enabled_value if enabled_filter is not None else None,
+                "department": None if own_department_only else department_filter,
+                "show_ex_staff": "1" if show_ex_staff_flag else None,
+            },
+            sorts=sorts, sort=sort, order=order, default_sort="last-name",
+            page=page, page_size=page_size,
+            total=0 if nobody_visible else await staff_directory.count_staff(filters),
+        )
+        if not nobody_visible:
+            staff_members = await staff_directory.list_staff(
+                filters, **listing.window, include_portal_last_login=is_super_admin
+            )
+        if can_approve_onboarding:
+            # Approvals are listed in full, whichever page or search is showing below.
+            staff_pending_offboarding_requests = await staff_directory.list_staff(
+                staff_directory.StaffFilters(
+                    company_id=company_id, include_ex_staff=show_ex_staff_flag,
+                    custom_fields=filters.custom_fields, awaiting_offboarding_approval=True,
+                )
+            )
+        detailed_members = [*staff_members, *staff_pending_offboarding_requests]
         company_record = await company_repo.get_company_by_id(company_id)
         active_staff_for_offboarding = _filter_staff_for_offboarding_choices(
             await staff_repo.list_active_staff_for_offboarding(company_id),
@@ -544,7 +600,7 @@ async def staff_page(
         workflow_map = await staff_workflow_repo.list_executions_for_staff_ids(
             [
                 int(member["id"])
-                for member in staff_members
+                for member in detailed_members
                 if member.get("id") is not None
             ]
         )
@@ -563,12 +619,12 @@ async def staff_page(
         )
         phone_numbers_by_staff = (
             await staff_phone_numbers_repo.list_for_company(int(company_id))
-            if staff_members
+            if detailed_members
             else {}
         )
         audit_logs_by_staff = await audit_repo.list_recent_by_entity(
             "staff",
-            [int(member["id"]) for member in staff_members if member.get("id") is not None],
+            [int(member["id"]) for member in detailed_members if member.get("id") is not None],
         )
         approver_ids_by_staff = {
             staff_id: _requested_approver_ids(entries)
@@ -577,7 +633,7 @@ async def staff_page(
         approvers = await user_repo.get_users_by_ids(
             {approver for ids in approver_ids_by_staff.values() for approver in ids}
         )
-        for member in staff_members:
+        for member in detailed_members:
             member["phone_numbers"] = staff_phone_numbers_repo.with_primary(
                 phone_numbers_by_staff.get(int(member.get("id") or 0), []),
                 member.get("mobile_phone"),
@@ -736,56 +792,6 @@ async def staff_page(
                     )
             else:
                 member["onboarding_pending_details"] = None
-        company_email_domains = list((company or {}).get("email_domains") or [])
-        staff_pending_offboarding_requests = [
-            member
-            for member in staff_members
-            if str(member.get("account_action") or "").strip().lower()
-            == "offboard requested"
-            or str(member.get("onboarding_status") or "").strip().lower()
-            == staff_onboarding_workflow_service.STATE_OFFBOARDING_AWAITING_APPROVAL
-        ]
-        staff_members = [
-            member
-            for member in staff_members
-            if _staff_member_matches_company_email_domains(
-                member, company_email_domains
-            )
-        ]
-        if not is_super_admin and staff_permission == 1:
-            user_email = (user.get("email") or "").lower()
-            current_staff = next(
-                (
-                    member
-                    for member in staff_members
-                    if (member.get("email") or "").lower() == user_email
-                ),
-                None,
-            )
-            user_department = (current_staff or {}).get("department")
-            if user_department:
-                staff_members = [
-                    member
-                    for member in staff_members
-                    if member.get("department")
-                    and member["department"].lower() == user_department.lower()
-                ]
-            else:
-                staff_members = []
-        else:
-            if department_filter:
-                staff_members = [
-                    member
-                    for member in staff_members
-                    if (member.get("department") or "") == department_filter
-                ]
-            departments = sorted(
-                {
-                    str(member.get("department"))
-                    for member in staff_members
-                    if member.get("department")
-                }
-            )
 
     extra = {
         "title": "Staff",
@@ -806,6 +812,10 @@ async def staff_page(
             list[dict[str, Any]],
             _serialise_for_json(staff_pending_offboarding_requests),
         ),
+        "staff_filters": listing.filters,
+        "staff_paging": listing.paging,
+        "staff_sort": listing.sorting,
+        "staff_list_query": listing.query,
         "enabled_filter": enabled_value,
         "department_filter": department_filter,
         "show_ex_staff": show_ex_staff_flag,
@@ -5342,7 +5352,10 @@ async def set_staff_enabled(request: Request):
             status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
         )
     await staff_repo.set_enabled(staff_id, enabled)
-    return RedirectResponse(url="/staff", status_code=status.HTTP_303_SEE_OTHER)
+    query = submitted_query(form.get("list_query"), _STAFF_LIST_FIELDS)
+    return RedirectResponse(
+        url="/staff" + ("?" + query if query else ""), status_code=status.HTTP_303_SEE_OTHER
+    )
 
 
 async def verify_staff_member(staff_id: int, request: Request):

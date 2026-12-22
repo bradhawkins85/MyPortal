@@ -127,7 +127,7 @@ from app.core.config import get_settings, get_templates_config
 from app.core.database import DatabaseTimeoutError, db
 from app.core.env_reload import EnvReloader, poll_seconds_from_env
 from app.core.event_log_database import event_log_db
-from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage, submitted_query
 from app.core.local_time import register as register_local_time_helpers
 from app.core.request_cache import RequestCacheMiddleware
 from app.core.stats_database import stats_db
@@ -8617,9 +8617,10 @@ async def admin_users_page(
 async def _users_list_url(request: Request) -> str:
     """Return the page of the user list that a row action was submitted from."""
 
-    submitted = str((await request.form()).get("list_query") or "")
-    allowed = {"q", "microsoft", "ai", "page", "page_size", "sort", "order"}
-    query = urlencode([pair for pair in parse_qsl(submitted) if pair[0] in allowed])
+    query = submitted_query(
+        (await request.form()).get("list_query"),
+        {"q", "microsoft", "ai", "page", "page_size", "sort", "order"},
+    )
     # flash_redirect decodes the address once, so encode it once more here or a
     # search containing "&" would come back cut short.
     return "/admin/users" + ("?" + query.replace("%", "%25") if query else "")
