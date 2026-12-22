@@ -505,10 +505,16 @@ def test_invoke_ollama_supports_llamacpp_openai_compatible_endpoint(monkeypatch)
 def test_chat_completion_max_tokens_leaves_room_for_llamacpp_reasoning():
     # A reasoning model on llama.cpp spent all 600 triage tokens thinking and
     # returned empty content with finish_reason="length".
-    assert modules._chat_completion_max_tokens("llamacpp", 600) == modules._LLAMACPP_MIN_MAX_TOKENS
-    assert modules._chat_completion_max_tokens("llamacpp", 4096) == 4096
-    assert modules._chat_completion_max_tokens("openai", 600) == 600
-    assert modules._chat_completion_max_tokens("llamacpp", "bad") == "bad"
+    def limit(provider, requested):
+        return modules.llm_request.chat_body(
+            {"max_tokens": requested}, provider=provider, model="gemma4:e2b", prompt="Hi",
+            images=[], base_url="http://llama.local", streaming=False,
+        )["max_tokens"]
+
+    assert limit("llamacpp", 600) == 2048
+    assert limit("llamacpp", 4096) == 4096
+    assert limit("openai", 600) == 600
+    assert limit("llamacpp", "bad") == 4096
 
 
 def test_invoke_ollama_raises_llamacpp_max_tokens_floor(monkeypatch):
@@ -534,7 +540,7 @@ def test_invoke_ollama_raises_llamacpp_max_tokens_floor(monkeypatch):
         {"prompt": "Hi", "max_tokens": 600, "format": "json"},
     ))
 
-    assert client_factory.captured_kwargs["json"]["max_tokens"] == modules._LLAMACPP_MIN_MAX_TOKENS
+    assert client_factory.captured_kwargs["json"]["max_tokens"] == 2048
 
 def test_invoke_ollama_records_event_failure(monkeypatch):
     async def fake_enqueue_event(**kwargs):

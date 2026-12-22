@@ -1,0 +1,7 @@
+{
+  "guid": "67cd5e37-42af-4850-a607-1c5bac3f5ed6",
+  "occurred_at": "2026-12-22T18:36Z",
+  "change_type": "Improvement",
+  "summary": "Answers people are waiting for now go ahead of background AI work, and brief AI server failures are tried again before being reported.",
+  "content_hash": "e4f3597f9be57e2ebdfb1bc4b0980618c104bfdd0ab1facfac1dbdc0740de715"
+}

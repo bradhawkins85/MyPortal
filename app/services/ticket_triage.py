@@ -25,7 +25,7 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_triage as triage_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import users as users_repo
-from app.services import ai_consent, ai_outcomes
+from app.services import ai_consent, ai_json, ai_outcomes
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_triage"
@@ -210,21 +210,25 @@ async def triage_ticket(ticket_id: int, *, force: bool = False) -> dict[str, Any
     prompt = build_triage_prompt(
         ticket_id, records, categories=categories, priorities=priorities, duplicate_ids=candidates
     )
-    result = await modules_service.trigger_module(
-        "ollama",
-        {"prompt": prompt, "temperature": 0.1, "max_tokens": 600, "format": "json", "usage_feature": FEATURE},
-        background=False,
-    )
-    if not modules_service.module_result_succeeded(result):
-        await triage_repo.save(ticket_id, {"status": "failed", "error": "The AI model could not triage this ticket."})
-        return await triage_repo.get(ticket_id)
     try:
-        parsed = parse_triage(
-            result.get("response"), categories=categories, priorities=priorities, duplicate_ids=candidates
+        result, parsed = await ai_json.ask(
+            {"prompt": prompt, "temperature": 0.1, "max_tokens": 600, "usage_feature": FEATURE},
+            lambda response: parse_triage(
+                response, categories=categories, priorities=priorities, duplicate_ids=candidates
+            ),
+            schema=ai_json.shape(
+                category=ai_json.one_of(categories, optional=True),
+                priority=ai_json.one_of(priorities, optional=True),
+                duplicate_of=ai_json.one_of(candidates, optional=True),
+                missing_info=ai_json.STRINGS,
+            ),
         )
-    except ValueError as exc:
+    except ai_json.InvalidAnswer as exc:
         log_error("AI triage returned an invalid answer", ticket_id=ticket_id, error=str(exc))
         await triage_repo.save(ticket_id, {"status": "failed", "error": "The AI model returned an invalid answer."})
+        return await triage_repo.get(ticket_id)
+    if parsed is None:
+        await triage_repo.save(ticket_id, {"status": "failed", "error": "The AI model could not triage this ticket."})
         return await triage_repo.get(ticket_id)
 
     assignee = None

@@ -25,6 +25,7 @@ from typing import Any, Mapping
 from loguru import logger
 
 from app.repositories import llm_feature_tiers as tiers_repo
+from app.services.llm_request import PROVIDERS
 
 FAST = "fast"
 STANDARD = "standard"
@@ -44,6 +45,21 @@ OWN_PROVIDER_FEATURES = frozenset({
     "marketing_assistant",
 })
 UNROUTED_FEATURES = NON_CHAT_FEATURES | OWN_PROVIDER_FEATURES
+
+# Functions a person is waiting for; their requests go before background work.
+INTERACTIVE_FEATURES = frozenset({
+    "agent",
+    "agent_actions",
+    "agent_follow_up",
+    "ticket_reply_suggestions",
+    "ticket_time_entry_drafts",
+    "knowledge_base_search",
+    "reporting_ai_query",
+    "product_descriptions",
+    "rmm_script_summaries",
+    "report_summaries",
+    "matrix_waiting_assistant",
+})
 
 DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
@@ -164,7 +180,7 @@ def fallback_settings(settings: Mapping[str, Any]) -> dict[str, Any] | None:
     if not (model or base_url):
         return None
     provider = str(settings.get("fallback_provider") or "").strip().lower()
-    if provider not in {"ollama", "openai", "llamacpp"}:
+    if provider not in PROVIDERS:
         provider = str(settings.get("provider") or "ollama").strip().lower() or "ollama"
     return {
         "provider": provider,

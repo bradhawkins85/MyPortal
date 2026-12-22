@@ -23,7 +23,7 @@ from typing import Any, Mapping, Sequence
 from app.core.logging import log_error
 from app.repositories import ticket_risk as risk_repo
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
+from app.services import ai_consent, ai_json
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_sentiment"
@@ -205,18 +205,18 @@ async def check_sentiment(queue: Sequence[Mapping[str, Any]], *, limit: int = SE
         text = modules_service._ai_prompt_ticket_text(latest.get("body"), limit=2000)
         if not text.strip():
             continue
-        result = await modules_service.trigger_module(
-            "ollama",
-            {"prompt": build_sentiment_prompt(ticket_id, text), "temperature": 0.0, "max_tokens": 120,
-             "format": "json", "usage_feature": FEATURE},
-            background=False,
-        )
         checked += 1
-        if not modules_service.module_result_succeeded(result):
-            continue
         try:
-            sentiment, reason = parse_sentiment(result.get("response"))
-        except ValueError:
+            _, mood = await ai_json.ask(
+                {"prompt": build_sentiment_prompt(ticket_id, text), "temperature": 0.0, "max_tokens": 120,
+                 "usage_feature": FEATURE},
+                parse_sentiment,
+                schema=ai_json.shape(sentiment=ai_json.one_of(SENTIMENTS), reason=ai_json.STRING),
+            )
+        except ai_json.InvalidAnswer:
             continue
+        if mood is None:
+            continue
+        sentiment, reason = mood
         await risk_repo.save_sentiment(ticket_id, int(latest["id"]), sentiment, reason or None)
     return checked

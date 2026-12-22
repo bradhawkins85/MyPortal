@@ -54,6 +54,39 @@ provider. When a request to the main provider fails it is sent once to the
 fallback. A streamed answer that has already started showing is not retried.
 Both attempts appear in the webhook monitor and in the usage figures.
 
+Brief failures (the server is busy, restarting or limiting requests) are tried
+again first: up to twice for background work and once when a person is waiting.
+A request that ran out of time is not repeated.
+
+### Providers
+
+| `OLLAMA_PROVIDER` | Service | Key |
+|---|---|---|
+| `ollama` | A local Ollama server | None |
+| `llamacpp` | A llama.cpp server | Optional `OPENAI_API_KEY` |
+| `openai` | OpenAI, or a gateway that copies its API | `OPENAI_API_KEY` |
+| `anthropic` | Claude | `ANTHROPIC_API_KEY` |
+
+For Claude, set `OLLAMA_MODEL` to a Claude model; when it is still a local
+model's name, `claude-opus-5-6` is used. Anthropic keeps requests to some models
+(including this one) for 30 days, so check that suits your privacy policy. A
+smaller model such as `claude-haiku-5-5` in `OLLAMA_FAST_MODEL` costs much less
+for tags and triage. If Claude declines a request, Anthropic tries its suggested
+alternative Claude model before MyPortal reports a failure. Instructions that
+repeat between requests are cached, which lowers the cost.
+
+If a server refuses an option such as a temperature or a JSON schema, MyPortal
+sends the request again without it and leaves it out until the next restart.
+
+### Speed
+
+| Setting | Effect |
+|---|---|
+| `LLM_MAX_CONCURRENT` | Requests each MyPortal process sends at once (default 4, `0` for no limit). People waiting for an answer go before background work, which always leaves one place free |
+| `OLLAMA_KEEP_ALIVE` | How long Ollama keeps the model loaded (default `30m`). A shorter time frees graphics memory sooner |
+| `OLLAMA_REQUEST_TIMEOUT_SECONDS` | Longest wait for an answer (default 120) |
+| `OLLAMA_FAST_TIMEOUT_SECONDS`, `OLLAMA_REASONING_TIMEOUT_SECONDS` | The same for one tier (defaults 60 and 300) |
+
 ### Context size (Ollama)
 
 Ollama silently drops the start of a prompt that does not fit its context

@@ -28,7 +28,7 @@ from app.core.logging import log_error
 from app.repositories import companies as companies_repo
 from app.repositories import company_memberships as membership_repo
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
+from app.services import ai_consent, ai_json
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "agent_actions"
@@ -237,24 +237,29 @@ async def propose(query: str, user: Mapping[str, Any], *, ticket_ids: Sequence[i
         "request", "technician request", {"text": str(query)[:1000]},
         "Use only to decide which ticket actions the technician asked for",
     )
-    modules_service = _modules()
-    result = await modules_service.trigger_module(
-        "ollama",
-        {
-            "prompt": build_action_prompt(record, tickets, statuses),
-            "temperature": 0.0,
-            "max_tokens": 500,
-            "format": "json",
-            "usage_feature": FEATURE,
-        },
-        background=False,
+    action_shape = ai_json.shape(
+        type=ai_json.one_of(ACTION_TYPES),
+        ticket_id=ai_json.one_of(tickets),
+        status=ai_json.one_of(sorted(statuses), optional=True),
+        priority=ai_json.one_of(PRIORITIES, optional=True),
+        minutes={"type": ["integer", "null"]},
+        text={"type": ["string", "null"]},
     )
-    if not modules_service.module_result_succeeded(result):
-        return []
     try:
-        actions = parse_actions(result.get("response"), set(tickets), statuses)
-    except ValueError as exc:
+        _, actions = await ai_json.ask(
+            {
+                "prompt": build_action_prompt(record, tickets, statuses),
+                "temperature": 0.0,
+                "max_tokens": 500,
+                "usage_feature": FEATURE,
+            },
+            lambda response: parse_actions(response, set(tickets), statuses),
+            schema=ai_json.shape(actions={"type": "array", "items": action_shape}),
+        )
+    except ai_json.InvalidAnswer as exc:
         log_error("Agent returned invalid ticket actions", error=str(exc))
+        return []
+    if not actions:
         return []
     user_id = int(user["id"])
     return [

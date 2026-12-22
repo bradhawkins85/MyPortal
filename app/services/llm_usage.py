@@ -192,6 +192,21 @@ FEATURES: tuple[LLMFeature, ...] = (
         ),
     ),
     LLMFeature(
+        "call_participants", "Caller names",
+        "Reads the names people give at the start of a recorded call.",
+        callers=(("app.services.call_participants", "extract_participant_names"),),
+    ),
+    LLMFeature(
+        "ai_ticket_matching", "Call and booking ticket matching",
+        "Finds the ticket a recorded call or booking is about.",
+        callers=(("app.services.ai_ticket_matching", "_ask_ai"),),
+    ),
+    LLMFeature(
+        "kb_drafts", "Knowledge base drafts",
+        "Drafts a knowledge base article from resolved tickets.",
+        callers=(("app.services.kb_drafts", "_generate"),),
+    ),
+    LLMFeature(
         SPEECH_TRANSCRIPTION_FEATURE, "Speech transcription",
         "Transcribes call recordings, ticket voicemail attachments and voice monitor calls.",
     ),
@@ -301,10 +316,10 @@ def infer_feature_from_stack() -> str | None:
                 return key
         infrastructure = module in {
             __name__, "app.services.module_dispatch",
-            "app.services.module_runtime",
+            "app.services.module_runtime", "app.services.ai_json", "app.services.llm_queue",
         } or (module == "app.services.modules" and names[0] in {
             "trigger_module", "_invoke_ollama", "_invoke_ollama_once",
-            "invoke_llm_with_settings",
+            "_send_ai_request", "_ask_ai_action", "invoke_llm_with_settings",
         })
         if fallback is None and module.startswith("app.") and not infrastructure:
             fallback = f"{module}.{names[0]}"
