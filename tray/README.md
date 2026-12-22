@@ -184,7 +184,7 @@ the PFX, password, base64 file, or generated certificate to this repository.
 # building on Linux/macOS, see wixtoolset/issues#7154). The Makefile
 # automatically passes `-acceptEula wix7` to satisfy the FireGiant OSMF
 # EULA (https://docs.firegiant.com/wix/osmf/).
-# Requires dist/windows/chat-shell/ from build-chat-shell-win.
+# The chat shell is not part of the MSI; see "Windows chat app download".
 make build-msi          # produces dist/windows/myportal-tray.msi
 
 # macOS .pkg (requires pkgbuild/productbuild — macOS only)
@@ -221,7 +221,7 @@ three-tier launch strategy:
 
 | Tier | Method | Isolation |
 |------|--------|-----------|
-| 1 | **Dedicated chat shell** (`myportal-tray-chat`) | Full — Electron `persist:myportal-tray-chat` session partition, completely separate from all browsers; Windows installs use an unpacked Electron runtime so DLL/EXE payloads persist under `%ProgramFiles%\MyPortalTray\chat-shell` instead of extracting to `%TEMP%` on each launch |
+| 1 | **Dedicated chat shell** (`myportal-tray-chat`) | Full — Electron `persist:myportal-tray-chat` session partition, completely separate from all browsers; on Windows the tray service downloads it when chat is enabled (see below) |
 | 2 | Chromium-based browser in `--app=` mode with `--user-data-dir` isolation | Partial — separate profile but same browser binary |
 | 3 | Default system browser | None — shares user's browser session |
 
@@ -232,11 +232,32 @@ controls this behaviour:
 |-------|-----------|
 | `""` / `"app"` (default) | Try tier 1 → 2 → 3 in order |
 | `"browser"` | Skip directly to tier 3 (rollout safety valve) |
-| `"shell"` | Require tier 1; warn and abort if the shell is absent (no silent fallback) |
+| `"shell"` | Use tier 1. On Windows, tier 2 is used until the chat shell has been downloaded; macOS warns and aborts if it is absent |
 
 The chat shell binary is installed to:
-- **Windows**: `%ProgramFiles%\MyPortalTray\chat-shell\myportal-tray-chat.exe` (current unpacked Electron install) or `%ProgramFiles%\MyPortalTray\myportal-tray-chat.exe` (legacy single-file install fallback)
+- **Windows**: `%ProgramFiles%\MyPortalTray\chat-app\<build>\myportal-tray-chat.exe`, with `chat-app\current.json` naming the build in use
 - **macOS**: `/Library/MyPortal/Tray/myportal-tray-chat.app/Contents/MacOS/myportal-tray-chat`
+
+### Windows chat app download
+
+The MSI does not include the chat shell, which made up most of its size. The
+*Build MSI* workflow publishes it as `myportal-tray-chat-windows.zip`, signed
+like every other release asset, and MyPortal caches it with the installers.
+
+`internal/chatapp` (run by `chatAppLoop` in the service) then:
+
+1. waits a random time of up to 15 minutes once chat is enabled, so a fleet
+   does not download at once, and checks again about every 6 hours;
+2. asks `GET /api/tray/chat-app` for the build on offer, and stops if its
+   `build_id` is already installed. The build ID hashes the files the chat
+   shell is built from, so most tray releases need no new download;
+3. verifies the SHA-256 and release signature before unpacking, and refuses a
+   release older than the installed one;
+4. unpacks into its own folder, then switches `current.json` to it.
+
+Devices in `browser` mode do not download it. An installed copy is kept, and
+kept up to date, when chat is turned off. Uninstalling runs
+`myportal-tray-service.exe remove-chat-app` to delete it.
 
 ## Classic Outlook signatures
 

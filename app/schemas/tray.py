@@ -190,12 +190,23 @@ class TrayConfigResponse(BaseModel):
     # Controls how the tray client opens chat windows.
     # "" or "app" (default) = dedicated chat shell / browser app-mode.
     # "browser" = always open in the default system browser.
-    # "shell"   = require the dedicated chat shell; no browser fallback.
+    # "shell"   = use the dedicated chat shell. Windows devices use a browser
+    #             app window until they have downloaded it.
     chat_client_mode: Optional[str] = None
     network_scanner_enabled: bool = False
     network_scan_interval_minutes: int = 360
     network_scan_wan_cidrs: list[str] = Field(default_factory=list)
     network_scan_local_cidrs: list[str] = Field(default_factory=list)
+
+
+class TrayChatAppResponse(BaseModel):
+    """The signed Windows chat app build this server offers to devices."""
+
+    version: str
+    build_id: str = Field(description="Changes only when the chat app itself changes")
+    sha256: str
+    signature: str = Field(description="Release key signature the device verifies")
+    download_path: str
 
 
 class TrayOutlookSignaturesRequest(BaseModel):

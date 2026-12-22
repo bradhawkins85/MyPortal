@@ -1,0 +1,110 @@
+# Builds the Windows tray installer for pull requests that change the tray app,
+# and installs, upgrades and removes it on the runner. The Build MSI workflow
+# only runs for a published release, which is too late to find a broken build.
+# Nothing here is signed or published.
+
+name: Tray Windows check
+
+on:
+  pull_request:
+    paths:
+      - 'tray/**'
+      - '.github/workflows/tray-windows-check.yml'
+      - '.github/workflows/build-msi.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tray-windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build and install the Windows tray
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: tray
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tray/go.mod
+          cache-dependency-path: tray/go.sum
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install WiX v7
+        run: dotnet tool install --global wix --version "7.*"
+
+      - name: Bundle health check sensor library
+        env:
+          SENSOR_ARCH: amd64
+        run: python sensor-bundle/build.py
+
+      - name: Test the chat app download
+        run: go test -tags nowebview -count=1 ./internal/chatapp ./internal/api ./internal/updater ./internal/release
+
+      - name: Test the chat app schedule
+        run: go test -tags nowebview -count=1 -run ChatApp ./service
+
+      - name: Build two installer versions
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist\windows | Out-Null
+          go build -o dist\windows\myportal-tray-service.exe .\service
+          if ($LASTEXITCODE) { throw 'go build service failed' }
+          go build -tags nowebview -ldflags '-H windowsgui' -o dist\windows\myportal-tray-ui.exe .\ui
+          if ($LASTEXITCODE) { throw 'go build ui failed' }
+          $binDir = (Resolve-Path dist\windows).Path
+          foreach ($version in '1.0.0', '1.0.1') {
+            wix build -acceptEula wix7 installer\windows\myportal-tray.wxs -arch x64 `
+              -d "BinDir=$binDir" -d "ProductVersion=$version" -o "dist\check-$version.msi"
+            if ($LASTEXITCODE) { throw "wix build $version failed" }
+          }
+          $sizeMb = [math]::Round((Get-Item dist\check-1.0.0.msi).Length / 1MB, 1)
+          "Installer size without the chat app: $sizeMb MB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          if ($sizeMb -gt 60) { throw 'The installer is larger than expected.' }
+
+      - name: Install, upgrade and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Msi([string[]]$Arguments) {
+            $log = Join-Path $env:RUNNER_TEMP 'msi.log'
+            $p = Start-Process msiexec.exe -ArgumentList ($Arguments + '/qn', '/norestart', '/l*v', $log) -Wait -PassThru
+            if ($p.ExitCode -ne 0) {
+              Get-Content $log -Tail 80
+              throw "msiexec $($Arguments -join ' ') exited with $($p.ExitCode)"
+            }
+          }
+          $old = (Resolve-Path dist\check-1.0.0.msi).Path
+          $new = (Resolve-Path dist\check-1.0.1.msi).Path
+          $install = Join-Path $env:ProgramFiles 'MyPortalTray'
+          $chat = Join-Path $install 'chat-app'
+
+          Invoke-Msi '/i', $old, 'MYPORTAL_URL=https://portal.invalid', 'ENROL_TOKEN=check'
+          # Stand in for a chat app the service downloaded.
+          New-Item -ItemType Directory -Force -Path (Join-Path $chat 'build') | Out-Null
+          Set-Content (Join-Path $chat 'build\file.txt') 'x'
+
+          Invoke-Msi '/i', $new
+          if (-not (Test-Path (Join-Path $chat 'build\file.txt'))) { throw 'The upgrade removed the chat app.' }
+
+          Invoke-Msi '/x', $new
+          if (Test-Path $install) {
+            Get-ChildItem -Recurse $install | Select-Object -ExpandProperty FullName
+            if (Test-Path $chat) { throw 'Uninstalling left the chat app behind.' }
+          }
