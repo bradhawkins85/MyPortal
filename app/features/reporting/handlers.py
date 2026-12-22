@@ -159,11 +159,14 @@ async def _require_reporting_access(request: Request):
     if redirect:
         return None, False, redirect
     is_super_admin = bool(user.get("is_super_admin"))
-    is_tech = await _main()._is_helpdesk_technician(user, request)
-    if not (is_super_admin or is_tech):
+    if not (
+        is_super_admin
+        or await _main()._is_helpdesk_technician(user, request)
+        or await _main()._has_menu_page_access(request, user, "menu.reporting")
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Reporting access requires super admin or helpdesk technician privileges.",
+            detail="Reporting access requires the Reporting permission.",
         )
     return user, is_super_admin, None
 

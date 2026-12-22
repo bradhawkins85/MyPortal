@@ -36,14 +36,27 @@ def _warn_unscoped_api_key(record: dict) -> None:
 
 
 def require_api_key_company_access(record: dict, company_id: int) -> None:
-    allowed_company_ids = {
-        int(value) for value in record.get("allowed_company_ids") or []
-    }
-    if company_id not in allowed_company_ids:
+    if company_id not in api_key_company_ids(record):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="API key not permitted for this company",
         )
+
+
+def api_key_company_ids(record: dict | None) -> set[int]:
+    """Return the companies a key is limited to (empty = no company limit)."""
+    return {int(value) for value in (record or {}).get("allowed_company_ids") or []}
+
+
+def enforce_api_key_company_limit(record: dict | None, company_id: int) -> None:
+    """Refuse a company-limited key on another company's data.
+
+    Every API-key route that touches company data must call this. Keys created
+    without a company limit keep access to every company; use
+    :func:`require_api_key_company_access` where a limit is mandatory.
+    """
+    if record and api_key_company_ids(record):
+        require_api_key_company_access(record, company_id)
 
 
 async def _resolve_api_key_record(request: Request, record: dict) -> dict:

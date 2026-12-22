@@ -3268,19 +3268,28 @@ async def webhook_start_incident(request: Request):
             detail="api_key is required"
         )
 
-    from app.api.dependencies.api_keys import _lookup_api_key
+    from app.api.dependencies.api_keys import _lookup_api_key, enforce_api_key_company_limit
 
     try:
-        await _lookup_api_key(request, api_key)
+        api_key_record = await _lookup_api_key(request, api_key)
+        # Check and use the same integer: MySQL would read "2abc" as company 2.
+        try:
+            company_id = int(company_id)
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="company_id must be a number",
+            ) from None
+        enforce_api_key_company_limit(api_key_record, company_id)
     except HTTPException as exc:
         await webhook_monitor.log_incoming_webhook(
-            name="BCP Incident Webhook - Invalid API key",
+            name="BCP Incident Webhook - Rejected",
             source_url=source_url,
             payload=log_payload,
             headers=request_headers,
             response_status=exc.status_code,
             response_body=str(exc.detail),
-            error_message="API key rejected",
+            error_message=str(exc.detail),
         )
         raise
     
