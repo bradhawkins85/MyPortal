@@ -181,17 +181,7 @@ jobs:
       # chat app is built from, so devices skip releases that did not change it.
       - name: Package Windows chat app
         shell: pwsh
-        run: |
-          $sources = 'main.js', 'preload.js', 'package.json', 'package-lock.json'
-          $hashes = $sources | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath "chat-shell\$_").Hash.ToLowerInvariant() }
-          $bytes = [System.Text.Encoding]::ASCII.GetBytes($hashes -join "`n")
-          $buildId = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-          Set-Content -LiteralPath dist\windows\chat-shell\build-id.txt -Value $buildId -Encoding ascii
-          Add-Type -AssemblyName System.IO.Compression.ZipFile
-          $source = (Resolve-Path dist\windows\chat-shell).Path
-          $zip = Join-Path (Resolve-Path dist\windows).Path 'myportal-tray-chat-windows.zip'
-          [System.IO.Compression.ZipFile]::CreateFromDirectory(
-            $source, $zip, [System.IO.Compression.CompressionLevel]::SmallestSize, $false)
+        run: ./chat-shell/package-windows.ps1 -ChatShellDir dist/windows/chat-shell -Output dist/windows/myportal-tray-chat-windows.zip
 
       - name: Build MSI
         shell: pwsh

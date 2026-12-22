@@ -40,6 +40,13 @@ jobs:
           go-version-file: tray/go.mod
           cache-dependency-path: tray/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tray/chat-shell/package-lock.json
+
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -55,6 +62,22 @@ jobs:
 
       - name: Test the chat app download
         run: go test -tags nowebview -count=1 ./internal/chatapp ./internal/api ./internal/updater ./internal/release
+
+      - name: Build and package the chat app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location chat-shell
+          npm ci
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm run build:win
+          if ($LASTEXITCODE) { throw 'npm run build:win failed' }
+          Pop-Location
+          ./chat-shell/package-windows.ps1 -ChatShellDir chat-shell/dist/win-unpacked -Output dist/chat.zip
+
+      - name: Install the packaged chat app the way a device does
+        env:
+          CHAT_APP_ZIP: ${{ github.workspace }}/tray/dist/chat.zip
+        run: go test -count=1 -v -run TestInstallsTheReleasePackage ./internal/chatapp
 
       - name: Test the chat app schedule
         run: go test -tags nowebview -count=1 -run ChatApp ./service

@@ -201,3 +201,30 @@ func TestUnavailableAndDamagedInstalls(t *testing.T) {
 		t.Fatal("accepted an invalid build ID from disk")
 	}
 }
+
+// TestInstallsTheReleasePackage installs the real zip that the Tray Windows
+// check workflow built with chat-shell/package-windows.ps1.
+func TestInstallsTheReleasePackage(t *testing.T) {
+	path := os.Getenv("CHAT_APP_ZIP")
+	if path == "" {
+		t.Skip("CHAT_APP_ZIP is not set")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open(buildIDFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := io.ReadAll(f)
+	dir := t.TempDir()
+	in := &Installer{Source: offer(signingKey(t), "1.0.0", strings.TrimSpace(string(id)), body), InstallDir: dir}
+	if changed, err := in.Sync(context.Background()); err != nil || !changed || Executable(dir) == "" {
+		t.Fatalf("changed=%v err=%v executable=%q", changed, err, Executable(dir))
+	}
+}
