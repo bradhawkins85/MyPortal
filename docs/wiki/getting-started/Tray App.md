@@ -700,8 +700,10 @@ scripts' output.
 
 Every release asset the tray app installs (the tray MSI, pkg and Linux
 tarball, the Windows and macOS chat apps, and the six RMM agent builds) is signed by the **Sign release**
-workflow (`.github/workflows/sign-release.yml`). The workflow waits until the
-release's builds are uploaded, then asks a maintainer to approve the
+workflow (`.github/workflows/sign-release.yml`). The workflow starts when
+each release build (MSI, macOS installer, Linux tray, RMM agent) finishes, so
+it never takes a runner the builds need. Once the last build has uploaded its
+files, it asks a maintainer to approve the
 `release-signing` environment, which holds the Ed25519 private key as the
 `RELEASE_SIGNING_KEY` secret. It uploads an `<asset>.sig` file next to each
 asset.
@@ -727,8 +729,9 @@ What this means in practice:
 - A version you publish must point at a signed release installer, such as one
   from the **Installers on this server** list. Devices refuse any other
   installer.
-- If a run is missing a build, run **Sign release** again for that tag from
-  the Actions tab once the build is uploaded.
+- If a build fails, nothing is signed until every build is uploaded. Re-run
+  the failed build, or run **Sign release** for that tag from the Actions
+  tab, which signs whatever is uploaded and reports what is missing.
 - To replace the key, generate a new one, update
   `release-public-key.pem` and the secret together, and release a tray
   version signed with the *old* key first, so devices move to a build that

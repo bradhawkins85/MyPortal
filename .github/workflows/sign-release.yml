@@ -21,9 +21,19 @@
 
 name: Sign release
 
+# Runs when a release build finishes rather than when the release is
+# published, so it never holds a runner while the builds it signs are still
+# queued. Each finished build checks the release; the one that completes the
+# set of assets starts the signing job. A release whose build failed is
+# signed by running this workflow by hand for the tag once it is uploaded.
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows:
+      - Build MSI
+      - Build macOS Installer
+      - Build Linux Tray
+      - Build RMM agent
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag_name:
@@ -34,8 +44,15 @@ on:
 permissions:
   contents: read
 
+# One signing run per tag at a time; a later run then sees the signatures
+# and skips instead of asking for a second approval.
+concurrency:
+  group: sign-release-${{ github.event.workflow_run.head_branch || inputs.tag_name }}
+  cancel-in-progress: false
+
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+  # For a build started by a release, head_branch is the release tag.
+  TAG: ${{ github.event.workflow_run.head_branch || inputs.tag_name }}
   ASSETS: >-
     myportal-tray.msi
     myportal-tray-chat-windows.zip
@@ -52,41 +69,62 @@ env:
     myportal-rmm-linux-arm64
 
 jobs:
-  wait:
-    name: Wait for the release builds
+  check:
+    name: Check the release builds
+    # Builds of pushes and pull requests have no release to sign.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'release'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
     steps:
-      - name: Wait until every build is uploaded
+      - name: Check every build is uploaded
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'; then
             echo "Invalid tag: $TAG" >&2
             exit 1
           fi
-          deadline=$(( $(date +%s) + 140 * 60 ))
-          while :; do
-            present=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-            missing=""
-            for name in $ASSETS; do
-              grep -Fxq "$name" <<<"$present" || missing="$missing $name"
-            done
-            if [ -z "$missing" ]; then
-              echo "All builds are uploaded."
-              exit 0
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # Run by hand: sign whatever is uploaded now.
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          listing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | [.name, .updated_at] | @tsv')
+          updated() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' <<<"$listing"; }
+          missing=""
+          stale=""
+          for name in $ASSETS; do
+            asset_time=$(updated "$name")
+            if [ -z "$asset_time" ]; then
+              missing="$missing $name"
+              continue
             fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::warning::Still missing after 140 minutes:$missing. Signing what is there; run this workflow again for $TAG once the rest are uploaded."
-              exit 0
+            sig_time=$(updated "$name.sig")
+            # ISO 8601 UTC times compare correctly as strings.
+            if [ -z "$sig_time" ] || [[ "$sig_time" < "$asset_time" ]]; then
+              stale="$stale $name"
             fi
-            echo "Waiting for:$missing"
-            sleep 60
           done
+          if [ -n "$missing" ]; then
+            echo "::notice::Not signing $TAG yet, still waiting for:$missing. The build that uploads the last of them starts signing."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$stale" ]; then
+            echo "::notice::Every build of $TAG is already signed."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "All builds of $TAG are uploaded; to sign:$stale"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
 
   sign:
     name: Sign
-    needs: wait
+    needs: check
+    if: needs.check.outputs.ready == 'true'
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -110,10 +148,18 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
 
+          # Run from a finished build, this workflow runs on the default
+          # branch, so read the key and source from the commit the tag names.
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if ! printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "Could not resolve $TAG to a commit." >&2
+            exit 1
+          fi
+
           # Refuse to sign with a key the agents would not accept.
           openssl pkey -in "$key" -pubout > "$work/pub.pem"
           built_in=$(gh api -H "Accept: application/vnd.github.raw" \
-            "repos/$GITHUB_REPOSITORY/contents/tray/internal/release/release-public-key.pem?ref=$GITHUB_SHA")
+            "repos/$GITHUB_REPOSITORY/contents/tray/internal/release/release-public-key.pem?ref=$commit")
           if [ "$(cat "$work/pub.pem")" != "$built_in" ]; then
             echo "RELEASE_SIGNING_KEY does not match the public key in tray/internal/release/release-public-key.pem." >&2
             exit 1
@@ -142,11 +188,6 @@ jobs:
 
           # The local build server builds company installers from the tag's
           # source, so sign the commit the tag points at as well.
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
-          if ! printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "Could not resolve $TAG to a commit." >&2
-            exit 1
-          fi
           manifest="$work/source.manifest"
           printf 'myportal-source-v1\ntag=%s\ncommit=%s\n' "$TAG" "$commit" > "$manifest"
           openssl pkeyutl -sign -inkey "$key" -rawin -in "$manifest" -out "$work/source.bin"

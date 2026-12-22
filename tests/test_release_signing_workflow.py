@@ -17,9 +17,32 @@ def test_only_the_approved_job_can_use_the_signing_key():
     users = [name for name, job in jobs.items() if "RELEASE_SIGNING_KEY" in str(job)]
     assert users == ["sign"]
     assert jobs["sign"]["environment"] == "release-signing"
-    assert "environment" not in jobs["wait"]
+    assert "environment" not in jobs["check"]
     # The job holding the key runs no third-party actions.
     assert all("uses" not in step for step in jobs["sign"]["steps"])
+
+
+def test_starts_after_the_builds_instead_of_waiting_beside_them():
+    # A run that polls for uploads holds a runner the builds it waits for need.
+    workflow = _workflow()
+    triggers = workflow[True]  # PyYAML reads the `on:` key as True.
+    assert "release" not in triggers
+    assert triggers["workflow_run"]["types"] == ["completed"]
+    build_names = {
+        yaml.safe_load(path.read_text())["name"]
+        for path in Path(".github/workflows").glob("build-*.yml")
+    }
+    assert set(triggers["workflow_run"]["workflows"]) == build_names
+    assert "workflow_dispatch" in triggers
+    jobs = workflow["jobs"]
+    assert "sleep" not in jobs["check"]["steps"][0]["run"]
+    assert jobs["check"]["timeout-minutes"] <= 5
+    assert "github.event.workflow_run.event == 'release'" in jobs["check"]["if"]
+    assert jobs["sign"]["needs"] == "check"
+    assert jobs["sign"]["if"] == "needs.check.outputs.ready == 'true'"
+    # The key is checked against the tagged source, not the default branch.
+    assert "release-public-key.pem?ref=$commit" in str(jobs["sign"])
+    assert "$GITHUB_SHA" not in str(jobs["sign"])
 
 
 def test_signs_every_asset_the_agents_install():
