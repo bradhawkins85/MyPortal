@@ -1,6 +1,7 @@
 """Service for handling ticket attachment file operations."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -269,8 +270,7 @@ async def save_uploaded_file(
         if actual_mime and actual_mime not in ALLOWED_MIME_TYPES:
             raise ValueError(f"File content type '{actual_mime}' is not allowed")
         
-        with open(file_path, "wb") as f:
-            f.write(contents)
+        await asyncio.to_thread(file_path.write_bytes, contents)
         
         log_info(f"Saved file {secure_filename} ({file_size} bytes) for ticket {ticket_id}")
     except ValueError:
@@ -343,8 +343,7 @@ async def save_file_bytes(
     upload_dir = _get_upload_directory()
     file_path = upload_dir / secure_filename
     try:
-        with open(file_path, "wb") as f:
-            f.write(contents)
+        await asyncio.to_thread(file_path.write_bytes, contents)
         log_info(f"Saved file {secure_filename} ({file_size} bytes) for ticket {ticket_id}")
     except Exception as e:
         log_error(f"Failed to save file: {e}")
@@ -465,7 +464,7 @@ async def embed_ticket_images_for_email(
         if not extension:
             return None
         try:
-            contents = attachment_path(attachment).read_bytes()
+            contents = await asyncio.to_thread(attachment_path(attachment).read_bytes)
         except OSError as exc:
             log_error(
                 "Inline ticket image unavailable for email",
@@ -541,6 +540,11 @@ def attachment_path(attachment: dict[str, Any]) -> Path:
     return path
 
 
+def _stored_content_hash(attachment: dict[str, Any]) -> str | None:
+    path = attachment_path(attachment)
+    return content_hash(path.read_bytes()) if path.exists() else None
+
+
 async def block_attachment(
     attachment: dict[str, Any], *, created_by_user_id: int | None, remove_existing: bool
 ) -> tuple[dict[str, Any], int]:
@@ -548,10 +552,10 @@ async def block_attachment(
     path = attachment_path(attachment)
     if not path.exists():
         raise FileNotFoundError("Attachment file not found")
-    contents = path.read_bytes()
+    contents = await asyncio.to_thread(path.read_bytes)
     digest = content_hash(contents)
-    thumbnail_data, thumbnail_mime_type = create_blocklist_thumbnail(
-        contents, attachment.get("mime_type")
+    thumbnail_data, thumbnail_mime_type = await asyncio.to_thread(
+        create_blocklist_thumbnail, contents, attachment.get("mime_type")
     )
     entry = await blocklist_repo.add(
         digest,
@@ -565,8 +569,7 @@ async def block_attachment(
     removed = 0
     targets = await attachments_repo.list_all_attachments() if remove_existing else [attachment]
     for candidate in targets:
-        candidate_path = attachment_path(candidate)
-        if candidate_path.exists() and content_hash(candidate_path.read_bytes()) == digest:
+        if await asyncio.to_thread(_stored_content_hash, candidate) == digest:
             await delete_attachment_file(candidate)
             removed += 1
     return entry, removed

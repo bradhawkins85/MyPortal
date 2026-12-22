@@ -319,7 +319,7 @@ def test_validate_file_upload_invalid_mime_type():
 
 
 @pytest.mark.asyncio
-async def test_save_uploaded_file_success():
+async def test_save_uploaded_file_success(tmp_path):
     """Test successful file upload."""
     mock_file = MagicMock()
     mock_file.filename = "test.pdf"
@@ -341,10 +341,9 @@ async def test_save_uploaded_file_success():
     
     with patch("app.services.ticket_attachments._get_upload_directory") as mock_dir, \
          patch("app.services.ticket_attachments.blocklist_repo.is_blocked", new=AsyncMock(return_value=False)) as mock_blocked, \
-         patch("app.services.ticket_attachments.attachments_repo.create_attachment", return_value=mock_attachment), \
-         patch("builtins.open", create=True) as mock_open:
-        
-        mock_dir.return_value = Path("/tmp/test")
+         patch("app.services.ticket_attachments.attachments_repo.create_attachment", return_value=mock_attachment):
+
+        mock_dir.return_value = tmp_path
         
         result = await attachments_service.save_uploaded_file(
             ticket_id=5,
@@ -357,6 +356,7 @@ async def test_save_uploaded_file_success():
     assert result["ticket_id"] == 5
     mock_file.read.assert_called_once()
     mock_blocked.assert_awaited_once()
+    assert [path.read_bytes() for path in tmp_path.iterdir()] == [b"test content"]
 
 
 @pytest.mark.asyncio

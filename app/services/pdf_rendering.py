@@ -13,26 +13,37 @@ only:
 * other ``http``/``https`` URLs only when they resolve to public addresses.
 
 Redirects are never followed, so an allowed URL cannot bounce elsewhere.
+
+Produce PDFs with :func:`render_pdf`. Laying out a document takes a second or
+more of processor time, so it runs in a small thread pool: other requests keep
+moving, and a burst of exports queues instead of taking every core.
+
+This module imports WeasyPrint, which is slow to load and needs system
+libraries, so import it where a PDF is made rather than at module level.
 """
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from weasyprint import HTML
 from weasyprint.urls import URLFetcher, URLFetcherResponse
 
 from app.core.config import get_settings
 from app.services.outbound_url_guard import UnsafeOutboundURLError, validate_outbound_url
 
-__all__ = ["SafePdfUrlFetcher", "URLFetcherResponse", "pdf_url_fetcher"]
+__all__ = ["SafePdfUrlFetcher", "URLFetcherResponse", "pdf_url_fetcher", "render_pdf"]
 
 _STATIC_ROOT = Path(__file__).resolve().parents[1] / "static"
 _STATIC_PREFIX = "/static/"
 # User uploads live under /static/uploads and are never inlined from disk.
 _STATIC_EXCLUDED_DIRS = frozenset({"uploads"})
 _FETCH_TIMEOUT_SECONDS = 10
+_RENDER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pdf-render")
 
 
 def _portal_hostname() -> str | None:
@@ -98,3 +109,12 @@ def pdf_url_fetcher(base_url: str | None = None) -> SafePdfUrlFetcher:
     """Return a fetcher for ``weasyprint.HTML(..., url_fetcher=...)``."""
 
     return SafePdfUrlFetcher(base_url)
+
+
+async def render_pdf(html: str, *, base_url: str | None = None) -> bytes:
+    """Return ``html`` as a PDF, using the restricted resource fetcher."""
+
+    def write() -> bytes:
+        return HTML(string=html, base_url=base_url, url_fetcher=pdf_url_fetcher(base_url)).write_pdf()
+
+    return await asyncio.get_running_loop().run_in_executor(_RENDER_POOL, write)

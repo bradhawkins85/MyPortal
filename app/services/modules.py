@@ -769,7 +769,7 @@ async def _load_ticket_email_attachments(
             continue
         file_path = attachments_service.get_attachment_file_path(filename)
         try:
-            content = file_path.read_bytes()
+            content = await asyncio.to_thread(file_path.read_bytes)
         except OSError as exc:
             logger.warning(
                 "Ticket attachment unavailable for automation email",
@@ -8680,8 +8680,7 @@ async def _invoke_smart_attachment_removal(
             )
             continue
         try:
-            with open(file_path, "rb") as handle:
-                contents = handle.read()
+            contents = await asyncio.to_thread(Path(file_path).read_bytes)
         except OSError as exc:
             errors.append(
                 {
@@ -9114,7 +9113,7 @@ async def _invoke_whisperx(
                 # (Grandstream UCM: right channel = caller, left channel = callee)
                 stereo_paths: tuple[Path, Path] | None = None
                 if stereo_split:
-                    stereo_paths = _split_stereo_wav(file_path)
+                    stereo_paths = await asyncio.to_thread(_split_stereo_wav, file_path)
                     if stereo_paths is None:
                         logger.info(
                             "Stereo split requested but {} is not a 2-channel WAV; "
