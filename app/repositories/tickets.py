@@ -8,6 +8,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from app.core.ai_identity import normalise_agent_reply
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.core.logging import log_debug, log_error, log_info
 from app.repositories import site_settings as site_settings_repo
 from app.repositories import ticket_tasks as ticket_tasks_repo
@@ -1024,6 +1025,7 @@ async def count_tickets_by_status() -> dict[str, int]:
     return {str(row["status"] or ""): int(row["count"]) for row in rows}
 
 
+@cached_per_request
 async def get_ticket(ticket_id: int) -> TicketRecord | None:
     row = await db.fetch_one("SELECT * FROM tickets WHERE id = %s", (ticket_id,))
     return _normalise_ticket(row) if row else None

@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Any, Iterable, List, Optional, Sequence
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.core.logging import log_info
 from app.services.company_domains import normalise_email_domains
 
@@ -119,6 +120,7 @@ async def count_companies() -> int:
     return int(row["count"]) if row else 0
 
 
+@cached_per_request
 async def get_company_by_id(company_id: int) -> Optional[dict[str, Any]]:
     row = await db.fetch_one("SELECT * FROM companies WHERE id = %s", (company_id,))
     if not row:
@@ -337,6 +339,17 @@ async def list_company_labels_by_ids(company_ids: Iterable[int]) -> List[dict[st
     return list(await db.fetch_all(
         "SELECT id, name FROM companies WHERE id IN (" + placeholders + ")",  # nosec B608
         tuple(identifiers),
+    ))
+
+
+async def list_company_names() -> List[dict[str, Any]]:
+    """Return what the company switcher needs for each active company.
+
+    Every page asks for this, so it leaves out settings, tokens and domains.
+    """
+    return list(await db.fetch_all(
+        "SELECT id, name, syncro_company_id FROM companies "
+        "WHERE archived = 0 OR archived IS NULL ORDER BY name"
     ))
 
 

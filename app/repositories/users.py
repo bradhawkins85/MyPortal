@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, Iterable, List, Optional
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.core.logging import log_error, log_info
 from app.security.passwords import hash_password
 
@@ -75,9 +76,23 @@ async def get_user_by_phone(phone: str) -> Optional[dict[str, Any]]:
     )
 
 
+@cached_per_request
 async def get_user_by_id(user_id: int) -> Optional[dict[str, Any]]:
     row = await db.fetch_one("SELECT * FROM users WHERE id = %s", (user_id,))
     return row
+
+
+async def get_users_by_ids(user_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """Return the accounts that exist, keyed by id, in one query."""
+    identifiers = sorted({int(user_id) for user_id in user_ids})
+    if not identifiers:
+        return {}
+    placeholders = ", ".join(["%s"] * len(identifiers))
+    rows = await db.fetch_all(
+        "SELECT * FROM users WHERE id IN (" + placeholders + ")",  # nosec B608
+        tuple(identifiers),
+    )
+    return {int(row["id"]): dict(row) for row in rows}
 
 
 async def count_users() -> int:

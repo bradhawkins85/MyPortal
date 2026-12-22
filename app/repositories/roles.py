@@ -5,11 +5,13 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.security.menu_permissions import compact_menu_permissions, menu_permissions_to_legacy
 
 _ALLOWED_ROLE_UPDATE_COLUMNS = frozenset({"name", "description", "permissions", "is_system"})
 
 
+@cached_per_request
 async def list_roles() -> list[dict[str, Any]]:
     rows = await db.fetch_all("SELECT * FROM roles ORDER BY name")
     return [_normalise(row) for row in rows]

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from collections.abc import Iterable
 from typing import Any
 
 from app.core.database import db
+
+_ENTITY_BATCH = 500
 
 
 async def create_audit_log(
@@ -109,6 +112,40 @@ async def list_audit_logs(
         tuple(params),
     )
     return [_normalise(row) for row in rows]
+
+
+async def list_recent_by_entity(
+    entity_type: str, entity_ids: Iterable[int], *, per_entity: int = 50
+) -> dict[int, list[dict[str, Any]]]:
+    """Return the newest entries for each record, newest first, keyed by record id."""
+    identifiers = sorted({int(entity_id) for entity_id in entity_ids})
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for start in range(0, len(identifiers), _ENTITY_BATCH):
+        batch = identifiers[start:start + _ENTITY_BATCH]
+        placeholders = ", ".join(["%s"] * len(batch))
+        rows = await db.fetch_all(
+            """
+            SELECT recent.*, u.email AS user_email
+            FROM (
+                SELECT al.*, ROW_NUMBER() OVER (
+                    PARTITION BY al.entity_id ORDER BY al.created_at DESC, al.id DESC
+                ) AS entry_position
+                FROM audit_logs AS al
+                WHERE al.entity_type = %s AND al.entity_id IN ("""  # nosec B608
+            + placeholders
+            + """)
+            ) AS recent
+            LEFT JOIN users AS u ON u.id = recent.user_id
+            WHERE recent.entry_position <= %s
+            ORDER BY recent.created_at DESC, recent.id DESC
+            """,
+            (entity_type, *batch, int(per_entity)),
+        )
+        for row in rows:
+            entry = _normalise(row)
+            entry.pop("entry_position", None)
+            grouped.setdefault(int(entry["entity_id"]), []).append(entry)
+    return grouped
 
 
 async def count_audit_logs(

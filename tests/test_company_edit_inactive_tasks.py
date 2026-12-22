@@ -63,13 +63,13 @@ async def test_company_edit_hides_inactive_tasks_by_default(monkeypatch):
     )
     monkeypatch.setattr(
         main.pending_staff_access_repo,
-        "list_assignments_for_company",
-        AsyncMock(return_value=[]),
+        "list_assignments_by_company",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         main.staff_repo,
-        "list_staff_with_users",
-        AsyncMock(return_value=[]),
+        "list_staff_with_users_by_company",
+        AsyncMock(return_value={}),
     )
 
     # Mock scheduled tasks list_tasks to verify it's called with include_inactive=False
@@ -162,13 +162,13 @@ async def test_company_edit_shows_inactive_tasks_when_requested(monkeypatch):
     )
     monkeypatch.setattr(
         main.pending_staff_access_repo,
-        "list_assignments_for_company",
-        AsyncMock(return_value=[]),
+        "list_assignments_by_company",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         main.staff_repo,
-        "list_staff_with_users",
-        AsyncMock(return_value=[]),
+        "list_staff_with_users_by_company",
+        AsyncMock(return_value={}),
     )
 
     # Mock scheduled tasks list_tasks to verify it's called with include_inactive=True

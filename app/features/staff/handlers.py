@@ -413,6 +413,28 @@ def _departments_match(left: str | None, right: str | None) -> bool:
     return bool(left and right and left.strip().lower() == right.strip().lower())
 
 
+def _requested_approver_ids(audit_logs: list[dict[str, Any]]) -> list[int]:
+    """Return who the latest onboarding or offboarding request was sent to.
+
+    ``audit_logs`` is newest first.
+    """
+    for entry in audit_logs:
+        if str(entry.get("action") or "").strip() not in {
+            "staff.onboarding.requested",
+            "staff.offboarding.requested",
+        }:
+            continue
+        metadata = entry.get("metadata")
+        raw_ids = metadata.get("approver_user_ids") if isinstance(metadata, dict) else None
+        if isinstance(raw_ids, list):
+            return [
+                int(raw_id)
+                for raw_id in raw_ids
+                if isinstance(raw_id, int) or (isinstance(raw_id, str) and raw_id.isdigit())
+            ]
+    return []
+
+
 async def staff_page(
     request: Request,
     enabled: str = "",
@@ -544,6 +566,17 @@ async def staff_page(
             if staff_members
             else {}
         )
+        audit_logs_by_staff = await audit_repo.list_recent_by_entity(
+            "staff",
+            [int(member["id"]) for member in staff_members if member.get("id") is not None],
+        )
+        approver_ids_by_staff = {
+            staff_id: _requested_approver_ids(entries)
+            for staff_id, entries in audit_logs_by_staff.items()
+        }
+        approvers = await user_repo.get_users_by_ids(
+            {approver for ids in approver_ids_by_staff.values() for approver in ids}
+        )
         for member in staff_members:
             member["phone_numbers"] = staff_phone_numbers_repo.with_primary(
                 phone_numbers_by_staff.get(int(member.get("id") or 0), []),
@@ -602,16 +635,11 @@ async def staff_page(
             staff_id = member.get("id")
             audit_logs: list[dict[str, Any]] = []
             if staff_id is not None:
-                audit_logs = await audit_repo.list_audit_logs(
-                    entity_type="staff",
-                    entity_id=int(staff_id),
-                    limit=50,
-                )
+                audit_logs = audit_logs_by_staff.get(int(staff_id), [])
             audit_logs = sorted(
                 audit_logs, key=lambda entry: entry.get("created_at") or datetime.min
             )
             timeline: list[dict[str, Any]] = []
-            approver_user_ids: list[int] = []
             for entry in audit_logs:
                 action = str(entry.get("action") or "").strip()
                 metadata = (
@@ -619,18 +647,6 @@ async def staff_page(
                     if isinstance(entry.get("metadata"), dict)
                     else {}
                 )
-                if action in {
-                    "staff.onboarding.requested",
-                    "staff.offboarding.requested",
-                }:
-                    raw_ids = metadata.get("approver_user_ids")
-                    if isinstance(raw_ids, list):
-                        approver_user_ids = [
-                            int(raw_id)
-                            for raw_id in raw_ids
-                            if isinstance(raw_id, int)
-                            or (isinstance(raw_id, str) and raw_id.isdigit())
-                        ]
                 timeline.append(
                     {
                         "timestamp": entry.get("created_at"),
@@ -642,8 +658,8 @@ async def staff_page(
                 )
 
             approver_emails: list[str] = []
-            for approver_id in approver_user_ids:
-                approver_user = await user_repo.get_user_by_id(int(approver_id))
+            for approver_id in approver_ids_by_staff.get(int(staff_id or 0), []):
+                approver_user = approvers.get(approver_id)
                 if approver_user and approver_user.get("email"):
                     approver_emails.append(str(approver_user["email"]))
             if execution and execution.get("id") is not None:

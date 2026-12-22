@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import AsyncIterator, Iterable, Any
 import types
@@ -13,6 +14,7 @@ import time
 import aiosqlite
 from loguru import logger
 
+from . import request_cache
 from .config import get_settings
 
 try:
@@ -40,6 +42,98 @@ class DatabasePoolTimeout(DatabaseTimeoutError):
 
 class DatabaseQueryTimeout(DatabaseTimeoutError):
     """A database query exceeded its execution deadline."""
+
+
+@lru_cache(maxsize=1024)
+def _question_marks_to_format(sql: str) -> str:
+    """Turn ``?`` placeholders into ``%s``, leaving quoted text and comments alone.
+
+    Cached because it reads the statement character by character, and the same
+    statements are run over and over.
+    """
+    # Only replace placeholders that are not inside quoted string literals.
+    result_chars: list[str] = []
+    in_single_quote = False
+    in_double_quote = False
+    in_line_comment = False
+    in_block_comment = False
+    length = len(sql)
+    i = 0
+
+    while i < length:
+        char = sql[i]
+        next_char = sql[i + 1] if i + 1 < length else ""
+
+        if not in_single_quote and not in_double_quote and not in_block_comment:
+            if not in_line_comment and char == "-" and next_char == "-":
+                in_line_comment = True
+                result_chars.append(char)
+                result_chars.append(next_char)
+                i += 2
+                continue
+            if not in_line_comment and char == "/" and next_char == "*":
+                in_block_comment = True
+                result_chars.append(char)
+                result_chars.append(next_char)
+                i += 2
+                continue
+
+        if in_line_comment:
+            result_chars.append(char)
+            i += 1
+            if char == "\n":
+                in_line_comment = False
+            continue
+
+        if in_block_comment:
+            result_chars.append(char)
+            i += 1
+            if char == "*" and next_char == "/":
+                result_chars.append(next_char)
+                i += 1
+                in_block_comment = False
+            continue
+
+        if (in_single_quote or in_double_quote) and char == "\\":
+            result_chars.append(char)
+            if next_char:
+                result_chars.append(next_char)
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if char == "'" and not in_double_quote:
+            result_chars.append(char)
+            if in_single_quote and next_char == "'":
+                # Doubled single quote representing a literal quote in SQL strings.
+                result_chars.append(next_char)
+                i += 2
+                continue
+            in_single_quote = not in_single_quote
+            i += 1
+            continue
+
+        if char == '"' and not in_single_quote:
+            result_chars.append(char)
+            if in_double_quote and next_char == '"':
+                # Doubled double quote representing a literal quote in identifiers.
+                result_chars.append(next_char)
+                i += 2
+                continue
+            in_double_quote = not in_double_quote
+            i += 1
+            continue
+
+        if char == "?" and not in_single_quote and not in_double_quote:
+            result_chars.append("%s")
+            i += 1
+            continue
+
+        result_chars.append(char)
+        i += 1
+
+    return "".join(result_chars)
 
 
 class Database:
@@ -298,6 +392,15 @@ class Database:
         For MySQL, this returns a connection from the pool.
         For SQLite, this returns the single connection.
         """
+        try:
+            async with self._connection() as conn:
+                yield conn
+        finally:
+            # Callers borrow a connection to run a transaction of their own.
+            request_cache.clear()
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
         if self._use_sqlite:
             if not self._sqlite_conn:
                 raise RuntimeError("SQLite database not initialised")
@@ -336,7 +439,7 @@ class Database:
 
     @asynccontextmanager
     async def _mysql_cursor(self, *, dictionary: bool = False) -> AsyncIterator[Any]:
-        async with self.acquire() as conn:
+        async with self._connection() as conn:
             deadline = asyncio.timeout(self._settings.db_query_timeout)
             try:
                 async with deadline:
@@ -361,6 +464,7 @@ class Database:
                     f"MySQL query exceeded {self._settings.db_query_timeout}s"
                 ) from None
 
+    @request_cache.cleared_after
     async def execute(self, sql: str, params: tuple | dict | None = None) -> None:
         if self._use_sqlite:
             if not self._sqlite_conn:
@@ -372,6 +476,7 @@ class Database:
                 adapted_sql, adapted_params = self._adapt_params_for_mysql(sql, params)
                 await cursor.execute(adapted_sql, adapted_params)
 
+    @request_cache.cleared_after
     async def execute_many(self, sql: str, params_seq: Iterable[tuple[Any, ...]]) -> None:
         seq = list(params_seq)
         if self._use_sqlite:
@@ -383,6 +488,7 @@ class Database:
             async with self._mysql_cursor() as cursor:
                 await cursor.executemany(sql, seq)
 
+    @request_cache.cleared_after
     async def execute_rowcount(self, sql: str, params: tuple | dict | None = None) -> int:
         if self._use_sqlite:
             if not self._sqlite_conn:
@@ -396,6 +502,7 @@ class Database:
                 await cursor.execute(adapted_sql, adapted_params)
                 return int(cursor.rowcount or 0)
 
+    @request_cache.cleared_after
     async def execute_returning_lastrowid(
         self, sql: str, params: tuple | dict | None = None
     ) -> int:
@@ -496,89 +603,7 @@ class Database:
                 # falling back to the slower but safer parser below.
                 return sql.replace("?", "%s"), params
 
-            # Only replace placeholders that are not inside quoted string literals.
-            result_chars: list[str] = []
-            in_single_quote = False
-            in_double_quote = False
-            in_line_comment = False
-            in_block_comment = False
-            length = len(sql)
-            i = 0
-
-            while i < length:
-                char = sql[i]
-                next_char = sql[i + 1] if i + 1 < length else ""
-
-                if not in_single_quote and not in_double_quote and not in_block_comment:
-                    if not in_line_comment and char == "-" and next_char == "-":
-                        in_line_comment = True
-                        result_chars.append(char)
-                        result_chars.append(next_char)
-                        i += 2
-                        continue
-                    if not in_line_comment and char == "/" and next_char == "*":
-                        in_block_comment = True
-                        result_chars.append(char)
-                        result_chars.append(next_char)
-                        i += 2
-                        continue
-
-                if in_line_comment:
-                    result_chars.append(char)
-                    i += 1
-                    if char == "\n":
-                        in_line_comment = False
-                    continue
-
-                if in_block_comment:
-                    result_chars.append(char)
-                    i += 1
-                    if char == "*" and next_char == "/":
-                        result_chars.append(next_char)
-                        i += 1
-                        in_block_comment = False
-                    continue
-
-                if (in_single_quote or in_double_quote) and char == "\\":
-                    result_chars.append(char)
-                    if next_char:
-                        result_chars.append(next_char)
-                        i += 2
-                        continue
-                    i += 1
-                    continue
-
-                if char == "'" and not in_double_quote:
-                    result_chars.append(char)
-                    if in_single_quote and next_char == "'":
-                        # Doubled single quote representing a literal quote in SQL strings.
-                        result_chars.append(next_char)
-                        i += 2
-                        continue
-                    in_single_quote = not in_single_quote
-                    i += 1
-                    continue
-
-                if char == '"' and not in_single_quote:
-                    result_chars.append(char)
-                    if in_double_quote and next_char == '"':
-                        # Doubled double quote representing a literal quote in identifiers.
-                        result_chars.append(next_char)
-                        i += 2
-                        continue
-                    in_double_quote = not in_double_quote
-                    i += 1
-                    continue
-
-                if char == "?" and not in_single_quote and not in_double_quote:
-                    result_chars.append("%s")
-                    i += 1
-                    continue
-
-                result_chars.append(char)
-                i += 1
-
-            return "".join(result_chars), params
+            return _question_marks_to_format(sql), params
 
         return sql, params
 

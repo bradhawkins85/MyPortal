@@ -391,11 +391,10 @@ async def quotes_page(
         if assigned_user_id:
             user_ids_to_fetch.add(assigned_user_id)
 
-    user_emails = {}
-    for user_id in user_ids_to_fetch:
-        user_data = await user_repo.get_user_by_id(user_id)
-        if user_data:
-            user_emails[user_id] = user_data.get("email")
+    user_emails = {
+        int(row["id"]): row.get("email")
+        for row in await user_repo.list_user_labels_by_ids(user_ids_to_fetch)
+    }
 
     for quote_record in quotes_raw:
         label = _label(quote_record.get("status"))

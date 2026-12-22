@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any, List, Optional
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.repositories import users as user_repo
 from app.repositories import user_permissions as user_permissions_repo
 from app.security.menu_permissions import compact_menu_permissions, menu_permissions_to_legacy
@@ -29,12 +30,11 @@ async def list_company_memberships(company_id: int) -> list[dict[str, Any]]:
         (company_id,),
     )
     result = []
+    direct = await user_permissions_repo.list_company_permissions_by_user(company_id) if rows else {}
     for row in rows:
         membership = _normalise_membership(row)
         # Add user-specific permissions
-        user_permissions = await user_permissions_repo.list_user_permissions(
-            membership["user_id"], company_id
-        )
+        user_permissions = direct.get(int(membership["user_id"]), [])
         membership["user_permissions"] = user_permissions
         # Combine role and user permissions for total permissions
         membership["combined_permissions"] = _combined_permission_names(
@@ -70,6 +70,7 @@ async def get_membership_by_id(membership_id: int) -> Optional[dict[str, Any]]:
     return membership
 
 
+@cached_per_request
 async def get_membership_by_company_user(company_id: int, user_id: int) -> Optional[dict[str, Any]]:
     row = await db.fetch_one(
         """
@@ -86,6 +87,7 @@ async def get_membership_by_company_user(company_id: int, user_id: int) -> Optio
     return _normalise_membership(row)
 
 
+@cached_per_request
 async def list_memberships_for_user(user_id: int, *, status: str | None = "active") -> List[dict[str, Any]]:
     rows = await db.fetch_all(
         """
@@ -204,19 +206,20 @@ async def user_has_permission(user_id: int, permission: str) -> bool:
     # current tri-state menu permission map or as the older list of permission
     # strings, so always expand to the legacy permission names before matching.
     memberships = await list_memberships_for_user(user_id, status="active")
-    for membership in memberships:
-        permissions = membership.get("permissions") or []
-        if _permission_matches(permissions, permission):
-            return True
+    if any(_permission_matches(m.get("permissions") or [], permission) for m in memberships):
+        return True
 
-        # Also check user-specific permissions for this company
-        company_id = membership.get("company_id")
-        if company_id:
-            user_permissions = await user_permissions_repo.list_user_permissions(user_id, company_id)
-            if _permission_matches(user_permissions, permission):
-                return True
-
-    return False
+    # Then permissions given to the user directly, which count only for
+    # companies where they are an active member.
+    company_ids = {int(m["company_id"]) for m in memberships if m.get("company_id")}
+    if not company_ids:
+        return False
+    direct = await user_permissions_repo.list_permissions_by_company(user_id)
+    return any(
+        _permission_matches(permissions, permission)
+        for company_id, permissions in direct.items()
+        if company_id in company_ids
+    )
 
 
 async def user_has_role_permission(user_id: int, permission: str) -> bool:
@@ -237,6 +240,7 @@ async def user_has_role_permission(user_id: int, permission: str) -> bool:
     )
 
 
+@cached_per_request
 async def list_users_with_permission(permission: str) -> List[dict[str, Any]]:
     """Return role-qualified users and Super Admins for privileged selectors.
 
@@ -301,6 +305,25 @@ async def list_users_with_permission(permission: str) -> List[dict[str, Any]]:
         return (email.lower(), record["id"])
 
     return sorted(eligible_users.values(), key=_sort_key)
+
+
+async def list_user_ids_with_direct_permission(permission: str) -> set[int]:
+    """Return users granted ``permission`` personally, not through a role.
+
+    As in :func:`user_has_permission`, a personal grant counts only for a
+    company where the user is an active member.
+    """
+    rows = await db.fetch_all(
+        """
+        SELECT up.user_id, up.permission
+        FROM user_permissions AS up
+        INNER JOIN effective_company_memberships AS m
+            ON m.user_id = up.user_id
+            AND m.company_id = up.company_id
+            AND m.status = 'active'
+        """
+    )
+    return {int(row["user_id"]) for row in rows if _permission_matches([row["permission"]], permission)}
 
 
 async def list_impersonatable_memberships() -> list[dict[str, Any]]:

@@ -480,19 +480,20 @@ async def _render_company_edit_page(
 
         staff_directory: dict[int, list[dict[str, Any]]] = {}
         pending_assignments_map: dict[int, list[dict[str, Any]]] = {}
+        managed_ids: list[int] = []
         for managed in managed_companies:
-            raw_id = managed.get("id")
             try:
-                managed_company_id = int(raw_id)
+                managed_ids.append(int(managed.get("id")))
             except (TypeError, ValueError):
                 continue
-            staff_rows = await staff_repo.list_staff_with_users(managed_company_id)
+        staff_by_company = await staff_repo.list_staff_with_users_by_company(managed_ids)
+        pending_by_company = await pending_staff_access_repo.list_assignments_by_company(
+            managed_ids
+        )
+        for managed_company_id in managed_ids:
+            staff_rows = staff_by_company.get(managed_company_id, [])
             staff_directory[managed_company_id] = staff_rows
-            pending_assignments = (
-                await pending_staff_access_repo.list_assignments_for_company(
-                    managed_company_id
-                )
-            )
+            pending_assignments = pending_by_company.get(managed_company_id, [])
             pending_assignments_map[managed_company_id] = pending_assignments
             pending_lookup = {
                 entry.get("staff_id"): entry

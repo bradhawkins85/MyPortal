@@ -5,6 +5,7 @@ from contextlib import suppress
 from typing import Any, List, Optional
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.repositories import companies as company_repo
 from app.repositories import company_memberships as membership_repo
 from app.repositories import roles as role_repo
@@ -308,6 +309,7 @@ async def _get_technician_company(user_id: int, company_id: int) -> Optional[dic
     )
 
 
+@cached_per_request
 async def get_user_company(user_id: int, company_id: int) -> Optional[dict[str, Any]]:
     row = await db.fetch_one(
         """
@@ -334,6 +336,7 @@ async def get_user_company(user_id: int, company_id: int) -> Optional[dict[str, 
     return normalised
 
 
+@cached_per_request
 async def list_companies_for_user(user_id: int) -> List[dict[str, Any]]:
     rows = await db.fetch_all(
         """

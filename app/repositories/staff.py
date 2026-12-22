@@ -391,6 +391,33 @@ async def list_staff_with_users(company_id: int) -> list[dict[str, Any]]:
         """,
         (company_id,),
     )
+    return _staff_user_options(rows)
+
+
+async def list_staff_with_users_by_company(
+    company_ids: Iterable[int],
+) -> dict[int, list[dict[str, Any]]]:
+    """:func:`list_staff_with_users` for many companies in one query."""
+    identifiers = sorted({int(company_id) for company_id in company_ids})
+    if not identifiers:
+        return {}
+    rows = await db.fetch_all(
+        "SELECT s.company_id, s.id AS staff_id, s.first_name, s.last_name, s.email, "  # nosec B608
+        "s.enabled, u.id AS user_id "
+        "FROM staff AS s "
+        "LEFT JOIN users AS u ON u.company_id = s.company_id AND LOWER(u.email) = LOWER(s.email) "
+        "WHERE s.company_id IN ("
+        + ", ".join(["%s"] * len(identifiers))
+        + ") ORDER BY s.last_name, s.first_name, s.email",
+        tuple(identifiers),
+    )
+    by_company: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_company.setdefault(int(row["company_id"]), []).append(row)
+    return {company_id: _staff_user_options(group) for company_id, group in by_company.items()}
+
+
+def _staff_user_options(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for row in rows:
         staff_id = row.get("staff_id")
@@ -485,13 +512,9 @@ async def list_all_staff(
         if company_id is None or staff_id is None:
             continue
         grouped_by_company.setdefault(int(company_id), []).append(int(staff_id))
-    values_by_staff: dict[int, dict[str, Any]] = {}
-    for company_id, staff_ids in grouped_by_company.items():
-        company_values = await staff_custom_fields_repo.get_all_staff_field_values(
-            company_id,
-            staff_ids,
-        )
-        values_by_staff.update(company_values)
+    values_by_staff = await staff_custom_fields_repo.get_staff_field_values_by_company(
+        grouped_by_company
+    )
     for row in mapped_rows:
         row["custom_fields"] = values_by_staff.get(int(row["id"]), {})
     return mapped_rows

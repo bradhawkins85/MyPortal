@@ -779,10 +779,12 @@ async def bcp_incident(request: Request, tab: str = Query("checklist")):
     from app.repositories import users as user_repo
     roles = await bcp_repo.list_roles_with_assignments(plan["id"])
     # Enrich assignments with user details
+    assigned_users = await user_repo.get_users_by_ids(
+        {assignment["user_id"] for role in roles for assignment in role["assignments"]}
+    )
     for role in roles:
         for assignment in role["assignments"]:
-            user_data = await user_repo.get_user_by_id(assignment["user_id"])
-            assignment["user"] = user_data
+            assignment["user"] = assigned_users.get(int(assignment["user_id"]))
     
     # Get event log entries
     event_log = []
@@ -846,12 +848,11 @@ async def bcp_recovery(
     )
     
     # Enrich actions with user details and humanized RTO
+    owners = await user_repo.get_users_by_ids(
+        {action["owner_id"] for action in actions if action["owner_id"]}
+    )
     for action in actions:
-        if action["owner_id"]:
-            owner = await user_repo.get_user_by_id(action["owner_id"])
-            action["owner"] = owner
-        else:
-            action["owner"] = None
+        action["owner"] = owners.get(int(action["owner_id"])) if action["owner_id"] else None
         
         if action["rto_hours"] is not None:
             action["rto_humanized"] = humanize_hours(action["rto_hours"])
@@ -1359,10 +1360,12 @@ async def bcp_roles(request: Request):
     roles = await bcp_repo.list_roles_with_assignments(plan["id"])
     
     # Enrich assignments with user details
+    assigned_users = await user_repo.get_users_by_ids(
+        {assignment["user_id"] for role in roles for assignment in role["assignments"]}
+    )
     for role in roles:
         for assignment in role["assignments"]:
-            user_data = await user_repo.get_user_by_id(assignment["user_id"])
-            assignment["user"] = user_data
+            assignment["user"] = assigned_users.get(int(assignment["user_id"]))
     
     # Get all users for assignment dropdown
     all_users = await _list_company_users(company_id)
@@ -3847,11 +3850,14 @@ async def export_recovery_actions_csv(request: Request):
     )
     writer.writeheader()
     
+    owners = await user_repo.get_users_by_ids(
+        {action["owner_id"] for action in actions if action["owner_id"]}
+    )
     for action in actions:
         # Get owner name if exists
         owner_name = ""
         if action["owner_id"]:
-            owner = await user_repo.get_user_by_id(action["owner_id"])
+            owner = owners.get(int(action["owner_id"]))
             if owner:
                 owner_name = owner.get("name", "")
         

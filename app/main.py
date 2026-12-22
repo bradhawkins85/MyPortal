@@ -127,6 +127,7 @@ from app.core.database import DatabaseTimeoutError, db
 from app.core.env_reload import EnvReloader, poll_seconds_from_env
 from app.core.event_log_database import event_log_db
 from app.core.local_time import register as register_local_time_helpers
+from app.core.request_cache import RequestCacheMiddleware
 from app.core.stats_database import stats_db
 from app.core.static_assets import CompressedStaticFiles, content_hash, content_hash_for, release_files
 from app.core.features import init_registry
@@ -1360,6 +1361,7 @@ class _ReleaseCacheHeaders:
 
 # Pure ASGI middleware (not ``@app.middleware``): each BaseHTTPMiddleware
 # layer added a task group and memory streams to every request.
+app.add_middleware(RequestCacheMiddleware)
 app.add_middleware(_CoreComponentAvailabilityGuard)
 app.add_middleware(_ReleaseCacheHeaders)
 
@@ -8962,15 +8964,23 @@ async def admin_roles(request: Request, company_id: int | None = Query(None), ro
     overview_role = next((role for role in roles_list if int(role["id"]) == role_id), None) if role_id else None
     if company_id and overview_role:
         content_permissions = overview_role.get("permissions") or {}
-        for article in await knowledge_base_service.list_articles_for_context(
+        articles = await knowledge_base_service.list_articles_for_context(
             await knowledge_base_service.build_access_context(current_user), include_unpublished=True, include_permissions=True
-        ):
+        )
+        article_roles = await customer_content_audience_repo.list_role_ids_for_records(
+            company_id, "knowledge_base", [article["id"] for article in articles]
+        )
+        for article in articles:
             company_ids = article.get("allowed_company_ids") or article.get("company_admin_ids") or []
             if company_id in company_ids:
-                granted = role_id in await customer_content_audience_repo.list_role_ids(company_id, "knowledge_base", int(article["id"]))
+                granted = role_id in article_roles.get(int(article["id"]), [])
                 overview.append({"type": "Article / runbook", "title": article["title"], "published": bool(article["is_published"]), "allowed": granted and content_permissions.get("content.knowledge_base") in {"read", "write"}})
-        for asset in await assets_repo.list_company_assets(company_id):
-            granted = role_id in await customer_content_audience_repo.list_role_ids(company_id, "asset", int(asset["id"]))
+        company_assets = await assets_repo.list_company_assets(company_id)
+        asset_roles = await customer_content_audience_repo.list_role_ids_for_records(
+            company_id, "asset", [asset["id"] for asset in company_assets]
+        )
+        for asset in company_assets:
+            granted = role_id in asset_roles.get(int(asset["id"]), [])
             overview.append({"type": "Asset", "title": asset.get("name") or f"Asset {asset['id']}", "published": bool(asset.get("customer_visible")), "allowed": granted and content_permissions.get("content.assets") in {"read", "write"}})
     extra = {
         "title": "Role management",
