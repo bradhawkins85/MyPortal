@@ -214,6 +214,14 @@ To modify security scanning behavior, edit these files:
 - Document the issue and mitigation plan
 - Consider vendoring and patching the dependency
 - Look for alternative packages
+- If no fix exists and MyPortal is not affected, ignore that one advisory with
+  `--ignore-vuln` in `security.yml`, and list it here until it can be removed
+
+Currently ignored:
+
+| Advisory | Package | Why | Remove when |
+| --- | --- | --- | --- |
+| CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) | Pillow 13.0.0 | Crash in `ImageMath` when dividing by -1; MyPortal does not use `ImageMath` | A fixed Pillow is released: raise the minimum version in `pyproject.toml` and drop the ignore |
 
 ## Additional Resources
 
