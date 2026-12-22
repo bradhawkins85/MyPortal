@@ -1085,6 +1085,17 @@ body.navigation--top.navigation--top-compact .menu > .menu__item > a > .menu__ba
   opacity: 0.85;
 }
 
+.form-field > p.form-help,
+.form-fieldset > p.form-help {
+  display: block;
+  margin: 0;
+}
+
+.form-field[hidden],
+.form-fieldset[hidden] {
+  display: none;
+}
+
 .form-field {
   display: flex;
   flex-direction: column;
@@ -1129,6 +1140,7 @@ body.navigation--top.navigation--top-compact .menu > .menu__item > a > .menu__ba
   background: rgba(8, 13, 20, 0.72);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
   color: #f8fafc;
+  font-family: inherit;
   font-size: 1rem;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -1421,6 +1433,25 @@ body.navigation--top.navigation--top-compact .menu > .menu__item > a > .menu__ba
   font-size: 0.875rem;
   color: rgba(148, 163, 184, 0.75);
   line-height: 1.4;
+}
+
+/* Box and text side by side; a second span is help text under the first. */
+.form-checkbox:has(> input) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0;
+}
+
+.form-checkbox:has(> input) > span:nth-of-type(n) {
+  grid-column: 2;
+  margin-left: 0;
+}
+
+.form-checkbox:has(> input) > span:first-of-type {
+  display: block;
+  font-size: inherit;
+  color: var(--hf-copy);
 }
 
 .form-checkboxes--grid {
@@ -1898,37 +1929,6 @@ body.navigation--top.navigation--top-compact .menu > .menu__item > a > .menu__ba
 
 .header-title-menu__item {
   list-style: none;
-}
-
-.discovered-device-menu {
-  width: min(26rem, calc(100vw - 2rem));
-  padding: 1rem;
-}
-
-.discovered-device-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.75rem;
-}
-
-.discovered-device-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.discovered-device-form__description,
-.discovered-device-form .button {
-  grid-column: 1 / -1;
-}
-
-.discovered-device-form textarea {
-  width: 100%;
-  resize: vertical;
-}
-
-.discovered-device-form .button {
-  justify-self: start;
 }
 
 .port-check-chip {
@@ -6494,7 +6494,6 @@ dialog.modal:not([open]) {
     padding-right: var(--space-gap-base);
   }
 
-  .modal__panel > .modal__footer,
   .modal__panel > .modal__body > .modal__footer {
     margin-right: calc(var(--space-gap-base) * -1);
     margin-left: calc(var(--space-gap-base) * -1);
@@ -6554,7 +6553,10 @@ dialog.modal:not([open]) {
   padding: var(--space-gap-roomy) calc(var(--space-gap-roomy) * 1.5);
 }
 
-.modal__panel > .modal__footer,
+.modal__panel > .modal__footer {
+  flex: 0 0 auto;
+}
+
 .modal__panel > .modal__body > .modal__footer {
   margin-right: calc(var(--space-gap-roomy) * -1.5);
   margin-left: calc(var(--space-gap-roomy) * -1.5);
@@ -6671,7 +6673,7 @@ dialog.modal:not([open]) {
 .modal__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-gap-base);
+  gap: calc(var(--space-gap-roomy) * 1.35);
 }
 
 .modal__image {
@@ -15532,8 +15534,18 @@ textarea:focus-visible,
     display: none;
   }
 
+  /* A secondary line goes under the value, not beside it. */
+  .table--stack-mobile td[data-label]:has(> .table__meta) {
+    display: grid;
+    grid-template-columns: 40% minmax(0, 1fr);
+  }
+
+  .table--stack-mobile td[data-label]:has(> .table__meta) > * {
+    grid-column: 2;
+  }
+
   /* The cell that names the record heads the card. */
-  .table--stack-mobile td[data-mobile-title] {
+  .table--stack-mobile td[data-label][data-mobile-title] {
     display: block;
     font-weight: 600;
     text-align: left;
@@ -23186,6 +23198,31 @@ a.sch-item__company:focus-visible {
   outline: none;
 }
 
+.sch-more__item--danger {
+  color: var(--hf-danger);
+}
+
+.sch-more__item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sch-more__menu form {
+  display: contents;
+}
+
+/* Buttons and menu at the end of a table row stay on one line. */
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-gap-tight);
+}
+
+.ui-ask {
+  width: min(94vw, 30rem);
+}
+
 .sch-upgrade {
   margin: 0;
 }
@@ -27113,4 +27150,365 @@ body.hol-modal-open {
 .cron-calendar__repeating .cron-calendar__event {
   height: 100%;
   box-sizing: border-box;
+}
+
+/* --- SLA templates ------------------------------------------------------- */
+
+.form-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sla-pauses {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-gap-tight) var(--space-gap-base);
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+  list-style: none;
+}
+
+.sla-pause {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+/* Short list of plain radio choices inside a form. */
+.form-radio-list {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-tight) 0;
+}
+
+.form-radio-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+/* Secondary line inside a table cell. */
+.table__meta {
+  display: block;
+  color: var(--hf-muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+/* Best practices results */
+.bp-page,
+.dmarc-page,
+.devices-page,
+.m365-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+}
+
+.bp-filter-btn {
+  cursor: pointer;
+  text-align: left;
+}
+
+.bp-filter-btn[aria-pressed="true"] {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+
+.bp-mark {
+  font-size: 1.25rem;
+}
+
+.bp-mark--success,
+.bp-result--success {
+  color: var(--hf-success);
+}
+
+.bp-mark--danger,
+.bp-result--danger {
+  color: var(--hf-danger);
+}
+
+.bp-mark--warning {
+  color: var(--hf-warning);
+}
+
+.bp-mark--neutral {
+  color: var(--hf-muted);
+}
+
+.bp-result,
+.bp-results-table details {
+  font-size: 0.875rem;
+}
+
+.bp-details > * + * {
+  margin-top: var(--space-gap-tight);
+}
+
+.card__header .bp-table-toolbar {
+  border: 0;
+  padding: 0;
+}
+
+.bp-results-table .bp-priority {
+  justify-self: end;
+}
+
+@media (max-width: 640px) {
+  .table--stack-mobile.bp-results-table td[data-column-key="details"] {
+    display: block;
+    text-align: left;
+  }
+}
+
+.bp-results-table summary {
+  color: var(--hf-accent);
+  cursor: pointer;
+}
+
+.bp-results-table ol {
+  margin: var(--space-gap-tight) 0 0;
+  padding-left: 1.25rem;
+}
+
+.bp-results-table .badge {
+  margin-left: var(--space-gap-tight);
+}
+
+.bp-account-findings ul {
+  display: grid;
+  gap: var(--space-gap-tight);
+  list-style: none;
+  margin: var(--space-gap-tight) 0 0;
+  padding: 0;
+}
+
+.bp-account-findings li {
+  align-items: center;
+  display: flex;
+  gap: var(--space-gap-tight);
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+
+.bp-note-editor textarea {
+  margin-top: var(--space-gap-tight);
+  min-height: 5rem;
+  width: 100%;
+}
+
+.bp-note-editor__actions {
+  margin-top: var(--space-gap-tight);
+}
+
+.bp-priority {
+  border-radius: 999px;
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+}
+
+.bp-priority::first-letter {
+  text-transform: uppercase;
+}
+
+.bp-priority--critical {
+  background: color-mix(in srgb, var(--hf-danger) 18%, transparent);
+  color: var(--hf-danger);
+}
+
+.bp-priority--high,
+.bp-priority--medium {
+  background: color-mix(in srgb, var(--hf-warning) 16%, transparent);
+  color: var(--hf-warning);
+}
+
+.bp-priority--low {
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent);
+}
+
+.bp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.bp-history__score {
+  align-items: center;
+  display: flex;
+  gap: var(--space-gap-tight);
+  min-width: 10rem;
+}
+
+.bp-history__track {
+  background: var(--hf-bg-sunken);
+  border-radius: 999px;
+  height: 0.5rem;
+  min-width: 5rem;
+  overflow: hidden;
+  width: 100%;
+}
+
+.bp-history__fill {
+  background: var(--hf-accent);
+  height: 100%;
+}
+
+/* Best practice settings: what the check is, beside what to do about it */
+.bp-set {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bp-set__item {
+  display: grid;
+  gap: var(--space-gap-tight) var(--space-gap-roomy);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  padding: var(--space-gap-base) 0;
+}
+
+.bp-set__item[hidden] {
+  display: none;
+}
+
+.bp-set__item + .bp-set__item {
+  border-top: 1px solid var(--hf-line-soft);
+}
+
+.bp-set__text,
+.bp-set__note {
+  color: var(--hf-copy);
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0;
+}
+
+.bp-set__note {
+  color: var(--hf-muted);
+}
+
+.bp-set__filter {
+  max-width: 20rem;
+}
+
+.bp-set__choices {
+  display: grid;
+  gap: var(--space-gap-base);
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+
+.bp-set__scope {
+  color: var(--hf-muted);
+  display: block;
+  font-size: 0.75rem;
+}
+
+.bp-set__tick {
+  align-items: flex-start;
+  cursor: pointer;
+  display: flex;
+  font-size: 0.875rem;
+  gap: var(--space-gap-tight);
+  padding: 0.25rem 0;
+}
+
+@media (max-width: 1200px) {
+  .bp-set__item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Network devices */
+.devices-page__cidr {
+  display: block;
+}
+
+/* Microsoft 365 diagnostics */
+.m365-diagnostics__heading {
+  font-size: 1rem;
+  margin: var(--space-gap-base) 0 var(--space-gap-tight);
+}
+
+.m365-diagnostics__ready {
+  display: grid;
+  gap: var(--space-gap-tight) var(--space-gap-roomy);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  list-style: none;
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+}
+
+.m365-diagnostics__ready li {
+  align-items: center;
+  display: flex;
+  gap: var(--space-gap-tight);
+  justify-content: space-between;
+}
+
+.m365-diagnostics__sort {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  text-transform: inherit;
+}
+
+.m365-diagnostics__support summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.page-header-toolbar__label {
+  color: var(--hf-muted);
+  font-size: 0.8125rem;
+}
+
+/* Quiet "optional" beside a field label */
+.form-label__optional {
+  color: var(--hf-muted);
+  font-weight: 400;
+}
+
+.form-label > .form-label__optional {
+  font-size: 0.8125rem;
+}
+
+[data-modal-show][hidden] {
+  display: none;
+}
+
+/* Licence change summary on the customer Subscriptions page */
+.subscription-change__box {
+  background: var(--hf-bg-sunken);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+  padding: var(--space-gap-base);
+}
+
+.subscription-change__box[hidden] {
+  display: none;
+}
+
+.subscription-change__box h3 {
+  font-size: 0.9375rem;
+  margin: 0 0 var(--space-gap-tight);
+}
+
+.subscription-change__box ul,
+.subscription-risks {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.subscription-risks {
+  color: var(--hf-muted);
+  font-size: 0.8125rem;
 }

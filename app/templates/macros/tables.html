@@ -277,22 +277,6 @@
 </a>
 {% endmacro %}
 
-{% macro empty_state(message, action_label="", action_href="", icon="") %}
-<div class="empty-state" role="status">
-  {% if icon %}
-  <div class="empty-state-icon" aria-hidden="true">
-    <svg viewBox="0 0 24 24" width="64" height="64" fill="currentColor" opacity="0.3">
-      {{ icon | safe }}
-    </svg>
-  </div>
-  {% endif %}
-  <p class="empty-state-message">{{ message }}</p>
-  {% if action_label and action_href %}
-  <a href="{{ action_href }}" class="btn btn-primary">{{ action_label }}</a>
-  {% endif %}
-</div>
-{% endmacro %}
-
 {% macro badge(text, variant="default") %}
 <span class="badge badge-{{ variant }}" role="status">{{ text }}</span>
 {% endmacro %}
@@ -375,4 +359,33 @@
       <p class="empty-state__subtitle">{{ subtitle }}</p>
     {%- endif -%}
   </div>
+{%- endmacro %}
+
+{# The "⋯" menu at the end of a row. `name` says what the row is, for screen
+   readers. Put `.sch-more__item` buttons, links or one-button forms inside:
+
+       {% call row_actions_menu(user.email) %}
+         <button type="button" class="sch-more__item" role="menuitem">Edit</button>
+       {% endcall %}
+#}
+{% macro row_actions_menu(name) -%}
+<details class="sch-more" data-floating-menu>
+  <summary class="button button--ghost button--small sch-more__toggle" aria-label="Actions for {{ name }}">
+    <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><circle cx="4" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="16" cy="10" r="1.6" fill="currentColor"/></svg>
+  </summary>
+  <div class="sch-more__menu" data-floating-menu-panel role="menu">
+    {{ caller() }}
+  </div>
+</details>
+{%- endmacro %}
+
+{# Previous/Next controls for a client-side `data-table` (tables.js). #}
+{% macro table_pager(table_id) -%}
+<div class="table-pagination" data-pagination="{{ table_id }}">
+  <div class="table-pagination__group">
+    <button type="button" class="button button--ghost table-pagination__button" data-page-prev disabled>Previous</button>
+    <button type="button" class="button button--ghost table-pagination__button" data-page-next disabled>Next</button>
+  </div>
+  <p class="table-pagination__status" data-page-info aria-live="polite"></p>
+</div>
 {%- endmacro %}

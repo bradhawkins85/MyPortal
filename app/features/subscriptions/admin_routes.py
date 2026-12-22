@@ -239,7 +239,16 @@ async def admin_subscriptions_page(
         display_end_dates = await subscription_billing.resolve_display_end_dates(
             subs, pending_changes
         )
+        company_names = (
+            {
+                company["id"]: company.get("name")
+                for company in await companies_repo.list_companies(include_archived=True)
+            }
+            if subs
+            else {}
+        )
         for sub in subs:
+            sub["customer_name"] = company_names.get(sub.get("customer_id"))
             sub["display_end_date"] = display_end_dates.get(sub["id"])
             if is_voice_monitor_subscription(sub):
                 sub["voice_monitor_contract"] = contract_display(sub)

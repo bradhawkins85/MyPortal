@@ -218,6 +218,7 @@ def test_summary_feature_is_attributed_for_llm_usage() -> None:
 
 def test_both_transcript_views_render_the_summary() -> None:
     admin = (ROOT / "app/templates/admin/call_recordings.html").read_text()
+    admin_js = (ROOT / "app/static/js/call_recordings.js").read_text()
     ticket = (ROOT / "app/templates/admin/ticket_detail.html").read_text()
     ticket_js = (ROOT / "app/static/js/ticket_detail.js").read_text()
     for html in (admin, ticket):
@@ -226,7 +227,7 @@ def test_both_transcript_views_render_the_summary() -> None:
         # The summary sits above the transcription.
         assert html.index("data-call-summary-body") < html.index("transcript-content" if html is admin else "data-call-transcript-content")
     assert "'ai_summary': recording.ai_summary" in ticket
-    assert "MyPortalCallSummary.mount" in admin
+    assert "MyPortalCallSummary.mount" in admin_js
     assert "MyPortalCallSummary.mount" in ticket_js
     script = (ROOT / "app/static/js/call_summary.js").read_text()
     assert "/summarize" in script

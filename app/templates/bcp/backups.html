@@ -1,113 +1,90 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import row_actions_menu %}
 
+{% block title %}Data backups{% endblock %}
+{% block header_title %}<span class="header__title-text">Data backups</span>{% endblock %}
 
-{% block header_title %}BCP — Backups{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+] %}
+{% if can_edit %}{% set _ = actions.extend([
+  {"label": "+ Add backup", "type": "button", "variant": "primary", "attrs": {"data-modal-open": "createBackupModal", "aria-haspopup": "dialog", "aria-controls": "createBackupModal"}},
+  {"label": "Export CSV", "type": "link", "href": "/bcp/backups/export"},
+]) %}{% endif %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <!-- Success/Error Messages -->
-  <!-- Page Header -->
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">Data Backup Strategy</h1>
-      <p class="page-description">Document backup procedures and data protection measures</p>
-    </div>
-    <div class="page-actions">
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-      {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createBackupModal').showModal()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-          <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
-        </svg>
-        Add Backup Item
-      </button>
-      <a href="/bcp/backups/export" class="btn btn-secondary">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-        </svg>
-        Export CSV
-      </a>
-      {% endif %}
-    </div>
-  </div>
-
-  <!-- Help Text -->
-  <section class="card help-card">
-    <div class="card-body">
-      <h3 class="help-title">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-          <path d="M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z"/>
-        </svg>
-        About Data Backup Documentation
-      </h3>
-      <p class="help-text">
+<div class="bcp-page">
+  <p class="bcp-intro">What is backed up, how often, and how to restore it.</p>
+  <details class="card card--panel bcp-help">
+    <summary>About data backup documentation</summary>
+    <div class="card__body">
+      <p class="bcp-help__text">
         Document all data backup procedures to ensure business-critical information can be recovered after 
         a disruption. Include what data is backed up, backup frequency (e.g., Daily, Weekly), the backup 
         medium or service (e.g., Cloud, Local, Tape), the person or team responsible, and detailed procedure 
         steps. Regular testing of backup restoration is essential for business continuity.
       </p>
     </div>
-  </section>
+  </details>
 
-  <!-- Backup Items Table -->
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Backup Items</h2>
+  <section class="card card--panel">
+    <div class="card__header">
+      <h2 class="card__title">Backup items</h2>
     </div>
-    <div class="card-body">
+    <div class="card__body">
       {% if backups %}
-      <div class="table-responsive">
-        <table class="table">
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="bcp-backups-table">
           <thead>
             <tr>
-              <th>Data for Backup</th>
-              <th>Frequency</th>
-              <th>Media/Service</th>
-              <th>Responsible Person</th>
-              <th>Procedure Steps</th>
+              <th scope="col">Data for Backup</th>
+              <th scope="col">Frequency</th>
+              <th scope="col">Media/service</th>
+              <th scope="col">Responsible person</th>
+              <th scope="col">Procedure steps</th>
               {% if can_edit %}
-              <th>Actions</th>
+              <th scope="col" class="table__actions"><span class="visually-hidden">Actions</span></th>
               {% endif %}
             </tr>
           </thead>
           <tbody>
             {% for backup in backups %}
             <tr>
-              <td>
+              <td data-label="Data for Backup" data-mobile-title>
                 <strong>{{ backup.data_scope }}</strong>
                 {% if backup.backup_job_id %}
-                <span class="status status--info" style="font-size: 0.7rem; margin-left: 0.4rem;">Backup Job</span>
+                <span class="status status--info">From backup monitoring</span>
                 {% endif %}
               </td>
-              <td>{{ backup.frequency or '-' }}</td>
-              <td>{{ backup.medium or '-' }}</td>
-              <td>{{ backup.owner or '-' }}</td>
-              <td class="text-sm">
+              <td data-label="Frequency">{{ backup.frequency or '—' }}</td>
+              <td data-label="Media/service">{{ backup.medium or '—' }}</td>
+              <td data-label="Responsible person">{{ backup.owner or '—' }}</td>
+              <td class="text-sm" data-label="Procedure steps">
                 {% if backup.steps %}
                   <div class="procedure-steps">{{ backup.steps }}</div>
                 {% else %}
-                  -
+                  —
                 {% endif %}
               </td>
               {% if can_edit %}
-              <td>
-                <div class="action-buttons">
-                  <button 
-                    type="button" 
-                    class="btn btn-sm btn-secondary" 
-                    data-bcp-action="edit-backup"
-                    data-bcp-payload='{{ {"id": backup.id, "data_scope": backup.data_scope, "frequency": backup.frequency or "", "medium": backup.medium or "", "owner": backup.owner or "", "steps": backup.steps or "", "is_job_linked": backup.backup_job_id is not none} | tojson | e }}'
-                  >
+              <td class="table__actions">
+                {% call row_actions_menu(backup.data_scope) %}
+                  <button type="button" class="sch-more__item" role="menuitem" data-modal-open="editBackupModal" aria-haspopup="dialog" aria-controls="editBackupModal" data-modal-action="/bcp/backups/{{ backup.id }}/update" data-modal-values='{{ {"data_scope": backup.data_scope, "frequency": backup.frequency or "", "medium": backup.medium or "", "owner": backup.owner or "", "steps": backup.steps or "", "is_job_linked": backup.backup_job_id is not none} | tojson | e }}'>
                     Edit
                   </button>
                   {% if not backup.backup_job_id %}
-                  <form method="post" action="/bcp/backups/{{ backup.id }}/delete" class="inline">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this backup item?')">
+                  <form method="post" action="/bcp/backups/{{ backup.id }}/delete" class="inline-form" data-confirm="Delete this backup item?">
+                    {% include "partials/csrf.html" %}
+                    <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">
                       Delete
                     </button>
                   </form>
                   {% endif %}
-                </div>
+                {% endcall %}
               </td>
               {% endif %}
             </tr>
@@ -116,114 +93,94 @@
         </table>
       </div>
       {% else %}
-      <p class="text-muted">No backup items documented yet.</p>
+      <div class="empty-state"><p>No backup items documented yet.</p></div>
       {% endif %}
     </div>
   </section>
 </div>
 
-<!-- Create Backup Modal -->
 {% if can_edit %}
-<dialog id="createBackupModal" class="modal">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h3>Add Backup Item</h3>
-      <button type="button" onclick="document.getElementById('createBackupModal').close()">×</button>
-    </div>
-    <form method="post" action="/bcp/backups">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="data_scope" class="form-label required">Data for Backup</label>
+<div class="modal" id="createBackupModal" role="dialog" aria-modal="true" aria-labelledby="createBackupModal-title" hidden>
+  <form class="modal__panel" method="post" action="/bcp/backups">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="createBackupModal-title">Add backup item</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="data_scope" class="form-label">Data for backup</label>
           <input type="text" id="data_scope" name="data_scope" class="form-input" placeholder="e.g., Customer Database, Financial Records" required>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label for="frequency" class="form-label">Frequency</label>
           <input type="text" id="frequency" name="frequency" class="form-input" placeholder="e.g., Daily, Weekly, Hourly">
         </div>
 
-        <div class="form-group">
-          <label for="medium" class="form-label">Media/Service</label>
+        <div class="form-field">
+          <label for="medium" class="form-label">Media/service</label>
           <input type="text" id="medium" name="medium" class="form-input" placeholder="e.g., AWS S3, Azure Backup, Local NAS">
         </div>
 
-        <div class="form-group">
-          <label for="owner" class="form-label">Responsible Person</label>
+        <div class="form-field">
+          <label for="owner" class="form-label">Responsible person</label>
           <input type="text" id="owner" name="owner" class="form-input" placeholder="Person or team responsible">
         </div>
 
-        <div class="form-group">
-          <label for="steps" class="form-label">Procedure Steps</label>
+        <div class="form-field">
+          <label for="steps" class="form-label">Procedure steps</label>
           <textarea id="steps" name="steps" class="form-input" rows="4" placeholder="Detailed backup procedure steps"></textarea>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createBackupModal').close()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Add Backup Item</button>
-      </div>
-    </form>
-  </div>
-</dialog>
-
-<!-- Edit Backup Modal -->
-<dialog id="editBackupModal" class="modal">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h3>Edit Backup Item</h3>
-      <button type="button" onclick="document.getElementById('editBackupModal').close()">×</button>
     </div>
-    <form method="post" id="editBackupForm">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="edit_data_scope" class="form-label required">Data for Backup</label>
-          <input type="text" id="edit_data_scope" name="data_scope" class="form-input" required>
-          <small id="edit_data_scope_note" class="text-muted" hidden>
-            Name is managed via the Backup Job in Admin settings.
-          </small>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add backup item</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="editBackupModal" role="dialog" aria-modal="true" aria-labelledby="editBackupModal-title" hidden>
+  <form class="modal__panel" action="/bcp" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="editBackupModal-title">Edit backup item</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="edit_data_scope" class="form-label">Data for backup</label>
+          <input type="text" id="edit_data_scope" data-modal-readonly="is_job_linked" name="data_scope" class="form-input" required>
+          <p class="form-help" data-modal-show="is_job_linked" hidden>This name comes from backup monitoring, so change it there.</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label for="edit_frequency" class="form-label">Frequency</label>
           <input type="text" id="edit_frequency" name="frequency" class="form-input">
         </div>
 
-        <div class="form-group">
-          <label for="edit_medium" class="form-label">Media/Service</label>
+        <div class="form-field">
+          <label for="edit_medium" class="form-label">Media/service</label>
           <input type="text" id="edit_medium" name="medium" class="form-input">
         </div>
 
-        <div class="form-group">
-          <label for="edit_owner" class="form-label">Responsible Person</label>
+        <div class="form-field">
+          <label for="edit_owner" class="form-label">Responsible person</label>
           <input type="text" id="edit_owner" name="owner" class="form-input">
         </div>
 
-        <div class="form-group">
-          <label for="edit_steps" class="form-label">Procedure Steps</label>
+        <div class="form-field">
+          <label for="edit_steps" class="form-label">Procedure steps</label>
           <textarea id="edit_steps" name="steps" class="form-input" rows="4"></textarea>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editBackupModal').close()">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Changes</button>
-      </div>
-    </form>
-  </div>
-</dialog>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save changes</button>
+    </footer>
+  </form>
+</div>
 {% endif %}
-<script>
-function openEditModal(id, dataScope, frequency, medium, owner, steps, isJobLinked) {
-  document.getElementById('editBackupForm').action = '/bcp/backups/' + encodeURIComponent(String(id)) + '/update';
-  document.getElementById('edit_data_scope').value = dataScope;
-  document.getElementById('edit_data_scope').readOnly = isJobLinked;
-  document.getElementById('edit_frequency').value = frequency;
-  document.getElementById('edit_medium').value = medium;
-  document.getElementById('edit_owner').value = owner;
-  document.getElementById('edit_steps').value = steps;
-  var scopeNote = document.getElementById('edit_data_scope_note');
-  if (scopeNote) scopeNote.hidden = !isJobLinked;
-  document.getElementById('editBackupModal').showModal();
-}
-</script>
 {% endblock %}

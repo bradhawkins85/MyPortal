@@ -1,25 +1,25 @@
 {% extends "base.html" %}
-{% from "macros/tables.html" import table_column_picker %}
+{% from "macros/tables.html" import empty_state, row_actions_menu, table_column_picker %}
 {% from "macros/header.html" import page_header_overflow %}
-{% block title %}Network Devices{% endblock %}
+{% block title %}Network devices{% endblock %}
 {% set discovered_device_columns = [
   {"key": "hostname", "label": "Hostname"},
   {"key": "state", "label": "State"},
   {"key": "type", "label": "Type"},
-  {"key": "description", "label": "Description"},
-  {"key": "discovered-by", "label": "Discovered by"},
-  {"key": "wan-ip", "label": "WAN IP"},
+  {"key": "description", "label": "Description", "default_visible": false},
+  {"key": "discovered-by", "label": "Discovered by", "default_visible": false},
+  {"key": "wan-ip", "label": "WAN IP", "default_visible": false},
   {"key": "local-ip", "label": "Local IP"},
   {"key": "mac-address", "label": "MAC address"},
-  {"key": "mac-vendor-os", "label": "MAC vendor / OS"},
+  {"key": "mac-vendor-os", "label": "MAC vendor / OS", "default_visible": false},
   {"key": "open-ports", "label": "Open ports"},
-  {"key": "first-seen", "label": "First seen"},
+  {"key": "first-seen", "label": "First seen", "default_visible": false},
   {"key": "last-seen", "label": "Last seen"},
   {"key": "myportal-asset", "label": "MyPortal asset"}
 ] %}
 {% block header_title %}
   <div class="page-header-bar">
-    <span class="header__title-text">Network Devices</span>
+    <span class="header__title-text">Network devices</span>
     {% if devices %}
       <div class="page-header-toolbar">
         <label class="visually-hidden" for="network-device-search">Search devices</label>
@@ -33,8 +33,11 @@
 {% endblock %}
 {% block header_actions %}
   {% set device_menu_actions = [] %}
+  {% if can_configure %}
+    {% set _ = device_menu_actions.append({"label": "New device alerts", "type": "button", "attrs": {"data-modal-open": "device-alerts-modal", "aria-haspopup": "dialog", "aria-controls": "device-alerts-modal"}}) %}
+  {% endif %}
   {% if can_manage_device_types %}
-    {% set _ = device_menu_actions.append({"label": "Edit Device Types", "type": "button", "attrs": {"data-device-types-open": true}}) %}
+    {% set _ = device_menu_actions.append({"label": "Device types", "type": "button", "attrs": {"data-device-types-open": true}}) %}
   {% endif %}
   {% if devices and can_configure %}
     {% set _ = device_menu_actions.append({"label": "Purge out of scope", "type": "form", "variant": "danger", "action": "/devices/discovered-purge", "confirm": "Purge every discovered device outside its scanner's configured LAN or WAN CIDRs? This cannot be undone."}) %}
@@ -44,69 +47,190 @@
   {% endif %}
 {% endblock %}
 {% block content %}
-<div class="admin-grid admin-grid--columns">
-  {% if can_configure %}<section class="card card--panel admin-grid__full">
-    <header class="card__header card__header--stacked">
-      <div><h2>Subnet scanners</h2><p class="card__lede">Restrict portable scanners to approved public WAN addresses and local IPv4 ranges. A scan runs only while both configured boundaries match.</p></div>
-      {% if can_configure %}<div class="card__controls"><form method="post" action="/devices/alerts" class="inline-form">{% include "partials/csrf.html" %}<label class="checkbox"><input type="checkbox" name="network_device_ticket_alerts_enabled" value="1" {% if company.network_device_ticket_alerts_enabled %}checked{% endif %}> <span>Create a support ticket for each new unmatched device</span></label><button class="button button--primary" type="submit">Save alerts</button></form><small>The first scan of each subnet establishes a baseline and never creates tickets.</small></div>{% endif %}
+<div class="settings-workspace devices-page">
+  {% if can_configure %}<section class="card card--panel" aria-labelledby="subnet-scanners-title">
+    <header class="card__header">
+      <div><h2 class="card__title" id="subnet-scanners-title">Subnet scanners</h2><p class="card__subtitle">Computers that look for devices on their network. A scanner only runs while it is on a network you have allowed.</p></div>
+      {% if available_scanners %}<button type="button" class="button button--primary button--small" data-modal-open="scanner-add-modal" aria-haspopup="dialog" aria-controls="scanner-add-modal">+ Add scanner</button>{% endif %}
     </header>
-    {% if scanners or can_configure %}
-      <div class="table-wrapper"><table class="table"><thead><tr><th>Asset</th><th>Enabled / interval</th><th>Allowed WAN IPs / CIDRs</th><th>Local IPv4 CIDRs</th><th></th></tr></thead><tbody>
-      {% for scanner in scanners %}<tr><td>{{ scanner.asset_name or scanner.hostname }}<br><small>Last seen: {{ scanner.last_seen_utc or '—' }}</small></td><td><label class="checkbox"><input form="scanner-{{ scanner.id }}" type="checkbox" name="enabled" value="1" checked {% if not can_configure %}disabled{% endif %}> <span>Enabled</span></label><input form="scanner-{{ scanner.id }}" class="input" style="max-width:8rem" type="number" min="5" max="10080" name="interval_minutes" value="{{ scanner.network_scan_interval_minutes }}" {% if not can_configure %}disabled{% endif %}> minutes</td><td><textarea form="scanner-{{ scanner.id }}" class="input" name="wan_cidrs" rows="3" placeholder="203.0.113.10&#10;198.51.100.0/24" {% if not can_configure %}disabled{% endif %}>{{ scanner.network_scan_wan_cidrs or '' }}</textarea></td><td><textarea form="scanner-{{ scanner.id }}" class="input" name="local_cidrs" rows="3" placeholder="192.168.20.0/24" {% if not can_configure %}disabled{% endif %}>{{ scanner.network_scan_local_cidrs or '' }}</textarea></td><td>{% if can_configure %}<div class="inline-form"><form id="scanner-{{ scanner.id }}" method="post" action="/devices/scanners/{{ scanner.id }}">{% include "partials/csrf.html" %}<button class="button button--primary" type="submit">Save</button></form><form method="post" action="/devices/scanners/{{ scanner.id }}/scan">{% include "partials/csrf.html" %}<button class="button button--secondary" type="submit">Scan Now</button></form></div>{% endif %}</td></tr>{% endfor %}
-      {% if can_configure %}<tr><td><select class="input" form="scanner-add" name="device_id" required><option value="" selected disabled>Select an asset…</option>{% for scanner in available_scanners %}<option value="{{ scanner.id }}">{{ scanner.asset_name or scanner.hostname }}</option>{% endfor %}</select></td><td><input type="checkbox" checked disabled aria-label="New scanners are enabled when added"><input form="scanner-add" class="input" style="max-width:8rem" type="number" min="5" max="10080" name="interval_minutes" value="360"> minutes</td><td><textarea form="scanner-add" class="input" name="wan_cidrs" rows="3" placeholder="Optional WAN IPs / CIDRs"></textarea></td><td><textarea form="scanner-add" class="input" name="local_cidrs" rows="3" placeholder="Optional local IPv4 CIDRs"></textarea></td><td><form id="scanner-add" method="post" action="/devices/scanners">{% include "partials/csrf.html" %}<button class="button button--primary" type="submit" {% if not available_scanners %}disabled{% endif %}>Add scanner</button></form></td></tr>{% endif %}
-      </tbody></table></div>
-    {% else %}<p class="empty-state__subtitle">No subnet scanners are enabled for this company.</p>{% endif %}
+    {% if scanners %}
+      <div class="table-wrapper"><table class="table table--stack-mobile">
+        <thead><tr><th scope="col">Scanner</th><th scope="col">How often</th><th scope="col">Allowed public addresses</th><th scope="col">Local networks</th><th class="table__actions">Actions</th></tr></thead>
+        <tbody>
+        {% for scanner in scanners %}{% set scanner_name = scanner.asset_name or scanner.hostname %}
+        <tr>
+          <td data-mobile-title><strong>{{ scanner_name }}</strong><span class="table__meta">Last seen {{ local_time(scanner.last_seen_utc) }}</span></td>
+          <td data-label="How often">Every {{ scanner.network_scan_interval_minutes }} minutes</td>
+          <td data-label="Allowed public addresses">{% for cidr in (scanner.network_scan_wan_cidrs or '').split() %}<code class="devices-page__cidr">{{ cidr | trim(',') }}</code>{% else %}<span class="text-muted">Any</span>{% endfor %}</td>
+          <td data-label="Local networks">{% for cidr in (scanner.network_scan_local_cidrs or '').split() %}<code class="devices-page__cidr">{{ cidr | trim(',') }}</code>{% else %}<span class="text-muted">Any</span>{% endfor %}</td>
+          <td class="table__actions">{% call row_actions_menu(scanner_name) %}
+            <button type="button" class="sch-more__item" role="menuitem" data-modal-open="scanner-edit-modal" aria-haspopup="dialog" aria-controls="scanner-edit-modal" data-modal-action="/devices/scanners/{{ scanner.id }}"
+              data-modal-values='{{ {"scanner_name": scanner_name, "enabled": true, "interval_minutes": scanner.network_scan_interval_minutes, "wan_cidrs": scanner.network_scan_wan_cidrs or "", "local_cidrs": scanner.network_scan_local_cidrs or ""} | tojson | forceescape }}'>Edit</button>
+            <form method="post" action="/devices/scanners/{{ scanner.id }}/scan">{% include "partials/csrf.html" %}<button class="sch-more__item" role="menuitem" type="submit">Scan now</button></form>
+            <form method="post" action="/devices/scanners/{{ scanner.id }}" data-confirm="Stop scanning from {{ scanner_name }}? Devices already found stay in the list.">{% include "partials/csrf.html" %}<input type="hidden" name="interval_minutes" value="{{ scanner.network_scan_interval_minutes }}"><input type="hidden" name="wan_cidrs" value="{{ scanner.network_scan_wan_cidrs or '' }}"><input type="hidden" name="local_cidrs" value="{{ scanner.network_scan_local_cidrs or '' }}"><button class="sch-more__item sch-more__item--danger" role="menuitem" type="submit">Turn off</button></form>
+          {% endcall %}</td>
+        </tr>
+        {% endfor %}
+        </tbody></table></div>
+    {% else %}
+      {{ empty_state("No scanners yet", "Choose a computer that is always on, and it will list the devices on its network." if available_scanners else "Install the MyPortal agent on a computer at this site first. It can then look for devices.") }}
+    {% endif %}
   </section>{% endif %}
 
-  <section class="card card--panel admin-grid__full">
-    <header class="card__header card__header--stacked">
-      <div><h2>Discovered devices</h2><p class="card__lede">Asset matches use normalized MAC addresses. WAN IP identifies the network where each device was most recently seen.</p></div>
+  <section class="card card--panel" aria-labelledby="discovered-devices-title">
+    <header class="card__header">
+      <div><h2 class="card__title" id="discovered-devices-title">Discovered devices</h2><p class="card__subtitle">Devices are matched to your assets by MAC address.</p></div>
     </header>
     {% if devices %}
       <div class="table-wrapper"><table class="table table--stack-mobile" id="network-devices-table" data-table data-table-id="network-devices">
         <thead><tr>{% if can_configure or can_import_ipam %}<th><input type="checkbox" data-device-select-all aria-label="Select all visible devices"></th>{% endif %}<th data-column-key="hostname" data-sort="string">Hostname</th><th data-column-key="state" data-sort="string">State</th><th data-column-key="type" data-sort="string">Type</th><th data-column-key="description" data-sort="string">Description</th><th data-column-key="discovered-by" data-sort="string">Discovered by</th><th data-column-key="wan-ip" data-sort="string">WAN IP</th><th data-column-key="local-ip" data-sort="string">Local IP</th><th data-column-key="mac-address" data-sort="string">MAC address</th><th data-column-key="mac-vendor-os" data-sort="string">MAC vendor / OS</th><th data-column-key="open-ports" data-sort="string">Open ports</th><th data-column-key="first-seen" data-sort="date">First seen</th><th data-column-key="last-seen" data-sort="date">Last seen</th><th data-column-key="myportal-asset" data-sort="string">MyPortal asset</th>{% if can_configure or can_import_ipam %}<th class="table__actions">Actions</th>{% endif %}</tr></thead>
         <tbody>{% for device in devices %}<tr id="discovered-device-{{ device.id }}">
           {% if can_configure or can_import_ipam %}<td><input type="checkbox" value="{{ device.id }}" data-device-select aria-label="Select {{ device.hostname or device.ip_address }}"></td>{% endif %}
-          <td data-column-key="hostname">{{ device.hostname or '—' }}</td>
-          <td data-column-key="state"><span class="tag{% if device.state == 'New' %} tag--warning{% endif %}">{{ device.state }}</span></td>
-          <td data-column-key="type">{{ device.device_type_name or '—' }}</td>
-          <td data-column-key="description">{{ device.description or '—' }}</td>
-          <td data-column-key="discovered-by">{% if device.scanner_asset_id %}<a href="/assets/{{ device.scanner_asset_id }}">{{ device.scanner_asset_name or device.scanner_hostname }}</a>{% else %}{{ device.scanner_hostname or '—' }}{% endif %}</td>
-          <td data-column-key="wan-ip"><code>{{ device.wan_ip or '—' }}</code></td><td data-column-key="local-ip">{{ device.ip_address }}</td><td data-column-key="mac-address"><code>{{ device.mac_address or '—' }}</code></td>
-          <td data-column-key="mac-vendor-os">{{ device.mac_vendor or '—' }}{% if device.os_details %}<br><small>{{ device.os_details }}</small>{% endif %}</td><td data-column-key="open-ports">{{ device.open_ports or '—' }}{% if can_configure %}{% set port_check = port_checks.get(device.id) %}<span class="port-check-chip" data-port-check-chip="{{ device.id }}">{% if port_check %}{% set open_count = (port_check.open_ports or '').split(',') | select | list | length %}<span class="status {% if port_check.status == 'failed' %}status--danger{% elif port_check.status == 'completed' and open_count %}status--success{% elif port_check.status == 'completed' %}status--neutral{% else %}status--warning{% endif %}">{% if port_check.status == 'completed' %}Port check: {{ open_count }} of {{ port_check.checked_count }} open{% elif port_check.status == 'failed' %}Port check failed{% else %}Port check waiting{% endif %}</span> <small><span data-utc="{{ port_check.completed_at or port_check.requested_at }}">{{ port_check.completed_at or port_check.requested_at }}</span></small>{% endif %}</span>{% endif %}</td>
-          <td data-column-key="first-seen" data-value="{{ device.first_seen_at or '' }}">{{ local_time(device.first_seen_at) }}</td>
-          <td data-column-key="last-seen" data-value="{{ device.last_seen_at or '' }}">{{ local_time(device.last_seen_at) }}</td>
-          <td data-column-key="myportal-asset">{% if device.matched_asset_id %}<a href="/assets/{{ device.matched_asset_id }}"><span class="tag">{{ device.matched_asset_name }}</span></a>{% elif device.agent_not_required %}<span class="tag">Agent not required</span>{% else %}<span class="tag tag--warning">Agent may be required</span>{% endif %}</td>
+          <td data-column-key="hostname" data-mobile-title>{% if device.hostname %}{{ device.hostname }}{% else %}<span class="text-muted">Unnamed device</span>{% endif %}</td>
+          <td data-column-key="state" data-label="State"><span class="status status--{{ {'New': 'warning', 'Known': 'success'}.get(device.state, 'neutral') }}">{{ device.state }}</span></td>
+          <td data-column-key="type" data-label="Type">{{ device.device_type_name or '—' }}</td>
+          <td data-column-key="description" data-label="Description">{{ device.description or '—' }}</td>
+          <td data-column-key="discovered-by" data-label="Discovered by">{% if device.scanner_asset_id %}<a href="/assets/{{ device.scanner_asset_id }}">{{ device.scanner_asset_name or device.scanner_hostname }}</a>{% else %}{{ device.scanner_hostname or '—' }}{% endif %}</td>
+          <td data-column-key="wan-ip" data-label="WAN IP"><code>{{ device.wan_ip or '—' }}</code></td><td data-column-key="local-ip" data-label="Local IP">{{ device.ip_address }}</td><td data-column-key="mac-address" data-label="MAC address"><code>{{ device.mac_address or '—' }}</code></td>
+          <td data-column-key="mac-vendor-os" data-label="MAC vendor / OS">{{ device.mac_vendor or '—' }}{% if device.os_details %}<span class="table__meta">{{ device.os_details }}</span>{% endif %}</td><td data-column-key="open-ports" data-label="Open ports">{{ device.open_ports or '—' }}{% if can_configure %}{% set port_check = port_checks.get(device.id) %}<span class="port-check-chip" data-port-check-chip="{{ device.id }}">{% if port_check %}{% set open_count = (port_check.open_ports or '').split(',') | select | list | length %}<span class="status {% if port_check.status == 'failed' %}status--danger{% elif port_check.status == 'completed' and open_count %}status--success{% elif port_check.status == 'completed' %}status--neutral{% else %}status--warning{% endif %}">{% if port_check.status == 'completed' %}Port check: {{ open_count }} of {{ port_check.checked_count }} open{% elif port_check.status == 'failed' %}Port check failed{% else %}Port check waiting{% endif %}</span> <small><span data-utc="{{ port_check.completed_at or port_check.requested_at }}">{{ port_check.completed_at or port_check.requested_at }}</span></small>{% endif %}</span>{% endif %}</td>
+          <td data-column-key="first-seen" data-label="First seen" data-value="{{ device.first_seen_at or '' }}">{{ local_time(device.first_seen_at) }}</td>
+          <td data-column-key="last-seen" data-label="Last seen" data-value="{{ device.last_seen_at or '' }}">{{ local_time(device.last_seen_at) }}</td>
+          <td data-column-key="myportal-asset" data-label="MyPortal asset">{% if device.matched_asset_id %}<a href="/assets/{{ device.matched_asset_id }}">{{ device.matched_asset_name }}</a>{% elif device.agent_not_required %}<span class="status status--neutral">Agent not required</span>{% else %}<span class="status status--warning">Agent may be required</span>{% endif %}</td>
           {% if can_configure or can_import_ipam %}<td class="table__actions">
-            <details class="header-title-menu__dropdown" data-header-menu><summary class="header-title-menu__toggle" data-header-menu-toggle>Actions <span aria-hidden="true">▾</span></summary>
-              <div class="header-title-menu__list discovered-device-menu">
-                {% if can_configure %}<form method="post" action="/devices/discovered/{{ device.id }}" class="discovered-device-form">
-                  {% include "partials/csrf.html" %}
-                  <label>State<select class="input" name="state">{% for state in ['New', 'Known', 'Unknown'] %}<option value="{{ state }}" {% if device.state == state %}selected{% endif %}>{{ state }}</option>{% endfor %}</select></label>
-                  <label>Device type<select class="input" name="device_type_id"><option value="">Not set</option>{% if device.recommended_device_type_ids %}<optgroup label="Recommended for {{ device.mac_vendor }}">{% for device_type in device_types %}{% if device_type.id in device.recommended_device_type_ids %}<option value="{{ device_type.id }}" {% if device.device_type_id == device_type.id %}selected{% endif %}>{{ device_type.name }}</option>{% endif %}{% endfor %}</optgroup><optgroup label="Other types">{% endif %}{% for device_type in device_types %}{% if device_type.id not in device.recommended_device_type_ids %}<option value="{{ device_type.id }}" {% if device.device_type_id == device_type.id %}selected{% endif %}>{{ device_type.name }}</option>{% endif %}{% endfor %}{% if device.recommended_device_type_ids %}</optgroup>{% endif %}</select></label>
-                  <label class="discovered-device-form__description">Description<textarea class="input" name="description" maxlength="2000" rows="3" placeholder="Identify this device">{{ device.description or '' }}</textarea></label>
-                  <label class="checkbox"><input type="checkbox" name="agent_not_required" value="1" {% if device.agent_not_required %}checked{% endif %}> <span>Agent not required</span></label>
-                  <button class="button button--primary" type="submit">Save device</button>
-                </form>
-                <button class="button button--secondary" type="button" hidden data-port-check-open="{{ device.id }}" data-port-check-device="{{ device.hostname or device.ip_address }} ({{ device.ip_address }})" data-port-check-scanner="{{ device.scanner_asset_name or device.scanner_hostname or 'its subnet scanner' }}" aria-haspopup="dialog" aria-controls="port-check-modal">Check ports…</button>
-                <noscript><form method="post" action="/devices/discovered/{{ device.id }}/port-check" class="discovered-device-form">
-                  {% include "partials/csrf.html" %}
-                  <label class="discovered-device-form__description">Check ports<input class="input" name="ports" maxlength="2000" placeholder="443, 8000-8100" required></label>
-                  <button class="button button--secondary" type="submit">Check ports</button>
-                </form></noscript>
-                {% if can_sync_hudu %}<form method="post" action="/devices/discovered/{{ device.id }}/hudu-sync">
-                  {% include "partials/csrf.html" %}
-                  <button class="button button--secondary" type="submit" {% if not device.device_type_id or not device.mac_address %}disabled title="Set a device type and MAC address before sending to Hudu"{% endif %}>Send / sync with Hudu</button>
-                </form>{% endif %}{% endif %}
-                {% if can_import_ipam %}<button class="button button--secondary" type="button" data-ipam-device-open="{{ device.id }}">Add to IPAM</button>{% endif %}
-              </div>
-            </details>
+            {% call row_actions_menu(device.hostname or device.ip_address) %}
+              {% if can_configure %}
+              {% set suggested = device_types | selectattr("id", "in", device.recommended_device_type_ids or []) | map(attribute="name") | join(", ") %}
+              <button type="button" class="sch-more__item" role="menuitem" data-modal-open="device-edit-modal" aria-haspopup="dialog" aria-controls="device-edit-modal" data-modal-action="/devices/discovered/{{ device.id }}"
+                data-modal-values='{{ {"device_name": device.hostname or device.ip_address, "state": device.state, "device_type_id": device.device_type_id, "description": device.description or "", "agent_not_required": device.agent_not_required == 1, "suggested": suggested, "vendor": device.mac_vendor or "", "has_suggestion": suggested != ""} | tojson | forceescape }}'>Edit</button>
+              <button class="sch-more__item" role="menuitem" type="button" hidden data-port-check-open="{{ device.id }}" data-port-check-device="{{ device.hostname or device.ip_address }} ({{ device.ip_address }})" data-port-check-scanner="{{ device.scanner_asset_name or device.scanner_hostname or 'its subnet scanner' }}" aria-haspopup="dialog" aria-controls="port-check-modal">Check ports</button>
+              <noscript><form method="post" action="/devices/discovered/{{ device.id }}/port-check">{% include "partials/csrf.html" %}<label>Ports <input class="form-input" name="ports" maxlength="2000" placeholder="443, 8000-8100" required></label><button class="sch-more__item" type="submit">Check ports</button></form></noscript>
+              {% if can_sync_hudu %}<form method="post" action="/devices/discovered/{{ device.id }}/hudu-sync">{% include "partials/csrf.html" %}<button class="sch-more__item" role="menuitem" type="submit" {% if not device.device_type_id or not device.mac_address %}disabled title="Set a device type and MAC address first"{% endif %}>Send to Hudu</button></form>{% endif %}
+              {% endif %}
+              {% if can_import_ipam %}<button class="sch-more__item" role="menuitem" type="button" data-ipam-device-open="{{ device.id }}">Add to IPAM</button>{% endif %}
+            {% endcall %}
           </td>{% endif %}
         </tr>{% endfor %}</tbody>
       </table></div>
-    {% else %}<div class="empty-state"><h3 class="empty-state__title">No devices discovered yet</h3><p class="empty-state__subtitle">Enable a scanner above. Its first result will appear after Nmap is available.</p></div>{% endif %}
+    {% else %}{{ empty_state("No devices found yet", "Add a scanner and its results appear here after the first scan.") }}{% endif %}
   </section>
 </div>
+
+{% if can_configure %}
+<div class="modal" id="scanner-add-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-add-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/devices/scanners">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="scanner-add-modal-title">Add scanner</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="scanner-add-device">Computer</label>
+        <select class="form-input" id="scanner-add-device" name="device_id" required><option value="" selected disabled>Select a computer…</option>{% for scanner in available_scanners %}<option value="{{ scanner.id }}">{{ scanner.asset_name or scanner.hostname }}</option>{% endfor %}</select>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="scanner-add-interval">Scan every</label>
+        <input class="form-input" id="scanner-add-interval" type="number" min="5" max="10080" name="interval_minutes" value="360" required aria-describedby="scanner-add-interval-help">
+        <p class="form-help" id="scanner-add-interval-help">Minutes between scans. 360 is every six hours.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="scanner-add-wan">Allowed public addresses <span class="form-label__optional">optional</span></label>
+        <textarea class="form-textarea" id="scanner-add-wan" name="wan_cidrs" rows="3" placeholder="203.0.113.10&#10;198.51.100.0/24" aria-describedby="scanner-add-wan-help"></textarea>
+        <p class="form-help" id="scanner-add-wan-help">One per line. Scans only run from these internet addresses.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="scanner-add-local">Local networks <span class="form-label__optional">optional</span></label>
+        <textarea class="form-textarea" id="scanner-add-local" name="local_cidrs" rows="3" placeholder="192.168.20.0/24" aria-describedby="scanner-add-local-help"></textarea>
+        <p class="form-help" id="scanner-add-local-help">One IPv4 range per line. Only these ranges are scanned.</p>
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add scanner</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="scanner-edit-modal" role="dialog" aria-modal="true" aria-labelledby="scanner-edit-modal-title" hidden>
+  <form class="modal__panel" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="scanner-edit-modal-title" data-modal-text="scanner_name">Edit scanner</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <label class="checkbox"><input type="checkbox" name="enabled" value="1"> <span>Scan from this computer</span></label>
+      <div class="form-field">
+        <label class="form-label" for="scanner-edit-interval">Scan every</label>
+        <input class="form-input" id="scanner-edit-interval" type="number" min="5" max="10080" name="interval_minutes" required aria-describedby="scanner-edit-interval-help">
+        <p class="form-help" id="scanner-edit-interval-help">Minutes between scans. 360 is every six hours.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="scanner-edit-wan">Allowed public addresses <span class="form-label__optional">optional</span></label>
+        <textarea class="form-textarea" id="scanner-edit-wan" name="wan_cidrs" rows="3" placeholder="203.0.113.10&#10;198.51.100.0/24" aria-describedby="scanner-edit-wan-help"></textarea>
+        <p class="form-help" id="scanner-edit-wan-help">One per line. Scans only run from these internet addresses.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="scanner-edit-local">Local networks <span class="form-label__optional">optional</span></label>
+        <textarea class="form-textarea" id="scanner-edit-local" name="local_cidrs" rows="3" placeholder="192.168.20.0/24" aria-describedby="scanner-edit-local-help"></textarea>
+        <p class="form-help" id="scanner-edit-local-help">One IPv4 range per line. Only these ranges are scanned.</p>
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="device-alerts-modal" role="dialog" aria-modal="true" aria-labelledby="device-alerts-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/devices/alerts">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="device-alerts-modal-title">New device alerts</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <label class="checkbox"><input type="checkbox" name="network_device_ticket_alerts_enabled" value="1"{% if company.network_device_ticket_alerts_enabled %} checked{% endif %}> <span>Create a ticket when a new device is found that isn’t one of your assets</span></label>
+      <p class="form-help">The first scan of a network never creates tickets.</p>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="device-edit-modal" role="dialog" aria-modal="true" aria-labelledby="device-edit-modal-title" hidden>
+  <form class="modal__panel" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="device-edit-modal-title" data-modal-text="device_name">Edit device</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="device-edit-state">State</label>
+        <select class="form-input" id="device-edit-state" name="state"><option>New</option><option>Known</option><option>Unknown</option></select>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="device-edit-type">Device type</label>
+        <select class="form-input" id="device-edit-type" name="device_type_id"><option value="">Not set</option>{% for device_type in device_types %}<option value="{{ device_type.id }}">{{ device_type.name }}</option>{% endfor %}</select>
+        <p class="form-help" data-modal-show="has_suggestion" hidden>Suggested for <span data-modal-text="vendor"></span>: <span data-modal-text="suggested"></span></p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="device-edit-description">Description <span class="form-label__optional">optional</span></label>
+        <textarea class="form-textarea" id="device-edit-description" name="description" maxlength="2000" rows="3" placeholder="Front desk printer"></textarea>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="agent_not_required" value="1"> <span>This device doesn’t need the agent</span></label>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
 
 {% if can_configure %}
 <div class="modal" id="device-bulk-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="device-bulk-modal-title">
@@ -116,11 +240,11 @@
     <form method="post" action="/devices/discovered-bulk-update" data-device-bulk-form>
       <div class="modal__body form-stack">
         {% include "partials/csrf.html" %}<div data-device-bulk-ids></div>
-        <label for="device-bulk-action">Action</label><select class="input" id="device-bulk-action" name="bulk_action" required data-device-bulk-action><option value="" selected disabled>Select an action…</option><option value="state">Set state</option><option value="device_type">Set device type</option><option value="description">Set description</option><option value="agent_not_required">Set agent requirement</option></select>
-        <label data-device-bulk-field="state" hidden>State<select class="input" name="state"><option>New</option><option>Known</option><option>Unknown</option></select></label>
-        <label data-device-bulk-field="device_type" hidden>Device type<select class="input" name="device_type_id"><option value="">Not set</option>{% for device_type in device_types %}<option value="{{ device_type.id }}">{{ device_type.name }}</option>{% endfor %}</select></label>
-        <label data-device-bulk-field="description" hidden>Description<textarea class="input" name="description" maxlength="2000" rows="3" placeholder="Leave empty to clear descriptions"></textarea></label>
-        <label data-device-bulk-field="agent_not_required" hidden>Agent requirement<select class="input" name="agent_not_required"><option value="1">Agent not required</option><option value="0">Agent may be required</option></select></label>
+        <label for="device-bulk-action">Action</label><select class="form-input" id="device-bulk-action" name="bulk_action" required data-device-bulk-action><option value="" selected disabled>Select an action…</option><option value="state">Set state</option><option value="device_type">Set device type</option><option value="description">Set description</option><option value="agent_not_required">Set agent requirement</option></select>
+        <label data-device-bulk-field="state" hidden>State<select class="form-input" name="state"><option>New</option><option>Known</option><option>Unknown</option></select></label>
+        <label data-device-bulk-field="device_type" hidden>Device type<select class="form-input" name="device_type_id"><option value="">Not set</option>{% for device_type in device_types %}<option value="{{ device_type.id }}">{{ device_type.name }}</option>{% endfor %}</select></label>
+        <label data-device-bulk-field="description" hidden>Description<textarea class="form-input" name="description" maxlength="2000" rows="3" placeholder="Leave empty to clear descriptions"></textarea></label>
+        <label data-device-bulk-field="agent_not_required" hidden>Agent requirement<select class="form-input" name="agent_not_required"><option value="1">Agent not required</option><option value="0">Agent may be required</option></select></label>
       </div>
       <footer class="modal__footer"><button type="button" class="button button--ghost" data-device-bulk-close>Cancel</button><button class="button button--primary" type="submit">Update devices</button></footer>
     </form>
@@ -142,7 +266,7 @@
         {% include "partials/csrf.html" %}
         <div class="port-check__main form-stack">
           <label for="port-check-ports">Ports to check</label>
-          <input class="input" id="port-check-ports" name="ports" maxlength="2000" autocomplete="off" placeholder="443, 8000-8100" required aria-describedby="port-check-help port-check-error" data-port-check-input>
+          <input class="form-input" id="port-check-ports" name="ports" maxlength="2000" autocomplete="off" placeholder="443, 8000-8100" required aria-describedby="port-check-help port-check-error" data-port-check-input>
           <p class="form-help" id="port-check-help">One port, a range like 8000-8100, or a mix separated by commas. Up to 1,024 ports. Routine scans are not changed.</p>
           <p class="form-error" id="port-check-error" data-port-check-error hidden></p>
         </div>
@@ -174,20 +298,20 @@
   <div class="modal__backdrop" data-device-types-close></div>
   <section class="modal__dialog modal__dialog--three-quarters">
     <header class="modal__header">
-      <div><h2 id="device-types-modal-title">Edit Device Types</h2><p class="card__lede">Associate MAC vendors to recommend types. Auto assign classifies only devices that do not already have a type.</p></div>
+      <div><h2 id="device-types-modal-title">Device types</h2><p class="card__lede">Associate MAC vendors to recommend types. Auto assign classifies only devices that do not already have a type.</p></div>
       <button type="button" class="modal__close" data-device-types-close aria-label="Close device types">&times;</button>
     </header>
     <div class="modal__body">
       {% if device_types %}
       <div class="table-wrapper"><table class="table"><thead><tr><th>Name</th><th>MAC vendors</th><th>Auto assign</th><th class="table__actions">Actions</th></tr></thead><tbody>
-        {% for device_type in device_types %}<tr><td><form id="device-type-{{ device_type.id }}" method="post" action="/devices/device-types/{{ device_type.id }}">{% include "partials/csrf.html" %}</form><input form="device-type-{{ device_type.id }}" class="input" name="name" maxlength="100" value="{{ device_type.name }}" required></td><td><textarea form="device-type-{{ device_type.id }}" class="input" name="mac_vendors" rows="3" maxlength="4000" placeholder="One vendor per line">{{ device_type.mac_vendors or '' }}</textarea></td><td><input form="device-type-{{ device_type.id }}" type="checkbox" name="auto_assign" value="1" {% if device_type.auto_assign %}checked{% endif %} aria-label="Auto assign {{ device_type.name }}"></td><td class="table__actions"><button form="device-type-{{ device_type.id }}" class="button button--primary button--small" type="submit">Save</button><form method="post" action="/devices/device-types/{{ device_type.id }}/delete" data-confirm="Remove this device type? Devices using it will be reset to Not set.">{% include "partials/csrf.html" %}<button class="button button--danger button--small" type="submit">Remove</button></form></td></tr>{% endfor %}
+        {% for device_type in device_types %}<tr><td><form id="device-type-{{ device_type.id }}" method="post" action="/devices/device-types/{{ device_type.id }}">{% include "partials/csrf.html" %}</form><input form="device-type-{{ device_type.id }}" class="form-input" name="name" maxlength="100" value="{{ device_type.name }}" required></td><td><textarea form="device-type-{{ device_type.id }}" class="form-input" name="mac_vendors" rows="3" maxlength="4000" placeholder="One vendor per line">{{ device_type.mac_vendors or '' }}</textarea></td><td><input form="device-type-{{ device_type.id }}" type="checkbox" name="auto_assign" value="1" {% if device_type.auto_assign %}checked{% endif %} aria-label="Auto assign {{ device_type.name }}"></td><td class="table__actions"><button form="device-type-{{ device_type.id }}" class="button button--primary button--small" type="submit">Save</button><form method="post" action="/devices/device-types/{{ device_type.id }}/delete" data-confirm="Remove this device type? Devices using it will be reset to Not set.">{% include "partials/csrf.html" %}<button class="button button--danger button--small" type="submit">Remove</button></form></td></tr>{% endfor %}
       </tbody></table></div>
       {% else %}<p class="empty-state__subtitle">No device types have been added yet.</p>{% endif %}
       <form method="post" action="/devices/device-types" class="form-stack">
         {% include "partials/csrf.html" %}
         <label for="new-device-type">New device type</label>
-        <input id="new-device-type" class="input" name="name" maxlength="100" placeholder="e.g. Printer" required>
-        <label>MAC vendors<textarea class="input" name="mac_vendors" rows="3" maxlength="4000" placeholder="One vendor per line, e.g. CANON INC."></textarea></label>
+        <input id="new-device-type" class="form-input" name="name" maxlength="100" placeholder="e.g. Printer" required>
+        <label>MAC vendors<textarea class="form-input" name="mac_vendors" rows="3" maxlength="4000" placeholder="One vendor per line, e.g. CANON INC."></textarea></label>
         <label class="checkbox"><input type="checkbox" name="auto_assign" value="1"> <span>Auto assign this type to untyped devices from these vendors</span></label>
         <button class="button button--primary" type="submit">Add type</button>
       </form>

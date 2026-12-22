@@ -811,6 +811,15 @@ async def bcp_incident(request: Request, tab: str = Query("checklist")):
     return templates.TemplateResponse(request=request, name="bcp/incident.html", context=context)
 
 
+def _is_overdue(due_date: datetime | None, completed_at: datetime | None, now: datetime) -> bool:
+    """Return whether unfinished work has passed the moment it was due."""
+    if due_date is None or completed_at is not None:
+        return False
+    if due_date.tzinfo is None:
+        due_date = due_date.replace(tzinfo=timezone.utc)
+    return due_date < now
+
+
 @router.get("/recovery", response_class=HTMLResponse, include_in_schema=False)
 async def bcp_recovery(
     request: Request,
@@ -824,7 +833,6 @@ async def bcp_recovery(
     build_base_context, templates = _get_page_rendering()
     from app.repositories import users as user_repo
     from app.services.time_utils import humanize_hours
-    from datetime import datetime
     
     # Get or create plan for this company
     plan = await bcp_repo.get_plan_by_company(company_id)
@@ -845,6 +853,7 @@ async def bcp_recovery(
         critical_activity_id=activity_filter,
     )
     
+    now = datetime.now(timezone.utc)
     # Enrich actions with user details and humanized RTO
     for action in actions:
         if action["owner_id"]:
@@ -856,7 +865,8 @@ async def bcp_recovery(
         if action["rto_hours"] is not None:
             action["rto_humanized"] = humanize_hours(action["rto_hours"])
         else:
-            action["rto_humanized"] = "-"
+            action["rto_humanized"] = "—"
+        action["is_overdue"] = _is_overdue(action.get("due_date"), action.get("completed_at"), now)
     
     # Get all users for owner filter dropdown
     all_users = await _list_company_users(company_id)
@@ -891,7 +901,6 @@ async def bcp_recovery(
             "status_filter": status_filter,
             "activity_filter": activity_filter,
             "can_edit": user.get("is_super_admin") or await user_has_company_permission(user["id"], company_id, "bcp:edit"),
-            "now": datetime.now(timezone.utc),
         },
     )
     

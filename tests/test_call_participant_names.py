@@ -270,7 +270,9 @@ def test_response_exposes_participant_names():
 
 
 def test_page_has_people_on_call_column():
-    html = TEMPLATE.read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8") + (
+        TEMPLATE.parents[2] / "static" / "js" / "call_recordings.js"
+    ).read_text(encoding="utf-8")
     assert 'data-column-key="participants">People on Call</th>' in html
     assert '{"key": "participants", "label": "People on Call"}' in html
     assert "identify-participants" in html
@@ -278,7 +280,9 @@ def test_page_has_people_on_call_column():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_participants_cell_escapes_and_labels(tmp_path: Path) -> None:
-    html = TEMPLATE.read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8") + (
+        TEMPLATE.parents[2] / "static" / "js" / "call_recordings.js"
+    ).read_text(encoding="utf-8")
     start = html.index("    function escapeHtml(value)")
     end = html.index("    function getStatusBadge(status)")
     cases = [

@@ -134,11 +134,11 @@ def test_admin_voice_monitor_page_renders_for_super_admin_when_module_enabled(
 
     assert response.status_code == 200
     assert "Voice Monitor" in response.text
-    assert "Add monitored number" in response.text
+    assert "Add a number to monitor" in response.text
     assert "Example Co" in response.text
-    assert "Subscription type" in response.text
+    assert "Choose a subscription" in response.text
     assert "Voice Monitor – Every 5 minutes" in response.text
-    assert "/admin/voice-monitor/endpoints?company_id=" in response.text
+    assert "voice_monitor_admin.js" in response.text
     assert 'href="/admin/voice-monitor/subscriptions"' in response.text
     assert 'href="/admin/subscriptions"' not in response.text
 
@@ -151,11 +151,11 @@ def test_voice_monitor_subscriptions_page_manages_monitored_numbers(
 
     assert response.status_code == 200
     assert "Manage Voice Monitor Subscriptions" in response.text
-    assert "Add monitored number" in response.text
-    assert "Subscription type" in response.text
-    assert "Phone number (E.164)" in response.text
+    assert "Add a number to monitor" in response.text
+    assert "Choose a subscription" in response.text
+    assert "Start with + and the country code" in response.text
     assert "Voice Monitor – Every 5 minutes" in response.text
-    assert "/admin/voice-monitor/endpoints?company_id=" in response.text
+    assert "voice_monitor_admin.js" in response.text
 
 
 def test_voice_monitor_subscriptions_page_shows_form_without_subscriptions(
@@ -201,11 +201,11 @@ def test_voice_monitor_subscriptions_page_shows_form_without_subscriptions(
 
     assert response.status_code == 200
     assert "Manage Voice Monitor Subscriptions" in response.text
-    assert "Add monitored number" in response.text
-    assert "Subscription type" in response.text
-    assert "Phone number (E.164)" in response.text
+    assert "Add a number to monitor" in response.text
+    assert "Choose a subscription" in response.text
+    assert "Start with + and the country code" in response.text
     assert "Voice Monitor – Every 5 minutes" in response.text
-    assert "/admin/voice-monitor/endpoints?company_id=" in response.text
+    assert "voice_monitor_admin.js" in response.text
 
 
 def test_admin_voice_monitor_page_is_unavailable_when_module_disabled(

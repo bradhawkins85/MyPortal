@@ -1,117 +1,79 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
 
+{% block title %}Recovery checklist{% endblock %}
+{% block header_title %}<span class="header__title-text">Recovery checklist</span>{% endblock %}
 
-{% block header_title %}BCP — Recovery Checklist{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+  {"label": "Recovery actions", "type": "link", "href": "/bcp/recovery"},
+  {"label": "Staff wellbeing", "type": "link", "href": "/bcp/wellbeing"},
+] %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <!-- Success/Error Messages -->
-  <!-- Page Header -->
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">Crisis & Recovery Checklist</h1>
-      <p class="page-description">Post-incident recovery tasks and crisis management activities</p>
-    </div>
-    <div class="page-actions">
-      <a href="/bcp/wellbeing" class="btn btn-primary">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-        </svg>
-        Staff Wellbeing
-      </a>
-      <a href="/bcp/recovery" class="btn btn-secondary">Recovery Actions</a>
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-    </div>
-  </div>
-
-  <!-- Help Text -->
-  <section class="card help-card">
-    <div class="card-body">
-      <h3 class="help-title">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-          <path d="M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z"/>
-        </svg>
-        About Crisis & Recovery
-      </h3>
-      <p class="help-text">
+<div class="bcp-page">
+  <p class="bcp-intro">What to do once the immediate danger has passed.</p>
+  <details class="card card--panel bcp-help">
+    <summary>
+        About Crisis & Recovery</summary>
+    <div class="card__body">
+      <p class="bcp-help__text">
         After the immediate response phase, use this checklist to guide your crisis management and recovery activities.
         Key areas include: documenting crisis details, updating staff, contacting insurers, seeking support,
         managing tax obligations, providing emotional support, and conducting lessons learned reviews.
         {% if not active_incident %}
         <br><br>
         <strong>Note:</strong> This checklist is most effective during an active incident. Start an incident from the
-        <a href="/bcp/incident" class="text-link">Incident Console</a> to track completion timestamps.
+        <a href="/bcp/incident">Incident Console</a> to track completion timestamps.
         {% endif %}
       </p>
     </div>
-  </section>
+  </details>
 
-  <!-- Checklist Section -->
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Crisis & Recovery Checklist ({{ checklist_items|length }} items)</h2>
+  <section class="card card--panel">
+    <div class="card__header">
+      <h2 class="card__title">Crisis & recovery checklist ({{ checklist_items|length }} items)</h2>
       {% if active_incident %}
       <p class="text-sm text-muted">Incident started: {{ local_time(active_incident.started_at, empty='Unknown') }}</p>
       {% endif %}
     </div>
-    <div class="card-body">
+    <div class="card__body">
       {% if checklist_items %}
-      <div class="checklist">
+      <ul class="bcp-checklist">
         {% for item in checklist_items %}
-        <div class="checklist-item {% if item.tick and item.tick.is_done %}completed{% endif %}">
-          <div class="checklist-content">
-            {% if active_incident and can_edit %}
-            <form method="post" action="/bcp/incident/checklist/{{ item.tick.id }}/toggle" class="checklist-checkbox">
-              <input 
-                type="checkbox" 
-                {% if item.tick and item.tick.is_done %}checked{% endif %}
-                onchange="this.form.submit()"
-              >
-            </form>
-            {% else %}
-            <div class="checklist-checkbox-static">
-              <input 
-                type="checkbox" 
-                {% if item.tick and item.tick.is_done %}checked{% endif %}
-                disabled
-              >
-            </div>
-            {% endif %}
-            
-            <div class="checklist-text">
-              <div class="checklist-label">
-                {{ item.label }}
-              </div>
-              {% if item.tick and item.tick.is_done and item.tick.done_at %}
-              <div class="checklist-timestamp">
-                ✓ Completed {{ local_time(item.tick.done_at, empty='Unknown') }}
-              </div>
-              {% endif %}
-            </div>
-          </div>
-        </div>
+        {% set done = item.tick and item.tick.is_done %}
+        <li class="bcp-checklist__item{% if done %} is-done{% endif %}">
+          {% if active_incident and can_edit and item.tick %}
+          <form method="post" action="/bcp/incident/checklist/{{ item.tick.id }}/toggle">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="bcp-checklist__box" aria-pressed="{{ 'true' if done else 'false' }}" aria-label="{{ item.label }}"></button>
+          </form>
+          {% else %}
+          <span class="bcp-checklist__box" aria-hidden="true"></span>
+          {% endif %}
+          <span>{{ item.label }}{% if done and item.tick.done_at %}<span class="table__meta">Done {{ local_time(item.tick.done_at) }}</span>{% endif %}</span>
+        </li>
         {% endfor %}
-      </div>
+      </ul>
       {% else %}
       <div class="empty-state">
-        <svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" style="opacity: 0.3;">
-          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
-        <h3>No Checklist Items</h3>
+        <h3>No checklist items</h3>
         <p>The crisis & recovery checklist is not yet configured for this plan.</p>
       </div>
       {% endif %}
     </div>
   </section>
 
-  <!-- Guidance Sections -->
   <div class="guidance-grid">
-    <!-- Crisis Details -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">📋 Crisis Details</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">crisis details</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Record all injuries to staff, visitors, or contractors</li>
           <li>Photograph damage to premises, equipment, vehicles, and stock</li>
           <li>Document impact on business functions and operations</li>
@@ -120,13 +82,12 @@
       </div>
     </section>
 
-    <!-- Update Staff -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">👥 Update Staff</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">update staff</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Conduct debrief within 24-48 hours of incident</li>
           <li>Hold staff meetings to surface reactions and support needs</li>
           <li>Publish regular updates on situation and progress</li>
@@ -137,13 +98,12 @@
       </div>
     </section>
 
-    <!-- Contact Insurer -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">🛡️ Contact Insurer</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">contact insurer</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Submit insurance claim before beginning cleanup</li>
           <li>Take comprehensive photos for evidence</li>
           <li>Preserve damaged items as required</li>
@@ -152,13 +112,12 @@
       </div>
     </section>
 
-    <!-- Seek Support -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">🤝 Seek Support</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">seek support</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Explore government assistance programs</li>
           <li>Contact bank for bridging finance options</li>
           <li>Negotiate payment terms with suppliers</li>
@@ -167,13 +126,12 @@
       </div>
     </section>
 
-    <!-- Tax Assistance -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">💰 Tax Assistance</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">tax assistance</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Contact tax office for assistance options</li>
           <li>Request expedited processing where available</li>
           <li>Negotiate time to pay or lodge obligations</li>
@@ -182,32 +140,30 @@
       </div>
     </section>
 
-    <!-- Emotional Support -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">💚 Emotional & Crisis Support</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">emotional & crisis support</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Compile list of reputable support services</li>
           <li>Link to employee wellbeing programs</li>
           <li>Provide access to counseling services</li>
           <li>Monitor staff wellbeing regularly</li>
           <li>Create safe space for concerns and questions</li>
         </ul>
-        <p class="text-sm text-muted" style="margin-top: 1rem;">
-          See also: <a href="/wellbeing" class="text-link">Employee Wellbeing Resources</a>
+        <p class="text-sm text-muted">
+          See also: <a href="/bcp/wellbeing">Employee Wellbeing Resources</a>
         </p>
       </div>
     </section>
 
-    <!-- Review Recovery -->
-    <section class="card">
-      <div class="card-header">
-        <h3 class="card-title">🔄 Review Recovery</h3>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">review recovery</h2>
       </div>
-      <div class="card-body">
-        <ul class="guidance-list">
+      <div class="card__body">
+      <ul class="guidance-list">
           <li>Conduct lessons learned session</li>
           <li>Document what worked well during response</li>
           <li>Identify areas for improvement</li>

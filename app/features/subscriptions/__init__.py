@@ -18,7 +18,7 @@ from .portal_routes import router as portal_router
 
 PACK = FeaturePack(
     slug="subscriptions",
-    version="1.5.2",
+    version="1.6.0",
     routers=(portal_router, admin_router),
 )
 

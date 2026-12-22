@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% from "macros/counters.html" import counter_strip %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state, row_actions_menu %}
 
 {% block header_title %}
   <div class="page-header-bar">
@@ -15,24 +17,10 @@
 {% block title %}Subscriptions{% endblock %}
 
 {% block header_actions %}
-{% if can_request_changes %}
-<a class="button button--primary" href="/subscriptions/create">Add external subscription</a>
-{% endif %}
-{% if is_super_admin %}
-<div class="header-title-menu">
-  <details class="header-title-menu__dropdown" data-header-menu>
-    <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
-      Actions
-      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon"><path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" /></svg>
-    </summary>
-    <ul class="header-title-menu__list" role="menu">
-      <li class="header-title-menu__item" role="none">
-        <button type="button" class="header-title-menu__link" role="menuitem" data-open-existing-subscription>Add existing subscription</button>
-      </li>
-    </ul>
-  </details>
-</div>
-{% endif %}
+{% set subscription_actions = [] %}
+{% if can_request_changes %}{% set _ = subscription_actions.append({"label": "Add external subscription", "type": "link", "variant": "primary", "href": "/subscriptions/create"}) %}{% endif %}
+{% if is_super_admin %}{% set _ = subscription_actions.append({"label": "Add existing subscription", "type": "button", "attrs": {"data-open-existing-subscription": true, "aria-haspopup": "dialog", "aria-controls": "existing-subscription-dialog"}}) %}{% endif %}
+{{ page_header_actions(subscription_actions) }}
 {% endblock %}
 
 {% block content %}
@@ -90,690 +78,179 @@
   ]) }}
 </section>
 
-<section class="panel">
-  <header class="panel__header">
-    <div class="panel__meta">
-      <span class="text-muted">{% if active_category %}{{ active_category.name }} subscriptions{% else %}All subscriptions{% endif %}</span>
-    </div>
-  </header>
-  <div class="panel__body">
-    <div class="table-responsive">
-      <table class="table table--stack-mobile" data-subscription-table>
-        <thead>
-          <tr>
-            <th scope="col" data-sort-key="product_name">Product</th>
-            <th scope="col" data-sort-key="category_name">Category</th>
-            <th scope="col" data-sort-key="quantity">Quantity</th>
-            <th scope="col" data-sort-key="unit_price">Unit price</th>
-            <th scope="col" data-sort-key="start_date">Start date</th>
-            <th scope="col" data-sort-key="end_date">End date</th>
-            <th scope="col" data-sort-key="status">Status</th>
-            <th scope="col" data-sort-key="lifecycle">Lifecycle</th>
-            <th scope="col" data-sort-key="auto_renew">Auto-renew</th>
-            {% if can_request_changes %}<th scope="col">Actions</th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for subscription in subscriptions %}
-          <tr id="subscription-{{ subscription.id }}">
-            <td data-column="product_name" data-value="{{ subscription.product_name or subscription.external_name or '' }}">
-              {{ subscription.product_name or subscription.external_name or '—' }}
-              {% if subscription.external_sku %}<br><small class="text-muted">{{ subscription.external_sku }}</small>{% endif %}
-              {% if subscription.vendor %}<br><small class="text-muted">Vendor: {{ subscription.vendor }}</small>{% endif %}
-            </td>
-            <td data-column="category_name" data-value="{{ subscription.category_name or '' }}">{{ subscription.category_name or '—' }}{% if subscription.reminder_only %}<br><span class="tag tag--secondary">Reminder only</span>{% endif %}</td>
-            <td data-column="quantity" data-value="{{ subscription.quantity }}">{{ subscription.quantity }}{% if subscription.voice_monitor_contract %} monitored number{% if subscription.quantity != 1 %}s{% endif %}{% endif %}</td>
-            <td data-column="unit_price" data-value="{{ subscription.unit_price }}">${{ subscription.unit_price }}{% if subscription.voice_monitor_contract %} / number<br><small>{{ subscription.voice_monitor_contract.included_attempts }} calls included/month; ${{ subscription.voice_monitor_contract.attempt_overage_price }}/extra attempt + ${{ subscription.voice_monitor_contract.connected_minute_price }}/connected minute; ${{ subscription.voice_monitor_contract.transcription_surcharge }}/completed transcription</small>{% endif %}</td>
-            <td data-column="start_date" data-value="{{ subscription.start_date }}">{{ subscription.start_date }}</td>
-            <td data-column="end_date" data-value="{{ subscription.display_end_date or '' }}">{{ subscription.display_end_date or '—' }}</td>
-            <td data-column="status" data-value="{{ subscription.status }}">
-              <span class="tag {% if subscription.status == 'active' %}tag--success{% elif subscription.status == 'pending_renewal' %}tag--warning{% elif subscription.status == 'expired' %}tag--danger{% else %}tag--secondary{% endif %}">
-                {{ subscription.status | replace('_', ' ') | title }}
-              </span>
-            </td>
-            <td data-column="lifecycle" data-value="{{ subscription.churn_risk.level }} {{ subscription.days_until_renewal if subscription.days_until_renewal is not none else '' }}">
-              {% if subscription.days_until_renewal is not none %}
-                <div>Renews in {{ subscription.days_until_renewal }} day{% if subscription.days_until_renewal != 1 %}s{% endif %}</div>
-              {% endif %}
-              {% if subscription.reminder_due_days is not none %}
-                <div class="text-muted">Reminder campaign due now ({{ subscription.reminder_due_days }} days out)</div>
-              {% endif %}
-              {% if subscription.pending_changes_count %}
-                <div class="text-muted">{{ subscription.pending_changes_count }} pending change{% if subscription.pending_changes_count != 1 %}s{% endif %}</div>
-              {% endif %}
-              {% if subscription.churn_risk.level != 'none' %}
-                <div class="tag {% if subscription.churn_risk.level == 'high' %}tag--danger{% elif subscription.churn_risk.level == 'medium' %}tag--warning{% else %}tag--secondary{% endif %}">
-                  Risk: {{ subscription.churn_risk.level | title }}
-                </div>
-                <ul class="text-muted">
-                  {% for reason in subscription.churn_risk.reasons %}
-                    <li>{{ reason }}</li>
-                  {% endfor %}
-                </ul>
-              {% else %}
-                <span class="text-muted">Stable</span>
-              {% endif %}
-            </td>
-            <td data-column="auto_renew" data-value="{{ subscription.auto_renew }}">{{ 'Yes' if subscription.auto_renew else 'No' }}</td>
-            {% if can_request_changes %}
-            <td>
-              <div class="button-group">
-                {% if subscription.reminder_only %}
-                <button type="button" class="button button--small" data-subscription-adjust="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-subscription-name="{{ subscription.product_name or subscription.external_name or 'Subscription' }}">Adjust quantity</button>
-                {% else %}
-                <button type="button" class="button button--small button--success" data-subscription-add="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Add licenses</button>
-                <button type="button" class="button button--small button--ghost" data-subscription-decrease="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Request decrease</button>
-                {% endif %}
-                {% if is_super_admin %}
-                <button type="button" class="button button--small button--danger" data-subscription-delete="{{ subscription.id }}">Delete</button>
-                {% endif %}
-              </div>
-            </td>
+<section class="card card--panel" aria-labelledby="subscription-list-heading">
+  <header class="card__header"><h2 class="card__title" id="subscription-list-heading">{% if active_category %}{{ active_category.name }}{% else %}All subscriptions{% endif %}</h2></header>
+  {% if subscriptions %}
+  <div class="table-wrapper">
+    <table class="table table--stack-mobile" data-subscription-table>
+      <thead>
+        <tr>
+          <th scope="col" data-sort-key="product_name">Product</th>
+          <th scope="col" data-sort-key="quantity">Quantity</th>
+          <th scope="col" data-sort-key="unit_price">Unit price</th>
+          <th scope="col" data-sort-key="end_date">Current term</th>
+          <th scope="col" data-sort-key="status">Status</th>
+          <th scope="col" data-sort-key="lifecycle">Renewal</th>
+          {% if can_request_changes %}<th scope="col" class="table__actions">Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for subscription in subscriptions %}
+        {% set name = subscription.product_name or subscription.external_name or 'Subscription' %}
+        <tr id="subscription-{{ subscription.id }}">
+          <td data-column="product_name" data-mobile-title data-value="{{ name }}">
+            <strong>{{ name }}</strong>
+            {% if subscription.category_name and not active_category %}<span class="table__meta">{{ subscription.category_name }}</span>{% endif %}
+            {% if subscription.external_sku %}<span class="table__meta">{{ subscription.external_sku }}</span>{% endif %}
+            {% if subscription.vendor %}<span class="table__meta">Vendor: {{ subscription.vendor }}</span>{% endif %}
+          </td>
+          <td data-column="quantity" data-label="Quantity" data-value="{{ subscription.quantity }}">{{ subscription.quantity }}{% if subscription.voice_monitor_contract %} monitored number{% if subscription.quantity != 1 %}s{% endif %}{% endif %}</td>
+          <td data-column="unit_price" data-label="Unit price" data-value="{{ subscription.unit_price }}">${{ subscription.unit_price }}{% if subscription.voice_monitor_contract %} / number<span class="table__meta">{{ subscription.voice_monitor_contract.included_attempts }} calls included/month; ${{ subscription.voice_monitor_contract.attempt_overage_price }}/extra attempt + ${{ subscription.voice_monitor_contract.connected_minute_price }}/connected minute; ${{ subscription.voice_monitor_contract.transcription_surcharge }}/completed transcription</span>{% endif %}</td>
+          <td data-column="end_date" data-label="Current term" data-value="{{ subscription.display_end_date or '' }}">{{ local_time(subscription.start_date, 'date') }}{% if subscription.display_end_date %} to {{ local_time(subscription.display_end_date, 'date') }}{% endif %}</td>
+          <td data-column="status" data-label="Status" data-value="{{ subscription.status }}">
+            <span class="status status--{{ {'active': 'success', 'pending_renewal': 'warning', 'expired': 'danger'}.get(subscription.status, 'neutral') }}">{{ subscription.status | replace('_', ' ') | capitalize }}</span>
+            {% if subscription.reminder_only %}<span class="table__meta">Reminder only</span>{% endif %}
+          </td>
+          <td data-column="lifecycle" data-label="Renewal" data-value="{{ subscription.days_until_renewal if subscription.days_until_renewal is not none else '' }}">
+            <span>{% if subscription.days_until_renewal is not none %}{{ 'Renews' if subscription.auto_renew else 'Ends' }} in {{ subscription.days_until_renewal }} day{% if subscription.days_until_renewal != 1 %}s{% endif %}{% else %}{{ 'Renews automatically' if subscription.auto_renew else 'Does not renew' }}{% endif %}</span>
+            {% if subscription.reminder_due_days is not none %}<span class="table__meta">Reminder due now ({{ subscription.reminder_due_days }} days out)</span>{% endif %}
+            {% if subscription.pending_changes_count %}<span class="table__meta">{{ subscription.pending_changes_count }} change{% if subscription.pending_changes_count != 1 %}s{% endif %} waiting</span>{% endif %}
+            {% if subscription.churn_risk.level != 'none' %}
+            <span class="table__meta"><span class="status status--{{ {'high': 'danger', 'medium': 'warning'}.get(subscription.churn_risk.level, 'neutral') }}">{{ subscription.churn_risk.level | capitalize }} risk</span></span>
+            <ul class="subscription-risks">{% for reason in subscription.churn_risk.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
             {% endif %}
-          </tr>
-          {% else %}
-          <tr>
-            <td colspan="{% if can_request_changes %}10{% else %}9{% endif %}" class="text-center">{% if active_category %}No subscriptions in {{ active_category.name }}.{% else %}No active subscriptions found.{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+          </td>
+          {% if can_request_changes %}
+          <td class="table__actions">
+            {% call row_actions_menu(name) %}
+              {% if subscription.reminder_only %}
+              <button type="button" class="sch-more__item" role="menuitem" data-subscription-adjust="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-subscription-name="{{ name }}">Adjust quantity</button>
+              {% else %}
+              <button type="button" class="sch-more__item" role="menuitem" data-subscription-add="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Add licences</button>
+              <button type="button" class="sch-more__item" role="menuitem" data-subscription-decrease="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Request fewer licences</button>
+              {% endif %}
+              {% if is_super_admin %}
+              <button type="button" class="sch-more__item sch-more__item--danger" role="menuitem" data-subscription-delete="{{ subscription.id }}" data-subscription-name="{{ name }}">Delete</button>
+              {% endif %}
+            {% endcall %}
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
+  {% elif active_category %}
+  {{ empty_state("No " ~ active_category.name ~ " subscriptions", "Choose another category to see more.") }}
+  {% else %}
+  {{ empty_state("No subscriptions yet", "Services you subscribe to appear here with their renewal dates.") }}
+  {% endif %}
 </section>
     </div>
   </div>
 </div>
 <script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
 
-<dialog id="change-dialog" class="dialog">
-  <form method="dialog" class="dialog__container" id="change-form">
-    <header class="dialog__header">
-      <h3 class="dialog__title" id="dialog-title">Modify subscription</h3>
-      <button type="button" class="dialog__close" aria-label="Close" data-dialog-close>
-        <span aria-hidden="true">&times;</span>
-      </button>
+<div class="modal" id="change-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" hidden>
+  <form class="modal__panel" id="change-form">
+    <header class="modal__header">
+      <h2 class="modal__title" id="dialog-title">Change licences</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
-    <div class="dialog__body">
-      <div id="change-info" class="mb-4"></div>
-      
-      <div id="pending-changes-section" style="display: none;" class="mb-4 p-3" style="background-color: #f9fafb; border-radius: 4px; border: 1px solid #e5e7eb;">
-        <h4 class="text-sm font-semibold mb-2">Pending Changes:</h4>
-        <ul id="pending-changes-list" class="text-sm space-y-1"></ul>
+    <div class="modal__body">
+      <p id="change-info"></p>
+      <div class="subscription-change__box" id="pending-changes-section" hidden>
+        <h3>Changes already waiting</h3>
+        <ul id="pending-changes-list"></ul>
       </div>
-      
-      <div id="preview-section" style="display: none;" class="mb-4 p-3" style="background-color: #eff6ff; border-radius: 4px; border: 1px solid #bfdbfe;">
-        <h4 class="text-sm font-semibold mb-2">Change Preview:</h4>
-        <div id="preview-content" class="text-sm space-y-1"></div>
-      </div>
-      
       <div class="form-field">
-        <label for="new-quantity" class="form-field__label">Number of licenses</label>
-        <input type="number" id="new-quantity" name="quantity" class="input" min="1" required />
-        <p class="form-field__hint" id="quantity-hint">Enter the number of licenses to add or remove.</p>
+        <label for="new-quantity" class="form-label" id="quantity-label">Licences to add</label>
+        <input type="number" id="new-quantity" name="quantity" class="form-input" min="1" required>
       </div>
-      
       <div class="form-field">
-        <label for="change-reason" class="form-field__label">Notes (optional)</label>
-        <textarea id="change-reason" name="reason" class="input" rows="3" placeholder="Add any notes about this change..."></textarea>
+        <label for="change-reason" class="form-label">Notes <span class="form-label__optional">optional</span></label>
+        <textarea id="change-reason" name="reason" class="form-textarea" rows="3"></textarea>
+      </div>
+      <div class="subscription-change__box" id="preview-section" role="status" hidden>
+        <h3>What will change</h3>
+        <div id="preview-content"></div>
       </div>
     </div>
-    <footer class="dialog__footer">
-      <button type="button" class="button button--secondary" data-dialog-close>Cancel</button>
-      <button type="button" class="button" id="preview-change-btn">Preview Change</button>
-      <button type="submit" class="button" id="submit-change" style="display: none;">Confirm</button>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="button" class="button button--primary" id="preview-change-btn">Review change</button>
+      <button type="submit" class="button button--primary" id="submit-change" hidden>Confirm</button>
     </footer>
   </form>
-</dialog>
+</div>
 
-<dialog id="quantity-dialog" class="dialog" aria-labelledby="quantity-dialog-title">
-  <form class="dialog__container" id="quantity-form">
-    <header class="dialog__header">
+<div class="modal" id="quantity-dialog" role="dialog" aria-modal="true" aria-labelledby="quantity-dialog-title" hidden>
+  <form class="modal__panel ui-ask" id="quantity-form">
+    <header class="modal__header">
       <div>
-        <h3 class="dialog__title" id="quantity-dialog-title">Adjust external subscription quantity</h3>
+        <h2 class="modal__title" id="quantity-dialog-title">Adjust quantity</h2>
         <p class="text-muted" id="quantity-subscription-name"></p>
       </div>
-      <button type="button" class="dialog__close" aria-label="Close" data-quantity-dialog-close><span aria-hidden="true">&times;</span></button>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
-    <div class="dialog__body">
+    <div class="modal__body">
       <div class="form-field">
-        <label class="form-field__label" for="adjusted-quantity">Current vendor quantity</label>
-        <input class="form-input" id="adjusted-quantity" name="quantity" type="number" min="1" max="9999" step="1" required>
-        <p class="form-field__hint">Enter the quantity currently held with the external vendor. This updates reminders only and will not generate an invoice.</p>
+        <label class="form-label" for="adjusted-quantity">Current vendor quantity</label>
+        <input class="form-input" id="adjusted-quantity" name="quantity" type="number" min="1" max="9999" step="1" required aria-describedby="adjusted-quantity-help">
+        <p class="form-help" id="adjusted-quantity-help">How many you hold with the vendor. This only updates reminders; nothing is invoiced.</p>
       </div>
     </div>
-    <footer class="dialog__footer">
-      <button type="button" class="button button--secondary" data-quantity-dialog-close>Cancel</button>
-      <button type="submit" class="button" data-quantity-submit>Save quantity</button>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary" data-quantity-submit>Save quantity</button>
     </footer>
   </form>
-</dialog>
+</div>
 
 {% if is_super_admin %}
-<dialog id="existing-subscription-dialog" class="dialog" aria-labelledby="existing-subscription-title">
-  <form class="dialog__container" id="existing-subscription-form">
-    <header class="dialog__header">
+<div class="modal" id="existing-subscription-dialog" role="dialog" aria-modal="true" aria-labelledby="existing-subscription-title" hidden>
+  <form class="modal__panel" id="existing-subscription-form">
+    <header class="modal__header">
       <div>
-        <h3 class="dialog__title" id="existing-subscription-title">Add existing subscription</h3>
-        <p class="text-muted">Register a subscription already billed in an external environment. No initial invoice will be created.</p>
+        <h2 class="modal__title" id="existing-subscription-title">Add existing subscription</h2>
+        <p class="text-muted">For something {{ company.name if company else 'this company' }} already pays for elsewhere. No invoice is created for the current term.</p>
       </div>
-      <button type="button" class="dialog__close" aria-label="Close" data-existing-subscription-close><span aria-hidden="true">&times;</span></button>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
-    <div class="dialog__body">
+    <div class="modal__body">
       <div class="alert alert--danger" role="alert" data-existing-subscription-errors hidden></div>
       <input type="hidden" name="customerId" value="{{ company.id if company else '' }}" data-existing-subscription-company>
-      <p class="form-field__hint">Adding to <strong>{{ company.name if company else 'the active company' }}</strong>.</p>
       <div class="form-field">
-        <label class="form-field__label" for="existing-product">Subscription product</label>
+        <label class="form-label" for="existing-product">Product</label>
         <select class="form-input" id="existing-product" name="productId" required>
-          <option value="">Select a subscription product</option>
+          <option value="">Select a product</option>
           {% for item in creation_products %}<option value="{{ item.id }}">{{ item.name }}{% if item.sku %} ({{ item.sku }}){% endif %}</option>{% endfor %}
         </select>
       </div>
       <div class="form-field">
-        <label class="form-field__label" for="existing-start-date">Current term start date</label>
-        <input class="form-input" id="existing-start-date" name="startDate" type="date" value="{{ creation_default_start_date }}" required>
-        <p class="form-field__hint">The term end is calculated from the selected product's commitment.</p>
+        <label class="form-label" for="existing-start-date">Current term started</label>
+        <input class="form-input" id="existing-start-date" name="startDate" type="date" value="{{ creation_default_start_date }}" required aria-describedby="existing-start-help">
+        <p class="form-help" id="existing-start-help">The end date is worked out from the product's commitment.</p>
       </div>
       <div class="form-field">
-        <label class="form-field__label" for="existing-quantity">Quantity</label>
+        <label class="form-label" for="existing-quantity">Quantity</label>
         <input class="form-input" id="existing-quantity" name="quantity" type="number" min="1" max="9999" step="1" value="1" required>
       </div>
-      <label class="checkbox-row" for="existing-auto-renew">
+      <label class="checkbox" for="existing-auto-renew">
         <input id="existing-auto-renew" name="autoRenew" type="checkbox" checked>
-        <span>Automatically renew at the end of the current term</span>
+        <span>Renew automatically at the end of the term</span>
       </label>
     </div>
-    <footer class="dialog__footer">
-      <button type="button" class="button button--secondary" data-existing-subscription-close>Cancel</button>
-      <button type="submit" class="button" data-existing-subscription-submit>Create subscription</button>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary" data-existing-subscription-submit>Add subscription</button>
     </footer>
   </form>
-</dialog>
+</div>
 {% endif %}
-
-<div id="subscription-toast" class="toast" role="status" aria-live="polite"></div>
 {% endblock %}
 
 {% block scripts %}
-<script>
-  (function () {
-    const csrfToken = {{ csrf_token | tojson }};
-    const filterInput = document.getElementById('subscription-filter');
-    const table = document.querySelector('[data-subscription-table]');
-    const toast = document.getElementById('subscription-toast');
-    const changeDialog = document.getElementById('change-dialog');
-    const changeForm = document.getElementById('change-form');
-    const dialogTitle = document.getElementById('dialog-title');
-    const changeInfo = document.getElementById('change-info');
-    const pendingChangesSection = document.getElementById('pending-changes-section');
-    const pendingChangesList = document.getElementById('pending-changes-list');
-    const previewSection = document.getElementById('preview-section');
-    const previewContent = document.getElementById('preview-content');
-    const newQuantityInput = document.getElementById('new-quantity');
-    const quantityHint = document.getElementById('quantity-hint');
-    const changeReasonInput = document.getElementById('change-reason');
-    const previewButton = document.getElementById('preview-change-btn');
-    const submitButton = document.getElementById('submit-change');
-    const existingDialog = document.getElementById('existing-subscription-dialog');
-    const existingForm = document.getElementById('existing-subscription-form');
-    const existingErrors = document.querySelector('[data-existing-subscription-errors]');
-    const existingSubmit = document.querySelector('[data-existing-subscription-submit]');
-    const quantityDialog = document.getElementById('quantity-dialog');
-    const quantityForm = document.getElementById('quantity-form');
-    const adjustedQuantity = document.getElementById('adjusted-quantity');
-    const quantitySubscriptionName = document.getElementById('quantity-subscription-name');
-    const quantitySubmit = document.querySelector('[data-quantity-submit]');
-    
-    let currentSubscriptionId = null;
-    let currentChangeType = null;
-    let currentPreview = null;
-    let adjustedSubscriptionId = null;
-
-    function showExistingErrors(messages) {
-      if (!existingErrors) return;
-      existingErrors.replaceChildren();
-      const list = document.createElement('ul');
-      messages.forEach((message) => {
-        const item = document.createElement('li');
-        item.textContent = message;
-        list.appendChild(item);
-      });
-      existingErrors.appendChild(list);
-      existingErrors.hidden = false;
-    }
-
-    function showToast(message, type = 'info') {
-      if (!toast) return;
-      toast.textContent = message;
-      toast.className = `toast toast--${type}`;
-      toast.setAttribute('aria-hidden', 'false');
-      setTimeout(() => {
-        toast.setAttribute('aria-hidden', 'true');
-      }, 4000);
-    }
-
-    function applyFilter() {
-      if (!filterInput || !table) return;
-      const term = filterInput.value.trim().toLowerCase();
-      const rows = table.tBodies[0].rows;
-      for (const row of rows) {
-        const text = row.textContent.toLowerCase();
-        row.style.display = term && !text.includes(term) ? 'none' : '';
-      }
-    }
-
-    function sortTable(columnKey, ascending) {
-      if (!table) return;
-      const rows = Array.from(table.tBodies[0].rows);
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-      rows.sort((a, b) => {
-        const aCell = a.querySelector(`[data-column='${columnKey}']`);
-        const bCell = b.querySelector(`[data-column='${columnKey}']`);
-        const aText = aCell ? aCell.getAttribute('data-value') || aCell.textContent.trim() : '';
-        const bText = bCell ? bCell.getAttribute('data-value') || bCell.textContent.trim() : '';
-        return ascending ? collator.compare(aText, bText) : collator.compare(bText, aText);
-      });
-      const fragment = document.createDocumentFragment();
-      rows.forEach((row) => fragment.appendChild(row));
-      table.tBodies[0].appendChild(fragment);
-    }
-
-    async function loadPendingChanges(subscriptionId) {
-      try {
-        const response = await fetch(`/api/v1/subscriptions/${subscriptionId}/pending-changes`, {
-          headers: {
-            'X-CSRF-Token': csrfToken || '',
-          },
-        });
-        
-        if (!response.ok) return [];
-        
-        return await response.json();
-      } catch (err) {
-        console.error('Failed to load pending changes:', err);
-        return [];
-      }
-    }
-
-    async function previewChange() {
-      const quantity = parseInt(newQuantityInput.value, 10);
-      
-      if (isNaN(quantity) || quantity < 1) {
-        showToast('Please enter a valid quantity.', 'error');
-        return;
-      }
-      
-      previewButton.disabled = true;
-      
-      try {
-        const response = await fetch(`/api/v1/subscriptions/${currentSubscriptionId}/preview-change`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': csrfToken || '',
-          },
-          body: JSON.stringify({ 
-            quantityChange: quantity,
-            changeType: currentChangeType
-          }),
-        });
-        
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail || 'Preview failed');
-        }
-        
-        currentPreview = await response.json();
-        displayPreview(currentPreview);
-        
-        submitButton.style.display = 'inline-block';
-      } catch (err) {
-        console.error(err);
-        showToast(err.message || 'Unable to preview change.', 'error');
-      } finally {
-        previewButton.disabled = false;
-      }
-    }
-
-    function displayPreview(preview) {
-      previewSection.style.display = 'block';
-      
-      let html = '<ul class="space-y-1">';
-      html += `<li><strong>Current quantity:</strong> ${preview.currentQuantity}</li>`;
-      html += `<li><strong>Current term-end quantity:</strong> ${preview.currentQuantityAtTermEnd}</li>`;
-      html += `<li><strong>Current pending charges:</strong> $${preview.currentTotalCharges}</li>`;
-      
-      if (currentChangeType === 'addition') {
-        html += `<li><strong>Licenses to add:</strong> ${preview.requestedChange}</li>`;
-        html += `<li><strong>Prorated charge:</strong> $${preview.proratedCharge}</li>`;
-        if (preview.proratedExplanation) {
-          html += `<li class="text-xs text-gray-600">${preview.proratedExplanation.formula}</li>`;
-        }
-      } else {
-        html += `<li><strong>Licenses to remove:</strong> ${preview.requestedChange}</li>`;
-        html += `<li><em>No charges for decreases</em></li>`;
-      }
-      
-      html += `<li class="mt-2"><strong>New net change at term end:</strong> ${preview.newNetChange > 0 ? '+' : ''}${preview.newNetChange}</li>`;
-      if (currentChangeType === 'addition' && preview.pendingChangesCount === 0) {
-        html += `<li><strong>New quantity:</strong> ${preview.newQuantityAtTermEnd} (effective immediately)</li>`;
-      } else {
-        html += `<li><strong>New quantity at term end:</strong> ${preview.newQuantityAtTermEnd}</li>`;
-      }
-      if (Number(preview.newTotalCharges) > 0) {
-        html += `<li><strong>New pending charges:</strong> $${preview.newTotalCharges}</li>`;
-      }
-      
-      html += `<li class="text-xs text-gray-600 mt-2">Term ends: ${preview.endDate}</li>`;
-      html += '</ul>';
-      
-      previewContent.innerHTML = html;
-    }
-
-    function displayPendingChanges(changes) {
-      if (!changes || changes.length === 0) {
-        pendingChangesSection.style.display = 'none';
-        return;
-      }
-      
-      pendingChangesSection.style.display = 'block';
-      
-      let html = '';
-      for (const change of changes) {
-        const icon = change.changeType === 'addition' ? '➕' : '➖';
-        const chargeInfo = change.proratedCharge ? ` ($${change.proratedCharge})` : '';
-        html += `<li>${icon} ${change.changeType === 'addition' ? 'Add' : 'Remove'} ${change.quantityChange} license(s)${chargeInfo}</li>`;
-      }
-      
-      pendingChangesList.innerHTML = html;
-    }
-
-    async function openAddDialog(subscriptionId, currentQuantity, endDate) {
-      currentSubscriptionId = subscriptionId;
-      currentChangeType = 'addition';
-      currentPreview = null;
-      
-      dialogTitle.textContent = 'Add Licenses';
-      changeInfo.innerHTML = `<p><strong>Current quantity:</strong> ${currentQuantity}</p><p>Adding licenses will be applied immediately with prorated charges based on the remaining term until ${endDate}.</p>`;
-      quantityHint.textContent = 'Enter the number of licenses to add.';
-      newQuantityInput.value = '1';
-      newQuantityInput.min = '1';
-      changeReasonInput.value = '';
-      
-      previewSection.style.display = 'none';
-      submitButton.style.display = 'none';
-      
-      const pendingChanges = await loadPendingChanges(subscriptionId);
-      displayPendingChanges(pendingChanges);
-      
-      if (typeof changeDialog.showModal === 'function') {
-        changeDialog.showModal();
-      }
-    }
-
-    async function openDecreaseDialog(subscriptionId, currentQuantity, endDate) {
-      currentSubscriptionId = subscriptionId;
-      currentChangeType = 'decrease';
-      currentPreview = null;
-      
-      dialogTitle.textContent = 'Request License Decrease';
-      changeInfo.innerHTML = `<p><strong>Current quantity:</strong> ${currentQuantity}</p><p>Decrease requests will be applied at the end of the current term on ${endDate}. No charges will be incurred.</p>`;
-      quantityHint.textContent = 'Enter the number of licenses to remove at term end.';
-      newQuantityInput.value = '1';
-      newQuantityInput.min = '1';
-      newQuantityInput.max = currentQuantity.toString();
-      changeReasonInput.value = '';
-      
-      previewSection.style.display = 'none';
-      submitButton.style.display = 'none';
-      
-      const pendingChanges = await loadPendingChanges(subscriptionId);
-      displayPendingChanges(pendingChanges);
-      
-      if (typeof changeDialog.showModal === 'function') {
-        changeDialog.showModal();
-      }
-    }
-
-    if (filterInput) {
-      filterInput.addEventListener('input', applyFilter);
-    }
-
-    if (table) {
-      table.querySelectorAll('th[data-sort-key]').forEach((header) => {
-        let ascending = true;
-        header.addEventListener('click', () => {
-          table.querySelectorAll('th[data-sort-key]').forEach((h) => h.removeAttribute('aria-sort'));
-          header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
-          sortTable(header.dataset.sortKey, ascending);
-          ascending = !ascending;
-        });
-      });
-    }
-
-    document.querySelectorAll('[data-subscription-add]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const subscriptionId = button.dataset.subscriptionAdd;
-        const currentQuantity = button.dataset.currentQuantity;
-        const endDate = button.dataset.endDate;
-        openAddDialog(subscriptionId, currentQuantity, endDate);
-      });
-    });
-
-    document.querySelectorAll('[data-subscription-adjust]').forEach((button) => {
-      button.addEventListener('click', () => {
-        adjustedSubscriptionId = button.dataset.subscriptionAdjust;
-        adjustedQuantity.value = button.dataset.currentQuantity;
-        quantitySubscriptionName.textContent = button.dataset.subscriptionName;
-        if (typeof quantityDialog.showModal === 'function') quantityDialog.showModal();
-      });
-    });
-
-    document.querySelectorAll('[data-quantity-dialog-close]').forEach((button) => {
-      button.addEventListener('click', () => quantityDialog?.close());
-    });
-
-    if (quantityForm) {
-      quantityForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!quantityForm.reportValidity() || !adjustedSubscriptionId) return;
-        quantitySubmit.disabled = true;
-        try {
-          const response = await fetch(`/subscriptions/${adjustedSubscriptionId}/quantity`, {
-            method: 'PATCH',
-            credentials: 'include',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken || ''},
-            body: JSON.stringify({quantity: Number(adjustedQuantity.value)}),
-          });
-          const body = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(body.detail || 'Unable to update quantity.');
-          quantityDialog.close();
-          showToast('External subscription quantity updated.', 'success');
-          setTimeout(() => window.location.reload(), 1000);
-        } catch (error) {
-          showToast(error.message || 'Unable to update quantity.', 'error');
-        } finally {
-          quantitySubmit.disabled = false;
-        }
-      });
-    }
-
-    document.querySelectorAll('[data-open-existing-subscription]').forEach((button) => {
-      button.addEventListener('click', () => {
-        button.closest('details')?.removeAttribute('open');
-        existingErrors?.setAttribute('hidden', '');
-        if (existingDialog && typeof existingDialog.showModal === 'function') existingDialog.showModal();
-      });
-    });
-
-    document.querySelectorAll('[data-existing-subscription-close]').forEach((button) => {
-      button.addEventListener('click', () => existingDialog?.close());
-    });
-
-    if (existingForm) {
-      existingForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!existingForm.reportValidity()) return;
-        if (!Number(new FormData(existingForm).get('customerId'))) {
-          showExistingErrors(['Select an active company before adding a subscription.']);
-          return;
-        }
-        existingErrors.hidden = true;
-        existingSubmit.disabled = true;
-        const form = new FormData(existingForm);
-        const payload = {
-          customerId: Number(form.get('customerId')),
-          productId: Number(form.get('productId')),
-          startDate: form.get('startDate'),
-          quantity: Number(form.get('quantity')),
-          autoRenew: form.get('autoRenew') === 'on',
-        };
-        try {
-          const response = await fetch('/api/v1/subscriptions', {
-            method: 'POST',
-            credentials: 'include',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken || ''},
-            body: JSON.stringify(payload),
-          });
-          if (!response.ok) {
-            const body = await response.json().catch(() => ({}));
-            const detail = body.detail;
-            if (Array.isArray(detail)) throw new Error(detail.map((item) => item.msg).join('; '));
-            throw new Error(detail || 'The subscription could not be created.');
-          }
-          const subscription = await response.json();
-          existingDialog.close();
-          showToast(`Subscription ${subscription.id} created successfully.`, 'success');
-          setTimeout(() => window.location.reload(), 1200);
-        } catch (error) {
-          showExistingErrors([error.message || 'The subscription could not be created.']);
-        } finally {
-          existingSubmit.disabled = false;
-        }
-      });
-    }
-
-    document.querySelectorAll('[data-subscription-decrease]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const subscriptionId = button.dataset.subscriptionDecrease;
-        const currentQuantity = button.dataset.currentQuantity;
-        const endDate = button.dataset.endDate;
-        openDecreaseDialog(subscriptionId, currentQuantity, endDate);
-      });
-    });
-
-    document.querySelectorAll('[data-subscription-delete]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const subscriptionId = button.dataset.subscriptionDelete;
-        if (!confirm('Are you sure you want to delete this subscription? This action cannot be undone.')) {
-          return;
-        }
-        button.disabled = true;
-        try {
-          const response = await fetch(`/api/v1/subscriptions/${subscriptionId}`, {
-            method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': csrfToken || '',
-            },
-            credentials: 'include',
-          });
-          if (response.ok) {
-            showToast('Subscription deleted successfully.', 'success');
-            setTimeout(() => window.location.reload(), 1500);
-          } else {
-            const data = await response.json();
-            throw new Error(data.detail || 'Failed to delete subscription');
-          }
-        } catch (err) {
-          showToast(err.message || 'Unable to delete subscription.', 'error');
-          button.disabled = false;
-        }
-      });
-    });
-
-    document.querySelectorAll('[data-dialog-close]').forEach((button) => {
-      button.addEventListener('click', () => {
-        if (changeDialog && typeof changeDialog.close === 'function') {
-          changeDialog.close();
-        }
-      });
-    });
-
-    if (previewButton) {
-      previewButton.addEventListener('click', previewChange);
-    }
-
-    if (changeForm) {
-      changeForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        
-        if (!currentSubscriptionId || !currentPreview) {
-          showToast('Please preview the change first.', 'error');
-          return;
-        }
-        
-        const quantity = parseInt(newQuantityInput.value, 10);
-        const notes = changeReasonInput.value.trim();
-        
-        if (isNaN(quantity) || quantity < 1) {
-          showToast('Please enter a valid quantity.', 'error');
-          return;
-        }
-        
-        submitButton.disabled = true;
-        
-        try {
-          let endpoint, method, body;
-          
-          if (currentChangeType === 'addition') {
-            endpoint = `/api/v1/subscriptions/${currentSubscriptionId}/add-licenses`;
-            method = 'POST';
-            body = JSON.stringify({ 
-              quantity: quantity,
-              notes: notes || null
-            });
-          } else {
-            endpoint = `/api/v1/subscriptions/${currentSubscriptionId}/request-decrease`;
-            method = 'POST';
-            body = JSON.stringify({ 
-              quantity: quantity,
-              notes: notes || null
-            });
-          }
-          
-          const response = await fetch(endpoint, {
-            method: method,
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': csrfToken || '',
-            },
-            body: body,
-          });
-          
-          if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.detail || 'Request failed');
-          }
-          
-          const result = await response.json();
-          showToast(result.message || 'Change applied successfully.', 'success');
-          
-          if (typeof changeDialog.close === 'function') {
-            changeDialog.close();
-          }
-          
-          // Reload the page to show updated data
-          setTimeout(() => window.location.reload(), 1500);
-        } catch (err) {
-          console.error(err);
-          showToast(err.message || 'Unable to apply change.', 'error');
-        } finally {
-          submitButton.disabled = false;
-        }
-      });
-    }
-  })();
-</script>
+{{ super() }}
+<script src="{{ static_url('/static/js/customer_subscriptions.js') }}" defer></script>
 {% endblock %}

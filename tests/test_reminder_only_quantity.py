@@ -21,7 +21,8 @@ def test_subscriptions_page_exposes_direct_quantity_adjustment():
 
     assert "data-subscription-adjust" in template
     assert 'id="quantity-dialog"' in template
-    assert "/quantity" in template
+    script = Path("app/static/js/customer_subscriptions.js").read_text(encoding="utf-8")
+    assert "/quantity" in script
 
 
 def test_reminder_only_quantity_is_updated_directly(monkeypatch):

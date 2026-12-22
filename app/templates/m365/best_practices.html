@@ -2,16 +2,16 @@
 {% from "macros/header.html" import page_header_actions %}
 {% from "macros/tables.html" import table_toolbar %}
 
-{% block header_title %}Microsoft 365 Best Practices{% endblock %}
+{% block header_title %}<span class="header__title-text">Microsoft 365 best practices</span>{% endblock %}
 
-{% block title %}Microsoft 365 Best Practices{% endblock %}
+{% block title %}Microsoft 365 best practices{% endblock %}
 
 {% block header_actions %}
   {% if is_super_admin %}
     {% set bp_actions = [] %}
     {% if has_credentials and catalog %}
       {% set _ = bp_actions.append({
-        "label": "Evaluate now", "type": "form",
+        "label": "Evaluate now", "type": "form", "variant": "primary",
         "action": "/m365/best-practices/run", "method": "post"
       }) %}
     {% endif %}
@@ -29,60 +29,8 @@
   {{ page_header_actions(bp_actions) }}
 {% endblock %}
 
-{% block styles %}
-<style>
-  .bp-filter-btn {
-    cursor: pointer;
-    border: none;
-    text-align: left;
-  }
-  .bp-filter-btn[aria-pressed="true"] {
-    outline: 2px solid var(--color-accent, #38bdf8);
-    outline-offset: 2px;
-    transform: translateY(-2px);
-  }
-  .bp-account-findings ul {
-    display: grid;
-    gap: 0.35rem;
-    margin: 0.5rem 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .bp-account-findings li {
-    align-items: center;
-    display: flex;
-    gap: 0.5rem;
-    justify-content: space-between;
-    overflow-wrap: anywhere;
-  }
-  .bp-account-findings form { flex: 0 0 auto; }
-  .bp-note-editor textarea {
-    margin-top: 0.5rem;
-    min-height: 5rem;
-    width: 100%;
-  }
-  .bp-note-editor__actions {
-    margin-top: 0.5rem;
-  }
-  .bp-saved-note {
-    margin-top: 0.5rem;
-  }
-  .bp-priority {
-    border-radius: 999px;
-    display: inline-block;
-    font-size: 0.75rem;
-    font-weight: 600;
-    padding: 0.15rem 0.5rem;
-    text-transform: uppercase;
-  }
-  .bp-priority--critical { background: rgba(220, 38, 38, 0.12); color: var(--color-error, #dc2626); }
-  .bp-priority--high { background: rgba(234, 88, 12, 0.12); color: #c2410c; }
-  .bp-priority--medium { background: rgba(217, 119, 6, 0.12); color: var(--color-warning, #d97706); }
-  .bp-priority--low { background: rgba(37, 99, 235, 0.12); color: var(--color-primary, #2563eb); }
-</style>
-{% endblock %}
-
 {% block content %}
+<div class="bp-page">
   {# ------------------------------------------------------------------ #}
   {# Helper macro: stat-strip filter boxes                               #}
   {# ------------------------------------------------------------------ #}
@@ -143,70 +91,64 @@
   {# ------------------------------------------------------------------ #}
   {% macro result_table(checks, show_actions, show_account_actions=false, can_edit_notes=false, table_id='', can_submit_tickets=false) %}
   {% set has_ticket_actions = can_submit_tickets and (checks | selectattr("status", "equalto", "fail") | list | length > 0) %}
-  {{ table_toolbar(
-    table_id,
-    search=true,
-    search_placeholder='Filter checks',
-    search_name='q-' ~ table_id,
-    extra_class='bp-table-toolbar'
-  ) }}
-  <div class="panel__body" style="padding:0">
+  <div class="card__body">
     <div class="table-wrapper">
-      <table class="table bp-results-table"{% if table_id %} id="{{ table_id }}" data-table data-table-id="m365-best-practices-{{ table_id }}"{% endif %}>
+      <table class="table table--stack-mobile bp-results-table"{% if table_id %} id="{{ table_id }}" data-table data-table-id="m365-best-practices-{{ table_id }}"{% endif %}>
         <thead>
           <tr>
-            <th style="width:3rem" data-column-key="status" data-sort="string">Status</th>
-            <th style="width:8rem" data-column-key="priority" data-sort="number">Priority</th>
+            <th data-column-key="status" data-sort="string">Status</th>
+            <th data-column-key="priority" data-sort="number">Priority</th>
             <th data-column-key="check" data-sort="string">Check</th>
             <th data-column-key="details" data-sort="string">Details</th>
-            <th data-column-key="evaluated" data-sort="date" style="white-space:nowrap">Last evaluated</th>
-            {% if show_actions or has_ticket_actions %}<th class="table__actions" data-column-filter-disabled style="width:8rem">Actions</th>{% endif %}
+            <th data-column-key="evaluated" data-sort="date">Last evaluated</th>
+            {% if show_actions or has_ticket_actions %}<th class="table__actions" data-column-filter-disabled>Actions</th>{% endif %}
           </tr>
         </thead>
         <tbody>
           {% for check in checks %}
           <tr data-bp-status="{{ check.status }}">
-            <td data-column-key="status" data-value="{{ check.status }}" style="text-align:center">
+            <td data-column-key="status" data-label="Status" data-value="{{ check.status }}">
               {% if check.status == "pass" %}
-                <span title="Pass" style="color:var(--color-success,#16a34a);font-size:1.25rem">✓</span>
+                <span title="Pass" class="bp-mark bp-mark--success"><span aria-hidden="true">✓</span><span class="visually-hidden">Pass</span></span>
               {% elif check.status == "fail" %}
-                <span title="Fail" style="color:var(--color-error,#dc2626);font-size:1.25rem">✗</span>
+                <span title="Fail" class="bp-mark bp-mark--danger"><span aria-hidden="true">✗</span><span class="visually-hidden">Fail</span></span>
               {% elif check.status == "not_applicable" %}
-                <span title="Not applicable" style="color:var(--color-muted,#6b7280);font-size:1.25rem">–</span>
+                <span title="Not applicable" class="bp-mark bp-mark--neutral"><span aria-hidden="true">–</span><span class="visually-hidden">Not applicable</span></span>
               {% elif check.status == "excluded" %}
-                <span title="Excluded" style="color:var(--color-muted,#6b7280);font-size:1.25rem">⊘</span>
+                <span title="Excluded" class="bp-mark bp-mark--neutral"><span aria-hidden="true">⊘</span><span class="visually-hidden">Excluded</span></span>
               {% else %}
-                <span title="Unknown" style="color:var(--color-warning,#d97706);font-size:1.25rem">?</span>
+                <span title="Unknown" class="bp-mark bp-mark--warning"><span aria-hidden="true">?</span><span class="visually-hidden">Unknown</span></span>
               {% endif %}
             </td>
-            <td data-column-key="priority" data-value="{{ check.risk_score or 0 }}">
+            <td data-column-key="priority" data-label="Priority" data-value="{{ check.risk_score or 0 }}">
               <span class="bp-priority bp-priority--{{ check.risk_severity or 'medium' }}">
                 {{ check.risk_severity or 'medium' }}
               </span>
-              <br /><small class="text-muted">{{ check.risk_score or 0 }}/100</small>
+              <span class="table__meta">{{ check.risk_score or 0 }}/100</span>
             </td>
-            <td data-column-key="check">
+            <td data-column-key="check" data-mobile-title>
               <strong>{{ check.check_name }}</strong>
               {% if check.is_cis_benchmark %}
-              <span class="badge badge--info badge--cis" style="margin-left:0.4rem" title="CIS Benchmark check">CIS</span>
+              <span class="badge badge--info badge--cis" title="CIS Benchmark check">CIS</span>
               {% endif %}
               {% if check.regression_detected %}
-              <span class="badge badge--warning" style="margin-left:0.4rem" title="This check regressed from pass to fail on the latest evaluation">Regression</span>
+              <span class="badge badge--warning" title="This check regressed from pass to fail on the latest evaluation">Regression</span>
               {% endif %}
               {% if check.description %}
-              <br /><small class="text-muted">{{ check.description }}</small>
+              <span class="table__meta">{{ check.description }}</span>
               {% endif %}
               {% if check.benchmark_category %}
-              <br /><small class="text-muted">{{ check.benchmark_category }}</small>
+              <span class="table__meta">{{ check.benchmark_category }}</span>
               {% endif %}
             </td>
-            <td data-column-key="details">
+            <td data-column-key="details" data-label="Details">
+              <div class="bp-details">
               <span>{{ check.details or '' }}</span>
               {% if check.business_impact %}
-              <div style="margin-top:0.5rem"><strong>Business impact:</strong> {{ check.business_impact }}</div>
+              <div><strong>Business impact:</strong> {{ check.business_impact }}</div>
               {% endif %}
               {% if check.affected_accounts %}
-              <details class="bp-account-findings" style="margin-top:0.5rem">
+              <details class="bp-account-findings">
                 <summary>Listed accounts ({{ check.affected_accounts | length }})</summary>
                 <ul>
                   {% for account in check.affected_accounts %}
@@ -228,30 +170,30 @@
               </details>
               {% endif %}
               {% if check.remediation %}
-              <details style="margin-top:0.5rem">
-                <summary style="cursor:pointer;color:var(--color-primary,#2563eb);font-size:0.875rem">Remediation guidance</summary>
-                <p style="margin-top:0.5rem;font-size:0.875rem">{{ check.remediation }}</p>
+              <details>
+                <summary class="bp-more">Remediation guidance</summary>
+                <p>{{ check.remediation }}</p>
                 {% if check.remediation_runbook %}
-                <strong style="display:block;margin-top:0.5rem;font-size:0.875rem">Runbook</strong>
-                <ol style="margin:0.35rem 0 0 1.25rem;font-size:0.875rem">
+                <strong>Runbook</strong>
+                <ol>
                   {% for step in check.remediation_runbook %}
                   <li>{{ step }}</li>
                   {% endfor %}
                 </ol>
                 {% endif %}
                 {% if check.rollback_guidance %}
-                <p style="margin-top:0.5rem;font-size:0.875rem"><strong>Rollback:</strong> {{ check.rollback_guidance }}</p>
+                <p><strong>Rollback:</strong> {{ check.rollback_guidance }}</p>
                 {% endif %}
               </details>
               {% endif %}
               {% if check.remediation_status %}
-              <div style="margin-top:0.4rem">
+              <div>
                 {% if check.remediation_status == "success" %}
-                  <span style="color:var(--color-success,#16a34a);font-size:0.8rem">✓ Remediated
+                  <span class="bp-result bp-result--success">✓ Remediated
                     {% if check.remediated_at %}<small class="text-muted">on <span data-utc="{{ check.remediated_at.isoformat() }}">{{ check.remediated_at.isoformat() }}</span></small>{% endif %}
                   </span>
                 {% elif check.remediation_status == "failed" %}
-                  <span style="color:var(--color-error,#dc2626);font-size:0.8rem">✗ Remediation failed
+                  <span class="bp-result bp-result--danger">✗ Remediation failed
                     {% if check.remediated_at %}<small class="text-muted">on <span data-utc="{{ check.remediated_at.isoformat() }}">{{ check.remediated_at.isoformat() }}</span></small>{% endif %}
                     {% if check.remediation_failure_reason %}<small class="text-muted"> — {{ check.remediation_failure_reason | e }}</small>{% endif %}
                   </span>
@@ -264,8 +206,8 @@
               </div>
               {% endif %}
               {% if can_edit_notes %}
-              <details class="bp-note-editor" style="margin-top:0.5rem">
-                <summary style="cursor:pointer;color:var(--color-primary,#2563eb);font-size:0.875rem">
+              <details class="bp-note-editor">
+                <summary class="bp-more">
                   {{ 'Edit note' if check.notes else 'Add note' }}
                 </summary>
                 <form method="post" action="/m365/best-practices/note/{{ check.check_id }}">
@@ -284,8 +226,9 @@
                 </form>
               </details>
               {% endif %}
+              </div>
             </td>
-            <td data-column-key="evaluated" data-value="{{ check.run_at.isoformat() if check.run_at else '' }}" style="white-space:nowrap">
+            <td data-column-key="evaluated" data-label="Last evaluated" data-value="{{ check.run_at.isoformat() if check.run_at else '' }}">
               {% if check.run_at %}
               <small class="text-muted"><span data-utc="{{ check.run_at.isoformat() }}">{{ check.run_at.isoformat() }}</span></small>
               {% endif %}
@@ -357,11 +300,7 @@
   {% set intune_macos_applicable_results = intune_macos_results | rejectattr("status", "equalto", "not_applicable") | list %}
 
   {% if results %}
-  <section class="panel">
-    <div class="panel__body" style="padding-bottom:0">
-      {{ filter_strip(results, secure_score) }}
-    </div>
-  </section>
+  {{ filter_strip(results, secure_score) }}
   {% endif %}
 
   {# ------------------------------------------------------------------ #}
@@ -369,18 +308,16 @@
   {# ------------------------------------------------------------------ #}
   {% set ss = secure_score_guidance %}
   {% if ss and ss.available %}
-  <section class="panel">
-    <header class="panel__header">
+  <section class="card card--panel">
+    <header class="card__header">
       <div>
-        <h3 class="panel__title">Secure Score — achievable goals for your license</h3>
-        <p class="text-muted" style="margin:var(--space-1) 0 0">
-          The Microsoft Secure Score maximum is scoped to the services this tenant has
-          licensed, so <strong>100% is always reachable</strong> by completing every
-          applicable improvement below. They are ranked by the points each one adds.
+        <h2 class="card__title">How to raise your Secure Score</h2>
+        <p class="card__subtitle">
+          These are the improvements your licences allow, with the biggest gains first.
         </p>
       </div>
     </header>
-    <div class="panel__body">
+    <div class="card__body">
       <div class="stat-strip" role="group" aria-label="Secure Score statistics">
         <div class="stat-strip__stat stat-strip__stat--total">
           <span class="stat-strip__stat-label">Current</span>
@@ -403,15 +340,15 @@
       </div>
 
       {% if ss.at_maximum %}
-        <p style="margin:0 0 0.5rem"><span class="badge badge--success">Achieved</span>
+        <p><span class="badge badge--success">Achieved</span>
           This tenant has reached the maximum Secure Score possible for its licensed
           services. Keep the checks below green to maintain it.</p>
       {% elif not ss.recommendations %}
-        <p class="text-muted" style="margin:0">No pending Secure Score improvement
+        <p class="text-muted">No pending Secure Score improvement
           activities were returned for this tenant.</p>
       {% else %}
         {% if ss.by_category %}
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem">
+        <div class="bp-chips">
           {% for cat in ss.by_category %}
           <span class="badge badge--info" title="{{ cat.pending_count }} pending of {{ cat.activity_count }} improvements">
             {{ cat.category_display }} · {{ cat.pending | round(0) }} pts to go
@@ -423,24 +360,24 @@
           <table class="table">
             <thead>
               <tr>
-                <th style="width:2.5rem">#</th>
+                <th>#</th>
                 <th>Improvement</th>
-                <th style="width:6rem;white-space:nowrap">Points</th>
-                <th style="width:9rem;white-space:nowrap">Category</th>
-                <th style="width:8rem;white-space:nowrap">Status</th>
+                <th>Points</th>
+                <th>Category</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {% for rec in ss.recommendations %}
               <tr>
-                <td style="text-align:center" class="text-muted">{{ loop.index }}</td>
+                <td class="text-muted">{{ loop.index }}</td>
                 <td>
                   <strong>{{ rec.name }}</strong>
-                  <br /><small class="text-muted">{{ rec.remediation }}</small>
+                  <span class="table__meta">{{ rec.remediation }}</span>
                 </td>
-                <td style="white-space:nowrap"><strong>+{{ rec.score | round(0) }}</strong></td>
-                <td style="white-space:nowrap">{{ rec.category_display }}</td>
-                <td style="white-space:nowrap">
+                <td><strong>+{{ rec.score | round(0) }}</strong></td>
+                <td>{{ rec.category_display }}</td>
+                <td>
                   {% if rec.status == 'pending' %}
                     <span class="badge badge--warning">{{ rec.status_display }}</span>
                   {% else %}
@@ -452,7 +389,7 @@
             </tbody>
           </table>
         </div>
-        <p class="text-muted" style="margin:0.75rem 0 0">
+        <p class="text-muted">
           {{ ss.recommendations | length }} improvement(s) worth
           {{ ss.pending_points | round(0) }} point(s) remain. The best-practice checks
           below cover many of these automatically.
@@ -463,20 +400,20 @@
   {% endif %}
 
   {% if is_super_admin and batch_scopes %}
-  <section class="panel">
-    <header class="panel__header">
+  <section class="card card--panel">
+    <header class="card__header">
       <div>
-        <h3 class="panel__title">Batch remediation</h3>
-        <p class="text-muted" style="margin:var(--space-1) 0 0">Run controlled remediation only for failed checks in the selected benchmark scope for this company. Per-check remediation status is tracked in the results below.</p>
+        <h2 class="card__title">Fix failed checks together</h2>
+        <p class="text-muted">Fixes every failed check in a group for this company. Each result shows in the lists below.</p>
       </div>
     </header>
-    <div class="panel__body" style="display:flex;flex-wrap:wrap;gap:0.75rem">
+    <div class="card__body bp-chips">
       {% for scope in batch_scopes %}
       <form method="post" action="/m365/best-practices/remediate-batch">
         {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
         <input type="hidden" name="scope" value="{{ scope.id }}" />
         <button type="submit" class="button button--ghost">
-          Remediate {{ scope.label }} ({{ scope.pending_count }})
+          Fix {{ scope.label }} ({{ scope.pending_count }})
         </button>
       </form>
       {% endfor %}
@@ -485,11 +422,15 @@
   {% endif %}
 
   {% if not m365_results or m365_applicable_results %}
-  <section class="panel">
+  <section class="card card--panel">
+    <header class="card__header">
+      <h2 class="card__title">Microsoft 365 checks</h2>
+      {% if m365_results %}{{ table_toolbar('bp-table-m365', search=true, search_placeholder='Filter checks', search_name='q-bp-table-m365', extra_class='bp-table-toolbar') }}{% endif %}
+    </header>
     {% if m365_results %}
       {{ result_table(m365_results, is_super_admin, can_manage_account_exclusions, can_edit_notes, 'bp-table-m365', can_submit_tickets) }}
     {% else %}
-      <div class="panel__body">
+      <div class="card__body">
         {% if not catalog %}
           <p class="text-muted">No best practices are currently enabled.
             {% if is_super_admin %}
@@ -512,14 +453,15 @@
   {# CIS Intune Windows section                                           #}
   {# ------------------------------------------------------------------ #}
   {% if intune_windows_applicable_results or (not intune_windows_results and catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_windows") | list) %}
-  <section class="panel">
-    <header class="panel__header">
-      <h3 class="panel__title">CIS Intune Benchmark – Windows</h3>
+  <section class="card card--panel">
+    <header class="card__header">
+      <h2 class="card__title">CIS Intune Benchmark – Windows</h2>
+      {% if intune_windows_results %}{{ table_toolbar('bp-table-intune-windows', search=true, search_placeholder='Filter checks', search_name='q-bp-table-intune-windows', extra_class='bp-table-toolbar') }}{% endif %}
     </header>
     {% if intune_windows_results %}
       {{ result_table(intune_windows_results, is_super_admin, can_manage_account_exclusions, can_edit_notes, 'bp-table-intune-windows', can_submit_tickets) }}
     {% else %}
-      <div class="panel__body">
+      <div class="card__body">
         <p class="text-muted">No Intune Windows results yet.{% if is_super_admin %} Click <strong>Evaluate now</strong> to run checks.{% endif %}</p>
       </div>
     {% endif %}
@@ -530,14 +472,15 @@
   {# CIS Intune iOS/iPadOS section                                        #}
   {# ------------------------------------------------------------------ #}
   {% if intune_ios_applicable_results or (not intune_ios_results and catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_ios") | list) %}
-  <section class="panel">
-    <header class="panel__header">
-      <h3 class="panel__title">CIS Intune Benchmark – iOS / iPadOS</h3>
+  <section class="card card--panel">
+    <header class="card__header">
+      <h2 class="card__title">CIS Intune Benchmark – iOS / iPadOS</h2>
+      {% if intune_ios_results %}{{ table_toolbar('bp-table-intune-ios', search=true, search_placeholder='Filter checks', search_name='q-bp-table-intune-ios', extra_class='bp-table-toolbar') }}{% endif %}
     </header>
     {% if intune_ios_results %}
       {{ result_table(intune_ios_results, is_super_admin, can_manage_account_exclusions, can_edit_notes, 'bp-table-intune-ios', can_submit_tickets) }}
     {% else %}
-      <div class="panel__body">
+      <div class="card__body">
         <p class="text-muted">No Intune iOS/iPadOS results yet.{% if is_super_admin %} Click <strong>Evaluate now</strong> to run checks.{% endif %}</p>
       </div>
     {% endif %}
@@ -548,14 +491,15 @@
   {# CIS Intune macOS section                                             #}
   {# ------------------------------------------------------------------ #}
   {% if intune_macos_applicable_results or (not intune_macos_results and catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_macos") | list) %}
-  <section class="panel">
-    <header class="panel__header">
-      <h3 class="panel__title">CIS Intune Benchmark – macOS</h3>
+  <section class="card card--panel">
+    <header class="card__header">
+      <h2 class="card__title">CIS Intune Benchmark – macOS</h2>
+      {% if intune_macos_results %}{{ table_toolbar('bp-table-intune-macos', search=true, search_placeholder='Filter checks', search_name='q-bp-table-intune-macos', extra_class='bp-table-toolbar') }}{% endif %}
     </header>
     {% if intune_macos_results %}
       {{ result_table(intune_macos_results, is_super_admin, can_manage_account_exclusions, can_edit_notes, 'bp-table-intune-macos', can_submit_tickets) }}
     {% else %}
-      <div class="panel__body">
+      <div class="card__body">
         <p class="text-muted">No Intune macOS results yet.{% if is_super_admin %} Click <strong>Evaluate now</strong> to run checks.{% endif %}</p>
       </div>
     {% endif %}
@@ -567,11 +511,11 @@
   {# ------------------------------------------------------------------ #}
   {% set m365_catalog = catalog | rejectattr("cis_group", "defined") | list %}
   {% if m365_catalog and not m365_results %}
-  <section class="panel">
-    <header class="panel__header">
-      <h3 class="panel__title">Enabled best practices</h3>
+  <section class="card card--panel">
+    <header class="card__header">
+      <h2 class="card__title">Enabled best practices</h2>
     </header>
-    <div class="panel__body" style="padding:0">
+    <div class="card__body">
       <div class="table-wrapper">
         <table class="table">
           <thead>
@@ -586,9 +530,9 @@
               <td>
                 <strong>{{ bp.name }}</strong>
                 {% if bp.is_cis_benchmark %}
-                <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
+                <span class="badge badge--info badge--cis">CIS</span>
                 {% endif %}
-                <br /><small class="text-muted">{{ bp.id }}</small>
+                <span class="table__meta">{{ bp.id }}</span>
               </td>
               <td>{{ bp.description }}</td>
             </tr>
@@ -599,6 +543,7 @@
     </div>
   </section>
   {% endif %}
+</div>
 {% endblock %}
 
 {% block scripts %}

@@ -9,12 +9,12 @@
     .marketing-shell { max-width: 1100px; margin: 0 auto; padding: 2rem 1rem 3rem; }
     .marketing-header { margin-bottom: 1.5rem; }
     .marketing-title { margin: 0; font-size: clamp(1.8rem, 3vw, 2.6rem); }
-    .marketing-subtitle { margin: .5rem 0 0; color: var(--muted-foreground); }
+    .marketing-subtitle { margin: .5rem 0 0; color: var(--hf-muted); }
     .marketing-intro { margin-top: 1rem; max-width: 80ch; }
     .marketing-menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .75rem; margin: 1.5rem 0 2rem; }
-    .marketing-menu__card { display: block; border: 1px solid var(--border-color); border-radius: 12px; padding: .85rem 1rem; text-decoration: none; color: inherit; background: var(--surface-secondary); transition: border-color .15s ease, transform .15s ease; }
-    .marketing-menu__card:hover { border-color: var(--accent-color); transform: translateY(-1px); }
-    .marketing-section { border: 1px solid var(--border-color); border-radius: 12px; padding: 1.1rem; background: var(--surface-primary); margin-top: 1rem; }
+    .marketing-menu__card { display: block; border: 1px solid var(--hf-line); border-radius: 12px; padding: .85rem 1rem; text-decoration: none; color: inherit; background: var(--hf-panel-raised); transition: border-color .15s ease, transform .15s ease; }
+    .marketing-menu__card:hover { border-color: var(--hf-accent); transform: translateY(-1px); }
+    .marketing-section { border: 1px solid var(--hf-line); border-radius: 12px; padding: 1.1rem; background: var(--hf-panel); margin-top: 1rem; }
     .marketing-section h2 { margin-top: 0; }
     .marketing-section__body { display: grid; gap: 1.25rem; align-items: start; }
     .marketing-section--with-image .marketing-section__body { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
@@ -23,8 +23,8 @@
     .marketing-section__text p:last-child { margin-bottom: 0; }
     .marketing-section__figure { margin: 0; }
     .marketing-section__figure img { display: block; width: 100%; height: auto; border-radius: 10px; }
-    .marketing-section__figure figcaption { margin-top: .35rem; font-size: .8rem; color: var(--muted-foreground); }
-    .marketing-sources { margin-top: 1.5rem; font-size: .85rem; color: var(--muted-foreground); }
+    .marketing-section__figure figcaption { margin-top: .35rem; font-size: .8rem; color: var(--hf-muted); }
+    .marketing-sources { margin-top: 1.5rem; font-size: .85rem; color: var(--hf-muted); }
     .marketing-sources ul { margin: .35rem 0 0 1.1rem; padding: 0; }
     .marketing-sources a { color: inherit; word-break: break-all; }
     @media (max-width: 720px) {

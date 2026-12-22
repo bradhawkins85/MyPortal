@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
 {% from "macros/counters.html" import counter_strip %}
-{% block title %}Microsoft 365 connection diagnostics{% endblock %}
+{% block title %}Microsoft 365 diagnostics{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
-    <span class="header__title-text">Microsoft 365 connection diagnostics</span>
+    <span class="header__title-text">Microsoft 365 diagnostics</span>
     {% if required_access and required_access.resources %}
     <div class="page-header-toolbar">
       <label class="visually-hidden" for="permission-filter">Filter permissions</label>
@@ -21,28 +21,28 @@
   ] if has_credentials else [{"label": "Start setup", "type": "link", "href": "/m365", "variant": "primary"}]) }}
 {% endblock %}
 {% block content %}
-<div class="page-stack">
+<div class="settings-workspace m365-diagnostics">
   <section class="card card--panel" aria-labelledby="connection-health-title">
     <header class="card__header">
-      <div><h2 class="card__title" id="connection-health-title">Connection health</h2><p class="card__subtitle">Credentials are not treated as connected until tenant, workloads, access and renewal have been verified. The same checks determine the status shown throughout company and module settings.</p></div>
+      <div><h2 class="card__title" id="connection-health-title">Connection health</h2><p class="card__subtitle">Connected means the tenant, its services, our access and automatic renewal have all been checked.</p></div>
       <span class="status status--{{ connection_health.variant }}" role="status">{{ connection_health.label }}</span>
     </header>
     <div class="card__body">
       <p>{{ connection_health.message }}</p>
       <dl class="definition-list">
-        <div class="definition-list__item"><dt>Last verified</dt><dd>{% if connection_health.last_verified_at %}<time data-utc="{{ connection_health.last_verified_at }}">{{ connection_health.last_verified_at }}</time>{% else %}Never{% endif %}</dd></div>
-        <div class="definition-list__item"><dt>Next credential renewal / expiry</dt><dd>{% if connection_health.renewal_at %}<time data-utc="{{ connection_health.renewal_at }}">{{ connection_health.renewal_at }}</time>{% else %}Not scheduled{% endif %}</dd></div>
+        <div class="definition-list__item"><dt>Last verified</dt><dd>{% if connection_health.last_verified_at %}{{ local_time(connection_health.last_verified_at) }}{% else %}Never{% endif %}</dd></div>
+        <div class="definition-list__item"><dt>Access renews</dt><dd>{% if connection_health.renewal_at %}{{ local_time(connection_health.renewal_at) }}{% else %}Not scheduled{% endif %}</dd></div>
       </dl>
-      <h3 class="card__subheading" id="capability-readiness-title">Capability readiness</h3>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--space-3);">
-        {% for workload in connection_health.workloads %}<div><strong>{{ workload.name }}</strong><br><span class="status status--{{ 'success' if workload.ready else 'warning' }}">{{ 'Ready' if workload.ready else 'Action required' }}</span></div>{% endfor %}
-      </div>
-      <a class="button" href="{{ connection_health.next_action_url }}">{{ connection_health.next_action_label }}</a>
+      <h3 class="m365-diagnostics__heading" id="capability-readiness-title">What is ready</h3>
+      <ul class="m365-diagnostics__ready" aria-labelledby="capability-readiness-title">
+        {% for workload in connection_health.workloads %}<li><strong>{{ workload.name }}</strong> <span class="status status--{{ 'success' if workload.ready else 'warning' }}">{{ 'Ready' if workload.ready else 'Needs attention' }}</span></li>{% endfor %}
+      </ul>
+      <a class="button button--ghost" href="{{ connection_health.next_action_url }}">{{ connection_health.next_action_label }}</a>
     </div>
   </section>
 
   <section class="card card--panel" aria-labelledby="permission-title">
-    <header class="card__header"><div><h2 class="card__title" id="permission-title">Permission diagnostics</h2><p class="card__subtitle">Each resource, permission and grant type appears once with its requested, consented and operational state.</p></div></header>
+    <header class="card__header"><div><h2 class="card__title" id="permission-title">Permissions</h2><p class="card__subtitle">What MyPortal asks Microsoft for, whether you agreed to it, and whether it works.</p></div></header>
     <div class="card__body">
       {% if required_access and required_access.error %}<p class="alert alert--danger" role="alert">{{ required_access.error }}</p>{% endif %}
       {% if required_access and required_access.resources %}
@@ -57,69 +57,33 @@
         total_attrs={"data-permission-status-filter": "", "role": "button", "tabindex": "0"}
       ) }}
       {% endif %}
-      <div class="table-scroll" style="overflow-x:auto;">
-        <table class="table" id="m365-permission-table">
-          <thead><tr><th scope="col"><button type="button" class="button button--ghost" data-sort="resource">Resource</button></th><th scope="col"><button type="button" class="button button--ghost" data-sort="permission">Permission</button></th><th scope="col">Type</th><th scope="col">Requested</th><th scope="col">Consented</th><th scope="col">Operational</th></tr></thead>
+      {% if required_access %}
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="m365-permission-table">
+          <thead><tr><th scope="col"><button type="button" class="m365-diagnostics__sort" data-sort="resource">Resource</button></th><th scope="col"><button type="button" class="m365-diagnostics__sort" data-sort="permission">Permission</button></th><th scope="col">Type</th><th scope="col">Requested</th><th scope="col">Consented</th><th scope="col">Operational</th></tr></thead>
           <tbody>
-          {% if required_access %}{% for resource in required_access.resources %}{% for permission in resource.permissions %}
+          {% for resource in required_access.resources %}{% for permission in resource.permissions %}
             <tr data-permission-row data-resource="{{ resource.name|lower }}" data-permission="{{ permission.name|lower }}" data-status="{{ permission.status }}">
-              <td>{{ resource.name }}</td><td><strong>{{ permission.name }}</strong>{% if permission.remediation %}<br><small class="text-muted">{{ permission.remediation }}</small>{% endif %}</td><td>{{ permission.type }}</td>
-              <td><span class="status status--{{ 'success' if permission.configured else 'danger' }}">{{ 'Yes' if permission.configured else 'Missing' }}</span></td>
-              <td><span class="status status--{{ 'success' if permission.consented else 'danger' }}">{{ 'Granted' if permission.consented else 'Missing' }}</span></td>
-              <td><span class="status status--{{ 'success' if permission.status == 'pass' else ('neutral' if permission.status == 'unavailable' else 'danger') }}">{{ permission.status|replace('_', ' ')|title }}</span></td>
+              <td data-label="Resource">{{ resource.name }}</td><td data-label="Permission" data-mobile-title><strong>{{ permission.name }}</strong>{% if permission.remediation %}<span class="table__meta">{{ permission.remediation }}</span>{% endif %}</td><td data-label="Type">{{ permission.type }}</td>
+              <td data-label="Requested"><span class="status status--{{ 'success' if permission.configured else 'danger' }}">{{ 'Yes' if permission.configured else 'Missing' }}</span></td>
+              <td data-label="Consented"><span class="status status--{{ 'success' if permission.consented else 'danger' }}">{{ 'Granted' if permission.consented else 'Missing' }}</span></td>
+              <td data-label="Operational"><span class="status status--{{ 'success' if permission.status == 'pass' else ('neutral' if permission.status == 'unavailable' else 'danger') }}">{{ permission.status|replace('_', ' ')|title }}</span></td>
             </tr>
-          {% endfor %}{% endfor %}{% endif %}
+          {% endfor %}{% endfor %}
           </tbody>
         </table>
       </div>
-      {% if not required_access %}<p class="text-muted">Connect the tenant, then verify to populate this canonical permission inventory.</p>{% endif %}
+      {% else %}<div class="empty-state"><p>Connect Microsoft 365 and choose Verify now to see its permissions here.</p></div>{% endif %}
     </div>
   </section>
 
   {% if required_access and required_access.directory_roles %}<section class="card card--panel" aria-labelledby="rbac-title"><header class="card__header"><div><h2 class="card__title" id="rbac-title">Directory roles</h2><p class="card__subtitle">Repair assigns these roles when the signed-in Microsoft admin is allowed to. Otherwise assign them in Microsoft Entra, then verify.</p></div></header><div class="card__body">{% for role in required_access.directory_roles %}<p><strong>{{ role.name }}</strong> <span class="status status--{{ 'success' if role.status == 'pass' else 'warning' }}">{{ 'Assigned' if role.status == 'pass' else 'Required' }}</span>{% if role.remediation %}<br><small>{{ role.remediation }}</small>{% endif %}</p>{% endfor %}</div></section>{% endif %}
 
-  <details class="card card--panel"><summary class="card__header"><span class="card__title">Advanced credential and support details</span></summary><div class="card__body"><p>Tenant ID: <code>{{ connection_health.tenant_id or 'Not confirmed' }}</code></p>{% if purview_preflight and purview_preflight.correlation_id %}<p>Latest Microsoft correlation ID: <code>{{ purview_preflight.correlation_id }}</code></p>{% endif %}<p class="text-muted">Secrets and tokens are never displayed.</p></div></details>
+  <details class="card card--panel m365-diagnostics__support"><summary>Details for support</summary><div class="card__body"><p>Tenant ID: <code>{{ connection_health.tenant_id or 'Not confirmed' }}</code></p>{% if purview_preflight and purview_preflight.correlation_id %}<p>Latest Microsoft correlation ID: <code>{{ purview_preflight.correlation_id }}</code></p>{% endif %}<p class="text-muted">Secrets and tokens are never displayed.</p></div></details>
 </div>
-<script>
-(() => {
-  const input = document.querySelector('[data-permission-filter]');
-  const table = document.querySelector('#m365-permission-table');
-  const rows = [...document.querySelectorAll('[data-permission-row]')];
-  const tiles = [...document.querySelectorAll('[data-permission-status-filter]')];
-  let activeStatus = '';
-  const apply = () => {
-    const value = input ? input.value.trim().toLowerCase() : '';
-    rows.forEach(row => {
-      const matchesText = !value || row.textContent.toLowerCase().includes(value);
-      const matchesStatus = !activeStatus || row.dataset.status === activeStatus;
-      row.hidden = !(matchesText && matchesStatus);
-    });
-  };
-  input?.addEventListener('input', apply);
-  const setStatus = (status) => {
-    activeStatus = status;
-    tiles.forEach(tile => {
-      const value = tile.dataset.permissionStatusFilter || '';
-      tile.classList.toggle('stat-strip__stat--active', value !== '' && value === activeStatus);
-    });
-    apply();
-  };
-  const toggleStatus = (status) => {
-    if (status === '') { setStatus(''); return; }
-    setStatus(activeStatus === status ? '' : status);
-  };
-  tiles.forEach(tile => {
-    const status = tile.dataset.permissionStatusFilter || '';
-    tile.addEventListener('click', () => toggleStatus(status));
-    tile.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleStatus(status); }
-    });
-  });
-  document.querySelectorAll('[data-sort]').forEach(button => button.addEventListener('click', () => {
-    const key = button.dataset.sort; const body = table ? table.querySelector('tbody') : null;
-    if (!body) return;
-    rows.sort((a, b) => a.dataset[key].localeCompare(b.dataset[key])); rows.forEach(row => body.appendChild(row));
-  }));
-})();
-</script>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ static_url('/static/js/m365_diagnostics.js') }}" defer></script>
 {% endblock %}
