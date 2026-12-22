@@ -624,6 +624,17 @@ async def deny_staff_request_entry(
     return StaffRequestResponse.model_validate(updated_request)
 
 
+_WORKFLOW_UNDER_WAY_STATUSES = frozenset(
+    {
+        staff_onboarding_workflow_service.STATE_PROVISIONING,
+        staff_onboarding_workflow_service.STATE_WAITING_EXTERNAL,
+        staff_onboarding_workflow_service.STATE_PAUSED_LICENSE_UNAVAILABLE,
+        staff_onboarding_workflow_service.STATE_OFFBOARDING_IN_PROGRESS,
+        staff_onboarding_workflow_service.STATE_OFFBOARDING_WAITING_EXTERNAL,
+    }
+)
+
+
 @router.post("/{staff_id}/approve", response_model=StaffResponse, include_in_schema=False)
 @router.post("/{staff_id}/onboarding/approve", response_model=StaffResponse)
 async def approve_staff_request(
@@ -636,6 +647,11 @@ async def approve_staff_request(
     if not staff:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
     await _require_staff_approval_access(current_user, int(staff["company_id"]))
+    if str(staff.get("onboarding_status") or "").strip().lower() in _WORKFLOW_UNDER_WAY_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This request is already approved and its workflow is under way",
+        )
     comment_text = str(payload.comment or payload.reason or "").strip() or None
     updated = await staff_repo.update_staff(
         staff_id,
@@ -893,6 +909,11 @@ async def request_staff_offboarding(
         approved_at=None,
         request_notes=request_notes,
         approval_notes=None,
+    )
+    # This route takes no mailbox choices, so none may carry over from an
+    # earlier request that was denied or cancelled.
+    await staff_repo.set_offboarding_extras(
+        staff_id, out_of_office=None, email_forward_to=None, mailbox_grant_emails=None
     )
     await staff_repo.set_offboarding_action_immediately(
         staff_id, payload.action_immediately
@@ -1272,6 +1293,24 @@ async def confirm_external_checkpoint(
     )
 
 
+_RERUN_REFUSALS = {
+    "not_actionable": "The request is not approved, so its workflow cannot be run",
+    "within_timeout_window": "The workflow is still waiting; resume it instead of running it again",
+    "suspended": "The workflow is still waiting; resume it instead of running it again",
+    "already_escalated": "The workflow is still waiting; resume it instead of running it again",
+    "already_running": "A run of this workflow is already under way",
+    "workflow_not_configured": "This workflow is no longer set up for the company",
+    "workflow_disabled": "This workflow is switched off",
+}
+
+
+def _refuse_if_already_running(result: dict) -> None:
+    if result.get("state") == "already_running":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This workflow is already running"
+        )
+
+
 async def _get_staff_execution_or_404(staff_id: int) -> tuple[dict, dict]:
     staff = await staff_repo.get_staff_by_id(staff_id)
     if not staff:
@@ -1304,7 +1343,17 @@ async def rerun_staff_workflow_execution(
         direction=direction,
         scheduled_for_utc=execution.get("scheduled_for_utc"),
         requested_timezone=execution.get("requested_timezone"),
+        workflow_key=str(execution.get("workflow_key") or "").strip() or None,
     )
+    result_state = str(result.get("state") or "")
+    if result_state in {"ignored", "skipped", "already_running"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_RERUN_REFUSALS.get(
+                str(result.get("reason") or result_state),
+                "The workflow cannot be run again in its current state",
+            ),
+        )
     refreshed = await staff_workflow_repo.get_execution_by_staff_id(staff_id) or execution
     await audit_service.log_action(
         user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
@@ -1369,6 +1418,7 @@ async def retry_staff_workflow_failed_step(
         execution_id=int(execution["id"]),
         initiated_by_user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
     )
+    _refuse_if_already_running(result)
     await audit_service.log_action(
         user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
         action="staff.workflow.operator.retry_failed_step",
@@ -1433,6 +1483,7 @@ async def resume_staff_workflow_execution(
         execution_id=int(execution["id"]),
         initiated_by_user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
     )
+    _refuse_if_already_running(result)
     await audit_service.log_action(
         user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
         action="staff.workflow.operator.resume",
@@ -1530,6 +1581,7 @@ async def force_complete_staff_workflow_step(
         execution_id=int(execution["id"]),
         initiated_by_user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
     )
+    _refuse_if_already_running(result)
     await audit_service.log_action(
         user_id=int(current_user.get("id")) if current_user.get("id") is not None else None,
         action="staff.workflow.operator.force_complete_step",
@@ -1819,8 +1871,10 @@ async def update_staff(
             initiated_by_user_id=acting_user_id,
         )
 
-    status_value = str((data.get("onboarding_status") or "")).strip().lower()
-    if status_value in {
+    # Only a change to approved starts a workflow; editing someone who is already
+    # approved must not start another.
+    status_value = str(changed_fields.get("onboarding_status") or "").strip().lower()
+    if status_value != str(existing.get("onboarding_status") or "").strip().lower() and status_value in {
         staff_onboarding_workflow_service.STATE_APPROVED,
         staff_onboarding_workflow_service.STATE_OFFBOARDING_APPROVED,
     }:

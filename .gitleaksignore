@@ -1,2 +1,4 @@
 # False positive: a password alphabet constant (no secret), removed in a later commit.
 5cbbb9a3e0678a47dfc0e0135a90d5208d57eff0:rmm/internal/rustdesk/rustdesk.go:generic-api-key:93
+# False positive: a keyword argument (run_token=run_token, wait_seconds=...), no secret; reworded in a later commit.
+780490d790f72d7bb50eb2318a6f799ed2ff94dc:app/services/staff_onboarding_workflows.py:generic-api-key:5917

@@ -9,9 +9,15 @@ import pytest
 from app.features.staff import handlers as staff_handlers
 from app.services import staff_onboarding_workflows as workflows
 from app.services import staff_workflow_scripts as scripts
+from tests.staff_workflow_stubs import stub_workflow_run
 
 NOW = datetime(2026, 12, 14, 9, 0, 0)
 POST_KEY = "secret-post-key-abcdefghijklmnop"
+
+
+@pytest.fixture(autouse=True)
+def _workflow_run(monkeypatch):
+    stub_workflow_run(monkeypatch)
 
 
 @pytest.fixture

@@ -1,0 +1,7 @@
+{
+  "guid": "6c95be06-a63e-4fcb-abde-d404d8aecac4",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Automations in progress during a restart now get time to finish. Any that had not started run afterwards, and any that were cut off are shown as failed",
+  "content_hash": "314ddc75e1006e96fbf71d5b1cfda0990b3f0fd60b81155bc5219d16f9524070"
+}

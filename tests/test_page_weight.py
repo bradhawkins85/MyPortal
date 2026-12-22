@@ -83,7 +83,7 @@ def test_index_changes_also_run_on_sqlite():
         connection.execute(f"CREATE TABLE {table} ({columns})")
     connection.execute("CREATE INDEX idx_notifications_user_id ON notifications (user_id)")
 
-    for name in ("660_performance_indexes", "661_staff_email_index", "662_drop_duplicate_indexes"):
+    for name in ("661_performance_indexes", "662_staff_email_index", "663_drop_duplicate_indexes"):
         sql = (MIGRATIONS / f"{name}.sql").read_text()
         for _ in range(2):
             for statement in database._split_sql_statements(database._adapt_sql_for_sqlite(sql)):

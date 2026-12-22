@@ -1,0 +1,7 @@
+{
+  "guid": "f5ff69be-41ae-457b-8cc9-33f143ab36bf",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Scheduled tasks that start a little late on a busy server now run instead of being skipped until the next day",
+  "content_hash": "06da308da2d9d721ad9c6f68bb9479efee65a12793feb83c58771d2b68f01cc0"
+}

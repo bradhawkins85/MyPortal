@@ -12,6 +12,12 @@ import pytest
 
 from app.features.staff import handlers
 from app.services import staff_onboarding_workflows as workflows
+from tests.staff_workflow_stubs import stub_workflow_run
+
+
+@pytest.fixture(autouse=True)
+def _workflow_run(monkeypatch):
+    stub_workflow_run(monkeypatch)
 
 
 @pytest.fixture

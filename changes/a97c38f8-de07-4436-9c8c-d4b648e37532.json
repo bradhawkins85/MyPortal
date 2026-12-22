@@ -1,0 +1,7 @@
+{
+  "guid": "a97c38f8-de07-4436-9c8c-d4b648e37532",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "When a request starts several staff workflows, all of them now run, one after another, and the staff member is only marked as finished once every one has finished",
+  "content_hash": "f289e4d7bf0db3404c1099255d886b9f09dc98fa5856e3826d07533d84d40496"
+}

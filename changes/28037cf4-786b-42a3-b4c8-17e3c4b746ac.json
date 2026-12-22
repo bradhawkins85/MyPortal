@@ -1,0 +1,7 @@
+{
+  "guid": "28037cf4-786b-42a3-b4c8-17e3c4b746ac",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Staff workflows paused because no licence was free now carry on once a licence is available, instead of pausing again and again",
+  "content_hash": "9a649d28d339d168274cee01e9ece9c642afeadec4ff83440a5f996ef14a98a2"
+}

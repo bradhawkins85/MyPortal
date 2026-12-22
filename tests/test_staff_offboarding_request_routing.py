@@ -154,6 +154,7 @@ def _patch_offboarding_context(monkeypatch, *, groups=GROUPS):
     monkeypatch.setattr(
         handlers.staff_repo, "set_offboarding_action_immediately", AsyncMock()
     )
+    monkeypatch.setattr(handlers.staff_repo, "set_offboarding_extras", AsyncMock())
     monkeypatch.setattr(
         handlers.staff_onboarding_workflow_service,
         "notify_staff_approval_requested",

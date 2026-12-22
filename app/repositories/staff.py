@@ -986,6 +986,114 @@ async def reset_staff_onboarding_status(
     )
 
 
+async def set_workflow_status(
+    staff_id: int,
+    *,
+    onboarding_status: str,
+    onboarding_complete: bool = False,
+    onboarding_completed_at: datetime | None = None,
+) -> None:
+    """Record a workflow's progress without touching the rest of the record.
+
+    Someone may edit the staff member, or a workflow step may delete them,
+    while a workflow runs, so only the status columns are written."""
+    await db.execute(
+        """
+        UPDATE staff
+        SET onboarding_status = %s,
+            onboarding_complete = %s,
+            onboarding_completed_at = %s
+        WHERE id = %s
+        """,
+        (
+            onboarding_status,
+            1 if onboarding_complete else 0,
+            _coerce_datetime(onboarding_completed_at),
+            staff_id,
+        ),
+    )
+
+
+async def mark_offboarding_completed(
+    staff_id: int, *, onboarding_status: str, date_offboarded: datetime | None
+) -> None:
+    """Record a finished offboarding; ``None`` keeps the stored offboard date."""
+    await db.execute(
+        """
+        UPDATE staff
+        SET onboarding_status = %s,
+            onboarding_complete = 0,
+            enabled = 0,
+            is_ex_staff = 1,
+            account_action = 'Offboard Completed',
+            date_offboarded = COALESCE(%s, date_offboarded)
+        WHERE id = %s
+        """,
+        (onboarding_status, _coerce_datetime(date_offboarded), staff_id),
+    )
+    _staff_contact_changed()
+
+
+async def set_email_if_blank(staff_id: int, email: str) -> None:
+    """Store the address a workflow created for someone who had none."""
+    await db.execute(
+        "UPDATE staff SET email = %s WHERE id = %s AND (email IS NULL OR email = '')",
+        (email, staff_id),
+    )
+    _staff_contact_changed()
+
+
+async def set_offboarding_extras(
+    staff_id: int,
+    *,
+    out_of_office: str | None,
+    email_forward_to: str | None,
+    mailbox_grant_emails: str | None,
+) -> None:
+    """Replace the mailbox choices of an offboarding request.
+
+    ``update_staff`` keeps the stored value when given ``None``, so choices
+    from an earlier denied or cancelled request would carry over."""
+    await db.execute(
+        """
+        UPDATE staff
+        SET offboarding_out_of_office = %s,
+            offboarding_email_forward_to = %s,
+            offboarding_mailbox_grant_emails = %s
+        WHERE id = %s
+        """,
+        (out_of_office, email_forward_to, mailbox_grant_emails, staff_id),
+    )
+
+
+async def list_overdue_approvals(
+    *, requested_before: datetime, requested_after: datetime, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Staff awaiting on/offboarding approval that nobody was alerted about."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff
+        WHERE onboarding_status IN ('awaiting_approval', 'offboarding_awaiting_approval')
+          AND requested_at IS NOT NULL
+          AND requested_at < %s
+          AND requested_at > %s
+          AND (approval_escalated_at IS NULL OR approval_escalated_at < requested_at)
+        ORDER BY requested_at ASC, id ASC
+        LIMIT %s
+        """,
+        (_coerce_datetime(requested_before), _coerce_datetime(requested_after), int(limit)),
+    )
+    return [_map_staff_row(row) for row in rows]
+
+
+async def mark_approval_escalated(staff_id: int, *, escalated_at: datetime) -> None:
+    await db.execute(
+        "UPDATE staff SET approval_escalated_at = %s WHERE id = %s",
+        (_coerce_datetime(escalated_at), staff_id),
+    )
+
+
 async def mark_scheduled_workflow_cancelled(
     staff_id: int, *, onboarding_status: str, clear_offboarding: bool
 ) -> None:
@@ -996,7 +1104,10 @@ async def mark_scheduled_workflow_cancelled(
             UPDATE staff
             SET onboarding_status = %s,
                 account_action = NULL,
-                date_offboarded = NULL
+                date_offboarded = NULL,
+                offboarding_out_of_office = NULL,
+                offboarding_email_forward_to = NULL,
+                offboarding_mailbox_grant_emails = NULL
             WHERE id = %s
             """,
             (onboarding_status, staff_id),

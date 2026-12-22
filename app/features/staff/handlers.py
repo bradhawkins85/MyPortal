@@ -23,7 +23,10 @@ from app.repositories import staff_requests as staff_requests_repo
 from app.schemas.staff_onboarding_workflows import (
     CompanyWorkflowPolicyCopySchema,
     CompanyWorkflowPolicyUpsertSchema,
+    COMPANY_SPECIFIC_WORKFLOW_SETTINGS,
+    WorkflowAdvancedSettings,
     WorkflowConfigSchema,
+    workflow_step_name_errors,
 )
 from app.security.menu_permissions import normalize_menu_permissions
 from app.core.logging import log_warning
@@ -3163,6 +3166,7 @@ def _normalise_workflow_config(raw_config: dict[str, Any] | None) -> dict[str, A
             config[step_list_key] = normalised
     try:
         validated = WorkflowConfigSchema.model_validate(config)
+        advanced = WorkflowAdvancedSettings.model_validate(config)
     except ValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -3171,7 +3175,27 @@ def _normalise_workflow_config(raw_config: dict[str, Any] | None) -> dict[str, A
                 "errors": _collect_validation_errors(exc),
             },
         ) from exc
-    return validated.model_dump(mode="python")
+    return {
+        **validated.model_dump(mode="python"),
+        **advanced.model_dump(mode="python", exclude_unset=True),
+    }
+
+
+def _config_with_saved_settings(
+    config: dict[str, Any], existing: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Keep saved advanced settings the request did not mention.
+
+    The designer does not send them, so saving there must not drop them."""
+    saved = (existing or {}).get("config")
+    saved = saved if isinstance(saved, dict) else {}
+    merged = dict(config)
+    for name in WorkflowAdvancedSettings.model_fields:
+        if name not in merged and saved.get(name) is not None:
+            merged[name] = saved[name]
+        if name in merged and merged[name] is None:
+            del merged[name]
+    return merged
 
 
 def _workflow_webhook_base_url() -> str:
@@ -3313,6 +3337,15 @@ async def _extract_workflow_policy_payload(
         config_obj["failure_policy"] = failure_obj
 
     payload["config"] = _normalise_workflow_config(config_obj)
+    name_errors = [
+        *workflow_step_name_errors(payload["config"]["steps"]),
+        *workflow_step_name_errors(payload["config"]["offboarding_steps"]),
+    ]
+    if name_errors:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "Invalid workflow config.", "errors": name_errors},
+        )
     try:
         return CompanyWorkflowPolicyUpsertSchema.model_validate(payload)
     except ValidationError as exc:
@@ -3416,7 +3449,14 @@ async def upsert_staff_onboarding_workflow_policy(request: Request):
         or staff_workflow_repo.DEFAULT_WORKFLOW_KEY,
         is_enabled=bool(policy_input.enabled),
         max_retries=int(policy_input.max_retries),
-        config=policy_input.config,
+        config=_config_with_saved_settings(
+            policy_input.config,
+            await staff_workflow_repo.get_company_workflow_policy_by_key(
+                company_id,
+                policy_input.workflow_key or staff_workflow_repo.DEFAULT_WORKFLOW_KEY,
+                staff_workflow_repo.DIRECTION_ONBOARDING,
+            ),
+        ),
         direction=staff_workflow_repo.DIRECTION_ONBOARDING,
         delay_type=str(policy_input.delay_type or "scheduled"),
         workflow_name=policy_input.workflow_name,
@@ -3529,7 +3569,14 @@ async def upsert_staff_offboarding_workflow_policy(request: Request):
         workflow_key=policy_input.workflow_key or "",
         is_enabled=bool(policy_input.enabled),
         max_retries=int(policy_input.max_retries),
-        config=policy_input.config,
+        config=_config_with_saved_settings(
+            policy_input.config,
+            await staff_workflow_repo.get_company_workflow_policy_by_key(
+                company_id,
+                policy_input.workflow_key or "",
+                staff_workflow_repo.DIRECTION_OFFBOARDING,
+            ),
+        ),
         default_workflow_key=staff_workflow_repo.DEFAULT_OFFBOARDING_WORKFLOW_KEY,
         direction=staff_workflow_repo.DIRECTION_OFFBOARDING,
         delay_type=str(policy_input.delay_type or "scheduled"),
@@ -3655,7 +3702,12 @@ async def create_staff_workflow_policy(direction: str, request: Request):
         workflow_key=policy_input.workflow_key or default_key,
         is_enabled=bool(policy_input.enabled),
         max_retries=int(policy_input.max_retries),
-        config=policy_input.config,
+        config=_config_with_saved_settings(
+            policy_input.config,
+            await staff_workflow_repo.get_company_workflow_policy_by_key(
+                company_id, policy_input.workflow_key or default_key, direction
+            ),
+        ),
         default_workflow_key=default_key,
         direction=direction,
         delay_type=str(policy_input.delay_type or "scheduled"),
@@ -3733,7 +3785,7 @@ async def update_staff_workflow_policy(
         or str(existing.get("workflow_key") or default_key),
         is_enabled=bool(policy_input.enabled),
         max_retries=int(policy_input.max_retries),
-        config=policy_input.config,
+        config=_config_with_saved_settings(policy_input.config, existing),
         default_workflow_key=default_key,
         direction=direction,
         delay_type=str(policy_input.delay_type or "scheduled"),
@@ -3887,7 +3939,11 @@ async def copy_staff_workflow_policy_to_company(
         else staff_workflow_repo.DEFAULT_WORKFLOW_KEY
     )
     source_config = source.get("config") if isinstance(source.get("config"), dict) else {}
-    config = _normalise_workflow_config(json.loads(json.dumps(source_config)))
+    config = _config_with_saved_settings(
+        _normalise_workflow_config(json.loads(json.dumps(source_config))), None
+    )
+    for setting in COMPANY_SPECIFIC_WORKFLOW_SETTINGS:
+        config.pop(setting, None)
     existing_target = await staff_workflow_repo.list_company_workflow_policies(
         target_company_id, direction=direction
     )
@@ -4854,7 +4910,9 @@ async def update_staff_member(staff_id: int, request: Request):
     requested_status = (
         str(get_value("onboardingStatus", "onboarding_status") or "").strip().lower()
     )
-    if requested_status in {
+    if requested_status != str(
+        existing.get("onboarding_status") or ""
+    ).strip().lower() and requested_status in {
         staff_onboarding_workflow_service.STATE_APPROVED,
         staff_onboarding_workflow_service.STATE_OFFBOARDING_APPROVED,
     }:
@@ -5253,6 +5311,17 @@ async def request_staff_offboarding(staff_id: int, request: Request):
         offboarding_email_forward_to=email_forward_to,
         offboarding_mailbox_grant_emails=mailbox_grant_emails_json,
     )
+    # Replaced even when left blank, so choices from an earlier denied or
+    # cancelled request never carry over.
+    await staff_repo.set_offboarding_extras(
+        staff_id,
+        out_of_office=out_of_office_message,
+        email_forward_to=email_forward_to,
+        mailbox_grant_emails=mailbox_grant_emails_json,
+    )
+    updated["offboarding_out_of_office"] = out_of_office_message
+    updated["offboarding_email_forward_to"] = email_forward_to
+    updated["offboarding_mailbox_grant_emails"] = mailbox_grant_emails_json
     # Set (or clear) the linked ticket on every request so a ticket from an
     # earlier, denied request is never reused.
     linked_ticket_id = int(linked_ticket["id"]) if linked_ticket else None

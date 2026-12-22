@@ -81,11 +81,16 @@ async def test_process_due_automations_each_gets_lock():
     """Test that process_due_automations processes multiple automations with individual locks."""
     
     automations = [
-        {"id": 1, "name": "Auto 1", "action_module": "mod1", "action_payload": {}},
-        {"id": 2, "name": "Auto 2", "action_module": "mod2", "action_payload": {}},
+        {"id": 1, "name": "Auto 1", "status": "active", "action_module": "mod1", "action_payload": {}},
+        {"id": 2, "name": "Auto 2", "status": "active", "action_module": "mod2", "action_payload": {}},
     ]
+    by_id = {automation["id"]: automation for automation in automations}
     
-    with patch('app.services.automations.automation_repo.list_due_automations', new_callable=AsyncMock) as mock_list:
+    with patch(
+        'app.services.automations.automation_repo.list_due_automations', new_callable=AsyncMock
+    ) as mock_list, patch(
+        'app.services.automations.automation_repo.get_automation', AsyncMock(side_effect=by_id.get)
+    ):
         mock_list.return_value = automations
         
         with patch('app.services.automations.db.acquire_lock') as mock_lock:

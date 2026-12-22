@@ -10,9 +10,25 @@ from app.core.database import db
 from app.repositories import staff as staff_repo
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories.email_match import email_match
+from app.repositories.staff_onboarding_workflows import EXECUTION_STATE_ORDER
 
 _FIRST_NAME = "LOWER(COALESCE(s.first_name, ''))"
 _LAST_NAME = "LOWER(COALESCE(s.last_name, ''))"
+
+_LATEST_WORKFLOW = (
+    " FROM staff_onboarding_workflow_executions AS latest WHERE latest.staff_id = e.staff_id"
+    " ORDER BY latest.requested_at DESC, latest.id DESC LIMIT 1)"
+)
+# The workflow the page shows for someone: of those started by their latest
+# request, the one staff_workflow_repo.list_executions_for_staff_ids picks.
+_SHOWN_WORKFLOW = (
+    " FROM staff_onboarding_workflow_executions AS e WHERE e.staff_id = s.id"
+    " AND (e.id = (SELECT latest.id" + _LATEST_WORKFLOW
+    + " OR e.request_batch = (SELECT latest.request_batch" + _LATEST_WORKFLOW + ")"
+    " ORDER BY CASE e.state "
+    + " ".join(f"WHEN '{state}' THEN {rank}" for state, rank in EXECUTION_STATE_ORDER.items())
+    + " ELSE 4 END, e.id DESC LIMIT 1"
+)
 
 # Column keys on the Staff page, and the SQL each one sorts by.
 STAFF_SORTS: dict[str, str] = {
@@ -24,9 +40,7 @@ STAFF_SORTS: dict[str, str] = {
     "onboarded": "s.date_onboarded",
     "m365-sign-in": "s.m365_last_sign_in",
     "onboarding-workflow": (
-        "LOWER(COALESCE((SELECT e.state FROM staff_onboarding_workflow_executions AS e"
-        " WHERE e.staff_id = s.id ORDER BY e.requested_at DESC, e.id DESC LIMIT 1),"
-        " s.onboarding_status, 'requested'))"
+        "LOWER(COALESCE((SELECT e.state" + _SHOWN_WORKFLOW + "), s.onboarding_status, 'requested'))"
     ),
     "enabled": "s.enabled",
 }

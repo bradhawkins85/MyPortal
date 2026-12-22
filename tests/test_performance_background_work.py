@@ -274,5 +274,5 @@ async def test_audit_count_reads_users_only_when_searching(monkeypatch):
 
 
 def test_staff_email_index_migration_exists():
-    sql = (Path(__file__).resolve().parents[1] / "migrations/661_staff_email_index.sql").read_text()
+    sql = (Path(__file__).resolve().parents[1] / "migrations/662_staff_email_index.sql").read_text()
     assert "CREATE INDEX IF NOT EXISTS idx_staff_email ON staff (email)" in sql

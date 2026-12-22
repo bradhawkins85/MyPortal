@@ -8,8 +8,14 @@ import pytest
 
 from app.features.staff import handlers as staff_handlers
 from app.services import staff_onboarding_workflows as workflows
+from tests.staff_workflow_stubs import stub_workflow_run
 
 NOW = datetime(2026, 12, 14, 9, 0, 0)
+
+
+@pytest.fixture(autouse=True)
+def _workflow_run(monkeypatch):
+    stub_workflow_run(monkeypatch)
 
 
 @pytest.fixture

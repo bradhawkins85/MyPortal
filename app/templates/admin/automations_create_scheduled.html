@@ -68,7 +68,7 @@
             <input type="hidden" id="automation-run-once" name="runOnce" value="{{ 'true' if values.get('runOnce') else 'false' }}" />
             <label class="form-label" for="automation-scheduled-time">Date and time</label>
             <input id="automation-scheduled-time" name="scheduledTime" type="datetime-local" class="form-input" value="{{ values.get('scheduledTime', '') }}" />
-            <p class="form-help">Runs once at this time and doesn't repeat.</p>
+            <p class="form-help">Runs once at this time ({{ schedule_timezone }} time) and doesn't repeat.</p>
           </div>
           {{ filters_field(values, "Work through tickets where", "Each run finds the tickets that match and runs the steps once per ticket. Useful fields include <code>ticket.status</code>, <code>ticket.age_days</code>, <code>ticket.updated_age_hours</code>, <code>ticket.in_status_age_hours</code> and <code>ticket.last_reply_age_hours</code>." | safe, '{"match":{"status":"open"}}') }}
           {% set kind = "scheduled" %}{% include "partials/automation_business_hours.html" %}

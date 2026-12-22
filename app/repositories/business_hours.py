@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.core.database import db
@@ -185,12 +185,48 @@ async def list_due_deferred_runs(now: datetime, *, limit: int = 50) -> list[dict
 async def claim_deferred_run(run_id: int) -> bool:
     return (
         await db.execute_rowcount(
-            "UPDATE automation_deferred_runs SET status = 'processing' "
+            "UPDATE automation_deferred_runs SET status = 'processing', heartbeat_at = %s "
             "WHERE id = %s AND status = 'pending'",
-            (run_id,),
+            (_storage_datetime(datetime.now(timezone.utc)), run_id),
         )
         > 0
     )
+
+
+async def touch_deferred_run(run_id: int) -> None:
+    """Record that a claimed run is still being worked on."""
+
+    await db.execute(
+        "UPDATE automation_deferred_runs SET heartbeat_at = %s "
+        "WHERE id = %s AND status = 'processing'",
+        (_storage_datetime(datetime.now(timezone.utc)), run_id),
+    )
+
+
+async def list_stale_deferred_runs(cutoff: datetime, *, limit: int = 50) -> list[dict[str, Any]]:
+    """Claimed runs whose worker has gone.
+
+    Runs claimed before heartbeats existed have none; those are only counted as
+    stale a day after they were due.
+    """
+
+    rows = await db.fetch_all(
+        "SELECT * FROM automation_deferred_runs WHERE status = 'processing' "
+        "AND (heartbeat_at < %s OR (heartbeat_at IS NULL AND run_after < %s)) "
+        "ORDER BY id LIMIT %s",
+        (
+            _storage_datetime(cutoff),
+            _storage_datetime(cutoff - timedelta(days=1)),
+            int(limit),
+        ),
+    )
+    records = []
+    for row in rows:
+        record = dict(row)
+        record["context"] = _deserialise(record.get("context"))
+        record["heartbeat_at"] = _aware(record.get("heartbeat_at"))
+        records.append(record)
+    return records
 
 
 async def reschedule_deferred_run(run_id: int, run_after: datetime) -> None:

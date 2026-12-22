@@ -7,7 +7,7 @@ import pytest
 from app.core.database import Database
 from app.features.staff import handlers
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
-from app.repositories import staff_directory
+from app.repositories import staff_directory, staff_onboarding_workflows
 from app.repositories.staff_directory import StaffFilters
 
 SCHEMA = (
@@ -20,7 +20,7 @@ SCHEMA = (
     "CREATE TABLE staff_custom_field_values (staff_id INTEGER, field_definition_id INTEGER, value_text TEXT, "
     "value_date TEXT, value_boolean INTEGER)",
     "CREATE TABLE staff_onboarding_workflow_executions (id INTEGER PRIMARY KEY, staff_id INTEGER, state TEXT, "
-    "requested_at TEXT)",
+    "requested_at TEXT, request_batch TEXT, direction TEXT)",
     "CREATE TABLE users (id INTEGER PRIMARY KEY, company_id INTEGER, email TEXT, is_super_admin INTEGER, "
     "last_login_at TEXT)",
 )
@@ -52,7 +52,7 @@ def staff_db(monkeypatch, tmp_path):
             try:
                 for sql in SCHEMA:
                     await test_db.execute(sql)
-                for module in (staff_directory, staff_custom_fields_repo):
+                for module in (staff_directory, staff_custom_fields_repo, staff_onboarding_workflows):
                     monkeypatch.setattr(module, "db", test_db)
                 monkeypatch.setattr("app.repositories.email_match.db", test_db)
                 monkeypatch.setattr(staff_custom_fields_repo, "list_field_definitions", definitions)
@@ -155,15 +155,26 @@ def test_search_and_sort_never_reveal_a_restricted_field(staff_db):
 
 def test_sorting_uses_the_latest_workflow_and_portal_login(staff_db):
     async def check(db):
-        for number in (1, 2, 3):
+        for number in (1, 2, 3, 4):
             await _add(db, number)
-        await db.execute("INSERT INTO staff_onboarding_workflow_executions VALUES (1, 1, 'zzz', '2026-01-01')")
-        await db.execute("INSERT INTO staff_onboarding_workflow_executions VALUES (2, 1, 'approved', '2026-02-01')")
+        runs = (
+            # A newer request replaces an older one.
+            (1, 1, "zzz", "2026-01-01", None), (2, 1, "approved", "2026-02-01", None),
+            # Of two workflows from one request, the failed one needs attention.
+            (3, 4, "failed", "2026-03-01", "batch"), (4, 4, "completed", "2026-03-02", "batch"),
+            (5, 4, "provisioning", "2026-01-01", "older"),
+        )
+        for run in runs:
+            await db.execute(
+                "INSERT INTO staff_onboarding_workflow_executions (id, staff_id, state, requested_at, request_batch) "
+                "VALUES (?, ?, ?, ?, ?)", run)
         await db.execute("INSERT INTO users VALUES (1, 1, 'P2@acme.test', 0, '2026-03-01 00:00:00')")
         await db.execute("INSERT INTO users VALUES (2, 9, 'p3@acme.test', 0, '2026-04-01 00:00:00')")
         everyone = StaffFilters(company_id=1)
         rows = await staff_directory.list_staff(everyone, sort="onboarding-workflow")
-        assert [row["id"] for row in rows] == [1, 2, 3]
+        assert [row["id"] for row in rows] == [1, 4, 2, 3]
+        shown = await staff_onboarding_workflows.list_executions_for_staff_ids([1, 4])
+        assert {staff_id: run["state"] for staff_id, run in shown.items()} == {1: "approved", 4: "failed"}
         rows = await staff_directory.list_staff(
             everyone, sort="portal-last-login", descending=True, include_portal_last_login=True
         )

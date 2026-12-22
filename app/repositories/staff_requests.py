@@ -106,6 +106,34 @@ async def list_requests(
     return [_map_row(row) for row in rows]
 
 
+async def list_overdue_requests(
+    *, requested_before: datetime, requested_after: datetime, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Onboarding requests awaiting approval that nobody was alerted about."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff_requests
+        WHERE status = 'pending'
+          AND requested_at IS NOT NULL
+          AND requested_at < %s
+          AND requested_at > %s
+          AND approval_escalated_at IS NULL
+        ORDER BY requested_at ASC, id ASC
+        LIMIT %s
+        """,
+        (_coerce_datetime(requested_before), _coerce_datetime(requested_after), int(limit)),
+    )
+    return [_map_row(row) for row in rows]
+
+
+async def mark_approval_escalated(request_id: int, *, escalated_at: datetime) -> None:
+    await db.execute(
+        "UPDATE staff_requests SET approval_escalated_at = %s WHERE id = %s",
+        (_coerce_datetime(escalated_at), request_id),
+    )
+
+
 async def update_request_status(
     request_id: int,
     *,
