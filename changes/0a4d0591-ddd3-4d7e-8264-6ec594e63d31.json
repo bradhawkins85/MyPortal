@@ -1,0 +1,7 @@
+{
+  "guid": "0a4d0591-ddd3-4d7e-8264-6ec594e63d31",
+  "occurred_at": "2026-12-22T13:04Z",
+  "change_type": "Security",
+  "summary": "RustDesk sessions that technicians leave open are now closed automatically: the RMM agent stops RustDesk and replaces its password once no one has been connected for 60 minutes (set RUSTDESK_IDLE_STOP_MINUTES in .env to change it, or 0 to turn it off), and records each stop in the audit log.",
+  "content_hash": "a3ecc99a0dceed1ae491b2c8c9743f924d2ea644dde5785a12dac7cdc3a559a5"
+}
