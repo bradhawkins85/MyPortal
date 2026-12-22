@@ -1902,9 +1902,8 @@ async def _has_admin_technician_access(user: Mapping[str, Any], request: Request
     """Return whether the user may access technician-only admin ticket pages.
 
     ``menu.tickets`` write access allows a company user to see all tickets for
-    their company in the portal. It intentionally maps to the legacy
-    ``helpdesk.technician`` permission for older ticket workflows, so it must
-    not be used as the gate for ``/admin/tickets``. The admin ticket workspace
+    their company in the portal, so it must not be used as the gate for
+    ``/admin/tickets``. The admin ticket workspace
     is reserved for super administrators and roles with the explicit
     ``menu.admin.technician``/``company.switch_all`` technician switch access.
     """

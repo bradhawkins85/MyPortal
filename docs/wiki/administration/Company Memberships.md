@@ -12,6 +12,17 @@ The admin portal exposes a collection of POST endpoints that allow super adminis
 
 All endpoints return a JSON payload with a `success` flag on completion. Validation errors return `400 Bad Request`, missing resources return `404 Not Found`, and insufficient privileges return `303 See Other` redirects to the login screen.
 
+## Technician access
+
+Technicians can open tickets, staff, licences, projects and other helpdesk records of **every** company. Only two things make someone a technician:
+
+- a role with the **Technician** permission set to *Yes*, or
+- an older role, or a permission granted directly to a user, that names `helpdesk.technician`.
+
+**Tickets** and **Reporting** never do. *Tickets: Own* shows a user the tickets they raised, *Tickets: All* shows their company's tickets, and **Reporting** opens the Reporting page with the reports shared with them. Staff who worked across companies through Tickets or Reporting alone need a role with **Technician** set to *Yes*.
+
+Saving an older role in the Roles editor replaces its old permission list, so set **Technician** to *Yes* there if its members should stay technicians.
+
 ## Job title access rules
 
 In **Edit company → Assign staff access**, the company is always the company being edited. Select either a user or a job title, then choose a membership role and staff access level. Job titles come from this company's staff records. Saved rules can be edited or removed in the same section.

@@ -1,0 +1,7 @@
+{
+  "guid": "06626e53-6d00-4d4c-ba63-a5d4695818e2",
+  "occurred_at": "2026-12-22T22:22Z",
+  "change_type": "Security",
+  "summary": "API keys limited to certain companies can no longer read or change other companies' staff, continuity incidents, service statuses or tray devices.",
+  "content_hash": "c9c12725ba8277dcdd801ba943b9f246fd816dab8b75f25c369d94a311bb9cf0"
+}

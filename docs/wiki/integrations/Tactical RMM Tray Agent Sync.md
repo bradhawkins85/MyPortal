@@ -26,7 +26,8 @@ create the asset first.
 1. Ensure the company has a Tactical RMM client mapping and the Tactical RMM
    integration is enabled in MyPortal.
 2. Create a MyPortal API key. For least privilege, restrict it to `POST` on
-   `/api/tray/trmm-sync` and optionally restrict it to the TRMM server IP.
+   `/api/tray/trmm-sync` and optionally restrict it to the TRMM server IP. If
+   you limit the key to companies, include every company whose devices use it.
 3. Add `integrations/tacticalrmm/sync-tray-agent.ps1` to Tactical RMM.
 4. Configure `PortalURL` and `APIKey` as protected script variables. Configure
    `AgentID` with Tactical RMM's runtime variable for the current agent ID.

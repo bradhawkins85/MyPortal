@@ -1,0 +1,7 @@
+{
+  "guid": "0c20b1c2-e310-4e0a-be01-886e7cfdda87",
+  "occurred_at": "2026-12-22T22:22Z",
+  "change_type": "Security",
+  "summary": "Signing in as another user now ends after an hour, and straight away if the administrator is deactivated, loses super admin or has their session revoked.",
+  "content_hash": "c6f49c6ed53bf2f2888630a078830c5e9878da3980c4e28a30a48dc1c89446f9"
+}

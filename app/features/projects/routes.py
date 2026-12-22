@@ -51,8 +51,8 @@ def _plain(values: dict[str, Any]) -> dict[str, Any]:
 
 
 # The role "Technician" switch (``menu.admin.technician``) grants this
-# permission. ``helpdesk.technician`` is not used: any role with ticket access
-# carries it, so it would offer customer users as project managers and assignees.
+# permission. ``helpdesk.technician`` is not used: older roles can hold it
+# without the switch.
 TECHNICIAN_PERMISSION = "company.switch_all"
 
 
