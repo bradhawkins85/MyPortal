@@ -1,0 +1,7 @@
+{
+  "guid": "fb6973a7-9438-4b0f-8f99-fdfdc52595a3",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "An error in one automation or in the SLA check no longer stops all other scheduled automations from running",
+  "content_hash": "b21e79c7dc46a1b26922857b7a6e298b0da4f6f2d736d9aac66fa92047652540"
+}

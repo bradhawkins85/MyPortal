@@ -1349,9 +1349,10 @@ async def test_execute_policy_step_delete_staff_record(monkeypatch):
         vars_map={},
     )
 
-    assert result["deleted"] is True
-    assert result["staff_id"] == 801
-    delete_staff.assert_awaited_once_with(801)
+    # Deleting the record deletes the workflow's own history, so the step only
+    # asks for it; the run does it once everything has finished.
+    assert result == {"staff_record_deletion_requested": True, "staff_id": 801}
+    delete_staff.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -1460,8 +1461,8 @@ async def test_run_offboarding_step_converts_mailbox_before_license_removal(
 
     async def _graph_get(_token: str, url: str) -> dict[str, object]:
         call_order.append("get_licenses")
-        assert url.endswith("/users/user-2/licenseDetails")
-        return {"value": [{"skuId": "sku-1"}]}
+        assert url.endswith("/users/user-2?$select=licenseAssignmentStates")
+        return {"licenseAssignmentStates": [{"skuId": "sku-1"}]}
 
     async def _graph_post(
         _token: str, url: str, payload: dict[str, object]
@@ -1523,7 +1524,7 @@ async def test_run_offboarding_step_keeps_licenses_when_mailbox_conversion_fails
             side_effect=workflows.M365Error("still a user mailbox", http_status=None)
         ),
     )
-    graph_get = AsyncMock(return_value={"value": [{"skuId": "sku-1"}]})
+    graph_get = AsyncMock(return_value={"licenseAssignmentStates": [{"skuId": "sku-1"}]})
     graph_post = AsyncMock(return_value={})
     monkeypatch.setattr(workflows.m365_service, "_graph_get", graph_get)
     monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
@@ -1645,7 +1646,7 @@ async def test_later_license_step_runs_after_confirmed_conversion(monkeypatch):
     monkeypatch.setattr(
         workflows.m365_service,
         "_graph_get",
-        AsyncMock(return_value={"value": [{"skuId": "sku-1"}]}),
+        AsyncMock(return_value={"licenseAssignmentStates": [{"skuId": "sku-1"}]}),
     )
     graph_post = AsyncMock(return_value={})
     monkeypatch.setattr(workflows.m365_service, "_graph_post", graph_post)
@@ -1686,7 +1687,7 @@ async def test_run_offboarding_step_grants_full_access_before_license_removal(
 
     async def _graph_get(_token, _url):
         call_order.append("get_licenses")
-        return {"value": [{"skuId": "sku-1"}]}
+        return {"licenseAssignmentStates": [{"skuId": "sku-1"}]}
 
     monkeypatch.setattr(
         workflows.m365_service, "grant_mailbox_full_access", AsyncMock(side_effect=_grant)

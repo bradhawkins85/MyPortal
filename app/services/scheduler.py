@@ -239,6 +239,9 @@ def _slot_gated(func: Any) -> Any:
     return gated
 
 
+_MISFIRE_GRACE_SECONDS = 3600
+
+
 class _SlotGatedScheduler(AsyncIOScheduler):
     """Scheduler whose jobs only run on the slot nginx routes traffic to.
 
@@ -253,7 +256,15 @@ class _SlotGatedScheduler(AsyncIOScheduler):
 class SchedulerService:
     def __init__(self) -> None:
         settings = get_settings()
-        self._scheduler = _SlotGatedScheduler(timezone=settings.default_timezone)
+        # Without a grace time, a job whose start is over a second late (a busy
+        # moment is enough) is skipped until its next turn: a day for a daily one.
+        self._scheduler = _SlotGatedScheduler(
+            timezone=settings.default_timezone,
+            job_defaults={
+                "coalesce": True,
+                "misfire_grace_time": _MISFIRE_GRACE_SECONDS,
+            },
+        )
         self._started = False
         self._refresh_task: asyncio.Task[None] | None = None
 
@@ -262,6 +273,7 @@ class SchedulerService:
             return
         self._scheduler.start()
         self._started = True
+        automations_service.accept_automation_runs()
         from app.services.website_check_worker import website_check_worker
         self._scheduler.add_job(
             website_check_worker.run_once, "interval",
@@ -279,7 +291,10 @@ class SchedulerService:
         if not self._started:
             return
         await self._await_refresh_task()
+        self._scheduler.pause()
+        await automations_service.stop_running_automations()
         self._scheduler.shutdown(wait=True)
+        await staff_onboarding_workflows_service.stop_active_runs()
         self._started = False
         log_info("Scheduler stopped")
 
@@ -363,9 +378,6 @@ class SchedulerService:
     async def refresh(self) -> None:
         if not self._started:
             return
-        for job in list(self._scheduler.get_jobs()):
-            if job.id and job.id.startswith("scheduled-task-"):
-                job.remove()
         tasks = await scheduled_tasks_repo.list_active_tasks()
         module_rows = {
             str(row.get("slug") or ""): row for row in await module_repo.list_modules()
@@ -373,6 +385,11 @@ class SchedulerService:
         availability = get_component_availability()
         registered = 0
         rag_enabled = rag_available()
+        # Only once everything is loaded: a task due while waiting on the
+        # database would otherwise be missed.
+        for job in list(self._scheduler.get_jobs()):
+            if job.id and job.id.startswith("scheduled-task-"):
+                job.remove()
         for task in tasks:
             if not rag_enabled and _is_rag_command(task.get("command")):
                 continue
@@ -530,6 +547,26 @@ class SchedulerService:
                 "interval",
                 seconds=60,
                 id="staff-workflow-license-resume-runner",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
+        if not self._scheduler.get_job("staff-workflow-recovery-runner"):
+            self._scheduler.add_job(
+                self._run_staff_workflow_recovery_runner,
+                "interval",
+                seconds=60,
+                id="staff-workflow-recovery-runner",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
+        if not self._scheduler.get_job("staff-workflow-escalation-runner"):
+            self._scheduler.add_job(
+                self._run_staff_workflow_escalation_runner,
+                "interval",
+                minutes=15,
+                id="staff-workflow-escalation-runner",
                 replace_existing=True,
                 coalesce=True,
                 max_instances=1,
@@ -1010,6 +1047,30 @@ class SchedulerService:
                     "Staff workflow license resume runner processed executions",
                     **result,
                 )
+
+    async def _run_staff_workflow_recovery_runner(self) -> None:
+        """Carry on workflows a restart or deployment cut off part-way through."""
+        async with db.acquire_lock(
+            "staff_workflow_recovery_runner", timeout=1
+        ) as lock_acquired:
+            if not lock_acquired:
+                return
+            result = (
+                await staff_onboarding_workflows_service.recover_interrupted_executions()
+            )
+            if result.get("resumed", 0) or result.get("skipped", 0):
+                log_info("Staff workflow recovery runner processed executions", **result)
+
+    async def _run_staff_workflow_escalation_runner(self) -> None:
+        """Raise tickets for approvals and external waits past their time limit."""
+        async with db.acquire_lock(
+            "staff_workflow_escalation_runner", timeout=1
+        ) as lock_acquired:
+            if not lock_acquired:
+                return
+            result = await staff_onboarding_workflows_service.escalate_overdue_workflows()
+            if result.get("escalated", 0) or result.get("failed", 0):
+                log_info("Staff workflow escalation runner raised tickets", **result)
 
     async def _run_staff_workflow_script_runner(self) -> None:
         """Resume workflows whose Run Script step has finished, retries or timed out."""

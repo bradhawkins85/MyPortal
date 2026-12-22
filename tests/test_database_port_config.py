@@ -22,14 +22,17 @@ def test_mysql_pool_uses_configured_port():
     assert create_pool.await_args.kwargs["port"] == 3307
 
 
-def test_migrations_create_the_database_on_the_configured_port():
+def test_migrations_use_configured_port():
     database = Database()
     database._use_sqlite = False
+    database._settings.database_host = "db.example.test"
     database._settings.database_port = 3307
+    database._settings.database_user = "myportal"
+    database._settings.database_password = "not-a-real-secret"
     database._settings.database_name = "myportal_test"
 
     class Reached(Exception):
-        """Stops after the first connection."""
+        """Stops the run once the connection details are known."""
 
     with patch("app.core.database.aiomysql.connect", AsyncMock(side_effect=Reached)) as connect:
         with pytest.raises(Reached):

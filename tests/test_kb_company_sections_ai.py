@@ -70,7 +70,7 @@ def _migrated(restricted):
     """)
     if restricted:
         connection.execute("INSERT INTO knowledge_base_section_companies VALUES (1, 3)")
-    sql = Path("migrations/660_rag_rebuild_restricted_articles.sql").read_text()
+    sql = Path("migrations/671_rag_rebuild_restricted_articles.sql").read_text()
     for _ in range(2):
         connection.executescript(sql)
     chunks = [row[0] for row in connection.execute("SELECT id FROM rag_chunks WHERE is_active = 1")]

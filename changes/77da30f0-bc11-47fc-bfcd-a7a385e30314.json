@@ -1,0 +1,7 @@
+{
+  "guid": "77da30f0-bc11-47fc-bfcd-a7a385e30314",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Running an automation now no longer changes or repeats its next scheduled run",
+  "content_hash": "0fc766c039454cf8975c0319e4b6e2352e23b5c43893905a75ea42ae5dc54bc4"
+}

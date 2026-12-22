@@ -34,6 +34,7 @@ async def test_start_runs_refresh_in_background(monkeypatch):
     service._scheduler = SimpleNamespace(
         start=fake_start,
         shutdown=fake_shutdown,
+        pause=lambda: None,
         timezone=timezone.utc,
     )
     monkeypatch.setattr(service, "_ensure_monitoring_jobs", lambda: None)
@@ -78,6 +79,7 @@ async def test_stop_waits_for_refresh_completion(monkeypatch):
     service._scheduler = SimpleNamespace(
         start=lambda: None,
         shutdown=fake_shutdown,
+        pause=lambda: None,
         timezone=timezone.utc,
     )
     monkeypatch.setattr(service, "_ensure_monitoring_jobs", lambda: None)
@@ -115,6 +117,7 @@ async def test_refresh_failure_logged(monkeypatch):
     service._scheduler = SimpleNamespace(
         start=lambda: None,
         shutdown=lambda *_, **__: None,
+        pause=lambda: None,
         timezone=timezone.utc,
     )
     monkeypatch.setattr(service, "_ensure_monitoring_jobs", lambda: None)

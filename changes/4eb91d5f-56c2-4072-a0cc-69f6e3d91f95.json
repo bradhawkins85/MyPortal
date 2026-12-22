@@ -1,0 +1,7 @@
+{
+  "guid": "4eb91d5f-56c2-4072-a0cc-69f6e3d91f95",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Offboarding no longer reuses out-of-office, forwarding and mailbox access choices from an earlier request that was denied or cancelled",
+  "content_hash": "79d427e595cec755f62c2c30caf4dc2f86e31176b319f42432cce66c8f754d9f"
+}

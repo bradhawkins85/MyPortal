@@ -99,7 +99,7 @@ async def create_license(
     user: dict = Depends(require_super_admin),
 ):
     created = await license_repo.create_license(**payload.model_dump())
-    await staff_workflow_service.process_paused_license_executions(company_id=int(created["company_id"]))
+    staff_workflow_service.start_paused_license_resume(int(created["company_id"]))
     await license_repo.record_usage_if_changed(
         license_id=int(created["id"]),
         count=int(created["count"]),
@@ -149,7 +149,7 @@ async def update_license(
         contract_term=data.get("contract_term"),
         auto_renew=data.get("auto_renew"),
     )
-    await staff_workflow_service.process_paused_license_executions(company_id=int(updated["company_id"]))
+    staff_workflow_service.start_paused_license_resume(int(updated["company_id"]))
     await license_repo.record_usage_if_changed(
         license_id=license_id,
         count=int(updated["count"]),
@@ -179,7 +179,7 @@ async def delete_license(
     if not existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="License not found")
     await license_repo.delete_license(license_id)
-    await staff_workflow_service.process_paused_license_executions(company_id=int(existing["company_id"]))
+    staff_workflow_service.start_paused_license_resume(int(existing["company_id"]))
     await audit_service.record_delete(
         action="license.delete",
         request=request,
@@ -216,7 +216,7 @@ async def link_staff(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="License not found")
     was_linked = await license_repo.is_staff_linked_to_license(staff_id, license_id)
     await license_repo.link_staff_to_license(staff_id, license_id)
-    await staff_workflow_service.process_paused_license_executions(company_id=int(existing["company_id"]))
+    staff_workflow_service.start_paused_license_resume(int(existing["company_id"]))
     refreshed = await license_repo.get_license_by_id(license_id)
     if refreshed:
         await license_repo.record_usage_if_changed(
@@ -250,7 +250,7 @@ async def unlink_staff(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="License not found")
     was_linked = await license_repo.is_staff_linked_to_license(staff_id, license_id)
     await license_repo.unlink_staff_from_license(staff_id, license_id)
-    await staff_workflow_service.process_paused_license_executions(company_id=int(existing["company_id"]))
+    staff_workflow_service.start_paused_license_resume(int(existing["company_id"]))
     refreshed = await license_repo.get_license_by_id(license_id)
     if refreshed:
         await license_repo.record_usage_if_changed(

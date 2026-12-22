@@ -40,6 +40,15 @@ def _reject_unavailable_action_modules(data: dict) -> None:
         )
 
 
+def _reject_invalid_schedule(data: dict) -> None:
+    try:
+        automation_service.validate_schedule(data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+
 def _reject_invalid_step_flow(data: dict) -> None:
     payload = data.get("action_payload")
     actions = payload.get("actions") if isinstance(payload, dict) else None
@@ -85,6 +94,7 @@ async def create_automation(
     data = payload.model_dump()
     _reject_unavailable_action_modules(data)
     _reject_invalid_step_flow(data)
+    _reject_invalid_schedule(data)
     next_run = None
     if data.get("status") == "active":
         next_run = automation_service.calculate_next_run(data)
@@ -189,9 +199,14 @@ async def update_automation(
     data = payload.model_dump(exclude_unset=True)
     _reject_unavailable_action_modules(data)
     _reject_invalid_step_flow(data)
+    if any(
+        name in data
+        for name in ("kind", "cadence", "cron_expression", "run_once", "scheduled_time", "status")
+    ) and data.get("status") != "inactive":
+        _reject_invalid_schedule({**existing, **data})
     if data:
         await automation_repo.update_automation(automation_id, **data)
-    refreshed = await automation_service.refresh_schedule(automation_id)
+    refreshed = await automation_service.refresh_schedule(automation_id, previous=existing)
     record = refreshed or await automation_repo.get_automation(automation_id)
     if not record:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Automation not found")
@@ -294,7 +309,12 @@ async def list_runs(automation_id: int, current_user: dict = Depends(require_sup
     return [AutomationRunResponse(**run) for run in runs]
 
 
-@router.post("/{automation_id}/execute", response_model=AutomationExecutionResult)
+@router.post(
+    "/{automation_id}/execute",
+    response_model=AutomationExecutionResult,
+    summary="Run an automation now, without changing when it next runs",
+    responses={409: {"description": "The automation is already running"}},
+)
 async def execute_automation_now(
     automation_id: int,
     current_user: dict = Depends(require_super_admin),
@@ -303,4 +323,9 @@ async def execute_automation_now(
         result = await automation_service.execute_now(automation_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if result.get("reason") == automation_service.ALREADY_RUNNING_REASON:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This automation is already running. Try again once it has finished.",
+        )
     return AutomationExecutionResult(**result)

@@ -585,6 +585,9 @@ async def fail_stalled_events(*, timeout_seconds: int = 600) -> int:
                 name=event.get("name"),
             )
             failed_count += 1
+            await _report_failure_to_staff_workflow(
+                event_id=int(event_id), event=event, error_message=error_message
+            )
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error(
                 "Failed to mark stalled webhook event as failed",
@@ -742,6 +745,9 @@ async def _attempt_event(event: dict[str, Any]) -> None:
             response_body=response_body,
         )
         log_error("Webhook delivery failed", event_id=event_id, error=error_message)
+        await _report_failure_to_staff_workflow(
+            event_id=event_id, event=event, error_message=error_message
+        )
         return
 
     next_attempt = _calculate_next_attempt(backoff_seconds, attempt)
@@ -803,10 +809,34 @@ async def _resume_staff_workflow_after_delivery(*, event_id: int, event: dict[st
         await workflow_service.resume_paused_workflow_execution(
             execution_id=int(metadata["execution_id"]),
             initiated_by_user_id=None,
+            delivered_step=str(metadata.get("step_name") or "") or None,
         )
     except Exception as exc:  # pragma: no cover - defensive scheduler safety
         log_error(
             "Failed to resume staff workflow after webhook delivery",
+            event_id=event_id,
+            execution_id=metadata.get("execution_id"),
+            error=str(exc),
+        )
+
+
+async def _report_failure_to_staff_workflow(
+    *, event_id: int, event: dict[str, Any], error_message: str | None
+) -> None:
+    """Tell a staff workflow waiting on this event that it was given up on."""
+    metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+    if metadata.get("resume_source") != _STAFF_WORKFLOW_RESUME_SOURCE:
+        return
+    try:
+        workflow_service = import_module("app.services.staff_onboarding_workflows")
+        await workflow_service.report_webhook_delivery_failure(
+            execution_id=int(metadata["execution_id"]),
+            step_name=str(metadata.get("step_name") or ""),
+            error_message=error_message,
+        )
+    except Exception as exc:  # pragma: no cover - defensive scheduler safety
+        log_error(
+            "Failed to report webhook delivery failure to staff workflow",
             event_id=event_id,
             execution_id=metadata.get("execution_id"),
             error=str(exc),

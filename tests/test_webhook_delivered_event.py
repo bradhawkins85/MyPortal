@@ -141,7 +141,7 @@ async def test_an_automation_that_sends_webhooks_never_starts_itself(queue, monk
 
     runs = []
 
-    async def action(automation, *, context=None):
+    async def action(automation, *, context=None, **_):
         runs.append(automation["id"])
         await _send(name="sent by the automation")
 

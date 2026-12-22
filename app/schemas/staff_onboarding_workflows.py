@@ -123,6 +123,66 @@ class WorkflowConfigSchema(BaseModel):
     offboarding_failure_policy: WorkflowFailurePolicy = Field(default_factory=WorkflowFailurePolicy)
 
 
+class WorkflowAdvancedSettings(BaseModel):
+    """Workflow settings the engine reads that the designer has no fields for.
+
+    They are set through the API. A setting that is not sent keeps its saved
+    value; sending ``null`` clears it."""
+
+    approver_user_ids: list[int] | None = None
+    approver_permission: str | None = Field(default=None, max_length=100)
+    awaiting_approval_timeout_hours: int | None = Field(default=None, ge=1, le=8760)
+    waiting_external_timeout_hours: int | None = Field(default=None, ge=1, le=8760)
+    offboarding_awaiting_approval_timeout_hours: int | None = Field(default=None, ge=1, le=8760)
+    offboarding_waiting_external_timeout_hours: int | None = Field(default=None, ge=1, le=8760)
+    required_license_sku: str | None = Field(default=None, max_length=255)
+    assign_license_id: int | None = Field(default=None, ge=1)
+    create_ticket_on_license_unavailable: bool | None = None
+    requires_external_confirmation: bool | None = None
+    requires_onprem_confirmation: bool | None = None
+    external_confirmation_api_key_ids: list[int] | None = None
+    offboarding_disable_sign_in: bool | None = None
+    offboarding_convert_to_shared_mailbox: bool | None = None
+    offboarding_remove_licenses: bool | None = None
+    offboarding_remove_groups: bool | None = None
+    offboarding_remove_calendar_events: bool | None = None
+    offboarding_disable_mailbox_rules: bool | None = None
+    offboarding_group_ids: list[str] | None = None
+
+
+# Settings that name another company's users, keys, licences or groups, so a
+# workflow copied to a different company starts without them.
+COMPANY_SPECIFIC_WORKFLOW_SETTINGS = frozenset(
+    {
+        "approver_user_ids",
+        "external_confirmation_api_key_ids",
+        "assign_license_id",
+        "offboarding_group_ids",
+    }
+)
+
+# current_step, which finds a paused step again, holds 128 characters.
+MAX_STEP_NAME_LENGTH = 100
+
+
+def workflow_step_name_errors(steps: list[dict[str, Any]]) -> list[str]:
+    """Problems with step names that would stop a workflow running correctly.
+
+    A run tells its steps apart by name, so each needs its own."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    for step in steps:
+        name = str(step.get("name") or "").strip()
+        if len(name) > MAX_STEP_NAME_LENGTH:
+            errors.append(
+                f"Step name '{name[:40]}…' is too long; use at most {MAX_STEP_NAME_LENGTH} characters."
+            )
+        if name in seen:
+            errors.append(f"Two steps are named '{name}'. Give each step its own name.")
+        seen.add(name)
+    return errors
+
+
 class CompanyWorkflowPolicyUpsertSchema(BaseModel):
     workflow_key: str | None = Field(
         default=None,
