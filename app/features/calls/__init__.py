@@ -9,7 +9,7 @@ from .routes import router as calls_router
 
 PACK = FeaturePack(
     slug="calls",
-    version="1.0.0",
+    version="1.0.1",
     routers=(calls_router,),
 )
 
