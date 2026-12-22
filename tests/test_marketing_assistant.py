@@ -450,44 +450,41 @@ async def test_run_reads_http_sources_and_model_responses(monkeypatch, store):
     import httpx
 
     requests = []
-    usage = []
+    asked = []
+
+    async def chat(llm, messages, **kwargs):
+        asked.append(kwargs)
+        if "source conflict checker" in messages[0]["content"]:
+            return json.dumps({"results": []})
+        return json.dumps({
+            "sections": [{"title": "Backup", "paragraphs": [[
+                {"text": "Backups run every 15 minutes.", "sources": ["S1"]}
+            ]]}]
+        })
 
     def respond(request):
         requests.append(request)
-        if request.url.path == "/v1/chat/completions":
-            body = json.loads(request.content)
-            if "source conflict checker" in body["messages"][0]["content"]:
-                content = {"results": []}
-            else:
-                content = {
-                    "sections": [{"title": "Backup", "paragraphs": [[
-                        {"text": "Backups run every 15 minutes.", "sources": ["S1"]}
-                    ]]}]
-                }
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(content)}}]})
         return httpx.Response(200, text="<title>Backup</title><p>Backups run every 15 minutes.</p>",
                               headers={"content-type": "text/html"})
 
     async def validate(url, **kwargs):
         return url
 
-    async def record_usage(**kwargs):
-        usage.append(kwargs)
-
     transport = httpx.MockTransport(respond)
     monkeypatch.setattr(assistant, "monitored_client",
                         lambda cls, **kwargs: httpx.AsyncClient(transport=transport, **kwargs))
     monkeypatch.setattr(assistant, "validate_outbound_url_async", validate)
     monkeypatch.setattr(assistant, "redirect_guard_hooks", lambda **kwargs: {})
-    monkeypatch.setattr(assistant.llm_usage, "record_usage", record_usage)
+    monkeypatch.setattr(assistant.dedicated_llm, "chat", chat)
     monkeypatch.setattr(assistant, "max_images", lambda: 0)
 
     await assistant.run_assistant(8, 7, mode="generate", instructions=None, update_intro=False)
 
     assert store.finished["status"] == "succeeded"
     assert store.created[0]["content_text"] == "Backups run every 15 minutes."
-    assert len(requests) == 4  # two supplied pages, draft, conflict check
-    assert len(usage) == 2 and all(event["status"] == "succeeded" for event in usage)
+    assert len(requests) == 2  # the two supplied pages
+    # The draft and the conflict check, both asked for as JSON.
+    assert [(event["feature"], event["json_mode"]) for event in asked] == [("marketing_assistant", True)] * 2
 
 
 @pytest.mark.anyio

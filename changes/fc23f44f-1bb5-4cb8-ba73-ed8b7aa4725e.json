@@ -1,0 +1,7 @@
+{
+  "guid": "fc23f44f-1bb5-4cb8-ba73-ed8b7aa4725e",
+  "occurred_at": "2026-12-22T18:41Z",
+  "change_type": "Improvement",
+  "summary": "The AI troubleshooter, health check, crash dump analysis, RMM findings and Marketing Assistant now use the shared AI module, its model tiers and its fallback when they have no AI server of their own.",
+  "content_hash": "e15641cfd165697b5720ca33a1409785c257b16e2c8c232b10a8348f9de8eb42"
+}

@@ -25,7 +25,7 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_triage as triage_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import users as users_repo
-from app.services import ai_consent, ai_json, ai_outcomes
+from app.services import ai_consent, ai_json, ai_outcomes, ai_pending
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_triage"
@@ -268,18 +268,19 @@ def schedule_triage(ticket_id: int, *, delay: float | None = None) -> None:
 
     async def _run() -> None:
         try:
+            await ai_pending.remember(ai_pending.TRIAGE, key, delay=wait)
             if wait:
                 await asyncio.sleep(wait)
             from app.repositories import integration_modules as module_repo
 
             module = await module_repo.get_module("ollama")
-            if not module or not module.get("enabled"):
-                return
-            await triage_ticket(key)
+            if module and module.get("enabled"):
+                await triage_ticket(key)
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Ticket AI triage failed", ticket_id=key, error=str(exc))
         finally:
             _pending.pop(key, None)
+        await ai_pending.forget(ai_pending.TRIAGE, key)
 
     if key in _pending:
         return

@@ -43,8 +43,10 @@ Ollama) runs on a tier:
 A tier with no model of its own uses `OLLAMA_MODEL`, so nothing changes until a
 tier model is set. A model named by the caller (for example
 `REPORT_QUERY_BUILDER_MODEL`) still wins. The AI troubleshooter, health checks,
-minidump analysis, RMM findings and the Marketing Assistant use the
-troubleshooter AI settings (`TROUBLESHOOT_LLM_*`) and show *Uses the
+minidump analysis, RMM findings and the Marketing Assistant default to the
+reasoning tier. When they have an AI server of their own (`TROUBLESHOOT_LLM_*`,
+`MATRIXBOT_AI_OLLAMA_*`, `FINDINGS_LLM_*` or `MARKETING_ASSISTANT_LLM_*`) they
+use only that server, without the fallback provider, and show *Uses the
 troubleshooter AI settings* instead of a tier. Embeddings and speech
 transcription show *Not a chat model*.
 

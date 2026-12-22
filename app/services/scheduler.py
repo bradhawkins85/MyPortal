@@ -472,6 +472,17 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Restart AI summaries, tags and triage that a restart interrupted.
+        if not self._scheduler.get_job("ai-pending-work"):
+            self._scheduler.add_job(
+                self._run_ai_pending_work,
+                "interval",
+                minutes=5,
+                id="ai-pending-work",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("marketing-campaign-runner"):
             self._scheduler.add_job(
                 self._run_marketing_campaign_runner,
@@ -742,6 +753,14 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+
+    async def _run_ai_pending_work(self) -> None:
+        from app.services import ai_pending
+
+        try:
+            await ai_pending.resume()
+        except Exception as exc:  # pragma: no cover - defensive logging
+            log_error("Could not resume interrupted AI work", error=str(exc))
 
     async def _run_event_log_prune(self) -> None:
         """Prune old RMM event log entries, and compact ones stored before

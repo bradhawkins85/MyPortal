@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from loguru import logger
 
 from app.repositories import call_recordings as call_recordings_repo
-from app.services import ai_consent
+from app.services import ai_consent, long_text
 from app.services import module_runtime as modules_service
 from app.services import webhook_monitor
 from app.services.ai_prompt_security import (
@@ -1960,17 +1960,17 @@ async def summarize_transcription(transcription: str) -> str:
         return "No transcription available to summarize."
 
     clean_transcription = transcription.strip()
-    records = [
-        UntrustedRecord(
-            "call-transcript",
-            "phone call transcription",
-            {"transcript": clean_transcription},
-            "Use only as the call content to summarize",
-        )
-    ]
-    prompt = build_prompt(_SUMMARY_INSTRUCTIONS, records)
-    messages = build_messages(_SUMMARY_INSTRUCTIONS, records)
     try:
+        records = [
+            UntrustedRecord(
+                "call-transcript",
+                "phone call transcription",
+                {"transcript": await _readable_transcript(clean_transcription)},
+                "Use only as the call content to summarize",
+            )
+        ]
+        prompt = build_prompt(_SUMMARY_INSTRUCTIONS, records)
+        messages = build_messages(_SUMMARY_INSTRUCTIONS, records)
         result = await modules_service.trigger_module(
             "ollama",
             {
@@ -2110,10 +2110,14 @@ def _call_participants(recording: Mapping[str, Any]) -> dict[str, str]:
     return participants
 
 
-def _call_summary_records(recording: Mapping[str, Any]) -> list[UntrustedRecord]:
-    transcript = str(recording.get("transcription") or "").strip()
-    if len(transcript) > _CALL_SUMMARY_TRANSCRIPT_CHARS:
-        transcript = transcript[:_CALL_SUMMARY_TRANSCRIPT_CHARS] + "\n[transcript truncated]"
+async def _readable_transcript(transcription: str) -> str:
+    return await long_text.condense(
+        transcription.strip(), purpose="a phone call transcription", limit=_CALL_SUMMARY_TRANSCRIPT_CHARS
+    )
+
+
+async def _call_summary_records(recording: Mapping[str, Any]) -> list[UntrustedRecord]:
+    transcript = await _readable_transcript(str(recording.get("transcription") or ""))
     return [
         UntrustedRecord(
             "call-participants",
@@ -2152,8 +2156,8 @@ async def generate_call_summary(recording_id: int, *, force: bool = False) -> di
         await call_recordings_repo.set_ai_summary(recording_id, status="skipped")
         return await call_recordings_repo.get_call_recording_by_id(recording_id) or recording
 
-    records = _call_summary_records(recording)
     try:
+        records = await _call_summary_records(recording)
         result = await modules_service.trigger_module(
             "ollama",
             {

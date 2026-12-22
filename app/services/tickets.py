@@ -22,7 +22,7 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_statuses as ticket_status_repo
 from app.repositories import staff as staff_repo
 from app.repositories.tickets import TicketRecord
-from app.services import ai_consent
+from app.services import ai_consent, ai_pending
 from app.services import automation_dispatch as automations_service
 from app.services import module_dispatch as modules_service
 from app.services import ai_text_learning
@@ -2060,6 +2060,7 @@ def schedule_ticket_ai_refresh(ticket_id: int, *, delay: float | None = None) ->
     cancel_pending_ticket_ai_refresh(key)
 
     async def _run() -> None:
+        await ai_pending.remember(ai_pending.INSIGHTS, key, delay=wait_seconds)
         if wait_seconds:
             await asyncio.sleep(wait_seconds)
         # Past the debounce window: later changes schedule a fresh run instead
@@ -2070,6 +2071,8 @@ def schedule_ticket_ai_refresh(ticket_id: int, *, delay: float | None = None) ->
             await refresh_ticket_ai_insights(key)
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Debounced ticket AI refresh failed", ticket_id=key, error=str(exc))
+        if key not in _pending_ai_refreshes:  # otherwise a newer change is waiting
+            await ai_pending.forget(ai_pending.INSIGHTS, key)
 
     task = loop.create_task(_run())
     _pending_ai_refreshes[key] = task

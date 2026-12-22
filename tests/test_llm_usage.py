@@ -574,7 +574,7 @@ def test_llm_usage_tier_form_rejects_unknown_function_and_unsafe_return(page_cli
     assert response.headers["location"].startswith("/admin/llm-usage#llmu-features-heading")
 
 
-@pytest.mark.parametrize("service_name", ["ai_troubleshooter", "marketing_assistant", "rmm_findings", "rag_index"])
+@pytest.mark.parametrize("service_name", ["rag_index"])
 def test_direct_provider_failures_link_the_exact_webhook(monkeypatch, service_name):
     import importlib
     from types import SimpleNamespace
@@ -594,21 +594,15 @@ def test_direct_provider_failures_link_the_exact_webhook(monkeypatch, service_na
         )
 
     monkeypatch.setattr(service, "monitored_client", client)
-    if service_name == "rag_index":
-        monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(
-            rag_embedding_provider="ollama", rag_embedding_base_url="https://provider.test",
-            rag_embedding_api_key="", rag_embedding_model="qwen", rag_embedding_dimensions=3,
-            rag_embedding_timeout_seconds=1,
-        ))
-        request = service.embed_text("test input")
-    else:
-        request = service._chat(
-            {"base_url": "https://provider.test", "model": "qwen"},
-            [{"role": "user", "content": "test input"}],
-        )
+    monkeypatch.setattr(service, "get_settings", lambda: SimpleNamespace(
+        rag_embedding_provider="ollama", rag_embedding_base_url="https://provider.test",
+        rag_embedding_api_key="", rag_embedding_model="qwen", rag_embedding_dimensions=3,
+        rag_embedding_timeout_seconds=1,
+    ))
+    request = service.embed_text("test input")
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(request)
     assert len(recorded) == 1
     assert recorded[0]["webhook_event_id"] == 73
     assert recorded[0]["status"] == "failed"
-    assert recorded[0]["feature"] in {"ai_troubleshooter", "marketing_assistant", "rmm_findings", "rag_embeddings"}
+    assert recorded[0]["feature"] == "rag_embeddings"

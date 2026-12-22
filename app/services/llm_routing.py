@@ -35,8 +35,8 @@ TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning"}
 
 # Functions that never use a chat model, so they have no tier.
 NON_CHAT_FEATURES = frozenset({"rag_embeddings", "rag_rerank", "speech_transcription"})
-# Functions that call the troubleshooter AI settings (``TROUBLESHOOT_LLM_*``)
-# directly rather than the shared AI module, so a tier does not apply.
+# Functions that can have an AI server of their own (``TROUBLESHOOT_LLM_*`` and
+# similar). A tier applies only while they use the shared AI module.
 OWN_PROVIDER_FEATURES = frozenset({
     "ai_troubleshooter",
     "ai_health_check",
@@ -44,7 +44,6 @@ OWN_PROVIDER_FEATURES = frozenset({
     "rmm_findings",
     "marketing_assistant",
 })
-UNROUTED_FEATURES = NON_CHAT_FEATURES | OWN_PROVIDER_FEATURES
 
 # Functions a person is waiting for; their requests go before background work.
 INTERACTIVE_FEATURES = frozenset({
@@ -87,7 +86,21 @@ def invalidate_cache() -> None:
 
 
 def default_tier(feature: str) -> str:
-    return DEFAULT_TIERS.get(feature, STANDARD)
+    return DEFAULT_TIERS.get(feature, REASONING if feature in OWN_PROVIDER_FEATURES else STANDARD)
+
+
+def _has_own_provider(feature: str | None) -> bool:
+    if feature not in OWN_PROVIDER_FEATURES:
+        return False
+    from app.core.config import get_settings
+    from app.services import tray
+
+    settings = get_settings()
+    prefix = {"rmm_findings": "findings", "marketing_assistant": "marketing_assistant"}.get(str(feature))
+    if prefix and any(str(getattr(settings, f"{prefix}_llm_{name}", "") or "").strip()
+                      for name in ("base_url", "model", "api_key")):
+        return True
+    return tray.troubleshooter_has_own_llm()
 
 
 def unrouted_note(feature: str) -> str | None:
@@ -95,13 +108,13 @@ def unrouted_note(feature: str) -> str | None:
 
     if feature in NON_CHAT_FEATURES:
         return "Not a chat model"
-    if feature in OWN_PROVIDER_FEATURES:
+    if _has_own_provider(feature):
         return "Uses the troubleshooter AI settings"
     return None
 
 
 def is_routable(feature: str | None) -> bool:
-    return bool(feature) and feature not in UNROUTED_FEATURES
+    return bool(feature) and feature not in NON_CHAT_FEATURES and not _has_own_provider(feature)
 
 
 async def _overrides() -> dict[str, str]:
@@ -121,7 +134,7 @@ async def _overrides() -> dict[str, str]:
 
 async def tier_for(feature: str | None) -> str:
     if not is_routable(feature):
-        return STANDARD
+        return default_tier(str(feature))
     return (await _overrides()).get(str(feature)) or default_tier(str(feature))
 
 
