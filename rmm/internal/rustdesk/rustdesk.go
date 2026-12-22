@@ -8,9 +8,9 @@ package rustdesk
 import (
 	"bufio"
 	"crypto/rand"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -90,21 +90,14 @@ type StopResult struct {
 // ErrUnsupported means this operating system has no RustDesk watch.
 var ErrUnsupported = errors.New("RustDesk is not watched on this operating system")
 
-const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-
 // newPassword returns a random password that is used once and never stored,
 // so the password the technician was given stops working.
 func newPassword() (string, error) {
-	var b strings.Builder
-	limit := big.NewInt(int64(len(passwordAlphabet)))
-	for i := 0; i < 24; i++ {
-		n, err := rand.Int(rand.Reader, limit)
-		if err != nil {
-			return "", err
-		}
-		b.WriteByte(passwordAlphabet[n.Int64()])
+	raw := make([]byte, 15)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
 	}
-	return b.String(), nil
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw), nil
 }
 
 // parseWindowsProbe reads the JSON the Windows probe script prints:
