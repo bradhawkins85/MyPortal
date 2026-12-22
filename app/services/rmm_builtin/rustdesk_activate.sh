@@ -42,6 +42,8 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl enable --now rustdesk >/dev/null 2>&1 || true
   systemctl restart rustdesk >/dev/null 2>&1 || true
 elif command -v launchctl >/dev/null 2>&1; then
+  launchctl enable system/com.carriez.RustDesk_service >/dev/null 2>&1 || true
+  launchctl bootstrap system /Library/LaunchDaemons/com.carriez.RustDesk_service.plist >/dev/null 2>&1 || true
   launchctl kickstart -k system/com.carriez.RustDesk_service >/dev/null 2>&1 || true
 fi
 sleep 3

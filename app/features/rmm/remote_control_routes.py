@@ -11,15 +11,22 @@
   MeshCentral, ``open_url`` is where MeshCentral opens while the script runs
 * ``GET /api/rmm/remote-sessions/{id}`` the session's progress and, once the
   script has reported back, its launch link (the technician who started it)
+
+Agent side (``Authorization: Bearer`` token):
+
+* ``GET /api/rmm/agent/rustdesk/idle-config`` how many minutes RustDesk may
+  run with no one connected before the agent stops it (``RUSTDESK_IDLE_STOP_MINUTES``)
+* ``POST /api/rmm/agent/rustdesk/idle-stop`` the agent stopped (or failed to
+  stop) an idle RustDesk service; recorded in the audit log against the asset
 """
 
 from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.repositories import assets as assets_repo
 from app.repositories import rmm as rmm_repo
@@ -30,7 +37,7 @@ from app.services import rmm_remote_control as remote_control
 from app.services import rmm_rustdesk_conversion as rustdesk_conversion
 from app.services import rmm_scripts
 
-from .routes import PERMISSION, _assets_routes, _context
+from .routes import PERMISSION, _assets_routes, _context, get_current_rmm_agent
 
 router = APIRouter(tags=["RMM remote control"])
 
@@ -221,3 +228,35 @@ async def get_session(session_id: int, request: Request):
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     return JSONResponse({"session": session}, headers={"Cache-Control": "no-store"})
+
+
+class RustDeskIdleStop(BaseModel):
+    idle_minutes: int = Field(ge=0, le=10_000_000)
+    stopped: bool
+    password_replaced: bool = False
+    error: str = Field(default="", max_length=500)
+
+
+@router.get("/api/rmm/agent/rustdesk/idle-config", summary="When the RMM agent should stop an idle RustDesk service")
+async def agent_rustdesk_idle_config(agent: dict = Depends(get_current_rmm_agent)):
+    return remote_control.agent_rustdesk_idle_config()
+
+
+@router.post("/api/rmm/agent/rustdesk/idle-stop", summary="Report that the RMM agent stopped an idle RustDesk service")
+async def agent_rustdesk_idle_stop(payload: RustDeskIdleStop, request: Request, agent: dict = Depends(get_current_rmm_agent)):
+    asset_id = agent.get("asset_id")
+    await audit_service.record(
+        action="rmm.remote_control.rustdesk_idle_stop" if payload.stopped else "rmm.remote_control.rustdesk_idle_stop_failed",
+        request=request,
+        entity_type="asset" if asset_id is not None else "rmm_agent",
+        entity_id=int(asset_id) if asset_id is not None else agent.get("id"),
+        metadata={
+            "agent_id": agent.get("id"),
+            "company_id": agent.get("company_id"),
+            "idle_minutes": payload.idle_minutes,
+            "password_replaced": payload.password_replaced,
+            "error": payload.error,
+        },
+        actor="rmm-agent",
+    )
+    return {"status": "recorded"}

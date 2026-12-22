@@ -45,6 +45,38 @@ RustDesk server settings. Windows and macOS downloads and client commands have t
 so a failed installation or configuration returns an error instead of waiting indefinitely.
 Linux still requires RustDesk to be installed beforehand.
 
+### Stopping RustDesk when no one is connected
+
+Technicians often leave RustDesk running after a session. The RMM agent checks the device once a
+minute, and once the RustDesk service has run for `RUSTDESK_IDLE_STOP_MINUTES` (default 60) with no
+one connected, it:
+
+1. replaces the session password with a random one no one knows, so the password the technician
+   was given stops working;
+2. stops the RustDesk service and keeps it from starting again at boot: on Windows the service is
+   set to **Manual**, on Linux the `rustdesk` unit is disabled, and on macOS the launch daemon and
+   the signed-in user's launch agent are disabled;
+3. records **RustDesk stopped after being idle** (`rmm.remote_control.rustdesk_idle_stop`) in the
+   audit log against the device, or `rmm.remote_control.rustdesk_idle_stop_failed` with the error.
+
+Someone counts as connected while RustDesk's connection manager (`rustdesk --cm`) is running,
+which RustDesk starts for every incoming connection and ends after the last one closes, or while
+RustDesk holds a connection to a relay server (port 21117). The idle clock restarts whenever a
+connection is seen, and if the agent cannot tell, it leaves RustDesk running.
+
+The next session started from MyPortal switches RustDesk back on as usual; technicians do not
+need to do anything differently. The setting applies to every device with the RMM agent, whoever
+started RustDesk, so RustDesk installs that customers leave running on purpose are stopped too.
+Set it in `.env`:
+
+```bash
+# Minutes RustDesk may run with no one connected; 0 never stops it
+RUSTDESK_IDLE_STOP_MINUTES=60
+```
+
+Agents read the setting every 15 minutes, so a change reaches them without a restart. The idle
+stop needs RMM agent releases that include it; older agents keep RustDesk running.
+
 ### Moving existing Windows installs to Chocolatey
 
 Windows devices where RustDesk was installed from the GitHub `.exe` are moved to Chocolatey

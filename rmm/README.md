@@ -242,6 +242,25 @@ Deploy MyPortal with migration 544 before updating agents. Nothing in a
 session is stored beyond the live relay; only that a session happened, who
 started it and when is audited.
 
+## RustDesk idle stop
+
+`internal/rustdesk` stops a RustDesk service that technicians left running.
+Every minute, while MyPortal's `GET /api/rmm/agent/rustdesk/idle-config` gives a
+non-zero `idle_stop_minutes` (`RUSTDESK_IDLE_STOP_MINUTES`, read every 15
+minutes), the agent checks whether the RustDesk service runs and whether anyone
+is connected: a RustDesk connection manager process (`--cm`, `--cm-no-ui`) or an
+established RustDesk connection to a relay on port 21117. On Windows the process
+and connection lookup runs in PowerShell only while the service is running; on
+Linux it reads `/proc`; on macOS it uses `launchctl`, `ps` and `lsof`.
+
+Once the service has run that long with no one connected, the agent sets a random
+password through `rustdesk --password`, stops the service so it stays off after a
+restart (Windows: startup type Manual; Linux: `systemctl disable`; macOS:
+`launchctl disable` and `bootout`), and reports to
+`POST /api/rmm/agent/rustdesk/idle-stop` for the audit log. A failed check never
+stops RustDesk, and a failed stop is retried after another full idle period.
+MyPortal's activation scripts turn the service back on for the next session.
+
 ## Develop
 
 ```sh

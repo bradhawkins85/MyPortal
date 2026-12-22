@@ -1459,6 +1459,11 @@ class Settings(BaseSettings):
     rustdesk_installer_url: str = Field(default="", validation_alias="RUSTDESK_INSTALLER_URL")
     # The same for Macs (a .dmg holding RustDesk.app).
     rustdesk_macos_installer_url: str = Field(default="", validation_alias="RUSTDESK_MACOS_INSTALLER_URL")
+    # Minutes the RustDesk service may run with no technician connected before
+    # the RMM agent stops it (and sets it to start manually). 0 never stops it.
+    rustdesk_idle_stop_minutes: int = Field(
+        default=60, ge=0, le=10080, validation_alias="RUSTDESK_IDLE_STOP_MINUTES"
+    )
     # MeshCentral (Scripts > Remote control). One MeshCentral server per deployment,
     # so these are global like RUSTDESK_CFG. When a technician starts a MeshCentral
     # session, the RMM agent installs the MeshCentral agent into a device group

@@ -185,9 +185,12 @@ if [ ! -f "$DAEMON_PLIST" ] || [ ! -f "$AGENT_PLIST" ]; then
   echo "Installing the RustDesk service"
   write_plists
 fi
+# The RMM agent disables both after a session goes unused (RUSTDESK_IDLE_STOP_MINUTES).
+launchctl enable "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap system "$DAEMON_PLIST" >/dev/null 2>&1 || true
 CONSOLE_UID="$(stat -f %u /dev/console 2>/dev/null || echo 0)"
 if [ "$CONSOLE_UID" != "0" ]; then
+  launchctl enable "gui/$CONSOLE_UID/$AGENT_LABEL" >/dev/null 2>&1 || true
   # Start the screen server for the signed-in user; the login window gets it at the next sign-out.
   launchctl bootstrap "gui/$CONSOLE_UID" "$AGENT_PLIST" >/dev/null 2>&1 || true
 fi

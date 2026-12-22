@@ -23,6 +23,11 @@ When a technician clicks Connect on an asset:
    address, user and login token key come from the .env file (see
    :func:`rustdesk_environment` / :func:`meshcentral_environment`).
 
+The RMM agent also watches RustDesk on every device: once the service has run
+for ``RUSTDESK_IDLE_STOP_MINUTES`` with no one connected it replaces the
+password, stops the service and sets it to start manually, then reports that
+here (:func:`agent_rustdesk_idle_config`); the next session switches it back on.
+
 Without a chosen script, RustDesk uses MyPortal's built-in one
 (``rmm_builtin/rustdesk_activate*``): on Windows and macOS it installs RustDesk
 when it is missing, then it applies ``RUSTDESK_CFG`` and the client options in
@@ -270,7 +275,20 @@ def rustdesk_environment() -> dict[str, Any]:
         "options_error": options_error,
         "installer_set": bool((settings.rustdesk_installer_url or "").strip()),
         "macos_installer_set": bool((settings.rustdesk_macos_installer_url or "").strip()),
+        "idle_stop_minutes": rustdesk_idle_stop_minutes(),
     }
+
+
+def rustdesk_idle_stop_minutes() -> int:
+    """Minutes RustDesk may run with no one connected before the agent stops it (0: never)."""
+
+    return max(0, int(get_settings().rustdesk_idle_stop_minutes or 0))
+
+
+def agent_rustdesk_idle_config() -> dict[str, int]:
+    """What the RMM agent's RustDesk idle watch needs (``RUSTDESK_IDLE_STOP_MINUTES``)."""
+
+    return {"idle_stop_minutes": rustdesk_idle_stop_minutes()}
 
 
 def meshcentral_environment() -> dict[str, bool]:
