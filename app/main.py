@@ -1189,6 +1189,16 @@ def _resolve_private_upload(file_path: str | PurePosixPath) -> Path:
     return candidate
 
 
+_ROBOTS_TXT = "User-agent: *\nDisallow: /\n"
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def robots_txt() -> PlainTextResponse:
+    """Ask crawlers to stay out of the whole private portal."""
+
+    return PlainTextResponse(_ROBOTS_TXT, headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/manifest.webmanifest", include_in_schema=False)
 async def pwa_manifest() -> JSONResponse:
     """Expose the Progressive Web App manifest for installable clients."""
