@@ -10,6 +10,11 @@ ACCESS_LEVELS: tuple[AccessLevel, ...] = ("none", "read", "write")
 COMMERCE_MENU_PERMISSIONS = frozenset({"menu.quotes", "menu.orders", "menu.invoices"})
 BOOLEAN_MENU_PERMISSIONS: frozenset[str] = frozenset({"menu.admin.technician"})
 
+# Opens tickets, staff and other records of every company, so it comes only
+# from the Technician switch or from an explicitly stored grant. Never list it
+# on a permission that customer roles hold, such as Tickets or Reporting.
+HELPDESK_TECHNICIAN_PERMISSION = "helpdesk.technician"
+
 # Sparse role payloads written before the feature-specific catalogue existed
 # inherit only access they already had through the old owning permission.  The
 # Roles editor submits every key, so an explicit ``none`` always wins and new
@@ -50,7 +55,7 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
     MenuPermission("content.assets", "Published assets", "Customer Portal content", "Open customer-published assets, linked records, downloads, and exports."),
     MenuPermission("menu.help", "Help", "General", "View help and support documentation."),
     MenuPermission("menu.chat", "Chat", "General", "Access the chat interface.", ("chat.access",), "can_access_chat"),
-    MenuPermission("menu.tickets", "Tickets", "Company", "No Access blocks tickets, Own opens /tickets for the user, All opens /tickets for company tickets, and technicians can use /admin/tickets across customers.", ("helpdesk.technician",), None),
+    MenuPermission("menu.tickets", "Tickets", "Company", "No Access blocks tickets, Own opens /tickets for the user, All opens /tickets for company tickets, and technicians can use /admin/tickets across customers."),
     MenuPermission("menu.issues", "Issue tracker", "Company", "View or manage issue tracker items.", ("issues.manage",), "can_manage_issues"),
     MenuPermission("menu.marketing", "Marketing", "Company", "View or manage marketing pages and contacts.", ("marketing.access",), None),
     MenuPermission("menu.shop", "Shop", "Commerce", "Browse shop products; write access allows cart actions.", ("shop.access",), "can_access_shop"),
@@ -90,7 +95,7 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
     MenuPermission("menu.staff", "Staff", "Company", "View staff; write access allows staff management.", ("staff.manage",), "can_manage_staff"),
     MenuPermission("menu.compliance", "SMB1001", "Compliance", "View or manage SMB1001 compliance (and legacy Essential 8 records).", ("compliance.access",), "can_view_compliance"),
     MenuPermission("menu.reports", "Reports", "Reporting", "View generated company reports."),
-    MenuPermission("menu.reporting", "Reporting", "Reporting", "View or build reporting dashboards.", ("helpdesk.technician",), None),
+    MenuPermission("menu.reporting", "Reporting", "Reporting", "View or build reporting dashboards."),
     MenuPermission(
         "menu.dmarc",
         "DMARC reports",
@@ -132,8 +137,8 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
         "menu.admin.technician",
         "Technician",
         "Administration",
-        "Switch between all companies while retaining the assigned technician role permissions.",
-        ("company.switch_all",),
+        "Switch between all companies, and open tickets, staff and other helpdesk records of every company. Only give this to your own technicians.",
+        ("company.switch_all", HELPDESK_TECHNICIAN_PERMISSION),
         None,
         True,
     ),
@@ -148,6 +153,10 @@ for item in MENU_PERMISSIONS:
     for legacy in item.legacy_permissions:
         level: AccessLevel = "write" if any(part in legacy for part in ("manage", "order", "admin", "edit")) else "read"
         LEGACY_TO_MENU.setdefault(legacy, []).append((item.key, level))
+
+# Roles stored as an old permission list keep the menus this grant always gave
+# them. Mapping it to the Technician switch would add company switching.
+LEGACY_TO_MENU[HELPDESK_TECHNICIAN_PERMISSION] = [("menu.tickets", "read"), ("menu.reporting", "read")]
 
 # The former cart permission grants purchasing, which now belongs to Shop write access.
 LEGACY_TO_MENU.setdefault("cart.access", []).append(("menu.shop", "write"))
@@ -242,6 +251,13 @@ def compact_menu_permissions(raw: Any) -> dict[str, AccessLevel]:
     return {key: level for key, level in normalize_menu_permissions(raw).items() if level != "none"}
 
 
+def _stores_explicit_permission(raw: Any, permission: str) -> bool:
+    """Return whether an old permission list, bare or nested, names *permission*."""
+    if isinstance(raw, dict):
+        raw = raw.get("legacy") or raw.get("permissions")
+    return isinstance(raw, list) and permission in raw
+
+
 def menu_permissions_to_legacy(menu_permissions: Any) -> list[str]:
     normalized = normalize_menu_permissions(menu_permissions)
     legacy: set[str] = set()
@@ -254,6 +270,8 @@ def menu_permissions_to_legacy(menu_permissions: Any) -> list[str]:
                 legacy.update(item.legacy_permissions)
             else:
                 legacy.update(p for p in item.legacy_permissions if not any(part in p for part in ("manage", "order", "admin", "edit")))
+    if _stores_explicit_permission(menu_permissions, HELPDESK_TECHNICIAN_PERMISSION):
+        legacy.add(HELPDESK_TECHNICIAN_PERMISSION)
     return sorted(legacy)
 
 

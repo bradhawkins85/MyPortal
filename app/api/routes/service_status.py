@@ -4,7 +4,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from app.api.dependencies.api_keys import get_optional_api_key
+from app.api.dependencies.api_keys import (
+    api_key_company_ids,
+    enforce_api_key_company_limit,
+    get_optional_api_key,
+)
 from app.api.dependencies.auth import get_current_user, get_optional_user, require_super_admin
 from app.core.errors import build_client_http_error, log_exception_with_error_id, new_error_id
 from app.repositories import user_companies as user_company_repo
@@ -202,6 +206,19 @@ async def update_service_status(
     actor: dict[str, Any] = Depends(_get_status_update_actor),
 ) -> ServiceStatusResponse:
     updated_by = None
+    api_key_record = actor.get("api_key") if isinstance(actor, dict) else None
+    if api_key_company_ids(api_key_record):
+        service = await service_status_service.get_service(service_id)
+        if not service:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found")
+        company_ids = service.get("company_ids") or []
+        if not company_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This service is shown to every company, so a company-limited API key cannot change it",
+            )
+        for company_id in company_ids:
+            enforce_api_key_company_limit(api_key_record, int(company_id))
     user = actor.get("user") if isinstance(actor, dict) else None
     if user and user.get("id"):
         try:

@@ -175,16 +175,22 @@ async def deactivate_session(session_id: int) -> None:
 async def deactivate_sessions_for_user(
     user_id: int, *, except_session_id: int | None = None
 ) -> None:
-    """Revoke every active session a user holds, optionally keeping one."""
+    """Revoke every active session a user holds, optionally keeping one.
+
+    Sessions the user opened as someone else through impersonation are theirs
+    too, so they end with the rest.
+    """
     if except_session_id is None:
         await db.execute(
-            "UPDATE user_sessions SET is_active = 0 WHERE user_id = %s AND is_active = 1",
-            (user_id,),
+            "UPDATE user_sessions SET is_active = 0 "
+            "WHERE (user_id = %s OR impersonator_user_id = %s) AND is_active = 1",
+            (user_id, user_id),
         )
         return
     await db.execute(
-        "UPDATE user_sessions SET is_active = 0 WHERE user_id = %s AND is_active = 1 AND id <> %s",
-        (user_id, except_session_id),
+        "UPDATE user_sessions SET is_active = 0 "
+        "WHERE (user_id = %s OR impersonator_user_id = %s) AND is_active = 1 AND id <> %s",
+        (user_id, user_id, except_session_id),
     )
 
 

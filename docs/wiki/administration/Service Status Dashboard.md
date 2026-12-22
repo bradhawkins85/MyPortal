@@ -29,7 +29,7 @@ The `/service-status` page uses the same summary data to display the aggregate s
 `app/api/routes/service_status.py` exposes a `/api/service-status/services` collection for CRUD operations and a targeted status update endpoint:
 - `GET /services` resolves the caller’s active company context (or accepts `company_id`) and returns the filtered list. Super admins can optionally include inactive rows.
 - `POST /services`, `PUT /services/{id}`, and `DELETE /services/{id}` require super-admin credentials and allow full lifecycle management including company assignments.
-- `PATCH /services/{id}/status` accepts either a super-admin session or an API key. API-key holders must still meet any route/ip restrictions configured in `get_optional_api_key`. Provide a simple payload containing `status` and, optionally, `status_message` to let external monitors update the dashboard.
+- `PATCH /services/{id}/status` accepts either a super-admin session or an API key. API-key holders must still meet any route/ip restrictions configured in `get_optional_api_key`, and a key limited to companies must cover every company the service is assigned to. Provide a simple payload containing `status` and, optionally, `status_message` to let external monitors update the dashboard.
 
 All responses use the Pydantic models from `app/schemas/service_status.py`, keeping the JSON contract consistent between UI forms and automation scripts.
 

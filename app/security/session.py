@@ -9,6 +9,7 @@ from fastapi import Request, Response
 
 from app.core.config import get_settings
 from app.repositories import auth as auth_repo
+from app.security.account_status import is_user_active
 from app.security.client_ip import get_client_ip
 from app.security.encryption import decrypt_secret, encrypt_secret
 
@@ -49,6 +50,9 @@ class SessionManager:
         # session (or a stolen cookie) alive forever, so cap it from creation.
         self.session_absolute_ttl = timedelta(
             hours=int(getattr(self._settings, "session_absolute_ttl_hours", 168) or 168)
+        )
+        self.impersonation_ttl = timedelta(
+            minutes=int(getattr(self._settings, "impersonation_max_minutes", 60) or 60)
         )
         self.session_touch_interval = SESSION_TOUCH_INTERVAL
 
@@ -92,6 +96,8 @@ class SessionManager:
     ) -> SessionData:
         now = datetime.utcnow()
         expires_at = now + self.session_ttl
+        if impersonator_user_id is not None:
+            expires_at = min(expires_at, now + self.impersonation_ttl)
         session_token = secrets_token()
         csrf_token = secrets_token()
         ip_address = get_client_ip(request, default=None)
@@ -160,6 +166,13 @@ class SessionManager:
                 await auth_repo.update_session(record["id"], is_active=False)
                 return None
         session = self._map_session(record)
+        if session.impersonator_user_id is not None:
+            impersonation_expiry = await self._impersonation_expiry(session)
+            if impersonation_expiry is None or impersonation_expiry <= now:
+                await auth_repo.update_session(session.id, is_active=False)
+                return None
+            if absolute_expiry is None or impersonation_expiry < absolute_expiry:
+                absolute_expiry = impersonation_expiry
         new_expires_at = now + self.session_ttl
         if absolute_expiry is not None and absolute_expiry < new_expires_at:
             new_expires_at = absolute_expiry
@@ -178,6 +191,30 @@ class SessionManager:
         if session.impersonator_session_id is not None:
             request.state.impersonator_session_id = session.impersonator_session_id
         return session
+
+    async def _impersonation_expiry(self, session: SessionData) -> datetime | None:
+        """Return when an impersonated session must end, or ``None`` if it must end now.
+
+        It is only as good as the administrator behind it, so it stops as soon
+        as they are disabled, lose super admin, or have the session they
+        started from revoked.
+        """
+        from app.repositories import users as user_repo
+
+        if session.impersonator_user_id is None or session.impersonator_session_id is None:
+            return None
+        original = await auth_repo.get_session_by_id(session.impersonator_session_id)
+        if (
+            not original
+            or int(original.get("is_active") or 0) != 1
+            or original.get("user_id") != session.impersonator_user_id
+        ):
+            return None
+        impersonator = await user_repo.get_user_by_id(session.impersonator_user_id)
+        if not impersonator or not is_user_active(impersonator) or not impersonator.get("is_super_admin"):
+            return None
+        started_at = session.impersonation_started_at or session.created_at
+        return started_at.replace(tzinfo=None) + self.impersonation_ttl
 
     async def refresh_csrf(self, session: SessionData) -> SessionData:
         new_token = secrets_token()
