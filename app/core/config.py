@@ -359,6 +359,16 @@ class Settings(BaseSettings):
             "this cap."
         ),
     )
+    impersonation_max_minutes: int = Field(
+        default=60,
+        ge=1,
+        le=1440,
+        validation_alias="IMPERSONATION_MAX_MINUTES",
+        description=(
+            "Longest a super admin can stay signed in as another user, in "
+            "minutes from when they started. Activity does not extend it."
+        ),
+    )
     allowed_origins: str = Field(
         default="",
         validation_alias="ALLOWED_ORIGINS",

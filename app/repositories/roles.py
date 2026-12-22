@@ -135,6 +135,6 @@ def _normalise(row: dict[str, Any]) -> dict[str, Any]:
         **row,
         "permissions": permissions,
         "menu_permissions": permissions,
-        "legacy_permissions": menu_permissions_to_legacy(permissions),
+        "legacy_permissions": menu_permissions_to_legacy(decoded_permissions),
         "is_system": bool(row.get("is_system", 0)),
     }

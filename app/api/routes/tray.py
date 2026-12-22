@@ -41,7 +41,7 @@ from app.api.dependencies.auth import (
     require_helpdesk_technician,
     require_super_admin,
 )
-from app.api.dependencies.api_keys import require_api_key
+from app.api.dependencies.api_keys import enforce_api_key_company_limit, require_api_key
 from app.core.config import get_settings
 from app.core.logging import log_error, log_info, log_warning
 from app.security.client_ip import get_client_ip
@@ -426,6 +426,7 @@ async def sync_trmm_agent(
         raise HTTPException(
             status_code=409, detail="Tray device is not assigned to a company"
         )
+    enforce_api_key_company_limit(api_key, int(company_id))
 
     try:
         asset_id = await asset_importer.sync_tactical_agent(
