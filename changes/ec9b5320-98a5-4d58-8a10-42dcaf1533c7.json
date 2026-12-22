@@ -1,0 +1,7 @@
+{
+  "guid": "ec9b5320-98a5-4d58-8a10-42dcaf1533c7",
+  "occurred_at": "2026-12-22T14:21Z",
+  "change_type": "Security",
+  "summary": "The company overview PDF now loads images only from approved addresses, like every other PDF export.",
+  "content_hash": "23d89a5ba769a2520979421cd23e52936ef0cfbb6cf8e56b1f491dca130ddbde"
+}

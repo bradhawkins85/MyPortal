@@ -1,0 +1,7 @@
+{
+  "guid": "35128b62-cf71-4053-a9a6-08899455bb27",
+  "occurred_at": "2026-12-22T22:54Z",
+  "change_type": "Improvement",
+  "summary": "The chat auto-assign, company edit, staff and network map pages open faster, most noticeably when you have many staff and companies.",
+  "content_hash": "b11ddf3b6ffd379bce70e7dd1c4bb1974d632bfe608efae4d9cc73d901901176"
+}

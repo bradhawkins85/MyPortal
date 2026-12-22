@@ -1,0 +1,7 @@
+{
+  "guid": "8c7ddc80-88c9-4271-88ab-1567c0190122",
+  "occurred_at": "2026-12-22T22:54Z",
+  "change_type": "Improvement",
+  "summary": "Pages load faster for technicians who belong to many companies. MyPortal now checks permissions once per page instead of once per company, and no longer reloads the same user, company and module details while building a page.",
+  "content_hash": "99e9792419cdf3c8940ba7f45a11126aa40404d82344bd423ab4fb859733b6ee"
+}

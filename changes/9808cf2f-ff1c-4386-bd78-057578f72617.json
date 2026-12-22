@@ -1,0 +1,7 @@
+{
+  "guid": "9808cf2f-ff1c-4386-bd78-057578f72617",
+  "occurred_at": "2026-12-22T14:17Z",
+  "change_type": "Fix",
+  "summary": "Ticket search now finds words that appear only in a ticket's replies, and returns results much faster.",
+  "content_hash": "a1a4e2a9cee093a8cb63b3ad57242c9b02dfa4febb032192aacba29438e6d0fb"
+}

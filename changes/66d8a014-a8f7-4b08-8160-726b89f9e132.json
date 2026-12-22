@@ -1,0 +1,7 @@
+{
+  "guid": "66d8a014-a8f7-4b08-8160-726b89f9e132",
+  "occurred_at": "2026-12-22T14:17Z",
+  "change_type": "Improvement",
+  "summary": "Asset lists, tickets, racks, the network map and notifications load noticeably faster, especially for companies with many assets.",
+  "content_hash": "d652ce53b87089e0a9d472822bc6924877d362fad89aeeaacf2157f6032a7928"
+}

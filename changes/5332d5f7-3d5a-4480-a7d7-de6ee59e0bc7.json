@@ -1,0 +1,7 @@
+{
+  "guid": "5332d5f7-3d5a-4480-a7d7-de6ee59e0bc7",
+  "occurred_at": "2026-12-22T14:21Z",
+  "change_type": "Improvement",
+  "summary": "Downloading a PDF, syncing an email mailbox or uploading a large photo no longer makes MyPortal pause for everyone else.",
+  "content_hash": "d086491d392e84296a1a6b660e5e157db47259c6eb8ed04f54d6458e7e60c6ec"
+}
