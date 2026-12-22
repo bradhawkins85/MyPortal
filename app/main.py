@@ -5716,9 +5716,9 @@ async def m365_diagnostics_page(request: Request):
     for resource in (required_access or {}).get("resources", []):
         for permission in resource.get("permissions", []):
             permission_status_counts["total"] += 1
-            status = permission.get("status")
-            if status in permission_status_counts:
-                permission_status_counts[status] += 1
+            permission_status = permission.get("status")
+            if permission_status in permission_status_counts:
+                permission_status_counts[permission_status] += 1
 
     extra = {
         "title": "Office 365 Diagnostics",

@@ -1918,7 +1918,6 @@ class SchedulerService:
                     log_info("Scheduled price changes applied", **result)
                 elif command == "sync_recordings":
                     from app.services import call_recordings as call_recordings_service
-                    from app.services import modules as modules_service
 
                     # Get recordings path from module settings
                     module = await modules_service.get_module(

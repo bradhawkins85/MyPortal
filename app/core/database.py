@@ -893,6 +893,7 @@ class Database:
                 raise RuntimeError("Database name contains unsupported characters")
             temp_conn = await mysql.connect(
                 host=self._settings.database_host,
+                port=self._settings.database_port,
                 user=self._settings.database_user,
                 password=self._settings.database_password,
                 autocommit=True,

@@ -1,0 +1,7 @@
+{
+  "guid": "ce462f2e-e9a2-439f-adfe-0c4568c5a2ac",
+  "occurred_at": "2026-12-22T22:52Z",
+  "change_type": "Fix",
+  "summary": "Scheduled Tactical RMM company push and pull tasks run again instead of always failing.",
+  "content_hash": "6cef061e81cd5ac3fe42aa21492a60934cf936a2e794ae2a6002235f08b1eacc"
+}
