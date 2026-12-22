@@ -71,9 +71,9 @@ BUSY_SHOW_AS = ("oof", "busy", "tentative")
 BUSY_SOURCES = ("m365", "google")
 BUSY_LABELS = {"busy": "Busy", "tentative": "Tentative", "oof": "Away"}
 # The role "Technician" switch (``menu.admin.technician``) grants this
-# permission. ``helpdesk.technician`` is not used: any role with ticket access
-# carries it, so it would put customer users on the dispatch board and make the
-# busy-time sync read customers' calendars.
+# permission. ``helpdesk.technician`` is not used: older roles can hold it
+# without the switch, and everyone listed here appears on the dispatch board
+# and has their calendar read by the busy-time sync.
 TECHNICIAN_PERMISSION = "company.switch_all"
 EVENTS = {"created": "appointments.scheduled", "updated": "appointments.updated", "cancelled": "appointments.cancelled"}
 

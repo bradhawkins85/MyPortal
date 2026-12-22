@@ -1,0 +1,7 @@
+{
+  "guid": "714f4ad3-f525-4356-935c-ebe93cc24191",
+  "occurred_at": "2026-12-22T22:22Z",
+  "change_type": "Security",
+  "summary": "Tickets and Reporting permissions no longer give customer users access to other companies' tickets, staff and records. Staff who work across companies need a role with Technician set to Yes.",
+  "content_hash": "4d7352f88e1db288223987b1e32c486c757f1e8cf4594cbf4b0d74e82443dabc"
+}

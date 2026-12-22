@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from app.api.dependencies.auth import get_current_user, get_optional_user, require_super_admin
 from app.api.dependencies.api_keys import (
+    api_key_company_ids,
+    enforce_api_key_company_limit,
     get_optional_api_key,
     require_api_key,
     require_api_key_company_access,
@@ -227,6 +229,7 @@ async def list_staff(
     is_api_key_auth = api_key_record is not None and current_user is None
     # If company_id is provided, only helpdesk technicians and super admins can access
     if company_id is not None:
+        enforce_api_key_company_limit(api_key_record, company_id)
         is_super_admin = is_api_key_auth or (current_user or {}).get("is_super_admin", False)
         if not is_super_admin:
             user_id = (current_user or {}).get("id")
@@ -287,6 +290,9 @@ async def list_staff(
             scheduled_to=scheduled_to,
             due_only=due_only,
         )
+        allowed_company_ids = api_key_company_ids(api_key_record)
+        if allowed_company_ids:
+            records = [record for record in records if record.get("company_id") in allowed_company_ids]
     workflow_map = await staff_workflow_repo.list_executions_for_staff_ids(
         [int(record["id"]) for record in records if record.get("id") is not None]
     )
@@ -308,6 +314,7 @@ async def create_staff(
     # Session users must be super admins; API key auth is always permitted at this level
     if current_user is not None and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
+    enforce_api_key_company_limit(api_key_record, payload.company_id)
     acting_user_id = int(current_user["id"]) if current_user and current_user.get("id") is not None else None
     payload_data = payload.model_dump(by_alias=False)
     custom_fields = payload_data.pop("custom_fields", None) or {}
@@ -1058,6 +1065,7 @@ async def _confirm_external_checkpoint(
     body_staff_id = int(payload.staff_id)
     if body_staff_id != staff_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Staff ID mismatch between path and body")
+    enforce_api_key_company_limit(api_key_record, company_id)
     policy = await staff_workflow_repo.get_company_workflow_policy(company_id)
     policy_config = policy.get("config") if isinstance(policy.get("config"), dict) else {}
     allowed_api_key_ids_raw = policy_config.get("external_confirmation_api_key_ids")
@@ -1642,10 +1650,12 @@ def _require_staff_phone_writer(current_user: dict | None, api_key_record: dict 
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
 
 
-async def _require_staff(staff_id: int) -> dict:
+async def _require_staff(staff_id: int, api_key_record: dict | None) -> dict:
+    """Load a staff record, refusing keys limited to other companies."""
     staff = await staff_repo.get_staff_by_id(staff_id)
     if not staff:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
+    enforce_api_key_company_limit(api_key_record, int(staff["company_id"]))
     return staff
 
 
@@ -1658,7 +1668,7 @@ async def list_staff_phone_numbers(
 ):
     """List a staff member's labelled additional phone numbers (desk, direct line and so on)."""
     await _require_staff_phone_reader(current_user, api_key_record)
-    await _require_staff(staff_id)
+    await _require_staff(staff_id, api_key_record)
     return await staff_phone_numbers_repo.list_for_staff(staff_id)
 
 
@@ -1676,7 +1686,7 @@ async def create_staff_phone_number(
 ):
     """Add a labelled phone number to a staff member."""
     _require_staff_phone_writer(current_user, api_key_record)
-    await _require_staff(staff_id)
+    await _require_staff(staff_id, api_key_record)
     return await staff_phone_numbers_repo.create(staff_id, **payload.model_dump())
 
 
@@ -1691,6 +1701,7 @@ async def update_staff_phone_number(
 ):
     """Replace the label and number of one of a staff member's phone numbers."""
     _require_staff_phone_writer(current_user, api_key_record)
+    await _require_staff(staff_id, api_key_record)
     updated = await staff_phone_numbers_repo.update(staff_id, phone_id, **payload.model_dump())
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
@@ -1707,6 +1718,7 @@ async def delete_staff_phone_number(
 ):
     """Delete one of a staff member's labelled phone numbers."""
     _require_staff_phone_writer(current_user, api_key_record)
+    await _require_staff(staff_id, api_key_record)
     if not await staff_phone_numbers_repo.delete(staff_id, phone_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
     return None
@@ -1736,9 +1748,7 @@ async def get_staff(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient permissions to view staff",
             )
-    staff = await staff_repo.get_staff_by_id(staff_id)
-    if not staff:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
+    staff = await _require_staff(staff_id, api_key_record)
     staff["workflow_status"] = await staff_onboarding_workflow_service.get_staff_workflow_status(staff_id)
     return StaffResponse.model_validate(staff)
 
@@ -1756,9 +1766,7 @@ async def update_staff(
     if current_user is not None and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
     acting_user_id = int(current_user["id"]) if current_user and current_user.get("id") is not None else None
-    existing = await staff_repo.get_staff_by_id(staff_id)
-    if not existing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
+    existing = await _require_staff(staff_id, api_key_record)
     data = existing | payload.model_dump(exclude_unset=True, by_alias=False)
     updated = await staff_repo.update_staff(
         staff_id,
@@ -1842,8 +1850,6 @@ async def delete_staff(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     if current_user is not None and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
-    existing = await staff_repo.get_staff_by_id(staff_id)
-    if not existing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff not found")
+    await _require_staff(staff_id, api_key_record)
     await staff_repo.delete_staff(staff_id)
     return None
