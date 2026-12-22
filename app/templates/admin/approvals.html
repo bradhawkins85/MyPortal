@@ -51,7 +51,7 @@
 
     <section class="card card--panel admin-grid__full">
       <div class="table-wrapper">
-        <table class="table" id="approvals-table" data-table data-table-id="approvals" data-page-size-max="25">
+        <table class="table table--stack-mobile" id="approvals-table" data-table data-table-id="approvals" data-page-size-max="25">
           <thead><tr><th data-sort="string" data-column-key="name">Approval type</th><th data-sort="string" data-column-key="guid">GUID</th><th data-sort="string" data-column-key="description">Description</th><th data-sort="string" data-column-key="status">Status</th><th class="table__actions" data-column-key="actions">Actions</th></tr></thead>
           <tbody>
           {% for configuration in configurations %}

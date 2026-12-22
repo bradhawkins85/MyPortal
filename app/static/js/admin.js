@@ -1201,6 +1201,22 @@
       return cell;
     }
 
+    // Urgent work stands out; everyday priorities stay plain text.
+    function createPriorityCell(value) {
+      const priority = String(value || 'normal');
+      const cell = document.createElement('td');
+      cell.dataset.label = 'Priority';
+      cell.dataset.column = 'priority';
+      cell.dataset.value = priority;
+      cell.className = 'tickets-table__cell tickets-table__cell--priority';
+      const variant = { critical: 'danger', urgent: 'danger', high: 'warning' }[priority.toLowerCase()];
+      const text = document.createElement('span');
+      text.className = variant ? `status status--${variant}` : 'ticket-priority';
+      text.textContent = priority.replace(/_/g, ' ');
+      cell.appendChild(text);
+      return cell;
+    }
+
     function createLastReplyStatusCell(status) {
       const cell = document.createElement('td');
       cell.dataset.label = 'Last Reply Status';
@@ -1294,7 +1310,7 @@
       row.appendChild(subjectCell);
 
       row.appendChild(createStatusCell(ticket.status));
-      appendTextCell('priority', 'Priority', ticket.priority || 'normal');
+      row.appendChild(createPriorityCell(ticket.priority));
 
       let companyDisplay = '';
       if (ticket.company_name) {
@@ -1323,25 +1339,25 @@
       appendTextCell('ai-tags', 'AI Tags', Array.isArray(ticket.ai_tags) ? ticket.ai_tags.join(', ') : (ticket.ai_tags || '—'));
       appendTextCell('billable-minutes', 'Billable Mins', ticket.billable_minutes ?? 0, { value: ticket.billable_minutes ?? 0 });
       appendTextCell('non-billable-minutes', 'Non-Billable Mins', ticket.non_billable_minutes ?? 0, { value: ticket.non_billable_minutes ?? 0 });
-      appendTextCell('requester-email', 'ticket.requester_email', ticket.requester_email || '—');
-      appendTextCell('requester-display-name', 'ticket.requester_display_name', ticket.requester_display_name || ticket.requester_label || '—');
-      appendTextCell('assigned-user-email', 'ticket.assigned_user_email', ticket.assigned_user_email || '—');
-      appendTextCell('assigned-user-display-name', 'ticket.assigned_user_display_name', ticket.assigned_user_display_name || ticket.assigned_user_email || '—');
-      appendTextCell('company-id', 'ticket.company.id', ticket.company_id || '—');
-      appendTextCell('has-attachments', 'ticket.has_attachments', ticket.has_attachments ?? '—');
-      appendTextCell('attachment-count', 'ticket.attachment_count', ticket.attachment_count ?? 0, { value: ticket.attachment_count ?? 0 });
-      appendTextCell('has-tasks', 'ticket.has_tasks', ticket.has_tasks ?? '—');
-      appendTextCell('task-count', 'ticket.task_count', ticket.task_count ?? 0, { value: ticket.task_count ?? 0 });
-      appendTextCell('has-open-tasks', 'ticket.has_open_tasks', ticket.has_open_tasks ?? '—');
-      appendTextCell('open-task-count', 'ticket.open_task_count', ticket.open_task_count ?? 0, { value: ticket.open_task_count ?? 0 });
-      appendTextCell('labels', 'ticket.labels', Array.isArray(ticket.labels) ? ticket.labels.join(', ') : (ticket.labels || '—'));
-      appendTextCell('age-days', 'ticket.age_days', ticket.age_days ?? '—', { value: ticket.age_days ?? '' });
-      appendTextCell('updated-age-hours', 'ticket.updated_age_hours', ticket.updated_age_hours ?? '—', { value: ticket.updated_age_hours ?? '' });
-      appendTextCell('in-status-hours', 'ticket.in_status_age_hours', ticket.in_status_age_hours ?? '—', { value: ticket.in_status_age_hours ?? '' });
-      appendTextCell('last-reply-age-hours', 'ticket.last_reply_age_hours', ticket.last_reply_age_hours ?? '—', { value: ticket.last_reply_age_hours ?? '' });
-      appendTextCell('latest-reply-internal', 'reply.is_internal', ticket.latest_reply_is_internal ?? '—');
-      appendTextCell('latest-reply-kind', 'reply.kind', ticket.latest_reply_kind || '—');
-      appendTextCell('ticket-update-actor-type', 'ticket_update.actor_type', ticket.ticket_update_actor_type || '—');
+      appendTextCell('requester-email', 'Requester email', ticket.requester_email || '—');
+      appendTextCell('requester-display-name', 'Requester name', ticket.requester_display_name || ticket.requester_label || '—');
+      appendTextCell('assigned-user-email', 'Assigned email', ticket.assigned_user_email || '—');
+      appendTextCell('assigned-user-display-name', 'Assigned name', ticket.assigned_user_display_name || ticket.assigned_user_email || '—');
+      appendTextCell('company-id', 'Company ID', ticket.company_id || '—');
+      appendTextCell('has-attachments', 'Has attachments', ticket.has_attachments ?? '—');
+      appendTextCell('attachment-count', 'Attachments', ticket.attachment_count ?? 0, { value: ticket.attachment_count ?? 0 });
+      appendTextCell('has-tasks', 'Has tasks', ticket.has_tasks ?? '—');
+      appendTextCell('task-count', 'Tasks', ticket.task_count ?? 0, { value: ticket.task_count ?? 0 });
+      appendTextCell('has-open-tasks', 'Has open tasks', ticket.has_open_tasks ?? '—');
+      appendTextCell('open-task-count', 'Open tasks', ticket.open_task_count ?? 0, { value: ticket.open_task_count ?? 0 });
+      appendTextCell('labels', 'Labels', Array.isArray(ticket.labels) ? ticket.labels.join(', ') : (ticket.labels || '—'));
+      appendTextCell('age-days', 'Age (days)', ticket.age_days ?? '—', { value: ticket.age_days ?? '' });
+      appendTextCell('updated-age-hours', 'Hours since update', ticket.updated_age_hours ?? '—', { value: ticket.updated_age_hours ?? '' });
+      appendTextCell('in-status-hours', 'Hours in status', ticket.in_status_age_hours ?? '—', { value: ticket.in_status_age_hours ?? '' });
+      appendTextCell('last-reply-age-hours', 'Hours since reply', ticket.last_reply_age_hours ?? '—', { value: ticket.last_reply_age_hours ?? '' });
+      appendTextCell('latest-reply-internal', 'Last reply internal', ticket.latest_reply_is_internal ?? '—');
+      appendTextCell('latest-reply-kind', 'Last reply type', ticket.latest_reply_kind || '—');
+      appendTextCell('ticket-update-actor-type', 'Last updated by', ticket.ticket_update_actor_type || '—');
       const customValues = ticket.custom_fields && typeof ticket.custom_fields === 'object' ? ticket.custom_fields : {};
       table.querySelectorAll('thead th[data-custom-field-key]').forEach((header) => {
         const cell = appendTextCell(header.dataset.column, header.textContent.trim(), customValues[header.dataset.customFieldKey] || '—');

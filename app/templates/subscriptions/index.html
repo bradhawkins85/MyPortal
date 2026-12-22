@@ -98,7 +98,7 @@
   </header>
   <div class="panel__body">
     <div class="table-responsive">
-      <table class="table" data-subscription-table>
+      <table class="table table--stack-mobile" data-subscription-table>
         <thead>
           <tr>
             <th scope="col" data-sort-key="product_name">Product</th>
@@ -162,7 +162,7 @@
                 <button type="button" class="button button--small" data-subscription-adjust="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-subscription-name="{{ subscription.product_name or subscription.external_name or 'Subscription' }}">Adjust quantity</button>
                 {% else %}
                 <button type="button" class="button button--small button--success" data-subscription-add="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Add licenses</button>
-                <button type="button" class="button button--small button--warning" data-subscription-decrease="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Request decrease</button>
+                <button type="button" class="button button--small button--ghost" data-subscription-decrease="{{ subscription.id }}" data-current-quantity="{{ subscription.quantity }}" data-end-date="{{ subscription.end_date }}">Request decrease</button>
                 {% endif %}
                 {% if is_super_admin %}
                 <button type="button" class="button button--small button--danger" data-subscription-delete="{{ subscription.id }}">Delete</button>

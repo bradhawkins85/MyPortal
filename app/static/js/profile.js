@@ -576,7 +576,7 @@
   const sidebarList = root.querySelector('[data-sidebar-items]');
   const sidebarSaveButton = root.querySelector('[data-sidebar-save]');
   const navigationStyleInputs = root.querySelectorAll('input[name="navigation-style"]');
-  let navigationStyle = 'top';
+  let navigationStyle = 'sidebar';
   const roleSwitcherDisplayInputs = root.querySelectorAll('input[name="role-switcher-display"]');
   const ROLE_SWITCHER_DISPLAY_MODES = ['full', 'icon', 'hidden'];
   let roleSwitcherDisplay = 'full';
@@ -1327,7 +1327,7 @@
 
   if (sidebarSection && window.MyPortalSidebarMenu) {
     const initialPreferences = window.MyPortalSidebarMenu.getPreferences();
-    navigationStyle = initialPreferences.navigation_style === 'sidebar' ? 'sidebar' : 'top';
+    navigationStyle = initialPreferences.navigation_style === 'top' ? 'top' : 'sidebar';
     navigationStyleInputs.forEach((input) => { input.checked = input.value === navigationStyle; });
     syncRoleSwitcherInputs(initialPreferences);
     syncTopMenuLabelsInput(initialPreferences);
@@ -1356,7 +1356,7 @@
     document.addEventListener('myportal:sidebar-updated', () => {
       if (!sidebarDirty) {
         const preferences = window.MyPortalSidebarMenu.getPreferences();
-        navigationStyle = preferences.navigation_style === 'sidebar' ? 'sidebar' : 'top';
+        navigationStyle = preferences.navigation_style === 'top' ? 'top' : 'sidebar';
         navigationStyleInputs.forEach((input) => { input.checked = input.value === navigationStyle; });
         syncRoleSwitcherInputs(preferences);
         syncTopMenuLabelsInput(preferences);
@@ -1439,7 +1439,7 @@
         sidebarResetButton.disabled = true;
         try {
           const defaults = await window.MyPortalSidebarMenu.reset();
-          navigationStyle = defaults.navigation_style === 'sidebar' ? 'sidebar' : 'top';
+          navigationStyle = defaults.navigation_style === 'top' ? 'top' : 'sidebar';
           navigationStyleInputs.forEach((input) => { input.checked = input.value === navigationStyle; });
           syncRoleSwitcherInputs(defaults);
           expandedGroupKeys.clear();

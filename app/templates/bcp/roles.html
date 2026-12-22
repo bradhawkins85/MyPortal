@@ -77,59 +77,61 @@
         <div class="form-group">
           <label class="form-label">Assigned Staff</label>
           {% if role.assignments %}
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Coverage</th>
-                <th>Collaborator Role</th>
-                <th>Contact Info</th>
-                {% if can_edit %}
-                <th>Actions</th>
-                {% endif %}
-              </tr>
-            </thead>
-            <tbody>
-              {% for assignment in role.assignments %}
-              <tr>
-                <td>
-                  {{ assignment.user.first_name if assignment.user.first_name else '' }} 
-                  {{ assignment.user.last_name if assignment.user.last_name else '' }}
-                  {% if not assignment.user.first_name and not assignment.user.last_name %}
-                    {{ assignment.user.email }}
+          <div class="table-wrapper">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Coverage</th>
+                  <th>Collaborator Role</th>
+                  <th>Contact Info</th>
+                  {% if can_edit %}
+                  <th>Actions</th>
                   {% endif %}
-                </td>
-                <td>{{ assignment.user.email }}</td>
-                <td>
-                  {% if assignment.is_alternate %}
-                    <span class="badge badge-secondary">Alternate</span>
-                  {% else %}
-                    <span class="badge badge-primary">Primary</span>
-                  {% endif %}
-                </td>
-                <td>{{ assignment.collaborator_role or 'Executor' }}</td>
-                <td>{{ assignment.contact_info or '-' }}</td>
-                {% if can_edit %}
-                <td>
-                  <button type="button" class="btn-icon" data-bcp-action="edit-assignment" data-bcp-payload='{{ {"id": assignment.id, "user_id": assignment.user_id, "collaborator_role": assignment.collaborator_role or "Executor", "is_alternate": assignment.is_alternate, "contact_info": assignment.contact_info} | tojson | e }}' title="Edit">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                      <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
-                    </svg>
-                  </button>
-                  <form action="/bcp/roles/assignments/{{ assignment.id }}/delete" method="post" style="display: inline;">
-                    <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Remove this assignment?')" title="Remove">
+                </tr>
+              </thead>
+              <tbody>
+                {% for assignment in role.assignments %}
+                <tr>
+                  <td>
+                    {{ assignment.user.first_name if assignment.user.first_name else '' }}
+                    {{ assignment.user.last_name if assignment.user.last_name else '' }}
+                    {% if not assignment.user.first_name and not assignment.user.last_name %}
+                      {{ assignment.user.email }}
+                    {% endif %}
+                  </td>
+                  <td>{{ assignment.user.email }}</td>
+                  <td>
+                    {% if assignment.is_alternate %}
+                      <span class="badge badge-secondary">Alternate</span>
+                    {% else %}
+                      <span class="badge badge-primary">Primary</span>
+                    {% endif %}
+                  </td>
+                  <td>{{ assignment.collaborator_role or 'Executor' }}</td>
+                  <td>{{ assignment.contact_info or '-' }}</td>
+                  {% if can_edit %}
+                  <td>
+                    <button type="button" class="btn-icon" data-bcp-action="edit-assignment" data-bcp-payload='{{ {"id": assignment.id, "user_id": assignment.user_id, "collaborator_role": assignment.collaborator_role or "Executor", "is_alternate": assignment.is_alternate, "contact_info": assignment.contact_info} | tojson | e }}' title="Edit">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                        <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
                       </svg>
                     </button>
-                  </form>
-                </td>
-                {% endif %}
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+                    <form action="/bcp/roles/assignments/{{ assignment.id }}/delete" method="post" style="display: inline;">
+                      <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Remove this assignment?')" title="Remove">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                          <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                        </svg>
+                      </button>
+                    </form>
+                  </td>
+                  {% endif %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
           {% else %}
           <p class="text-muted">No staff assigned yet.</p>
           {% endif %}
@@ -191,7 +193,7 @@
           <label for="role_title" class="form-label required">Title</label>
           <input type="text" id="role_title" name="title" required class="form-control" placeholder="e.g., Team Leader, Communications Officer">
         </div>
-        
+
         <div class="form-group">
           <label for="role_responsibilities">Responsibilities</label>
           <textarea id="role_responsibilities" name="responsibilities" class="form-control" rows="8" placeholder="Enter responsibilities, one per line"></textarea>
@@ -219,7 +221,7 @@
           <label for="edit_role_title" class="form-label required">Title</label>
           <input type="text" id="edit_role_title" name="title" required class="form-control">
         </div>
-        
+
         <div class="form-group">
           <label for="edit_role_responsibilities">Responsibilities</label>
           <textarea id="edit_role_responsibilities" name="responsibilities" class="form-control" rows="8"></textarea>
@@ -257,7 +259,7 @@
             {% endfor %}
           </select>
         </div>
-        
+
         <div class="form-group">
           <label>
             <input type="checkbox" name="is_alternate" value="true">
@@ -273,7 +275,7 @@
             <option value="Approver">Approver</option>
           </select>
         </div>
-        
+
         <div class="form-group">
           <label for="assign_contact_info">Emergency Contact Info</label>
           <input type="text" id="assign_contact_info" name="contact_info" class="form-control" placeholder="e.g., Mobile: +1-555-0100">
@@ -311,7 +313,7 @@
             {% endfor %}
           </select>
         </div>
-        
+
         <div class="form-group">
           <label>
             <input type="checkbox" id="edit_is_alternate" name="is_alternate" value="true">
@@ -327,7 +329,7 @@
             <option value="Approver">Approver</option>
           </select>
         </div>
-        
+
         <div class="form-group">
           <label for="edit_assign_contact_info">Emergency Contact Info</label>
           <input type="text" id="edit_assign_contact_info" name="contact_info" class="form-control">

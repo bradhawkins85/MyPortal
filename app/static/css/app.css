@@ -117,8 +117,24 @@ details > * {
   --color-text: var(--hf-copy);
   --color-text-muted: var(--hf-muted);
   --color-accent: var(--hf-accent);
+  --color-text-primary: var(--hf-copy-strong);
+  --color-muted: var(--hf-muted);
+  --color-info: var(--hf-accent);
   --color-success: var(--hf-success);
   --color-danger: var(--hf-danger);
+  --color-error: var(--hf-danger);
+  --color-surface-2: var(--hf-panel-raised);
+  --color-surface-3: var(--hf-panel-raised);
+  --color-surface-muted: var(--hf-bg-sunken);
+  --color-background-secondary: var(--hf-bg-sunken);
+  /* Older names still used by a few pages. */
+  --text-muted: var(--hf-muted);
+  --border-color: var(--hf-line);
+  --border-muted: var(--hf-line);
+  --border-subtle: var(--hf-line-soft);
+  --surface-default: var(--hf-panel);
+  --surface-subtle: var(--hf-bg-sunken);
+  --radius-large: var(--hf-radius-lg);
   --space-compact: max(0.35rem, 5px);
   --space-compact-inline: max(0.45rem, 5px);
   --space-gap-tight: max(0.35rem, 5px);
@@ -730,6 +746,8 @@ body.navigation--top .menu {
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: row;
+  /* Every entry stays reachable: a menu wider than the screen wraps. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-gap-tight);
 }
@@ -791,12 +809,22 @@ body.navigation--top .menu__item--expanded > .menu__submenu {
   flex-direction: column;
 }
 
+body.navigation--top .menu__submenu--align-end {
+  right: 0;
+  left: auto;
+}
+
 /* Nested expandable items (e.g. Compliance Checks / Continuity grouped under
  * Security & Compliance) fly their sub-menus out to the side instead of
  * stacking them under the panel, so the panel keeps its original height. */
 body.navigation--top .menu__submenu .menu__item--expanded > .menu__submenu {
   top: 0;
   left: calc(100% + var(--space-gap-tight));
+}
+
+body.navigation--top .menu__submenu .menu__item--expanded > .menu__submenu--align-end {
+  right: calc(100% + var(--space-gap-tight));
+  left: auto;
 }
 
 /* The panel hosting those fly-outs must not clip them; overflow-y: auto would
@@ -850,11 +878,6 @@ body.navigation--top .layout__header {
   body.navigation--top .sidebar__logout-form,
   body.navigation--top .sidebar__footer {
     display: none;
-  }
-
-  body.navigation--top .menu {
-    overflow-x: auto;
-    scrollbar-width: thin;
   }
 
   body.navigation--top .layout__mobile-toggle {
@@ -2058,8 +2081,8 @@ button.header-title-menu__link,
 }
 
 /* Link-styled actions in the header bar look like buttons, never links. */
-.layout__header a.button,
-.layout__header a.button:hover {
+a.button,
+a.button:hover {
   text-decoration: none;
 }
 
@@ -3508,6 +3531,8 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
 
 .admin-grid {
   display: grid;
+  /* minmax(0, …) lets a wide table scroll inside its card on small screens. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2rem;
 }
 
@@ -3553,7 +3578,7 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
 
 @media (max-width: 1080px) {
   .admin-grid--columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3567,7 +3592,9 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   margin-left: auto;
 }
 
-.table-wrapper {
+.table-wrapper,
+.table-responsive {
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -3650,35 +3677,6 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   .tickets-table {
     min-width: 0;
   }
-
-  .tickets-table__column--select,
-  .tickets-table__cell--select,
-  .tickets-table__column--status,
-  .tickets-table__cell--status,
-  .tickets-table__column--priority,
-  .tickets-table__cell--priority,
-  .tickets-table__column--company,
-  .tickets-table__cell--company,
-  .tickets-table__column--assigned,
-  .tickets-table__cell--assigned,
-  .tickets-table__column--updated,
-  .tickets-table__cell--updated {
-    display: none;
-  }
-
-  .tickets-table__cell--subject {
-    white-space: normal;
-  }
-
-  .tickets-table__cell--subject a {
-    display: inline-block;
-    max-width: 100%;
-    white-space: normal;
-  }
-
-  .tickets-table__cell--id {
-    white-space: nowrap;
-  }
 }
 
 .table th,
@@ -3692,22 +3690,19 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 720px) {
-  .table-wrapper {
-    overflow-x: visible;
-  }
-
+/* Phones: a table that is wider than the screen scrolls sideways inside its
+ * wrapper, so no column is ever cut off. Everyday lists opt into stacked cards
+ * instead with .table--stack-mobile. */
+@media (max-width: 640px) {
   .table {
     min-width: 0;
-    width: 100%;
-    max-width: 100%;
   }
 
   .table th,
   .table td {
     white-space: normal;
-    word-break: break-word;
-    padding: var(--space-gap-tight) var(--space-gap-tight);
+    overflow-wrap: break-word;
+    padding: var(--space-gap-tight);
   }
 }
 
@@ -3724,7 +3719,8 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   border-bottom-color: var(--hf-line);
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
+  /* Long headings wrap before the table has to scroll sideways. */
+  white-space: normal;
 }
 
 .table th:hover {
@@ -4863,6 +4859,8 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
 }
 
 .timeline__action {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: rgba(148, 163, 184, 0.9);
   font-size: 0.95rem;
 }
@@ -6220,7 +6218,8 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   font-weight: 600;
 }
 
-.alert--error {
+.alert--error,
+.alert--danger {
   background: rgba(248, 113, 113, 0.2);
   border: 1px solid rgba(248, 113, 113, 0.4);
   color: #fecaca;
@@ -7819,11 +7818,17 @@ body:has(.stf-modal.is-visible) {
 
 .empty-state {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 240px;
-  color: rgba(148, 163, 184, 0.85);
+  gap: var(--space-gap-base);
+  color: var(--hf-muted);
   font-weight: 500;
+}
+
+.empty-state > :where(h2, h3, h4, p) {
+  margin: 0;
+  max-width: 60ch;
 }
 
 .form-field--checkbox {
@@ -7986,18 +7991,18 @@ body:has(.stf-modal.is-visible) {
 
 .management {
   display: grid;
-  grid-template-columns: minmax(240px, 280px) 1fr;
+  grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
 }
 
 .management--single {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 960px) {
   .management {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .management__sidebar {
     order: 2;
@@ -15046,8 +15051,7 @@ input.form-checkbox {
 /* Empty State */
 .empty-state {
   text-align: center;
-  padding: 3rem 1.5rem;
-  color: #94a3b8;
+  padding: 2rem 1.5rem;
 }
 
 .empty-state-icon {
@@ -15266,6 +15270,17 @@ input.form-checkbox {
   top: 0;
 }
 
+/* Links without their own colour use the accent instead of the browser's
+   default blue and purple, which are unreadable on the dark panels. :where()
+   keeps the specificity at zero so any component rule still wins. */
+:where(a:any-link) {
+  color: var(--hf-accent);
+}
+
+:where(a:any-link:hover) {
+  color: var(--hf-accent-strong);
+}
+
 /* Ensure all interactive elements have visible focus */
 button:focus-visible,
 a:focus-visible,
@@ -15307,6 +15322,11 @@ textarea:focus-visible,
 }
 
 /* User permissions modal styles */
+.modal__content--wide {
+  width: min(92vw, 56rem);
+  max-width: 56rem;
+}
+
 .modal__content--large {
   width: 90vw;
   max-width: 1200px;
@@ -15478,6 +15498,8 @@ textarea:focus-visible,
     align-items: flex-start;
     gap: var(--space-gap-tight);
     text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .table--stack-mobile td[data-label]::before {
@@ -15489,9 +15511,36 @@ textarea:focus-visible,
     word-break: break-word;
   }
 
+  .table--stack-mobile td > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .table--stack-mobile td:not([data-label]) {
     justify-content: flex-start;
     text-align: left;
+  }
+
+  .table--stack-mobile td[colspan] {
+    display: block;
+    text-align: center;
+  }
+
+  .table--stack-mobile td.is-hidden,
+  .table--stack-mobile td[hidden],
+  .table--stack-mobile tr[hidden] {
+    display: none;
+  }
+
+  /* The cell that names the record heads the card. */
+  .table--stack-mobile td[data-mobile-title] {
+    display: block;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .table--stack-mobile td[data-mobile-title]::before {
+    content: none;
   }
 
   .table--stack-mobile td.table__actions,
@@ -15710,6 +15759,17 @@ a.stat-strip__stat:focus-visible {
   background: linear-gradient(135deg, rgba(239, 68, 68, 0.7), rgba(220, 38, 38, 0.6));
 }
 
+/* Table pills stay on one line. */
+.table .status,
+.table .badge {
+  white-space: nowrap;
+}
+
+.ticket-priority {
+  text-transform: capitalize;
+}
+
+.stat-strip__stat--zero::before,
 .stat-strip__stat--neutral::before {
   background: linear-gradient(135deg, rgba(148, 163, 184, 0.4), rgba(100, 116, 139, 0.3));
 }
@@ -16373,6 +16433,7 @@ a.stat-strip__stat:focus-visible {
 .query-schema__table-toggle { margin: 0; }
 .query-schema__table-name { flex: 1; min-width: 0; }
 .query-schema__column { display: flex; align-items: center; gap: .35rem; padding: .35rem .3rem .35rem 1.8rem; cursor: pointer; }
+.query-schema__column span { min-width: 0; overflow-wrap: anywhere; }
 .query-schema__column small { margin-left: auto; color: var(--color-text-muted, #94a3b8); }
 .query-canvas { padding: 1rem; background-image: radial-gradient(rgba(148,163,184,.18) 1px, transparent 1px); background-size: 18px 18px; }
 .query-canvas__toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
@@ -21769,10 +21830,6 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 
-.empty-state {
-  color: var(--hf-muted);
-}
-
 /* Header action menus: clearer hover and focus states. */
 .header-menu__item:hover,
 .header-menu__item:focus-visible {
@@ -24128,12 +24185,6 @@ a.sch-item__company:focus-visible {
 .shop-admin-workspace .card,
 .subscriptions-workspace .ce-panels > * {
   min-width: 0;
-}
-
-.subscriptions-workspace .table-responsive,
-.shop-admin-workspace .table-wrapper {
-  max-width: 100%;
-  overflow-x: auto;
 }
 
 /* Microsoft sign-in (company edit) */
@@ -26762,4 +26813,243 @@ body.hol-modal-open {
   .asset-power__tick:nth-child(even) {
     display: none;
   }
+}
+
+/* --- Standalone message: a page shown without the portal layout ------------ */
+
+.standalone-message {
+  max-width: 34rem;
+  margin: 15vh auto 0;
+}
+
+/* --- View switch: two or more views of the same page ----------------------- */
+
+.view-switch {
+  display: inline-flex;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-bg-sunken);
+}
+
+.view-switch__option {
+  padding: 0.25rem 0.75rem;
+  border-radius: calc(var(--hf-radius-sm) - 0.125rem);
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.view-switch__option:hover {
+  color: var(--hf-copy-strong);
+}
+
+.view-switch__option[aria-current='page'] {
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-strong);
+}
+
+/* --- Callout: a short boxed note inside a form or card ---------------------- */
+
+.callout {
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-left: 3px solid var(--hf-accent);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-bg-sunken);
+}
+
+.callout > :where(:first-child) {
+  margin-top: 0;
+}
+
+.callout > :where(:last-child) {
+  margin-bottom: 0;
+}
+
+.callout__title {
+  font-weight: 600;
+}
+
+.callout--success {
+  border-left-color: var(--hf-success);
+}
+
+.callout--warning {
+  border-left-color: var(--hf-warning);
+}
+
+.callout--danger {
+  border-left-color: var(--hf-danger);
+}
+
+/* --- Scheduled tasks calendar ------------------------------------------------ */
+
+.cron-calendar {
+  display: grid;
+  gap: var(--space-gap-roomy);
+}
+
+.cron-calendar__legend,
+.cron-calendar__schedule,
+.cron-calendar__repeating {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cron-calendar__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+}
+
+.cron-calendar__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.cron-calendar__key {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 0.2rem;
+}
+
+.cron-calendar__key--run {
+  background: var(--hf-accent);
+}
+
+.cron-calendar__key--free {
+  border: 1px dashed var(--hf-success);
+}
+
+.cron-calendar__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  gap: var(--space-gap-base);
+  align-items: start;
+}
+
+.cron-calendar__grid--list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+}
+
+.cron-calendar__grid--day {
+  grid-template-columns: minmax(0, 44rem);
+}
+
+.cron-calendar__day {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--hf-line-soft);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+}
+
+.cron-calendar__day--today {
+  border-color: var(--hf-accent);
+}
+
+.cron-calendar__day-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+  margin: 0;
+  padding: var(--space-gap-base);
+  border-bottom: 1px solid var(--hf-line-soft);
+  font-size: 0.9rem;
+}
+
+.cron-calendar__day-header small {
+  color: var(--hf-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.cron-calendar__today {
+  margin-left: 0.4rem;
+  color: var(--hf-accent);
+  font-size: 0.75rem;
+}
+
+.cron-calendar__schedule {
+  display: grid;
+  gap: 0.25rem;
+  padding: var(--space-gap-tight);
+}
+
+.cron-calendar__event {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.4rem 0.5rem;
+  border-left: 3px solid var(--hf-accent);
+  border-radius: 0.25rem;
+  background: var(--hf-panel);
+  color: var(--hf-copy);
+  font-size: 0.8rem;
+  text-decoration: none;
+}
+
+.cron-calendar__event:hover {
+  background: var(--hf-panel-raised);
+  color: var(--hf-copy-strong);
+}
+
+.cron-calendar__event time {
+  color: var(--hf-accent-strong);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.cron-calendar__event strong {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cron-calendar__event > span:not(.scf-chip) {
+  color: var(--hf-muted);
+  font-size: 0.75rem;
+}
+
+.cron-calendar__event .scf-chip {
+  justify-self: start;
+}
+
+.cron-calendar__free {
+  display: grid;
+  padding: 0.35rem 0.5rem;
+  border: 1px dashed color-mix(in srgb, var(--hf-success) 55%, transparent);
+  border-radius: 0.25rem;
+  color: var(--hf-success);
+  font-size: 0.75rem;
+}
+
+.cron-calendar__free span,
+.cron-calendar__none {
+  color: var(--hf-muted);
+}
+
+.cron-calendar__none {
+  margin: 0;
+  padding: var(--space-gap-base);
+  font-size: 0.8rem;
+}
+
+.cron-calendar__repeating {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-gap-base);
+}
+
+.cron-calendar__repeating .cron-calendar__event {
+  height: 100%;
+  box-sizing: border-box;
 }

@@ -11,12 +11,54 @@ from typing import Awaitable, Callable, Deque, Dict, Iterable
 from fastapi import Request
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.logging import log_warning
 from app.security.client_ip import get_client_ip
 from app.services import rate_limit_store
+
+
+def _rate_limited_response(
+    request: Request, *, detail: str, retry_after: float | None, retry_seconds: int
+) -> Response:
+    """Tell people in plain words, and scripts in JSON, to slow down.
+
+    The page is self-contained: rendering the portal layout would load the
+    user and menu from the database for a request that was just refused.
+    """
+
+    headers = {"Retry-After": str(retry_seconds)}
+    accept = (request.headers.get("accept") or "").lower()
+    wants_page = (
+        request.method in {"GET", "HEAD"}
+        and "text/html" in accept
+        and "application/json" not in accept
+        and not request.url.path.startswith("/api/")
+    )
+    if not wants_page:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": detail, "retry_after": retry_after},
+            headers=headers,
+        )
+    wait = "a second" if retry_seconds <= 1 else f"{retry_seconds} seconds"
+    return HTMLResponse(
+        status_code=429,
+        headers={**headers, "Cache-Control": "no-store"},
+        content=(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            "<title>Too many requests</title>"
+            '<link rel="stylesheet" href="/static/css/app.css"></head>'
+            '<body><main class="card card--panel standalone-message">'
+            '<h1 class="card__title">Too many pages at once</h1>'
+            f"<p>MyPortal has had a lot of requests from you in a short time. Wait {wait}, "
+            "then refresh this page. Nothing you saved has been lost.</p>"
+            '<p><a class="button" href="">Try again</a></p>'
+            "</main></body></html>"
+        ),
+    )
 
 
 class SimpleRateLimiter:
@@ -184,12 +226,11 @@ class RateLimiterMiddleware:
                 path=path,
                 retry_after=retry_after,
             )
-            response = JSONResponse(
-                status_code=429,
-                content={"detail": "Rate limit exceeded", "retry_after": retry_after},
-                headers={
-                    "Retry-After": f"{int(retry_after or self.rate_limiter.window_seconds)}",
-                },
+            response = _rate_limited_response(
+                request,
+                detail="Rate limit exceeded",
+                retry_after=retry_after,
+                retry_seconds=int(retry_after or self.rate_limiter.window_seconds),
             )
             await response(scope, receive, send)
             return
@@ -231,15 +272,11 @@ class EndpointRateLimiterMiddleware:
                 endpoint=reason,
                 retry_after=retry_after,
             )
-            response = JSONResponse(
-                status_code=429,
-                content={
-                    "detail": f"Rate limit exceeded for {reason}",
-                    "retry_after": retry_after,
-                },
-                headers={
-                    "Retry-After": f"{int(retry_after or 60)}",
-                },
+            response = _rate_limited_response(
+                request,
+                detail=f"Rate limit exceeded for {reason}",
+                retry_after=retry_after,
+                retry_seconds=int(retry_after or 60),
             )
             await response(scope, receive, send)
             return

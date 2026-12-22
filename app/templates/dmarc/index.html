@@ -33,7 +33,7 @@
     {'label': 'Aligned DKIM pass', 'value': metrics.dkim_pass or 0, 'variant': 'warning'}
     ,{'label': 'Forensic failures (RUF)', 'value': metrics.forensic_reports or 0, 'variant': 'danger'}
   ], total=metrics.total_messages or 0, total_label='Total messages') }}
-  <p class="status-pill status-pill--info">Authentication results are distinct from DMARC alignment.</p>
+  <p class="text-muted">Authentication results are distinct from DMARC alignment.</p>
 </section>
 {% if (metrics.total_messages or 0) > 0 %}
 <section class="card"><h2>Disposition statistics</h2>

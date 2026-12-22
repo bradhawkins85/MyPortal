@@ -1227,3 +1227,8 @@
   padding-bottom: var(--space-gap-base, 0.5rem);
   border-bottom: 1px solid var(--hf-line-soft, rgba(148, 163, 184, 0.12));
 }
+
+.bcp-page .contact-item a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

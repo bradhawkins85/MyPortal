@@ -1,0 +1,7 @@
+{
+  "guid": "43f3895e-94de-4fed-bbde-f07360cafde8",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Improvement",
+  "summary": "The left menu is now the default for new users, with new Scheduling & Projects and Monitoring sections so no link sits loose at the bottom. The top menu wraps onto extra lines instead of running off the screen.",
+  "content_hash": "ce5b780b9242ad46f27bcdb6bb412146889922956d1ae186a410170e03e1315b"
+}

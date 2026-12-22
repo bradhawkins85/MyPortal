@@ -41,100 +41,102 @@
     <div class="alert alert--success" role="status">{{ success_message }}</div>
     {% endif %}
     <div class="subscriptions-table">
-        <table>
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Product</th>
-                    <th>Category</th>
-                    <th>Vendor</th>
-                    <th>Customer</th>
-                    <th>Quantity</th>
-                    <th>Start Date</th>
-                    <th>End Date</th>
-                    <th>Status</th>
-                    <th>Price</th>
-                    <th>Auto-Renew</th>
-                    {% if is_super_admin %}
-                    <th>Actions</th>
-                    {% endif %}
-                </tr>
-            </thead>
-            <tbody>
-                {% if subscriptions %}
-                    {% for sub in subscriptions %}
-                    <tr>
-                        <td><code>{{ sub.id[:8] }}</code></td>
-                        <td>{{ sub.product_name or sub.external_name or 'N/A' }}{% if sub.external_sku %}<br><small>{{ sub.external_sku }}</small>{% endif %}</td>
-                        <td>{{ sub.category_name or 'N/A' }}</td>
-                        <td>{{ sub.vendor or 'MyPortal' }}{% if sub.reminder_only %}<br><span class="badge">Reminder only</span>{% endif %}</td>
-                        <td>Company #{{ sub.customer_id }}</td>
-                        <td>{{ sub.quantity }}{% if sub.voice_monitor_contract %} monitored number{% if sub.quantity != 1 %}s{% endif %}<br><small>{{ sub.voice_monitor_contract.included_attempts }} calls/month included</small>{% endif %}</td>
-                        <td>{{ sub.start_date }}</td>
-                        <td>{{ sub.display_end_date or '—' }}</td>
-                        <td>
-                            <span class="badge badge-{{ sub.status }}">
-                                {{ sub.status }}
-                            </span>
-                        </td>
-                        <td>
-                            {% if sub.prorated_price %}
-                                ${{ sub.prorated_price }}
-                                <span class="text-muted">(prorated from ${{ sub.unit_price }})</span>
-                            {% else %}
-                                ${{ sub.unit_price }}
-                            {% endif %}
-                            {% if sub.voice_monitor_contract %}<br><small>per number; overage ${{ sub.voice_monitor_contract.attempt_overage_price }}/attempt + ${{ sub.voice_monitor_contract.connected_minute_price }}/minute; transcription ${{ sub.voice_monitor_contract.transcription_surcharge }}/completed call</small>{% endif %}
-                        </td>
-                        <td>
-                            {% if sub.auto_renew %}
-                                <span class="text-success">✓</span>
-                            {% else %}
-                                <span class="text-muted">—</span>
-                            {% endif %}
-                        </td>
-                        {% if is_super_admin %}
-                        <td class="table__actions">
-                            <details class="header-title-menu__dropdown" data-header-menu>
-                                <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
-                                    Actions
-                                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon">
-                                        <path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" />
-                                    </svg>
-                                    <span class="visually-hidden">Toggle row actions menu</span>
-                                </summary>
-                                <ul class="header-title-menu__list" role="menu">
-                                    <li class="header-title-menu__item" role="none">
-                                        <button
-                                            type="button"
-                                            class="header-title-menu__link"
-                                            role="menuitem"
-                                            onclick="editSubscription({{ sub.id | tojson | forceescape }}, {{ sub.status | tojson | forceescape }}, {{ sub.auto_renew | tojson | forceescape }})"
-                                        >Edit</button>
-                                    </li>
-                                    <li class="header-title-menu__item" role="none">
-                                        <button
-                                            type="button"
-                                            class="header-title-menu__link header-title-menu__link--danger"
-                                            role="menuitem"
-                                            onclick="deleteSubscription({{ sub.id | tojson | forceescape }})"
-                                        >Delete</button>
-                                    </li>
-                                </ul>
-                            </details>
-                        </td>
-                        {% endif %}
-                    </tr>
-                    {% endfor %}
-                {% else %}
-                    <tr>
-                        <td colspan="{% if is_super_admin %}12{% else %}11{% endif %}" class="text-center text-muted">
-                            No subscriptions found
-                        </td>
-                    </tr>
-                {% endif %}
-            </tbody>
-        </table>
+        <div class="table-wrapper">
+          <table>
+              <thead>
+                  <tr>
+                      <th>ID</th>
+                      <th>Product</th>
+                      <th>Category</th>
+                      <th>Vendor</th>
+                      <th>Customer</th>
+                      <th>Quantity</th>
+                      <th>Start Date</th>
+                      <th>End Date</th>
+                      <th>Status</th>
+                      <th>Price</th>
+                      <th>Auto-Renew</th>
+                      {% if is_super_admin %}
+                      <th>Actions</th>
+                      {% endif %}
+                  </tr>
+              </thead>
+              <tbody>
+                  {% if subscriptions %}
+                      {% for sub in subscriptions %}
+                      <tr>
+                          <td><code>{{ sub.id[:8] }}</code></td>
+                          <td>{{ sub.product_name or sub.external_name or 'N/A' }}{% if sub.external_sku %}<br><small>{{ sub.external_sku }}</small>{% endif %}</td>
+                          <td>{{ sub.category_name or 'N/A' }}</td>
+                          <td>{{ sub.vendor or 'MyPortal' }}{% if sub.reminder_only %}<br><span class="badge">Reminder only</span>{% endif %}</td>
+                          <td>Company #{{ sub.customer_id }}</td>
+                          <td>{{ sub.quantity }}{% if sub.voice_monitor_contract %} monitored number{% if sub.quantity != 1 %}s{% endif %}<br><small>{{ sub.voice_monitor_contract.included_attempts }} calls/month included</small>{% endif %}</td>
+                          <td>{{ sub.start_date }}</td>
+                          <td>{{ sub.display_end_date or '—' }}</td>
+                          <td>
+                              <span class="badge badge-{{ sub.status }}">
+                                  {{ sub.status }}
+                              </span>
+                          </td>
+                          <td>
+                              {% if sub.prorated_price %}
+                                  ${{ sub.prorated_price }}
+                                  <span class="text-muted">(prorated from ${{ sub.unit_price }})</span>
+                              {% else %}
+                                  ${{ sub.unit_price }}
+                              {% endif %}
+                              {% if sub.voice_monitor_contract %}<br><small>per number; overage ${{ sub.voice_monitor_contract.attempt_overage_price }}/attempt + ${{ sub.voice_monitor_contract.connected_minute_price }}/minute; transcription ${{ sub.voice_monitor_contract.transcription_surcharge }}/completed call</small>{% endif %}
+                          </td>
+                          <td>
+                              {% if sub.auto_renew %}
+                                  <span class="text-success">✓</span>
+                              {% else %}
+                                  <span class="text-muted">—</span>
+                              {% endif %}
+                          </td>
+                          {% if is_super_admin %}
+                          <td class="table__actions">
+                              <details class="header-title-menu__dropdown" data-header-menu>
+                                  <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
+                                      Actions
+                                      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon">
+                                          <path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" />
+                                      </svg>
+                                      <span class="visually-hidden">Toggle row actions menu</span>
+                                  </summary>
+                                  <ul class="header-title-menu__list" role="menu">
+                                      <li class="header-title-menu__item" role="none">
+                                          <button
+                                              type="button"
+                                              class="header-title-menu__link"
+                                              role="menuitem"
+                                              onclick="editSubscription({{ sub.id | tojson | forceescape }}, {{ sub.status | tojson | forceescape }}, {{ sub.auto_renew | tojson | forceescape }})"
+                                          >Edit</button>
+                                      </li>
+                                      <li class="header-title-menu__item" role="none">
+                                          <button
+                                              type="button"
+                                              class="header-title-menu__link header-title-menu__link--danger"
+                                              role="menuitem"
+                                              onclick="deleteSubscription({{ sub.id | tojson | forceescape }})"
+                                          >Delete</button>
+                                      </li>
+                                  </ul>
+                              </details>
+                          </td>
+                          {% endif %}
+                      </tr>
+                      {% endfor %}
+                  {% else %}
+                      <tr>
+                          <td colspan="{% if is_super_admin %}12{% else %}11{% endif %}" class="text-center text-muted">
+                              No subscriptions found
+                          </td>
+                      </tr>
+                  {% endif %}
+              </tbody>
+          </table>
+        </div>
     </div>
 
     <div class="stats">

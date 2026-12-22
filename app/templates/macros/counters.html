@@ -30,6 +30,10 @@
 
 {% macro _stat_tile(label, value, variant='neutral', href=None, title=None, extra_class='', attrs=None) -%}
   {%- set tag = 'a' if href else 'div' -%}
+  {#- Nothing overdue is good news: a zero never wears a warning colour. -#}
+  {%- if variant in ('warning', 'danger', 'degraded', 'partial_outage', 'outage') and value | string == '0' -%}
+    {%- set variant = 'zero' -%}
+  {%- endif -%}
   <{{ tag }} class="stat-strip__stat stat-strip__stat--{{ variant }}{% if extra_class %} {{ extra_class }}{% endif %}"
     {%- if href %} href="{{ href }}"{% endif -%}
     {%- if title %} title="{{ title }}"{% endif -%}

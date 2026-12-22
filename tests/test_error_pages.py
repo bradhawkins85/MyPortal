@@ -164,3 +164,81 @@ async def test_http_exception_logs_generated_error_reference_for_html_pages(monk
     assert logged["error_reference"] == rendered["error_reference"]
     assert rendered["status_code"] == 404
     assert rendered["title"] == "Page not found"
+
+
+def _browser_request(path: str, accept: str = "text/html", method: str = "GET") -> Request:
+    request = _make_request(path=path, query_string="")
+    request.scope["method"] = method
+    request.scope["headers"] = [(b"accept", accept.encode())]
+    return Request(request.scope)
+
+
+@pytest.mark.parametrize(
+    ("path", "accept", "expected"),
+    [
+        ("/nope", "text/html,application/xhtml+xml", True),
+        ("/api/nope", "text/html", False),
+        ("/static/nope.js", "text/html", False),
+        ("/nope", "*/*", False),
+        ("/nope", "application/json", False),
+    ],
+)
+def test_only_browser_page_requests_get_an_error_page(path, accept, expected):
+    assert main._is_browser_page_request(_browser_request(path, accept)) is expected
+
+
+@pytest.mark.anyio
+async def test_unknown_address_shows_the_error_page_to_browsers_only(monkeypatch):
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    async def fake_render_error_page(_request: Request, **kwargs):
+        return SimpleNamespace(headers={}, rendered=kwargs)
+
+    monkeypatch.setattr(main, "_render_error_page", fake_render_error_page)
+    missing = StarletteHTTPException(status_code=404)
+
+    page = await main.handle_routing_exception(_browser_request("/nope"), missing)
+    assert page.rendered["title"] == "Page not found"
+
+    api = await main.handle_routing_exception(_browser_request("/api/nope"), missing)
+    assert api.status_code == 404
+    assert api.media_type == "application/json"
+
+
+@pytest.mark.anyio
+async def test_invalid_address_shows_a_page_without_echoing_the_input(monkeypatch):
+    from fastapi.exceptions import RequestValidationError
+
+    rendered: dict[str, object] = {}
+
+    async def fake_render_error_page(_request: Request, **kwargs):
+        rendered.update(kwargs)
+        return SimpleNamespace(headers={})
+
+    monkeypatch.setattr(main, "_render_error_page", fake_render_error_page)
+    error = RequestValidationError(
+        [{"type": "int_parsing", "loc": ("path", "id"), "msg": "Input should be a valid integer", "input": "hunter2"}]
+    )
+
+    await main.handle_request_validation_error(_browser_request("/processes/abc"), error)
+
+    assert rendered["status_code"] == 422
+    assert "hunter2" not in str(rendered["detail"])
+
+
+def test_rate_limited_pages_are_readable_and_api_stays_json():
+    from app.security.rate_limiter import _rate_limited_response
+
+    page = _rate_limited_response(
+        _browser_request("/assets"), detail="Rate limit exceeded", retry_after=4.0, retry_seconds=4
+    )
+    assert page.status_code == 429
+    assert page.media_type == "text/html"
+    assert b"4 seconds" in page.body
+    assert page.headers["retry-after"] == "4"
+
+    for request in (_browser_request("/api/assets"), _browser_request("/assets", method="POST")):
+        response = _rate_limited_response(
+            request, detail="Rate limit exceeded", retry_after=4.0, retry_seconds=4
+        )
+        assert response.media_type == "application/json"

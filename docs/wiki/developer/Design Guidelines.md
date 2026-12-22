@@ -692,6 +692,15 @@ Use the `counter_strip` Jinja macro from `templates/macros/counters.html`:
 Each item: `{"label": str, "value": int|str, "variant": str}`. Variants mirror
 the status-pill names. Emits `.stat-strip` / `.stat` markup.
 
+A zero is good news, so the macro draws a warning or danger counter in neutral
+colours when its value is 0. Pass the real variant and let the macro decide.
+
+#### View switch
+
+When one set of records has two views (a list and a calendar), keep one menu
+entry and put a `.view-switch` in the page header, first in the toolbar. See
+`templates/admin/_scheduled_tasks_views.html`.
+
 ### Tables
 
 Every data table follows the shape below. On a page whose main content is

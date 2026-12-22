@@ -445,17 +445,19 @@
       if (!headerRow) {
         return [];
       }
+      const stacked = this.table.classList.contains('table--stack-mobile');
       return Array.from(headerRow.children).map((header, index) => {
         const explicit = (header.getAttribute('data-mobile-priority') || '').toLowerCase();
         let priority;
-        if (explicit === 'essential' || explicit === 'supporting') {
+        if (stacked) {
+          // A stacked card has room for every column.
+          priority = 'essential';
+        } else if (explicit === 'essential' || explicit === 'supporting') {
           priority = explicit;
-        } else if (header.classList.contains('table__actions')) {
-          priority = 'essential';
-        } else if (index < 2) {
-          priority = 'essential';
         } else {
-          priority = 'supporting';
+          // A wide table scrolls sideways; only a column the page marks as
+          // supporting is dropped.
+          priority = 'essential';
         }
         header.dataset.mobilePriority = priority;
         return { index, priority };

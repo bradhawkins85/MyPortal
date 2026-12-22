@@ -1,24 +1,28 @@
 # Left Menu
 
-The left menu is grouped into collapsible sections by default. Each person only
+The menu sits down the left side of the page by default and is grouped into
+collapsible sections. You can move it to the top of the page in **My Profile →
+Left menu**; the top menu wraps onto extra lines when it runs out of room. Each person only
 sees the links their role allows, and a section with nothing in it for that
 person is not shown.
 
 | Position | Entry |
 | --- | --- |
 | Top | Dashboard, Search, Notifications, Chat |
-| Support | Tickets, Issue tracker, Service status, Knowledge base, Documentation search, Forms, Help |
-| Sales & Billing | Shop, Quotes, Orders, Invoices, Subscriptions, Marketing |
+| Support | Tickets, Service catalog, Issue tracker, SMS, Satisfaction, Service status, Knowledge base, Downloads, Documentation search, Forms, Help |
+| Scheduling & Projects | Schedule, On call, Projects, Changes, Utilisation |
+| Sales & Billing | Shop, Quotes, Orders, Invoices, Prepaid hours, Subscriptions, Agreements, Marketing |
 | Office 365 | Office 365 tools (unchanged) |
-| Assets & Network | Assets, Network Devices, IPAM, Racks, Websites, Expirations |
-| Company | Staff, Processes, Shared credentials, Voice Monitor |
-| Security & Compliance | Compliance, Compliance Checks, Continuity, Windows Defender, DMARC reports |
+| Assets & Network | Assets, Applications, Network Devices, IPAM, Racks, Network map, Backups, Websites, Expirations |
+| Monitoring | Remote monitoring pages and Health checks |
+| Company | Staff, Processes, Talk contacts, Shared credentials, Voice Monitor |
+| Security & Compliance | Compliance, Compliance Checks, Continuity, Windows Defender, Shodan, DMARC reports |
 | Reports | Reports, Reporting, Backup Summary |
 | — | My Profile |
-| Administration | Companies, Users, Roles, Sessions, Impersonation, Approvals, API Keys, Modules, Feature Packs, Tray Settings |
-| Automation & AI | Scheduled Tasks, Schedule, Webhook Monitor, Message Templates, Holidays, RAG Index, AI Quality, AI Tag Synonyms |
+| Administration | Companies, Tags, Client onboarding, Users, Roles, Sessions, Impersonation, Anonymisation, Approvals, Custom forms, API Keys, Modules, Feature Packs, System updates, Fail2ban, Shodan settings, Environment check, Tray |
+| Automation & AI | Scheduled Tasks (with its calendar view), Webhook Monitor, Message Templates, Holidays, RAG Index, AI Quality, LLM usage, AI Tag Synonyms |
 | Calls & Voice | Calls, Call Recordings, Voice Monitor settings |
-| Logs & History | Backup History, Change Log, Audit Trail |
+| Logs & History | Required logs, Backup History, Change Log, Audit Trail |
 
 Sections open automatically when they contain the current page, and the menu
 remembers which sections you opened in that browser. A collapsed section shows
@@ -48,4 +52,7 @@ Open **My Profile → Left menu** to change your layout:
 Everyone who has never saved a custom menu gets the grouped layout. Some people
 saved a menu before groups existed, so it holds only an order and hidden links.
 Those people get the grouped layout too, and the links they hid stay hidden.
-Menus that already contain custom groups are kept exactly as they were saved.
+Menus that already contain custom groups keep them. If your menu still uses the
+default sections, a section added in an update appears after the one it follows
+in the table above, unless you have already placed one of its links yourself.
+Your choice of left or top menu is always kept.

@@ -1,0 +1,7 @@
+{
+  "guid": "0a455103-bd9d-4298-928e-ea69ae9a808e",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Fix",
+  "summary": "Mistyped addresses, expired links and too many requests now show a clear page with a way back instead of raw code.",
+  "content_hash": "960cadf185ee216a0fd6e51de3f6835fa35798a7ce608238be41e154448664ab"
+}

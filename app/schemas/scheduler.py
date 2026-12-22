@@ -115,6 +115,10 @@ class ScheduledTaskCalendarEventResponse(BaseModel):
     start: datetime
     url: str
     last_status: str | None = Field(default=None, serialization_alias="lastStatus")
+    repeating: bool = Field(
+        default=False,
+        description="True when this entry stands for a task that runs many times that day (group_repeating only).",
+    )
 
     model_config = {
         "populate_by_name": True,
