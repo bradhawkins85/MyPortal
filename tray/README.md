@@ -127,7 +127,7 @@ It **must be built on the target platform** (electron-builder constraint). The m
 # myportal-tray-chat.exe executable and persistent Electron runtime files
 make build-chat-shell-win
 
-# On a macOS host — produces dist/darwin/myportal-tray-chat.app
+# On a macOS host — produces dist/darwin/myportal-tray-chat-darwin-{amd64,arm64}.zip
 make build-chat-shell-mac
 ```
 
@@ -184,11 +184,11 @@ the PFX, password, base64 file, or generated certificate to this repository.
 # building on Linux/macOS, see wixtoolset/issues#7154). The Makefile
 # automatically passes `-acceptEula wix7` to satisfy the FireGiant OSMF
 # EULA (https://docs.firegiant.com/wix/osmf/).
-# The chat shell is not part of the MSI; see "Windows chat app download".
+# The chat shell is not part of the MSI; see "Chat app download".
 make build-msi          # produces dist/windows/myportal-tray.msi
 
 # macOS .pkg (requires pkgbuild/productbuild — macOS only)
-# Requires dist/darwin/myportal-tray-chat.app from build-chat-shell-mac.
+# The chat shell is not part of the pkg or DMG; see "Chat app download".
 make build-pkg          # produces dist/darwin/myportal-tray.pkg
 
 # macOS .dmg wrapping the .pkg (requires hdiutil — macOS only)
@@ -221,7 +221,7 @@ three-tier launch strategy:
 
 | Tier | Method | Isolation |
 |------|--------|-----------|
-| 1 | **Dedicated chat shell** (`myportal-tray-chat`) | Full — Electron `persist:myportal-tray-chat` session partition, completely separate from all browsers; on Windows the tray service downloads it when chat is enabled (see below) |
+| 1 | **Dedicated chat shell** (`myportal-tray-chat`) | Full — Electron `persist:myportal-tray-chat` session partition, completely separate from all browsers; the tray service downloads it when chat is enabled (see below) |
 | 2 | Chromium-based browser in `--app=` mode with `--user-data-dir` isolation | Partial — separate profile but same browser binary |
 | 3 | Default system browser | None — shares user's browser session |
 
@@ -232,17 +232,23 @@ controls this behaviour:
 |-------|-----------|
 | `""` / `"app"` (default) | Try tier 1 → 2 → 3 in order |
 | `"browser"` | Skip directly to tier 3 (rollout safety valve) |
-| `"shell"` | Use tier 1. On Windows, tier 2 is used until the chat shell has been downloaded; macOS warns and aborts if it is absent |
+| `"shell"` | Same order as `"app"`: tiers 2 and 3 are used only until the chat shell has been downloaded |
 
 The chat shell binary is installed to:
 - **Windows**: `%ProgramFiles%\MyPortalTray\chat-app\<build>\myportal-tray-chat.exe`, with `chat-app\current.json` naming the build in use
-- **macOS**: `/Library/MyPortal/Tray/myportal-tray-chat.app/Contents/MacOS/myportal-tray-chat`
+- **macOS**: `/Library/MyPortal/Tray/chat-app/<build>/myportal-tray-chat.app`, with `chat-app/current.json` naming the build in use
 
-### Windows chat app download
+### Chat app download
 
-The MSI does not include the chat shell, which made up most of its size. The
-*Build MSI* workflow publishes it as `myportal-tray-chat-windows.zip`, signed
-like every other release asset, and MyPortal caches it with the installers.
+The MSI, pkg and DMG do not include the chat shell, which made up most of their
+size. The release workflows publish it separately, signed like every other
+release asset, and MyPortal caches it with the installers:
+
+| Device | Asset |
+|---|---|
+| Windows | `myportal-tray-chat-windows.zip` |
+| Mac with Apple silicon | `myportal-tray-chat-darwin-arm64.zip` |
+| Mac with an Intel processor | `myportal-tray-chat-darwin-amd64.zip` |
 
 `internal/chatapp` (run by `chatAppLoop` in the service) then:
 
@@ -256,8 +262,10 @@ like every other release asset, and MyPortal caches it with the installers.
 4. unpacks into its own folder, then switches `current.json` to it.
 
 Devices in `browser` mode do not download it. An installed copy is kept, and
-kept up to date, when chat is turned off. Uninstalling runs
-`myportal-tray-service.exe remove-chat-app` to delete it.
+kept up to date, when chat is turned off. Uninstalling deletes it: the MSI runs
+`myportal-tray-service.exe remove-chat-app`, and `uninstall.sh` removes the
+whole install folder. A Mac upgraded from a package that bundled the chat shell
+can keep using that copy until the download replaces it.
 
 ## Classic Outlook signatures
 

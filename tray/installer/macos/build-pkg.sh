@@ -21,17 +21,10 @@ cp ../../dist/darwin/myportal-tray-service "$PAYLOAD_DIR$INSTALL_LOCATION/"
 cp ../../dist/darwin/myportal-tray-ui     "$PAYLOAD_DIR$INSTALL_LOCATION/"
 cp uninstall.sh "$PAYLOAD_DIR$INSTALL_LOCATION/"
 
-# Dedicated chat shell: an Electron .app bundle pre-built on a macOS runner.
-# The tray UI launches the binary inside this bundle directly for an isolated
-# chat window that is fully separate from the user's browser sessions.
-if [ -d "../../dist/darwin/myportal-tray-chat.app" ]; then
-    cp -R "../../dist/darwin/myportal-tray-chat.app" "$PAYLOAD_DIR$INSTALL_LOCATION/"
-    # Ensure the main executable is executable after copy.
-    chmod +x "$PAYLOAD_DIR$INSTALL_LOCATION/myportal-tray-chat.app/Contents/MacOS/myportal-tray-chat" 2>/dev/null || true
-else
-    echo "Warning: dist/darwin/myportal-tray-chat.app not found; chat shell will not be included in this package." >&2
-    echo "  Run 'make build-chat-shell-mac' on a macOS host first, or download the chat-shell-darwin CI artifact." >&2
-fi
+# The chat app is not in this package: it carries a whole browser engine and
+# made up most of the installer. The tray service downloads it from MyPortal
+# into $INSTALL_LOCATION/chat-app when chat is enabled (see
+# tray/internal/chatapp). uninstall.sh removes the whole folder.
 
 chmod +x "$PAYLOAD_DIR$INSTALL_LOCATION/uninstall.sh"
 
@@ -42,20 +35,8 @@ cp io.myportal.tray.agent.plist   "$PAYLOAD_DIR/Library/LaunchAgents/"
 
 UNSIGNED_PKG="myportal-tray-${VERSION}-unsigned.pkg"
 
-# pkgbuild marks every .app bundle in the payload relocatable by default, so
-# Installer would put the chat shell wherever another copy with the same
-# bundle ID already lives instead of in $INSTALL_LOCATION. Pin every bundle.
-COMPONENT_PLIST="$(dirname "$PAYLOAD_DIR")/components.plist"
-pkgbuild --analyze --root "$PAYLOAD_DIR" "$COMPONENT_PLIST"
-i=0
-while /usr/libexec/PlistBuddy -c "Print :$i" "$COMPONENT_PLIST" >/dev/null 2>&1; do
-    /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$COMPONENT_PLIST"
-    i=$((i + 1))
-done
-
 pkgbuild \
     --root "$PAYLOAD_DIR" \
-    --component-plist "$COMPONENT_PLIST" \
     --ownership recommended \
     --scripts "$SCRIPTS_DIR" \
     --identifier "$IDENTIFIER" \

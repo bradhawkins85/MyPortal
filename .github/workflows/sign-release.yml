@@ -39,6 +39,8 @@ env:
   ASSETS: >-
     myportal-tray.msi
     myportal-tray-chat-windows.zip
+    myportal-tray-chat-darwin-amd64.zip
+    myportal-tray-chat-darwin-arm64.zip
     myportal-tray.pkg
     myportal-tray.dmg
     myportal-tray-linux.tar.gz

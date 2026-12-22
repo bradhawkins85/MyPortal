@@ -1,13 +1,15 @@
-// Package chatapp installs the Windows chat app (myportal-tray-chat.exe and
-// its Electron runtime), which the MSI leaves out because of its size.
+// Package chatapp installs the chat app (myportal-tray-chat and its Electron
+// runtime) on Windows and macOS, whose installers leave it out because of its
+// size.
 //
 // The tray service downloads it from MyPortal when chat is enabled, checks
-// the project's release signature and unpacks it next to the tray binaries:
+// the project's release signature and unpacks it next to the tray binaries, in
+// %ProgramFiles%\MyPortalTray or /Library/MyPortal/Tray:
 //
-//	%ProgramFiles%\MyPortalTray\chat-app\<build>\myportal-tray-chat.exe
-//	%ProgramFiles%\MyPortalTray\chat-app\current.json
+//	chat-app/<build>/myportal-tray-chat.exe (or .app)
+//	chat-app/current.json
 //
-// Program Files is writable by administrators only, so the tray UI can trust
+// Those folders are writable by administrators only, so the tray UI can trust
 // what it finds there. Each build has its own folder and current.json is
 // written last, so an open chat window never blocks an update and a
 // half-finished install is never launched.
@@ -25,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -34,11 +37,8 @@ import (
 )
 
 const (
-	// AssetName is the signed release asset holding the chat app.
-	AssetName = "myportal-tray-chat-windows.zip"
-
 	folderName      = "chat-app"
-	executableName  = "myportal-tray-chat.exe"
+	macBundleName   = "myportal-tray-chat.app"
 	buildIDFile     = "build-id.txt"
 	currentFile     = "current.json"
 	downloadPattern = "download-*.zip"
@@ -47,6 +47,19 @@ const (
 	maxEntries       = 10000
 )
 
+// executableName is the chat app's program, relative to its build folder.
+var executableName = executableFor(runtime.GOOS)
+
+func executableFor(goos string) string {
+	if goos == "darwin" {
+		return filepath.Join(macBundleName, "Contents", "MacOS", "myportal-tray-chat")
+	}
+	return "myportal-tray-chat.exe"
+}
+
+// AssetName is the signed release asset for this device.
+func AssetName() string { return api.ChatAppAssetName(runtime.GOOS, runtime.GOARCH) }
+
 var buildIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ErrUnavailable means the portal has no chat app to offer yet.
@@ -54,8 +67,8 @@ var ErrUnavailable = errors.New("MyPortal has no signed chat app to offer yet")
 
 // Source is the part of the MyPortal client the installer uses.
 type Source interface {
-	GetChatApp(ctx context.Context) (*api.ChatAppPackage, error)
-	DownloadChatApp(ctx context.Context, downloadPath string, w io.Writer) error
+	GetChatApp(ctx context.Context, goos, goarch string) (*api.ChatAppPackage, error)
+	DownloadChatApp(ctx context.Context, assetName, downloadPath string, w io.Writer) error
 }
 
 // Installed describes the chat app build in use on this device.
@@ -101,6 +114,16 @@ func Remove(installDir string) error {
 	return os.RemoveAll(filepath.Join(installDir, folderName))
 }
 
+// RemoveBundled deletes the chat app that macOS packages used to include, once
+// it is no longer needed. It reports whether it removed one.
+func RemoveBundled(installDir string) bool {
+	path := filepath.Join(installDir, macBundleName)
+	if _, err := os.Lstat(path); err != nil || inUse(path) {
+		return false
+	}
+	return os.RemoveAll(path) == nil
+}
+
 // buildDir shortens the build ID to keep Electron's paths well under the
 // Windows path limit.
 func buildDir(installDir, buildID string) string {
@@ -110,7 +133,7 @@ func buildDir(installDir, buildID string) string {
 // Sync installs the build MyPortal offers unless this device already has it.
 // It reports whether anything was installed.
 func (i *Installer) Sync(ctx context.Context) (bool, error) {
-	pkg, err := i.Source.GetChatApp(ctx)
+	pkg, err := i.Source.GetChatApp(ctx, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return false, err
 	}
@@ -178,7 +201,7 @@ func (i *Installer) download(ctx context.Context, root string, pkg *api.ChatAppP
 		}
 	}()
 	digest := sha256.New()
-	err = i.Source.DownloadChatApp(ctx, pkg.DownloadPath, io.MultiWriter(f, digest))
+	err = i.Source.DownloadChatApp(ctx, AssetName(), pkg.DownloadPath, io.MultiWriter(f, digest))
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -189,7 +212,7 @@ func (i *Installer) download(ctx context.Context, root string, pkg *api.ChatAppP
 	if !strings.EqualFold(actual, strings.TrimSpace(pkg.Sha256)) {
 		return "", fmt.Errorf("chat app: SHA-256 mismatch: got %s want %s", actual, pkg.Sha256)
 	}
-	if err := release.Verify(AssetName, pkg.Version, actual, pkg.Signature); err != nil {
+	if err := release.Verify(AssetName(), pkg.Version, actual, pkg.Signature); err != nil {
 		return "", fmt.Errorf("chat app: %w", err)
 	}
 	return f.Name(), nil
@@ -208,6 +231,7 @@ func unpack(ctx context.Context, archive, dir, buildID string) error {
 		return err
 	}
 	remaining := int64(maxUnpackedBytes)
+	var links []*zip.File
 	for _, entry := range zr.File {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -223,6 +247,10 @@ func unpack(ctx context.Context, archive, dir, buildID string) error {
 			}
 			continue
 		}
+		if entry.Mode()&os.ModeSymlink != 0 {
+			links = append(links, entry)
+			continue
+		}
 		if !entry.Mode().IsRegular() {
 			return fmt.Errorf("chat app: %q in the download is not a file", entry.Name)
 		}
@@ -231,6 +259,9 @@ func unpack(ctx context.Context, archive, dir, buildID string) error {
 			return fmt.Errorf("chat app: unpack %s: %w", entry.Name, err)
 		}
 		remaining -= n
+	}
+	if err := unpackLinks(links, dir); err != nil {
+		return err
 	}
 	got, err := os.ReadFile(filepath.Join(dir, buildIDFile))
 	if err != nil {
@@ -245,6 +276,49 @@ func unpack(ctx context.Context, archive, dir, buildID string) error {
 	return nil
 }
 
+// unpackLinks creates the links a macOS app bundle's frameworks use. They are
+// made after every file is written, so no file is ever written through one, and
+// each must lead to something inside dir.
+func unpackLinks(links []*zip.File, dir string) error {
+	if len(links) == 0 {
+		return nil
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, 0, len(links))
+	for _, entry := range links {
+		src, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		target, err := io.ReadAll(io.LimitReader(src, 1024))
+		src.Close()
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, filepath.FromSlash(entry.Name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.Symlink(string(target), path); err != nil {
+			return fmt.Errorf("chat app: link %s: %w", entry.Name, err)
+		}
+		paths = append(paths, path)
+	}
+	for _, path := range paths {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("chat app: broken link in the download: %w", err)
+		}
+		if rel, err := filepath.Rel(root, resolved); err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("chat app: unsafe link %s in the download", filepath.Base(path))
+		}
+	}
+	return nil
+}
+
 func unpackFile(entry *zip.File, target string, limit int64) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return 0, err
@@ -254,7 +328,11 @@ func unpackFile(entry *zip.File, target string, limit int64) (int64, error) {
 		return 0, err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+	mode := os.FileMode(0o644)
+	if entry.Mode()&0o111 != 0 {
+		mode = 0o755
+	}
+	dst, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return 0, err
 	}
@@ -303,6 +381,9 @@ func (i *Installer) cleanUp(keep string) {
 		path := filepath.Join(root, entry.Name())
 		// Windows refuses to delete a running program. Try that first, so the
 		// other files of a build that is still open are left alone.
+		if inUse(path) {
+			continue
+		}
 		if err := os.Remove(filepath.Join(path, executableName)); err != nil && entry.IsDir() && !errors.Is(err, os.ErrNotExist) {
 			continue
 		}

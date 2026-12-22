@@ -158,7 +158,7 @@ Migrations are applied automatically at startup and are idempotent.
 | --- | --- | --- | --- |
 | `/api/tray/enrol` | POST | Install token in JSON body | Exchange the install token for a per-device `auth_token` |
 | `/api/tray/config` | GET | Bearer auth_token | Resolved menu + branding + env-var allowlist + chat toggle |
-| `/api/tray/chat-app` | GET | Bearer auth_token | Version, build ID, SHA-256, signature and download path of the Windows chat app; 404 when no signed build is cached |
+| `/api/tray/chat-app` | GET | Bearer auth_token | Version, build ID, SHA-256, signature and download path of the chat app for `?os=windows\|darwin&arch=amd64\|arm64` (default Windows); 404 when no signed build is cached |
 | `/api/tray/heartbeat` | POST | Bearer auth_token | Liveness ping; updates console user, IP, agent version |
 | `/api/tray/overseer/report` | POST | Bearer auth_token | Overseer report: local service state and recoveries (audited); returns seconds since MyPortal last heard from the tray WebSocket and the RMM agent |
 | `/api/tray/device-key` | POST | Bearer auth_token | Register the device's Ed25519 public key once (409 when a different key is registered) |
@@ -450,10 +450,11 @@ re-enable the configuration.
 * **Per-company chat toggle.** `companies.tray_chat_enabled` (default
   `false`) gates technician-initiated chats. Super admins bypass this
   check.
-* **Chat app download.** The Windows installer does not include the chat app.
+* **Chat app download.** The Windows and macOS installers do not include the chat app.
   Devices with chat enabled download it from MyPortal within about 15 minutes
   and install it only if the release signature is valid. Until then chat opens
-  in an Edge or Chrome app window. Later tray updates download it again only
+  in an Edge or Chrome app window, or in the default browser on a Mac with
+  neither. Later tray updates download it again only
   when the chat app itself changed.
 * **CSRF.** All token-bearer endpoints are exempt from session-cookie
   CSRF because they cannot be triggered from a browser cookie context.
@@ -624,7 +625,7 @@ See `tray/README.md` for build instructions.
 | Tray icon never appears after install | UI agent could not be launched in the active console session | Check service logs; ensure the user has logged in interactively at least once |
 | Tray shows the default icon instead of the branded one | The UI could not download or decode the icon | The tray uses the configuration's **Branding icon URL** (.ico or PNG), then the icon uploaded under **Admin > Tray**. Check the UI log for `Tray icon` lines naming each URL tried and why it failed |
 | "Chat with this device" button missing | Company has `tray_chat_enabled = 0`, or Matrix is disabled | Toggle on the company edit page; verify `MATRIX_ENABLED=true` |
-| Chat opens in an Edge or Chrome window on Windows | The chat app has not been downloaded yet | Check that the *Update tray icon installer* task has run since the last release and that the release is signed, then look for `Chat app` lines in the service log |
+| Chat opens in a browser window on Windows or macOS | The chat app has not been downloaded yet | Check that the *Update tray icon installer* task has run since the last release and that the release is signed, then look for `Chat app` lines in the service log |
 | `env_var` menu node returns "not allowed" | Variable not in the configuration's allowlist | Add it on the configuration editor |
 | The tray or RMM agent keeps being restarted | The overseer sees the service running but MyPortal is not hearing from it (for example a proxy that blocks WebSocket upgrades) | Check the `tray.overseer.recover` audit entries for the reason and the service's own log for why it cannot connect; restarts back off to once every 2 hours |
 | Devices show as **Unlinked** | Hostname / serial didn't match an existing asset | Manually associate via the Devices admin page (coming in Phase 2.x) |
@@ -698,7 +699,7 @@ scripts' output.
 ### Release signing
 
 Every release asset the tray app installs (the tray MSI, pkg and Linux
-tarball, the Windows chat app, and the six RMM agent builds) is signed by the **Sign release**
+tarball, the Windows and macOS chat apps, and the six RMM agent builds) is signed by the **Sign release**
 workflow (`.github/workflows/sign-release.yml`). The workflow waits until the
 release's builds are uploaded, then asks a maintainer to approve the
 `release-signing` environment, which holds the Ed25519 private key as the

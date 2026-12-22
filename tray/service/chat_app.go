@@ -76,10 +76,10 @@ func trayInstallDir() (string, error) {
 	return filepath.Dir(exe), nil
 }
 
-// chatAppLoop downloads and updates the chat app, which the Windows MSI does
-// not include. macOS installs still carry their own copy.
+// chatAppLoop downloads and updates the chat app, which the Windows and macOS
+// installers do not include. Linux desktops use a browser window.
 func (d *daemon) chatAppLoop(ctx context.Context) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		return
 	}
 	dir, err := trayInstallDir()
@@ -94,7 +94,15 @@ func (d *daemon) chatAppLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		if schedule.due(time.Now(), chatAppWanted(d.currentConfig(), chatapp.Current(dir) != nil)) {
+		cfg := d.currentConfig()
+		installed := chatapp.Current(dir) != nil
+		wanted := chatAppWanted(cfg, installed)
+		// A Mac upgraded from a release that bundled the chat app keeps using
+		// that copy until the download has replaced it.
+		if cfg != nil && (installed || !wanted) && chatapp.RemoveBundled(dir) {
+			logger.Info("Removed the chat app bundled with an earlier release")
+		}
+		if schedule.due(time.Now(), wanted) {
 			syncCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 			changed, err := installer.Sync(syncCtx)
 			cancel()

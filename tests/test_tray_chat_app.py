@@ -1,11 +1,10 @@
-"""The Windows chat app is downloaded by devices instead of shipping in the MSI."""
+"""The chat app is downloaded by devices instead of shipping in the installers."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import io
-import re
 import zipfile
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from app.api.routes import tray
 from app.services import tray_installer
 
 ASSET = "myportal-tray-chat-windows.zip"
+MAC_ASSETS = ["myportal-tray-chat-darwin-amd64.zip", "myportal-tray-chat-darwin-arm64.zip"]
 BUILD_ID = "ab" * 32
 
 
@@ -30,9 +30,15 @@ def _chat_zip(build_id: str | None = BUILD_ID) -> bytes:
     return buffer.getvalue()
 
 
-def _fetch(monkeypatch, tmp_path, body: bytes, *, signed: bool = True) -> None:
+def _offered(os_name: str = "windows", arch: str = "amd64"):
+    return asyncio.run(tray.get_tray_chat_app(os_name, arch, {"id": 1}))
+
+
+def _fetch(
+    monkeypatch, tmp_path, body: bytes, *, signed: bool = True, asset: str = ASSET
+) -> None:
     monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
-    names = [ASSET, f"{ASSET}.sig"] if signed else [ASSET]
+    names = [asset, f"{asset}.sig"] if signed else [asset]
     release = {
         "id": 1,
         "tag_name": "v1.2.3",
@@ -59,13 +65,23 @@ def _fetch(monkeypatch, tmp_path, body: bytes, *, signed: bool = True) -> None:
 def test_cached_chat_app_is_offered_to_devices(monkeypatch, tmp_path):
     _fetch(monkeypatch, tmp_path, _chat_zip())
 
-    offered = asyncio.run(tray.get_tray_chat_app({"id": 1}))
+    offered = _offered()
 
     assert offered.version == "1.2.3"
     assert offered.build_id == BUILD_ID
     assert offered.signature == "c2ln"
     assert offered.sha256 == tray_installer._sha256_file(tmp_path / ASSET)
     assert offered.download_path == f"/static/tray/{ASSET}"
+
+
+def test_each_mac_is_offered_the_build_for_its_processor(monkeypatch, tmp_path):
+    _fetch(monkeypatch, tmp_path, _chat_zip(), asset=MAC_ASSETS[1])
+
+    assert _offered("darwin", "arm64").download_path == f"/static/tray/{MAC_ASSETS[1]}"
+    for other in (("darwin", "amd64"), ("windows", "amd64"), ("linux", "amd64"), ("darwin", "../x")):
+        with pytest.raises(HTTPException) as error:
+            _offered(*other)
+        assert error.value.status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -82,7 +98,7 @@ def test_unusable_chat_app_is_not_offered(monkeypatch, tmp_path, body, signed):
     _fetch(monkeypatch, tmp_path, body, signed=signed)
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(tray.get_tray_chat_app({"id": 1}))
+        _offered()
     assert error.value.status_code == 404
 
 
@@ -111,14 +127,30 @@ def test_release_publishes_and_signs_the_chat_app():
     assert ASSET in steps[-1]["with"]["files"]
 
     signing = yaml.safe_load(Path(".github/workflows/sign-release.yml").read_text(encoding="utf-8"))
-    assert ASSET in signing["env"]["ASSETS"].split()
+    assert {ASSET, *MAC_ASSETS} <= set(signing["env"]["ASSETS"].split())
+
+    mac = yaml.safe_load(Path(".github/workflows/build-macos-installer.yml").read_text(encoding="utf-8"))
+    published = mac["jobs"]["build-macos-installer"]["steps"][-1]["with"]["files"]
+    makefile = Path("tray/Makefile").read_text(encoding="utf-8")
+    for asset in MAC_ASSETS:
+        assert asset in published
+        assert asset in makefile
 
 
-def test_portal_and_tray_agree_on_the_asset_name():
-    package = Path("tray/internal/chatapp/chatapp.go").read_text(encoding="utf-8")
-    assert re.search(r'AssetName = "([^"]+)"', package).group(1) == tray_installer.CHAT_APP_ASSET
+def test_macos_package_leaves_the_chat_app_out():
+    script = Path("tray/installer/macos/build-pkg.sh").read_text(encoding="utf-8")
+    assert "myportal-tray-chat.app" not in script
+    # Uninstalling removes the folder the chat app is downloaded into.
+    uninstall = Path("tray/installer/macos/uninstall.sh").read_text(encoding="utf-8")
+    assert 'BIN_DIR="/Library/MyPortal/Tray"' in uninstall
+    assert '/bin/rm -rf "$BIN_DIR"' in uninstall
+
+
+def test_portal_and_tray_agree_on_the_asset_names():
     client = Path("tray/internal/api/chat_app.go").read_text(encoding="utf-8")
-    assert f'"{tray_installer.server_installer_path(ASSET)}"' in client
+    assert f'return "{ASSET}"' in client
+    assert 'return "myportal-tray-chat-darwin-" + goarch + ".zip"' in client
+    assert list(tray_installer.CHAT_APP_ASSETS.values()) == [ASSET, *MAC_ASSETS]
 
 
 def test_build_server_still_bundles_the_chat_app_for_older_releases():

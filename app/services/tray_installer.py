@@ -38,10 +38,14 @@ from app.core.logging import log_error, log_info, log_warning
 
 _GITHUB_API_BASE = "https://api.github.com"
 _INSTALLER_NAMES = ("myportal-tray.msi", "myportal-tray.dmg", "myportal-tray.pkg", "myportal-tray-linux.tar.gz")
-# The Windows chat app, which the MSI leaves out because of its size. The tray
-# service downloads it from this server when chat is enabled.
-CHAT_APP_ASSET = "myportal-tray-chat-windows.zip"
-_ASSET_NAMES = (*_INSTALLER_NAMES, CHAT_APP_ASSET)
+# The chat app by device OS and processor. The installers leave it out because
+# of its size, and the tray service downloads it here when chat is enabled.
+CHAT_APP_ASSETS = {
+    ("windows", "amd64"): "myportal-tray-chat-windows.zip",
+    ("darwin", "amd64"): "myportal-tray-chat-darwin-amd64.zip",
+    ("darwin", "arm64"): "myportal-tray-chat-darwin-arm64.zip",
+}
+_ASSET_NAMES = (*_INSTALLER_NAMES, *CHAT_APP_ASSETS.values())
 _CHAT_BUILD_ID_FILE = "build-id.txt"
 _CHAT_BUILD_ID = re.compile(r"[0-9a-f]{64}")
 _TRAY_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "tray"
@@ -175,16 +179,19 @@ def _read_chat_build_id(path: Path) -> str | None:
     return build_id if _CHAT_BUILD_ID.fullmatch(build_id) else None
 
 
-def cached_chat_app() -> dict[str, Any] | None:
-    """Return the Windows chat app devices can install, or ``None``.
+def cached_chat_app(os_name: str, arch: str) -> dict[str, Any] | None:
+    """Return the chat app a device on this platform can install, or ``None``.
 
     A build without a release signature is not offered: devices would download
     it only to refuse it.
     """
 
-    path = _TRAY_STATIC_DIR / CHAT_APP_ASSET
+    asset_name = CHAT_APP_ASSETS.get((os_name, arch))
+    if asset_name is None:
+        return None
+    path = _TRAY_STATIC_DIR / asset_name
     try:
-        metadata = json.loads(_metadata_path(CHAT_APP_ASSET).read_text(encoding="utf-8"))
+        metadata = json.loads(_metadata_path(asset_name).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     version = _parse_release_version(metadata.get("release_tag"))
@@ -196,7 +203,7 @@ def cached_chat_app() -> dict[str, Any] | None:
         "build_id": metadata["build_id"],
         "sha256": metadata["sha256"],
         "signature": metadata["signature"],
-        "download_path": server_installer_path(CHAT_APP_ASSET),
+        "download_path": server_installer_path(asset_name),
     }
 
 
@@ -469,7 +476,7 @@ async def _download_asset(
                 tmp_path.replace(dest_path)
                 metadata["etag"] = resp.headers.get("etag")
                 metadata["sha256"] = _sha256_file(dest_path)
-                if asset_name == CHAT_APP_ASSET:
+                if asset_name in CHAT_APP_ASSETS.values():
                     metadata["build_id"] = _read_chat_build_id(dest_path)
                 _metadata_path(asset_name).write_text(
                     json.dumps(metadata, sort_keys=True), encoding="utf-8"

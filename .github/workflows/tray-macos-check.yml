@@ -1,0 +1,101 @@
+# Builds the macOS tray package and chat app for pull requests that change the
+# tray app, then installs, upgrades and removes them on the runner. The Build
+# macOS Installer workflow only runs for a published release, which is too late
+# to find a broken build. Nothing here is signed or published.
+
+name: Tray macOS check
+
+on:
+  pull_request:
+    paths:
+      - 'tray/**'
+      - '.github/workflows/tray-macos-check.yml'
+      - '.github/workflows/build-macos-installer.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tray-macos-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build and install the macOS tray
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tray
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tray/go.mod
+          cache-dependency-path: tray/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tray/chat-shell/package-lock.json
+
+      - name: Test the chat app download
+        run: |
+          go test -count=1 ./internal/chatapp ./internal/api
+          go test -count=1 -run ChatApp ./service
+          go vet ./ui
+          go vet -tags nowebview ./ui
+
+      - name: Build and package the chat app
+        run: make build-chat-shell-mac
+
+      - name: Build two package versions
+        run: |
+          make build-dmg VERSION=1.0.0
+          cp dist/darwin/myportal-tray.pkg dist/check-1.0.0.pkg
+          for file in dist/darwin/myportal-tray.pkg dist/darwin/myportal-tray.dmg; do
+            mb=$(( $(stat -f %z "$file") / 1048576 ))
+            echo "$file without the chat app: $mb MB" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$mb" -le 60 ]
+          done
+          make build-pkg VERSION=1.0.1
+
+      - name: Install, run the chat app, upgrade and uninstall
+        run: |
+          set -euo pipefail
+          dir=/Library/MyPortal/Tray
+          printf 'MYPORTAL_URL=https://portal.invalid\nENROL_TOKEN=check\nAUTO_UPDATE=false\n' |
+            sudo tee /Library/Preferences/io.myportal.tray.env >/dev/null
+          sudo installer -pkg dist/check-1.0.0.pkg -target /
+          sudo launchctl print system/io.myportal.tray.service | grep -q 'state = running'
+
+          # Install the packaged chat app the way the service does.
+          go test -c -o dist/chatapp.test ./internal/chatapp
+          sudo env CHAT_APP_ZIP="$PWD/dist/darwin/myportal-tray-chat-darwin-arm64.zip" CHAT_APP_INSTALL_DIR="$dir" \
+            dist/chatapp.test -test.v -test.run TestInstallsTheReleasePackage
+          exe=$(ls "$dir"/chat-app/*/myportal-tray-chat.app/Contents/MacOS/myportal-tray-chat)
+
+          # Without --url it shows an information window for a few seconds. Run
+          # it as the signed-in user, who has no write access to the folder.
+          "$exe" >dist/chat.log 2>&1 &
+          pid=$!
+          sleep 5
+          if ! kill -0 "$pid"; then
+            cat dist/chat.log
+            echo 'The chat app did not start.' >&2
+            exit 1
+          fi
+          kill "$pid"
+
+          sudo installer -pkg dist/darwin/myportal-tray.pkg -target /
+          test -x "$exe" || { echo 'The upgrade removed the chat app.' >&2; exit 1; }
+
+          sudo "$dir/uninstall.sh" --purge
+          test ! -e "$dir" || { echo 'Uninstalling left files behind.' >&2; exit 1; }

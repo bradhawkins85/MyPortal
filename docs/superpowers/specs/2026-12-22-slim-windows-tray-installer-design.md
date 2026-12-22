@@ -36,5 +36,20 @@ service fetch the chat app from MyPortal when chat is enabled.
 
 ## Not included
 
-The macOS pkg/DMG, which have the same problem, and the health check sensor
-bundle built into the service.
+The health check sensor bundle built into the service.
+
+## macOS (added 2026-12-22)
+
+The pkg and DMG (150 MB) get the same treatment, with these differences:
+
+- One signed zip per processor type (`myportal-tray-chat-darwin-arm64.zip` and
+  `-amd64.zip`). The package used to bundle only one of the two builds.
+- `GET /api/tray/chat-app` takes `os` and `arch`, defaulting to Windows for
+  tray versions that do not send them.
+- The zip holds an app bundle, so links inside it are unpacked, but only when
+  they lead to something inside the download.
+- A chat app left by an older package is used until the download replaces it,
+  and removed if chat is off. An app that is running is never deleted.
+- The released menu-bar app now opens the same browser windows as a fallback.
+  It used to open a window of its own off the main thread, which macOS does not
+  allow, and it ignored the `browser` chat mode.
