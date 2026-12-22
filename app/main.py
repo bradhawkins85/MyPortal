@@ -13002,7 +13002,6 @@ async def _render_ticket_detail(
     asset_options: list[dict[str, Any]] = []
     if ticket_company_id is not None:
         company_assets = await assets_repo.list_company_assets(ticket_company_id)
-        await asset_presence.apply_tray_presence(company_assets, fields=("status", "last_user"))
         company_asset_ids: list[int] = []
         for asset_row in company_assets:
             try:
@@ -13012,6 +13011,9 @@ async def _render_ticket_detail(
         from app.repositories import tray as tray_repo
 
         tray_devices_by_asset = await tray_repo.list_active_devices_by_asset_ids(company_asset_ids)
+        await asset_presence.apply_tray_presence(
+            company_assets, fields=("status", "last_user"), devices=tray_devices_by_asset,
+        )
 
         def _format_asset_label(asset_row: Mapping[str, Any]) -> str:
             asset_name = str(asset_row.get("name") or "").strip() or "Asset"

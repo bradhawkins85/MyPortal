@@ -18,3 +18,22 @@ def test_mysql_pool_uses_configured_port():
         asyncio.run(database.connect())
 
     assert create_pool.await_args.kwargs["port"] == 3307
+
+
+def test_mysql_database_creation_uses_configured_port(tmp_path):
+    database = Database()
+    database._use_sqlite = False
+    database._settings.database_port = 3307
+    database._settings.database_name = "myportal_test"
+
+    class Stop(Exception):
+        pass
+
+    connect = AsyncMock(side_effect=Stop)
+    with patch("app.core.database.aiomysql.connect", connect):
+        try:
+            asyncio.run(database.run_migrations())
+        except Stop:
+            pass
+
+    assert connect.await_args.kwargs["port"] == 3307

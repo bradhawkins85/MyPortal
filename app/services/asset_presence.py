@@ -139,6 +139,7 @@ async def apply_tray_presence(
     *,
     id_key: str = "id",
     fields: tuple[str, ...] = ("status", "last_sync", "last_user"),
+    devices: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> None:
     """Replace stale Tactical RMM values on ``assets`` in place.
 
@@ -147,7 +148,8 @@ async def apply_tray_presence(
     ``status`` also follows the tray agent (see :func:`status_without_tactical`)
     and ``last_user`` its signed-in user. Assets whose ``provenance`` is
     ``manual`` keep their technician-entered status. Leaves ``assets``
-    untouched if the tray agent lookup fails.
+    untouched if the tray agent lookup fails. Pass ``devices`` (active tray
+    devices by asset ID) when the caller has already loaded them.
     """
     records = [asset for asset in assets if asset.get(id_key)]
     if not records:
@@ -160,9 +162,10 @@ async def apply_tray_presence(
             return
     syncro_enabled = await module_enabled("syncro") if "status" in fields else True
     try:
-        devices = await tray_repo.list_active_devices_by_asset_ids(
-            [int(a[id_key]) for a in records]
-        )
+        if devices is None:
+            devices = await tray_repo.list_active_devices_by_asset_ids(
+                [int(a[id_key]) for a in records]
+            )
     except Exception as exc:  # noqa: BLE001 - presence is a best-effort overlay
         log_warning("Tray presence lookup failed; keeping stored asset values", error=str(exc))
         return

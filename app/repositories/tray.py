@@ -544,31 +544,27 @@ async def list_devices_with_company(*, status: str | None = None) -> list[dict[s
     return [dict(r) for r in rows]
 
 
-async def list_active_devices_by_asset_ids(asset_ids: list[int]) -> dict[int, dict[str, Any]]:
-    """Return one active tray device per asset ID keyed by asset ID.
+_DEVICE_LOOKUP_BATCH = 500
 
-    Query each asset with a bound parameter instead of interpolating a
-    dynamically-sized ``IN`` clause. This keeps user-controlled asset IDs out
-    of SQL strings and satisfies static security scanners.
+
+async def list_active_devices_by_asset_ids(asset_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Return each asset's most recently seen active tray device, keyed by asset ID.
+
+    Only generated placeholders vary in the SQL; the IDs are always bound.
     """
     unique_ids = list(dict.fromkeys(int(asset_id) for asset_id in asset_ids if asset_id))
-    if not unique_ids:
-        return {}
-
-    query = (
-        "SELECT * FROM tray_devices "
-        "WHERE status = 'active' AND asset_id = ? "
-        "ORDER BY last_seen_utc DESC, updated_at DESC, id DESC LIMIT 1"
-        if db.is_sqlite()
-        else "SELECT * FROM tray_devices "
-        "WHERE status = 'active' AND asset_id = %s "
-        "ORDER BY last_seen_utc DESC, updated_at DESC, id DESC LIMIT 1"
-    )
     devices_by_asset: dict[int, dict[str, Any]] = {}
-    for asset_id in unique_ids:
-        row = await db.fetch_one(query, (asset_id,))
-        if row:
-            devices_by_asset[asset_id] = dict(row)
+    for start in range(0, len(unique_ids), _DEVICE_LOOKUP_BATCH):
+        batch = unique_ids[start:start + _DEVICE_LOOKUP_BATCH]
+        placeholders = ", ".join(["%s"] * len(batch))
+        rows = await db.fetch_all(
+            "SELECT * FROM tray_devices WHERE status = 'active' AND asset_id IN ("  # nosec B608
+            + placeholders
+            + ") ORDER BY last_seen_utc DESC, updated_at DESC, id DESC",
+            tuple(batch),
+        )
+        for row in rows:
+            devices_by_asset.setdefault(int(row["asset_id"]), dict(row))
     return devices_by_asset
 
 

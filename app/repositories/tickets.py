@@ -81,7 +81,7 @@ def _prepare_ticket_search_term(search: str | None) -> tuple[str | None, str | N
         return None, None
 
     if len(term) < _FULLTEXT_MIN_SEARCH_LENGTH:
-        return "like", f"%{term}%"
+        return "short", f"%{term}%"
 
     is_sqlite_backend = bool(getattr(db, "is_sqlite", lambda: False)())
     if is_sqlite_backend:
@@ -112,48 +112,50 @@ def _append_ticket_search_filter(
     if not mode or value is None:
         return
 
-    prefixed_subject = f"{column_prefix}subject"
-    prefixed_description = f"{column_prefix}description"
-    prefixed_external_reference = f"{column_prefix}external_reference"
-    prefixed_ticket_id = f"{column_prefix}id"
+    # The searches below run as sub-queries of their own, so the ticket ID they
+    # are compared with must always name its table: a bare ``id`` inside one
+    # that reads ticket_replies would mean the reply's ID.
+    ticket_id = f"{column_prefix}id" if column_prefix else "tickets.id"
 
     if mode == "fulltext":
-        searchable_columns = [prefixed_subject, prefixed_description]
+        searchable_columns = ["ts.subject", "ts.description"]
         if include_external_reference:
-            searchable_columns.append(prefixed_external_reference)
+            searchable_columns.append("ts.external_reference")
+        # Collect the matching IDs from both full-text indexes first. An OR
+        # with a correlated EXISTS would look up the replies of every ticket.
         where.append(
-            "("
-            f"MATCH ({', '.join(searchable_columns)}) AGAINST (%s IN BOOLEAN MODE)"
-            " OR EXISTS ("
-            "SELECT 1 FROM ticket_replies AS tr_search "
-            f"WHERE tr_search.ticket_id = {prefixed_ticket_id} "
-            "AND MATCH (tr_search.body) AGAINST (%s IN BOOLEAN MODE)"
-            ")"
-            ")"  # nosec B608
+            f"{ticket_id} IN (SELECT hits.ticket_id FROM ("
+            "SELECT ts.id AS ticket_id FROM tickets AS ts "
+            f"WHERE MATCH ({', '.join(searchable_columns)}) AGAINST (%s IN BOOLEAN MODE)"
+            " UNION "
+            "SELECT tr_search.ticket_id FROM ticket_replies AS tr_search "
+            "WHERE MATCH (tr_search.body) AGAINST (%s IN BOOLEAN MODE)"
+            ") AS hits)"  # nosec B608
         )
         params.extend([value, value])
         return
 
-    like_clause = [
-        f"LOWER({prefixed_subject}) LIKE LOWER(%s)",
-        f"LOWER(COALESCE({prefixed_description}, '')) LIKE LOWER(%s)",
-    ]
-    like_params: list[Any] = [value, value]
+    subject = f"{column_prefix}subject"
+    external_reference = f"{column_prefix}external_reference"
+    like_clause = [f"LOWER({subject}) LIKE LOWER(%s)"]
+    if mode == "short":
+        # One or two characters appear in nearly every description and reply,
+        # so look only at what identifies the ticket.
+        like_clause.append(f"LOWER(COALESCE({column_prefix}ticket_number, '')) LIKE LOWER(%s)")
+    else:
+        like_clause.append(f"LOWER(COALESCE({column_prefix}description, '')) LIKE LOWER(%s)")
     if include_external_reference:
+        like_clause.append(f"LOWER(COALESCE({external_reference}, '')) LIKE LOWER(%s)")
+    if mode != "short":
         like_clause.append(
-            f"LOWER(COALESCE({prefixed_external_reference}, '')) LIKE LOWER(%s)"
+            "EXISTS ("
+            "SELECT 1 FROM ticket_replies AS tr_search "
+            f"WHERE tr_search.ticket_id = {ticket_id} "
+            "AND LOWER(COALESCE(tr_search.body, '')) LIKE LOWER(%s)"
+            ")"  # nosec B608
         )
-        like_params.append(value)
-    like_clause.append(
-        "EXISTS ("
-        "SELECT 1 FROM ticket_replies AS tr_search "
-        f"WHERE tr_search.ticket_id = {prefixed_ticket_id} "
-        "AND LOWER(COALESCE(tr_search.body, '')) LIKE LOWER(%s)"
-        ")"  # nosec B608
-    )
-    like_params.append(value)
+    params.extend([value] * len(like_clause))
     where.append(f"({' OR '.join(like_clause)})")
-    params.extend(like_params)
 
 
 def _append_ticket_cursor_filter(
