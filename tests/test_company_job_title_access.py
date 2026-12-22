@@ -117,8 +117,7 @@ async def test_assignment_validation_and_company_scope(access_db, monkeypatch, f
     render = AsyncMock(side_effect=lambda *args, **kwargs: HTMLResponse('', status_code=kwargs['status_code']))
     monkeypatch.setattr(handlers, '_render_company_edit_page', render)
     monkeypatch.setattr(audit, 'log_action', AsyncMock())
-    from app.repositories import staff, roles, companies
-    monkeypatch.setattr(staff, 'list_staff', AsyncMock(return_value=[{'job_title': 'Production Supervisor'}]))
+    from app.repositories import roles, companies
     monkeypatch.setattr(roles, 'get_role_by_id', AsyncMock(side_effect=lambda role_id: {'id': 2} if role_id == 2 else None))
     monkeypatch.setattr(companies, 'get_company_by_id', AsyncMock(return_value={'id': 1}))
     response = await handlers.admin_assign_user_to_company(request)

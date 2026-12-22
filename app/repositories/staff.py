@@ -193,6 +193,10 @@ async def list_staff(
     cursor: str | None = None,
     page_size: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Return the company's staff, least recently changed first.
+
+    Everyone is returned unless ``page_size`` asks for a single page.
+    """
     conditions = ["s.company_id = %s"]
     params: list[Any] = [company_id]
     if enabled is not None:
@@ -266,9 +270,10 @@ async def list_staff(
         if include_portal_last_login
         else ""
     )
-    if page_size is None:
-        page_size = 200
-    safe_page_size = max(1, min(int(page_size), 500))
+    limit_clause = ""
+    if page_size is not None:
+        limit_clause = "LIMIT %s"
+        params.append(max(1, int(page_size)))
     rows = await db.fetch_all(
         """
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name{portal_last_login_select}
@@ -285,13 +290,14 @@ async def list_staff(
         ) AS e ON e.staff_id = s.id
         WHERE {where}
         ORDER BY s.updated_at ASC, s.id ASC
-        LIMIT %s
+        {limit}
         """.format(  # nosec B608
+            limit=limit_clause,
             where=where_clause,
             portal_last_login_select=portal_last_login_select,
             portal_last_login_join=portal_last_login_join,
         ),
-        tuple([*params, safe_page_size]),
+        tuple(params),
     )
     mapped_rows = [_map_staff_row(row) for row in rows]
     if not mapped_rows:

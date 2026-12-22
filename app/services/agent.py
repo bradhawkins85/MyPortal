@@ -892,7 +892,7 @@ async def _search_staff_sources(
         except (TypeError, ValueError):
             continue
         try:
-            staff_rows = await staff_repo.list_staff(company_id, page_size=500)
+            staff_rows = await staff_repo.list_staff(company_id)
             staff_ids = [
                 int(staff_member["id"])
                 for staff_member in staff_rows
