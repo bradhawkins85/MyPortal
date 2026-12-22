@@ -20,7 +20,8 @@ from __future__ import annotations
 import copy
 import functools
 import time
-from collections.abc import Awaitable, Callable, Hashable
+from collections.abc import Awaitable, Callable, Hashable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, ParamSpec, TypeVar
 
@@ -44,6 +45,7 @@ class _Cache:
 
 
 _current: ContextVar[_Cache | None] = ContextVar("request_cache", default=None)
+_single_query: ContextVar[bool] = ContextVar("request_cache_single_query", default=False)
 
 
 def clear() -> None:
@@ -52,6 +54,25 @@ def clear() -> None:
     if cache is not None:
         cache.entries.clear()
         cache.generation += 1
+
+
+@contextmanager
+def single_query() -> Iterator[None]:
+    """Mark a connection borrowed for one of the database helpers' own queries.
+
+    Those clear the cache themselves when they write.
+    """
+    token = _single_query.set(True)
+    try:
+        yield
+    finally:
+        _single_query.reset(token)
+
+
+def clear_after_borrow() -> None:
+    """Forget earlier reads once a caller has finished with its own connection."""
+    if not _single_query.get():
+        clear()
 
 
 def cleared_after(func: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:

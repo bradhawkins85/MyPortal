@@ -14,7 +14,7 @@ import time
 import aiosqlite
 from loguru import logger
 
-from . import request_cache
+from . import request_cache, request_stats
 from .config import get_settings
 
 try:
@@ -397,7 +397,7 @@ class Database:
                 yield conn
         finally:
             # Callers borrow a connection to run a transaction of their own.
-            request_cache.clear()
+            request_cache.clear_after_borrow()
 
     @asynccontextmanager
     async def _connection(self) -> AsyncIterator[Any]:
@@ -439,30 +439,44 @@ class Database:
 
     @asynccontextmanager
     async def _mysql_cursor(self, *, dictionary: bool = False) -> AsyncIterator[Any]:
-        async with self._connection() as conn:
-            deadline = asyncio.timeout(self._settings.db_query_timeout)
-            try:
-                async with deadline:
-                    args = (self._require_aiomysql().DictCursor,) if dictionary else ()
-                    async with conn.cursor(*args) as cursor:
-                        try:
-                            yield cursor
-                        except asyncio.CancelledError:
-                            # Close before cursor cleanup, which could otherwise
-                            # try to drain a result from an unresponsive server.
-                            conn.close()
-                            raise
-            except TimeoutError:
-                if not deadline.expired():
-                    raise
-                conn.close()
-                logger.warning(
-                    "MySQL query exceeded {timeout}s; connection discarded",
-                    timeout=self._settings.db_query_timeout,
-                )
-                raise DatabaseQueryTimeout(
-                    f"MySQL query exceeded {self._settings.db_query_timeout}s"
-                ) from None
+        started = time.monotonic()
+        try:
+            async with self._pooled_cursor(dictionary=dictionary) as cursor:
+                yield cursor
+        finally:
+            request_stats.record_query(time.monotonic() - started)
+
+    @asynccontextmanager
+    async def _pooled_cursor(self, *, dictionary: bool) -> AsyncIterator[Any]:
+        with request_cache.single_query():
+            async with self.acquire() as conn, self._timed_cursor(conn, dictionary) as cursor:
+                yield cursor
+
+    @asynccontextmanager
+    async def _timed_cursor(self, conn: Any, dictionary: bool) -> AsyncIterator[Any]:
+        deadline = asyncio.timeout(self._settings.db_query_timeout)
+        try:
+            async with deadline:
+                args = (self._require_aiomysql().DictCursor,) if dictionary else ()
+                async with conn.cursor(*args) as cursor:
+                    try:
+                        yield cursor
+                    except asyncio.CancelledError:
+                        # Close before cursor cleanup, which could otherwise
+                        # try to drain a result from an unresponsive server.
+                        conn.close()
+                        raise
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            conn.close()
+            logger.warning(
+                "MySQL query exceeded {timeout}s; connection discarded",
+                timeout=self._settings.db_query_timeout,
+            )
+            raise DatabaseQueryTimeout(
+                f"MySQL query exceeded {self._settings.db_query_timeout}s"
+            ) from None
 
     @request_cache.cleared_after
     async def execute(self, sql: str, params: tuple | dict | None = None) -> None:

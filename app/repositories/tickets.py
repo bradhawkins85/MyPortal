@@ -669,6 +669,8 @@ async def list_tickets_for_automation_scan(
     filter language used for event automations can be reused for time-based
     ticket scans.  The query intentionally caps the batch size to avoid a
     runaway automation reading an unbounded ticket table in one scheduler tick.
+    Tickets are put in order by id first, so descriptions are read only for the
+    batch being returned.
     """
 
     safe_limit = max(1, min(int(limit or 1000), 5000))
@@ -686,10 +688,15 @@ async def list_tickets_for_automation_scan(
                     OR tr.external_reference NOT LIKE %s
                   )
             ) AS latest_reply_at
-        FROM tickets t
-        WHERE t.merged_into_ticket_id IS NULL
+        FROM (
+            SELECT t.id
+            FROM tickets t
+            WHERE t.merged_into_ticket_id IS NULL
+            ORDER BY COALESCE(t.status_changed_at, t.created_at, t.updated_at) ASC, t.updated_at ASC, t.id ASC
+            LIMIT %s OFFSET %s
+        ) AS batch
+        INNER JOIN tickets t ON t.id = batch.id
         ORDER BY COALESCE(t.status_changed_at, t.created_at, t.updated_at) ASC, t.updated_at ASC, t.id ASC
-        LIMIT %s OFFSET %s
         """,
         (f"{AUTOMATION_AUDIT_REFERENCE_PREFIX}%", safe_limit, safe_offset),
     )

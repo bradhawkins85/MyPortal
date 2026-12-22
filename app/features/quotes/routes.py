@@ -13,7 +13,6 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import quote, urlparse
 
-
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 

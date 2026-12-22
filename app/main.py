@@ -12,6 +12,7 @@ from contextlib import suppress
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta, timezone
+from time import monotonic
 from decimal import Decimal
 from html import escape
 from pathlib import Path, PurePosixPath
@@ -989,6 +990,7 @@ app.add_middleware(
         PROTECTED_OPENAPI_PATH,
         "/static",
         "/uploads",
+        "/release-manifest.json",
         "/health",
         "/healthz",
         "/readyz",
@@ -1075,6 +1077,9 @@ def _release_content_hashes() -> dict[str, str]:
         for relative, file_path, signature in release_files(root, skip_dirs=skip_dirs):
             files[prefix + relative] = content_hash_for(file_path, signature)
     return files
+
+
+_RELEASE_MANIFEST_SECONDS = 10.0
 
 
 def _release_manifest() -> dict[str, Any]:
@@ -1243,12 +1248,28 @@ async def pwa_manifest() -> JSONResponse:
     return response
 
 
+_release_manifest_cache: tuple[float, dict[str, Any]] | None = None
+
+
+async def _current_release_manifest() -> dict[str, Any]:
+    """Return the release manifest, checking the files at most every few seconds.
+
+    Every open tab polls it, and each check looks at every static file.
+    """
+    global _release_manifest_cache
+    now = monotonic()
+    if _release_manifest_cache is None or now >= _release_manifest_cache[0]:
+        manifest = await run_in_threadpool(_release_manifest)
+        _release_manifest_cache = (now + _RELEASE_MANIFEST_SECONDS, manifest)
+    return _release_manifest_cache[1]
+
+
 @app.get("/release-manifest.json", include_in_schema=False)
 async def release_manifest() -> JSONResponse:
     """Publish content revisions and the browser compatibility policy."""
 
     return JSONResponse(
-        await run_in_threadpool(_release_manifest),
+        await _current_release_manifest(),
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 

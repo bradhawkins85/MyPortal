@@ -1152,6 +1152,70 @@ def _filters_match(
     return True
 
 
+# Ticket values that stay the same when the company, people and replies are
+# loaded, so conditions on them can be decided before doing that work.
+_STORED_TICKET_FILTER_FIELDS = frozenset(
+    {
+        "id",
+        "status",
+        "priority",
+        "category",
+        "subject",
+        "company_id",
+        "assigned_user_id",
+        "requester_id",
+        "module_slug",
+    }
+    | {
+        f"{prefix}{separator}{unit}"
+        for prefix in ("age", "updated_age", "in_status_age", "last_reply_age", "last_activity_age")
+        for separator in ("_", ".")
+        for unit in ("minutes", "hours", "days")
+    }
+)
+
+
+def _filters_match_stored_fields(
+    filters: Any, context: Mapping[str, Any]
+) -> bool | None:
+    """Evaluate as much of ``filters`` as stored ticket values can decide.
+
+    Follows :func:`_filters_match`, but returns ``None`` where the answer
+    depends on something that has not been loaded yet.
+    """
+    if not isinstance(filters, Mapping) or not filters:
+        return None
+    if "any" in filters or "all" in filters:
+        # ``_filters_match`` gives "any" precedence when both are present.
+        decisive = "any" in filters
+        options = filters["any"] if decisive else filters["all"]
+        if not isinstance(options, Sequence):
+            return None
+        results = [
+            _filters_match_stored_fields(
+                option if isinstance(option, Mapping) else {"match": option}, context
+            )
+            for option in options
+        ]
+        if decisive in results:
+            return decisive
+        return None if None in results else not decisive
+    if "not" in filters:
+        inner = _filters_match_stored_fields(filters["not"], context)
+        return None if inner is None else not inner
+
+    conditions: Any = filters
+    for key in (*_FILTER_OPERATOR_KEYS, "match"):
+        if isinstance(filters.get(key), Mapping):
+            conditions = filters[key]
+            break
+    if not conditions or not all(
+        str(key).removeprefix("ticket.") in _STORED_TICKET_FILTER_FIELDS for key in conditions
+    ):
+        return None
+    return _filters_match(filters, context)
+
+
 _OPERATOR_PHRASES: dict[str, str] = {
     "equals": "is",
     "not_equals": "is not",
@@ -1789,6 +1853,8 @@ async def _scan_tickets_for_automation(
 
     for ticket in scanned:
         ticket_context = _attach_ticket_age_context(ticket, now=now)
+        if _filters_match_stored_fields(filters, {"ticket": ticket_context}) is False:
+            continue
         try:
             enriched_ticket = await tickets_service._enrich_ticket_context(
                 ticket_context
@@ -2060,8 +2126,10 @@ async def _execute_scheduled_ticket_automation(
     results: list[dict[str, Any]] = []
 
     for ticket in scanned:
-        await tickets_service._remove_assigned_user_from_watchers(ticket)
         ticket_context = _attach_ticket_age_context(ticket, now=now)
+        if _filters_match_stored_fields(filters, {"ticket": ticket_context}) is False:
+            continue
+        await tickets_service._remove_assigned_user_from_watchers(ticket)
         try:
             enriched_ticket = await tickets_service._enrich_ticket_context(
                 ticket_context

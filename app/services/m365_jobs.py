@@ -14,6 +14,9 @@ from app.services.singleton_jobs import instance_id
 TERMINAL = frozenset({"partial", "succeeded", "failed"})
 LEASE_SECONDS = 90
 POLL_SECONDS = 2
+# An idle worker checks less and less often, up to this.
+IDLE_POLL_SECONDS = 10
+_wake = asyncio.Event()
 _stop: asyncio.Event | None = None
 _worker: asyncio.Task[None] | None = None
 Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]]
@@ -51,6 +54,7 @@ async def enqueue(company_id: int, job_type: str, resource_key: str, payload: di
         if existing:
             return _decode(existing)
         raise
+    _wake.set()
     return _decode(await db.fetch_one("SELECT * FROM m365_jobs WHERE id = %s", (job_id,)))
 
 
@@ -141,25 +145,30 @@ async def run_once() -> bool:
 
 
 async def _loop(stop: asyncio.Event) -> None:
+    delay = float(POLL_SECONDS)
     while not stop.is_set():
+        _wake.clear()
         try:
             worked = await run_once()
         except Exception as exc:  # noqa: BLE001 - a database blip must not end the worker
             log_error("Durable M365 job worker poll failed", error=str(exc))
             worked = False
-        if not worked:
-            try:
-                await asyncio.wait_for(stop.wait(), POLL_SECONDS)
-            except asyncio.TimeoutError:
-                # Poll interval elapsed with no stop signal: loop again.
-                pass
+        if worked:
+            delay = float(POLL_SECONDS)
+            continue
+        try:
+            await asyncio.wait_for(_wake.wait(), delay)
+            delay = float(POLL_SECONDS)
+        except asyncio.TimeoutError:
+            # Nothing was queued here meanwhile: look again, then wait longer.
+            delay = min(delay * 1.5, float(IDLE_POLL_SECONDS))
 
 
 def start_worker() -> None:
-    global _stop, _worker
+    global _stop, _wake, _worker
     if _worker and not _worker.done():
         return
-    _stop = asyncio.Event()
+    _stop, _wake = asyncio.Event(), asyncio.Event()
     _worker = asyncio.create_task(_loop(_stop))
 
 
@@ -169,5 +178,6 @@ async def stop_worker() -> None:
     _stop, _worker = None, None
     if stop:
         stop.set()
+        _wake.set()
     if worker:
         await worker

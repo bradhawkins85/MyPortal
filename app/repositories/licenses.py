@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Iterable
 
 from app.core.database import db
+from app.repositories.email_match import email_match
 
 
 def _normalise_license(row: dict[str, Any]) -> dict[str, Any]:
@@ -23,35 +24,47 @@ def _normalise_license(row: dict[str, Any]) -> dict[str, Any]:
     return normalised
 
 
-_ALLOCATED_SUBQUERY = """
-    (SELECT COUNT(DISTINCT s.id)
-     FROM staff AS s
-     WHERE s.id IN (
-         SELECT sl2.staff_id FROM staff_licenses AS sl2 WHERE sl2.license_id = l.id
-         UNION
-         SELECT ogm.staff_id
-         FROM group_licenses AS gl
-         INNER JOIN office_group_members AS ogm ON ogm.group_id = gl.group_id
-         WHERE gl.license_id = l.id
-     )
-    )
+# Seats in use per licence, counted in one pass. A person with a licence both
+# directly and through a group is counted once.
+_ALLOCATED_JOIN = """
+    LEFT JOIN (
+        SELECT held.license_id, COUNT(DISTINCT s.id) AS allocated
+        FROM (
+            SELECT sl.license_id, sl.staff_id
+            FROM licenses AS owned
+            INNER JOIN staff_licenses AS sl ON sl.license_id = owned.id
+            {scope}
+            UNION
+            SELECT gl.license_id, ogm.staff_id
+            FROM licenses AS owned
+            INNER JOIN group_licenses AS gl ON gl.license_id = owned.id
+            INNER JOIN office_group_members AS ogm ON ogm.group_id = gl.group_id
+            {scope}
+        ) AS held
+        INNER JOIN staff AS s ON s.id = held.staff_id
+        GROUP BY held.license_id
+    ) AS seats ON seats.license_id = l.id
 """
+_ALL_ALLOCATED_JOIN = _ALLOCATED_JOIN.format(scope="")
+_ONE_ALLOCATED_JOIN = _ALLOCATED_JOIN.format(scope="WHERE owned.id = %s")
+_COMPANY_ALLOCATED_JOIN = _ALLOCATED_JOIN.format(scope="WHERE owned.company_id = %s")
 
 
 async def list_company_licenses(company_id: int) -> list[dict[str, Any]]:
     rows = await db.fetch_all(
         f"""
         SELECT l.*, COALESCE(lsn.friendly_name, a.name, l.name) AS display_name,
-               {_ALLOCATED_SUBQUERY} AS allocated
+               COALESCE(MAX(seats.allocated), 0) AS allocated
         FROM licenses AS l
         LEFT JOIN apps AS a ON a.vendor_sku = l.platform
         LEFT JOIN license_sku_friendly_names AS lsn ON lsn.sku = l.platform
+        {_COMPANY_ALLOCATED_JOIN}
         WHERE l.company_id = %s
           AND COALESCE(lsn.hidden, 0) = 0
         GROUP BY l.id
         ORDER BY display_name, l.name
         """,  # nosec B608
-        (company_id,),
+        (company_id, company_id, company_id),
     )
     return [_normalise_license(row) for row in rows]
 
@@ -60,10 +73,11 @@ async def list_all_licenses() -> list[dict[str, Any]]:
     rows = await db.fetch_all(
         f"""
         SELECT l.*, COALESCE(lsn.friendly_name, a.name, l.name) AS display_name,
-               {_ALLOCATED_SUBQUERY} AS allocated
+               COALESCE(MAX(seats.allocated), 0) AS allocated
         FROM licenses AS l
         LEFT JOIN apps AS a ON a.vendor_sku = l.platform
         LEFT JOIN license_sku_friendly_names AS lsn ON lsn.sku = l.platform
+        {_ALL_ALLOCATED_JOIN}
         WHERE COALESCE(lsn.hidden, 0) = 0
         GROUP BY l.id
         ORDER BY l.company_id, display_name
@@ -76,15 +90,16 @@ async def get_license_by_id(license_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         f"""
         SELECT l.*, COALESCE(lsn.friendly_name, a.name, l.name) AS display_name,
-               {_ALLOCATED_SUBQUERY} AS allocated
+               COALESCE(MAX(seats.allocated), 0) AS allocated
         FROM licenses AS l
         LEFT JOIN apps AS a ON a.vendor_sku = l.platform
         LEFT JOIN license_sku_friendly_names AS lsn ON lsn.sku = l.platform
+        {_ONE_ALLOCATED_JOIN}
         WHERE l.id = %s
           AND COALESCE(lsn.hidden, 0) = 0
         GROUP BY l.id
         """,  # nosec B608
-        (license_id,),
+        (license_id, license_id, license_id),
     )
     return _normalise_license(row) if row else None
 
@@ -93,16 +108,17 @@ async def get_license_by_company_and_sku(company_id: int, sku: str) -> dict[str,
     row = await db.fetch_one(
         f"""
         SELECT l.*, COALESCE(lsn.friendly_name, a.name, l.name) AS display_name,
-               {_ALLOCATED_SUBQUERY} AS allocated
+               COALESCE(MAX(seats.allocated), 0) AS allocated
         FROM licenses AS l
         LEFT JOIN apps AS a ON a.vendor_sku = l.platform
         LEFT JOIN license_sku_friendly_names AS lsn ON lsn.sku = l.platform
+        {_COMPANY_ALLOCATED_JOIN}
         WHERE l.company_id = %s
           AND l.platform = %s
           AND COALESCE(lsn.hidden, 0) = 0
         GROUP BY l.id
         """,  # nosec B608
-        (company_id, sku),
+        (company_id, company_id, company_id, sku),
     )
     return _normalise_license(row) if row else None
 
@@ -199,7 +215,9 @@ async def list_staff_by_license_for_company(company_id: int) -> dict[int, list[d
         INNER JOIN staff AS s ON s.id = la.staff_id
         LEFT JOIN m365_mailboxes AS mb
           ON mb.company_id = l.company_id
-         AND LOWER(mb.user_principal_name) = LOWER(s.email)
+         AND """  # nosec B608
+        + email_match("mb.user_principal_name", "s.email")
+        + """
          AND mb.mailbox_type = 'SharedMailbox'
         WHERE l.company_id = %s
         ORDER BY l.id, s.last_name, s.first_name
@@ -231,7 +249,9 @@ async def list_staff_for_license(license_id: int) -> list[dict[str, Any]]:
         INNER JOIN licenses AS l ON l.id = %s
         LEFT JOIN m365_mailboxes AS mb
           ON mb.company_id = l.company_id
-         AND LOWER(mb.user_principal_name) = LOWER(s.email)
+         AND """  # nosec B608
+        + email_match("mb.user_principal_name", "s.email")
+        + """
          AND mb.mailbox_type = 'SharedMailbox'
         WHERE s.id IN (
             SELECT sl.staff_id FROM staff_licenses AS sl WHERE sl.license_id = %s

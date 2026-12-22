@@ -193,7 +193,8 @@ async def count_audit_logs(
         params.append(until)
     if search:
         clauses.append(
-            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s)"
+            "(al.action LIKE %s OR al.entity_type LIKE %s"
+            " OR al.user_id IN (SELECT u.id FROM users AS u WHERE u.email LIKE %s))"
         )
         like_value = f"%{search}%"
         params.extend([like_value, like_value, like_value])
@@ -202,7 +203,6 @@ async def count_audit_logs(
         """
         SELECT COUNT(*) AS total
         FROM audit_logs AS al
-        LEFT JOIN users AS u ON u.id = al.user_id
         """  # nosec B608
         + where,
         tuple(params),

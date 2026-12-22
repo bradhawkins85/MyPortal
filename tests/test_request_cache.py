@@ -153,3 +153,39 @@ async def test_database_writes_clear_the_cache(tmp_path, monkeypatch):
         assert await _during_request(handler) == [[], ["one"], ["one", "two"]]
     finally:
         await database.disconnect()
+
+
+@pytest.mark.anyio
+async def test_queries_still_borrow_through_acquire(monkeypatch):
+    """Tests and tools replace ``acquire``; queries must not go around it."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.core.database import Database
+
+    database = Database()
+    database._use_sqlite = False
+    borrowed = []
+
+    class Cursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def execute(self, *_args):
+            return None
+
+        async def fetchall(self):
+            return [{"id": 1}]
+
+    @asynccontextmanager
+    async def acquire():
+        borrowed.append(1)
+        yield SimpleNamespace(cursor=lambda *_args: Cursor())
+
+    monkeypatch.setattr(database, "acquire", acquire)
+
+    assert await database.fetch_all("SELECT 1") == [{"id": 1}]
+    assert borrowed == [1]

@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timezone
 from typing import Any, Iterable, List
 
 from app.core.database import db
+from app.repositories.email_match import email_match
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 
 
@@ -545,8 +546,8 @@ async def list_staff_by_email(email: str) -> list[dict[str, Any]]:
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE LOWER(s.email) = LOWER(%s)
-        """,
+        WHERE """  # nosec B608
+        + email_match("s.email"),
         (email,),
     )
     return [_map_staff_row(row) for row in rows]
@@ -635,8 +636,8 @@ async def get_staff_by_company_and_email(
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE s.company_id = %s AND LOWER(s.email) = LOWER(%s)
-        """,
+        WHERE s.company_id = %s AND """  # nosec B608
+        + email_match("s.email"),
         (company_id, email),
     )
     return _map_staff_row(row) if row else None
@@ -686,7 +687,9 @@ async def get_staff_by_email(email: str) -> dict[str, Any] | None:
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE LOWER(s.email) = LOWER(%s)
+        WHERE """  # nosec B608
+        + email_match("s.email")
+        + """
         ORDER BY s.enabled DESC, s.id ASC
         LIMIT 1
         """,

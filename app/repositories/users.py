@@ -7,6 +7,7 @@ from typing import Any, Iterable, List, Optional
 from app.core.database import db
 from app.core.request_cache import cached_per_request
 from app.core.logging import log_error, log_info
+from app.repositories.email_match import email_match
 from app.security.passwords import hash_password
 
 _ALLOWED_UPDATE_COLUMNS = {
@@ -45,12 +46,7 @@ async def get_user_by_email(email: str) -> Optional[dict[str, Any]]:
     if not clean_email:
         return None
     row = await db.fetch_one(
-        """
-        SELECT * FROM users
-        WHERE LOWER(email) = LOWER(%s)
-        ORDER BY id ASC
-        LIMIT 1
-        """,
+        "SELECT * FROM users WHERE " + email_match("email") + " ORDER BY id ASC LIMIT 1",  # nosec B608
         (clean_email,),
     )
     return row
@@ -268,7 +264,7 @@ async def ai_opt_out_exists_for_email(email: str | None) -> bool:
     if not clean_email or not db.is_connected():
         return False
     row = await db.fetch_one(
-        "SELECT id FROM users WHERE ai_opt_out = 1 AND LOWER(email) = LOWER(%s) LIMIT 1",
+        "SELECT id FROM users WHERE ai_opt_out = 1 AND " + email_match("email") + " LIMIT 1",  # nosec B608
         (clean_email,),
     )
     return bool(row)
