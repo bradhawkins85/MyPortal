@@ -1814,6 +1814,8 @@
           const datalist = document.createElement('datalist');
           datalist.id = 'automation-filter-field-suggestions';
           [
+            'webhook.name',
+            'webhook.payload.orderNumber',
             'ticket.subject',
             'ticket.body',
             'ticket.initial_body',

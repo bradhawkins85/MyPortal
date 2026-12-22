@@ -12,6 +12,7 @@ import httpx
 
 from app.core.logging import log_error, log_info
 from app.repositories import webhook_events as webhook_repo
+from app.services import automation_dispatch
 from app.services.monitored_http import (
     MONITOR_BODY_LIMIT,
     sanitise_body,
@@ -21,6 +22,9 @@ from app.services.monitored_http import (
 from app.services.outbound_url_guard import redirect_guard_hooks
 
 _STAFF_WORKFLOW_RESUME_SOURCE = "staff_workflow_http_post"
+# Saved with every queued webhook: the automations that led to it. Records of
+# other requests (API calls, email, AI) don't have it and are not deliveries.
+_AUTOMATION_CHAIN_KEY = "automation_chain"
 
 _MAX_BACKOFF_SECONDS = 3600
 _SENSITIVE_HEADERS = {
@@ -275,7 +279,7 @@ async def enqueue_event(
         max_attempts=max_attempts,
         backoff_seconds=backoff_seconds,
         direction="outgoing",
-        metadata=metadata,
+        metadata={**(metadata or {}), _AUTOMATION_CHAIN_KEY: list(automation_dispatch.automation_chain.get())},
     )
     if attempt_immediately and event.get("id"):
         event_id = int(event["id"])
@@ -710,7 +714,7 @@ async def _attempt_event(event: dict[str, Any]) -> None:
                 response_body=response_body,
             )
             log_info("Webhook delivered", event_id=event_id, status=response_status)
-            await _resume_staff_workflow_after_delivery(event_id=event_id, event=event)
+            await _after_delivery(event, attempt=attempt, response_status=response_status)
             return
         error_message = f"Unexpected status {response.status_code}"
     except Exception as exc:  # pragma: no cover - network safety
@@ -761,6 +765,32 @@ async def _attempt_event(event: dict[str, Any]) -> None:
 def _calculate_next_attempt(backoff_seconds: int, attempt: int) -> datetime:
     delay = min(backoff_seconds * (2 ** (attempt - 1)), _MAX_BACKOFF_SECONDS)
     return datetime.now(timezone.utc) + timedelta(seconds=delay)
+
+
+async def _after_delivery(event: dict[str, Any], *, attempt: int, response_status: int) -> None:
+    """Carry on whatever waited for this webhook, then start "Webhook delivered" automations."""
+
+    metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+    chain = metadata.get(_AUTOMATION_CHAIN_KEY)
+    # The scheduler may deliver this long after it was queued, so the chain comes from the event.
+    with automation_dispatch.continue_chain(chain or ()):
+        await _resume_staff_workflow_after_delivery(event_id=int(event["id"]), event=event)
+        if chain is None:
+            return
+        try:
+            await automation_dispatch.handle_event("webhook.delivered", {
+                # Headers and the reply are left out: they can hold keys and passwords.
+                "webhook": {
+                    "id": int(event["id"]),
+                    "name": event.get("name"),
+                    "target_url": sanitise_url(str(event.get("target_url") or "")),
+                    "payload": _sanitise_payload(event.get("payload")),
+                    "response_status": response_status,
+                    "attempts": attempt,
+                },
+            })
+        except Exception as exc:  # noqa: BLE001 - the webhook has been delivered
+            log_error("Failed to run webhook delivered automations", event_id=event.get("id"), error=str(exc))
 
 
 async def _resume_staff_workflow_after_delivery(*, event_id: int, event: dict[str, Any]) -> None:

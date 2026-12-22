@@ -27,8 +27,6 @@ _EXAMPLES = 5
 _MAX_ACTIONS = 6
 _MAX_CONDITIONS = 8
 
-# Offered in the editor, but nothing sends it yet.
-_UNSENT_TRIGGERS = frozenset({"webhook.delivered"})
 _OPERATORS = (
     "equals", "not_equals", "in", "not_in", "contains", "not_contains", "starts_with", "ends_with",
     "greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal",
@@ -190,7 +188,7 @@ async def write(request: str) -> Draft:
     if len(request) < 10:
         raise DraftUnavailable("request")
     available = {str(module["slug"]): module for module in await modules_service.list_trigger_action_modules()}
-    triggers = {option["value"]: option["label"] for option in automations.list_trigger_events() if option["value"] not in _UNSENT_TRIGGERS}
+    triggers = {option["value"]: option["label"] for option in automations.list_trigger_events()}
     catalogue = {
         "events": triggers,
         "condition fields": FIELDS,

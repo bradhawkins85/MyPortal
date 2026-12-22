@@ -18,6 +18,8 @@ without manual lookups.
   scripts and other automations. It does not run for **Resolved**, for merged or imported tickets, for a
   ticket created already closed, or when a closed ticket moves to another closed status. To act on
   resolved tickets, use **Ticket updated** with a filter on `ticket.status`
+- **Webhook delivered** (`webhook.delivered`) runs when a webhook reaches its destination. See
+  [Webhook Monitor](Webhook%20Monitor.md#starting-an-automation-when-a-webhook-is-delivered)
 - **Notifications**: When `emit_notification` is called with ticket data in the 
   `metadata` parameter, the ticket is automatically exposed at the top level of 
   the context for template rendering and module actions

@@ -39,6 +39,26 @@ and queue state. The following additions expand the operational tooling:
   inputs into smaller chunks automatically. The failed attempt keeps the
   provider's `n_prompt_tokens` and `n_ctx` values so the size is visible.
 
+## Starting an automation when a webhook is delivered
+
+The **Webhook delivered** automation trigger runs once for each delivery the other server accepts,
+including one that works on a later retry. It covers webhooks sent through the delivery queue:
+
+| `webhook.name` | Sent when |
+| --- | --- |
+| `shop-order` | A shop order is placed |
+| `license-change` | A licence change is requested |
+| `sms.dispatch` | A notification is sent by SMS |
+| `Staff workflow webhook: …` | A staff workflow step waits for its webhook to be delivered |
+
+Other requests in the monitor (API calls, email, AI) are records, not webhooks, and don't start it.
+
+- Add a filter on `webhook.name` so the automation only runs for the webhooks you mean.
+- You can use `webhook.id`, `webhook.name`, `webhook.target_url`, `webhook.response_status`,
+  `webhook.attempts` and `webhook.payload` (for example `webhook.payload.orderNumber`). Passwords and
+  keys in the content are hidden, and headers and the server's reply are never included.
+- An automation is never started by a webhook that it caused itself, so it can't loop.
+
 ## AI requests
 
 - Requests to the AI module appear as `module.ollama.…` events with the model,

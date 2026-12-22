@@ -72,12 +72,6 @@ async def test_the_built_in_closed_status_works_when_the_status_list_cannot_be_r
     assert [name for name, _ in events] == ["tickets.closed"]
 
 
-async def test_the_ai_writer_offers_the_trigger():
-    from app.services import automation_draft
-
-    assert "tickets.closed" not in automation_draft._UNSENT_TRIGGERS
-
-
 # Functions that change a ticket's status but never close it as part of day-to-day work.
 NEVER_CLOSES = {
     ("app/services/customer_booking.py", "_set_ticket_status"),  # refuses closed statuses

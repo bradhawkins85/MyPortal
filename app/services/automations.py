@@ -234,12 +234,7 @@ AUTOMATION_AUDIT_AUTHOR = "Automation"
 # Identifies the automation run currently executing actions so audit notes
 # from separate actions in the same run are never collapsed together.
 _audit_run_id: ContextVar[str | None] = ContextVar("automation_audit_run_id", default=None)
-# IDs of the automations whose actions led to the event being handled, so an
-# automation that updates a ticket can start other automations without ever
-# re-triggering itself (directly or via another automation) in an endless loop.
-_automation_chain: ContextVar[tuple[int, ...]] = ContextVar(
-    "automation_chain", default=()
-)
+_automation_chain = automation_dispatch.automation_chain
 MAX_AUTOMATION_CHAIN_DEPTH = 5
 AUTOMATION_AUDIT_REFERENCE_PREFIX = tickets_repo.AUTOMATION_AUDIT_REFERENCE_PREFIX
 _AUDITED_ACTION_STATUSES = {"succeeded", "failed", "deferred"}

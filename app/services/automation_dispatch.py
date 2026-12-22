@@ -1,8 +1,26 @@
 from __future__ import annotations
 
 from importlib import import_module
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
+
+# IDs of the automations whose actions led to the event being handled, so an
+# automation that updates a ticket can start other automations without ever
+# re-triggering itself (directly or via another automation) in an endless loop.
+automation_chain: ContextVar[tuple[int, ...]] = ContextVar("automation_chain", default=())
+
+
+@contextmanager
+def continue_chain(automation_ids: Iterable[int]) -> Iterator[None]:
+    """Carry on a chain that was saved with work finished later, such as a queued webhook."""
+
+    token = automation_chain.set(tuple(int(automation_id) for automation_id in automation_ids))
+    try:
+        yield
+    finally:
+        automation_chain.reset(token)
 
 AutomationEventHandler = Callable[
     [str, Mapping[str, Any] | None],
