@@ -207,6 +207,7 @@ async def test_a_run_saved_for_later_keeps_the_loop_guard(monkeypatch, held_by):
         side_effect=lambda key: [record] if key == "webhook.delivered" else []
     ))
     monkeypatch.setattr(automations, "_execute_automation", run)
+    monkeypatch.setattr(automations, "_EVENT_BATCHES", set())  # other tests may have left some behind
     # Nothing starts by itself, as when MyPortal is stopping.
     monkeypatch.setattr(automations, "_schedule_background_execution", lambda coro, **_: coro.close())
     later = datetime.now(timezone.utc) + timedelta(hours=9)
