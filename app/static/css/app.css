@@ -460,6 +460,78 @@ html {
   color: var(--hf-accent);
 }
 
+.find-box {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
+.find-box__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  width: min(42rem, 100%);
+  max-height: 75vh;
+  padding: var(--space-gap-roomy);
+}
+
+.find-box__bar {
+  display: flex;
+  gap: var(--space-gap-base);
+}
+
+.find-box__bar .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.find-box__status,
+.find-box__ask,
+.find-box__group {
+  margin: 0;
+}
+
+.find-box__results {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.find-box__group {
+  padding: var(--space-gap-base) var(--space-compact-inline) var(--space-gap-tight);
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.find-box__item {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-compact) var(--space-compact-inline);
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-copy);
+  text-decoration: none;
+}
+
+.find-box__item:hover,
+.find-box__item[aria-selected='true'] {
+  background: var(--hf-accent-soft);
+}
+
+.find-box__title {
+  overflow-wrap: anywhere;
+}
+
+.find-box__detail {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-box__ask a {
+  color: var(--color-accent);
+}
+
 .menu__icon {
   width: 1.25rem;
   height: 1.25rem;

@@ -371,6 +371,16 @@
             </a>
           </li>
           {% endif %}
+          {% if has_authenticated_user %}
+          <li class="menu__item">
+            <a href="#find-anything" role="button" data-find-open aria-haspopup="dialog" aria-controls="find-anything" aria-keyshortcuts="Control+K Meta+K">
+              <span class="menu__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false"><path d="M4 5h16a1 1 0 1 1 0 2H4a1 1 0 0 1 0-2Zm0 6h6a1 1 0 1 1 0 2H4a1 1 0 1 1 0-2Zm0 6h6a1 1 0 1 1 0 2H4a1 1 0 1 1 0-2Zm12-7a4.5 4.5 0 0 1 3.7 7.06l1.8 1.79a1 1 0 0 1-1.42 1.41l-1.79-1.79A4.5 4.5 0 1 1 16 10Zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>
+              </span>
+              <span class="menu__label">Find anything</span>
+            </a>
+          </li>
+          {% endif %}
           {% if can_access_documentation_search %}
           <li class="menu__item">
             <a href="/documentation-search" {% if current_path.startswith('/documentation-search') %}aria-current="page"{% endif %}>
@@ -1780,6 +1790,7 @@
         </div>
       </div>
     {% endif %}
+    {% if has_authenticated_user %}{% include "partials/find_anything.html" %}{% endif %}
     {% if page_flash %}
       <script id="page-flash-data" type="application/json">{{ page_flash | tojson }}</script>
     {% endif %}
@@ -1791,6 +1802,7 @@
     <script src="{{ static_url('/static/js/table_columns.js') }}" defer></script>
     <script src="{{ static_url('/static/js/searchable_select.js') }}" defer></script>
     <script src="{{ static_url('/static/js/ai_rating.js') }}" defer></script>
+    {% if has_authenticated_user %}<script src="{{ static_url('/static/js/find_anything.js') }}" defer></script>{% endif %}
     <script src="{{ static_url('/static/js/main.js') }}" defer></script>
     {% if has_authenticated_user and feature_pack_available('click_to_call') %}
     <script src="{{ static_url('/static/js/click_to_call.js') }}" defer></script>

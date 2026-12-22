@@ -116,6 +116,7 @@ from app.api.routes import (
     system,
     chat as chat_api,
     features as features_api,
+    portal_search as portal_search_api,
     defender as defender_api,
 )
 from app.api.dependencies.auth import is_user_active, require_super_admin
@@ -1755,6 +1756,7 @@ app.include_router(tray_deployment_api.router)
 app.include_router(wol_api.router)
 app.include_router(defender_api.router)
 app.include_router(features_api.router)
+app.include_router(portal_search_api.router)
 app.include_router(plugins_api.router)
 
 # Initialise the feature pack registry.  Packs are loaded lazily on
