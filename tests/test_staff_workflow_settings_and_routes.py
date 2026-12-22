@@ -158,6 +158,7 @@ async def test_editing_approved_staff_does_not_queue_again(monkeypatch, before, 
         payload=StaffUpdate(**changes),
         _=None,
         current_user={"id": 1, "is_super_admin": True},
+        api_key_record=None,
     )
     assert enqueue.await_count == int(queued)
 
