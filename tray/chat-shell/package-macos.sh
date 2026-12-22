@@ -18,7 +18,7 @@ case "$ARCH" in
     *) echo "Unknown architecture: $ARCH" >&2; exit 2 ;;
 esac
 
-APP="$BUILT/MyPortal Chat.app"
+APP="$BUILT/myportal-tray-chat.app"
 EXECUTABLE="Contents/MacOS/myportal-tray-chat"
 if [ ! -x "$APP/$EXECUTABLE" ]; then
     echo "$APP does not hold a built chat app." >&2
