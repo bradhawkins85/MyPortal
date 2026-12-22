@@ -656,6 +656,22 @@ class Settings(BaseSettings):
     rag_embedding_dimensions: int = Field(
         default=256, validation_alias="RAG_EMBEDDING_DIMENSIONS", ge=16, le=4096
     )
+    rag_embedding_query_prefix: str = Field(
+        default="",
+        validation_alias="RAG_EMBEDDING_QUERY_PREFIX",
+        description=(
+            "Text some embedding models need before a search question, for example "
+            "'search_query: ' for nomic-embed-text or 'query: ' for the E5 family."
+        ),
+    )
+    rag_embedding_document_prefix: str = Field(
+        default="",
+        validation_alias="RAG_EMBEDDING_DOCUMENT_PREFIX",
+        description=(
+            "Text some embedding models need before an indexed passage, for example "
+            "'search_document: ' for nomic-embed-text or 'passage: ' for the E5 family."
+        ),
+    )
     rag_chunk_words: int = Field(
         default=180, validation_alias="RAG_CHUNK_WORDS", ge=50, le=2000
     )
@@ -717,6 +733,24 @@ class Settings(BaseSettings):
         ge=0.0,
         le=1.0,
     )
+    llm_log_prompts: bool = Field(
+        default=False,
+        validation_alias="LLM_LOG_PROMPTS",
+        description=(
+            "Store the text of AI prompts and replies in the webhook monitor. Off by "
+            "default because they contain ticket and customer details."
+        ),
+    )
+    rag_kb_min_similarity: float = Field(
+        default=0.55,
+        validation_alias="RAG_KB_MIN_SIMILARITY",
+        ge=0.0,
+        le=1.0,
+        description=(
+            "How close in meaning an article must be to appear in knowledge base "
+            "search without sharing the searched words."
+        ),
+    )
     rag_vector_weight: float = Field(
         default=0.45,
         validation_alias=AliasChoices("RAG_VECTOR_WEIGHT", "VECTOR_WEIGHT"),
@@ -739,6 +773,22 @@ class Settings(BaseSettings):
     )
     rag_rerank_enabled: bool = Field(default=False, validation_alias="RERANK_ENABLED")
     rag_rerank_model: str = Field(default="", validation_alias="RAG_RERANK_MODEL")
+    rag_rerank_provider: str = Field(
+        default="chat",
+        validation_alias="RAG_RERANK_PROVIDER",
+        description=(
+            "'rerank' calls a dedicated reranking model at /v1/rerank (llama.cpp, "
+            "Jina, Cohere-compatible). 'chat' asks a chat model to order the results."
+        ),
+    )
+    rag_rerank_base_url: str = Field(
+        default="",
+        validation_alias="RAG_RERANK_BASE_URL",
+        description="Reranking server. Blank uses the embedding server and its key.",
+    )
+    rag_rerank_api_key: str | None = Field(
+        default=None, validation_alias="RAG_RERANK_API_KEY"
+    )
     rag_rerank_top_n: int = Field(
         default=12, validation_alias="RAG_RERANK_TOP_N", ge=1, le=50
     )
@@ -747,7 +797,7 @@ class Settings(BaseSettings):
         default=True, validation_alias="ENTITY_EXTRACTION"
     )
     rag_max_context_tokens: int = Field(
-        default=2500, validation_alias="RAG_MAX_CONTEXT_TOKENS", ge=500, le=20000
+        default=6000, validation_alias="RAG_MAX_CONTEXT_TOKENS", ge=500, le=20000
     )
 
     @model_validator(mode="after")
@@ -767,6 +817,8 @@ class Settings(BaseSettings):
             > 1e-6
         ):
             raise ValueError("RAG vector, BM25, and metadata weights must sum to 1.0")
+        if self.rag_rerank_provider.strip().lower() not in {"chat", "rerank"}:
+            raise ValueError("RAG_RERANK_PROVIDER must be chat or rerank")
         if self.rag_rerank_enabled and not self.rag_rerank_model.strip():
             raise ValueError("RAG_RERANK_MODEL is required when RERANK_ENABLED=true")
         return self
@@ -807,6 +859,9 @@ class Settings(BaseSettings):
     )
     rag_relationship_batch_size: int = Field(
         default=20, validation_alias="RAG_RELATIONSHIP_BATCH_SIZE", ge=1, le=200
+    )
+    rag_relationship_pairs_per_request: int = Field(
+        default=4, validation_alias="RAG_RELATIONSHIP_PAIRS_PER_REQUEST", ge=1, le=10
     )
     rag_relationship_max_context_tokens: int = Field(
         default=2500,

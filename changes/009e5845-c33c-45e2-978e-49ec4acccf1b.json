@@ -1,0 +1,7 @@
+{
+  "guid": "009e5845-c33c-45e2-978e-49ec4acccf1b",
+  "occurred_at": "2026-12-22T18:09Z",
+  "change_type": "Feature",
+  "summary": "Knowledge base search can find articles by meaning when an embedding model is set up.",
+  "content_hash": "b55f489969d5ee0579287633a1d11161373833291369daa0c571d0f616f492e6"
+}

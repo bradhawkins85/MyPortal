@@ -1,0 +1,7 @@
+{
+  "guid": "f0233cd3-06bb-4d99-b9fe-8a478f10de5c",
+  "occurred_at": "2026-12-22T14:22Z",
+  "change_type": "Improvement",
+  "summary": "Ollama requests now ask for enough context to fit each prompt, with settings to adjust it.",
+  "content_hash": "08d88c433324306f21b08882b22ce4f028a232e2c7e6abdd4d90978c5b602d36"
+}

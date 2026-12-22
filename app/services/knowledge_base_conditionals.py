@@ -7,6 +7,8 @@ in knowledge base article content based on the viewing context (e.g., company).
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
 # Pattern to match conditional blocks
 # Matches: <kb-if company="Company Name">content</kb-if>
@@ -131,3 +133,31 @@ def validate_conditional_syntax(content: str) -> list[str]:
             )
     
     return errors
+
+
+def shared_sections(article: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the sections every reader of the article may see.
+
+    Used where one copy of the text serves readers from different companies,
+    such as the AI search index.
+    """
+
+    sections: list[dict[str, Any]] = []
+    for section in article.get("sections") or []:
+        if not isinstance(section, Mapping) or section.get("allowed_company_ids"):
+            continue
+        content = process_conditionals(str(section.get("content") or ""))
+        sections.append({"heading": section.get("heading"), "content": content})
+    return sections
+
+
+def shared_content(article: Mapping[str, Any]) -> str:
+    """Return the article text every reader may see, without restricted parts.
+
+    An article's stored ``content`` repeats all of its sections, restricted
+    ones included, so it is only used for articles without sections.
+    """
+
+    if article.get("sections"):
+        return "\n".join(str(section["content"]) for section in shared_sections(article))
+    return process_conditionals(str(article.get("content") or ""))

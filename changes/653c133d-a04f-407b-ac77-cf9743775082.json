@@ -1,0 +1,7 @@
+{
+  "guid": "653c133d-a04f-407b-ac77-cf9743775082",
+  "occurred_at": "2026-12-22T14:22Z",
+  "change_type": "Improvement",
+  "summary": "A ticket keeps showing its previous AI summary while a new one is being written or if an update fails.",
+  "content_hash": "fce8762a51bf85c056533e24bc1568b6aa8389ead399f1800304732a0a569d44"
+}

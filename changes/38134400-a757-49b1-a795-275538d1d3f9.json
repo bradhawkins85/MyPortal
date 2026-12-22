@@ -1,0 +1,7 @@
+{
+  "guid": "38134400-a757-49b1-a795-275538d1d3f9",
+  "occurred_at": "2026-12-22T17:57Z",
+  "change_type": "Fix",
+  "summary": "Refreshing the AI search index no longer drops records from companies with more than 1,000 of them, or when a source cannot be read.",
+  "content_hash": "c3be58dc4021b330c4b9efc2fadc13a22926eecb3471c1faccd1bcdb4900b1ee"
+}

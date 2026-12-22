@@ -138,7 +138,8 @@ def identify(name: Any) -> CpuIdentity | None:
             first, *rest = found.group(0).split()
             model = " ".join([first.upper(), *(part.title() for part in rest)])
     basis = (model or cleaned or raw).casefold()
-    key = f"{vendor or 'unknown'}:{re.sub(r'\s+', ' ', basis)}"[:191]
+    basis = re.sub(r"\s+", " ", basis)
+    key = f"{vendor or 'unknown'}:{basis}"[:191]
     return CpuIdentity(key=key, vendor=vendor, model=model, name=raw[:255])
 
 

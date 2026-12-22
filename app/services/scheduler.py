@@ -489,6 +489,28 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Restart AI summaries, tags and triage that a restart interrupted.
+        if not self._scheduler.get_job("ai-pending-work"):
+            self._scheduler.add_job(
+                self._run_ai_pending_work,
+                "interval",
+                minutes=5,
+                id="ai-pending-work",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
+        # Tell super admins when AI spending reaches the monthly budget.
+        if not self._scheduler.get_job("ai-budget-check"):
+            self._scheduler.add_job(
+                self._run_ai_budget_check,
+                "interval",
+                minutes=30,
+                id="ai-budget-check",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("marketing-campaign-runner"):
             self._scheduler.add_job(
                 self._run_marketing_campaign_runner,
@@ -780,6 +802,22 @@ class SchedulerService:
                 max_instances=1,
             )
 
+    async def _run_ai_pending_work(self) -> None:
+        from app.services import ai_pending
+
+        try:
+            await ai_pending.resume()
+        except Exception as exc:  # pragma: no cover - defensive logging
+            log_error("Could not resume interrupted AI work", error=str(exc))
+
+    async def _run_ai_budget_check(self) -> None:
+        from app.services import llm_costs
+
+        try:
+            await llm_costs.check_budget()
+        except Exception as exc:  # pragma: no cover - defensive logging
+            log_error("AI budget check failed", error=str(exc))
+
     async def _run_event_log_prune(self) -> None:
         """Prune old RMM event log entries, and compact ones stored before
         message de-duplication, on one worker at a time."""
@@ -868,8 +906,8 @@ class SchedulerService:
                 log_error("Automation event checks prune failed", error=str(exc))
 
     async def _run_ai_feedback_lessons(self) -> None:
-        """Rebuild AI text lessons on one worker at a time."""
-        from app.services import ai_text_learning
+        """Rebuild AI text lessons and remove old trial text on one worker at a time."""
+        from app.services import ai_text_learning, ai_trials
 
         async with db.acquire_lock("ai_feedback_lessons", timeout=1) as lock_acquired:
             if not lock_acquired:
@@ -880,6 +918,10 @@ class SchedulerService:
                 log_info("AI feedback lessons rebuilt", active_lessons=count)
             except Exception as exc:  # pragma: no cover - defensive
                 log_error("AI feedback lessons rebuild failed", error=str(exc))
+            try:
+                await ai_trials.tidy_up()
+            except Exception as exc:  # pragma: no cover - defensive
+                log_error("Old AI trial text could not be removed", error=str(exc))
 
     async def _run_dmarc_report_prune(self) -> None:
         """Prune expired DMARC report rows with a distributed lock.
@@ -1764,65 +1806,16 @@ class SchedulerService:
                         },
                         default=str,
                     )
-                elif command == "rag_index_start":
-                    active = await rag_index_repo.get_active_job()
-                    if active:
-                        status = "skipped"
-                        details = json.dumps(
-                            {
-                                "active_job_id": active.get("id"),
-                                "active_status": active.get("status"),
-                            },
-                            default=str,
-                        )
-                    else:
-                        job_id = await rag_index_repo.create_job(source_type="all")
-                        await rag_index_repo.update_job(
-                            job_id,
-                            status="running",
-                            message="Indexing started by scheduled task.",
-                            started=True,
-                        )
-                        try:
-                            from app.services import agent as agent_service
+                elif command in {"rag_index_start", "rag_index_reconcile"}:
+                    from app.services import agent as agent_service
 
-                            await agent_service.execute_agent_query(
-                                "",
-                                {"id": 0, "is_super_admin": True},
-                                allow_empty_query=True,
-                                rag_index_job_id=job_id,
-                                cleanup_rag_index=True,
-                            )
-                            final_status = (
-                                "cancelled"
-                                if await rag_index_repo.job_stop_requested(job_id)
-                                else "completed"
-                            )
-                            final_message = (
-                                "Indexing stopped by a scheduled/admin stop request."
-                                if final_status == "cancelled"
-                                else "Indexing completed by scheduled task."
-                            )
-                            await rag_index_repo.update_job(
-                                job_id,
-                                status=final_status,
-                                message=final_message,
-                                finished=True,
-                            )
-                            details = json.dumps(
-                                {"job_id": job_id, "status": final_status}, default=str
-                            )
-                        except Exception as exc:
-                            await rag_index_repo.update_job(
-                                job_id, status="failed", message=str(exc), finished=True
-                            )
-                            raise
+                    index_result = await agent_service.run_scheduled_index()
+                    if index_result["status"] == "skipped":
+                        status = "skipped"
+                    details = json.dumps(index_result, default=str)
                 elif command == "rag_index_incremental":
                     from app.services import rag_outbox
                     details = json.dumps(await rag_outbox.process_pending(), default=str)
-                elif command == "rag_index_reconcile":
-                    from app.services import rag_outbox
-                    details = json.dumps(await rag_outbox.reconcile(), default=str)
                 elif command == "rag_index_stop":
                     stopped = await rag_index_repo.request_all_active_job_stops()
                     details = json.dumps({"stop_requests": stopped}, default=str)
@@ -1986,7 +1979,6 @@ class SchedulerService:
                     log_info("Scheduled price changes applied", **result)
                 elif command == "sync_recordings":
                     from app.services import call_recordings as call_recordings_service
-                    from app.services import modules as modules_service
 
                     # Get recordings path from module settings
                     module = await modules_service.get_module(

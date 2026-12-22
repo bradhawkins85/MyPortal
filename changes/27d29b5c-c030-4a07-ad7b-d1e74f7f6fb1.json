@@ -1,0 +1,7 @@
+{
+  "guid": "27d29b5c-c030-4a07-ad7b-d1e74f7f6fb1",
+  "occurred_at": "2026-12-22T18:49Z",
+  "change_type": "Fix",
+  "summary": "Related tickets and articles are now matched on their full text; on MySQL only about the first 1,000 characters of each were compared.",
+  "content_hash": "947a353472b45014163c1b5b08b8b60b00e3ef5650e1e86c913944bebbd83073"
+}

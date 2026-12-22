@@ -1,0 +1,7 @@
+{
+  "guid": "c32dfe25-faff-42cf-a85f-9381f77639ba",
+  "occurred_at": "2026-12-22T19:18Z",
+  "change_type": "Feature",
+  "summary": "A ticket's Actions menu can check it before closing, draft an incident report and check a reported email for phishing.",
+  "content_hash": "976ad973f8626eed27a09ef162f1eed3ebb9c9dcbd8c3714032732ddabb4a209"
+}

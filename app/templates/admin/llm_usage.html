@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "macros/counters.html" import counter_strip %}
 {% set totals = report.totals %}
+{% macro money(value) %}{% if value is none or value is undefined %}<span class="llmu-muted">No price</span>{% else %}{{ "{:,.2f}".format(value) }}{% endif %}{% endmacro %}
+{% macro speed(row) %}{% if row.average_ms %}<span title="Slowest: {{ '%.1f'|format(row.slowest_ms / 1000) }} s">{{ "%.1f"|format(row.average_ms / 1000) }} s</span>{% else %}<span class="llmu-muted">–</span>{% endif %}{% endmacro %}
 {% block header_title %}
 <div class="page-header-bar">
   <span class="header__title-text">LLM Usage</span>
@@ -62,7 +64,7 @@
   <div class="llmu-chart__axis" aria-hidden="true"><span>{{ report.start_date }}</span><span>{{ report.end_date }}</span></div>
   <details class="llmu-details">
     <summary>Show daily figures</summary>
-    <div class="table-responsive">
+    <div class="table-wrapper">
       <table class="data-table" data-table-sortable>
         <caption class="visually-hidden">Daily LLM usage</caption>
         <thead><tr><th data-sort="string">Day (UTC)</th><th data-sort="int">Requests</th><th data-sort="int">Input tokens</th><th data-sort="int">Output tokens</th></tr></thead>
@@ -74,6 +76,88 @@
   <p class="llmu-empty">No LLM requests in this date range. Usage is recorded from the moment this page was installed; pick a later range or wait for an AI feature to run.</p>
   {% endif %}
 </section>
+
+<section class="card card--panel llmu-card" aria-labelledby="llmu-costs-heading">
+  <header class="llmu-card__header">
+    <h2 id="llmu-costs-heading" class="card__title">Cost and budget</h2>
+    <a class="button button--primary button--small" href="/admin/llm-usage?{{ return_query }}{{ '&amp;'|safe if return_query }}edit=costs" data-llmu-costs-open role="button" aria-haspopup="dialog" aria-controls="llmu-costs-modal">Edit budget and prices</a>
+  </header>
+  <dl class="llmu-routing">
+    <div class="llmu-routing__item">
+      <dt>This month</dt>
+      <dd>{{ "{:,.2f}".format(budget.spent) }} {{ budget.currency }}{% if budget.monthly_limit %} of {{ "{:,.2f}".format(budget.monthly_limit) }} {{ budget.currency }}{% endif %}</dd>
+    </div>
+    <div class="llmu-routing__item">
+      <dt>Expected by month end</dt>
+      <dd>{{ "{:,.2f}".format(budget.projected) }} {{ budget.currency }}</dd>
+    </div>
+    <div class="llmu-routing__item">
+      <dt>Budget used</dt>
+      <dd>
+        {% if budget.monthly_limit %}
+        <span class="status status--{{ 'danger' if budget.percent >= 100 else 'warning' if budget.percent >= budget.alert_percent else 'success' }}">{{ budget.percent }}%</span>
+        {% if budget.pause_background and budget.percent >= 100 %}Background AI work is paused{% endif %}
+        {% else %}<span class="status status--neutral">No budget set</span>{% endif %}
+      </dd>
+    </div>
+    <div class="llmu-routing__item">
+      <dt>In the dates shown</dt>
+      <dd>{{ money(totals.cost) }}{% if totals.cost is not none and totals.cost is defined %} {{ budget.currency }}{% endif %}</dd>
+    </div>
+  </dl>
+  {% if report.unpriced_models %}
+  <p class="llmu-note" role="note">No price is set for {{ report.unpriced_models|join(", ") }}, so {{ "it is" if report.unpriced_models|length == 1 else "they are" }} left out of these figures. That is fine for models on your own server.</p>
+  {% endif %}
+</section>
+
+<div class="modal" id="llmu-costs-modal" role="dialog" aria-modal="true" aria-labelledby="llmu-costs-modal-title"{% if not edit_costs %} hidden{% endif %}>
+  <form class="modal__panel" method="post" action="/admin/llm-usage/costs">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="return_query" value="{{ return_query }}">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="llmu-costs-modal-title">AI budget and prices</h2>
+        <p class="text-muted">Prices turn token counts into cost. Super admins are told when spending reaches the alert level and the budget.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close budget and prices"></button>
+    </header>
+    <div class="modal__body">
+      <div class="llmu-costs__fields">
+        <div class="form-field">
+          <label class="form-label" for="llmu-limit">Monthly budget <span class="text-muted">optional</span></label>
+          <input id="llmu-limit" class="form-input" name="monthly_limit" inputmode="decimal" value="{{ '%.2f'|format(budget.monthly_limit) if budget.monthly_limit else '' }}">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="llmu-currency">Currency</label>
+          <input id="llmu-currency" class="form-input" name="currency" maxlength="3" pattern="[A-Za-z]{3}" value="{{ budget.currency }}" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="llmu-alert">Tell super admins at (%)</label>
+          <input id="llmu-alert" class="form-input" type="number" min="1" max="100" name="alert_percent" value="{{ budget.alert_percent }}" required>
+        </div>
+      </div>
+      <label class="llmu-costs__check"><input type="checkbox" name="pause_background" value="1"{% if budget.pause_background %} checked{% endif %}> Pause background AI work once the budget is used up. Answers people are waiting for still run.</label>
+      <table id="llmu-prices-table" class="data-table llmu-costs__prices" data-table-id="llmu-prices">
+        <caption>Price for one million tokens, from your provider's price list. Leave both empty for a model on your own server.</caption>
+        <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead>
+        <tbody data-llmu-prices>
+          {% for model in prices.keys()|list + report.unpriced_models|default([]) + [''] %}
+          {% set price = prices.get(model) %}
+          <tr>
+            <td><input class="form-input" name="price_model" value="{{ model }}" aria-label="Model name"{% if model %} readonly{% else %} placeholder="Another model"{% endif %}></td>
+            <td><input class="form-input" name="price_input" inputmode="decimal" value="{{ '%g'|format(price[0]) if price else '' }}" aria-label="Input price{% if model %} for {{ model }}{% endif %}"></td>
+            <td><input class="form-input" name="price_output" inputmode="decimal" value="{{ '%g'|format(price[1]) if price else '' }}" aria-label="Output price{% if model %} for {{ model }}{% endif %}"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
 
 <section class="card card--panel llmu-card" aria-labelledby="llmu-routing-heading">
   <header class="llmu-card__header">
@@ -103,7 +187,7 @@
     <label class="visually-hidden" for="llmu-feature-filter">Filter functions</label>
     <input id="llmu-feature-filter" class="form-input llmu-card__search" type="search" placeholder="Filter functions" data-table-filter="llmu-features-table">
   </header>
-  <div class="table-responsive">
+  <div class="table-wrapper">
     <table id="llmu-features-table" class="data-table" data-table-sortable>
       <caption class="visually-hidden">Every MyPortal function that uses the LLM, with its share of total tokens</caption>
       <thead><tr>
@@ -114,6 +198,8 @@
         <th data-sort="int">Input tokens</th>
         <th data-sort="int">Output tokens</th>
         <th data-sort="int">Total tokens</th>
+        <th data-sort="number">Cost</th>
+        <th data-sort="int">Average time</th>
         <th data-sort="number">Share of tokens</th>
         <th data-sort="string">Last used</th>
       </tr></thead>
@@ -147,6 +233,8 @@
         <td data-value="{{ row.input_tokens }}">{{ "{:,}".format(row.input_tokens) }}</td>
         <td data-value="{{ row.output_tokens }}">{{ "{:,}".format(row.output_tokens) }}</td>
         <td data-value="{{ row.total_tokens }}">{{ "{:,}".format(row.total_tokens) }}</td>
+        <td data-value="{{ row.cost or 0 }}">{{ money(row.cost) if row.requests else '–' }}</td>
+        <td data-value="{{ row.average_ms or 0 }}">{{ speed(row) }}</td>
         <td data-value="{{ row.share }}">
           <div class="llmu-share">
             <span class="llmu-share__track" aria-hidden="true"><span class="llmu-share__fill" style="--llmu-share: {{ row.share }}%"></span></span>
@@ -164,15 +252,17 @@
     <h2 id="llmu-models-heading" class="card__title">Usage by model</h2>
   </header>
   {% if report.models %}
-  <div class="table-responsive">
+  <div class="table-wrapper">
     <table class="data-table" data-table-sortable>
       <caption class="visually-hidden">LLM usage by provider and model</caption>
-      <thead><tr><th data-sort="string">Provider</th><th data-sort="string">Model</th><th data-sort="int">Requests</th><th data-sort="int">Input tokens</th><th data-sort="int">Output tokens</th><th data-sort="number">Share of tokens</th></tr></thead>
+      <thead><tr><th data-sort="string">Provider</th><th data-sort="string">Model</th><th data-sort="int">Requests</th><th data-sort="int">Input tokens</th><th data-sort="int">Output tokens</th><th data-sort="number">Cost</th><th data-sort="int">Average time</th><th data-sort="number">Share of tokens</th></tr></thead>
       <tbody>{% for row in report.models %}<tr>
         <td>{{ row.provider or 'Not reported' }}</td><td>{{ row.model or 'Not reported' }}</td>
         <td data-value="{{ row.requests }}">{{ "{:,}".format(row.requests) }}</td>
         <td data-value="{{ row.input_tokens }}">{{ "{:,}".format(row.input_tokens) }}</td>
         <td data-value="{{ row.output_tokens }}">{{ "{:,}".format(row.output_tokens) }}</td>
+        <td data-value="{{ row.cost or 0 }}">{{ money(row.cost) }}</td>
+        <td data-value="{{ row.average_ms or 0 }}">{{ speed(row) }}</td>
         <td data-value="{{ row.share }}">{{ row.share }}%</td>
       </tr>{% endfor %}</tbody>
     </table>
@@ -182,4 +272,7 @@
   {% endif %}
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script>{% endblock %}
+{% block scripts %}
+<script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+<script src="{{ static_url('/static/js/llm_usage.js') }}" defer></script>
+{% endblock %}

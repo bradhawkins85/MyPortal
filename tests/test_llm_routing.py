@@ -65,7 +65,8 @@ async def test_admin_override_wins_and_choosing_the_default_clears_it(overrides)
 
 
 @pytest.mark.anyio
-async def test_set_tier_rejects_unknown_tier_and_unrouted_features():
+async def test_set_tier_rejects_unknown_tier_and_unrouted_features(monkeypatch):
+    monkeypatch.setattr(llm_routing, "_has_own_provider", lambda feature: feature == "ai_troubleshooter")
     with pytest.raises(ValueError):
         await llm_routing.set_tier("ticket_ai_tags", "huge", user_id=1)
     with pytest.raises(ValueError):
@@ -74,7 +75,8 @@ async def test_set_tier_rejects_unknown_tier_and_unrouted_features():
         await llm_routing.set_tier("ai_troubleshooter", "fast", user_id=1)
 
 
-def test_unrouted_notes_explain_missing_tier():
+def test_unrouted_notes_explain_missing_tier(monkeypatch):
+    monkeypatch.setattr(llm_routing, "_has_own_provider", lambda feature: feature == "ai_health_check")
     assert llm_routing.unrouted_note("rag_embeddings") == "Not a chat model"
     assert llm_routing.unrouted_note("ai_health_check") == "Uses the troubleshooter AI settings"
     assert llm_routing.unrouted_note("ticket_ai_tags") is None

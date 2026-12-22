@@ -1,0 +1,7 @@
+{
+  "guid": "3c067a15-b45b-42e0-bca3-0b17e4583863",
+  "occurred_at": "2026-12-22T22:56Z",
+  "change_type": "Fix",
+  "summary": "Opening and saving an automation keeps all of its conditions. You can also choose whether all or any of them must be true.",
+  "content_hash": "c50d7b223f13af33e6c4fceb9146b86b924c4b9561bc6809daeaf1a394f14e57"
+}

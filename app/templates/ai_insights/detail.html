@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "ai_insights/_macros.html" import utc, report_status, importance %}
+{% block title %}{{ insight.title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/ai_insights.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">{{ insight.title }}</span>{% endblock %}
+{% block header_actions %}
+  {% set actions = [{"label": "All reports", "type": "link", "href": "/admin/ai-insights"}] %}
+  {% if insight.status != 'working' and not report.request_label %}
+    {% set _ = actions.append({"label": "Write it again", "type": "form", "variant": "primary", "action": "/admin/ai-insights/run?report=" ~ report.key ~ ("&subject_id=" ~ insight.subject_id if insight.subject_id else "")}) %}
+  {% endif %}
+  {% if can_delete %}
+    {% set _ = actions.append({"label": "Delete report", "type": "form", "variant": "danger", "action": "/admin/ai-insights/" ~ insight.id ~ "/delete", "confirm": "Delete this report? This cannot be undone."}) %}
+  {% endif %}
+  {{ page_header_actions(actions, menu_id="ai-insight-actions") }}
+{% endblock %}
+
+{% block content %}
+{% set content = insight.content %}
+<div class="admin-grid ai-insights" {% if insight.status == 'working' %}data-ai-insight-wait="/api/ai-insights/{{ insight.id }}"{% endif %}>
+  <section class="card card--panel admin-grid__full" aria-labelledby="ai-insight-summary">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="ai-insight-summary">Summary</h2>
+      <p class="card__subtitle">{{ report_status(insight) }} Written {{ utc(insight.finished_at or insight.created_at) }}{% if insight.model %} by {{ insight.model }}{% endif %}</p>
+    </div></div>
+    <div role="status" aria-live="polite" data-ai-insight-status>
+      {% if insight.status == 'working' %}
+      <p>MyPortal is reading the records and writing the report. This page updates by itself, and you can leave it and come back.</p>
+      <noscript><p><a href="/admin/ai-insights/{{ insight.id }}">Check again</a></p></noscript>
+      {% elif insight.status == 'failed' %}
+      <p class="ai-insight__error">{{ insight.error or 'The report could not be written.' }}{% if content.figures %} The figures below are still right.{% endif %}</p>
+      {% endif %}
+    </div>
+    {% if insight.request_text %}<p class="ai-insight__request"><strong>{{ report.request_label or 'Request' }}</strong> {{ insight.request_text }}</p>{% endif %}
+    {% if content.summary %}<p class="ai-insight__summary">{{ content.summary }}</p>{% endif %}
+    {% if content.figures %}
+    <dl class="ai-figures" aria-label="Figures counted by MyPortal">
+      {% for label, value in content.figures %}<div class="ai-figures__item"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+    </dl>
+    {% endif %}
+    {% for note in content.notes or [] %}<p class="text-muted ai-insights__note">{{ note }}</p>{% endfor %}
+  </section>
+
+  {% for section, items in sections if items %}
+  <section class="card card--panel admin-grid__full" aria-labelledby="ai-insight-{{ section.key }}">
+    <div class="card__header"><h2 class="card__title" id="ai-insight-{{ section.key }}">{{ section.title }}</h2></div>
+    <ul class="ai-findings">
+      {% for number, finding in items %}
+      <li class="ai-finding ai-finding--{{ finding.importance }}">
+        <div class="ai-finding__header">
+          <h3 class="ai-report__title">{{ finding.title }}</h3>
+          {{ importance(finding.importance) }}
+        </div>
+        <p class="ai-finding__detail">{{ finding.detail }}</p>
+        {% if finding.sources %}
+        <p class="ai-finding__sources"><span class="text-muted">Based on</span>
+          {% for source in finding.sources %}{% if source.url %}<a class="ai-source" href="{{ source.url }}">{{ source.label }}</a>{% else %}<span class="ai-source">{{ source.label }}</span>{% endif %}{% endfor %}
+        </p>
+        {% else %}
+        <p class="ai-finding__sources text-muted">No record shows this: it is a suggestion to check.</p>
+        {% endif %}
+        {% if finding.ticket_id %}
+        <p><a href="/admin/tickets/{{ finding.ticket_id }}">Open the ticket made from this</a></p>
+        {% elif report.makes_tickets %}
+        <form method="post" action="/admin/ai-insights/{{ insight.id }}/findings/{{ number }}/ticket">
+          {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+          <button type="submit" class="button button--ghost">Create ticket<span class="visually-hidden"> for {{ finding.title }}</span></button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {% if insight.status == 'ready' and not finding_count %}
+  <section class="card card--panel admin-grid__full"><p class="empty-state">Nothing here needs your attention.</p></section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}{{ super() }}<script src="{{ static_url('/static/js/ai_insights.js') }}" defer></script>{% endblock %}

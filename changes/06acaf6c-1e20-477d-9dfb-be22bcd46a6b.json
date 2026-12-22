@@ -1,0 +1,7 @@
+{
+  "guid": "06acaf6c-1e20-477d-9dfb-be22bcd46a6b",
+  "occurred_at": "2026-12-22T18:57Z",
+  "change_type": "Feature",
+  "summary": "The Agent now answers how-many and which-ones questions about tickets, devices, backups and services from live data, within what each person is allowed to see.",
+  "content_hash": "23cd9938e8c6a7ff807dbc8c8ad9b6d354c1fe487c6018d796cf794ead843892"
+}

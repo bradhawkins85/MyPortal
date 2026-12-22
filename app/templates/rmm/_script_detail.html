@@ -120,6 +120,24 @@
     </div>
   </section>
 
+  {% if script.review %}
+  <section class="card card--panel ce-section" aria-labelledby="rmm-review-title">
+    <header class="ce-section__header">
+      <div class="ce-section__heading">
+        <h2 class="card__title" id="rmm-review-title">Lines to check before you run it</h2>
+        <p class="card__subtitle">MyPortal looks for risky commands. This is not a full check: read the script too.</p>
+      </div>
+    </header>
+    <div class="ce-section__body">
+      <ul class="rmm-review">
+        {% for item in script.review %}
+        <li class="rmm-review__item"><span class="status status--{{ 'danger' if item.level == 'high' else 'warning' }}">Line {{ item.line }}</span> {{ item.text }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card card--panel ce-section rmm-ai" aria-labelledby="rmm-ai-title" data-rmm-ai="{{ script.id }}"{% if can_run and (not ai.summary or ai.stale) %} data-rmm-ai-auto{% endif %}>
     <header class="ce-section__header">
       <div class="ce-section__heading">

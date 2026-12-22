@@ -1,0 +1,7 @@
+{
+  "guid": "3a93528a-c0aa-4a83-8de5-f817297b8457",
+  "occurred_at": "2026-12-22T14:22Z",
+  "change_type": "Security",
+  "summary": "The AI Agent and customer search no longer show internal technician notes, AI summaries or resolution steps to people without technician access.",
+  "content_hash": "5eb1eeb60086ecbe5b73ac69245deab058edb47b7e568755f0974aec734f76da"
+}

@@ -32,13 +32,23 @@ _env_path = _PROJECT_ROOT / ".env"
 if _env_path.exists():
     load_dotenv(_env_path)
 
+from app.core.config import get_settings
 from app.core.database import db
 from app.repositories import companies as company_repo
 from app.repositories import integration_modules as module_repo
 from app.repositories import scheduled_tasks as scheduled_tasks_repo
 from app.repositories import webhook_events as webhook_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
-from app.services import llm_usage, module_dispatch
+from app.services import (
+    ai_json,
+    anthropic_provider,
+    llm_costs,
+    llm_queue,
+    llm_request,
+    llm_usage,
+    module_dispatch,
+)
+from app.services.monitored_http import provider_error_summary
 from app.services.module_constants import ALWAYS_ON_TICKET_ACTION_MODULE_SLUGS
 from app.services.transcript_redaction import redact_sensitive_text
 from app.services.transcription import (
@@ -59,26 +69,32 @@ from app.services.component_availability import (
 
 REQUEST_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 DEFAULT_OLLAMA_REQUEST_TIMEOUT_SECONDS = 120.0
+_AI_TIMEOUT_SECONDS = {"fast": 60.0, "reasoning": 300.0}
+_AI_TIMEOUT_ENV = {
+    "fast": "OLLAMA_FAST_TIMEOUT_SECONDS",
+    "reasoning": "OLLAMA_REASONING_TIMEOUT_SECONDS",
+}
 
 
-def ollama_request_timeout() -> httpx.Timeout:
+def ollama_request_timeout(tier: str = "standard") -> httpx.Timeout:
     """Timeout for AI model calls made through the Ollama module.
 
     Local models (Ollama, llama.cpp) often take well over the generic 15
     seconds to answer a non-streamed request, especially when the server is
     busy with another request, so model calls get their own longer limit.
-    Override with ``OLLAMA_REQUEST_TIMEOUT_SECONDS``.
+    ``OLLAMA_FAST_TIMEOUT_SECONDS`` and ``OLLAMA_REASONING_TIMEOUT_SECONDS``
+    set one tier; ``OLLAMA_REQUEST_TIMEOUT_SECONDS`` sets the rest.
     """
 
-    seconds = DEFAULT_OLLAMA_REQUEST_TIMEOUT_SECONDS
-    raw = os.getenv("OLLAMA_REQUEST_TIMEOUT_SECONDS", "").strip()
-    if raw:
+    for name in (_AI_TIMEOUT_ENV.get(tier), "OLLAMA_REQUEST_TIMEOUT_SECONDS"):
         try:
-            value = float(raw)
+            seconds = float(os.getenv(name or "", ""))
         except ValueError:
-            value = 0.0
-        if value > 0:
-            seconds = value
+            continue
+        if seconds > 0:
+            break
+    else:
+        seconds = _AI_TIMEOUT_SECONDS.get(tier, DEFAULT_OLLAMA_REQUEST_TIMEOUT_SECONDS)
     return httpx.Timeout(seconds, connect=5.0)
 
 
@@ -1783,7 +1799,7 @@ def _coerce_settings(
     merged = _merge_settings(base, payload)
     if slug == "ollama":
         provider = str(merged.get("provider", "")).strip().lower() or "ollama"
-        if provider not in {"ollama", "openai", "llamacpp"}:
+        if provider not in llm_request.PROVIDERS:
             provider = "ollama"
         base_url = str(merged.get("base_url", "")).strip() or defaults.get("base_url")
         model = str(merged.get("model", "")).strip() or defaults.get("model")
@@ -1807,7 +1823,7 @@ def _coerce_settings(
             }
         )
         _env = os.getenv("OLLAMA_PROVIDER", "").strip().lower()
-        if _env in {"ollama", "openai", "llamacpp"}:
+        if _env in llm_request.PROVIDERS:
             merged["provider"] = _env
         _env = os.getenv("OLLAMA_BASE_URL", "").strip()
         if _env:
@@ -1818,7 +1834,8 @@ def _coerce_settings(
         _env = os.getenv("OLLAMA_PROMPT", "").strip()
         if _env:
             merged["prompt"] = _env
-        _env = os.getenv("OPENAI_API_KEY", "").strip()
+        key_name = "ANTHROPIC_API_KEY" if merged["provider"] == "anthropic" else "OPENAI_API_KEY"
+        _env = os.getenv(key_name, "").strip()
         if _env:
             merged["api_key"] = _env
         for field in (
@@ -1831,7 +1848,7 @@ def _coerce_settings(
             merged[field] = str(merged.get(field) or "").strip()
         fallback_provider = str(merged.get("fallback_provider") or "").strip().lower()
         merged["fallback_provider"] = (
-            fallback_provider if fallback_provider in {"ollama", "openai", "llamacpp"} else ""
+            fallback_provider if fallback_provider in llm_request.PROVIDERS else ""
         )
         for field, env_name in (
             ("fast_model", "OLLAMA_FAST_MODEL"),
@@ -1844,7 +1861,7 @@ def _coerce_settings(
             if _env:
                 merged[field] = _env
         _env = os.getenv("OLLAMA_FALLBACK_PROVIDER", "").strip().lower()
-        if _env in {"ollama", "openai", "llamacpp"}:
+        if _env in llm_request.PROVIDERS:
             merged["fallback_provider"] = _env
     elif slug == "smtp":
         merged.update(
@@ -3930,22 +3947,6 @@ async def invoke_llm_with_settings(
     return await _invoke_ollama(settings, pinned, allow_fallback=False)
 
 
-# llama.cpp counts a reasoning model's thinking (``reasoning_content``)
-# against ``max_tokens``. Budgets sized for the final answer alone ran out
-# mid-thought with finish_reason="length" and an empty answer, so local
-# llama.cpp requests always leave this much room for reasoning first.
-_LLAMACPP_MIN_MAX_TOKENS = 2048
-
-
-def _chat_completion_max_tokens(provider: str, requested: Any) -> Any:
-    if provider != "llamacpp":
-        return requested
-    try:
-        return max(int(requested), _LLAMACPP_MIN_MAX_TOKENS)
-    except (TypeError, ValueError):
-        return requested
-
-
 async def _invoke_ollama(
     settings: Mapping[str, Any],
     payload: Mapping[str, Any],
@@ -3961,9 +3962,10 @@ async def _invoke_ollama(
     already started reaching the user.
     """
 
-    from app.services import llm_routing
+    from app.services import ai_instructions, ai_trials, llm_routing
 
     request_payload = dict(payload)
+    request_payload["tier"] = await llm_routing.tier_for(llm_usage.current_feature())
     if not str(request_payload.get("model") or "").strip():
         tier_model = await llm_routing.model_for(llm_usage.current_feature(), settings)
         if tier_model:
@@ -3980,7 +3982,30 @@ async def _invoke_ollama(
 
         request_payload["on_delta"] = _tracking_delta
 
-    result = await _invoke_ollama_once(settings, request_payload, event_future=event_future)
+    interactive = bool(payload.get("interactive") or callable(on_delta)) or (
+        llm_usage.current_feature() in llm_routing.INTERACTIVE_FEATURES
+    )
+    request_payload["interactive"] = interactive
+    if not interactive and await llm_costs.background_paused():
+        if event_future and not event_future.done():
+            event_future.set_result(None)
+        return {
+            "status": "skipped",
+            "module": "ollama",
+            "reason": "The monthly AI budget is used up, so background AI work is paused",
+        }
+    feature = llm_usage.current_feature()
+    plain_payload = request_payload
+    request_payload = ai_instructions.add(await ai_instructions.current(feature), request_payload)
+    result = await _send_ai_request(
+        settings,
+        request_payload,
+        retries=1 if interactive else 2,
+        event_future=event_future,
+        answer_started=lambda: delta_started,
+    )
+    if module_result_succeeded(result) and allow_fallback:
+        await ai_trials.consider(feature, settings, plain_payload, result)
     if module_result_succeeded(result) or not allow_fallback or delta_started:
         return result
     fallback = llm_routing.fallback_settings(settings)
@@ -3996,32 +4021,41 @@ async def _invoke_ollama(
     fallback_payload["provider"] = fallback["provider"]
     fallback_payload["model"] = fallback["model"]
     fallback_payload["api_key"] = fallback["api_key"]
-    fallback_result = await _invoke_ollama_once(fallback, fallback_payload)
+    fallback_result = await _send_ai_request(fallback, fallback_payload, retries=0)
     fallback_result["fallback_used"] = True
     fallback_result["primary_error"] = result.get("last_error")
     return fallback_result
 
 
-def _attach_images_to_messages(
-    messages: list[Any], images: Sequence[Mapping[str, Any]]
-) -> list[Any]:
-    """Add images to the last user message as chat-completions content parts."""
+async def _send_ai_request(
+    settings: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    *,
+    retries: int,
+    event_future: asyncio.Future[int | None] | None = None,
+    answer_started: Callable[[], bool] = lambda: False,
+) -> dict[str, Any]:
+    """Send a request when it is its turn, trying again after a brief failure.
 
-    from app.services.ai_attachments import image_message_parts
+    A request is also sent again, without counting as a retry, when the server
+    refused an option that can be left out.
+    """
 
-    updated = list(messages)
-    for index in range(len(updated) - 1, -1, -1):
-        message = updated[index]
-        if isinstance(message, Mapping) and message.get("role") == "user":
-            content = message.get("content")
-            parts = (
-                list(content)
-                if isinstance(content, list)
-                else [{"type": "text", "text": str(content or "")}]
-            )
-            updated[index] = {**message, "content": parts + image_message_parts(images)}
-            break
-    return updated
+    attempt = 0
+    while True:
+        async with llm_queue.place(interactive=bool(payload.get("interactive"))):
+            result = await _invoke_ollama_once(settings, payload, event_future=event_future)
+        again = result.pop("can_try_again", None)
+        if module_result_succeeded(result) or answer_started() or not again:
+            return result
+        if again == "adjusted":
+            continue
+        if attempt >= retries:
+            return result
+        await llm_request.wait_before_retry(
+            llm_request.retry_delay(attempt, result.pop("retry_after", None))
+        )
+        attempt += 1
 
 
 async def _invoke_ollama_once(
@@ -4032,29 +4066,20 @@ async def _invoke_ollama_once(
 ) -> dict[str, Any]:
     on_delta = payload.get("on_delta")
     streaming = callable(on_delta)
-    monitor_redacted = bool(payload.get("monitor_redacted"))
+    monitor_redacted = bool(payload.get("monitor_redacted")) or not get_settings().llm_log_prompts
     provider = (
         str(payload.get("provider") or settings.get("provider") or "ollama")
         .strip()
         .lower()
     )
-    if provider not in {"ollama", "openai", "llamacpp"}:
+    if provider not in llm_request.PROVIDERS:
         provider = "ollama"
-
-    default_base_url = (
-        "https://api.openai.com" if provider == "openai" else _DEFAULT_OLLAMA_BASE_URL
-    )
-    configured_base_url = str(settings.get("base_url") or "").strip()
-    if provider == "openai" and configured_base_url.rstrip(
-        "/"
-    ) == _DEFAULT_OLLAMA_BASE_URL.rstrip("/"):
-        configured_base_url = ""
-    base_url = (configured_base_url or default_base_url).rstrip("/")
-
-    payload_model = payload.get("model")
-    configured_model = str(settings.get("model") or "").strip()
+    tier = str(payload.get("tier") or "standard")
+    base_url = llm_request.provider_base_url(provider, settings.get("base_url"))
     model = (
-        str(payload_model or "").strip() or configured_model or _DEFAULT_OLLAMA_MODEL
+        str(payload.get("model") or "").strip()
+        or str(settings.get("model") or "").strip()
+        or _DEFAULT_OLLAMA_MODEL
     )
 
     default_prompt = str(settings.get("prompt") or "")
@@ -4067,50 +4092,38 @@ async def _invoke_ollama_once(
         for image in payload.get("images") or []
         if isinstance(image, Mapping) and image.get("data") and image.get("mime_type")
     ]
+    api_key = str(payload.get("api_key") or settings.get("api_key") or "").strip()
     request_headers = {"Content-Type": "application/json"}
-    if provider == "ollama":
+    if provider == "anthropic":
+        endpoint = f"{base_url}/v1/messages"
+        model = anthropic_provider.model_name(model)
+        messages = payload.get("messages")
+        body: dict[str, Any] = anthropic_provider.build_body(
+            model=model,
+            prompt=prompt,
+            messages=messages if isinstance(messages, list) else None,
+            images=images,
+            schema=payload.get("json_schema"),
+            max_tokens=llm_request.max_tokens(payload, tier),
+            tier=tier,
+            base_url=base_url,
+        )
+    elif provider == "ollama":
         endpoint = urljoin(f"{base_url}/", "api/generate")
-        body: dict[str, Any] = {"model": model, "prompt": prompt, "stream": streaming}
-        if images:
-            body["images"] = [str(image["data"]) for image in images]
-        payload_format = payload.get("format")
-        if payload_format is not None:
-            body["format"] = payload_format
-        options: dict[str, Any] = {}
-        if payload.get("temperature") is not None:
-            options["temperature"] = payload.get("temperature")
-        if payload.get("max_tokens") is not None:
-            options["num_predict"] = payload.get("max_tokens")
-        if payload.get("num_ctx") is not None:
-            options["num_ctx"] = payload.get("num_ctx")
-        if options:
-            body["options"] = options
+        body = llm_request.ollama_body(
+            payload, model=model, prompt=prompt, images=images, base_url=base_url, streaming=streaming
+        )
     else:
         endpoint = urljoin(f"{base_url}/", "v1/chat/completions")
-        messages = payload.get("messages")
-        if not isinstance(messages, list) or not messages:
-            messages = [{"role": "user", "content": prompt}]
-        if images:
-            messages = _attach_images_to_messages(messages, images)
-        body = {"model": model, "messages": messages, "stream": streaming}
-        if payload.get("temperature") is not None:
-            body["temperature"] = payload.get("temperature")
-        if payload.get("max_tokens") is not None:
-            body["max_tokens"] = _chat_completion_max_tokens(
-                provider, payload.get("max_tokens")
-            )
-        if payload.get("response_format") is not None:
-            body["response_format"] = payload.get("response_format")
-        elif payload.get("format") == "json":
-            body["response_format"] = {"type": "json_object"}
-        if streaming and provider == "openai":
-            # OpenAI only reports token usage for streamed responses on request.
-            body["stream_options"] = {"include_usage": True}
-        api_key = str(payload.get("api_key") or settings.get("api_key") or "").strip()
+        body = llm_request.chat_body(
+            payload, provider=provider, model=model, prompt=prompt, images=images,
+            base_url=base_url, streaming=streaming,
+        )
         if api_key:
             request_headers["Authorization"] = f"Bearer {api_key}"
 
-    # Opt-in privacy mode: keep the prompt and reply out of the webhook monitor.
+    # Prompts hold customer data, so the webhook monitor stores them only when
+    # LLM_LOG_PROMPTS is on, and never for a feature that asks for privacy.
     monitor_body: Any = (
         {"model": model, "characters": len(prompt), "redacted": True}
         if monitor_redacted
@@ -4147,9 +4160,9 @@ async def _invoke_ollama_once(
             provider=provider,
             model=model,
             status=status,
-            # Failed requests are recorded with no tokens: providers do not
-            # report (or bill) usage for requests they rejected.
-            usage=usage if status == "succeeded" else (0, 0),
+            # Failed requests are recorded with no tokens unless the provider
+            # reported some: it does not bill for requests it rejected.
+            usage=usage if status == "succeeded" else (usage or (0, 0)),
             prompt=usage_prompt,
             response_text=usage_response_text,
             duration_ms=int((time.monotonic() - usage_started) * 1000),
@@ -4161,8 +4174,22 @@ async def _invoke_ollama_once(
         k: ("********" if k.lower() == "authorization" else v)
         for k, v in request_headers.items()
     }
+    response_status = 200
     try:
-        async with httpx.AsyncClient(timeout=ollama_request_timeout()) as client:
+        timeout = ollama_request_timeout(tier)
+        if provider == "anthropic":
+            answer = await anthropic_provider.send(
+                body,
+                api_key=api_key,
+                base_url=base_url,
+                timeout=timeout.read or DEFAULT_OLLAMA_REQUEST_TIMEOUT_SECONDS,
+                on_delta=on_delta if streaming else None,
+            )
+            usage = llm_usage.extract_token_usage(answer)
+            usage_response_text = answer["response"]
+            response_body = actual_response_body = json.dumps(answer)
+        else:
+            client = await llm_request.shared_client(httpx.AsyncClient, timeout)
             if not streaming:
                 response = await client.post(endpoint, json=body, headers=request_headers)
                 response.raise_for_status()
@@ -4184,6 +4211,9 @@ async def _invoke_ollama_once(
                 async with client.stream(
                     "POST", endpoint, json=body, headers=request_headers
                 ) as response:
+                    if response.status_code >= 400:
+                        # The error is only readable once the body has arrived.
+                        await response.aread()
                     response.raise_for_status()
                     async for line in response.aiter_lines():
                         data = line.removeprefix("data:").strip()
@@ -4212,30 +4242,42 @@ async def _invoke_ollama_once(
                     {"response": complete_text, "message": complete_text}
                 )
                 actual_response_body = response_body
-    except httpx.HTTPStatusError as exc:
-        response_body = (
-            None
-            if monitor_redacted
-            else (exc.response.text if exc.response is not None else None)
-        )
+            response_status = response.status_code
+    except (httpx.HTTPStatusError, anthropic_provider.ProviderRejected) as exc:
+        if isinstance(exc, httpx.HTTPStatusError):
+            failed_status = exc.response.status_code
+            response_body = exc.response.text
+            retry_after = getattr(exc.response, "headers", {}).get("retry-after")
+        else:
+            failed_status, response_body, retry_after = exc.status_code, exc.text, exc.retry_after
+        can_try_again = None
+        if failed_status == 400 and llm_request.learn_from_rejection(
+            base_url, model, body, response_body
+        ):
+            can_try_again = "adjusted"
+        elif llm_request.is_brief_failure(failed_status):
+            can_try_again = "brief"
+        if monitor_redacted:
+            # Keep only the provider's own explanation: some echo the request.
+            response_body = provider_error_summary(response_body)
         updated_event = await _record_failure(
             event_id,
             attempt_number=attempt_number,
             status="failed",
-            error_message=(
-                f"HTTP {exc.response.status_code}" if exc.response else str(exc)
-            ),
-            response_status=exc.response.status_code if exc.response else None,
+            error_message=f"HTTP {failed_status}",
+            response_status=failed_status,
             response_body=response_body,
             request_headers=recorded_headers,
             request_body=monitor_body,
         )
         await _record_usage("failed")
-        return _build_event_result(
-            updated_event,
-            extra={"model": model, "endpoint": endpoint, "provider": provider},
-        )
-    except Exception as exc:  # pragma: no cover - defensive
+        extra = {"model": model, "endpoint": endpoint, "provider": provider}
+        if can_try_again:
+            extra |= {"can_try_again": can_try_again, "retry_after": retry_after}
+        return _build_event_result(updated_event, extra=extra)
+    except Exception as exc:
+        if isinstance(exc, anthropic_provider.AnswerDeclined):
+            usage = exc.usage
         updated_event = await _record_failure(
             event_id,
             attempt_number=attempt_number,
@@ -4247,16 +4289,19 @@ async def _invoke_ollama_once(
             request_body=monitor_body,
         )
         await _record_usage("error")
-        return _build_event_result(
-            updated_event,
-            extra={"model": model, "endpoint": endpoint, "provider": provider},
-        )
+        extra = {"model": model, "endpoint": endpoint, "provider": provider}
+        if isinstance(
+            exc, (httpx.ConnectError, httpx.RemoteProtocolError, anthropic_provider.ProviderUnreachable)
+        ):
+            extra["can_try_again"] = "brief"
+        return _build_event_result(updated_event, extra=extra)
 
+    answered_ms = int((time.monotonic() - usage_started) * 1000)
     await _record_usage("succeeded")
     updated_event = await _record_success(
         event_id,
         attempt_number=attempt_number,
-        response_status=response.status_code,
+        response_status=response_status,
         response_body=(
             json.dumps({"redacted": True}) if monitor_redacted else response_body
         ),
@@ -4265,7 +4310,10 @@ async def _invoke_ollama_once(
     )
     result = _build_event_result(
         updated_event,
-        extra={"model": model, "endpoint": endpoint, "provider": provider},
+        extra={
+            "model": model, "endpoint": endpoint, "provider": provider,
+            "duration_ms": answered_ms,
+        },
     )
     if monitor_redacted and actual_response_body is not None:
         # The caller still gets the reply in memory; it is never stored.
@@ -6777,6 +6825,18 @@ async def _invoke_update_ticket(
             ticket_id_int,
             actor_type="automation",
         )
+        await _tickets_service().emit_ticket_assigned_event(
+            ticket_id_int,
+            before=existing.get("assigned_user_id"),
+            after=update_fields.get("assigned_user_id"),
+            actor_type="automation",
+        )
+        await _tickets_service().emit_ticket_closed_event(
+            ticket_id_int,
+            before=existing.get("status"),
+            after=update_fields.get("status"),
+            actor_type="automation",
+        )
     except Exception as exc:
         logger.error(
             "Ticket update failed",
@@ -7512,6 +7572,23 @@ def _is_optional_choice(value: Any, choices: Mapping[str, str]) -> bool:
     return value is None or (isinstance(value, str) and value.strip().casefold() in choices)
 
 
+async def _ask_ai_action(
+    payload: Mapping[str, Any],
+    parse: Callable[[Any], Mapping[str, Any]],
+    *,
+    schema: Mapping[str, Any],
+    event_future: asyncio.Future[int | None] | None = None,
+) -> ai_json.Answer[Mapping[str, Any]]:
+    """Ask for JSON on behalf of an automation action."""
+
+    settings = await _ai_action_ollama_settings()
+
+    async def _send(body: dict[str, Any]) -> Mapping[str, Any]:
+        return await _invoke_ollama(settings, body, event_future=event_future)
+
+    return await ai_json.request(_send, payload, parse, schema=schema)
+
+
 async def _invoke_ai_classify_ticket(
     settings: Mapping[str, Any],
     payload: Mapping[str, Any],
@@ -7602,18 +7679,10 @@ async def _invoke_ai_classify_ticket(
             '"priority": string or null, "duplicate_of": integer or null}.'
         ),
     )
-    ai_result = await _invoke_ollama(
-        await _ai_action_ollama_settings(),
-        {"prompt": prompt, "temperature": 0.1, "max_tokens": 512},
-        event_future=event_future,
-    )
-    if not module_result_succeeded(ai_result):
-        return {**ai_result, "ticket_id": ticket_id}
-    try:
-        parsed = validate_object(
-            _ai_response_object(
-                ai_result.get("response"), {"category", "priority", "duplicate_of"}
-            ),
+
+    def _parse(response: Any) -> Mapping[str, Any]:
+        return validate_object(
+            _ai_response_object(response, {"category", "priority", "duplicate_of"}),
             {
                 "category": lambda value: _is_optional_choice(value, category_choices),
                 "priority": lambda value: _is_optional_choice(value, priority_choices),
@@ -7625,13 +7694,27 @@ async def _invoke_ai_classify_ticket(
                 ),
             },
         )
-    except ValueError as exc:
+
+    try:
+        ai_result, parsed = await _ask_ai_action(
+            {"prompt": prompt, "temperature": 0.1, "max_tokens": 512},
+            _parse,
+            schema=ai_json.shape(
+                category=ai_json.one_of(category_choices.values(), optional=True),
+                priority=ai_json.one_of(priority_choices.values(), optional=True),
+                duplicate_of=ai_json.one_of(candidates, optional=True),
+            ),
+            event_future=event_future,
+        )
+    except ai_json.InvalidAnswer as exc:
         return {
-            **ai_result,
+            **exc.result,
             "status": "error",
             "error": f"AI returned an invalid classification: {exc}",
             "ticket_id": ticket_id,
         }
+    if parsed is None:
+        return {**ai_result, "ticket_id": ticket_id}
 
     update_fields: dict[str, Any] = {}
     previous_values: dict[str, Any] = {}
@@ -7790,16 +7873,10 @@ async def _invoke_ai_request_missing_info(
             "nothing is missing."
         ),
     )
-    ai_result = await _invoke_ollama(
-        await _ai_action_ollama_settings(),
-        {"prompt": prompt, "temperature": 0.2, "max_tokens": 768},
-        event_future=event_future,
-    )
-    if not module_result_succeeded(ai_result):
-        return {**ai_result, "ticket_id": ticket_id}
-    try:
-        parsed = validate_object(
-            _ai_response_object(ai_result.get("response"), {"missing", "question"}),
+
+    def _parse(response: Any) -> Mapping[str, Any]:
+        return validate_object(
+            _ai_response_object(response, {"missing", "question"}),
             {
                 "missing": lambda value: isinstance(value, list)
                 and all(isinstance(item, str) and item in required for item in value),
@@ -7807,13 +7884,26 @@ async def _invoke_ai_request_missing_info(
                 and len(value.strip()) <= _AI_FOLLOW_UP_QUESTION_MAX_LENGTH,
             },
         )
-    except ValueError as exc:
+
+    try:
+        ai_result, parsed = await _ask_ai_action(
+            {"prompt": prompt, "temperature": 0.2, "max_tokens": 768},
+            _parse,
+            schema=ai_json.shape(
+                missing={"type": "array", "items": ai_json.one_of(required)},
+                question=ai_json.STRING,
+            ),
+            event_future=event_future,
+        )
+    except ai_json.InvalidAnswer as exc:
         return {
-            **ai_result,
+            **exc.result,
             "status": "error",
             "error": f"AI returned an invalid missing-info result: {exc}",
             "ticket_id": ticket_id,
         }
+    if parsed is None:
+        return {**ai_result, "ticket_id": ticket_id}
     missing = list(dict.fromkeys(parsed["missing"]))
     question = parsed["question"].strip()
     if not missing:
@@ -8107,9 +8197,6 @@ async def _invoke_ai_custom_prompt(
     model = str(payload.get("model") or "").strip()
     if model:
         ai_payload["model"] = model
-    ai_result = await _invoke_ollama(
-        await _ai_action_ollama_settings(), ai_payload, event_future=event_future
-    )
     attachment_result: dict[str, Any] = (
         {
             "attachments_included": attachments.included,
@@ -8118,14 +8205,12 @@ async def _invoke_ai_custom_prompt(
         if attachment_selector
         else {}
     )
-    if not module_result_succeeded(ai_result):
-        return {**ai_result, **attachment_result, "ticket_id": ticket_id}
-
     choice_lookup = {choice.casefold(): choice for choice in choices}
-    try:
+
+    def _parse(response: Any) -> Mapping[str, Any]:
         if response_format == "choice":
-            parsed = validate_object(
-                _ai_response_object(ai_result.get("response"), {"choice", "reason"}),
+            return validate_object(
+                _ai_response_object(response, {"choice", "reason"}),
                 {
                     "choice": lambda value: isinstance(value, str)
                     and " ".join(value.split()).casefold() in choice_lookup,
@@ -8136,9 +8221,9 @@ async def _invoke_ai_custom_prompt(
                     ),
                 },
             )
-        elif response_format == "list":
-            parsed = validate_object(
-                _ai_response_object(ai_result.get("response"), {"items"}),
+        if response_format == "list":
+            return validate_object(
+                _ai_response_object(response, {"items"}),
                 {
                     "items": lambda value: isinstance(value, list)
                     and len(value) <= _AI_CUSTOM_PROMPT_MAX_ITEMS
@@ -8149,21 +8234,31 @@ async def _invoke_ai_custom_prompt(
                     ),
                 },
             )
-        else:
-            parsed = validate_object(
-                _ai_response_object(ai_result.get("response"), {"answer"}),
-                {
-                    "answer": lambda value: isinstance(value, str)
-                    and len(value.strip()) <= _AI_CUSTOM_PROMPT_RESPONSE_MAX_LENGTH,
-                },
-            )
-    except ValueError as exc:
+        return validate_object(
+            _ai_response_object(response, {"answer"}),
+            {
+                "answer": lambda value: isinstance(value, str)
+                and len(value.strip()) <= _AI_CUSTOM_PROMPT_RESPONSE_MAX_LENGTH,
+            },
+        )
+
+    schema = {
+        "choice": ai_json.shape(choice=ai_json.one_of(choices), reason=ai_json.STRING),
+        "list": ai_json.shape(items=ai_json.STRINGS),
+    }.get(response_format, ai_json.shape(answer=ai_json.STRING))
+    try:
+        ai_result, parsed = await _ask_ai_action(
+            ai_payload, _parse, schema=schema, event_future=event_future
+        )
+    except ai_json.InvalidAnswer as exc:
         return {
-            **ai_result,
+            **exc.result,
             "status": "error",
             "error": f"AI returned an invalid custom prompt result: {exc}",
             "ticket_id": ticket_id,
         }
+    if parsed is None:
+        return {**ai_result, **attachment_result, "ticket_id": ticket_id}
     if attachment_selector and attachment_window == "new":
         await processed_repo.mark_processed(
             attachment_prompt_key,

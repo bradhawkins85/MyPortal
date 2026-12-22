@@ -72,7 +72,9 @@ async def _render_automation_form(
     status_code: int = status.HTTP_200_OK,
     mode: str = "create",
     automation_id: int | None = None,
+    draft: Mapping[str, Any] | None = None,
 ):
+    from app.services import automation_draft
     from app.services import automations as automations_service
     from app.services import modules as modules_service
 
@@ -161,6 +163,8 @@ async def _render_automation_form(
         "form_action": form_action,
         "submit_label": submit_label,
         "is_edit_mode": is_edit_mode,
+        "draft": draft or {},
+        "can_draft": not is_edit_mode and await automation_draft.is_available(),
         "automation_id": automation_id,
         "schedule_timezone": _portal_zone().key,
     }
@@ -576,6 +580,37 @@ async def admin_create_event_automation_page(
         request,
         current_user,
         kind="event",
+    )
+
+
+async def admin_draft_automation(request: Request):
+    """Fill in the automation editor from a description. Nothing is saved."""
+
+    from app.services import automation_draft
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    text = str(form.get("request") or "")[: automation_draft.MAX_REQUEST]
+    try:
+        draft = await automation_draft.write(text)
+    except automation_draft.DraftUnavailable as exc:
+        message = automation_draft.MESSAGES.get(exc.code, automation_draft.MESSAGES["unusable"])
+        return await _render_automation_form(
+            request, current_user, kind="event", draft={"request": text, "error": message}
+        )
+    return await _render_automation_form(
+        request,
+        current_user,
+        kind=draft.automation["kind"],
+        form_values=_automation_to_form_values(draft.automation),
+        draft={
+            "request": text,
+            "ready": True,
+            "todo": draft.todo,
+            "trial": await automation_draft.test_run(draft.automation),
+        },
     )
 
 

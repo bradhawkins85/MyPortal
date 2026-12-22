@@ -248,6 +248,17 @@
             Glad that sorted it. You can close this form, or carry on if you still need help.
           </p>
         </section>
+        {% if request_help_available %}
+        <section class="ticket-suggestions ticket-help" aria-labelledby="ticket-help-title" data-ticket-help hidden>
+          <h3 class="ticket-suggestions__title" id="ticket-help-title">Get an answer now</h3>
+          <p class="ticket-suggestions__meta">AI reads what you have written so far and looks for an answer in the knowledge base. You can still send your request.</p>
+          <div class="ticket-suggestions__actions">
+            <button type="button" class="button button--small button--secondary" data-ticket-help-button>Check for an answer</button>
+            <span role="status" aria-live="polite" data-ticket-help-status></span>
+          </div>
+          <div class="ticket-help__result" data-ticket-help-result hidden></div>
+        </section>
+        {% endif %}
         <div class="form-field">
           <label class="form-label" for="modal-ticket-attachments">Attachments (optional)</label>
           <input

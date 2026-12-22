@@ -1,0 +1,7 @@
+{
+  "guid": "994987a5-a012-4c87-aef2-65e93a1560c0",
+  "occurred_at": "2026-12-22T18:09Z",
+  "change_type": "Security",
+  "summary": "Search questions are no longer written to the server log.",
+  "content_hash": "16771c2ef8e05eb59ba7a5b692181dc6eadee4f1a7f8f6ca84819ae4142d7336"
+}

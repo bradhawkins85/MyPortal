@@ -1,0 +1,7 @@
+{
+  "guid": "f4aafe7c-83ae-4a50-b244-fdfa21876939",
+  "occurred_at": "2026-12-22T17:59Z",
+  "change_type": "Security",
+  "summary": "Knowledge base sections limited to one company are no longer used by the AI Agent, chat assistant or ticket suggestions for anyone else.",
+  "content_hash": "a68344a8f5d45a9d56bf1b3e0a8d5568b42263218b6aeecd7e93605481bf77c6"
+}

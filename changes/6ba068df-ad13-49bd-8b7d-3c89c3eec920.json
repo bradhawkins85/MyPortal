@@ -1,0 +1,7 @@
+{
+  "guid": "6ba068df-ad13-49bd-8b7d-3c89c3eec920",
+  "occurred_at": "2026-12-22T19:32Z",
+  "change_type": "Feature",
+  "summary": "Technicians can draft an RMM script with AI from a description, and every script page lists risky lines to check before running it.",
+  "content_hash": "c3b2f82c7b8be03bb312d38c06670a6865b11cbade06089bfebf741a0beeb24c"
+}

@@ -21,6 +21,14 @@ unanswered reply, for up to 15 tickets at a time. The result is kept until the
 customer writes again. Customers who opted out of AI are never sent. Usage
 shows on LLM Usage as *Customer mood*.
 
+To have this done for you, a super admin can turn on **Notice when a customer
+sounds upset** under **AI Insights → What the AI does by itself**. New customer
+replies are then read about every ten minutes. A ticket whose customer sounds
+concerned, frustrated or angry says so beside its subject until a technician
+answers. A frustrated or angry reply also starts automations with the event
+**Customer sounds frustrated or angry** (`tickets.customer_upset`), where
+`ticket.mood.sentiment` is `frustrated` or `angry`.
+
 ## Executive summary on the company overview report
 
 People who can design the company overview report (super admins and company

@@ -57,6 +57,15 @@ of messages. HTML clients receive a redirect to the created ticket, or an HTTP
 400 page with validation messages and their entered answers retained. File
 inputs must be selected again after a failed HTML submission.
 
+### Filling in a form from a description
+
+`POST /api/forms/{slug}/fill` with `{"text": "…"}` (10 to 3,000 characters) returns suggested
+answers by field id: `{"answers": {"12": "Perth", "13": ["Xero"]}}`. Nothing is saved or submitted.
+Only answers that fit the question are returned, and password, file, signature, rating, matrix and
+hidden questions are never sent to the AI or filled in. The same feature appears on the form as
+**Fill this in for me** when AI is on and the person has not opted out of it. It is not offered on
+public magic links.
+
 ## Extended field types
 
 The editor retains the field types available on the current main branch, including

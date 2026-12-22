@@ -10,9 +10,12 @@ Each open ticket gets a score from signals MyPortal already has:
   or angry), read by the configured language model (the shared AI module) and
   cached per reply so it is only re-checked when the customer writes again.
 
-Sentiment is only checked when a technician asks (*Check customer mood*), for
-up to :data:`SENTIMENT_BATCH` tickets whose latest public reply is from the
-customer, and never for customers who opted out of AI.
+Sentiment is checked when a technician asks (*Check customer mood*) or, once a
+super admin switches it on (AI Insights, *What the AI does by itself*), every
+few minutes. Each run reads up to :data:`SENTIMENT_BATCH` tickets whose latest
+public reply is from the customer, never for customers who opted out of AI. A
+frustrated or angry reply found by itself starts the ``tickets.customer_upset``
+automations.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from typing import Any, Mapping, Sequence
 from app.core.logging import log_error
 from app.repositories import ticket_risk as risk_repo
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
+from app.services import ai_consent, ai_json, ai_options
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_sentiment"
@@ -36,6 +39,10 @@ LONG_WAIT_HOURS = 24
 LONG_WAIT_POINTS = 15
 SENTIMENT_BATCH = 15
 MIN_SCORE = 10
+AUTOMATIC_OPTION = "customer_mood"
+UPSET = frozenset({"frustrated", "angry"})
+# Replies the model gave no usable answer for; asking again would not help.
+_unreadable: set[int] = set()
 
 
 def _utc(value: Any) -> datetime | None:
@@ -99,6 +106,19 @@ def score_ticket(
         score += SENTIMENT_POINTS[sentiment]
         reasons.append(f"Customer sounds {sentiment}")
     return score, reasons
+
+
+async def current_mood(ticket: Mapping[str, Any], replies: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """How the customer sounds in the reply they are still waiting on, when it has been read."""
+
+    public = [reply for reply in replies if not reply.get("is_internal")]
+    latest = max(public, key=lambda reply: int(reply.get("id") or 0), default=None)
+    if latest is None or not is_customer_reply(latest, ticket):
+        return None
+    stored = (await risk_repo.list_sentiment([int(ticket["id"])])).get(int(ticket["id"]))
+    if not stored or stored.get("reply_id") != latest.get("id"):
+        return None
+    return {"sentiment": stored["sentiment"], "reason": stored.get("reason")}
 
 
 def _risk_level(score: int) -> str:
@@ -183,10 +203,25 @@ def parse_sentiment(response: Any) -> tuple[str, str]:
     return parsed["sentiment"].strip().casefold(), parsed["reason"].strip()[:255]
 
 
-async def check_sentiment(queue: Sequence[Mapping[str, Any]], *, limit: int = SENTIMENT_BATCH) -> int:
+def forget_unreadable() -> None:
+    _unreadable.clear()
+
+
+async def check_automatically() -> int:
+    """Read new customer replies when a super admin allows it; return how many."""
+
+    if not await ai_options.get(AUTOMATIC_OPTION):
+        return 0
+    return await check_sentiment(await build_queue(), automatic=True)
+
+
+async def check_sentiment(
+    queue: Sequence[Mapping[str, Any]], *, limit: int = SENTIMENT_BATCH, automatic: bool = False
+) -> int:
     """Read the latest customer reply of up to ``limit`` queued tickets."""
 
     from app.services import modules as modules_service
+    from app.services import tickets as tickets_service
 
     checked = 0
     for item in queue:
@@ -202,21 +237,29 @@ async def check_sentiment(queue: Sequence[Mapping[str, Any]], *, limit: int = SE
         if not replies or not is_customer_reply(replies[-1], ticket):
             continue
         latest = replies[-1]
+        if automatic and int(latest["id"]) in _unreadable:
+            continue
         text = modules_service._ai_prompt_ticket_text(latest.get("body"), limit=2000)
         if not text.strip():
             continue
-        result = await modules_service.trigger_module(
-            "ollama",
-            {"prompt": build_sentiment_prompt(ticket_id, text), "temperature": 0.0, "max_tokens": 120,
-             "format": "json", "usage_feature": FEATURE},
-            background=False,
-        )
         checked += 1
-        if not modules_service.module_result_succeeded(result):
-            continue
         try:
-            sentiment, reason = parse_sentiment(result.get("response"))
-        except ValueError:
+            _, mood = await ai_json.ask(
+                {"prompt": build_sentiment_prompt(ticket_id, text), "temperature": 0.0, "max_tokens": 120,
+                 "usage_feature": FEATURE},
+                parse_sentiment,
+                schema=ai_json.shape(sentiment=ai_json.one_of(SENTIMENTS), reason=ai_json.STRING),
+            )
+        except ai_json.InvalidAnswer:
+            _unreadable.add(int(latest["id"]))
             continue
+        if mood is None:
+            continue
+        sentiment, reason = mood
         await risk_repo.save_sentiment(ticket_id, int(latest["id"]), sentiment, reason or None)
+        if automatic and sentiment in UPSET:
+            try:
+                await tickets_service.emit_customer_upset_event(ticket, mood={"sentiment": sentiment, "reason": reason})
+            except Exception as exc:
+                log_error("Automations for an upset customer failed", ticket_id=ticket_id, error=str(exc))
     return checked

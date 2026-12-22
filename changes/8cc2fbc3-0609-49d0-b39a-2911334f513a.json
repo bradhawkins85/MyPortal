@@ -1,0 +1,7 @@
+{
+  "guid": "8cc2fbc3-0609-49d0-b39a-2911334f513a",
+  "occurred_at": "2026-12-22T19:03Z",
+  "change_type": "Feature",
+  "summary": "Draft a reply from the whole ticket conversation: answer, say it is in hand, ask for details, say it is fixed or follow up, in a friendly, formal or brief tone.",
+  "content_hash": "809971d9df19e927a1031e399180648a8353a0445523c688dabff2cd2c55d211"
+}

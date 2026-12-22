@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% from "ai_insights/_macros.html" import utc, report_status, report_card %}
+{% block title %}AI Insights{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/ai_insights.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">AI Insights</span>{% endblock %}
+
+{% block content %}
+{% set GROUP_HELP = {
+  "Every day": "Start and end the day knowing what matters.",
+  "Tickets": "Patterns and risks across open tickets. Checks for one ticket are in that ticket's Actions menu.",
+  "Devices": "What your monitoring, updates and backups add up to.",
+  "Security": "What to fix first, and what could go wrong.",
+  "Customers": "Prepare for a conversation with a customer.",
+  "Knowledge": "What to write down, and what to correct.",
+  "Business": "Billing, renewals and quotes.",
+} %}
+<div class="settings-workspace ce-workspace ai-insights" data-ae-workspace data-ae-storage-key="myportal:ai-insights:active-section" data-ae-default="{{ (groups.keys() | list | first or 'recent') | lower | replace(' ', '-') }}">
+  <section class="ce-overview" aria-label="AI Insights at a glance">
+    {{ counter_strip([
+      {"label": "Reports you can write", "value": groups.values() | map('length') | sum, "variant": "neutral"},
+      {"label": "Written recently", "value": recent | length, "variant": "neutral", "href": "#ai-insights-recent"},
+      {"label": "Being written now", "value": recent | selectattr('status', 'equalto', 'working') | list | length, "variant": "info", "href": "#ai-insights-recent"},
+    ], class="ce-overview__stats") }}
+    <p class="text-muted ai-insights__note">MyPortal collects the records and counts the figures. The AI explains them, and every finding links to the records it came from. Check them before you act.</p>
+  </section>
+
+  <div class="ce-layout">
+    <nav class="ce-nav" aria-label="AI Insights sections" data-ae-nav>
+      <div class="ce-nav__search">
+        <label class="visually-hidden" for="ai-insights-nav-search">Find an AI Insights section</label>
+        <input type="search" id="ai-insights-nav-search" class="form-input" placeholder="Find a section…" autocomplete="off" data-ae-search>
+      </div>
+      <div class="ce-nav__group" data-ae-nav-group>
+        <p class="ce-nav__group-title" id="ai-insights-nav-1">Reports</p>
+        <ul class="ce-nav__list" aria-labelledby="ai-insights-nav-1">
+          {% for group, items in groups.items() %}{% set key = group | lower | replace(' ', '-') %}
+          <li><a class="ce-nav__link" href="#ai-insights-{{ key }}" data-ae-link="{{ key }}"><span class="ce-nav__label">{{ group }}</span><span class="ce-nav__count">{{ items | length }}</span></a></li>
+          {% endfor %}
+          <li><a class="ce-nav__link" href="#ai-insights-recent" data-ae-link="recent"><span class="ce-nav__label">Recent reports</span><span class="ce-nav__count">{{ recent | length }}</span></a></li>
+        </ul>
+      </div>
+      {% if ai_options %}
+      <div class="ce-nav__group" data-ae-nav-group>
+        <p class="ce-nav__group-title" id="ai-insights-nav-2">Settings</p>
+        <ul class="ce-nav__list" aria-labelledby="ai-insights-nav-2">
+          <li><a class="ce-nav__link" href="#ai-insights-options" data-ae-link="options"><span class="ce-nav__label">What the AI does by itself</span></a></li>
+        </ul>
+      </div>
+      {% endif %}
+      <p class="ce-nav__empty" data-ae-search-empty hidden>No sections match your search.</p>
+    </nav>
+
+    <div class="ce-panels">
+      {% for group, items in groups.items() %}{% set key = group | lower | replace(' ', '-') %}
+      <section class="card card--panel ce-section" id="ai-insights-{{ key }}" data-ae-section="{{ key }}" aria-labelledby="ai-insights-{{ key }}-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-insights-{{ key }}-title">{{ group }}</h2>
+          <p class="card__subtitle">{{ GROUP_HELP.get(group, '') }}</p>
+        </div></header>
+        <div class="ce-section__body">
+          <ul class="ai-report-list">
+            {% for report in items %}{{ report_card(report, latest.get(report.key), companies, csrf_token) }}{% endfor %}
+          </ul>
+        </div>
+      </section>
+      {% endfor %}
+
+      <section class="card card--panel ce-section" id="ai-insights-recent" data-ae-section="recent" aria-labelledby="ai-insights-recent-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-insights-recent-title">Recent reports</h2>
+          <p class="card__subtitle">Reports are kept for six months. “My day” is only shown to the person it is about.</p>
+        </div></header>
+        <div class="ce-section__body">
+          {% if recent %}
+          {{ table_toolbar(table_id="ai-insights-recent-table", search_placeholder="Search reports") }}
+          {% call data_table(headers=[
+            {"key": "title", "label": "Report", "mobile_priority": "essential"},
+            {"key": "status", "label": "Status", "mobile_priority": "essential"},
+            {"key": "created", "label": "Written", "sort_type": "date"},
+          ], table_id="ai-insights-recent-table", aria_label="Recent AI reports") %}
+            {% for insight in recent %}
+            <tr>
+              <td data-label="Report"><a href="/admin/ai-insights/{{ insight.id }}">{{ insight.title }}</a></td>
+              <td data-label="Status">{{ report_status(insight) }}</td>
+              <td data-label="Written" data-value="{{ insight.created_at }}">{{ utc(insight.created_at) }}</td>
+            </tr>
+            {% endfor %}
+          {% endcall %}
+          {% else %}
+          <p class="empty-state">No reports yet. Open a section on the left and press “Write report” to get your first one.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if ai_options %}
+      <section class="card card--panel ce-section" id="ai-insights-options" data-ae-section="options" aria-labelledby="ai-insights-options-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-insights-options-title">What the AI does by itself</h2>
+          <p class="card__subtitle">Everything here is off until you tick it. Each change is in the audit log.</p>
+        </div></header>
+        <form class="ce-section__body ai-options" method="post" action="/admin/ai-insights/options">
+          {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+          {% for option in ai_options %}{% set value = ai_option_values.get(option.key) %}
+          <fieldset class="ai-options__item">
+            {% if option.choices %}
+            <legend>{{ option.label }}</legend>
+            <p class="ai-report__help">{{ option.help }}</p>
+            <div class="ai-options__choices">
+              {% for key, label in option.choices %}
+              <label class="checkbox"><input type="checkbox" name="{{ option.key }}" value="{{ key }}" {% if key in (value or []) %}checked{% endif %}> <span>{{ label }}</span></label>
+              {% endfor %}
+            </div>
+            {% else %}
+            <legend class="visually-hidden">{{ option.label }}</legend>
+            <label class="checkbox"><input type="checkbox" name="{{ option.key }}" value="1" {% if value %}checked{% endif %}> <span>{{ option.label }}</span></label>
+            <p class="ai-report__help">{{ option.help }}</p>
+            {% endif %}
+          </fieldset>
+          {% endfor %}
+          {% if outcomes %}
+          <div class="ai-options__item">
+            <h3 class="ai-report__title">How often technicians kept the AI’s suggestion</h3>
+            <p class="ai-report__help">The last 30 days. A low number means it is too early to let the AI do it by itself.</p>
+            <dl class="ai-figures">
+              {% for row in outcomes %}<div class="ai-figures__item"><dt>{{ row.label }}</dt><dd>{{ row.used_pct }}% of {{ row.total }}</dd></div>{% endfor %}
+            </dl>
+          </div>
+          {% endif %}
+          <div class="form-actions"><button type="submit" class="button button--primary">Save changes</button></div>
+        </form>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}{{ super() }}<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,7 @@
+{
+  "guid": "5f748eb2-e977-47ec-b8c0-f8175dbb7115",
+  "occurred_at": "2026-12-22T18:27Z",
+  "change_type": "Improvement",
+  "summary": "The Agent now removes any source reference it was not given, and says when an answer names no source.",
+  "content_hash": "646ca4b2f679a647489ee6fbafbee4135c9b2ee8998a907e77945bc1998d3d42"
+}

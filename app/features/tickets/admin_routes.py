@@ -18,6 +18,8 @@ Mirrors the routes that used to live in ``app/main.py``:
 * ``POST /admin/tickets/{ticket_id}/replies``
 * ``POST /admin/tickets/canned-responses``
 * ``POST /admin/tickets/{ticket_id}/suggest-reply``
+* ``POST /admin/tickets/{ticket_id}/rewrite``
+* ``POST /admin/tickets/{ticket_id}/replies/{reply_id}/translate``
 * ``POST /admin/tickets/{ticket_id}/triage/apply``
 * ``POST /admin/tickets/{ticket_id}/triage/dismiss``
 * ``POST /admin/tickets/{ticket_id}/triage/run``
@@ -28,7 +30,6 @@ Mirrors the routes that used to live in ``app/main.py``:
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import re
 from collections.abc import Sequence
@@ -39,6 +40,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
 
 from app.core.database import db
 from app.core.logging import log_debug, log_error, log_info
@@ -67,7 +69,7 @@ from app.services import ai_learning
 from app.repositories import users as user_repo
 from app.repositories import site_settings as site_settings_repo
 from app.services import agent as agent_service
-from app.services import ai_consent
+from app.services import ai_consent, ai_outcomes
 from app.services import labour_types as labour_types_service
 from app.services import ticket_attachments as attachments_service
 from app.services import ticket_custom_fields as ticket_custom_fields_service
@@ -78,7 +80,9 @@ from app.services import tickets as tickets_service
 from app.services import ticket_sms
 from app.services.sms_gate import config as sms_gate_config
 from app.services.sms_gate import ticket_replies as ticket_reply_sms
+from app.services import modules as modules_service
 from app.services import ticket_reply_suggestions as reply_suggestion_service
+from app.services import ticket_writing
 from app.services import ticket_shipment_tracking as shipment_watch_service
 from app.services import message_templates as message_template_service
 from app.services import unbill_tickets as unbill_tickets_service
@@ -827,9 +831,69 @@ async def admin_ticket_automation_history(
         "checks": [encode(row) for row in checks],
     })
 
+class ReplyDraftRequest(BaseModel):
+    """What the drafted reply should do, and how it should sound."""
+
+    kind: Literal["answer", "holding", "questions", "resolved", "follow_up"] = "answer"
+    tone: Literal["friendly", "formal", "brief"] = "friendly"
+
+
+class RewriteRequest(BaseModel):
+    text: str = Field(max_length=20000)
+    change: str = Field(max_length=20)
+    language: str = Field(default="", max_length=8)
+
+
+class TranslateRequest(BaseModel):
+    language: str = Field(default="en", max_length=8)
+
+
+async def _rewritten(ticket: Mapping[str, Any], text: str, change: str, language: str) -> JSONResponse:
+    try:
+        result = await ticket_writing.rewrite(ticket, text, change, language=language)
+    except ticket_writing.WritingError as exc:
+        return JSONResponse(
+            {"detail": ticket_writing.MESSAGES[exc.code]}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+    return JSONResponse({"text": result["text"]})
+
+
+async def _ticket_for_technician(ticket_id: int, request: Request) -> Mapping[str, Any]:
+    _, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not permitted")
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    return ticket
+
+
+@router.post("/admin/tickets/{ticket_id:int}/rewrite", response_class=JSONResponse)
+async def admin_rewrite_ticket_text(ticket_id: int, request: Request, payload: RewriteRequest):
+    """Make a reply being written clearer, shorter or correct, or translate it."""
+    ticket = await _ticket_for_technician(ticket_id, request)
+    return await _rewritten(ticket, payload.text, payload.change, payload.language)
+
+
+@router.post("/admin/tickets/{ticket_id:int}/replies/{reply_id:int}/translate", response_class=JSONResponse)
+async def admin_translate_ticket_reply(
+    ticket_id: int, reply_id: int, request: Request, payload: TranslateRequest
+):
+    """Translate one message on the ticket; the ticket is not changed."""
+    ticket = await _ticket_for_technician(ticket_id, request)
+    reply = await tickets_repo.get_reply_by_id(reply_id)
+    if not reply or int(reply.get("ticket_id") or 0) != ticket_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    text = modules_service._ai_prompt_ticket_text(reply.get("body"), limit=ticket_writing.MAX_TEXT)
+    return await _rewritten(ticket, text, "translate", payload.language)
+
+
 @router.post("/admin/tickets/{ticket_id:int}/suggest-reply", response_class=JSONResponse)
-async def admin_suggest_ticket_reply(ticket_id: int, request: Request):
-    """Draft a reply from stored DIRECT_MATCH/KNOWN_ISSUE resolutions for review."""
+async def admin_suggest_ticket_reply(
+    ticket_id: int, request: Request, options: ReplyDraftRequest | None = None
+):
+    """Draft a reply from the conversation and any linked known fix, for review."""
+    options = options or ReplyDraftRequest()
     main_module = _main()
     current_user, redirect = await main_module._require_helpdesk_page(request)
     if redirect:
@@ -842,6 +906,8 @@ async def admin_suggest_ticket_reply(ticket_id: int, request: Request):
             ticket,
             user=current_user,
             memberships=getattr(request.state, "available_companies", None) or [],
+            kind=options.kind,
+            tone=options.tone,
         )
     except reply_suggestion_service.ReplySuggestionError as exc:
         # Log the underlying cause server-side and return a generic message so
@@ -912,6 +978,10 @@ async def admin_apply_ticket_triage(ticket_id: int, request: Request):
         await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
         await tickets_service.emit_ticket_details_updated_event(
             ticket_id, actor_type="technician", actor=current_user
+        )
+        await tickets_service.emit_ticket_assigned_event(
+            ticket_id, before=ticket.get("assigned_user_id"), after=changes["after"].get("assigned_user_id"),
+            actor_type="technician", actor=current_user,
         )
         return flash_redirect(destination, "Triage suggestions applied.", "success")
     return flash_redirect(destination, "Triage suggestions closed without changes.", "success")
@@ -1097,20 +1167,12 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
         })
     active_company_id = getattr(request.state, "active_company_id", None)
     available_companies = getattr(request.state, "available_companies", None)
-    result, rag_candidates = await asyncio.gather(
-        agent_service.execute_agent_query(
-            query,
-            current_user,
-            active_company_id=active_company_id,
-            memberships=available_companies,
-        ),
-        _retrieve_related_rag_candidates(
-            query,
-            current_user,
-            active_company_id=active_company_id,
-            memberships=available_companies,
-            ticket_id=ticket_id,
-        ),
+    rag_candidates = await _retrieve_related_rag_candidates(
+        query,
+        current_user,
+        active_company_id=active_company_id,
+        memberships=available_companies,
+        ticket_id=ticket_id,
     )
 
     ticket_document_id = await _ticket_rag_document_id(ticket_id)
@@ -1156,7 +1218,12 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
 
     if not items:
         items = _related_items_from_agent_sources(
-            dict(result.get("sources") or {}),
+            await agent_service.search_portal_sources(
+                query,
+                current_user,
+                active_company_id=active_company_id,
+                memberships=available_companies,
+            ),
             ticket_id,
             search_terms=search_terms,
         )
@@ -1164,7 +1231,7 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
         "items": items,
         "scanned": True,
         "skipped": False,
-        "generated_at": result.get("generated_at"),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
     })
 
 @router.post("/admin/tickets/next-number", response_class=HTMLResponse)
@@ -1387,6 +1454,13 @@ async def admin_update_ticket_status(ticket_id: int, request: Request):
     await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
     await tickets_service.emit_ticket_updated_event(
         ticket_id,
+        actor_type="technician",
+        actor=current_user,
+    )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id,
+        before=ticket.get("status"),
+        after=status_value,
         actor_type="technician",
         actor=current_user,
     )
@@ -2005,6 +2079,20 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     )
 
     await tickets_repo.replace_ticket_assets(ticket_id, validated_asset_ids)
+    await tickets_service.emit_ticket_assigned_event(
+        ticket_id,
+        before=ticket.get("assigned_user_id"),
+        after=assigned_user_id,
+        actor_type="technician",
+        actor=current_user,
+    )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id,
+        before=ticket.get("status"),
+        after=status_value,
+        actor_type="technician",
+        actor=current_user,
+    )
 
     message = "Ticket details updated."
     destination = f"/admin/tickets/{ticket_id}"
@@ -2289,6 +2377,7 @@ async def admin_bulk_edit_tickets(request: Request):
         )
 
     try:
+        before = {ticket_id: await tickets_repo.get_ticket(ticket_id) or {} for ticket_id in ticket_ids}
         updated_count = await tickets_repo.set_tickets_status(ticket_ids, status_value)
     except Exception as exc:  # pragma: no cover - defensive logging
         log_error("Failed to bulk edit tickets", ticket_ids=ticket_ids, status=status_value, error=str(exc))
@@ -2303,6 +2392,13 @@ async def admin_bulk_edit_tickets(request: Request):
         await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
         await tickets_service.emit_ticket_updated_event(
             ticket_id,
+            actor_type="technician",
+            actor=current_user,
+        )
+        await tickets_service.emit_ticket_closed_event(
+            ticket_id,
+            before=before[ticket_id].get("status"),
+            after=status_value,
             actor_type="technician",
             actor=current_user,
         )
@@ -2790,6 +2886,8 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             is_not_resolution_step=is_not_resolution_step,
         )
         created_reply_id = created_reply.get("id") if created_reply else None
+        if not is_internal:
+            await ai_outcomes.record_reply(ticket_id, user_id=author_id, body=sanitized_body.html)
         if created_reply_id is not None and inline_attachments:
             await attachments_repo.link_to_reply(
                 [int(item["id"]) for item in inline_attachments if item.get("id") is not None],
@@ -2851,6 +2949,13 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             actor_type="technician",
             actor=current_user,
             reply=reply_event_payload,
+        )
+        await tickets_service.emit_ticket_closed_event(
+            ticket_id,
+            before=ticket.get("status"),
+            after=reply_status,
+            actor_type="technician",
+            actor=current_user,
         )
         if send_sms and created_reply_id is not None:
             sms_note = await _send_reply_by_sms(

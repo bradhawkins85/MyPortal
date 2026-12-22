@@ -27,6 +27,12 @@ router.add_api_route(
     response_class=HTMLResponse,
 )
 router.add_api_route(
+    "/admin/automations/draft",
+    handlers.admin_draft_automation,
+    methods=["POST"],
+    response_class=HTMLResponse,
+)
+router.add_api_route(
     "/admin/automations/create/scheduled",
     handlers.admin_create_scheduled_automation_page,
     methods=["GET"],

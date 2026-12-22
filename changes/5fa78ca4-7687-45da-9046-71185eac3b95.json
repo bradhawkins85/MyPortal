@@ -1,0 +1,7 @@
+{
+  "guid": "5fa78ca4-7687-45da-9046-71185eac3b95",
+  "occurred_at": "2026-12-22T19:57Z",
+  "change_type": "Fix",
+  "summary": "Searching all tickets by words in their replies now finds the right tickets instead of missing them or listing every ticket.",
+  "content_hash": "5a0b82d43fd432a53e89d90af77547b6c7804052f03850c8218f4beb28efea82"
+}

@@ -139,6 +139,27 @@ def provider_error_message(content: bytes | str | None) -> str | None:
     return cleaned
 
 
+def provider_error_summary(content: bytes | str | None) -> str | None:
+    """Return only the ``error`` explanation of a failed response, as JSON.
+
+    Everything else in the response is dropped because some AI servers echo the
+    request they rejected.
+    """
+
+    message = provider_error_message(content)
+    if message is None:
+        return None
+    raw = json.loads(content)["error"]  # type: ignore[arg-type]
+    summary: dict[str, Any] = {"message": message}
+    if isinstance(raw, Mapping):
+        if isinstance(raw.get("type"), str) and _ERROR_CODE_RE.fullmatch(raw["type"]):
+            summary["type"] = raw["type"]
+        for counter in ("n_prompt_tokens", "n_ctx"):
+            if type(raw.get(counter)) is int:
+                summary[counter] = raw[counter]
+    return json.dumps({"error": summary})
+
+
 def sanitise_error_body(content: bytes | str | None, content_type: str = "") -> Any:
     """Sanitise a failed response, keeping the provider's error description.
 

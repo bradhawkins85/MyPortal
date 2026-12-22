@@ -29,6 +29,7 @@ EXPECTED = {
     ("POST", "/admin/automations/{automation_id}/test"),
     ("GET", "/admin/automations/{automation_id}/export"),
     ("POST", "/admin/automations/import"),
+    ("POST", "/admin/automations/draft"),
     ("POST", "/admin/automations/{automation_id}/delete"),
 }
 

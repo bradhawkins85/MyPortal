@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from importlib import import_module
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -155,9 +156,7 @@ async def record_output(*, feature: str, user_id: int | None, company_id: int | 
                         prompt_version: str | None = None, latency_ms: int = 0,
                         outcome: str = "answered") -> int:
     """Record one AI output so it can be rated; the same output is recorded once."""
-    from app.services.llm_usage import FEATURES_BY_KEY
-
-    if feature not in FEATURES_BY_KEY:
+    if feature not in import_module("app.services.llm_usage").FEATURES_BY_KEY:
         raise ValueError(f"Unknown AI feature: {feature}")
     identity = (feature, _identity_part(subject_type), _identity_part(subject_id),
                 _identity_part(target_type), _identity_part(target_id),
@@ -567,6 +566,35 @@ async def clear_old_output_text(older_than: datetime) -> int:
                               AND f.updated_at >= ?)""", (feature, cutoff))
     return cleared
 
+
+
+async def record_outcome(feature: str, item: str, outcome: str, *, output_id: int | None = None) -> None:
+    await db.execute(
+        "INSERT INTO ai_outcomes (feature, item, outcome, output_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        (feature, item, outcome, output_id, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+    )
+
+
+async def latest_uncounted_output(feature: str, subject_type: str, subject_id: str | int, *,
+                                  user_id: int, since: datetime) -> dict[str, Any] | None:
+    """The newest output a person asked for that has no outcome yet."""
+    row = await db.fetch_one("""SELECT o.id, o.output_text FROM ai_outputs o
+        WHERE o.feature = ? AND o.subject_type = ? AND o.subject_id = ? AND o.user_id = ?
+          AND o.created_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM ai_outcomes counted WHERE counted.output_id = o.id)
+        ORDER BY o.id DESC LIMIT 1""",
+        (feature, subject_type, str(subject_id), user_id, since.strftime("%Y-%m-%d %H:%M:%S")))
+    return dict(row) if row else None
+
+
+async def outcome_counts(*, since: datetime) -> dict[tuple[str, str], dict[str, int]]:
+    """Number of each outcome, by feature and item."""
+    rows = await db.fetch_all("""SELECT feature, item, outcome, COUNT(*) AS total FROM ai_outcomes
+        WHERE created_at >= ? GROUP BY feature, item, outcome""", (since.strftime("%Y-%m-%d %H:%M:%S"),))
+    counts: dict[tuple[str, str], dict[str, int]] = {}
+    for row in rows:
+        counts.setdefault((str(row["feature"]), str(row["item"])), {})[str(row["outcome"])] = int(row["total"])
+    return counts
 
 
 async def user_rating(response_id: int, user_id: int) -> str | None:

@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from app.core.logging import log_error
 from app.repositories import rmm as rmm_repo
+from app.services import ai_json
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, parse_json_object
 
 # Long scripts are cut down to keep the prompt within the model's context.
@@ -139,24 +140,24 @@ def build_summary_prompt(script: Mapping[str, Any]) -> str:
 async def generate_summary(script: Mapping[str, Any]) -> dict[str, Any]:
     """Ask the AI module for a summary of ``script`` (loaded with its content) and store it."""
 
-    from app.services import modules as modules_service
-
     try:
-        response = await modules_service.trigger_module(
-            "ollama", {"prompt": build_summary_prompt(script), "format": "json"}, background=False
+        response, summary = await ai_json.ask(
+            {"prompt": build_summary_prompt(script)},
+            parse_summary,
+            schema=ai_json.shape(
+                summary=ai_json.STRING, actions=ai_json.STRINGS, outcome=ai_json.STRING, cautions=ai_json.STRINGS
+            ),
         )
+    except ai_json.InvalidAnswer as exc:
+        log_error("RMM script AI summary unreadable", script_id=script.get("id"), error=str(exc))
+        raise SummaryUnavailable("unusable") from exc
     except ValueError as exc:
         raise SummaryUnavailable("not_configured") from exc
     except Exception as exc:  # pragma: no cover - network interaction
         log_error("RMM script AI summary failed", script_id=script.get("id"), error=str(exc))
         raise SummaryUnavailable("unreachable") from exc
-    if not modules_service.module_result_succeeded(response):
+    if summary is None:
         raise SummaryUnavailable("disabled")
-    try:
-        summary = parse_summary(response.get("response"))
-    except ValueError as exc:
-        log_error("RMM script AI summary unreadable", script_id=script.get("id"), error=str(exc))
-        raise SummaryUnavailable("unusable") from exc
     model = response.get("model")
     if not isinstance(model, str):
         payload = response.get("response")

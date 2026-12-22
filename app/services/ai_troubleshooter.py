@@ -35,14 +35,12 @@ import io
 import json
 import re
 import tarfile
-import time
 import zlib
 from collections.abc import Awaitable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
 
 from app.core.ai_identity import agent_instructions, get_agent_name
 from app.core.config import get_settings
@@ -58,11 +56,10 @@ from app.services import knowledge_base as knowledge_base_service
 from app.services.log_paths import expand_windows_variables as _expand_windows_variables
 from app.services.log_paths import split_path as _split_path
 from app.services.log_paths import valid_extra_root as _valid_extra_root
-from app.services import llm_usage
+from app.services import dedicated_llm
 from app.services import rmm_event_logs
 from app.services import tray as tray_service
 from app.services import troubleshoot_web_search
-from app.services.monitored_http import monitored_client
 
 MODE_COLLECT_LOGS = "collect_logs"
 LLM_FEATURE = "ai_troubleshooter"
@@ -172,7 +169,6 @@ _KB_CONTENT_CHARS = 3000
 _LOG_PROMPT_CHARS = 48 * 1024
 # Decompressed log bundle cap; bounds memory against a hostile bundle.
 _MAX_DECOMPRESSED_LOG_BYTES = 16 * 1024 * 1024
-_LLM_TIMEOUT_SECONDS = 300
 _LLM_RESPONSE_LIMIT_CHARS = 64 * 1024
 
 _TAG_RE = re.compile(r"<[^<>]*>")
@@ -532,29 +528,6 @@ async def _consent_withdrawn(ticket_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _response_text(payload: Any) -> str:
-    if not isinstance(payload, Mapping):
-        return ""
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0] if isinstance(choices[0], Mapping) else {}
-        message = first.get("message")
-        if isinstance(message, Mapping):
-            content = message.get("content")
-            if isinstance(content, list):
-                return "".join(
-                    str(part.get("text") or "") if isinstance(part, Mapping) else str(part)
-                    for part in content
-                ).strip()
-            return str(content or "").strip()
-        return str(first.get("text") or "").strip()
-    # Ollama native /api/chat shape, in case a proxy returns it.
-    message = payload.get("message")
-    if isinstance(message, Mapping):
-        return str(message.get("content") or "").strip()
-    return ""
-
-
 async def _chat(
     llm: Mapping[str, str],
     messages: list[dict[str, str]],
@@ -562,57 +535,18 @@ async def _chat(
     json_mode: bool = False,
     feature: str = LLM_FEATURE,
 ) -> str:
-    """Send one chat request to the troubleshooter's OpenAI-compatible LLM.
+    """Ask the troubleshooter's AI model.
 
     ``feature`` attributes the usage (the health check shares this client).
     """
 
-    messages = [{"role": "system", "content": agent_instructions()}, *messages]
-    base_url = str(llm.get("base_url") or "").rstrip("/")
-    model = str(llm.get("model") or "")
-    body: dict[str, Any] = {"model": model, "messages": messages, "stream": False}
-    if json_mode:
-        body["response_format"] = {"type": "json_object"}
-    headers = {"Content-Type": "application/json"}
-    api_key = str(llm.get("api_key") or "")
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    prompt_text = "\n".join(str(m.get("content") or "") for m in messages)
-    started = time.monotonic()
-    client = None
-    try:
-        async with monitored_client(httpx.AsyncClient, timeout=_LLM_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{base_url}/v1/chat/completions", json=body, headers=headers
-            )
-        response.raise_for_status()
-        payload = response.json()
-        text = _response_text(payload)[:_LLM_RESPONSE_LIMIT_CHARS]
-    except Exception:
-        await llm_usage.record_usage(
-            feature=feature,
-            provider="openai-compatible",
-            model=model,
-            status="failed",
-            usage=(0, 0),
-            duration_ms=int((time.monotonic() - started) * 1000),
-            webhook_event_id=getattr(client, "webhook_event_id", None),
-        )
-        raise
-    await llm_usage.record_usage(
+    return await dedicated_llm.chat(
+        llm,
+        [{"role": "system", "content": agent_instructions()}, *messages],
         feature=feature,
-        provider="openai-compatible",
-        model=model,
-        status="succeeded",
-        usage=llm_usage.extract_token_usage(payload),
-        prompt=prompt_text,
-        response_text=text,
-        duration_ms=int((time.monotonic() - started) * 1000),
-        webhook_event_id=getattr(client, "webhook_event_id", None),
+        json_mode=json_mode,
+        limit=_LLM_RESPONSE_LIMIT_CHARS,
     )
-    if not text:
-        raise ValueError("The AI model returned an empty response")
-    return text
 
 
 def _problem_record(problem: str) -> ai_prompt_security.UntrustedRecord:
@@ -700,7 +634,7 @@ async def _search_kb(ticket: Mapping[str, Any], terms: Sequence[str]) -> list[di
     for query in [q for q in queries if q][:5]:
         try:
             result = await knowledge_base_service.search_articles(
-                query, context, limit=MAX_KB_ARTICLES, use_ollama=False
+                query, context, limit=MAX_KB_ARTICLES, use_ollama=False, semantic=True
             )
         except Exception as exc:  # noqa: BLE001 - KB search is best-effort
             log_warning("AI troubleshooter KB search failed", error=str(exc))

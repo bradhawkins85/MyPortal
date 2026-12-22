@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from app.repositories import company_report_summaries as summaries_repo
+from app.services import ai_json
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "report_summaries"
@@ -143,28 +144,26 @@ def parse_summary(response: Any) -> dict[str, Any]:
 
 
 async def write_summary(company_id: int, company: Mapping[str, Any], report: Any, *, user_id: int | None) -> dict[str, Any]:
-    from app.services import modules as modules_service
-
     figures = report_figures(report)
     if not figures:
         raise SummaryError("empty")
-    result = await modules_service.trigger_module(
-        "ollama",
-        {
-            "prompt": build_summary_prompt(str(company.get("name") or ""), figures),
-            "temperature": 0.3,
-            "max_tokens": 1200,
-            "format": "json",
-            "usage_feature": FEATURE,
-        },
-        background=False,
-    )
-    if not modules_service.module_result_succeeded(result):
-        raise SummaryError("model_failed")
     try:
-        summary = parse_summary(result.get("response"))
-    except ValueError as exc:
+        result, summary = await ai_json.ask(
+            {
+                "prompt": build_summary_prompt(str(company.get("name") or ""), figures),
+                "temperature": 0.3,
+                "max_tokens": 1200,
+                "usage_feature": FEATURE,
+            },
+            parse_summary,
+            schema=ai_json.shape(
+                summary=ai_json.STRING, highlights=ai_json.STRINGS, recommendations=ai_json.STRINGS
+            ),
+        )
+    except ai_json.InvalidAnswer as exc:
         raise SummaryError("invalid_answer") from exc
+    if summary is None:
+        raise SummaryError("model_failed")
     model = str(result.get("model") or "")[:191] or None
     await summaries_repo.save(company_id, **summary, model=model, user_id=user_id)
     return {**summary, "model": model}

@@ -89,6 +89,8 @@ async def usage_by_feature(start: datetime, end: datetime) -> list[dict[str, Any
             SUM(input_tokens) AS input_tokens,
             SUM(output_tokens) AS output_tokens,
             SUM(CASE WHEN status <> 'succeeded' THEN 1 ELSE 0 END) AS failed_requests,
+            AVG(CASE WHEN status = 'succeeded' THEN duration_ms END) AS average_ms,
+            MAX(CASE WHEN status = 'succeeded' THEN duration_ms END) AS slowest_ms,
             MAX(occurred_at) AS last_used_at
         FROM llm_usage_events
         WHERE occurred_at >= ? AND occurred_at < ?
@@ -96,16 +98,25 @@ async def usage_by_feature(start: datetime, end: datetime) -> list[dict[str, Any
         (_format_timestamp(start), _format_timestamp(end)),
     )
     model_rows = await db.fetch_all(
-        """SELECT DISTINCT feature, model
+        """SELECT feature, model,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens
         FROM llm_usage_events
-        WHERE occurred_at >= ? AND occurred_at < ?""",
+        WHERE occurred_at >= ? AND occurred_at < ?
+        GROUP BY feature, model""",
         (_format_timestamp(start), _format_timestamp(end)),
     )
     models_by_feature: dict[str, set[str]] = {}
+    tokens_by_feature: dict[str, list[dict[str, Any]]] = {}
     for row in model_rows or []:
         key = str(row.get("feature") or "")
         model = str(row.get("model") or "").strip() or "Not reported"
         models_by_feature.setdefault(key, set()).add(model)
+        tokens_by_feature.setdefault(key, []).append({
+            "model": row.get("model"),
+            "input_tokens": _int(row.get("input_tokens")),
+            "output_tokens": _int(row.get("output_tokens")),
+        })
     return [
         {
             "feature": str(row.get("feature") or ""),
@@ -115,6 +126,9 @@ async def usage_by_feature(start: datetime, end: datetime) -> list[dict[str, Any
             "output_tokens": _int(row.get("output_tokens")),
             "failed_requests": _int(row.get("failed_requests")),
             "last_used_at": row.get("last_used_at"),
+            "average_ms": _int(row.get("average_ms")) or None,
+            "slowest_ms": _int(row.get("slowest_ms")) or None,
+            "tokens_by_model": tokens_by_feature.get(str(row.get("feature") or ""), []),
         }
         for row in rows or []
     ]
@@ -124,7 +138,9 @@ async def usage_by_model(start: datetime, end: datetime) -> list[dict[str, Any]]
     rows = await db.fetch_all(
         """SELECT provider, model, COUNT(*) AS requests,
             SUM(input_tokens) AS input_tokens,
-            SUM(output_tokens) AS output_tokens
+            SUM(output_tokens) AS output_tokens,
+            AVG(CASE WHEN status = 'succeeded' THEN duration_ms END) AS average_ms,
+            MAX(CASE WHEN status = 'succeeded' THEN duration_ms END) AS slowest_ms
         FROM llm_usage_events
         WHERE occurred_at >= ? AND occurred_at < ?
         GROUP BY provider, model""",
@@ -137,6 +153,8 @@ async def usage_by_model(start: datetime, end: datetime) -> list[dict[str, Any]]
             "requests": _int(row.get("requests")),
             "input_tokens": _int(row.get("input_tokens")),
             "output_tokens": _int(row.get("output_tokens")),
+            "average_ms": _int(row.get("average_ms")) or None,
+            "slowest_ms": _int(row.get("slowest_ms")) or None,
         }
         for row in rows or []
     ]

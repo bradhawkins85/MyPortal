@@ -642,6 +642,7 @@ async def generate_invoice(
 
         # Update ticket: mark as billed and move to the configured invoiced status.
         invoiced_status = xero_service.resolve_invoiced_ticket_status()
+        previous_status = await xero_service.ticket_status_before_invoicing(ticket_id, invoiced_status)
         try:
             await tickets_repo.update_ticket(
                 ticket_id,
@@ -655,6 +656,12 @@ async def generate_invoice(
                 "Failed to update ticket billing status",
                 ticket_id=ticket_id,
                 error=str(exc),
+            )
+        else:
+            from app.services import tickets as tickets_service
+
+            await tickets_service.emit_ticket_closed_event(
+                ticket_id, before=previous_status, after=invoiced_status, actor_type="system"
             )
 
     logger.info(

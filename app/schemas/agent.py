@@ -6,6 +6,9 @@ from typing import Any, Optional
 from app.schemas.ai_quality import AiFeedbackRequest
 from pydantic import BaseModel, Field, constr, field_validator
 
+# What a question can be about when the Agent is opened from a page.
+ABOUT_PATTERN = r"^(ticket|asset):[1-9][0-9]{0,9}$"
+
 
 class AgentSourceArticle(BaseModel):
     slug: str
@@ -233,6 +236,11 @@ class AgentQueryRequest(BaseModel):
         Field(default_factory=list)
     )
     conversation_id: str | None = Field(default=None, max_length=64)
+    about: str | None = Field(
+        default=None,
+        pattern=ABOUT_PATTERN,
+        description="The record on the page the question was asked from, such as ticket:1234.",
+    )
 
     @field_validator("source_filters")
     @classmethod
@@ -274,7 +282,7 @@ class AgentProposedAction(BaseModel):
 
     type: str
     label: str
-    ticket_id: int
+    ticket_id: int | None = None
     preview: str
     token: str
 

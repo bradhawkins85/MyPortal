@@ -368,6 +368,23 @@ Remote control activation scripts also print `session` values, such as a RustDes
 
 The agent also sets `MYPORTAL_RUN_ID` for every run.
 
+### Drafting a script with AI
+
+**Scripts → Actions → Draft a script with AI** writes a first draft from a plain-English
+description. Say what to check, what to change and what to report back, choose the language and
+select **Write script**. You need permission to run scripts.
+
+The draft is only shown on the page. MyPortal does not save it or run it: read it, copy it, try it
+on one device and commit it to Gitea like any other script. Leave passwords and customer names out
+of the description.
+
+### Lines to check
+
+A script's page, and every AI draft, lists risky lines with their line numbers: erasing disks,
+deleting folders or backups, turning off protection, running code straight from the internet,
+passwords written into the script, restarts, new admin accounts and so on. These are fixed checks,
+not AI. An empty list does not mean the script is safe, so still read it.
+
 ## Browsing scripts
 
 The Scripts page is laid out like **Edit company**. The list on the left shows the Gitea folders
