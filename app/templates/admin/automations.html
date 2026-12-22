@@ -95,7 +95,7 @@
                     <td data-label="Kind" data-column-key="kind">{{ automation.kind }}</td>
                     <td data-label="Schedule" data-column-key="schedule">
                       {% if automation.cron_expression %}
-                        {{ automation.cron_expression }}
+                        {{ automation.cron_expression }} <span class="text-muted">(UTC)</span>
                       {% elif automation.cadence %}
                         {{ automation.cadence }}
                       {% else %}

@@ -336,7 +336,7 @@ async def test_automation_chain_depth_is_capped(monkeypatch, recorded):
 async def test_execute_automation_records_itself_in_the_chain(monkeypatch):
     seen: list[tuple[int, ...]] = []
 
-    async def fake_inner(automation, *, context=None):
+    async def fake_inner(automation, *, context=None, due=False):
         seen.append(automations_service._automation_chain.get())
         return {"status": "ok"}
 
