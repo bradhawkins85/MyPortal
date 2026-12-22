@@ -73,7 +73,7 @@ class AutomationRunResponse(BaseModel):
     started_at: datetime
     finished_at: Optional[datetime]
     duration_ms: Optional[int]
-    result_payload: Optional[dict[str, Any]]
+    result_payload: Optional[Any]
     error_message: Optional[str]
 
     class Config:

@@ -1,0 +1,7 @@
+{
+  "guid": "9b60433a-8f10-4df0-940e-be4aa23fbe65",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Passwords made during a staff workflow can still be used by later steps after the workflow pauses. They are stored encrypted and removed once it finishes",
+  "content_hash": "4692c9db89149c4f6ae35196b1a6a1b03e822ebaf59104df684774c49654591f"
+}

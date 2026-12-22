@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 import aiomysql
@@ -14,6 +14,9 @@ DEFAULT_WORKFLOW_KEY = "staff_onboarding_m365"
 DEFAULT_OFFBOARDING_WORKFLOW_KEY = "staff_offboarding_m365"
 DIRECTION_ONBOARDING = "onboarding"
 DIRECTION_OFFBOARDING = "offboarding"
+_CURRENT_STEP_MAX_LENGTH = 128
+# A worker refreshes its heartbeat far more often than this while it runs.
+RUN_STALE_AFTER = timedelta(minutes=5)
 
 
 def _utc_now_naive() -> datetime:
@@ -47,6 +50,31 @@ def _normalise_execution(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if record.get("direction") is None:
         record["direction"] = DIRECTION_ONBOARDING
     return record
+
+
+_EXECUTION_STATE_ORDER = {
+    "provisioning": 0,
+    "offboarding_in_progress": 0,
+    "requested": 0,
+    "waiting_external": 1,
+    "offboarding_waiting_external": 1,
+    "paused_license_unavailable": 1,
+    "failed": 2,
+    "offboarding_failed": 2,
+    "approved": 3,
+    "offboarding_approved": 3,
+}
+
+
+def _most_relevant_execution(executions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Of the workflows serving one request, the one to show and act on."""
+    return min(
+        executions,
+        key=lambda item: (
+            _EXECUTION_STATE_ORDER.get(str(item.get("state") or ""), 4),
+            -int(item.get("id") or 0),
+        ),
+    )
 
 
 def _normalise_idempotency(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -308,25 +336,31 @@ async def create_or_reset_execution(
     direction: str = DIRECTION_ONBOARDING,
     scheduled_for_utc: datetime | None = None,
     requested_timezone: str | None = None,
+    request_batch: str | None = None,
+    state: str = "requested",
+    current_step: str | None = None,
 ) -> dict[str, Any]:
     now = _utc_now_naive()
-    await db.execute(
+    execution_id = await db.execute_returning_lastrowid(
         """
         INSERT INTO staff_onboarding_workflow_executions
-            (company_id, staff_id, workflow_key, direction, state, current_step, retries_used, last_error, helpdesk_ticket_id, requested_at, scheduled_for_utc, requested_timezone, started_at, completed_at)
-        VALUES (%s, %s, %s, %s, 'requested', NULL, 0, NULL, NULL, %s, %s, %s, NULL, NULL)
+            (company_id, staff_id, workflow_key, direction, state, current_step, retries_used, last_error, helpdesk_ticket_id, requested_at, scheduled_for_utc, requested_timezone, request_batch, started_at, completed_at)
+        VALUES (%s, %s, %s, %s, %s, %s, 0, NULL, NULL, %s, %s, %s, %s, NULL, NULL)
         """,
         (
             company_id,
             staff_id,
             workflow_key,
             direction,
+            state,
+            current_step,
             now,
             scheduled_for_utc,
             requested_timezone,
+            request_batch,
         ),
     )
-    execution = await get_execution_by_staff_id(staff_id)
+    execution = await get_execution_by_id(execution_id)
     if not execution:
         raise RuntimeError("Failed to create workflow execution")
     return execution
@@ -356,7 +390,15 @@ async def get_execution_by_staff_id(staff_id: int) -> dict[str, Any] | None:
         """,
         (staff_id,),
     )
-    return _normalise_execution(row)
+    latest = _normalise_execution(row)
+    if not latest or not latest.get("request_batch"):
+        return latest
+    return _most_relevant_execution(
+        await list_batch_executions(
+            staff_id=staff_id, request_batch=str(latest["request_batch"])
+        )
+        or [latest]
+    )
 
 
 async def list_executions_for_staff_ids(staff_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
@@ -373,14 +415,18 @@ async def list_executions_for_staff_ids(staff_ids: Iterable[int]) -> dict[int, d
         """,
         (ids_csv,),
     )
-    mapped: dict[int, dict[str, Any]] = {}
+    latest: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
         item = _normalise_execution(row)
-        if item:
-            sid = int(item["staff_id"])
-            if sid not in mapped:
-                mapped[sid] = item
-    return mapped
+        if not item:
+            continue
+        batch = latest.setdefault(int(item["staff_id"]), [])
+        if not batch or (
+            item.get("request_batch")
+            and item["request_batch"] == batch[0].get("request_batch")
+        ):
+            batch.append(item)
+    return {sid: _most_relevant_execution(batch) for sid, batch in latest.items()}
 
 
 async def list_execution_history_for_staff(
@@ -455,19 +501,244 @@ async def update_execution_state(
             last_error = %s,
             helpdesk_ticket_id = COALESCE(%s, helpdesk_ticket_id),
             started_at = COALESCE(%s, started_at),
-            completed_at = %s
+            completed_at = %s,
+            heartbeat_at = %s
         WHERE id = %s
         """,
         (
             state,
-            current_step,
+            current_step[:_CURRENT_STEP_MAX_LENGTH] if current_step else current_step,
             retries_used,
             last_error,
             helpdesk_ticket_id,
             started_at,
             completed_at,
+            _utc_now_naive(),
             execution_id,
         ),
+    )
+
+
+async def claim_execution_run(
+    execution_id: int, *, run_token: str, stale_before: datetime
+) -> bool:
+    """Take the right to run an execution; False while another worker holds it.
+
+    A holder whose heartbeat is older than ``stale_before`` is gone (the
+    portal restarted under it), so its claim can be taken over."""
+    updated = await db.execute_rowcount(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET run_token = %s, heartbeat_at = %s
+        WHERE id = %s
+          AND (run_token IS NULL OR heartbeat_at IS NULL OR heartbeat_at < %s)
+        """,
+        (run_token, _utc_now_naive(), execution_id, stale_before),
+    )
+    return updated > 0
+
+
+async def touch_execution_run(execution_id: int, *, run_token: str) -> None:
+    """Show that the worker holding ``run_token`` is still running."""
+    await db.execute(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET heartbeat_at = %s
+        WHERE id = %s AND run_token = %s
+        """,
+        (_utc_now_naive(), execution_id, run_token),
+    )
+
+
+async def release_execution_run(execution_id: int, *, run_token: str) -> None:
+    await db.execute(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET run_token = NULL
+        WHERE id = %s AND run_token = %s
+        """,
+        (execution_id, run_token),
+    )
+
+
+async def list_interrupted_executions(
+    *, idle_before: datetime, stale_before: datetime, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Executions left part-way through by a restart.
+
+    Rows with no heartbeat predate this tracking and are left alone."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff_onboarding_workflow_executions
+        WHERE state IN ('requested', 'provisioning', 'offboarding_in_progress')
+          AND heartbeat_at IS NOT NULL
+          AND (heartbeat_at < %s OR (run_token IS NULL AND heartbeat_at < %s))
+        ORDER BY id ASC
+        LIMIT %s
+        """,
+        (stale_before, idle_before, int(limit)),
+    )
+    return [_normalise_execution(row) for row in rows if row]  # type: ignore[misc]
+
+
+async def list_unfinished_executions(
+    *, staff_id: int, workflow_key: str, direction: str
+) -> list[dict[str, Any]]:
+    """Executions of one workflow for a staff member that are not finished."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff_onboarding_workflow_executions
+        WHERE staff_id = %s
+          AND workflow_key = %s
+          AND direction = %s
+          AND (
+            state IN ('approved', 'offboarding_approved', 'waiting_external',
+                      'offboarding_waiting_external', 'paused_license_unavailable')
+            OR (
+              state IN ('requested', 'provisioning', 'offboarding_in_progress')
+              AND heartbeat_at IS NOT NULL
+            )
+          )
+        ORDER BY id ASC
+        """,
+        (staff_id, workflow_key, direction),
+    )
+    return [_normalise_execution(row) for row in rows if row]  # type: ignore[misc]
+
+
+async def list_batch_executions(
+    *, staff_id: int, request_batch: str
+) -> list[dict[str, Any]]:
+    """Every workflow queued by the same on/offboarding request."""
+    rows = await db.fetch_all(
+        """
+        SELECT *
+        FROM staff_onboarding_workflow_executions
+        WHERE staff_id = %s AND request_batch = %s
+        ORDER BY id ASC
+        """,
+        (staff_id, request_batch),
+    )
+    return [_normalise_execution(row) for row in rows if row]  # type: ignore[misc]
+
+
+async def requeue_execution(
+    execution_id: int, *, from_state: str, queued_state: str
+) -> bool:
+    """Queue a finished execution to carry on from where it stopped."""
+    updated = await db.execute_rowcount(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET state = %s,
+            current_step = 'queued',
+            last_error = NULL,
+            helpdesk_ticket_id = NULL,
+            completed_at = NULL,
+            scheduled_for_utc = %s
+        WHERE id = %s AND state = %s
+        """,
+        (queued_state, _utc_now_naive(), execution_id, from_state),
+    )
+    return updated > 0
+
+
+async def list_overdue_external_waits(
+    *, idle_before: datetime, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Executions waiting on something outside MyPortal with no ticket raised.
+
+    Suspend Until and Run Script steps have their own end time, so an
+    execution waiting on one of those is not overdue."""
+    rows = await db.fetch_all(
+        """
+        SELECT e.*
+        FROM staff_onboarding_workflow_executions e
+        WHERE e.state IN ('waiting_external', 'offboarding_waiting_external')
+          AND e.helpdesk_ticket_id IS NULL
+          AND e.heartbeat_at IS NOT NULL
+          AND e.heartbeat_at < %s
+          AND NOT EXISTS (
+            SELECT 1 FROM staff_workflow_suspensions s
+            WHERE s.execution_id = e.id AND s.status = 'waiting'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM staff_workflow_script_runs r
+            WHERE r.execution_id = e.id AND r.status = 'waiting'
+          )
+        ORDER BY e.id ASC
+        LIMIT %s
+        """,
+        (idle_before, int(limit)),
+    )
+    return [_normalise_execution(row) for row in rows if row]  # type: ignore[misc]
+
+
+async def set_execution_ticket(
+    execution_id: int, *, helpdesk_ticket_id: int | None, last_error: str
+) -> None:
+    """Record a ticket raised about an execution without changing its progress."""
+    await db.execute(
+        """
+        UPDATE staff_onboarding_workflow_executions
+        SET helpdesk_ticket_id = COALESCE(%s, helpdesk_ticket_id),
+            last_error = %s
+        WHERE id = %s
+        """,
+        (helpdesk_ticket_id, last_error, execution_id),
+    )
+
+
+async def store_secret_value(
+    execution_id: int, *, name: str, value_encrypted: str
+) -> None:
+    """Keep an encrypted step output so later steps can use it after a pause."""
+    await db.execute(
+        "DELETE FROM staff_workflow_secret_values WHERE execution_id = %s AND name = %s",
+        (execution_id, name),
+    )
+    await db.execute(
+        """
+        INSERT INTO staff_workflow_secret_values
+            (execution_id, name, value_encrypted, created_at)
+        VALUES (%s, %s, %s, %s)
+        """,
+        (execution_id, name, value_encrypted, _utc_now_naive()),
+    )
+
+
+async def list_secret_values(execution_id: int) -> dict[str, str]:
+    rows = await db.fetch_all(
+        """
+        SELECT name, value_encrypted
+        FROM staff_workflow_secret_values
+        WHERE execution_id = %s
+        """,
+        (execution_id,),
+    )
+    return {str(row["name"]): str(row["value_encrypted"]) for row in rows}
+
+
+async def delete_secret_values(execution_id: int) -> None:
+    await db.execute(
+        "DELETE FROM staff_workflow_secret_values WHERE execution_id = %s",
+        (execution_id,),
+    )
+
+
+async def purge_secret_values(*, finished_before: datetime) -> int:
+    """Drop secrets kept for failed executions that were never retried."""
+    return await db.execute_rowcount(
+        """
+        DELETE FROM staff_workflow_secret_values
+        WHERE execution_id IN (
+            SELECT id
+            FROM staff_onboarding_workflow_executions
+            WHERE completed_at IS NOT NULL AND completed_at < %s
+        )
+        """,
+        (finished_before,),
     )
 
 
@@ -522,28 +793,37 @@ async def cancel_scheduled_execution(execution_id: int, *, cancelled_state: str)
 async def claim_next_due_approved_execution(*, now_utc: datetime | None = None) -> dict[str, Any] | None:
     due_at = now_utc or _utc_now_naive()
     due_states = ("approved", "offboarding_approved")
+    # One workflow at a time per staff member, in the order they were queued.
+    running_since = due_at - RUN_STALE_AFTER
     if db.is_sqlite():
         row = await db.fetch_one(
             """
             SELECT *
-            FROM staff_onboarding_workflow_executions
+            FROM staff_onboarding_workflow_executions e
             WHERE state IN (?, ?)
               AND (scheduled_for_utc IS NULL OR scheduled_for_utc <= ?)
+              AND NOT EXISTS (
+                SELECT 1
+                FROM staff_onboarding_workflow_executions r
+                WHERE r.staff_id = e.staff_id
+                  AND r.state IN ('requested', 'provisioning', 'offboarding_in_progress')
+                  AND r.heartbeat_at >= ?
+              )
             ORDER BY COALESCE(scheduled_for_utc, requested_at) ASC, id ASC
             LIMIT 1
             """,
-            (due_states[0], due_states[1], due_at),
+            (due_states[0], due_states[1], due_at, running_since),
         )
         if not row:
             return None
         await db.execute(
             """
             UPDATE staff_onboarding_workflow_executions
-            SET state = 'requested', current_step = 'queued'
+            SET state = 'requested', current_step = 'queued', heartbeat_at = ?
             WHERE id = ?
               AND state IN (?, ?)
             """,
-            (row["id"], due_states[0], due_states[1]),
+            (due_at, row["id"], due_states[0], due_states[1]),
         )
         refreshed = await db.fetch_one(
             "SELECT * FROM staff_onboarding_workflow_executions WHERE id = ?",
@@ -558,14 +838,21 @@ async def claim_next_due_approved_execution(*, now_utc: datetime | None = None) 
                 await cursor.execute(
                     """
                     SELECT *
-                    FROM staff_onboarding_workflow_executions
+                    FROM staff_onboarding_workflow_executions e
                     WHERE state IN (%s, %s)
                       AND (scheduled_for_utc IS NULL OR scheduled_for_utc <= %s)
+                      AND NOT EXISTS (
+                        SELECT 1
+                        FROM staff_onboarding_workflow_executions r
+                        WHERE r.staff_id = e.staff_id
+                          AND r.state IN ('requested', 'provisioning', 'offboarding_in_progress')
+                          AND r.heartbeat_at >= %s
+                      )
                     ORDER BY COALESCE(scheduled_for_utc, requested_at) ASC, id ASC
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                     """,
-                    (due_states[0], due_states[1], due_at),
+                    (due_states[0], due_states[1], due_at, running_since),
                 )
                 row = await cursor.fetchone()
                 if not row:
@@ -574,10 +861,10 @@ async def claim_next_due_approved_execution(*, now_utc: datetime | None = None) 
                 await cursor.execute(
                     """
                     UPDATE staff_onboarding_workflow_executions
-                    SET state = 'requested', current_step = 'queued'
+                    SET state = 'requested', current_step = 'queued', heartbeat_at = %s
                     WHERE id = %s
                     """,
-                    (row["id"],),
+                    (due_at, row["id"]),
                 )
             await conn.commit()
             claimed = dict(row)
@@ -593,35 +880,39 @@ async def claim_next_paused_license_execution(
     *,
     now_utc: datetime | None = None,
     company_id: int | None = None,
+    paused_before: datetime | None = None,
 ) -> dict[str, Any] | None:
+    """Claim the oldest workflow waiting for a licence.
+
+    ``paused_before`` leaves out workflows checked since then, so one pass
+    looks at each waiting workflow once."""
     paused_state = "paused_license_unavailable"
     resumed_at = now_utc or _utc_now_naive()
+    # DATETIME columns keep whole seconds.
+    cutoff = (paused_before or resumed_at + timedelta(seconds=1)).replace(microsecond=0)
     if db.is_sqlite():
-        where_company = "AND company_id = ?" if company_id is not None else ""
-        query_params: list[Any] = [paused_state]
-        if company_id is not None:
-            query_params.append(int(company_id))
         row = await db.fetch_one(
-            f"""
+            """
             SELECT *
             FROM staff_onboarding_workflow_executions
             WHERE state = ?
-              {where_company}
+              AND (? IS NULL OR company_id = ?)
+              AND (heartbeat_at IS NULL OR heartbeat_at < ?)
             ORDER BY requested_at ASC, id ASC
             LIMIT 1
-            """,  # nosec B608
-            tuple(query_params),
+            """,
+            (paused_state, company_id, company_id, cutoff),
         )
         if not row:
             return None
         await db.execute(
             """
             UPDATE staff_onboarding_workflow_executions
-            SET state = 'requested', current_step = 'resuming_after_capacity_change', last_error = NULL, started_at = ?
+            SET state = 'requested', current_step = 'resuming_after_capacity_change', last_error = NULL, started_at = ?, heartbeat_at = ?
             WHERE id = ?
               AND state = ?
             """,
-            (resumed_at, row["id"], paused_state),
+            (resumed_at, resumed_at, row["id"], paused_state),
         )
         refreshed = await db.fetch_one(
             "SELECT * FROM staff_onboarding_workflow_executions WHERE id = ?",
@@ -633,31 +924,19 @@ async def claim_next_paused_license_execution(
         await conn.begin()
         try:
             async with conn.cursor(aiomysql.DictCursor) as cursor:
-                if company_id is not None:
-                    await cursor.execute(
-                        """
-                        SELECT *
-                        FROM staff_onboarding_workflow_executions
-                        WHERE state = %s
-                          AND company_id = %s
-                        ORDER BY requested_at ASC, id ASC
-                        LIMIT 1
-                        FOR UPDATE SKIP LOCKED
-                        """,
-                        (paused_state, int(company_id)),
-                    )
-                else:
-                    await cursor.execute(
-                        """
-                        SELECT *
-                        FROM staff_onboarding_workflow_executions
-                        WHERE state = %s
-                        ORDER BY requested_at ASC, id ASC
-                        LIMIT 1
-                        FOR UPDATE SKIP LOCKED
-                        """,
-                        (paused_state,),
-                    )
+                await cursor.execute(
+                    """
+                    SELECT *
+                    FROM staff_onboarding_workflow_executions
+                    WHERE state = %s
+                      AND (%s IS NULL OR company_id = %s)
+                      AND (heartbeat_at IS NULL OR heartbeat_at < %s)
+                    ORDER BY requested_at ASC, id ASC
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """,
+                    (paused_state, company_id, company_id, cutoff),
+                )
                 row = await cursor.fetchone()
                 if not row:
                     await conn.commit()
@@ -665,10 +944,10 @@ async def claim_next_paused_license_execution(
                 await cursor.execute(
                     """
                     UPDATE staff_onboarding_workflow_executions
-                    SET state = 'requested', current_step = 'resuming_after_capacity_change', last_error = NULL, started_at = %s
+                    SET state = 'requested', current_step = 'resuming_after_capacity_change', last_error = NULL, started_at = %s, heartbeat_at = %s
                     WHERE id = %s
                     """,
-                    (resumed_at, row["id"]),
+                    (resumed_at, resumed_at, row["id"]),
                 )
             await conn.commit()
             claimed = dict(row)

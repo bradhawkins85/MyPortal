@@ -1,0 +1,7 @@
+{
+  "guid": "1432c1a0-1bfa-4f64-a4af-40dc60f9bbd3",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Staff onboarding and offboarding workflows that a restart or update cuts off now carry on by themselves. If a step that must not happen twice, such as creating a user, was in progress, the workflow pauses and raises a ticket instead",
+  "content_hash": "6aee5364658062da9740abb874d6ad7a5075eafb7811606a8a6c90669f483c29"
+}

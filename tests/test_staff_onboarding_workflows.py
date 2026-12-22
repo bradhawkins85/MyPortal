@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.services import staff_onboarding_workflows as workflows
+from tests.staff_workflow_stubs import stub_workflow_run
 
 
 @pytest.fixture
@@ -29,6 +30,11 @@ def _mock_external_checkpoints(monkeypatch):
         "list_external_checkpoints_for_execution_ids",
         AsyncMock(return_value={}),
     )
+
+
+@pytest.fixture(autouse=True)
+def staff_status(monkeypatch):
+    return stub_workflow_run(monkeypatch)
 
 
 @pytest.mark.anyio
@@ -445,7 +451,9 @@ async def test_run_workflow_allows_offboarding_approved_state(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_resume_offboarding_marks_staff_disabled_only_after_success(monkeypatch):
+async def test_resume_offboarding_marks_staff_disabled_only_after_success(
+    monkeypatch, staff_status
+):
     staff_record = {
         "id": 501,
         "company_id": 8,
@@ -460,7 +468,7 @@ async def test_resume_offboarding_marks_staff_disabled_only_after_success(monkey
     monkeypatch.setattr(
         workflows.workflow_repo,
         "get_company_workflow_policy",
-        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {}}),
+        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {"offboarding_steps": [{"name": "Offboard", "type": "offboard_account"}]}}),
     )
     monkeypatch.setattr(
         workflows.workflow_repo,
@@ -484,8 +492,6 @@ async def test_resume_offboarding_marks_staff_disabled_only_after_success(monkey
         AsyncMock(return_value={"id": 8, "name": "Test Company"}),
     )
     monkeypatch.setattr(workflows.workflow_repo, "append_step_log", AsyncMock())
-    update_mock = AsyncMock(return_value=staff_record)
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", update_mock)
     monkeypatch.setattr(workflows, "_attempt_step", AsyncMock(return_value={"offboarded": True}))
     monkeypatch.setattr(workflows.audit_service, "log_action", AsyncMock())
 
@@ -497,10 +503,15 @@ async def test_resume_offboarding_marks_staff_disabled_only_after_success(monkey
     )
 
     assert result["state"] == workflows.STATE_OFFBOARDING_COMPLETED
-    final_kwargs = update_mock.await_args_list[-1].kwargs
-    assert final_kwargs["enabled"] is False
-    assert final_kwargs["is_ex_staff"] is True
-    assert final_kwargs["date_offboarded"] is not None
+    completed = staff_status["mark_offboarding_completed"]
+    completed.assert_awaited_once()
+    assert completed.await_args.args == (501,)
+    assert completed.await_args.kwargs["date_offboarded"] is not None
+    # Nothing marked them as gone before the steps had run.
+    assert [
+        call.kwargs["onboarding_status"]
+        for call in staff_status["set_workflow_status"].await_args_list
+    ] == [workflows.STATE_OFFBOARDING_IN_PROGRESS]
 
 
 @pytest.mark.anyio
@@ -519,7 +530,7 @@ async def test_resume_offboarding_failure_creates_ticket_with_step_payload(monke
     monkeypatch.setattr(
         workflows.workflow_repo,
         "get_company_workflow_policy",
-        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {}}),
+        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {"offboarding_steps": [{"name": "Step", "type": "custom"}]}}),
     )
     monkeypatch.setattr(
         workflows.workflow_repo,
@@ -527,7 +538,6 @@ async def test_resume_offboarding_failure_creates_ticket_with_step_payload(monke
         AsyncMock(return_value={"id": 72, "direction": workflows.DIRECTION_OFFBOARDING}),
     )
     monkeypatch.setattr(workflows.workflow_repo, "update_execution_state", AsyncMock())
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", AsyncMock(return_value=staff_record))
     monkeypatch.setattr(
         workflows,
         "_execute_policy_steps",
@@ -557,7 +567,9 @@ async def test_resume_offboarding_failure_creates_ticket_with_step_payload(monke
 
 
 @pytest.mark.anyio
-async def test_resume_uses_direction_from_execution_id_not_latest_staff_execution(monkeypatch):
+async def test_resume_uses_direction_from_execution_id_not_latest_staff_execution(
+    monkeypatch, staff_status
+):
     """Regression test: resume must derive direction from execution_id, not from the
     most-recent execution for the staff.  Previously get_execution_by_staff_id was
     used, which could return a newer *onboarding* execution and cause offboarding
@@ -576,7 +588,7 @@ async def test_resume_uses_direction_from_execution_id_not_latest_staff_executio
     monkeypatch.setattr(
         workflows.workflow_repo,
         "get_company_workflow_policy",
-        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {}}),
+        AsyncMock(return_value={"workflow_key": "staff_onboarding_m365", "max_retries": 0, "config": {"offboarding_steps": [{"name": "Offboard", "type": "offboard_account"}]}}),
     )
     # execution_id=80 is an offboarding execution.
     # get_execution_by_id must be called with 80 and return the offboarding direction.
@@ -601,8 +613,6 @@ async def test_resume_uses_direction_from_execution_id_not_latest_staff_executio
         AsyncMock(return_value={"id": 9, "name": "Test Co"}),
     )
     monkeypatch.setattr(workflows.workflow_repo, "append_step_log", AsyncMock())
-    update_mock = AsyncMock(return_value=staff_record)
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", update_mock)
     monkeypatch.setattr(workflows, "_attempt_step", AsyncMock(return_value={"offboarded": True}))
     monkeypatch.setattr(workflows.audit_service, "log_action", AsyncMock())
 
@@ -618,9 +628,7 @@ async def test_resume_uses_direction_from_execution_id_not_latest_staff_executio
     # get_execution_by_id must have been called with the specific execution_id.
     get_by_id_mock.assert_awaited_once_with(80)
     # Staff must be marked disabled and ex-staff as part of offboarding completion.
-    final_kwargs = update_mock.await_args_list[-1].kwargs
-    assert final_kwargs["enabled"] is False
-    assert final_kwargs["is_ex_staff"] is True
+    staff_status["mark_offboarding_completed"].assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -775,6 +783,7 @@ async def test_process_due_approved_executions_runs_claimed_rows(monkeypatch):
         side_effect=[
             {"id": 1, "company_id": 7, "staff_id": 101, "direction": workflows.DIRECTION_ONBOARDING},
             None,
+            None,
         ]
     )
     run_mock = AsyncMock(return_value={"state": workflows.STATE_COMPLETED})
@@ -788,7 +797,7 @@ async def test_process_due_approved_executions_runs_claimed_rows(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_resume_workflow_pauses_on_license_exhaustion(monkeypatch):
+async def test_resume_workflow_pauses_on_license_exhaustion(monkeypatch, staff_status):
     staff_record = {
         "id": 601,
         "company_id": 10,
@@ -807,7 +816,7 @@ async def test_resume_workflow_pauses_on_license_exhaustion(monkeypatch):
             return_value={
                 "workflow_key": workflows.workflow_repo.DEFAULT_WORKFLOW_KEY,
                 "max_retries": 0,
-                "config": {"create_ticket_on_license_unavailable": True},
+                "config": {"steps": [{"name": "Step", "type": "custom"}], "create_ticket_on_license_unavailable": True},
             }
         ),
     )
@@ -830,8 +839,6 @@ async def test_resume_workflow_pauses_on_license_exhaustion(monkeypatch):
     monkeypatch.setattr(workflows.workflow_repo, "append_step_log", AsyncMock())
     update_execution_mock = AsyncMock()
     monkeypatch.setattr(workflows.workflow_repo, "update_execution_state", update_execution_mock)
-    update_staff_mock = AsyncMock()
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", update_staff_mock)
 
     result = await workflows.resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=10,
@@ -844,7 +851,7 @@ async def test_resume_workflow_pauses_on_license_exhaustion(monkeypatch):
     assert result["helpdesk_ticket_id"] == 444
     assert result["retry_metadata"]["reason"] == "license_unavailable"
     assert update_execution_mock.await_args.kwargs["state"] == workflows.STATE_PAUSED_LICENSE_UNAVAILABLE
-    assert update_staff_mock.await_args.kwargs["onboarding_status"] == workflows.STATE_PAUSED_LICENSE_UNAVAILABLE
+    assert staff_status["set_workflow_status"].await_args.kwargs["onboarding_status"] == workflows.STATE_PAUSED_LICENSE_UNAVAILABLE
 
 
 @pytest.mark.anyio
@@ -867,7 +874,7 @@ async def test_resume_workflow_pause_mode_creates_ticket(monkeypatch):
             return_value={
                 "workflow_key": workflows.workflow_repo.DEFAULT_WORKFLOW_KEY,
                 "max_retries": 0,
-                "config": {},
+                "config": {"steps": [{"name": "Step", "type": "custom"}]},
             }
         ),
     )
@@ -893,7 +900,6 @@ async def test_resume_workflow_pause_mode_creates_ticket(monkeypatch):
     ticket_mock = AsyncMock(return_value=445)
     monkeypatch.setattr(workflows, "_create_failure_ticket", ticket_mock)
     monkeypatch.setattr(workflows.workflow_repo, "update_execution_state", AsyncMock())
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", AsyncMock())
 
     result = await workflows.resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=10,
@@ -915,6 +921,7 @@ async def test_process_paused_license_executions_resumes_eligible_execution(monk
     claim_mock = AsyncMock(
         side_effect=[
             {"id": 33, "company_id": 7, "staff_id": 55},
+            None,
             None,
         ]
     )
@@ -1399,7 +1406,7 @@ async def test_repeat_license_pause_reuses_ticket_and_log(monkeypatch):
     monkeypatch.setattr(
         workflows.workflow_repo,
         "get_company_workflow_policy",
-        AsyncMock(return_value={"workflow_key": "onboarding", "max_retries": 0, "config": {}}),
+        AsyncMock(return_value={"workflow_key": "onboarding", "max_retries": 0, "config": {"steps": [{"name": "Step", "type": "custom"}]}}),
     )
     monkeypatch.setattr(
         workflows.workflow_repo,
@@ -1441,7 +1448,6 @@ async def test_repeat_license_pause_reuses_ticket_and_log(monkeypatch):
     append_log = AsyncMock()
     monkeypatch.setattr(workflows.workflow_repo, "append_step_log", append_log)
     monkeypatch.setattr(workflows.workflow_repo, "update_execution_state", AsyncMock())
-    monkeypatch.setattr(workflows.staff_repo, "update_staff", AsyncMock())
 
     result = await workflows.resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=10,

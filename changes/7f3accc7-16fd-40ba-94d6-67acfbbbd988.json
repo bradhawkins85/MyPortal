@@ -1,0 +1,7 @@
+{
+  "guid": "7f3accc7-16fd-40ba-94d6-67acfbbbd988",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Database updates now use the port set in DB_PORT, so installs with a database on another port can start",
+  "content_hash": "13c62fa569de92c3c1dcb34d1c465d9b9fe14a3a537f41384bd1be111ea02c1e"
+}

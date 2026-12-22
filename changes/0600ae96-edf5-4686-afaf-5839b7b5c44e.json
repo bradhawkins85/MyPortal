@@ -1,0 +1,7 @@
+{
+  "guid": "0600ae96-edf5-4686-afaf-5839b7b5c44e",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Staff workflows that have no steps, or that were switched off or deleted before they ran, are now marked as failed with a ticket instead of looking finished or waiting forever",
+  "content_hash": "8a7530a34e8e605f32de8644cf5c35c0c07abb9213c7eb14ef78c3eeaf54ef9b"
+}

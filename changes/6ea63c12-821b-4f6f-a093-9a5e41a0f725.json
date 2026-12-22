@@ -1,0 +1,7 @@
+{
+  "guid": "6ea63c12-821b-4f6f-a093-9a5e41a0f725",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Automations for the same event now run one after another in their order, and one that fails no longer stops the others",
+  "content_hash": "be5f0d6b8e7fcfcdc17dbfab013999d762181836ce381b9ffae30d93e6684ba4"
+}

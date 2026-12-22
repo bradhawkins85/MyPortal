@@ -1,0 +1,7 @@
+{
+  "guid": "414d29d9-f7d0-4505-aef0-57dd143a0e77",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Automations with a schedule that is not valid or never comes due can no longer be saved, and one-time automations use the portal time zone",
+  "content_hash": "54a6c7cf0d7889c15627018394c290712f34e1990a4e6adc99da9dcc7e16ec8c"
+}

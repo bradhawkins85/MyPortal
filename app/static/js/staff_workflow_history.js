@@ -87,6 +87,8 @@
     skipped: ['Skipped', 'neutral', '↷'],
     paused: ['Paused', 'warning', 'Ⅱ'],
     progress: ['In progress', 'info', '…'],
+    continued: ['Failed, carried on', 'warning', '!'],
+    interrupted: ['Interrupted by a restart', 'warning', '!'],
   };
 
   function stepStatus(status) {
