@@ -42,7 +42,7 @@
   <label>Title<input name="title" maxlength="120" required value="New panel"></label>
   <div data-panel-report><label>Reporting query<select name="report"></select></label></div>
   <div data-panel-detail-report><label>Open report when clicked<select name="detail_report"><option value="">No linked report</option></select></label><p class="form-help">Optional. Clicking the statistic opens this existing report with its full details.</p></div>
-  <div data-panel-function><label>Function<select name="function"><option value="count">.count — number of rows</option><option value="list">.list — first-column values</option><option value="listall">.listall — all columns</option></select></label></div>
+  <div data-panel-function><label>Function<select name="function"><option value="count">.count — number of rows</option><option value="list">.list — names (first column that is not an ID)</option><option value="listall">.listall — all columns</option></select></label></div>
   <fieldset data-panel-count-colours><legend>Count background colours</legend><label>Compare count with<input name="compare_value" type="number" step="any" value="0"></label><div class="dashboard-builder__colour-grid"><label>Less than<input name="less_colour" type="color" value="#7c2d12"></label><label>Equal to<input name="equal_colour" type="color" value="#1e3a8a"></label><label>Greater than<input name="greater_colour" type="color" value="#14532d"></label></div></fieldset>
   <fieldset data-panel-status hidden><legend>Status result</legend>
     <p class="form-help">Turns the report into one word or phrase. Use it for company variables such as <code>HUNTRESS_SLUG</code> to show whether a service is active.</p>
@@ -169,5 +169,6 @@
     </footer>
   </form>
 </div>
+<script src="/static/js/dashboard_chart.js" defer></script>
 <script src="/static/js/dashboard.js" defer></script>
 {% endblock %}
