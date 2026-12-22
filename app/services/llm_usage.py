@@ -135,6 +135,16 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "rmm_script_drafts", "Script drafts",
+        "Writes a first draft of an RMM script from a description.",
+        callers=(("app.services.rmm_script_draft", "write"),),
+    ),
+    LLMFeature(
+        "form_fill", "Filling in forms",
+        "Fills in a custom form from what someone writes in their own words.",
+        callers=(("app.services.form_fill", "suggest_answers"),),
+    ),
+    LLMFeature(
         "ticket_history_notes", "Notes on long tickets",
         "Keeps short notes on a long ticket's older replies so its summary doesn't forget them.",
         callers=(("app.services.ticket_history", "for_ticket"),),

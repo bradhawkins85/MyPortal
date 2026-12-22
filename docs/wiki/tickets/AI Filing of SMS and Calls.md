@@ -131,6 +131,15 @@ The names are stored in `ai_participant_names` as a list of `name`, `role`
 Use **Columns** in the page header to hide columns you don't need. Your choice
 is saved to your account.
 
+## Writing an article from a call
+
+When a call solved a problem worth writing down, choose *Draft knowledge base
+article* in its *Actions* menu. The AI writes an unpublished article from the
+transcript and opens it for you to check. Each call is drafted once; choosing it
+again opens the same draft. If the call does not say how the problem was fixed,
+no article is written. Articles drafted from a ticket also read up to three
+calls linked to that ticket.
+
 ## Settings
 
 Call filing is on by default and can be turned off in `.env`:

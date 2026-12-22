@@ -38,6 +38,68 @@
     }
     return false;
   }
+  // "Fill this in for me": suggested answers go into empty questions only.
+  function applyAnswer(wrap, answer) {
+    const type = wrap.dataset.fieldType;
+    if (['radio', 'multiselect', 'checkbox'].includes(type)) {
+      const inputs = Array.from(wrap.querySelectorAll('input[data-cf-value]'));
+      if (inputs.some((input) => input.checked)) return false;
+      const wanted = [].concat(answer);
+      const chosen = inputs.filter((input) => wanted.includes(input.value));
+      chosen.forEach((input) => {
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      return chosen.length > 0;
+    }
+    const input = wrap.querySelector('[data-cf-value]');
+    if (!input || input.value.trim()) return false;
+    input.value = String(answer);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return Boolean(input.value);
+  }
+  function initFill(form) {
+    const panel = document.querySelector('[data-cf-fill]');
+    if (!panel) return;
+    const text = panel.querySelector('[data-cf-fill-text]');
+    const button = panel.querySelector('[data-cf-fill-button]');
+    const status = panel.querySelector('[data-cf-fill-status]');
+    panel.hidden = false;
+    button.addEventListener('click', async () => {
+      if (text.value.trim().length < 10) {
+        status.textContent = 'Say a little more about what you need.';
+        text.focus();
+        return;
+      }
+      button.disabled = true;
+      status.textContent = 'Reading your description…';
+      try {
+        const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const response = await fetch(panel.dataset.url, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token },
+          body: JSON.stringify({ text: text.value.trim() }),
+        });
+        if (!response.ok) throw new Error('fill failed');
+        const { answers = {} } = await response.json();
+        const filled = Object.entries(answers).filter(([id, answer]) => {
+          const wrap = form.querySelector(`[data-cf-pub-field][data-field-id="${CSS.escape(id)}"]`);
+          const done = wrap && applyAnswer(wrap, answer);
+          if (done) wrap.dataset.cfFilled = 'true';
+          return done;
+        }).length;
+        status.textContent = filled
+          ? `Filled in ${filled} ${filled === 1 ? 'question' : 'questions'}. Check ${filled === 1 ? 'it' : 'them'} before you submit.`
+          : 'Nothing could be filled in from this. Please answer the questions below.';
+      } catch (_) {
+        status.textContent = 'The form could not be filled in right now. Please answer the questions below.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
   function initConditions(form) {
     const wraps = new Map(Array.from(form.querySelectorAll('[data-cf-pub-field]')).map((wrap) => [wrap.dataset.fieldId, wrap]));
     const conditional = Array.from(wraps.values()).filter((wrap) => wrap.dataset.cfConditions);
@@ -383,6 +445,7 @@
       form.addEventListener('reset', () => { drawing = false; ctx.clearRect(0, 0, canvas.width, canvas.height); input.value = ''; });
     });
     initConditions(form);
+    initFill(form);
     let dirty = false;
     form.addEventListener('input', () => { dirty = true; });
     window.addEventListener('beforeunload', (event) => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });

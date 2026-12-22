@@ -1,0 +1,7 @@
+{
+  "guid": "a0631d23-e7ea-4462-be03-77e2ed8fef7e",
+  "occurred_at": "2026-12-22T19:32Z",
+  "change_type": "Fix",
+  "summary": "Articles drafted from a ticket no longer read replies from people who opted out of AI.",
+  "content_hash": "8d47ad00ef54a37495d9cef1dc661cc6c5d7f50b49881dd7980e4d619b404bf1"
+}

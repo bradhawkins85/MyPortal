@@ -86,6 +86,10 @@
 .cf-public__link strong { overflow-wrap: anywhere; }
 .cf-public__open { color: var(--hf-accent-strong); font-size: 0.85rem; margin-top: auto; }
 .cf-public__form { max-width: 46rem; }
+.cf-fill { max-width: 46rem; margin-bottom: calc(var(--space-gap-roomy) * 3); padding: var(--space-gap-roomy); border: 1px solid var(--hf-line); border-radius: var(--hf-radius-md); background: var(--hf-bg-sunken); }
+.cf-fill__title { margin: 0 0 var(--space-gap-base); font-size: 1rem; }
+.cf-fill__actions { margin-top: var(--space-gap-roomy); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap-roomy); }
+.cf-pub-field[data-cf-filled="true"] { padding-left: var(--space-gap-roomy); border-left: 3px solid var(--hf-accent); }
 /* Flex items default to min-width: auto, so a wide table or long word would stretch the whole card past the screen. */
 .cf-public > .card, .cf-public .card__header > *, .cf-public .card__body, .cf-public__form { min-width: 0; }
 .cf-public__form .form-field { margin-bottom: calc(var(--space-gap-roomy) * 3); }

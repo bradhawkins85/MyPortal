@@ -7426,6 +7426,8 @@ async def forms_view_page(request: Request, slug: str):
         form["id"], user_id, is_super_admin=bool(user.get("is_super_admin"))
     ):
         raise HTTPException(status_code=403, detail="You do not have access to this form")
+    from app.services import form_fill, ticket_form_help
+
     fields = await forms_repo.list_fields(form["id"])
     return await _render_template(
         "forms/submit.html",
@@ -7436,6 +7438,8 @@ async def forms_view_page(request: Request, slug: str):
             "form": form,
             "fields": fields,
             "max_file_attachments": custom_forms.MAX_FILE_ATTACHMENTS,
+            "form_fill_available": any(field["field_type"] in form_fill.FILLABLE for field in fields)
+            and await ticket_form_help.is_available(user),
         },
     )
 
