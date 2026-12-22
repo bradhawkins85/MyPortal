@@ -1,0 +1,7 @@
+{
+  "guid": "b40368d9-c216-4dbb-a1d1-2e10cc8a82bc",
+  "occurred_at": "2026-12-22T13:35Z",
+  "change_type": "Feature",
+  "summary": "The Power & sign-ins section on an asset can now show any date range you choose, alongside the fixed day ranges.",
+  "content_hash": "3a22c66ebe726154f03e30ff369d0354b516face72378c3ca83f3013d34ea401"
+}

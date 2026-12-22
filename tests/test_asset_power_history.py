@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
-from starlette.datastructures import URL
+from starlette.datastructures import URL, QueryParams
 
 from app.repositories import asset_power as repo
 from app.services import asset_power_history as history
@@ -169,15 +169,96 @@ def test_range_choices_stay_within_retention(retention, requested, choices, days
 async def test_asset_context_uses_chosen_range(monkeypatch):
     calls = {}
 
-    async def list_sessions(asset_id, *, days, now):
-        calls["days"] = days
+    async def list_sessions(asset_id, *, since, until):
+        calls["span"] = until - since
         return []
 
     monkeypatch.setattr(repo, "retention_days", lambda: 30)
     monkeypatch.setattr(repo, "list_sessions", list_sessions)
     ctx = await history.asset_context(5, "14")
-    assert calls["days"] == 14
+    assert calls["span"] == timedelta(days=15)
     assert ctx["days"] == 14 and ctx["ranges"] == [7, 14, 30] and ctx["retention_days"] == 30
+    assert ctx["custom"] is None and ctx["range_error"] == ""
+
+
+@pytest.mark.anyio
+async def test_asset_context_uses_chosen_dates(monkeypatch):
+    calls = {}
+
+    async def list_sessions(asset_id, *, since, until):
+        calls.update(since=since, until=until)
+        return []
+
+    monkeypatch.setattr(repo, "retention_days", lambda: 0)
+    monkeypatch.setattr(repo, "list_sessions", list_sessions)
+    ctx = await history.asset_context(
+        5, "30", requested_from="2026-03-01", requested_to="2026-03-10", requested_tz="-600"
+    )
+    assert ctx["custom"] == {"start": "2026-03-01", "end": "2026-03-10", "tz": -600,
+                             "label": "1 Mar 2026 to 10 Mar 2026"}
+    assert ctx["days"] == 10 and ctx["range_error"] == ""
+    # Local midnight at UTC+10 is 14:00 UTC the day before.
+    assert ctx["since"] == "2026-02-28T14:00:00Z" and ctx["until"] == "2026-03-10T14:00:00Z"
+    assert calls["until"] == datetime(2026, 3, 10, 14, tzinfo=timezone.utc)
+    assert calls["since"] == datetime(2026, 2, 27, 14, tzinfo=timezone.utc)
+
+    bad = await history.asset_context(5, "14", requested_from="2026-03-10", requested_to="2026-03-01")
+    assert bad["custom"] is None and bad["days"] == 14
+    assert bad["range_error"] == "The end date must be on or after the start date."
+    assert bad["form"]["start"] == "2026-03-10"
+
+
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "tz", "retention", "error"),
+    [("nope", "2026-12-01", 0, 0, "Enter a valid start date."),
+     ("2026-12-01", "x'; DROP", 0, 0, "Enter a valid end date."),
+     ("2026-12-23", "2026-12-24", 0, 0, "The start date cannot be in the future."),
+     ("2025-01-01", "2026-12-01", 0, 0, "Choose a range of 366 days or fewer."),
+     ("2026-11-01", "2026-12-01", 0, 30, "History is kept for 30 days, so choose a start date within that.")],
+)
+def test_custom_range_rejects_bad_ranges(start, end, tz, retention, error):
+    with pytest.raises(history.RangeError, match=error.replace(".", r"\.")):
+        history.custom_range(start, end, tz, now=NOW, retention=retention)
+
+
+def test_custom_range_clamps_end_to_today_and_ignores_bad_offsets():
+    chosen = history.custom_range("2026-12-20", "2026-12-31", "99999", now=NOW, retention=0)
+    assert chosen["tz"] == 0 and chosen["end"] == "2026-12-22" and chosen["days"] == 3
+    assert chosen["until"] == datetime(2026, 12, 23, tzinfo=timezone.utc)
+    single = history.custom_range("2026-12-20", "2026-12-20", "", now=NOW, retention=0)
+    assert single["label"] == "20 Dec 2026" and single["days"] == 1
+
+
+def test_build_context_clips_to_chosen_window():
+    rows = [
+        {"started_at": "2026-12-01 22:00:00", "ended_at": "2026-12-02 02:00:00", "console_user": "amy"},
+        {"started_at": "2026-12-05 09:00:00", "ended_at": "2026-12-05 10:00:00", "console_user": "bob"},
+    ]
+    ctx = history.build_context(
+        rows, now=NOW, days=2,
+        since=datetime(2026, 12, 2, tzinfo=timezone.utc), until=datetime(2026, 12, 4, tzinfo=timezone.utc),
+    )
+    assert ctx["on_time"] == "2 h 00 min" and ctx["users"] == ["amy"]
+    assert [item["user"] for item in ctx["recent"]] == ["amy"]
+    assert ctx["online"] is False and ctx["until"] == "2026-12-04T00:00:00Z"
+
+
+@pytest.mark.anyio
+async def test_list_sessions_returns_overlapping_window(conn):
+    conn.executemany(
+        "INSERT INTO asset_power_sessions (asset_id, started_at, ended_at, console_user) VALUES (?, ?, ?, ?)",
+        [(1, "2026-12-01 08:00:00", "2026-12-01 09:00:00", ""),
+         (1, "2026-12-03 08:00:00", "2026-12-03 09:00:00", "a"),
+         (1, "2026-12-06 08:00:00", "2026-12-06 09:00:00", ""),
+         (2, "2026-12-03 08:00:00", "2026-12-03 09:00:00", "")],
+    )
+    rows = await repo.list_sessions(
+        1, since=datetime(2026, 12, 2, tzinfo=timezone.utc), until=datetime(2026, 12, 5, tzinfo=timezone.utc)
+    )
+    assert [row["console_user"] for row in rows] == ["a"]
 
 
 @pytest.mark.anyio
@@ -232,7 +313,8 @@ def test_build_context_offline_and_empty():
 
 def _render(power_history):
     env = Environment(loader=FileSystemLoader(str(ROOT / "app" / "templates")), autoescape=True)
-    request = SimpleNamespace(url=URL("https://portal.example/assets/5?stats=24h"))
+    url = URL("https://portal.example/assets/5?stats=24h")
+    request = SimpleNamespace(url=url, query_params=QueryParams(url.query))
     return env.get_template("assets/_power_history.html").render(power_history=power_history, request=request)
 
 
@@ -255,6 +337,25 @@ def test_partial_renders_chart_data_and_empty_state():
     assert "No power history yet" in html and "power_days" not in html
     empty.update(ranges=[7, 14], retention_days=0)
     assert "History is kept until it is removed" in _render(empty)
+
+
+def test_partial_renders_date_range_form_and_custom_state():
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    ctx = history.build_context([], now=now)
+    ctx.update(ranges=[7, 14], retention_days=0, custom=None, range_error="Enter a valid start date.",
+               form={"start": "", "end": "", "max": "2026-12-22", "min": ""})
+    html = _render(ctx)
+    assert 'name="power_from"' in html and 'name="power_to"' in html and 'name="power_tz"' in html
+    assert '<input type="hidden" name="stats" value="24h">' in html
+    assert 'action="/assets/5#power-history"' in html
+    assert "Enter a valid start date. Showing the last 7 days instead." in html
+    ctx.update(custom={"start": "2026-12-01", "end": "2026-12-05", "tz": -600, "label": "1 Dec 2026 to 5 Dec 2026"},
+               range_error="", form={"start": "2026-12-01", "end": "2026-12-05", "max": "2026-12-22", "min": ""})
+    html = _render(ctx)
+    assert "from 1 Dec 2026 to 5 Dec 2026" in html
+    assert "No power history from 1 Dec 2026 to 5 Dec 2026" in html
+    assert 'value="2026-12-01"' in html and 'value="-600"' in html
+    assert 'aria-current="true">7 days' not in html
 
 
 def test_asset_page_links_the_section():

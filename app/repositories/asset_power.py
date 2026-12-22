@@ -134,13 +134,12 @@ async def record_tray_check_in(device_id: int, seen_at: datetime | None = None) 
 
 
 async def list_sessions(
-    asset_id: int, *, days: int = HISTORY_DAYS, now: datetime | None = None
+    asset_id: int, *, since: datetime, until: datetime | None = None
 ) -> list[dict[str, Any]]:
-    """Power stretches overlapping the last ``days`` days, oldest first."""
-    since = _naive_utc(now) - timedelta(days=days + 1)
+    """Power stretches overlapping ``since``–``until`` (UTC), oldest first."""
     rows = await db.fetch_all(
         "SELECT started_at, ended_at, console_user FROM asset_power_sessions "
-        "WHERE asset_id = ? AND ended_at >= ? ORDER BY started_at, id",
-        (asset_id, since),
+        "WHERE asset_id = ? AND ended_at >= ? AND started_at <= ? ORDER BY started_at, id",
+        (asset_id, _naive_utc(since), _naive_utc(until)),
     )
     return [dict(row) for row in rows]
