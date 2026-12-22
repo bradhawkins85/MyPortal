@@ -1221,6 +1221,19 @@ async def emit_ticket_csat_received_event(
     )
 
 
+async def emit_customer_upset_event(ticket: Mapping[str, Any], *, mood: Mapping[str, str]) -> None:
+    """Emit ``tickets.customer_upset`` when a customer's latest reply sounds frustrated or angry."""
+
+    enriched = {**await _enrich_ticket_context(ticket), "mood": dict(mood)}
+    await automations_service.handle_event(
+        "tickets.customer_upset",
+        {
+            "ticket": enriched,
+            "ticket_update": {"actor_type": "system", "actor_label": "System", "actor_user": None},
+        },
+    )
+
+
 async def emit_ticket_triaged_event(ticket: Mapping[str, Any], *, triage: Mapping[str, Any]) -> None:
     """Emit ``tickets.triaged`` once the AI has read a new ticket."""
 
@@ -1553,7 +1566,8 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
     learning = await ai_text_learning.context_for(
         "ticket_ai_summary", ticket.get("company_id"), subject_id=ticket_id
     )
-    prompt = _render_prompt(ticket, replies, user_lookup, learning=learning)
+    background, recent = await _ticket_background(ticket_id, replies)
+    prompt = _render_prompt(ticket, replies, user_lookup, learning=learning, extra=background, recent=recent)
     now = datetime.now(timezone.utc)
     token = _claim_ai_refresh(ticket_id, "summary")["summary"]
 
@@ -1898,6 +1912,18 @@ async def _load_ticket_ai_context(
     return ticket, list(replies), user_lookup
 
 
+async def _ticket_background(
+    ticket_id: int, replies: Sequence[Mapping[str, Any]]
+) -> tuple[list[UntrustedRecord], int]:
+    """Notes on older replies and attached files, and how many replies to give in full."""
+
+    from app.services import ticket_files, ticket_history
+
+    history = await ticket_history.for_ticket(ticket_id, replies)
+    notes = history.record()
+    return [*([notes] if notes else []), *await ticket_files.for_ticket(ticket_id)], max(12, len(history.recent))
+
+
 async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> str | None:
     """Refresh the AI summary, resolution state and tags with one model call.
 
@@ -1979,7 +2005,10 @@ async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> s
     learning = await ai_text_learning.context_for(
         "ticket_ai_summary", ticket.get("company_id"), subject_id=ticket_id
     )
-    prompt = _render_insights_prompt(ticket, replies, user_lookup, preferred_tags, learning=learning)
+    background, recent = await _ticket_background(ticket_id, replies)
+    prompt = _render_insights_prompt(
+        ticket, replies, user_lookup, preferred_tags, learning=learning, extra=background, recent=recent
+    )
 
     tokens.update(_claim_ai_refresh(ticket_id, "summary", "tags"))
     await _store(status="queued", updated_at=now)
@@ -2301,6 +2330,8 @@ def _render_prompt(
     user_lookup: Mapping[int, Mapping[str, Any]],
     *,
     learning: TextLearning = _NO_LEARNING,
+    extra: Sequence[UntrustedRecord] = (),
+    recent: int = 12,
 ) -> str:
     subject = str(ticket.get("subject") or "")
     description_text = _description_for_ai(ticket)
@@ -2309,9 +2340,9 @@ def _render_prompt(
     priority_value = str(ticket.get("priority") or "normal")
 
     ticket_id = str(ticket.get("id") or "unknown")
-    records = [UntrustedRecord(f"ticket:{ticket_id}", "helpdesk ticket", {"subject": subject, "status": status_value, "priority": priority_value, "description": description}, "Use only to summarize the reported issue and resolution state")]
+    records = [UntrustedRecord(f"ticket:{ticket_id}", "helpdesk ticket", {"subject": subject, "status": status_value, "priority": priority_value, "description": description}, "Use only to summarize the reported issue and resolution state"), *extra]
 
-    trimmed = list(replies[-12:])
+    trimmed = list(replies[-recent:])
     trimmed.reverse()
     if not trimmed:
         pass
@@ -2422,6 +2453,8 @@ def _render_insights_prompt(
     preferred_tags: Sequence[str] = (),
     *,
     learning: TextLearning = _NO_LEARNING,
+    extra: Sequence[UntrustedRecord] = (),
+    recent: int = 12,
 ) -> str:
     """Render one prompt that yields the summary, resolution state and tags."""
 
@@ -2441,7 +2474,7 @@ def _render_insights_prompt(
             "description": description,
         },
         "Use to summarize the reported issue, judge the resolution state and derive tags",
-    )]
+    ), *extra]
 
     # The summary reads the latest conversation; tags read the latest customer
     # messages. Keep both windows so neither half loses evidence.
@@ -2449,7 +2482,7 @@ def _render_insights_prompt(
         reply for reply in replies if _is_customer_tag_reply(reply, ticket, user_lookup)
     ]
     customer_ids = {id(reply) for reply in customer_replies}
-    window_ids = {id(reply) for reply in replies[-12:] + customer_replies[-12:]}
+    window_ids = {id(reply) for reply in replies[-recent:] + customer_replies[-12:]}
     selected = [reply for reply in replies if id(reply) in window_ids]
     selected.reverse()
 

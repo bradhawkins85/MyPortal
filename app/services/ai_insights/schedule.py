@@ -12,7 +12,7 @@ from app.services import ai_options
 
 from . import common, core
 
-CHECK_SECONDS = 900
+CHECK_SECONDS = 600
 EVENT = "ai.report"
 # Reports of the same kind are at least this far apart, so a late one does not move the next.
 EVERY = {"daily_reports": timedelta(hours=20), "weekly_reports": timedelta(days=6, hours=12)}
@@ -67,9 +67,16 @@ async def run_job() -> None:
     async def _once() -> None:
         await run_due()
 
+    @singleton_run("ticket_customer_mood", ttl_seconds=CHECK_SECONDS)
+    async def _moods() -> None:
+        from app.services import ticket_risk
+
+        await ticket_risk.check_automatically()
+
     await asyncio.sleep(60)
     while True:
         try:
+            await _moods()
             await _once()
         except asyncio.CancelledError:
             raise

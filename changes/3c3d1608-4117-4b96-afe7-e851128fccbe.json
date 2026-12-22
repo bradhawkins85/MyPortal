@@ -1,0 +1,7 @@
+{
+  "guid": "3c3d1608-4117-4b96-afe7-e851128fccbe",
+  "occurred_at": "2026-12-22T19:27Z",
+  "change_type": "Improvement",
+  "summary": "AI summaries of long tickets now include what happened early on instead of only the latest replies.",
+  "content_hash": "733695bc3aad1900fa0bc05f0e7669565611a8b59a2e920d627f72abfd455ddd"
+}

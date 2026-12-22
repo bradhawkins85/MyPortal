@@ -136,6 +136,7 @@
     ['ticket.status', 'Status'],
     ['ticket.priority', 'Priority'],
     ['ticket.category', 'Category'],
+    ['ticket.mood.sentiment', 'Customer mood (frustrated or angry)'],
     ['ticket.triage.category', 'AI triage: category'],
     ['ticket.triage.priority', 'AI triage: priority'],
     ['ticket.triage.confidence', 'AI triage: how sure (high, medium or low)'],

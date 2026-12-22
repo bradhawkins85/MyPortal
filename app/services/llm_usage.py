@@ -135,6 +135,16 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "ticket_history_notes", "Notes on long tickets",
+        "Keeps short notes on a long ticket's older replies so its summary doesn't forget them.",
+        callers=(("app.services.ticket_history", "for_ticket"),),
+    ),
+    LLMFeature(
+        "ticket_files", "Files on tickets",
+        "Reads error messages in screenshots attached to tickets.",
+        callers=(("app.services.ticket_files", "_describe"),),
+    ),
+    LLMFeature(
         "chat_assistant", "Chat assistant",
         "Answers customers in chat from the knowledge base, asks for missing details and logs a ticket.",
         callers=(("app.services.chat_assistant", "reply_to"),),

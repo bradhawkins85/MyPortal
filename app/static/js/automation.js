@@ -1975,6 +1975,7 @@
             'ticket.company_name',
             'ticket.company.id',
             'ticket.category',
+            'ticket.mood.sentiment',
             'ticket.triage.category',
             'ticket.triage.priority',
             'ticket.triage.confidence',

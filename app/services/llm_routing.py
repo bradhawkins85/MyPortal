@@ -69,6 +69,7 @@ DEFAULT_TIERS: dict[str, str] = {
     "ticket_triage": FAST,
     "ticket_writing": FAST,
     "ticket_form_help": FAST,
+    "ticket_history_notes": FAST,
     "chat_assistant": FAST,
     "agent_actions": FAST,
     "agent_lookups": FAST,

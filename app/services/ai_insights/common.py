@@ -98,6 +98,17 @@ async def conversation(ticket_id: int, *, include_internal: bool, limit: int = 4
         }), url, row.get("company_id"),
     )]
     replies = await tickets_repo.list_replies(ticket_id, include_internal=include_internal)
+    if include_internal:
+        from app.services import ai_consent, ticket_files, ticket_history
+
+        for item in await ticket_files.for_ticket(ticket_id):
+            made.append(Source(item.record_id, f"File: {text(item.content.get('filename'), 80)}", item.provenance, item.content, url, row.get("company_id")))
+        if len(replies) > limit:
+            history = await ticket_history.for_ticket(ticket_id, await ai_consent.filter_replies_for_ai(replies))
+            if history.notes:
+                made.append(Source(
+                    "ticket-history", "Earlier replies", "notes about the older part of this ticket", {"notes": history.notes}, url, row.get("company_id"),
+                ))
     for number, reply in enumerate(replies[-limit:], start=1):
         internal = bool(reply.get("is_internal"))
         made.append(Source(

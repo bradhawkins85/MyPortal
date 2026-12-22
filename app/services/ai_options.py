@@ -48,6 +48,15 @@ OPTIONS: tuple[Option, ...] = (
         "logs a ticket when it can't help. It stops as soon as a technician writes. Needs the AI waiting assistant to be switched on.",
     ),
     Option(
+        "read_attachments", "Read screenshots and documents on tickets",
+        "Error messages in attached images, PDF, Word and text files are used for the ticket's summary and tags. Images need an AI model "
+        "that can read images. Restricted files are never read.",
+    ),
+    Option(
+        "customer_mood", "Notice when a customer sounds upset",
+        "New customer replies are read every few minutes. The at-risk list and the ticket show the mood, and automations can start from it.",
+    ),
+    Option(
         "daily_reports", "Have these reports ready every morning",
         "Super admins are notified when one finds something of high importance.",
         (("handover", "Shift handover"), ("alert_groups", "What is going on with devices"), ("sla_risk", "Tickets likely to miss their target"),

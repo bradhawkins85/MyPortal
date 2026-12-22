@@ -13296,6 +13296,13 @@ async def _render_ticket_detail(
     from app.services import ai_consent, ticket_reply_suggestions, ticket_writing
 
     ticket_ai_opted_out = not await ai_consent.is_ai_allowed_for_ticket(ticket)
+    ticket_mood = None
+    try:
+        from app.services import ticket_risk
+
+        ticket_mood = await ticket_risk.current_mood(ticket, replies)
+    except Exception as exc:  # the page opens without it
+        log_error("Failed to load the customer's mood", ticket_id=ticket_id, error=str(exc))
     ticket_triage_view = None
     if not ticket_ai_opted_out:
         try:
@@ -13336,6 +13343,7 @@ async def _render_ticket_detail(
         "ticket_text_changes": ticket_writing.CHANGES,
         "ticket_text_languages": ticket_writing.LANGUAGES,
         "ticket_triage": ticket_triage_view,
+        "ticket_mood": ticket_mood,
         "ticket_labour_types": labour_types,
         "ticket_billable_minutes": total_billable_minutes,
         "ticket_non_billable_minutes": total_non_billable_minutes,

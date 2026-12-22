@@ -20,6 +20,9 @@
       {%- endif %}
     </span>
     {%- endif %}
+    {%- if ticket_mood and ticket_mood.sentiment != 'calm' %}
+    <span class="status status--{{ 'danger' if ticket_mood.sentiment == 'angry' else 'warning' }}" title="{{ ticket_mood.reason or 'From the latest reply, read by AI' }}">Customer sounds {{ ticket_mood.sentiment }}</span>
+    {%- endif %}
   </div>
 {% endblock %}
 

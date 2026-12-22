@@ -1,0 +1,7 @@
+{
+  "guid": "0867634c-bf7a-44c5-a198-6bb938b53d16",
+  "occurred_at": "2026-12-22T19:27Z",
+  "change_type": "Feature",
+  "summary": "MyPortal can check customer replies for frustration by itself, show it on the ticket and start automations from it.",
+  "content_hash": "72676efb0e46b3c5a6653f30949d847d2930121d0b62bbb7adf82b92bc054828"
+}
