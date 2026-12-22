@@ -1703,65 +1703,16 @@ class SchedulerService:
                         },
                         default=str,
                     )
-                elif command == "rag_index_start":
-                    active = await rag_index_repo.get_active_job()
-                    if active:
-                        status = "skipped"
-                        details = json.dumps(
-                            {
-                                "active_job_id": active.get("id"),
-                                "active_status": active.get("status"),
-                            },
-                            default=str,
-                        )
-                    else:
-                        job_id = await rag_index_repo.create_job(source_type="all")
-                        await rag_index_repo.update_job(
-                            job_id,
-                            status="running",
-                            message="Indexing started by scheduled task.",
-                            started=True,
-                        )
-                        try:
-                            from app.services import agent as agent_service
+                elif command in {"rag_index_start", "rag_index_reconcile"}:
+                    from app.services import agent as agent_service
 
-                            await agent_service.execute_agent_query(
-                                "",
-                                {"id": 0, "is_super_admin": True},
-                                allow_empty_query=True,
-                                rag_index_job_id=job_id,
-                                cleanup_rag_index=True,
-                            )
-                            final_status = (
-                                "cancelled"
-                                if await rag_index_repo.job_stop_requested(job_id)
-                                else "completed"
-                            )
-                            final_message = (
-                                "Indexing stopped by a scheduled/admin stop request."
-                                if final_status == "cancelled"
-                                else "Indexing completed by scheduled task."
-                            )
-                            await rag_index_repo.update_job(
-                                job_id,
-                                status=final_status,
-                                message=final_message,
-                                finished=True,
-                            )
-                            details = json.dumps(
-                                {"job_id": job_id, "status": final_status}, default=str
-                            )
-                        except Exception as exc:
-                            await rag_index_repo.update_job(
-                                job_id, status="failed", message=str(exc), finished=True
-                            )
-                            raise
+                    index_result = await agent_service.run_scheduled_index()
+                    if index_result["status"] == "skipped":
+                        status = "skipped"
+                    details = json.dumps(index_result, default=str)
                 elif command == "rag_index_incremental":
                     from app.services import rag_outbox
                     details = json.dumps(await rag_outbox.process_pending(), default=str)
-                elif command == "rag_index_reconcile":
-                    from app.services import rag_outbox
-                    details = json.dumps(await rag_outbox.reconcile(), default=str)
                 elif command == "rag_index_stop":
                     stopped = await rag_index_repo.request_all_active_job_stops()
                     details = json.dumps({"stop_requests": stopped}, default=str)

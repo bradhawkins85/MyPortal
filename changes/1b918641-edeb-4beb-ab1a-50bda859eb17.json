@@ -1,0 +1,7 @@
+{
+  "guid": "1b918641-edeb-4beb-ab1a-50bda859eb17",
+  "occurred_at": "2026-12-22T17:57Z",
+  "change_type": "Improvement",
+  "summary": "Assets, orders, chats, staff, backups and other records in AI search are refreshed every night.",
+  "content_hash": "d03d7111be78ce60c0b8e9a64ddc72c2bd091d9c5a0f4d44e55e8a5852d1bac3"
+}

@@ -28,7 +28,6 @@ Mirrors the routes that used to live in ``app/main.py``:
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import re
 from collections.abc import Sequence
@@ -1097,20 +1096,12 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
         })
     active_company_id = getattr(request.state, "active_company_id", None)
     available_companies = getattr(request.state, "available_companies", None)
-    result, rag_candidates = await asyncio.gather(
-        agent_service.execute_agent_query(
-            query,
-            current_user,
-            active_company_id=active_company_id,
-            memberships=available_companies,
-        ),
-        _retrieve_related_rag_candidates(
-            query,
-            current_user,
-            active_company_id=active_company_id,
-            memberships=available_companies,
-            ticket_id=ticket_id,
-        ),
+    rag_candidates = await _retrieve_related_rag_candidates(
+        query,
+        current_user,
+        active_company_id=active_company_id,
+        memberships=available_companies,
+        ticket_id=ticket_id,
     )
 
     ticket_document_id = await _ticket_rag_document_id(ticket_id)
@@ -1156,7 +1147,12 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
 
     if not items:
         items = _related_items_from_agent_sources(
-            dict(result.get("sources") or {}),
+            await agent_service.search_portal_sources(
+                query,
+                current_user,
+                active_company_id=active_company_id,
+                memberships=available_companies,
+            ),
             ticket_id,
             search_terms=search_terms,
         )
@@ -1164,7 +1160,7 @@ async def admin_rescan_ticket_related(ticket_id: int, request: Request):
         "items": items,
         "scanned": True,
         "skipped": False,
-        "generated_at": result.get("generated_at"),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
     })
 
 @router.post("/admin/tickets/next-number", response_class=HTMLResponse)
