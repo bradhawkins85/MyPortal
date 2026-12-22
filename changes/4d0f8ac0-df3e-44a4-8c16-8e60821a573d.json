@@ -1,0 +1,7 @@
+{
+  "guid": "4d0f8ac0-df3e-44a4-8c16-8e60821a573d",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Fix",
+  "summary": "Fix dashboard tiles: 12 built-in reports that only showed a database error now work, graph labels no longer overlap, doughnut graphs show a slice for each status, and list tiles show names instead of ID numbers",
+  "content_hash": "7695e71952f0900a9377d9990bb21912157946383ecb68fa2b851917a2608b77"
+}
