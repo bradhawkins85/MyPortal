@@ -24118,6 +24118,10 @@ a.sch-item__company:focus-visible {
   gap: var(--space-gap-roomy);
 }
 
+#llmu-costs-modal .modal__panel > .modal__footer {
+  margin: 0;
+}
+
 .llmu-costs__check {
   display: flex;
   align-items: flex-start;

@@ -64,7 +64,7 @@
   <div class="llmu-chart__axis" aria-hidden="true"><span>{{ report.start_date }}</span><span>{{ report.end_date }}</span></div>
   <details class="llmu-details">
     <summary>Show daily figures</summary>
-    <div class="table-responsive">
+    <div class="table-wrapper">
       <table class="data-table" data-table-sortable>
         <caption class="visually-hidden">Daily LLM usage</caption>
         <thead><tr><th data-sort="string">Day (UTC)</th><th data-sort="int">Requests</th><th data-sort="int">Input tokens</th><th data-sort="int">Output tokens</th></tr></thead>
@@ -137,7 +137,7 @@
         </div>
       </div>
       <label class="llmu-costs__check"><input type="checkbox" name="pause_background" value="1"{% if budget.pause_background %} checked{% endif %}> Pause background AI work once the budget is used up. Answers people are waiting for still run.</label>
-      <table id="llmu-prices-table" class="data-table llmu-costs__prices">
+      <table id="llmu-prices-table" class="data-table llmu-costs__prices" data-table-id="llmu-prices">
         <caption>Price for one million tokens, from your provider's price list. Leave both empty for a model on your own server.</caption>
         <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead>
         <tbody data-llmu-prices>
@@ -187,7 +187,7 @@
     <label class="visually-hidden" for="llmu-feature-filter">Filter functions</label>
     <input id="llmu-feature-filter" class="form-input llmu-card__search" type="search" placeholder="Filter functions" data-table-filter="llmu-features-table">
   </header>
-  <div class="table-responsive">
+  <div class="table-wrapper">
     <table id="llmu-features-table" class="data-table" data-table-sortable>
       <caption class="visually-hidden">Every MyPortal function that uses the LLM, with its share of total tokens</caption>
       <thead><tr>
@@ -252,7 +252,7 @@
     <h2 id="llmu-models-heading" class="card__title">Usage by model</h2>
   </header>
   {% if report.models %}
-  <div class="table-responsive">
+  <div class="table-wrapper">
     <table class="data-table" data-table-sortable>
       <caption class="visually-hidden">LLM usage by provider and model</caption>
       <thead><tr><th data-sort="string">Provider</th><th data-sort="string">Model</th><th data-sort="int">Requests</th><th data-sort="int">Input tokens</th><th data-sort="int">Output tokens</th><th data-sort="number">Cost</th><th data-sort="int">Average time</th><th data-sort="number">Share of tokens</th></tr></thead>
