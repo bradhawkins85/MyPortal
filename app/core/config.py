@@ -275,6 +275,16 @@ class Settings(BaseSettings):
         validation_alias="STATS_RETENTION_DAYS",
         description="Days of RMM device stats to keep. 0 keeps them forever.",
     )
+    asset_power_history_retention_days: int = Field(
+        default=0,
+        ge=0,
+        le=3650,
+        validation_alias="ASSET_POWER_HISTORY_RETENTION_DAYS",
+        description=(
+            "Days of asset power and sign-in history to keep. 0 (the default) keeps "
+            "it forever; otherwise older sessions are pruned daily and as devices check in."
+        ),
+    )
     stats_sample_minutes: int = Field(
         default=5,
         ge=1,
