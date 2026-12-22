@@ -5914,7 +5914,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
     left alone unless it still waits on that ``current_step``."""
     run_token = str(uuid.uuid4())
     if not await _claim_execution_run(
-        execution_id, run_token=run_token, wait_seconds=wait_seconds
+        execution_id, wait_seconds=wait_seconds, run_token=run_token
     ):
         log_info(
             "Staff workflow is already being run; not starting it twice",
