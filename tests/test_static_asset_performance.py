@@ -83,7 +83,7 @@ def test_release_manifest_skips_uploads_and_tray_installers(tmp_path, monkeypatc
 
     manifest = main_module._release_manifest()
 
-    assert set(manifest["content"]) == {"/static/js/pwa.js", "template:base.html"}
+    assert set(main_module._release_content_hashes()) == {"/static/js/pwa.js", "template:base.html"}
     assert manifest["assets"]["/static/js/pwa.js"] == content_hash(static_root / "js" / "pwa.js")
 
     (static_root / "tray" / "myportal-tray.msi").write_bytes(b"a refreshed installer")

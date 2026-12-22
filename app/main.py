@@ -1061,8 +1061,29 @@ def _content_hash(path: Path) -> str:
     return content_hash(path)
 
 
+def _release_content_hashes() -> dict[str, str]:
+    """Hash every released static file and template from current bytes."""
+
+    files: dict[str, str] = {}
+    for root in _RELEASE_HASH_ROOTS:
+        if not root.is_dir():
+            continue
+        is_static_root = root == templates_config.static_path
+        prefix = "/static/" if is_static_root else "template:"
+        skip_dirs = _RELEASE_EXCLUDED_STATIC_DIRS if is_static_root else frozenset()
+        for relative, file_path, signature in release_files(root, skip_dirs=skip_dirs):
+            files[prefix + relative] = content_hash_for(file_path, signature)
+    return files
+
+
 def _release_manifest() -> dict[str, Any]:
-    """Build the release contract from current bytes, including hot-deployed files."""
+    """Build the public release contract from current bytes, including hot-deployed files.
+
+    Anyone can fetch this (the service worker installs before sign-in), so it
+    carries only what the browser clients read. The per-file hashes and the
+    application version stay server-side: they named every template and let
+    a visitor fingerprint the exact build.
+    """
 
     policy: dict[str, Any] = {}
     try:
@@ -1075,15 +1096,7 @@ def _release_manifest() -> dict[str, Any]:
     compatibility = str(policy.get("compatibility", "soft")).lower()
     if compatibility not in {"none", "soft", "optional", "mandatory"}:
         compatibility = "soft"
-    files: dict[str, str] = {}
-    for root in _RELEASE_HASH_ROOTS:
-        if not root.is_dir():
-            continue
-        is_static_root = root == templates_config.static_path
-        prefix = "/static/" if is_static_root else "template:"
-        skip_dirs = _RELEASE_EXCLUDED_STATIC_DIRS if is_static_root else frozenset()
-        for relative, file_path, signature in release_files(root, skip_dirs=skip_dirs):
-            files[prefix + relative] = content_hash_for(file_path, signature)
+    files = _release_content_hashes()
     identity = {"content": files, "policy": policy}
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
     precache_paths = [
@@ -1092,11 +1105,9 @@ def _release_manifest() -> dict[str, Any]:
     ]
     return {
         "release": digest,
-        "application_version": _APP_VERSION,
         "compatibility": compatibility,
         "message": str(policy.get("message", "A new portal release is ready.")),
         "assets": {path: files.get(path, "") for path in precache_paths},
-        "content": files,
     }
 
 
