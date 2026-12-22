@@ -483,6 +483,17 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Tell super admins when AI spending reaches the monthly budget.
+        if not self._scheduler.get_job("ai-budget-check"):
+            self._scheduler.add_job(
+                self._run_ai_budget_check,
+                "interval",
+                minutes=30,
+                id="ai-budget-check",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("marketing-campaign-runner"):
             self._scheduler.add_job(
                 self._run_marketing_campaign_runner,
@@ -761,6 +772,14 @@ class SchedulerService:
             await ai_pending.resume()
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Could not resume interrupted AI work", error=str(exc))
+
+    async def _run_ai_budget_check(self) -> None:
+        from app.services import llm_costs
+
+        try:
+            await llm_costs.check_budget()
+        except Exception as exc:  # pragma: no cover - defensive logging
+            log_error("AI budget check failed", error=str(exc))
 
     async def _run_event_log_prune(self) -> None:
         """Prune old RMM event log entries, and compact ones stored before

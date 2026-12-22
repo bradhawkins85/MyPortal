@@ -42,6 +42,7 @@ from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import (
     ai_json,
     anthropic_provider,
+    llm_costs,
     llm_queue,
     llm_request,
     llm_usage,
@@ -3985,6 +3986,14 @@ async def _invoke_ollama(
         llm_usage.current_feature() in llm_routing.INTERACTIVE_FEATURES
     )
     request_payload["interactive"] = interactive
+    if not interactive and await llm_costs.background_paused():
+        if event_future and not event_future.done():
+            event_future.set_result(None)
+        return {
+            "status": "skipped",
+            "module": "ollama",
+            "reason": "The monthly AI budget is used up, so background AI work is paused",
+        }
     result = await _send_ai_request(
         settings,
         request_payload,

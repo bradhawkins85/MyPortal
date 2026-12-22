@@ -850,6 +850,9 @@ class Settings(BaseSettings):
     rag_relationship_batch_size: int = Field(
         default=20, validation_alias="RAG_RELATIONSHIP_BATCH_SIZE", ge=1, le=200
     )
+    rag_relationship_pairs_per_request: int = Field(
+        default=4, validation_alias="RAG_RELATIONSHIP_PAIRS_PER_REQUEST", ge=1, le=10
+    )
     rag_relationship_max_context_tokens: int = Field(
         default=2500,
         validation_alias="RAG_RELATIONSHIP_MAX_CONTEXT_TOKENS",

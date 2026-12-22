@@ -112,6 +112,12 @@ def test_build_report_calculates_token_share_and_lists_unused_functions(monkeypa
     monkeypatch.setattr(usage_repo, "usage_by_model", fake_by_model)
     monkeypatch.setattr(usage_repo, "usage_by_day", fake_by_day)
 
+    from app.services import llm_costs
+
+    async def no_prices():
+        return {}
+
+    monkeypatch.setattr(llm_costs, "prices", no_prices)
     report = asyncio.run(llm_usage.build_report(date(2026, 10, 1), date(2026, 10, 3)))
 
     assert report["totals"]["total_tokens"] == 1000
@@ -198,6 +204,12 @@ def test_report_keeps_historical_missing_callers_out_of_function_list(monkeypatc
     monkeypatch.setattr(usage_repo, "usage_by_feature", features)
     monkeypatch.setattr(usage_repo, "usage_by_model", empty)
     monkeypatch.setattr(usage_repo, "usage_by_day", empty)
+    from app.services import llm_costs
+
+    async def no_prices():
+        return {}
+
+    monkeypatch.setattr(llm_costs, "prices", no_prices)
     report = asyncio.run(llm_usage.build_report(date(2026, 10, 1), date(2026, 10, 2)))
     assert all(row["feature"] != "other" and row["label"] != "Other" for row in report["features"])
     assert report["unattributed"]["total_tokens"] == report["totals"]["total_tokens"] == 120
@@ -460,6 +472,18 @@ def page_client(monkeypatch):
         }
 
     monkeypatch.setattr(llm_usage, "build_report", fake_build_report)
+
+    from app.services import llm_costs
+
+    async def no_prices():
+        return {}
+
+    async def no_budget():
+        return {"monthly_limit": None, "currency": "USD", "alert_percent": 80, "pause_background": False,
+                "month": "2026-10", "spent": 0.0, "projected": 0.0, "percent": None}
+
+    monkeypatch.setattr(llm_costs, "prices", no_prices)
+    monkeypatch.setattr(llm_costs, "budget_status", no_budget)
 
     async def fake_ai_settings():
         return {"provider": "ollama", "model": "llama3", "fast_model": "qwen-small"}

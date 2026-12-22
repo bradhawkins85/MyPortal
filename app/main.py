@@ -178,7 +178,7 @@ from app.security.menu_permissions import (
     menu_has_access,
 )
 from app.repositories import site_settings as site_settings_repo
-from app.schemas.llm_usage import LLMFeatureTierUpdate
+from app.schemas.llm_usage import LLMCostsUpdate, LLMFeatureTierUpdate, LLMModelPrice
 from app.security.cache_control import CacheControlMiddleware
 from app.security.client_ip import get_client_ip
 from app.security.csrf import CSRFMiddleware
@@ -8471,7 +8471,7 @@ async def admin_llm_usage_page(
         {"label": label, "start": (today - timedelta(days=days - 1)).isoformat(), "end": today.isoformat()}
         for label, days in (("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90))
     ]
-    from app.services import llm_routing
+    from app.services import llm_costs, llm_routing
 
     report = await llm_usage.build_report(start_date, end_date)
     ai_settings = await modules_service.ollama_runtime_settings()
@@ -8490,9 +8490,121 @@ async def admin_llm_usage_page(
             "tier_options": [
                 {"value": tier, "label": llm_routing.TIER_LABELS[tier]} for tier in llm_routing.TIERS
             ],
-            "return_query": request.url.query,
+            "return_query": urlencode([
+                (key, value) for key, value in request.query_params.multi_items() if key in {"start", "end"}
+            ]),
+            "budget": await llm_costs.budget_status(),
+            "prices": await llm_costs.prices(),
+            "edit_costs": request.query_params.get("edit") == "costs",
         },
     )
+
+
+def _llm_usage_destination(return_query: str, anchor: str) -> str:
+    """The LLM Usage page with the date range it was left on."""
+
+    destination = "/admin/llm-usage"
+    if return_query and len(return_query) <= 200 and all(
+        char.isalnum() or char in "=&-_" for char in return_query
+    ):
+        destination += "?" + return_query
+    return f"{destination}#{anchor}"
+
+
+async def _save_llm_costs(request: Request, current_user: Mapping[str, Any], costs: LLMCostsUpdate) -> str | None:
+    """Store the AI budget and model prices together; return an error message on failure."""
+
+    from app.services import llm_costs
+
+    user_id = int(current_user["id"])
+    try:
+        for price in costs.prices:
+            llm_costs.check_price(price.model, price.input_per_million, price.output_per_million)
+        await llm_costs.save_budget(
+            monthly_limit=costs.monthly_limit, currency=costs.currency, alert_percent=costs.alert_percent,
+            pause_background=costs.pause_background, user_id=user_id,
+        )
+        for price in costs.prices:
+            await llm_costs.set_price(
+                price.model, price.input_per_million, price.output_per_million, user_id=user_id
+            )
+    except ValueError as exc:
+        return str(exc)
+    await audit_service.record(
+        action="llm_usage.costs.update",
+        request=request,
+        user_id=user_id,
+        entity_type="llm_budget",
+        entity_id=None,
+        after=costs.model_dump(),
+    )
+    return None
+
+
+@app.post("/admin/llm-usage/costs", response_class=HTMLResponse)
+async def admin_llm_usage_set_costs(request: Request):
+    """Save the monthly AI budget and the price of each model."""
+
+    current_user, redirect = await _require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    destination = _llm_usage_destination(str(form.get("return_query") or "").strip(), "llmu-costs-heading")
+
+    def _amount(value: Any) -> float | None:
+        text = str(value or "").strip().replace(",", "")
+        return float(text) if text else None
+
+    try:
+        costs = LLMCostsUpdate(
+            monthly_limit=_amount(form.get("monthly_limit")),
+            currency=str(form.get("currency") or "USD").strip(),
+            alert_percent=int(str(form.get("alert_percent") or "80").strip()),
+            pause_background=bool(form.get("pause_background")),
+            prices=[
+                LLMModelPrice(
+                    model=str(model).strip(), input_per_million=_amount(input_price),
+                    output_per_million=_amount(output_price),
+                )
+                for model, input_price, output_price in zip(
+                    form.getlist("price_model"), form.getlist("price_input"), form.getlist("price_output")
+                )
+                if str(model).strip()
+            ],
+        )
+    except ValueError:
+        return flash_redirect(destination, "Enter the budget and prices as numbers. Nothing was saved.", "error")
+    error = await _save_llm_costs(request, current_user, costs)
+    if error:
+        return flash_redirect(destination, error, "error")
+    return flash_redirect(destination, "AI budget and prices saved.", "success")
+
+
+@app.get("/api/admin/llm-usage/costs", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_costs(_: dict = Depends(require_super_admin)):
+    """Return the monthly AI budget, this month's spending and the price of each model."""
+
+    from app.services import llm_costs
+
+    return JSONResponse(jsonable_encoder({
+        "budget": await llm_costs.budget_status(),
+        "prices": [
+            {"model": model, "input_per_million": price[0], "output_per_million": price[1]}
+            for model, price in (await llm_costs.prices()).items()
+        ],
+    }))
+
+
+@app.put("/api/admin/llm-usage/costs", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_set_costs(
+    body: LLMCostsUpdate, request: Request, current_user: dict = Depends(require_super_admin)
+):
+    """Set the monthly AI budget and model prices. Models that are not listed keep their price."""
+
+    error = await _save_llm_costs(request, current_user, body)
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
+    return await api_llm_usage_costs(current_user)
 
 
 async def _apply_llm_tier(
@@ -8531,13 +8643,7 @@ async def admin_llm_usage_set_tier(request: Request):
     form = await request.form()
     feature = str(form.get("feature") or "").strip()
     tier = str(form.get("tier") or "").strip().lower()
-    return_query = str(form.get("return_query") or "").strip()
-    destination = "/admin/llm-usage"
-    if return_query and len(return_query) <= 200 and all(
-        char.isalnum() or char in "=&-_" for char in return_query
-    ):
-        destination += "?" + return_query
-    destination += "#llmu-features-heading"
+    destination = _llm_usage_destination(str(form.get("return_query") or "").strip(), "llmu-features-heading")
     error = await _apply_llm_tier(request, current_user, feature, tier)
     if error:
         return flash_redirect(destination, error, "error")

@@ -24112,6 +24112,26 @@ a.sch-item__company:focus-visible {
   gap: var(--space-gap-tight);
 }
 
+.llmu-costs__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-gap-roomy);
+}
+
+.llmu-costs__check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-roomy) 0;
+}
+
+.llmu-costs__prices caption {
+  caption-side: top;
+  color: var(--color-text-muted);
+  text-align: left;
+  padding-bottom: var(--space-gap-base);
+}
+
 .llmu-tier__select {
   width: auto;
   min-width: 8rem;

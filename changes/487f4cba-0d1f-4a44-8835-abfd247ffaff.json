@@ -1,0 +1,7 @@
+{
+  "guid": "487f4cba-0d1f-4a44-8835-abfd247ffaff",
+  "occurred_at": "2026-12-22T18:49Z",
+  "change_type": "Improvement",
+  "summary": "Finding related tickets and articles now compares several documents per AI request, which cuts the number of requests.",
+  "content_hash": "63701826a0dafb27c25e099e822f56f119e0bf22a514c487b5d6672b600ede70"
+}

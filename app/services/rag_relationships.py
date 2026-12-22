@@ -6,7 +6,7 @@ import math
 import time
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from loguru import logger
 
@@ -355,6 +355,68 @@ def _prompt(
     )
 
 
+_BATCH_INSTRUCTIONS = _PROMPT_TRUSTED_INSTRUCTIONS.split("Return JSON only:\n")[0] + (
+    "Judge every Document B separately against Document A; never use one Document B as evidence for another.\n"
+    "Return JSON only, with one result for each Document B:\n"
+    '{"results":[{"document":"B1","relationship":"DIRECT_MATCH","confidence":0.94,"score":0.93,'
+    '"reason":"...","supporting_excerpt":"..."}]}'
+)
+_BATCH_TASK = (
+    "Determine for each Document B whether it would help a technician working on Document A. "
+    "Include negative results too."
+)
+
+
+def _batch_prompt(anchor: Mapping[str, Any], others: Sequence[Mapping[str, Any]], *, token_budget: int) -> str:
+    """Prompt that compares several documents with one, each with a normal pair's space."""
+
+    def _record(label: str, document: Mapping[str, Any]) -> UntrustedRecord:
+        return UntrustedRecord(
+            f"rag-doc-{label}-{document.get('source_id')}",
+            f"{document.get('source_type')} document (Document {label})",
+            {
+                "document": label,
+                "type": document.get("source_type"),
+                "id": document.get("source_id"),
+                "title": document.get("title"),
+                "content": _truncate_tokens(str(document.get("content") or ""), max(200, token_budget // 2 - 200)),
+            },
+            f"Use only as Document {label} evidence for the relationship judgement",
+        )
+
+    records = [_record("A", anchor)]
+    records += [_record(f"B{number}", other) for number, other in enumerate(others, start=1)]
+    return build_prompt(_BATCH_INSTRUCTIONS, records, task=_BATCH_TASK)
+
+
+def _batch_key(source: Mapping[str, Any], target: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Pairs that may share a request.
+
+    The reasons are shown beside one pair, so a request never holds documents
+    that belong to different companies or that different people may see.
+    """
+
+    anchor, other = _evaluation_document_order(source, target)
+    return (int(anchor["id"]), other.get("company_id"), str(other.get("permission_scope_json") or ""))
+
+
+def _parse_batch(raw: Any, count: int, *, min_score: float) -> dict[int, dict[str, Any]]:
+    """Results by position; unusable ones are left out."""
+
+    try:
+        payload = raw if isinstance(raw, Mapping) else json.loads(_extract_json_object(str(raw or "")))
+    except ValueError:
+        return {}
+    parsed: dict[int, dict[str, Any]] = {}
+    for item in payload.get("results") or []:
+        if not isinstance(item, Mapping) or not item.get("relationship"):
+            continue
+        label = str(item.get("document") or "").strip().upper()
+        if label in {f"B{number}" for number in range(1, count + 1)}:
+            parsed.setdefault(int(label[1:]) - 1, parse_relationship_response(item, min_score=min_score))
+    return parsed
+
+
 def _evaluation_payload(
     prompt: str,
     model_override: str,
@@ -510,6 +572,23 @@ async def _learned_evaluation(
     return apply_learning(parsed, adjustment, min_score=min_score)
 
 
+async def _batches(jobs: Sequence[Mapping[str, Any]], size: int) -> list[list[Mapping[str, Any]]]:
+    """Jobs that can share a request, at most ``size`` together; the rest alone."""
+
+    if size <= 1 or len(jobs) <= 1:
+        return [[job] for job in jobs]
+    alone: list[list[Mapping[str, Any]]] = []
+    shared: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+    for job in jobs:
+        source = await rel_repo.get_document(int(job["source_document_id"]))
+        target = await rel_repo.get_document(int(job["target_document_id"]))
+        if not source or not target or await rel_repo.relationship_current(int(source["id"]), int(target["id"])):
+            alone.append([job])
+        else:
+            shared.setdefault(_batch_key(source, target), []).append(job)
+    return [group[start:start + size] for group in shared.values() for start in range(0, len(group), size)] + alone
+
+
 async def evaluate_next_batch(*, limit: int | None = None) -> int:
     settings = get_settings()
     if not settings.enable_background_relationships or not rag_available():
@@ -532,73 +611,73 @@ async def evaluate_next_batch(*, limit: int | None = None) -> int:
     processed = 0
     semaphore = asyncio.Semaphore(max(1, int(settings.rag_relationship_max_concurrent)))
 
-    async def _one(job: Mapping[str, Any]) -> None:
+    async def _one(job: Mapping[str, Any], answer: Mapping[str, Any] | None = None) -> None:
         nonlocal processed
-        async with semaphore:
-            claim_token = str(job["claim_token"])
-            if _evaluator_in_backoff():
-                await rel_repo.reset_queue_item(
-                    int(job["id"]),
-                    claim_token,
-                    "Relationship evaluator unavailable: backoff active",
+        claim_token = str(job["claim_token"])
+        if _evaluator_in_backoff():
+            await rel_repo.reset_queue_item(
+                int(job["id"]),
+                claim_token,
+                "Relationship evaluator unavailable: backoff active",
+            )
+            return
+        started = time.perf_counter()
+        heartbeat_stop = asyncio.Event()
+
+        async def _heartbeat() -> None:
+            interval = max(5.0, settings.rag_relationship_lease_seconds / 3)
+            while not heartbeat_stop.is_set():
+                try:
+                    await asyncio.wait_for(heartbeat_stop.wait(), timeout=interval)
+                except asyncio.TimeoutError:
+                    if not await rel_repo.heartbeat_queue_item(
+                        int(job["id"]), claim_token
+                    ):
+                        return
+
+        heartbeat_task = asyncio.create_task(_heartbeat())
+        try:
+            source = await rel_repo.get_document_with_content(
+                int(job["source_document_id"])
+            )
+            target = await rel_repo.get_document_with_content(
+                int(job["target_document_id"])
+            )
+            if not source or not target:
+                raise RuntimeError("Source or target document no longer exists")
+            if await rel_repo.relationship_current(
+                int(source["id"]), int(target["id"])
+            ):
+                await rel_repo.complete_queue_item(
+                    int(job["id"]), "SKIPPED", claim_token
                 )
                 return
-            started = time.perf_counter()
-            heartbeat_stop = asyncio.Event()
-
-            async def _heartbeat() -> None:
-                interval = max(5.0, settings.rag_relationship_lease_seconds / 3)
-                while not heartbeat_stop.is_set():
-                    try:
-                        await asyncio.wait_for(heartbeat_stop.wait(), timeout=interval)
-                    except asyncio.TimeoutError:
-                        if not await rel_repo.heartbeat_queue_item(
-                            int(job["id"]), claim_token
-                        ):
-                            return
-
-            heartbeat_task = asyncio.create_task(_heartbeat())
-            try:
-                source = await rel_repo.get_document_with_content(
-                    int(job["source_document_id"])
+            token_budget = settings.rag_relationship_max_context_tokens
+            response: Any = None
+            # A pair that overflows the context is retried once with half
+            # the document budget before the job is failed on its own;
+            # it must not pause the evaluator for every other pair.
+            for attempt in range(2 if answer is None else 0):
+                evaluation_payload = _evaluation_payload(
+                    _prompt(source, target, token_budget=token_budget),
+                    settings.rag_relationship_model,
+                    max_tokens=settings.rag_relationship_max_output_tokens,
                 )
-                target = await rel_repo.get_document_with_content(
-                    int(job["target_document_id"])
+                response = await modules_service.trigger_module(
+                    "ollama", evaluation_payload, background=False
                 )
-                if not source or not target:
-                    raise RuntimeError("Source or target document no longer exists")
-                if await rel_repo.relationship_current(
-                    int(source["id"]), int(target["id"])
-                ):
-                    await rel_repo.complete_queue_item(
-                        int(job["id"]), "SKIPPED", claim_token
-                    )
-                    return
-                token_budget = settings.rag_relationship_max_context_tokens
-                response: Any = None
-                # A pair that overflows the context is retried once with half
-                # the document budget before the job is failed on its own;
-                # it must not pause the evaluator for every other pair.
-                for attempt in range(2):
-                    evaluation_payload = _evaluation_payload(
-                        _prompt(source, target, token_budget=token_budget),
-                        settings.rag_relationship_model,
-                        max_tokens=settings.rag_relationship_max_output_tokens,
-                    )
-                    response = await modules_service.trigger_module(
-                        "ollama", evaluation_payload, background=False
-                    )
-                    if not _relationship_context_exceeded(response):
-                        break
-                    if attempt == 0:
-                        token_budget = max(500, token_budget // 2)
-                        continue
-                    raise RelationshipContextExceeded(
-                        "Relationship evaluator context size exceeded; lower "
-                        "RAG_RELATIONSHIP_MAX_CONTEXT_TOKENS or "
-                        "RAG_RELATIONSHIP_MAX_OUTPUT_TOKENS, or increase the "
-                        "model server's per-slot context size"
-                    )
+                if not _relationship_context_exceeded(response):
+                    break
+                if attempt == 0:
+                    token_budget = max(500, token_budget // 2)
+                    continue
+                raise RelationshipContextExceeded(
+                    "Relationship evaluator context size exceeded; lower "
+                    "RAG_RELATIONSHIP_MAX_CONTEXT_TOKENS or "
+                    "RAG_RELATIONSHIP_MAX_OUTPUT_TOKENS, or increase the "
+                    "model server's per-slot context size"
+                )
+            if answer is None:
                 unavailable_reason = _relationship_evaluator_unavailable_reason(
                     response
                 )
@@ -608,46 +687,104 @@ async def evaluate_next_batch(*, limit: int | None = None) -> int:
                 parsed = parse_relationship_response(
                     raw, min_score=settings.rag_relationship_min_score
                 )
-                parsed = await _learned_evaluation(
-                    source, target, parsed, min_score=settings.rag_relationship_min_score
+            else:
+                parsed = dict(answer)
+            parsed = await _learned_evaluation(
+                source, target, parsed, min_score=settings.rag_relationship_min_score
+            )
+            if not await rel_repo.heartbeat_queue_item(int(job["id"]), claim_token):
+                return
+            await rel_repo.store_relationship(
+                int(source["id"]),
+                int(target["id"]),
+                parsed,
+                evaluated_model=evaluation_model,
+                source_hash=str(source.get("content_hash") or ""),
+                target_hash=str(target.get("content_hash") or ""),
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+            if parsed["match_status"] == MatchStatus.MATCH.value:
+                await rel_repo.record_candidate_match(
+                    int(source["id"]), int(target["id"])
                 )
-                if not await rel_repo.heartbeat_queue_item(int(job["id"]), claim_token):
-                    return
-                await rel_repo.store_relationship(
-                    int(source["id"]),
-                    int(target["id"]),
-                    parsed,
-                    evaluated_model=evaluation_model,
-                    source_hash=str(source.get("content_hash") or ""),
-                    target_hash=str(target.get("content_hash") or ""),
-                    duration_ms=int((time.perf_counter() - started) * 1000),
-                )
-                if parsed["match_status"] == MatchStatus.MATCH.value:
-                    await rel_repo.record_candidate_match(
-                        int(source["id"]), int(target["id"])
-                    )
-                if await rel_repo.complete_queue_item(
-                    int(job["id"]), "COMPLETED", claim_token
-                ):
-                    processed += 1
-            except RelationshipEvaluatorUnavailable as exc:
-                reason = str(exc) or "module did not complete"
-                _set_evaluator_backoff(reason)
-                await rel_repo.reset_queue_item(
-                    int(job["id"]),
-                    claim_token,
-                    f"Relationship evaluator unavailable: {reason}",
-                )
-            except Exception as exc:
-                await rel_repo.fail_queue_item(
-                    int(job["id"]), claim_token, str(exc), max_retries=5
-                )
-                logger.warning("RAG relationship job failed: {}", exc)
-            finally:
-                heartbeat_stop.set()
-                await heartbeat_task
+            if await rel_repo.complete_queue_item(
+                int(job["id"]), "COMPLETED", claim_token
+            ):
+                processed += 1
+        except RelationshipEvaluatorUnavailable as exc:
+            reason = str(exc) or "module did not complete"
+            _set_evaluator_backoff(reason)
+            await rel_repo.reset_queue_item(
+                int(job["id"]),
+                claim_token,
+                f"Relationship evaluator unavailable: {reason}",
+            )
+        except Exception as exc:
+            await rel_repo.fail_queue_item(
+                int(job["id"]), claim_token, str(exc), max_retries=5
+            )
+            logger.warning("RAG relationship job failed: {}", exc)
+        finally:
+            heartbeat_stop.set()
+            await heartbeat_task
 
-    await asyncio.gather(*(_one(job) for job in jobs))
+    async def _keep_claims(claimed: Sequence[Mapping[str, Any]]) -> None:
+        while True:
+            await asyncio.sleep(max(5.0, settings.rag_relationship_lease_seconds / 3))
+            for job in claimed:
+                await rel_repo.heartbeat_queue_item(int(job["id"]), str(job["claim_token"]))
+
+    async def _together(
+        group: Sequence[tuple[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]]],
+    ) -> dict[int, dict[str, Any]]:
+        """Answers by job id from one request; missing ones are asked for singly."""
+
+        ordered = [_evaluation_document_order(source, target) for _job, source, target in group]
+        payload = _evaluation_payload(
+            _batch_prompt(
+                ordered[0][0], [other for _anchor, other in ordered],
+                token_budget=settings.rag_relationship_max_context_tokens,
+            ),
+            settings.rag_relationship_model,
+            max_tokens=settings.rag_relationship_max_output_tokens * len(group),
+        )
+        keeper = asyncio.create_task(_keep_claims([job for job, _source, _target in group]))
+        try:
+            response = await modules_service.trigger_module("ollama", payload, background=False)
+        except Exception as exc:
+            logger.warning("RAG relationship group request failed: {}", exc)
+            return {}
+        finally:
+            keeper.cancel()
+        reason = _relationship_evaluator_unavailable_reason(response)
+        if reason:
+            if not _relationship_context_exceeded(response):
+                _set_evaluator_backoff(reason)
+            return {}
+        found = _parse_batch(
+            _relationship_response_payload(response), len(group), min_score=settings.rag_relationship_min_score
+        )
+        return {int(group[position][0]["id"]): parsed for position, parsed in found.items()}
+
+    async def _group(claimed: Sequence[Mapping[str, Any]]) -> None:
+        async with semaphore:
+            answers: dict[int, dict[str, Any]] = {}
+            if len(claimed) > 1 and not _evaluator_in_backoff():
+                loaded = [
+                    (
+                        job,
+                        await rel_repo.get_document_with_content(int(job["source_document_id"])),
+                        await rel_repo.get_document_with_content(int(job["target_document_id"])),
+                    )
+                    for job in claimed
+                ]
+                loaded = [entry for entry in loaded if entry[1] and entry[2]]
+                if len(loaded) > 1:
+                    answers = await _together(loaded)
+            for job in claimed:
+                await _one(job, answers.get(int(job["id"])))
+
+    await asyncio.gather(*(_group(group) for group in await _batches(jobs, settings.rag_relationship_pairs_per_request)))
     return processed
 
 

@@ -502,15 +502,19 @@ def _share(part: int, whole: int) -> float:
 async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
     """Aggregate usage for the inclusive UTC date range."""
 
+    from app.services import llm_costs
+
     start = datetime.combine(start_date, time.min)
     end = datetime.combine(end_date + timedelta(days=1), time.min)
     totals = await usage_repo.summarise(start, end)
     feature_rows = await usage_repo.usage_by_feature(start, end)
     model_rows = await usage_repo.usage_by_model(start, end)
     day_rows = await usage_repo.usage_by_day(start, end)
+    price_list = await llm_costs.prices()
 
     total_tokens = totals["input_tokens"] + totals["output_tokens"]
     totals["total_tokens"] = total_tokens
+    totals["cost"] = llm_costs.cost_of(model_rows, price_list)
 
     legacy_rows = [row for row in feature_rows if not _usable_feature(row["feature"])]
     used = {row["feature"]: row for row in feature_rows if _usable_feature(row["feature"])}
@@ -531,7 +535,10 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
         feature = FEATURES_BY_KEY.get(key)
         tokens = row["input_tokens"] + row["output_tokens"]
         features.append({
-            **row,
+            **{name: value for name, value in row.items() if name != "tokens_by_model"},
+            "average_ms": row.get("average_ms"),
+            "slowest_ms": row.get("slowest_ms"),
+            "cost": llm_costs.cost_of(row.get("tokens_by_model", []), price_list),
             "feature": key,
             "models": row.get("models", []),
             "label": feature_label(key),
@@ -550,7 +557,10 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
     models = []
     for row in model_rows:
         tokens = row["input_tokens"] + row["output_tokens"]
-        models.append({**row, "total_tokens": tokens, "share": _share(tokens, total_tokens)})
+        models.append({
+            **row, "total_tokens": tokens, "share": _share(tokens, total_tokens),
+            "cost": llm_costs.cost_of([row], price_list),
+        })
     models.sort(key=lambda item: -item["total_tokens"])
 
     by_day = {row["day"]: row for row in day_rows}
@@ -569,5 +579,8 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
         "unattributed": unattributed,
         "features": features,
         "models": models,
+        "unpriced_models": sorted({
+            str(row["model"]) for row in model_rows if row.get("model") and str(row["model"]) not in price_list
+        }),
         "days": days,
     }

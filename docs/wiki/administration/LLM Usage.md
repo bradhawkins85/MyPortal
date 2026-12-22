@@ -149,3 +149,24 @@ calls; these cases show no retained webhook calls in the drilldown.
 
 Add `llm_usage` to `DISABLED_FEATURE_PACKS` to hide the page and API. Usage is
 still recorded so the history is complete if the page is re-enabled.
+
+## Cost and budget
+
+*Edit budget and prices* on the LLM Usage page turns token counts into money:
+
+- **Prices** are per million tokens, from your provider's price list. Leave both
+  empty for a model on your own server; it is then left out of the figures.
+  A changed price also applies to past usage.
+- **Monthly budget** covers a calendar month in UTC. Super admins get a
+  notification once when spending reaches the alert level (80% unless changed)
+  and once at the full budget. Spending is checked every 30 minutes.
+- **Pause background AI work** stops summaries, tags, triage and other work
+  nobody is waiting for once the budget is used up, until the next month or
+  until the budget is raised. Answers people ask for still run. Skipped work is
+  not repeated by itself afterwards.
+
+*Average time* is how long successful requests took, including thinking; hover
+over it for the slowest one. The figures come from the token counts MyPortal
+records, so your provider's invoice can differ slightly.
+
+The same settings are available at `GET` and `PUT /api/admin/llm-usage/costs`.
