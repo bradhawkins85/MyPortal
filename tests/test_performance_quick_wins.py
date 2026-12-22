@@ -8,7 +8,7 @@ import pytest
 from app.repositories import tray as tray_repo
 from app.services import asset_presence, asset_types
 
-MIGRATION = Path(__file__).resolve().parents[1] / "migrations/659_performance_indexes.sql"
+MIGRATION = Path(__file__).resolve().parents[1] / "migrations/660_performance_indexes.sql"
 
 
 @pytest.mark.asyncio
