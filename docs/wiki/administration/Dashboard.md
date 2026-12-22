@@ -3,7 +3,8 @@
 The portal home page (`/`) is a configurable grid of tiles (panels). Each
 tile shows a reporting statistic, a status result, a stat strip, a graph, an
 automation variable or a button. The page is rendered by `app/templates/dashboard.html`
-and drawn by `app/static/js/dashboard.js` from the `/api/dashboard` API.
+and drawn by `app/static/js/dashboard.js` (graphs by `dashboard_chart.js`) from
+the `/api/dashboard` API.
 
 Only super admins and helpdesk technicians edit dashboards. They alone see
 the **Actions ▾** menu in the page header (Layouts, Edit Layout, Add Panel,
@@ -42,6 +43,25 @@ report under *Reporting*.
 Viewers see the tiles packed up and to the left: when tiles are hidden from
 them, the rest move up and left to fill the space rather than leaving blank
 rows or columns. Editors see the saved positions.
+
+## Lists and graphs
+
+A statistic set to `.list` shows up to eight names from the report: the first
+column that is not called `id`. Use `.listall` to show every column.
+
+A graph needs a report with a column named `X` for the labels and `Y` for the
+values; extra series are named `Y1`, `Y2` and so on.
+
+- **Bar** — turns sideways when the names are too long to fit underneath.
+- **Line** and **Area** — best for dates. Dates that would overlap are skipped;
+  hover over a point to see its date and value.
+- **Doughnut** — one slice for each `X` label. With more than eight, the
+  smallest are combined into *Other*. A report with several series gets one
+  slice for each series total instead.
+
+A graph with no data says "Nothing to show yet." If a report fails, the tile
+asks for it to be checked under *Reporting*, and the database error is written
+to the application log.
 
 ## Status text tiles
 

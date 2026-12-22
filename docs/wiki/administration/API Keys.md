@@ -45,6 +45,23 @@ Omitting the field (or leaving it empty) preserves the previous behaviour and ac
 any IP address. The admin console automatically normalises individual hosts to their equivalent
 `/32` (IPv4) or `/128` (IPv6) networks and prevents duplicate entries.
 
+## Limiting a key to companies
+
+`allowed_company_ids` limits a key to the listed companies. A limited key gets `403 Forbidden` for any
+other company's data on every endpoint that accepts API keys:
+
+- **Tickets** and **staff**, including phone numbers and external onboarding confirmations.
+  `GET /api/staff` without `companyId` returns only staff of the key's companies.
+- **Continuity:** `POST /bcp/api/webhook/incident/start` starts incidents only for the key's companies.
+- **Service status:** `PATCH /api/service-status/services/{id}/status` needs every company the service is
+  assigned to. A service with no companies assigned is shown to everyone, so a limited key cannot change it.
+- **Tray:** `POST /api/tray/trmm-sync` links only devices of the key's companies.
+
+The inbound SMS webhook carries no company, so the limit does not apply to it.
+
+A key with no companies listed is not limited and works for every company, except on the endpoints that
+require a listed company, such as staff onboarding and offboarding requests.
+
 ## Admin console workflow
 
 The create and rotate forms in the API credentials dashboard accept one entry per line in the

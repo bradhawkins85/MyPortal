@@ -48,51 +48,25 @@
     return response.json();
   };
 
+  const charts = window.MyPortalDashboardChart;
+
   function chart(panel) {
-    const data = panel.chart_data || {};
-    const labels = data.labels || [];
-    const series = data.series || [];
-    if (!labels.length || !series.length) return '<p>No numeric graph data.</p>';
-    const values = series.flatMap(item => item.values.map(Number).filter(Number.isFinite));
-    const max = Math.max(1, ...values);
-    const colours = series.map((_, index) => `hsl(${215 + index * 55} 75% 55%)`);
-    const plot = {left: 12, right: 96, top: 8, bottom: 72};
-    const xAt = index => plot.left + (labels.length === 1 ? (plot.right - plot.left) / 2 : index * (plot.right - plot.left) / (labels.length - 1));
-    const yAt = value => plot.bottom - Number(value || 0) / max * (plot.bottom - plot.top);
-    let marks = '';
-    for (let tick = 0; tick <= 4; tick += 1) {
-      const y = plot.bottom - tick * (plot.bottom - plot.top) / 4;
-      marks += `<line class="dashboard-chart__grid" x1="${plot.left}" x2="${plot.right}" y1="${y}" y2="${y}"/><text x="10" y="${y + 2}" text-anchor="end">${esc((max * tick / 4).toLocaleString(undefined, {maximumFractionDigits: 1}))}</text>`;
-    }
-    labels.forEach((label, index) => { marks += `<text x="${xAt(index)}" y="80" text-anchor="middle">${esc(label)}</text>`; });
-    if (panel.chart === 'bar') {
-      const group = (plot.right - plot.left) / labels.length;
-      labels.forEach((label, index) => series.forEach((item, seriesIndex) => {
-        const value = Number(item.values[index]) || 0;
-        const width = Math.max(1.5, group / series.length - 1.5);
-        const x = plot.left + index * group + seriesIndex * group / series.length + .75;
-        marks += `<rect x="${x}" y="${yAt(value)}" width="${width}" height="${plot.bottom - yAt(value)}" rx="1" fill="${colours[seriesIndex]}"><title>${esc(label)} · ${esc(item.name)}: ${value}</title></rect>`;
-      }));
-    } else if (panel.chart === 'doughnut') {
-      const totals = series.map(item => item.values.reduce((sum, value) => sum + (Number(value) || 0), 0));
-      const total = totals.reduce((sum, value) => sum + value, 0) || 1;
-      let offset = 0;
-      totals.forEach((value, index) => {
-        const length = value / total * 100;
-        marks += `<circle class="dashboard-chart__doughnut" cx="54" cy="40" r="24" pathLength="100" stroke="${colours[index]}" stroke-dasharray="${length} ${100 - length}" stroke-dashoffset="${-offset}"><title>${esc(series[index].name)}: ${value}</title></circle>`;
-        offset += length;
-      });
-    } else {
-      series.forEach((item, seriesIndex) => {
-        const points = item.values.map((value, index) => `${xAt(index)},${yAt(value)}`).join(' ');
-        if (panel.chart === 'area') marks += `<polygon points="${xAt(0)},${plot.bottom} ${points} ${xAt(labels.length - 1)},${plot.bottom}" fill="${colours[seriesIndex]}" opacity=".22"/>`;
-        marks += `<polyline points="${points}" fill="none" stroke="${colours[seriesIndex]}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>`;
-        item.values.forEach((value, index) => { marks += `<circle cx="${xAt(index)}" cy="${yAt(value)}" r="1.5" fill="${colours[seriesIndex]}"><title>${esc(labels[index])} · ${esc(item.name)}: ${Number(value) || 0}</title></circle>`; });
-      });
-    }
-    const legend = series.map((item, index) => `<span><i style="--legend-colour:${colours[index]}"></i>${esc(item.name)}</span>`).join('');
-    return `<div class="dashboard-chart-wrap"><svg class="dashboard-chart" viewBox="0 0 100 85" role="img" aria-label="${esc(panel.title)} ${esc(panel.chart)} graph">${marks}</svg><div class="dashboard-chart__legend" aria-label="Graph legend">${legend}</div></div>`;
+    if (!charts.draw(panel, 300, 200)) return '<p class="dashboard-panel__empty">Nothing to show yet.</p>';
+    const items = charts.legendItems(panel);
+    const legend = items.length
+      ? `<div class="dashboard-chart__legend" aria-label="Graph legend">${items.map(item => `<span><i style="--legend-colour:${item.colour}"></i>${esc(item.name)}</span>`).join('')}</div>`
+      : '';
+    return `<div class="dashboard-chart-wrap dashboard-chart-wrap--${esc(panel.chart)}"><div class="dashboard-chart" data-dashboard-chart></div>${legend}</div>`;
   }
+
+  // Graphs are drawn at the tile's real size, and again whenever it changes.
+  const chartSizes = new ResizeObserver(entries => entries.forEach(entry => {
+    const panel = state.panels.find(item => item.id === entry.target.closest('[data-id]')?.dataset.id);
+    const width = Math.floor(entry.contentRect.width);
+    const height = Math.floor(entry.contentRect.height);
+    if (!panel || !width || !height) return;
+    entry.target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(panel.title)} ${esc(panel.chart)} graph">${charts.draw(panel, width, height)}</svg>`;
+  }));
 
   const canEditCurrent = () => canEdit || Boolean(libraryItem);
 
@@ -244,6 +218,7 @@
   }
 
   function render() {
+    chartSizes.disconnect();
     grid.innerHTML = '';
     state.panels.forEach(panel => {
       const element = document.createElement('article');
@@ -293,6 +268,7 @@
       grid.append(element);
     });
     placePanels();
+    grid.querySelectorAll('[data-dashboard-chart]').forEach(element => chartSizes.observe(element));
     requestAnimationFrame(resizeAutomaticPanels);
   }
 
