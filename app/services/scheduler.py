@@ -696,6 +696,17 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Remove asset power & sign-in sessions older than
+        # ASSET_POWER_HISTORY_RETENTION_DAYS. No-op when it is 0 (keep forever).
+        if not self._scheduler.get_job("asset-power-history-prune"):
+            self._scheduler.add_job(
+                self._run_asset_power_history_prune,
+                CronTrigger(hour=3, minute=50, timezone=self._scheduler.timezone),
+                id="asset-power-history-prune",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         # Prune RMM device stats older than STATS_RETENTION_DAYS from the
         # separate stats database. Daily at 03:45; a no-op when that database
         # is not configured or the setting is 0.
@@ -760,6 +771,23 @@ class SchedulerService:
                 await rmm_checks.prune_stats()
             except Exception as exc:  # pragma: no cover - defensive logging
                 log_error("RMM stats prune failed", error=str(exc))
+
+    async def _run_asset_power_history_prune(self) -> None:
+        """Prune old asset power & sign-in history on one worker at a time."""
+        from app.repositories import asset_power as asset_power_repo
+
+        if asset_power_repo.retention_days() <= 0:
+            return
+        async with db.acquire_lock("asset_power_history_prune", timeout=1) as lock_acquired:
+            if not lock_acquired:
+                log_info("Asset power history prune already running on another worker, skipping")
+                return
+            try:
+                removed = await asset_power_repo.prune()
+                if removed:
+                    log_info("Asset power history prune completed", removed=removed)
+            except Exception as exc:  # pragma: no cover - defensive logging
+                log_error("Asset power history prune failed", error=str(exc))
 
     async def _run_audit_log_prune(self) -> None:
         """Prune expired audit log rows with distributed lock.

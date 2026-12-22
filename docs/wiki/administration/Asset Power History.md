@@ -27,15 +27,16 @@ agent show an empty state.
 
 ## How long history is kept
 
-Sessions are kept for **30 days** by default. Set
-`ASSET_POWER_HISTORY_RETENTION_DAYS` in `.env` (1–3650) to keep more or less,
-then restart MyPortal. Older sessions are pruned as each device checks in, so
-lowering the value takes effect device by device.
+History is kept **forever** by default. To remove old sessions, set
+`ASSET_POWER_HISTORY_RETENTION_DAYS` in `.env` to the number of days to keep
+(1–3650) and restart MyPortal. Sessions older than that are then removed by a
+daily job (03:50) and as each device checks in. `0` (the default) keeps
+everything.
 
 The page shows the last 7 days by default. Buttons above the chart switch to
-14, 30, 60, 90, 180 or 365 days, offering only ranges within the retention
-period plus the retention period itself (e.g. 7, 14, 30 and 45 days when it is
-45).
+14, 30, 60, 90, 180 or 365 days. With a retention period set, only ranges
+within it are offered, plus the period itself (e.g. 7, 14, 30 and 45 days when
+it is 45).
 
 ## Who can see it
 

@@ -104,7 +104,10 @@ RANGE_CHOICES = (7, 14, 30, 60, 90, 180, 365)
 
 def range_choices(retention: int) -> list[int]:
     """Day ranges the chart offers: the standard ones within ``retention``, and
-    ``retention`` itself, so all the kept history can be shown."""
+    ``retention`` itself, so all the kept history can be shown. Every standard
+    range is offered when history is kept forever (``retention`` 0)."""
+    if retention <= 0:
+        return list(RANGE_CHOICES)
     choices = [days for days in RANGE_CHOICES if days < retention]
     choices.append(retention)
     return choices

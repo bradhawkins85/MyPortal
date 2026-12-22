@@ -1,0 +1,7 @@
+{
+  "guid": "29c8cd25-c299-4125-a049-b4148cf0108b",
+  "occurred_at": "2026-12-22T13:22Z",
+  "change_type": "Feature",
+  "summary": "Each asset now has a Power & sign-ins section showing when the device was on and who was signed in, recorded from its tray agent's check-ins. History is kept forever unless ASSET_POWER_HISTORY_RETENTION_DAYS is set to remove older sessions.",
+  "content_hash": "15c444b9b1a1648ad0ae404ca217221e99ec001de705b5eb4f2cf91f961bb26d"
+}

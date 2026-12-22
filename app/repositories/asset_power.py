@@ -28,8 +28,8 @@ HISTORY_DAYS = 7
 
 
 def retention_days() -> int:
-    """Days of history kept (``ASSET_POWER_HISTORY_RETENTION_DAYS``, default 30)."""
-    return int(get_settings().asset_power_history_retention_days)
+    """Days of history kept (``ASSET_POWER_HISTORY_RETENTION_DAYS``); 0 keeps it forever."""
+    return max(0, int(get_settings().asset_power_history_retention_days))
 
 
 def _naive_utc(value: datetime | None) -> datetime:
@@ -91,9 +91,26 @@ async def record_check_in(asset_id: int, seen_at: datetime | None, console_user:
         "VALUES (?, ?, ?, ?)",
         (asset_id, seen, seen, console_user),
     )
-    await db.execute(
-        "DELETE FROM asset_power_sessions WHERE asset_id = ? AND ended_at < ?",
-        (asset_id, seen - timedelta(days=retention_days())),
+    retention = retention_days()
+    if retention > 0:
+        await db.execute(
+            "DELETE FROM asset_power_sessions WHERE asset_id = ? AND ended_at < ?",
+            (asset_id, seen - timedelta(days=retention)),
+        )
+
+
+async def prune(now: datetime | None = None) -> int:
+    """Remove every asset's sessions older than the retention period.
+
+    Covers devices that no longer check in. Does nothing when history is kept
+    forever (retention 0). Returns the number of sessions removed.
+    """
+    retention = retention_days()
+    if retention <= 0:
+        return 0
+    return await db.execute_rowcount(
+        "DELETE FROM asset_power_sessions WHERE ended_at < ?",
+        (_naive_utc(now) - timedelta(days=retention),),
     )
 
 

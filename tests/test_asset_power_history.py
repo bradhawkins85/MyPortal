@@ -52,9 +52,14 @@ def conn(monkeypatch) -> sqlite3.Connection:
     async def fetch_all(sql, params=None):
         return [dict(row) for row in conn.execute(sql, _params(params)).fetchall()]
 
+    async def execute_rowcount(sql, params=None):
+        return conn.execute(sql, _params(params)).rowcount
+
     monkeypatch.setattr(repo.db, "execute", execute)
     monkeypatch.setattr(repo.db, "fetch_one", fetch_one)
     monkeypatch.setattr(repo.db, "fetch_all", fetch_all)
+    monkeypatch.setattr(repo.db, "execute_rowcount", execute_rowcount)
+    monkeypatch.setattr(repo, "retention_days", lambda: 0)
     return conn
 
 
@@ -115,20 +120,45 @@ async def test_history_older_than_retention_is_pruned(conn, monkeypatch):
     ]
 
 
-def test_retention_defaults_to_30_days_and_reads_env(monkeypatch):
+@pytest.mark.anyio
+async def test_history_is_kept_forever_by_default(conn):
+    await repo.record_check_in(1, T0 - timedelta(days=4000), "bob")
+    await repo.record_check_in(1, T0, "bob")
+    assert await repo.prune(T0) == 0
+    assert len(_rows(conn)) == 2
+
+
+@pytest.mark.anyio
+async def test_prune_removes_old_sessions_for_every_asset(conn, monkeypatch):
+    await repo.record_check_in(1, T0 - timedelta(days=40), "bob")
+    await repo.record_check_in(2, T0 - timedelta(days=40), "bob")
+    await repo.record_check_in(2, T0 - timedelta(days=10), "bob")
+    monkeypatch.setattr(repo, "retention_days", lambda: 30)
+    assert await repo.prune(T0) == 2
+    assert _rows(conn) == [("2026-12-11 08:00:00", "2026-12-11 08:00:00", "bob")]
+
+
+def test_retention_defaults_to_forever_and_reads_env():
     from app.core.config import Settings
 
     field = Settings.model_fields["asset_power_history_retention_days"]
-    assert field.default == 30
+    assert field.default == 0
     assert field.validation_alias == "ASSET_POWER_HISTORY_RETENTION_DAYS"
-    assert "ASSET_POWER_HISTORY_RETENTION_DAYS=30" in (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "ASSET_POWER_HISTORY_RETENTION_DAYS=0" in (ROOT / ".env.example").read_text(encoding="utf-8")
+
+
+def test_daily_prune_job_is_scheduled():
+    source = (ROOT / "app" / "services" / "scheduler.py").read_text(encoding="utf-8")
+    assert 'id="asset-power-history-prune"' in source
+    assert "await asset_power_repo.prune()" in source
 
 
 @pytest.mark.parametrize(
     ("retention", "requested", "choices", "days"),
     [(30, None, [7, 14, 30], 7), (30, "30", [7, 14, 30], 30), (30, "90", [7, 14, 30], 7),
      (30, "x; DROP", [7, 14, 30], 7), (45, "45", [7, 14, 30, 45], 45),
-     (90, "60", [7, 14, 30, 60, 90], 60), (3, None, [3], 3)],
+     (90, "60", [7, 14, 30, 60, 90], 60), (3, None, [3], 3),
+     (0, "365", [7, 14, 30, 60, 90, 180, 365], 365), (0, None, [7, 14, 30, 60, 90, 180, 365], 7)],
 )
 def test_range_choices_stay_within_retention(retention, requested, choices, days):
     assert history.range_choices(retention) == choices
@@ -223,6 +253,8 @@ def test_partial_renders_chart_data_and_empty_state():
     empty.update(ranges=[7], retention_days=7)
     html = _render(empty)
     assert "No power history yet" in html and "power_days" not in html
+    empty.update(ranges=[7, 14], retention_days=0)
+    assert "History is kept until it is removed" in _render(empty)
 
 
 def test_asset_page_links_the_section():

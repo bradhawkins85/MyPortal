@@ -1,7 +1,7 @@
 {% set ph = power_history %}<section class="card card--panel ce-section" id="power-history" data-asset-edit-section="power" aria-labelledby="asset-power-heading">
     <header class="ce-section__header"><div class="ce-section__heading">
       <h2 class="card__title" id="asset-power-heading">Power &amp; sign-ins</h2>
-      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. History is kept for {{ ph.retention_days }} days. Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
+      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. {% if ph.retention_days %}History is kept for {{ ph.retention_days }} days.{% else %}History is kept until it is removed.{% endif %} Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
     </div></header>
     <div class="ce-section__body asset-power" data-asset-power>
       {% if ph.ranges | length > 1 %}<nav class="asset-power__ranges" aria-label="Days shown">
