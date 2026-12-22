@@ -1,0 +1,7 @@
+{
+  "guid": "ebc81fd5-e1b3-4d38-8c64-df927cc60200",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Automations that came due while MyPortal was restarting now run once it is back, and daily and weekly automations keep their usual time after a restart or an edit",
+  "content_hash": "551300d3ebe248ec46b7073960fe18c7023e8b67c27d13cf94eb641292392f24"
+}

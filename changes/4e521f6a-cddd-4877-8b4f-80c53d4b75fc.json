@@ -1,0 +1,7 @@
+{
+  "guid": "4e521f6a-cddd-4877-8b4f-80c53d4b75fc",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "One slow staff workflow no longer holds up the others: up to eight staff members are worked on at the same time",
+  "content_hash": "1f972185e93fb53c25737b026dd0d88d34be986561f4e76776f70ef84e6ee652"
+}

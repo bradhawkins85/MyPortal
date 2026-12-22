@@ -1,0 +1,7 @@
+{
+  "guid": "1378d7c7-4355-4448-8fc2-46eada61b71c",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Saving a staff workflow in the designer no longer removes approvers, time limits and other settings that were set through the API, and two steps can no longer share a name",
+  "content_hash": "602a6b046e31f384f69c09024cfe03dd9e1784e79c9a5fcfa21a08939b531c14"
+}
