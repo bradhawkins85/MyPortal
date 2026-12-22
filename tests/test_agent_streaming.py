@@ -76,7 +76,7 @@ async def test_stream_does_not_expose_index_metadata(monkeypatch):
     monkeypatch.setattr(agent_routes.agent_service, "execute_agent_query", execute)
     monkeypatch.setattr(agent_routes, "_load_agent_conversation", AsyncMock(return_value=("c", [], "status", "status")))
     monkeypatch.setattr(agent_routes, "_persist_agent_turns", AsyncMock())
-    monkeypatch.setattr(agent_routes, "_propose_actions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(agent_routes, "_plan_actions", AsyncMock(return_value={"actions": [], "question": None}))
     monkeypatch.setattr(agent_routes.quality_repo, "record_response", AsyncMock(return_value=3))
     request = SimpleNamespace(
         state=SimpleNamespace(active_company_id=None, available_companies=[]),

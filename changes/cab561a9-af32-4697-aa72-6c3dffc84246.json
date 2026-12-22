@@ -1,0 +1,7 @@
+{
+  "guid": "cab561a9-af32-4697-aa72-6c3dffc84246",
+  "occurred_at": "2026-12-22T18:57Z",
+  "change_type": "Improvement",
+  "summary": "The Agent asks for a missing detail, remembers the conversation until you start a new question, and knows which ticket or device page you came from.",
+  "content_hash": "f386bb5e4633b5f0466bb0f448de7655707f0326fc8d1df1b306d65ad9202214"
+}

@@ -418,10 +418,21 @@
     let lastAnswer = '';
     let qualityResponseId = null;
     let activeQueryController = null;
-    // Conversation id to continue on the next submit, set only while a
-    // clarifying question is on screen. A fresh (non-reply) question starts a
-    // new conversation because this stays null.
+    // The conversation the next message continues, until the person starts over.
     let pendingConversationId = null;
+    const aboutElement = panel.querySelector('[data-agent-about]');
+    const about = aboutElement ? aboutElement.dataset.agentAbout : null;
+    const conversationNote = panel.querySelector('[data-agent-conversation]');
+    const newConversationButton = panel.querySelector('[data-agent-new-conversation]');
+    const allActions = panel.querySelector('[data-agent-all-actions]');
+    const confirmAllButton = panel.querySelector('[data-agent-confirm-all]');
+    const allActionsResult = panel.querySelector('[data-agent-all-result]');
+    let runnableActions = [];
+
+    function continueConversation(conversationId) {
+      pendingConversationId = conversationId || null;
+      if (conversationNote) conversationNote.hidden = !pendingConversationId;
+    }
 
     function selectedSourceFilters() {
       return filterInputs.filter((inputEl) => inputEl.checked).map((inputEl) => inputEl.value);
@@ -455,6 +466,8 @@
       if (createTicketButton) createTicketButton.hidden = true;
       if (actionsPanel) actionsPanel.hidden = true;
       if (actionList) actionList.innerHTML = '';
+      runnableActions = [];
+      if (allActions) allActions.hidden = true;
     }
 
     function csrfToken() {
@@ -465,6 +478,7 @@
     function renderActions(actions) {
       if (!actionsPanel || !actionList) return;
       actionList.innerHTML = '';
+      runnableActions = [];
       const items = Array.isArray(actions) ? actions : [];
       items.forEach((action) => {
         if (!action || !action.token) return;
@@ -489,11 +503,16 @@
         const result = document.createElement('span');
         result.className = 'agent-actions__result';
         result.setAttribute('role', 'status');
+        const forget = () => {
+          runnableActions = runnableActions.filter((entry) => entry !== run);
+          showConfirmAll();
+        };
         cancel.addEventListener('click', () => {
           item.remove();
+          forget();
           if (!actionList.children.length) actionsPanel.hidden = true;
         });
-        confirm.addEventListener('click', async () => {
+        async function run() {
           confirm.disabled = true;
           cancel.disabled = true;
           result.textContent = 'Working…';
@@ -518,17 +537,52 @@
             }
             confirm.remove();
             cancel.remove();
+            forget();
+            return true;
           } catch (error) {
             result.textContent = error instanceof Error ? error.message : 'The action could not be done.';
             confirm.disabled = false;
             cancel.disabled = false;
+            return false;
           }
-        });
+        }
+        confirm.addEventListener('click', run);
+        runnableActions.push(run);
         controls.append(confirm, cancel, result);
         item.append(label, preview, controls);
         actionList.appendChild(item);
       });
       actionsPanel.hidden = actionList.children.length === 0;
+      if (allActionsResult) allActionsResult.textContent = '';
+      if (confirmAllButton) {
+        confirmAllButton.disabled = false;
+        confirmAllButton.hidden = false;
+      }
+      showConfirmAll();
+    }
+
+    function showConfirmAll() {
+      if (!allActions || (confirmAllButton && confirmAllButton.disabled)) return;
+      allActions.hidden = runnableActions.length < 2;
+      if (confirmAllButton) confirmAllButton.textContent = `Confirm all ${runnableActions.length}`;
+    }
+
+    // One approval for the whole list. The steps run in order and stop at the
+    // first one that fails, because later steps may depend on it.
+    async function confirmAll() {
+      const steps = [...runnableActions];
+      confirmAllButton.disabled = true;
+      for (let index = 0; index < steps.length; index += 1) {
+        allActionsResult.textContent = `Doing ${index + 1} of ${steps.length}…`;
+        if (!(await steps[index]())) {
+          allActionsResult.textContent = `Stopped at step ${index + 1}. The steps after it were not done.`;
+          confirmAllButton.disabled = false;
+          confirmAllButton.textContent = 'Try the rest again';
+          return;
+        }
+      }
+      allActionsResult.textContent = 'All done.';
+      confirmAllButton.hidden = true;
     }
 
     function renderClarification(question, options) {
@@ -601,6 +655,7 @@
           openButton.className = 'button button--ghost';
           openButton.textContent = `${record.name}${record.is_shared ? ' (shared)' : ''}`;
           openButton.addEventListener('click', () => {
+            continueConversation(null);
             input.value = record.query || '';
             filterInputs.forEach((checkbox) => { checkbox.checked = !record.source_filters || record.source_filters.includes(checkbox.value); });
           });
@@ -668,7 +723,6 @@
       lastAnswer = '';
 
       const conversationId = pendingConversationId;
-      pendingConversationId = null;
 
       const controller = new AbortController();
       activeQueryController = controller;
@@ -676,7 +730,7 @@
         const response = await fetch('/api/agent/query/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query, source_filters: sourceFilters, ...(conversationId ? { conversation_id: conversationId } : {}) }),
+          body: JSON.stringify({ query, source_filters: sourceFilters, ...(conversationId ? { conversation_id: conversationId } : {}), ...(about ? { about } : {}) }),
           signal: controller.signal,
         });
 
@@ -734,12 +788,12 @@
           } else if (answer) {
             answer.hidden = true;
           }
+          continueConversation(payload.conversation_id);
           if (payload.needs_clarification) {
-            pendingConversationId = payload.conversation_id || null;
             renderClarification(payload.clarifying_question, payload.clarification_options);
-          } else {
-            pendingConversationId = null;
           }
+          input.value = '';
+          input.placeholder = 'Ask a follow-up question';
 
           if (payload.sources) {
             renderSources(sourcesLists, payload.sources);
@@ -791,6 +845,16 @@
     }
 
     form.addEventListener('submit', handleSubmit);
+    if (confirmAllButton) confirmAllButton.addEventListener('click', confirmAll);
+    if (newConversationButton) {
+      newConversationButton.addEventListener('click', () => {
+        continueConversation(null);
+        resetResults();
+        if (status) status.textContent = defaultStatus;
+        input.value = '';
+        input.focus();
+      });
+    }
     window.addEventListener('pagehide', () => {
       if (activeQueryController) activeQueryController.abort();
     });

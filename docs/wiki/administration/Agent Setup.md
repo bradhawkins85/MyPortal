@@ -29,6 +29,24 @@ The MyPortal agent provides a permission-aware assistant that searches knowledge
   - Products are retrieved only when the user or their company memberships allow shop access.
 - Responses include the Ollama model used, the UTC generation timestamp (rendered in the user's local timezone via the browser), and the webhook event identifier for auditing.
 
+## Live figures and follow-up questions
+
+Questions about counts and lists, such as "how many urgent tickets are open for
+Acme?", "which PCs still run Windows 10?", "whose warranty ends in 60 days?" or
+"which backups failed?", are answered from the database as it is now, not from
+the search index. The Agent chooses from a fixed set of read-only searches
+(tickets, devices, backup jobs and monitored services); MyPortal runs them with
+the person's own access:
+
+- Super admins and helpdesk technicians get figures for every ticket. Everyone
+  else gets the tickets they asked for or watch.
+- Devices and backup jobs need the *manage assets* permission for the company.
+- Tickets whose requester opted out of AI are counted but never described.
+
+The lookup is one extra request to the fast model and appears on LLM Usage as
+*Agent live figures*. Your next message continues the conversation; **Start a
+new question** clears it.
+
 ## API endpoint
 
 The agent can be accessed programmatically through the `/api/agent/query` endpoint.

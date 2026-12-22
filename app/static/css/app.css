@@ -25136,6 +25136,27 @@ a.sch-item__company:focus-visible {
 }
 
 /* Agent: ticket actions waiting for the technician's confirmation. */
+.agent-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin: 0 0 var(--space-gap-base);
+}
+
+.agent-context[hidden],
+.agent-actions__all[hidden] {
+  display: none;
+}
+
+.agent-actions__all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin-top: var(--space-gap-base);
+}
+
 .agent-actions__help {
   margin: 0 0 var(--space-gap-base);
   color: var(--color-text-muted);

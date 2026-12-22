@@ -3947,6 +3947,19 @@ async def _extract_switch_company_payload(request: Request) -> dict[str, Any]:
     return data
 
 
+async def _agent_page_context(request: Request, user: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The record the search page was opened from, when the person may see it."""
+
+    from app.services import agent_page_context
+
+    about = str(request.query_params.get("about") or "")
+    if not re.fullmatch(agent_page_context.ABOUT_PATTERN, about):
+        return None
+    return await agent_page_context.resolve(
+        about, user, memberships=getattr(request.state, "available_companies", None) or []
+    )
+
+
 @app.get("/search", response_class=HTMLResponse)
 async def ai_search_page(request: Request):
     user, redirect = await _require_authenticated_user(request)
@@ -3961,7 +3974,11 @@ async def ai_search_page(request: Request):
         "search.html",
         request,
         user,
-        extra={"title": "Search", "agent_sources": AGENT_SOURCE_REGISTRY},
+        extra={
+            "title": "Search",
+            "agent_sources": AGENT_SOURCE_REGISTRY,
+            "about": await _agent_page_context(request, user),
+        },
     )
 
 

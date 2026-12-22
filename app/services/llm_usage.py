@@ -120,6 +120,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.agent_actions", "propose"),),
     ),
     LLMFeature(
+        "agent_lookups", "Agent live figures",
+        "Chooses which counts and lists to look up when someone asks the Agent for current figures.",
+        callers=(("app.services.agent_lookups", "run"), ("app.services.agent_lookups", "_choose")),
+    ),
+    LLMFeature(
         "ticket_sentiment", "Customer mood",
         "Reads the latest customer reply on open tickets for the at-risk tickets queue.",
         callers=(("app.services.ticket_risk", "check_sentiment"),),

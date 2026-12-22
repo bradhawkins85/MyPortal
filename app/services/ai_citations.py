@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_TYPES = ("ticket", "kb", "product", "chat", "rag")
+_TYPES = ("ticket", "kb", "product", "chat", "rag", "live")
 _MAX_LENGTH = 200
 _BRACKET_RE = re.compile(r"\[([^\[\]\n]{1,%d})\]" % _MAX_LENGTH)
 

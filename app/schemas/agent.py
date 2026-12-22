@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.schemas.ai_quality import AiFeedbackRequest
+from app.services.agent_page_context import ABOUT_PATTERN
 from pydantic import BaseModel, Field, constr, field_validator
 
 
@@ -233,6 +234,11 @@ class AgentQueryRequest(BaseModel):
         Field(default_factory=list)
     )
     conversation_id: str | None = Field(default=None, max_length=64)
+    about: str | None = Field(
+        default=None,
+        pattern=ABOUT_PATTERN,
+        description="The record on the page the question was asked from, such as ticket:1234.",
+    )
 
     @field_validator("source_filters")
     @classmethod
@@ -274,7 +280,7 @@ class AgentProposedAction(BaseModel):
 
     type: str
     label: str
-    ticket_id: int
+    ticket_id: int | None = None
     preview: str
     token: str
 

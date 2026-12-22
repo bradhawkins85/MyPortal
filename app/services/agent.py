@@ -29,7 +29,7 @@ from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import ticket_attachments as ticket_attachments_repo
 from app.schemas.agent import AgentSourceFeaturePackItem, AgentSources
-from app.services import ai_citations, ai_consent
+from app.services import agent_lookups, ai_citations, ai_consent
 from app.services import company_access
 from app.services import backup_jobs as backup_jobs_service
 from app.services import issues as issues_service
@@ -80,6 +80,7 @@ _DEFAULT_CONTEXT_TOKEN_BUDGET = 12000
 # The RAG retrieval involves DB queries (no command_timeout in the aiomysql
 # pool) and a possible remote embedding call; 60 s is generous but bounded.
 _RAG_RETRIEVAL_TIMEOUT_S = 60.0
+_LIVE_LOOKUP_TIMEOUT_S = 20.0
 # The LLM call uses a 15 s httpx timeout for non-streaming, but streaming
 # responses can keep the socket alive. 120 s covers slow local models with
 # large prompts while still preventing an infinite hang.
@@ -323,6 +324,18 @@ def _extract_explicit_ticket_ids(query: str) -> list[int]:
         if ticket_id > 0 and ticket_id not in ids:
             ids.append(ticket_id)
     return ids
+
+
+_NAMES_A_TICKET = re.compile(r"(#|\bticket)\s*\d", re.IGNORECASE)
+
+
+def ticket_ids_for(query: str, about_ticket_id: int | None) -> list[int]:
+    """The tickets a message is about: those it names, else the page it came from."""
+
+    named = _extract_explicit_ticket_ids(query)
+    if named or not about_ticket_id or _NAMES_A_TICKET.search(query or ""):
+        return named
+    return [about_ticket_id]
 
 
 def _threshold_for_source(source_type: str | None) -> float:
@@ -833,6 +846,8 @@ def _candidate_label(candidate: Mapping[str, Any]) -> str:
         return f"[Product:{source_id}]"
     if source_type in {"chats", "chat"}:
         return f"[Chat:#{source_id}]"
+    if source_type == "live_data":
+        return f"[Live:{source_id}]"
     return f"[RAG:{source_type}:{source_id}]"
 
 
@@ -2272,7 +2287,8 @@ def _sources_from_candidates(
 
     sources: dict[str, Any] = {name: [] for name in AgentSources.model_fields}
     sources["feature_packs"] = {}
-    for candidate in candidates:
+    listed = [record for candidate in candidates for record in candidate.get("records") or []]
+    for candidate in [*candidates, *listed]:
         source_type = str(candidate.get("source_type") or "")
         source_id = candidate.get("source_id")
         title = candidate.get("title") or candidate.get("subject")
@@ -2420,8 +2436,14 @@ async def execute_agent_query(
     conversation_id: str | None = None,
     prior_turns: Sequence[Mapping[str, Any]] | None = None,
     event_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    about_ticket_id: int | None = None,
+    page_evidence: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Execute an agent query using the configured Ollama module."""
+    """Execute an agent query using the configured Ollama module.
+
+    ``about_ticket_id`` and ``page_evidence`` describe the page the question was
+    asked from; see :mod:`app.services.agent_page_context`.
+    """
 
     query_started = time.monotonic()
     model_calls = 0
@@ -2482,7 +2504,7 @@ async def execute_agent_query(
     accessible_company_ids = _extract_company_ids(resolved_memberships)
     company_context = _company_summary(resolved_memberships)
     is_super_admin = bool(user.get("is_super_admin"))
-    explicit_ticket_ids = _extract_explicit_ticket_ids(query_text)
+    explicit_ticket_ids = ticket_ids_for(query_text, about_ticket_id)
     requested_source_filters = _normalise_source_filters(source_filters)
     allowed_rag_sources = (
         set(requested_source_filters)
@@ -2532,7 +2554,7 @@ async def execute_agent_query(
                     continue
                 ticket_company_id = ticket.get("company_id")
                 requester_id = ticket.get("requester_id")
-                can_access_ticket = is_super_admin or requester_id == user_id
+                can_access_ticket = staff or requester_id == user_id
                 if ticket_company_id is not None:
                     try:
                         can_access_ticket = (
@@ -2596,6 +2618,10 @@ async def execute_agent_query(
             cleanup_missing=cleanup_rag_index,
         )
         return {"sources": portal_sources, "queued": await rag_outbox.reconcile()}
+    # Live figures are looked up while the index is searched.
+    live_lookup = asyncio.create_task(
+        agent_lookups.run(query_text, user, memberships=resolved_memberships)
+    )
     # --- RAG retrieval (guarded by a timeout so the SSE stream cannot stall) ---
     try:
         retrieval_sources = set(allowed_rag_sources)
@@ -2641,6 +2667,7 @@ async def execute_agent_query(
                 }
             )
     except rag_index_service.RagIndexCancelled:
+        live_lookup.cancel()
         # Cancellation is job control, not a retrieval failure.  Let the job
         # runner record the terminal cancelled state instead of continuing into
         # answer generation.
@@ -2686,8 +2713,16 @@ async def execute_agent_query(
     )
     if event_callback:
         await event_callback({"event": "stage", **stages[-1]})
-    rag_candidates = direct_ticket_evidence + _filter_rag_candidates(
-        raw_rag_candidates, allowed_sources=allowed_rag_sources
+    try:
+        live_evidence = await asyncio.wait_for(live_lookup, timeout=_LIVE_LOOKUP_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        log_warning("Agent live lookup timed out", timeout_s=_LIVE_LOOKUP_TIMEOUT_S)
+        live_evidence = []
+    rag_candidates = (
+        [dict(item) for item in page_evidence]
+        + live_evidence
+        + direct_ticket_evidence
+        + _filter_rag_candidates(raw_rag_candidates, allowed_sources=allowed_rag_sources)
     )
     rag_candidates = _apply_source_caps(rag_candidates, caps=_SOURCE_TYPE_CAPS)
     curated_evidence, evidence_counts = _summarise_rag_by_source(rag_candidates)
@@ -2795,6 +2830,7 @@ async def execute_agent_query(
             for duplicate in (item.get("duplicates") or [])
             if isinstance(duplicate, Mapping)
         )
+        authorized_references.update(_candidate_label(record) for record in item.get("records") or [])
     model_name: str | None = None
     answer_text: str | None = None
     event_id: int | None = None

@@ -49,6 +49,7 @@ OWN_PROVIDER_FEATURES = frozenset({
 INTERACTIVE_FEATURES = frozenset({
     "agent",
     "agent_actions",
+    "agent_lookups",
     "agent_follow_up",
     "ticket_reply_suggestions",
     "ticket_time_entry_drafts",
@@ -64,6 +65,7 @@ DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
     "agent_actions": FAST,
+    "agent_lookups": FAST,
     "agent_follow_up": FAST,
     "ticket_sentiment": FAST,
     "ai_rename_ticket": FAST,

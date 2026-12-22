@@ -25,8 +25,9 @@ def env(monkeypatch):
     from app.services import modules as modules_service
     from app.services import tickets as tickets_service
 
-    calls = {"trigger": [], "replies": [], "updates": [], "status": [], "events": []}
-    answer = {"actions": []}
+    calls = {"trigger": [], "replies": [], "updates": [], "status": [], "events": [],
+             "replied": [], "created": [], "tasks": []}
+    answer = {"actions": [], "question": None}
 
     async def trigger(slug, payload, *, background=True, on_complete=None):
         calls["trigger"].append(payload)
@@ -58,6 +59,18 @@ def env(monkeypatch):
     monkeypatch.setattr(tickets_service, "emit_ticket_updated_event",
                         AsyncMock(side_effect=lambda *a, **k: calls["events"].append(k)))
     monkeypatch.setattr(tickets_service, "refresh_ticket_resolution_steps", AsyncMock())
+    monkeypatch.setattr(tickets_service, "emit_ticket_replied_event",
+                        AsyncMock(side_effect=lambda *a, **k: calls["replied"].append(k)))
+    monkeypatch.setattr(tickets_service, "create_ticket",
+                        AsyncMock(side_effect=lambda **k: calls["created"].append(k) or {"id": 77, **k}))
+    monkeypatch.setattr(agent_actions.membership_repo, "list_users_with_permission", AsyncMock(return_value=[
+        {"id": 8, "first_name": "Sam", "last_name": "Lee"}, {"id": 9, "first_name": "Kim", "last_name": "Wu"}]))
+    monkeypatch.setattr(agent_actions.tickets_repo, "list_ticket_categories", AsyncMock(return_value=["Printing", "Email"]))
+    monkeypatch.setattr(agent_actions.tickets_repo, "add_watcher", AsyncMock())
+    monkeypatch.setattr(agent_actions.companies_repo, "list_companies", AsyncMock(return_value=[
+        {"id": 3, "name": "Acme Dental"}, {"id": 4, "name": "Beta Legal"}, {"id": 5, "name": "Beta Plumbing"}]))
+    monkeypatch.setattr(agent_actions.ticket_tasks_repo, "create_task",
+                        AsyncMock(side_effect=lambda **k: calls["tasks"].append(k) or {"id": 5, **k}))
     monkeypatch.setattr(agent_actions, "_used_tokens", {})
     monkeypatch.setattr(agent_actions, "get_settings", lambda: SimpleNamespace(secret_key="test-secret"))
     return calls, answer
@@ -89,9 +102,7 @@ async def test_propose_keeps_only_valid_actions_with_previews(env):
     prompt = calls["trigger"][0]["prompt"]
     assert calls["trigger"][0]["usage_feature"] == "agent_actions"
     assert '"waiting_customer"' in prompt and '"secret"' not in prompt
-    types = [p["type"] for p in proposals]
-    # Only the first three suggestions are considered; of those only the valid one survives.
-    assert types == ["set_priority"]
+    assert [p["type"] for p in proposals] == ["set_priority", "log_time"]
     assert proposals[0]["preview"] == "Change the priority of #1234 Printer offline to Urgent"
     assert proposals[0]["token"]
 
@@ -175,6 +186,93 @@ async def test_execute_route_audits_confirmed_action(monkeypatch):
             AgentActionExecuteRequest(token="t"), SimpleNamespace(), current_user={"id": 8})
     assert caught.value.status_code == 400
     assert caught.value.detail == "This suggestion has expired. Ask again."
+
+
+async def _confirm(calls, answer, action, query="do that to #1234", ticket_ids=(1234,)):
+    answer["actions"] = [action]
+    [proposal] = await agent_actions.propose(query, TECH, ticket_ids=list(ticket_ids))
+    return proposal, await agent_actions.execute(proposal["token"], TECH)
+
+
+@pytest.mark.anyio
+async def test_assign_to_a_named_technician(env):
+    calls, answer = env
+    proposal, outcome = await _confirm(
+        calls, answer, {"type": "assign_to", "ticket_id": 1234, "technician_id": 9}, "assign #1234 to Kim")
+    assert '"name": "Kim Wu"' in calls["trigger"][0]["prompt"]
+    assert proposal["preview"] == "Assign #1234 Printer offline to Kim Wu"
+    assert calls["updates"] == [(1234, {"assigned_user_id": 9})]
+    answer["actions"] = [{"type": "assign_to", "ticket_id": 1234, "technician_id": 500}]
+    assert await agent_actions.propose("assign #1234 to Bob", TECH, ticket_ids=[1234]) == []
+
+
+@pytest.mark.anyio
+async def test_category_task_and_review_date(env):
+    calls, answer = env
+    await _confirm(calls, answer, {"type": "set_category", "ticket_id": 1234, "category": "printing"},
+                   "change the category of #1234 to printing")
+    await _confirm(calls, answer, {"type": "add_task", "ticket_id": 1234, "text": "Order toner"}, "add a task to #1234")
+    proposal, _ = await _confirm(
+        calls, answer, {"type": "set_review_date", "ticket_id": 1234, "date": "2099-01-05"}, "remind me about #1234")
+    assert calls["updates"][0] == (1234, {"category": "Printing"})
+    assert calls["tasks"] == [{"ticket_id": 1234, "task_name": "Order toner"}]
+    assert calls["updates"][1][1]["review_date"].isoformat() == "2099-01-05"
+    assert "5 January 2099" in proposal["preview"]
+    answer["actions"] = [{"type": "set_review_date", "ticket_id": 1234, "date": "2001-01-05"}]
+    assert await agent_actions.propose("review #1234 later, set a date", TECH, ticket_ids=[1234]) == []
+
+
+@pytest.mark.anyio
+async def test_reply_to_the_customer_says_so_and_notifies_them(env, monkeypatch):
+    calls, answer = env
+    monkeypatch.setattr(agent_actions.tickets_repo, "get_ticket",
+                        AsyncMock(return_value={**TICKET, "requester_id": 40}))
+    proposal, _ = await _confirm(
+        calls, answer, {"type": "send_reply", "ticket_id": 1234, "text": "We've ordered it."}, "reply on #1234")
+    assert proposal["preview"] == "Send this reply to the customer on #1234 Printer offline: “We've ordered it.”"
+    assert calls["replies"][0]["is_internal"] is False
+    assert len(calls["replied"]) == 1
+
+
+@pytest.mark.anyio
+async def test_no_reply_can_be_sent_without_a_requester_or_on_a_billed_ticket(env, monkeypatch):
+    calls, _ = env
+    monkeypatch.setattr(agent_actions.tickets_repo, "get_ticket", AsyncMock(return_value={**TICKET, "company_id": None}))
+    with pytest.raises(agent_actions.ActionError, match="company and a requester"):
+        await agent_actions.execute(agent_actions.sign({"type": "send_reply", "ticket_id": 1234, "text": "Hi"}, 8), TECH)
+    monkeypatch.setattr(agent_actions.tickets_repo, "get_ticket",
+                        AsyncMock(return_value={**TICKET, "xero_invoice_number": "INV-1"}))
+    with pytest.raises(agent_actions.ActionError, match="billed"):
+        await agent_actions.execute(
+            agent_actions.sign({"type": "log_time", "ticket_id": 1234, "minutes": 5, "text": ""}, 8), TECH)
+    assert calls["replies"] == []
+
+
+@pytest.mark.anyio
+async def test_a_new_ticket_can_be_created_for_a_named_company(env):
+    calls, answer = env
+    proposal, outcome = await _confirm(
+        calls, answer,
+        {"type": "create_ticket", "ticket_id": None, "subject": "Replace UPS", "text": "Battery is failing", "company": "acme"},
+        "create a ticket for Acme to replace the UPS", ticket_ids=())
+    assert proposal["preview"] == "Create a ticket for Acme Dental: “Replace UPS”"
+    assert calls["created"][0]["company_id"] == 3 and calls["created"][0]["requester_id"] == 8
+    assert outcome["ticket_id"] == 77 and outcome["url"] == "/admin/tickets/77"
+
+
+@pytest.mark.anyio
+async def test_the_agent_asks_when_a_detail_is_missing(env):
+    calls, answer = env
+    answer["question"] = "How many minutes should I log?"
+    plan = await agent_actions.plan("log some time on #1234", TECH, ticket_ids=[1234])
+    assert plan == {"actions": [], "question": "How many minutes should I log?"}
+    # Which ticket is meant needs no AI request.
+    calls["trigger"].clear()
+    plan = await agent_actions.plan("set it to urgent please", TECH, ticket_ids=[])
+    assert "Which ticket" in plan["question"] and calls["trigger"] == []
+    answer.update(actions=[{"type": "create_ticket", "subject": "New PC", "company": "beta"}], question=None)
+    plan = await agent_actions.plan("create a ticket for Beta for a new PC", TECH, ticket_ids=[])
+    assert plan["actions"] == [] and "Beta Legal" in plan["question"] and "Beta Plumbing" in plan["question"]
 
 
 def test_agent_page_renders_action_cards():
