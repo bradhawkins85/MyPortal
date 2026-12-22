@@ -53,8 +53,9 @@ def rec(monkeypatch):
         r.dispatched.append(kwargs)
         return 42, True
 
-    async def fake_search(query, context, *, limit=8, use_ollama=True, include_access_metadata=False):
+    async def fake_search(query, context, *, limit=8, use_ollama=True, include_access_metadata=False, semantic=None):
         assert use_ollama is False
+        assert semantic is True
         assert context.is_super_admin is False
         assert set(context.memberships) == {3}
         return {

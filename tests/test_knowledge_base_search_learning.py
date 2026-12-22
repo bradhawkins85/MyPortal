@@ -20,9 +20,10 @@ ARTICLES = [
 def search(monkeypatch):
     embed = AsyncMock(return_value=[1.0, 0.0])
     monkeypatch.setattr(kb_service.kb_repo, "list_articles", AsyncMock(return_value=ARTICLES))
+    monkeypatch.setattr(kb_service.ai_consent, "is_ai_allowed_for_user", AsyncMock(return_value=True))
     monkeypatch.setattr(kb_service, "_article_visible", lambda article, context: True)
     monkeypatch.setattr(kb_service, "_score_article", lambda article, query, tokens: 10)
-    monkeypatch.setattr(kb_service, "embed_text", embed, raising=False)
+    monkeypatch.setattr(kb_service, "embed_query", embed, raising=False)
 
     async def run(lessons):
         if isinstance(lessons, Exception):

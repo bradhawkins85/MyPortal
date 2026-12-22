@@ -226,6 +226,15 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.rag_index", "embed_text"),),
     ),
     LLMFeature(
+        "rag_rerank", "Search result reranking",
+        "Puts the best search results first before the Agent answers.",
+        callers=(("app.services.rag_retrieval", "_rerank"),),
+    ),
+    LLMFeature(
+        "agent_follow_up", "Agent follow-up questions",
+        "Rewrites a follow-up in the Agent as a complete question before searching.",
+    ),
+    LLMFeature(
         "reporting_ai_query", "Reporting AI query",
         "Builds report queries from plain-English questions.",
         callers=(

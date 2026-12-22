@@ -700,7 +700,7 @@ async def _search_kb(ticket: Mapping[str, Any], terms: Sequence[str]) -> list[di
     for query in [q for q in queries if q][:5]:
         try:
             result = await knowledge_base_service.search_articles(
-                query, context, limit=MAX_KB_ARTICLES, use_ollama=False
+                query, context, limit=MAX_KB_ARTICLES, use_ollama=False, semantic=True
             )
         except Exception as exc:  # noqa: BLE001 - KB search is best-effort
             log_warning("AI troubleshooter KB search failed", error=str(exc))

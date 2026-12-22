@@ -33,7 +33,7 @@ TIERS: tuple[str, ...] = (FAST, STANDARD, REASONING)
 TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning"}
 
 # Functions that never use a chat model, so they have no tier.
-NON_CHAT_FEATURES = frozenset({"rag_embeddings", "speech_transcription"})
+NON_CHAT_FEATURES = frozenset({"rag_embeddings", "rag_rerank", "speech_transcription"})
 # Functions that call the troubleshooter AI settings (``TROUBLESHOOT_LLM_*``)
 # directly rather than the shared AI module, so a tier does not apply.
 OWN_PROVIDER_FEATURES = frozenset({
@@ -49,6 +49,7 @@ DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
     "agent_actions": FAST,
+    "agent_follow_up": FAST,
     "ticket_sentiment": FAST,
     "ai_rename_ticket": FAST,
     "ai_classify_ticket": FAST,

@@ -6,6 +6,7 @@ import json
 import math
 import re
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -294,12 +295,71 @@ def _lexical_embedding(text: str) -> list[float]:
     return [value / magnitude for value in vector]
 
 
+# Recent search questions, keyed by hash so no question text is kept in memory.
+_QUERY_CACHE_SIZE = 512
+_query_cache: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
+
+
+def clear_query_cache() -> None:
+    _query_cache.clear()
+
+
+async def embed_query(text: str) -> list[float]:
+    """Embed a search question, reusing the vector of a recent identical one."""
+    settings = get_settings()
+    if settings.rag_embedding_provider.strip().lower() == "lexical":
+        return _lexical_embedding(text)
+    prompt = f"{settings.rag_embedding_query_prefix}{text}"
+    key = (embedding_model(), content_hash(prompt))
+    if key in _query_cache:
+        _query_cache.move_to_end(key)
+        return list(_query_cache[key])
+    vector = (await _request_embeddings(prompt))[0]
+    _query_cache[key] = vector
+    while len(_query_cache) > _QUERY_CACHE_SIZE:
+        _query_cache.popitem(last=False)
+    return list(vector)
+
+
 async def embed_text(text: str) -> list[float]:
-    """Embed text using Ollama/OpenAI-compatible APIs or the local lexical fallback."""
+    """Embed one indexed passage with the configured provider."""
+    settings = get_settings()
+    if settings.rag_embedding_provider.strip().lower() == "lexical":
+        return _lexical_embedding(text)
+    return (await _request_embeddings(f"{_document_prefix()}{text}"))[0]
+
+
+def _document_prefix() -> str:
+    return getattr(get_settings(), "rag_embedding_document_prefix", "")
+
+
+def _usable_vector(vector: Any, expected: int) -> list[float]:
+    """Validate, shorten and normalise one vector returned by a provider."""
+    try:
+        if not isinstance(vector, list) or not vector:
+            raise ValueError("Expected a non-empty embedding vector")
+        result = [float(value) for value in vector]
+        if not all(math.isfinite(value) for value in result):
+            raise ValueError("Expected finite embedding values")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Embedding provider returned an invalid response") from exc
+    if len(result) < expected:
+        raise ValueError(
+            f"Embedding dimension mismatch: configured {expected}, provider returned {len(result)}"
+        )
+    # Request native vectors for llama.cpp compatibility; reduce locally for
+    # Matryoshka models, then normalize the dimensions that will be stored.
+    result = result[:expected]
+    magnitude = math.hypot(*result)
+    if not magnitude or not math.isfinite(magnitude):
+        raise ValueError("Embedding provider returned an invalid response")
+    return [value / magnitude for value in result]
+
+
+async def _request_embeddings(text: str | list[str]) -> list[list[float]]:
+    """Ask the embedding server for one vector per input, in input order."""
     settings = get_settings()
     provider = settings.rag_embedding_provider.strip().lower()
-    if provider == "lexical":
-        return _lexical_embedding(text)
     base_url = settings.rag_embedding_base_url.rstrip("/")
     headers: dict[str, str] = {}
     if settings.rag_embedding_api_key:
@@ -330,30 +390,22 @@ async def embed_text(text: str) -> list[float]:
             response.raise_for_status()
             body = response.json()
         try:
-            vector = (
-                body["embeddings"][0]
-                if provider == "ollama"
-                else body["data"][0]["embedding"]
-            )
-            if not isinstance(vector, list) or not vector:
-                raise ValueError("Expected a non-empty embedding vector")
-            result = [float(value) for value in vector]
-            if not all(math.isfinite(value) for value in result):
-                raise ValueError("Expected finite embedding values")
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            if provider == "ollama":
+                vectors = list(body["embeddings"])
+            else:
+                # Servers may answer out of order; "index" says which input it is.
+                items = list(body["data"])
+                items.sort(key=lambda item: int(item.get("index") or 0))
+                vectors = [item["embedding"] for item in items]
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError("Embedding provider returned an invalid response") from exc
-        expected = int(settings.rag_embedding_dimensions)
-        if len(result) < expected:
-            raise ValueError(
-                f"Embedding dimension mismatch: configured {expected}, provider returned {len(result)}"
-            )
-        # Request native vectors for llama.cpp compatibility; reduce locally for
-        # Matryoshka models, then normalize the dimensions that will be stored.
-        result = result[:expected]
-        magnitude = math.hypot(*result)
-        if not magnitude or not math.isfinite(magnitude):
+        wanted = len(text) if isinstance(text, list) else 1
+        if len(vectors) != wanted:
             raise ValueError("Embedding provider returned an invalid response")
-        result = [value / magnitude for value in result]
+        result = [
+            _usable_vector(vector, int(settings.rag_embedding_dimensions))
+            for vector in vectors
+        ]
     except Exception as exc:
         reported = llm_usage.extract_token_usage(body) if isinstance(body, Mapping) else None
         await llm_usage.record_usage(
@@ -384,7 +436,7 @@ async def embed_text(text: str) -> list[float]:
         model=settings.rag_embedding_model,
         status="succeeded",
         usage=(reported[0], 0) if reported else None,
-        prompt=text,
+        prompt=text if isinstance(text, str) else "\n".join(text),
         duration_ms=int((time.monotonic() - started) * 1000),
         webhook_event_id=getattr(client, "webhook_event_id", None),
     )
@@ -426,6 +478,43 @@ def _is_input_too_large(exc: httpx.HTTPStatusError) -> bool:
     if _error_type(exc.response) == "exceed_context_size_error":
         return True
     return bool(_INPUT_TOO_LARGE_RE.search(_response_error(exc.response) or ""))
+
+
+_EMBED_BATCH_SIZE = 16
+
+
+async def _embed_batches(
+    chunks: Sequence[tuple[str, str]], known: dict[str, str]
+) -> None:
+    """Add the vectors of new passages to ``known``, several per request.
+
+    A batch the provider rejects is left out: ``_embed_chunk`` then embeds its
+    passages one at a time and splits the oversized one.
+    """
+    if getattr(get_settings(), "rag_embedding_provider", "lexical").strip().lower() == "lexical":
+        return
+    missing: dict[str, str] = {}
+    for prefix, body in chunks:
+        chunk = prefix + body
+        if content_hash(chunk) not in known:
+            missing[content_hash(chunk)] = chunk
+    pending = list(missing.items())
+    for start in range(0, len(pending), _EMBED_BATCH_SIZE):
+        batch = pending[start : start + _EMBED_BATCH_SIZE]
+        if len(batch) < 2:
+            return
+        try:
+            vectors = await _request_embeddings(
+                [f"{_document_prefix()}{chunk}" for _, chunk in batch]
+            )
+        except httpx.HTTPStatusError as exc:
+            if _is_input_too_large(exc):
+                continue
+            return
+        except (httpx.TimeoutException, ValueError):
+            return
+        for (chunk_hash, _), vector in zip(batch, vectors):
+            known[chunk_hash] = json.dumps(vector)
 
 
 async def _embed_chunk(
@@ -907,6 +996,7 @@ async def index_document(
             if previous
             else {}
         )
+        await _embed_batches(chunks, known)
         embedded: list[tuple[str, str]] = []
         for prefix, body in chunks:
             embedded.extend(await _embed_chunk(prefix, body, known))

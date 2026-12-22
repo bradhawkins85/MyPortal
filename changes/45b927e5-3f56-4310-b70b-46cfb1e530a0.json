@@ -1,0 +1,7 @@
+{
+  "guid": "45b927e5-3f56-4310-b70b-46cfb1e530a0",
+  "occurred_at": "2026-12-22T18:09Z",
+  "change_type": "Feature",
+  "summary": "AI search can use a dedicated reranking model, with its use shown on the LLM Usage page.",
+  "content_hash": "0798e283cf6c5e49ea8f5e868a55684cb33a7575c96ffd74c9314634de1f82ef"
+}

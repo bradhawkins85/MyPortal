@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
 import re
-from collections import Counter, defaultdict
+import time
+from array import array
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 import httpx
 
@@ -16,13 +19,14 @@ from app.services.monitored_http import monitored_client
 from app.core.config import get_settings
 from app.core.logging import log_info, log_warning
 from app.repositories import company_memberships as membership_repo
+from app.repositories import matrix_ai_tag_synonyms as synonyms_repo
 from app.repositories import rag_index as rag_repo
 from app.repositories import rag_vector_index
-from app.services import ai_learning, company_access
+from app.services import ai_learning, company_access, llm_usage
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt
 from app.services.rag_index import (
     cosine_similarity,
-    embed_text,
+    embed_query,
     embedding_model,
     is_staff_only_passage,
     tokenise,
@@ -34,18 +38,6 @@ _EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECA
 _ID_RE = re.compile(r"(?:#\d{3,}|\b\d{4,}\b|\b[A-Z]{2,}\d{2,}\b)", re.IGNORECASE)
 _HOST_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", re.IGNORECASE)
 _NAME_RE = re.compile(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b")
-_QUERY_EXPANSIONS = {
-    "cmos": (
-        "cmos battery",
-        "rtc battery",
-        "cr2032",
-        "bios battery",
-        "motherboard battery",
-    ),
-    "trello": ("task", "board", "card"),
-    "ebay": ("listing", "seller", "purchase"),
-    "smartcard": ("smart card", "smartcard-inline"),
-}
 _SOURCE_THRESHOLDS = {
     "knowledge_base": 0.30,
     "chats": 0.28,
@@ -100,20 +92,7 @@ def _extract_entities(query: str) -> dict[str, list[str]]:
         "ids": _ID_RE.findall(query),
         "hostnames": [h for h in _HOST_RE.findall(query) if "@" not in h],
         "names": _NAME_RE.findall(query),
-        "products": [],
     }
-    lowered = query.casefold()
-    for phrase in (
-        "cmos battery",
-        "thinkcentre",
-        "thinkpad",
-        "trello",
-        "ebay",
-        "smartcard",
-        "smartcard-inline",
-    ):
-        if phrase in lowered:
-            entities["products"].append(phrase)
     return {
         key: sorted(set(values), key=str.casefold)
         for key, values in entities.items()
@@ -128,11 +107,9 @@ def _classify_intents(
     intents: list[str] = []
     if entities.get("ids") or {"ticket", "support", "issue"} & token_set:
         intents.append("Support Ticket")
-    if {"chat", "message", "trello", "card", "board"} & token_set or entities.get(
-        "names"
-    ):
+    if {"chat", "message"} & token_set or entities.get("names"):
         intents.append("Chat")
-    if _PRODUCT_TERMS & token_set or entities.get("products"):
+    if _PRODUCT_TERMS & token_set:
         intents.append("Product Lookup")
     if {"asset", "hostname", "serial"} & token_set or entities.get("hostnames"):
         intents.append("Asset")
@@ -143,19 +120,37 @@ def _classify_intents(
     return intents or ["Mixed"]
 
 
-def _profile_query(query: str) -> QueryProfile:
+def _expansions(tokens: Sequence[str], synonyms: Sequence[Sequence[str]]) -> list[str]:
+    """Return the other terms of each synonym group the question mentions."""
+
+    question = f" {' '.join(tokens)} "
+    found: list[str] = []
+    for group in synonyms:
+        terms = [" ".join(_tokens(str(term))) for term in group]
+        if any(term and f" {term} " in question for term in terms):
+            found.extend(term for term in terms if term and f" {term} " not in question)
+    return found
+
+
+async def _load_synonyms() -> list[list[str]]:
+    """Synonym groups an admin maintains for the AI chat assistant."""
+
+    if not bool(get_settings().rag_query_expansion):
+        return []
+    try:
+        return [group["terms"] for group in await synonyms_repo.list_groups()]
+    except Exception as exc:  # noqa: BLE001 - synonyms only widen a search
+        log_warning("Could not load search synonyms", error=type(exc).__name__)
+        return []
+
+
+def _profile_query(
+    query: str, synonyms: Sequence[Sequence[str]] = ()
+) -> QueryProfile:
     settings = get_settings()
     entities = _extract_entities(query) if bool(settings.rag_entity_extraction) else {}
     tokens = _tokens(query)
-    expansions: list[str] = []
-    if not bool(settings.rag_query_expansion):
-        expansions = []
-    else:
-        for token in tokens:
-            expansions.extend(_QUERY_EXPANSIONS.get(token, ()))
-        for phrase in entities.get("products", []):
-            for token in phrase.split():
-                expansions.extend(_QUERY_EXPANSIONS.get(token.casefold(), ()))
+    expansions = _expansions(tokens, synonyms) if settings.rag_query_expansion else []
     cleaned = " ".join(dict.fromkeys(tokens))
     expanded = " ".join(
         part for part in (cleaned, " ".join(dict.fromkeys(expansions))) if part
@@ -168,6 +163,85 @@ def _profile_query(query: str) -> QueryProfile:
         entities,
         _classify_intents(tokens, entities),
     )
+
+
+def _embedding_query(profile: QueryProfile) -> str:
+    """The text to embed for a search.
+
+    Embedding models are trained on natural questions, so they get the question
+    as asked. The built-in word matching works better with the expanded terms.
+    """
+
+    if get_settings().rag_embedding_provider.strip().lower() == "lexical":
+        return profile.expanded
+    return profile.original
+
+
+@dataclass(slots=True)
+class _Passage:
+    """One indexed passage, parsed once and reused by later searches."""
+
+    fingerprint: int
+    embedding: array | None
+    # Tokens padded so that counting " term " never misses neighbouring repeats.
+    terms: str
+    length: int
+    haystack: str
+    metadata: dict[str, Any]
+
+
+# Cleaning and splitting text dominates search time without a vector index.
+_PASSAGE_CACHE_SIZE = 20_000
+_PASSAGE_CACHE_SECONDS = 3600.0
+_passages: dict[int, _Passage] = {}
+_passages_since = 0.0
+
+
+def clear_passage_cache() -> None:
+    _passages.clear()
+
+
+def _json_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, default=str)
+
+
+def _passage(row: Mapping[str, Any]) -> _Passage:
+    chunk_id = int(row.get("chunk_id") or 0)
+    fingerprint = hash(
+        (
+            *(str(row.get(k) or "") for k in ("title", "source_id", "chunk_text", "source_type")),
+            _json_text(row.get("metadata_json")),
+            _json_text(row.get("embedding_json")),
+        )
+    )
+    cached = _passages.get(chunk_id)
+    if cached is not None and cached.fingerprint == fingerprint:
+        return cached
+    metadata = _loads(row.get("metadata_json"), {}) or {}
+    haystack = _haystack(row, metadata)
+    tokens = _tokens(haystack)
+    embedding = _loads(row.get("embedding_json"), [])
+    passage = _Passage(
+        fingerprint,
+        array("f", embedding) if isinstance(embedding, list) else None,
+        f" {'  '.join(tokens)} ",
+        len(tokens),
+        haystack.casefold(),
+        metadata if isinstance(metadata, dict) else {},
+    )
+    # When full, keep what is there: evicting in scan order would empty it each time.
+    if chunk_id in _passages or len(_passages) < _PASSAGE_CACHE_SIZE:
+        _passages[chunk_id] = passage
+    return passage
+
+
+def _load_passages(rows: Sequence[Mapping[str, Any]]) -> dict[int, _Passage]:
+    global _passages_since
+    now = time.monotonic()
+    if now - _passages_since > _PASSAGE_CACHE_SECONDS:
+        _passages.clear()
+        _passages_since = now
+    return {int(row.get("chunk_id") or 0): _passage(row) for row in rows}
 
 
 def _haystack(row: Mapping[str, Any], metadata: Mapping[str, Any]) -> str:
@@ -185,55 +259,83 @@ def _haystack(row: Mapping[str, Any], metadata: Mapping[str, Any]) -> str:
 
 
 def _bm25_scores(
-    rows: Sequence[Mapping[str, Any]],
-    query_terms: Sequence[str],
-    metadatas: Mapping[int, Mapping[str, Any]],
+    passages: Mapping[int, _Passage], query_terms: Sequence[str]
 ) -> dict[int, float]:
-    if not rows or not query_terms:
+    if not passages or not query_terms:
         return {}
-    docs: dict[int, list[str]] = {}
-    for row in rows:
-        key = int(row.get("chunk_id") or 0)
-        docs[key] = _tokens(_haystack(row, metadatas.get(key, {})))
-    avgdl = sum(len(v) for v in docs.values()) / max(1, len(docs))
-    df = Counter(
-        term for term in set(query_terms) for doc in docs.values() if term in doc
-    )
-    scores: dict[int, float] = {}
+    avgdl = sum(p.length for p in passages.values()) / len(passages)
+    counts = {
+        term: {key: found for key, p in passages.items() if (found := p.terms.count(f" {term} "))}
+        for term in set(query_terms)
+    }
+    scores = dict.fromkeys((key for key, p in passages.items() if p.length), 0.0)
     k1, b = 1.5, 0.75
-    for key, doc_terms in docs.items():
-        if not doc_terms:
-            continue
-        counts = Counter(doc_terms)
-        raw = 0.0
-        for term in query_terms:
-            freq = counts.get(term, 0)
-            if not freq:
-                continue
-            idf = math.log(1 + (len(docs) - df[term] + 0.5) / (df[term] + 0.5))
-            raw += (
+    for term in query_terms:
+        found = counts[term]
+        idf = math.log(1 + (len(passages) - len(found) + 0.5) / (len(found) + 0.5))
+        for key, freq in found.items():
+            length = passages[key].length
+            scores[key] += (
                 idf
                 * (freq * (k1 + 1))
-                / (freq + k1 * (1 - b + b * len(doc_terms) / max(avgdl, 1)))
+                / (freq + k1 * (1 - b + b * length / max(avgdl, 1)))
             )
-        scores[key] = raw
     peak = max(scores.values(), default=0.0)
     return {key: (value / peak if peak else 0.0) for key, value in scores.items()}
 
 
-def _metadata_boost(
-    profile: QueryProfile, row: Mapping[str, Any], metadata: Mapping[str, Any]
-) -> float:
-    haystack = _haystack(row, metadata).casefold()
+def _metadata_boost(profile: QueryProfile, passage: _Passage) -> float:
     boost = 0.0
     for values in profile.entities.values():
         for value in values:
-            if str(value).casefold() in haystack:
+            if str(value).casefold() in passage.haystack:
                 boost += 0.08
-    exact_hits = sum(1 for token in set(profile.tokens) if token in haystack)
+    exact_hits = sum(1 for token in set(profile.tokens) if token in passage.haystack)
     if exact_hits:
         boost += min(0.15, exact_hits * 0.03)
     return min(1.0, boost)
+
+
+@dataclass(slots=True)
+class _Score:
+    row: Mapping[str, Any]
+    passage: _Passage
+    semantic: float
+    lexical: float
+    metadata: float
+    total: float
+
+
+def _score_rows(
+    profile: QueryProfile,
+    query_embedding: Sequence[float],
+    rows: Sequence[Mapping[str, Any]],
+) -> list[_Score]:
+    """Score each passage by meaning, words and exact names. CPU-bound."""
+
+    settings = get_settings()
+    passages = _load_passages(rows)
+    lexical_scores = _bm25_scores(
+        passages,
+        profile.tokens
+        + [t for values in profile.entities.values() for v in values for t in _tokens(v)],
+    )
+    scores: list[_Score] = []
+    for row in rows:
+        chunk_id = int(row.get("chunk_id") or 0)
+        passage = passages[chunk_id]
+        if passage.embedding is None:
+            continue
+        semantic = max(0.0, cosine_similarity(query_embedding, passage.embedding))
+        lexical = lexical_scores.get(chunk_id, 0.0)
+        meta = _metadata_boost(profile, passage)
+        total = (
+            (float(settings.rag_vector_weight) * semantic)
+            + (float(settings.rag_bm25_weight) * lexical)
+            + (float(settings.rag_metadata_weight) * meta)
+        ) * float(_SOURCE_WEIGHTS.get(str(row.get("source_type") or ""), 0.75))
+        scores.append(_Score(row, passage, semantic, lexical, meta, total))
+    return scores
 
 
 def _threshold(source_type: str, fallback: float) -> float:
@@ -266,14 +368,12 @@ def validate_score_configuration(
         raise ValueError(f"Unreachable RAG source score configuration: {details}")
 
 
-async def _rerank(query: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    settings = get_settings()
-    if not settings.rag_rerank_enabled or not candidates:
-        return candidates
-    bounded = candidates[: int(settings.rag_rerank_top_n)]
+def _chat_rerank_request(
+    query: str, items: Sequence[Mapping[str, Any]], model: str
+) -> dict[str, Any]:
     records = [
         {"id": index, "title": item.get("title"), "text": item.get("excerpt")}
-        for index, item in enumerate(bounded)
+        for index, item in enumerate(items)
     ]
     prompt = build_prompt(
         "Rank the records by relevance to the query. Return only a JSON array of "
@@ -284,46 +384,94 @@ async def _rerank(query: str, candidates: list[dict[str, Any]]) -> list[dict[str
         ],
         task="Return only a JSON array of integer record ids, best first.",
     )
-    settings_headers = {}
-    if settings.rag_embedding_api_key:
-        settings_headers["Authorization"] = f"Bearer {settings.rag_embedding_api_key}"
+    return {
+        "model": model,
+        "temperature": 0,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+
+
+def _chat_rerank_order(body: Mapping[str, Any]) -> list[Any]:
+    content = str(body["choices"][0]["message"]["content"] or "")
+    order = json.loads(
+        re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
+    )
+    if not isinstance(order, list):
+        raise ValueError("Reranker did not return a JSON array")
+    return order
+
+
+def _dedicated_rerank_order(body: Mapping[str, Any]) -> list[Any]:
+    results = sorted(
+        body["results"], key=lambda item: float(item["relevance_score"]), reverse=True
+    )
+    return [item["index"] for item in results]
+
+
+async def _rerank(query: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    settings = get_settings()
+    if not settings.rag_rerank_enabled or not candidates:
+        return candidates
+    bounded = candidates[: int(settings.rag_rerank_top_n)]
+    base_url, api_key = settings.rag_rerank_base_url.strip(), settings.rag_rerank_api_key
+    if not base_url:
+        # The embedding key is only ever sent to the embedding server.
+        base_url = settings.rag_embedding_base_url
+        api_key = api_key or settings.rag_embedding_api_key
+    if settings.rag_rerank_provider.strip().lower() == "rerank":
+        path, read_order = "/v1/rerank", _dedicated_rerank_order
+        payload: dict[str, Any] = {
+            "model": settings.rag_rerank_model,
+            "query": query,
+            "documents": [
+                f"{item.get('title') or ''}\n{item.get('excerpt') or ''}" for item in bounded
+            ],
+            "top_n": len(bounded),
+        }
+    else:
+        path, read_order = "/v1/chat/completions", _chat_rerank_order
+        payload = _chat_rerank_request(query, bounded, settings.rag_rerank_model)
+    started = time.monotonic()
+    client = None
+    body: Any = None
+    status = "failed"
+    ranked = candidates
     try:
         async with monitored_client(httpx.AsyncClient, timeout=30.0) as client:
             response = await client.post(
-                settings.rag_embedding_base_url.rstrip("/") + "/v1/chat/completions",
-                headers=settings_headers,
-                json={
-                    "model": settings.rag_rerank_model,
-                    "temperature": 0,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
+                base_url.rstrip("/") + path,
+                headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+                json=payload,
             )
             response.raise_for_status()
-            content = str(response.json()["choices"][0]["message"]["content"] or "")
-            order = json.loads(
-                re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
+            body = response.json()
+        order = list(
+            dict.fromkeys(
+                value
+                for value in read_order(body)
+                if isinstance(value, int) and 0 <= value < len(bounded)
             )
-            if not isinstance(order, list):
-                raise ValueError("Reranker did not return a JSON array")
-        valid = [
-            int(value)
-            for value in order
-            if isinstance(value, int) and 0 <= value < len(bounded)
-        ]
-        valid = list(dict.fromkeys(valid))
-        ranked = [bounded[index] for index in valid]
-        ranked.extend(item for index, item in enumerate(bounded) if index not in valid)
-        return ranked + candidates[len(bounded) :]
-    except (
-        httpx.HTTPError,
-        KeyError,
-        IndexError,
-        TypeError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        log_info("RAG reranker unavailable; retaining hybrid ranking")
-        return candidates
+        )
+        order += [index for index in range(len(bounded)) if index not in order]
+        ranked = [bounded[index] for index in order] + candidates[len(bounded) :]
+        status = "succeeded"
+    except (httpx.HTTPError, AttributeError, LookupError, TypeError, ValueError) as exc:
+        log_info(
+            "RAG reranker unavailable; retaining hybrid ranking", error=type(exc).__name__
+        )
+    # An unreachable server used nothing; an answer without counts is estimated.
+    reported = llm_usage.extract_token_usage(body) if isinstance(body, Mapping) else None
+    await llm_usage.record_usage(
+        feature="rag_rerank",
+        provider=settings.rag_rerank_provider.strip().lower(),
+        model=settings.rag_rerank_model,
+        status=status,
+        usage=reported or (None if status == "succeeded" else (0, 0)),
+        prompt=json.dumps(payload, ensure_ascii=False, default=str),
+        duration_ms=int((time.monotonic() - started) * 1000),
+        webhook_event_id=getattr(client, "webhook_event_id", None),
+    )
+    return ranked
 
 
 def _normalised_hash_text(candidate: Mapping[str, Any]) -> str:
@@ -571,6 +719,43 @@ async def _load_authorised_rows(
     )
 
 
+async def rank_by_meaning(
+    query: str, source_type: str, allowed_ids: Collection[str], *, min_similarity: float
+) -> list[str]:
+    """Rank records the caller already authorised by how close they are in meaning.
+
+    Returns the ids of matching records, best first. The built-in word matching
+    adds nothing to a caller's own keyword search, so it returns no records.
+    """
+
+    settings = get_settings()
+    if settings.rag_embedding_provider.strip().lower() == "lexical" or not allowed_ids:
+        return []
+    profile = _profile_query(query, await _load_synonyms())
+    query_embedding = await embed_query(_embedding_query(profile))
+    rows = [
+        row
+        for row in await rag_repo.list_active_chunks(
+            embedding_model=embedding_model(),
+            source_types=[source_type],
+            limit=int(settings.rag_active_chunk_limit),
+        )
+        if str(row.get("source_id")) in allowed_ids
+    ]
+    lessons = await ai_learning.lessons_or_empty()
+    now = datetime.now(timezone.utc)
+    best: dict[str, float] = {}
+    for score in await asyncio.to_thread(_score_rows, profile, query_embedding, rows):
+        source_id = str(score.row.get("source_id"))
+        adjustment = ai_learning.link_adjustment(
+            lessons.get((source_type, source_id), ()), query_embedding, now=now
+        )
+        if score.semantic + adjustment < min_similarity:
+            continue
+        best[source_id] = max(best.get(source_id, 0.0), score.total + adjustment)
+    return sorted(best, key=lambda source_id: best[source_id], reverse=True)
+
+
 async def retrieve_candidates(
     query: str,
     user: Mapping[str, Any],
@@ -586,7 +771,7 @@ async def retrieve_candidates(
     if not query_text:
         return []
     settings = get_settings()
-    profile = _profile_query(query_text)
+    profile = _profile_query(query_text, await _load_synonyms())
     requested_source_types = list(source_filters or SOURCE_TYPE_CAPS.keys())
     cap_total = sum(
         SOURCE_TYPE_CAPS.get(source_type, 3) for source_type in requested_source_types
@@ -607,7 +792,7 @@ async def retrieve_candidates(
         metadata_weight=float(settings.rag_metadata_weight),
         minimum_score=resolved_min_score,
     )
-    query_embedding = await embed_text(profile.expanded)
+    query_embedding = await embed_query(_embedding_query(profile))
     rows = await _load_authorised_rows(
         requested_source_types,
         profile=profile,
@@ -615,44 +800,17 @@ async def retrieve_candidates(
         user=user,
         memberships=resolved_memberships,
     )
-    metadata_by_chunk = {
-        int(r.get("chunk_id") or 0): (_loads(r.get("metadata_json"), {}) or {})
-        for r in rows
-    }
-    bm25 = _bm25_scores(
-        rows,
-        profile.tokens
-        + [
-            t
-            for values in profile.entities.values()
-            for v in values
-            for t in _tokens(v)
-        ],
-        metadata_by_chunk,
-    )
+    # Off the event loop: a large index takes long enough to delay other requests.
+    scores = await asyncio.to_thread(_score_rows, profile, query_embedding, rows)
     # Technician 👍/👎 on linked items, applied to similar queries/tickets.
     link_lessons = await ai_learning.lessons_or_empty()
     learned_at = datetime.now(timezone.utc)
     candidates_by_doc: dict[int, dict[str, Any]] = {}
     discarded = 0
     per_source_counts: defaultdict[str, int] = defaultdict(int)
-    for row in rows:
-        chunk_id = int(row.get("chunk_id") or 0)
-        metadata = metadata_by_chunk.get(chunk_id, {})
-        embedding = _loads(row.get("embedding_json"), [])
-        if not isinstance(embedding, list):
-            continue
-        semantic = max(
-            0.0, cosine_similarity(query_embedding, [float(v) for v in embedding])
-        )
-        lexical = bm25.get(chunk_id, 0.0)
-        meta = _metadata_boost(profile, row, metadata)
+    for score in scores:
+        row, final = score.row, score.total
         source_type = str(row.get("source_type") or "")
-        final = (
-            (float(settings.rag_vector_weight) * semantic)
-            + (float(settings.rag_bm25_weight) * lexical)
-            + (float(settings.rag_metadata_weight) * meta)
-        ) * float(_SOURCE_WEIGHTS.get(source_type, 0.75))
         learning_adjustment = 0.0
         lessons = link_lessons.get((source_type, str(row.get("source_id")))) if link_lessons else None
         if lessons:
@@ -668,7 +826,7 @@ async def retrieve_candidates(
             final *= 0.95
         candidate = {
             "document_id": row.get("document_id"),
-            "chunk_id": chunk_id,
+            "chunk_id": int(row.get("chunk_id") or 0),
             "source_type": source_type,
             "source_id": row.get("source_id"),
             "company_id": row.get("company_id"),
@@ -676,15 +834,15 @@ async def retrieve_candidates(
             "url": row.get("url"),
             "excerpt": row.get("chunk_text"),
             "score": round(final, 4),
-            "semantic_score": round(semantic, 4),
-            "bm25_score": round(lexical, 4),
-            "metadata_score": round(meta, 4),
+            "semantic_score": round(score.semantic, 4),
+            "bm25_score": round(score.lexical, 4),
+            "metadata_score": round(score.metadata, 4),
             "learning_adjustment": learning_adjustment,
             "permission_scope": _loads(row.get("permission_scope_json"), {}),
-            "metadata": metadata if isinstance(metadata, dict) else {},
+            "metadata": score.passage.metadata,
             "entities": profile.entities,
             "intents": profile.intents,
-            "_embedding": [float(v) for v in embedding],
+            "_embedding": list(score.passage.embedding or ()),
         }
         doc_id = int(row.get("document_id") or 0)
         if (
@@ -709,9 +867,6 @@ async def retrieve_candidates(
         diverse = await _rerank(query_text, diverse)
     log_info(
         "RAG hybrid retrieval completed",
-        query=query_text,
-        entities=profile.entities,
-        expanded_query=profile.expanded,
         intents=profile.intents,
         candidates_sent=len(diverse),
         discarded=discarded,

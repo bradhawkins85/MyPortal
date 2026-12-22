@@ -516,6 +516,7 @@ async def _invoke_agent_llm(
     prompt: str,
     *,
     on_delta: Callable[[str], Awaitable[None]] | None = None,
+    usage_feature: str | None = None,
 ) -> dict[str, Any]:
     """Invoke the configured LLM module for one internal agent stage."""
 
@@ -540,6 +541,7 @@ async def _invoke_agent_llm(
                 ],
                 "stage": stage_name,
                 "on_delta": on_delta,
+                "usage_feature": usage_feature,
             },
             background=False,
         )
@@ -614,6 +616,58 @@ def _build_conversation_context(
     if not lines:
         return None
     return "\n".join(reversed(lines))
+
+
+_FOLLOW_UP_MAX_CHARS = 600
+
+
+async def standalone_question(
+    query: str, prior_turns: Sequence[Mapping[str, Any]] | None
+) -> str:
+    """Return ``query`` as a question that can be searched without the chat.
+
+    "And on Windows?" matches nothing useful on its own, while joining every
+    earlier message buries the new question. The fast model rewrites it; when
+    that is unavailable or unusable, the previous question is put in front.
+    """
+
+    turns = list(prior_turns or [])
+    asked = [
+        text
+        for turn in turns
+        if turn.get("role") == "user" and (text := str(turn.get("content") or "").strip())
+    ]
+    if not asked:
+        return query
+    fallback = f"{asked[-1]} {query}"
+    payload = turns[-1].get("payload")
+    if isinstance(payload, Mapping) and payload.get("needs_clarification"):
+        # The reply only fills in the question the user already asked.
+        return fallback
+    prompt = build_prompt(
+        "Rewrite the user's latest message as one complete question that makes sense "
+        "without the earlier conversation. Keep every name, number and product exactly "
+        "as written, and add only details the conversation already contains. If it is "
+        "already complete or changes the subject, return it unchanged. Do not answer it.",
+        [
+            UntrustedRecord(
+                "conversation", "earlier messages", _build_conversation_context(turns) or "",
+                "Use only to work out what the latest message refers to",
+            ),
+            UntrustedRecord("latest", "latest message", query, "The message to rewrite"),
+        ],
+        task="Return only the rewritten question.",
+    )
+    result = await _invoke_agent_llm("follow_up", prompt, usage_feature="agent_follow_up")
+    rewritten = " ".join(str(result.get("text") or "").split()).strip("\"'")
+    if not rewritten or len(rewritten) > max(_FOLLOW_UP_MAX_CHARS, len(query) * 2):
+        return fallback
+    # A wrong ticket number would fetch someone's unrelated ticket.
+    wanted = set(_extract_explicit_ticket_ids(query))
+    known = wanted.union(*(_extract_explicit_ticket_ids(str(t.get("content") or "")) for t in turns))
+    if not wanted <= (found := set(_extract_explicit_ticket_ids(rewritten))) or not found <= known:
+        return fallback
+    return rewritten
 
 
 def _prior_turn_already_clarified(

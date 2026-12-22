@@ -145,6 +145,9 @@ async def test_reranker_is_bounded_and_applies_returned_order(monkeypatch):
         rag_rerank_enabled=True,
         rag_rerank_top_n=2,
         rag_rerank_model="reranker",
+        rag_rerank_provider="chat",
+        rag_rerank_base_url="",
+        rag_rerank_api_key=None,
         rag_embedding_api_key=None,
         rag_embedding_base_url="http://llm.test",
     )

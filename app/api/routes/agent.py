@@ -71,8 +71,8 @@ async def _load_agent_conversation(
     """Resolve (or mint) a conversation for this user turn.
 
     Returns ``(conversation_id, prior_turns, original_query, effective_query)``
-    where ``effective_query`` combines the original question with every user
-    refinement so retrieval can use the full conversational intent.
+    where ``effective_query`` is this message as a complete question, so a
+    follow-up can be searched without the earlier conversation.
     """
 
     user_id = int(current_user["id"])
@@ -97,20 +97,7 @@ async def _load_agent_conversation(
         source_filters=list(payload.source_filters or []),
     )
 
-    user_parts: list[str] = []
-
-    def _push(text: str | None) -> None:
-        text = (text or "").strip()
-        if text and text not in user_parts:
-            user_parts.append(text)
-
-    _push(original_query)
-    for turn in prior_turns:
-        if str(turn.get("role") or "") == "user":
-            _push(str(turn.get("content") or ""))
-    _push(payload.query)
-
-    effective_query = " ".join(user_parts)
+    effective_query = await agent_service.standalone_question(payload.query, prior_turns)
     return conversation_id, prior_turns, original_query, effective_query
 
 
