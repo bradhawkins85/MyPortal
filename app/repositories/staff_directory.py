@@ -56,7 +56,7 @@ class StaffFilters:
 
 def _portal_last_login() -> str:
     return (
-        "(SELECT MAX(u.last_login_at) FROM users AS u WHERE " + email_match("u.email", "s.email")
+        "(SELECT MAX(u.last_login_at) FROM users AS u WHERE " + email_match("u.email", "s.email")  # nosec B608 - fixed SQL
         + " AND (u.company_id = s.company_id OR COALESCE(u.is_super_admin, 0) = 1))"
     )
 
