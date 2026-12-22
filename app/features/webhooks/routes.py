@@ -4,19 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 from typing import Any
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
 from app.repositories import webhook_events as webhook_events_repo
 from app.repositories import webhook_deletion_rules as deletion_rules_repo
 
 
 router = APIRouter(tags=["Webhooks"])
-
-_PAGE_SIZES = (25, 50, 100, 200)
-_DEFAULT_PAGE_SIZE = 50
 
 
 def _main():
@@ -32,7 +29,7 @@ async def admin_webhooks(
     status: str = "",
     direction: str = "",
     page: int = Query(default=1, ge=1),
-    page_size: int = _DEFAULT_PAGE_SIZE,
+    page_size: int = DEFAULT_PAGE_SIZE,
     sort: str = "updated",
     order: str = "desc",
     llm_feature: str = "",
@@ -45,9 +42,6 @@ async def admin_webhooks(
         return redirect
     status_filter = str(status or "").strip().lower() or None
     direction_filter = direction if direction in ("incoming", "outgoing") else None
-    page_size = page_size if page_size in _PAGE_SIZES else _DEFAULT_PAGE_SIZE
-    sort = sort if sort in webhook_events_repo.EVENT_SORTS else "updated"
-    descending = order != "asc"
     llm_filter: dict[str, Any] = {}
     llm_context = None
     if llm_feature:
@@ -66,24 +60,18 @@ async def admin_webhooks(
             "end": end_date.isoformat(),
         }
     filters = {"status": status_filter, "direction": direction_filter, "search": q, **llm_filter}
-    total = await webhook_events_repo.count_events(**filters)
-    total_pages = max(1, -(-total // page_size))
-    # Deleting events can leave a link pointing past the last page.
-    page = min(page, total_pages)
-    events = await webhook_events_repo.list_events(
-        **filters, limit=page_size, offset=(page - 1) * page_size, sort=sort, descending=descending
+    listing = ListPage(
+        "/admin/webhooks",
+        filters={
+            "q": q, "status": status_filter, "direction": direction_filter, "llm_feature": llm_feature,
+            "llm_start": llm_context["start"] if llm_context else None,
+            "llm_end": llm_context["end"] if llm_context else None,
+        },
+        sorts=webhook_events_repo.EVENT_SORTS, sort=sort, order=order,
+        default_sort="updated", default_order="desc",
+        page=page, page_size=page_size, total=await webhook_events_repo.count_events(**filters),
     )
-    filter_query = {
-        "q": q, "status": status_filter or "", "direction": direction_filter or "",
-        "llm_feature": llm_feature,
-        "llm_start": llm_context["start"] if llm_context else "",
-        "llm_end": llm_context["end"] if llm_context else "",
-    }
-
-    def list_url(sort_by: str, sort_order: str) -> str:
-        query = {key: value for key, value in filter_query.items() if value}
-        return "/admin/webhooks?" + urlencode({**query, "sort": sort_by, "order": sort_order})
-
+    events = await webhook_events_repo.list_events(**filters, **listing.window)
     prepared_events: list[dict[str, Any]] = []
     for event in events:
         serialised_event = main_module._serialise_mapping(event)
@@ -108,19 +96,8 @@ async def admin_webhooks(
         "webhook_search": q,
         "webhook_status": status_filter or "",
         "webhook_direction": direction_filter or "",
-        "webhook_paging": {
-            "page": page, "page_size": page_size, "total": total, "total_pages": total_pages,
-            "page_sizes": _PAGE_SIZES, "base_url": list_url(sort, "desc" if descending else "asc"),
-        },
-        "webhook_sort": {
-            "key": sort, "order": "desc" if descending else "asc",
-            # Choosing the sorted column again reverses it.
-            "urls": {
-                key: list_url(key, "desc" if key == sort and not descending else "asc")
-                + "&page_size=" + str(page_size)
-                for key in webhook_events_repo.EVENT_SORTS
-            },
-        },
+        "webhook_paging": listing.paging,
+        "webhook_sort": listing.sorting,
         "llm_context": llm_context,
         "deletion_rules": prepared_rules,
         "retention": await deletion_rules_repo.get_retention(),

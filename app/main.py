@@ -127,6 +127,7 @@ from app.core.config import get_settings, get_templates_config
 from app.core.database import DatabaseTimeoutError, db
 from app.core.env_reload import EnvReloader, poll_seconds_from_env
 from app.core.event_log_database import event_log_db
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
 from app.core.local_time import register as register_local_time_helpers
 from app.core.request_cache import RequestCacheMiddleware
 from app.core.stats_database import stats_db
@@ -8558,14 +8559,39 @@ async def admin_impersonation_page(
 
 
 @app.get("/admin/users", response_class=HTMLResponse)
-async def admin_users_page(request: Request):
+async def admin_users_page(
+    request: Request,
+    q: str = "",
+    microsoft: str = "",
+    ai: str = "",
+    page: int = Query(default=1, ge=1),
+    page_size: int = DEFAULT_PAGE_SIZE,
+    sort: str = "name",
+    order: str = "asc",
+):
     current_user, redirect = await _require_super_admin_page(request)
     if redirect:
         return redirect
     from app.repositories import user_sso_identities as sso_identity_repo
     from app.services import sso_policy
 
-    active_users = await user_repo.list_active_users_for_admin()
+    filters = {
+        "search": q,
+        "microsoft_linked": {"linked": True, "not-linked": False}.get(microsoft),
+        "ai_opt_out": {"opted-out": True, "allowed": False}.get(ai),
+    }
+    listing = ListPage(
+        "/admin/users",
+        filters={
+            "q": q,
+            "microsoft": microsoft if filters["microsoft_linked"] is not None else None,
+            "ai": ai if filters["ai_opt_out"] is not None else None,
+        },
+        sorts=user_repo.ACTIVE_USER_SORTS, sort=sort, order=order, default_sort="name",
+        page=page, page_size=page_size,
+        total=await user_repo.count_active_users_for_admin(**filters),
+    )
+    active_users = await user_repo.list_active_users_for_admin(**filters, **listing.window)
     identities = await sso_identity_repo.list_for_users([int(entry["id"]) for entry in active_users])
     for entry in active_users:
         identity = identities.get(int(entry["id"]))
@@ -8577,8 +8603,26 @@ async def admin_users_page(request: Request):
         "admin/users.html",
         request,
         current_user,
-        extra={"title": "Users", "users": active_users},
+        extra={
+            "title": "Users",
+            "users": active_users,
+            "user_filters": listing.filters,
+            "user_paging": listing.paging,
+            "user_sort": listing.sorting,
+            "user_list_query": listing.query,
+        },
     )
+
+
+async def _users_list_url(request: Request) -> str:
+    """Return the page of the user list that a row action was submitted from."""
+
+    submitted = str((await request.form()).get("list_query") or "")
+    allowed = {"q", "microsoft", "ai", "page", "page_size", "sort", "order"}
+    query = urlencode([pair for pair in parse_qsl(submitted) if pair[0] in allowed])
+    # flash_redirect decodes the address once, so encode it once more here or a
+    # search containing "&" would come back cut short.
+    return "/admin/users" + ("?" + query.replace("%", "%25") if query else "")
 
 
 @app.post("/admin/users/{user_id}/sso/unlink")
@@ -8588,9 +8632,10 @@ async def admin_user_sso_unlink(request: Request, user_id: int):
         return redirect
     from app.services import sso_admin
 
+    list_url = await _users_list_url(request)
     target = await user_repo.get_user_by_id(user_id)
     if not target:
-        return flash_redirect("/admin/users", "User not found.", "error")
+        return flash_redirect(list_url, "User not found.", "error")
     try:
         deleted = await sso_admin.unlink_identity(
             actor=current_user,
@@ -8600,10 +8645,10 @@ async def admin_user_sso_unlink(request: Request, user_id: int):
             request=request,
         )
     except sso_admin.SsoAdminError as exc:
-        return flash_redirect("/admin/users", exc.message, "error")
+        return flash_redirect(list_url, exc.message, "error")
     if deleted is None:
-        return flash_redirect("/admin/users", "That person has no Microsoft account linked.", "info")
-    return flash_redirect("/admin/users", "Microsoft account unlinked.", "success")
+        return flash_redirect(list_url, "That person has no Microsoft account linked.", "info")
+    return flash_redirect(list_url, "Microsoft account unlinked.", "success")
 
 
 @app.get("/admin/sessions", response_class=HTMLResponse)
@@ -8754,27 +8799,27 @@ async def _apply_user_ai_opt_out(
 
 
 async def _admin_set_user_ai_opt_out(
-    request: Request, current_user: dict[str, Any], user_id: int, *, opt_out: bool
+    request: Request, current_user: dict[str, Any], user_id: int, list_url: str, *, opt_out: bool
 ) -> RedirectResponse:
     """Record an AI opt-out (or opt-in) a user asked for by email or phone."""
 
     target = await user_repo.get_user_by_id(user_id)
     if not target:
-        return flash_redirect("/admin/users", "User not found.", "error")
+        return flash_redirect(list_url, "User not found.", "error")
     label = target.get("email") or "this user"
     updated = await _apply_user_ai_opt_out(
         request, current_user, target, opt_out=opt_out, source="admin_users"
     )
     if updated is None:
         state = "has already opted out of" if opt_out else "already allows"
-        return flash_redirect("/admin/users", f"{label} {state} AI processing.", "info")
+        return flash_redirect(list_url, f"{label} {state} AI processing.", "info")
     if opt_out:
-        return flash_redirect("/admin/users", f"AI processing is now turned off for {label}.", "success")
-    return flash_redirect("/admin/users", f"AI processing is turned back on for {label}.", "success")
+        return flash_redirect(list_url, f"AI processing is now turned off for {label}.", "success")
+    return flash_redirect(list_url, f"AI processing is turned back on for {label}.", "success")
 
 
 async def _admin_anonymise_user(
-    request: Request, current_user: dict[str, Any], user_id: int
+    request: Request, current_user: dict[str, Any], user_id: int, list_url: str
 ) -> RedirectResponse:
     """Anonymise an account for a request received by email or phone."""
 
@@ -8782,10 +8827,10 @@ async def _admin_anonymise_user(
 
     form = await request.form()
     if str(form.get("confirm") or "").strip().lower() not in {"1", "true", "on", "yes"}:
-        return flash_redirect("/admin/users", "Tick the box to confirm the person asked for this.", "error")
+        return flash_redirect(list_url, "Tick the box to confirm the person asked for this.", "error")
     target = await user_repo.get_user_by_id(user_id)
     if target and target.get("is_super_admin") and await user_repo.count_active_super_admins() <= 1:
-        return flash_redirect("/admin/users", "The last active super admin cannot be anonymised.", "error")
+        return flash_redirect(list_url, "The last active super admin cannot be anonymised.", "error")
     try:
         result = await anonymisation_service.start_for_user(
             user_id=user_id,
@@ -8794,7 +8839,7 @@ async def _admin_anonymise_user(
             request=request,
         )
     except anonymisation_service.AnonymisationError as exc:
-        return flash_redirect("/admin/users", str(exc), "error")
+        return flash_redirect(list_url, str(exc), "error")
     detail_url = "/admin/anonymisation/" + str(result["request_id"])
     if not result.get("ledger_recorded"):
         return flash_redirect(detail_url, _ERASURE_LEDGER_WRITE_FAILED, "warning")
@@ -8806,28 +8851,29 @@ async def admin_users_action(request: Request, user_id: int, action: str):
     current_user, redirect = await _require_super_admin_page(request)
     if redirect:
         return redirect
+    list_url = await _users_list_url(request)
     if action in {"ai-opt-out", "ai-opt-in"}:
         return await _admin_set_user_ai_opt_out(
-            request, current_user, user_id, opt_out=action == "ai-opt-out"
+            request, current_user, user_id, list_url, opt_out=action == "ai-opt-out"
         )
     if action == "anonymise":
-        return await _admin_anonymise_user(request, current_user, user_id)
+        return await _admin_anonymise_user(request, current_user, user_id, list_url)
     if action not in {"deactivate", "delete"}:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user action"
         )
     if int(current_user["id"]) == user_id:
         return flash_redirect(
-            "/admin/users",
+            list_url,
             "You cannot deactivate or delete your own account.",
             "error",
         )
 
     target = await user_repo.get_user_by_id(user_id)
     if not target or not bool(target.get("is_active")):
-        return flash_redirect("/admin/users", "Active user not found.", "error")
+        return flash_redirect(list_url, "Active user not found.", "error")
     if target.get("is_super_admin") and await user_repo.count_active_super_admins() <= 1:
-        return flash_redirect("/admin/users", "The last active super admin cannot be removed.", "error")
+        return flash_redirect(list_url, "The last active super admin cannot be removed.", "error")
 
     from app.services import audit as audit_service
 
@@ -8853,7 +8899,7 @@ async def admin_users_action(request: Request, user_id: int, action: str):
         except Exception as exc:
             log_error("Failed to delete user account", user_id=user_id, error=str(exc))
             return flash_redirect(
-                "/admin/users",
+                list_url,
                 "This user could not be deleted because related records still exist. Deactivate the account instead.",
                 "error",
             )
@@ -8867,7 +8913,7 @@ async def admin_users_action(request: Request, user_id: int, action: str):
             after=None,
         )
         message = f"Deleted {target.get('email') or 'user account'}."
-    return flash_redirect("/admin/users", message, "success")
+    return flash_redirect(list_url, message, "success")
 
 
 @app.post("/admin/impersonation", response_class=HTMLResponse)

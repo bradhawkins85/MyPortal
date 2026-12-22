@@ -113,22 +113,88 @@ async def list_users() -> List[dict[str, Any]]:
     return list(rows)
 
 
-async def list_active_users_for_admin() -> List[dict[str, Any]]:
-    """Return active portal accounts with the context needed by the admin UI."""
+_LAST_NAME = "LOWER(COALESCE(u.last_name, ''))"
+_FIRST_NAME = "LOWER(COALESCE(u.first_name, ''))"
+
+# Column keys on the Users page, and the SQL each one sorts by.
+ACTIVE_USER_SORTS: dict[str, tuple[str, ...]] = {
+    "name": (_LAST_NAME, _FIRST_NAME, "LOWER(u.email)"),
+    "email": ("LOWER(u.email)",),
+    "company": ("LOWER(COALESCE(c.name, ''))", _LAST_NAME, _FIRST_NAME),
+    "last_login": ("u.last_login_at",),
+    "microsoft": ("CASE WHEN i.id IS NULL THEN 1 ELSE 0 END", _LAST_NAME, _FIRST_NAME),
+    "ai_processing": ("COALESCE(u.ai_opt_out, 0)", _LAST_NAME, _FIRST_NAME),
+}
+
+_ACTIVE_USER_SOURCE = (
+    " FROM users AS u"
+    " LEFT JOIN companies AS c ON c.id = u.company_id"
+    " LEFT JOIN user_sso_identities AS i ON i.user_id = u.id AND i.provider = 'm365'"
+    " WHERE u.is_active = 1"
+)
+
+
+def _active_user_filters(
+    search: str | None, microsoft_linked: bool | None, ai_opt_out: bool | None
+) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    # Each word may match a different field, so "jane acme" finds Jane at Acme.
+    for word in (search or "").split()[:10]:
+        clauses.append(
+            " AND (u.first_name LIKE ? OR u.last_name LIKE ? OR u.email LIKE ?"
+            " OR c.name LIKE ? OR i.upn LIKE ?)"
+        )
+        params.extend([f"%{word}%"] * 5)
+    if microsoft_linked is not None:
+        clauses.append(" AND i.id IS NOT NULL" if microsoft_linked else " AND i.id IS NULL")
+    if ai_opt_out is not None:
+        clauses.append(" AND COALESCE(u.ai_opt_out, 0) = ?")
+        params.append(1 if ai_opt_out else 0)
+    return "".join(clauses), params
+
+
+async def list_active_users_for_admin(
+    *,
+    search: str | None = None,
+    microsoft_linked: bool | None = None,
+    ai_opt_out: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    sort: str = "name",
+    descending: bool = False,
+) -> List[dict[str, Any]]:
+    """Return one page of active portal accounts with the context the admin UI needs."""
+    columns = ACTIVE_USER_SORTS.get(sort)
+    if columns is None:
+        raise ValueError("Unsupported user sort")
+    where, params = _active_user_filters(search, microsoft_linked, ai_opt_out)
+    way = " DESC" if descending else " ASC"
+    # The id settles ties, so nobody is repeated or skipped between pages.
+    order_by = ", ".join(column + way for column in (*columns, "u.id"))
     rows = await db.fetch_all(
-        """
-        SELECT u.id, u.email, u.first_name, u.last_name, u.mobile_phone,
-               u.company_id, u.is_super_admin, u.last_login_at,
-               u.ai_opt_out, u.ai_opt_out_at,
-               c.name AS company_name
-        FROM users AS u
-        LEFT JOIN companies AS c ON c.id = u.company_id
-        WHERE u.is_active = 1
-        ORDER BY LOWER(COALESCE(u.last_name, '')),
-                 LOWER(COALESCE(u.first_name, '')), LOWER(u.email), u.id
-        """
+        "SELECT u.id, u.email, u.first_name, u.last_name, u.mobile_phone,"  # nosec B608 - fixed fragments, bound values
+        " u.company_id, u.is_super_admin, u.last_login_at,"
+        " u.ai_opt_out, u.ai_opt_out_at, c.name AS company_name"
+        + _ACTIVE_USER_SOURCE + where + " ORDER BY " + order_by + " LIMIT ? OFFSET ?",
+        (*params, limit, offset),
     )
     return [dict(row) for row in rows]
+
+
+async def count_active_users_for_admin(
+    *,
+    search: str | None = None,
+    microsoft_linked: bool | None = None,
+    ai_opt_out: bool | None = None,
+) -> int:
+    """Count every account :func:`list_active_users_for_admin` can page through."""
+    where, params = _active_user_filters(search, microsoft_linked, ai_opt_out)
+    row = await db.fetch_one(
+        "SELECT COUNT(*) AS count" + _ACTIVE_USER_SOURCE + where,  # nosec B608 - fixed fragments, bound values
+        tuple(params),
+    )
+    return int(row["count"]) if row else 0
 
 
 async def count_active_super_admins() -> int:
