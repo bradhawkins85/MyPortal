@@ -3,7 +3,7 @@
 import sqlite3
 from pathlib import Path
 
-SQL = Path("migrations/659_rag_hide_internal_notes.sql").read_text()
+SQL = Path("migrations/670_rag_hide_internal_notes.sql").read_text()
 
 
 def test_migration_hides_only_internal_note_passages_and_can_run_twice():
