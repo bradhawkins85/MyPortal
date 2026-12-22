@@ -34,6 +34,7 @@ from app.repositories import bcp as bcp_repo
 from app.repositories import customer_content_audience as audience_repo
 from app.repositories import roles as role_repo
 from app.services import asset_presence
+from app.services import asset_power_history
 from app.services import tray as tray_service
 from app.services import hudu as hudu_service
 from app.services import audit as audit_service
@@ -2583,6 +2584,8 @@ async def asset_detail_page(
 
         minidumps_context = await minidump_routes.asset_context(
             dict(record), can_run=bool(rmm_context.get("can_run")))
+    # When the device was on and who was signed in, from tray agent check-ins.
+    power_history = None if customer_safe else await asset_power_history.asset_context(asset_id)
     # Tags belong to the tags pack; the card disappears with it.
     tags_context = None
     if not customer_safe and main_module._feature_pack_available("tags"):
@@ -2676,6 +2679,7 @@ async def asset_detail_page(
             "rmm": rmm_context,
             "health_check": health_check_context,
             "minidumps": minidumps_context,
+            "power_history": power_history,
             "asset_tags": tags_context,
             "logged_on_user": logged_on_user,
             "logged_on_user_is_last": logged_on_user_is_last,

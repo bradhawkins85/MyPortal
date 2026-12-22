@@ -599,6 +599,9 @@ async def update_device_heartbeat(
     from app.repositories import assets as assets_repo
 
     await assets_repo.record_tray_device_sync(device_id, now)
+    from app.repositories import asset_power as asset_power_repo
+
+    await asset_power_repo.record_tray_check_in(device_id, now)
 
 
 async def touch_device_websocket(device_id: int) -> None:
@@ -613,6 +616,9 @@ async def touch_device_websocket(device_id: int) -> None:
     from app.repositories import assets as assets_repo
 
     await assets_repo.record_tray_device_sync(device_id, now)
+    from app.repositories import asset_power as asset_power_repo
+
+    await asset_power_repo.record_tray_check_in(device_id, now)
 
 
 async def record_overseer_report(device_id: int, *, overseer_version: str | None) -> None:

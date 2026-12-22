@@ -1,0 +1,45 @@
+{% set ph = power_history %}<section class="card card--panel ce-section" id="power-history" data-asset-edit-section="power" aria-labelledby="asset-power-heading">
+    <header class="ce-section__header"><div class="ce-section__heading">
+      <h2 class="card__title" id="asset-power-heading">Power &amp; sign-ins</h2>
+      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
+    </div></header>
+    <div class="ce-section__body asset-power" data-asset-power>
+      {% if ph.sessions %}
+      <dl class="asset-power__stats">
+        <div><dt>Right now</dt><dd>{% if ph.online %}<span class="status status--success">On</span>{% else %}<span class="status status--neutral">Off or offline</span>{% endif %}</dd></div>
+        <div><dt>On for</dt><dd>{{ ph.on_time }}</dd></div>
+        <div><dt>Someone signed in for</dt><dd>{{ ph.signed_in_time }}</dd></div>
+        <div><dt>Signed in</dt><dd>{% if ph.users %}<ul class="asset-power__users" role="list">{% for name in ph.users %}<li class="status status--info">{{ name }}</li>{% endfor %}</ul>{% else %}<span class="text-muted">Nobody</span>{% endif %}</dd></div>
+      </dl>
+      <ul class="asset-power__legend" aria-label="Chart key">
+        <li><span class="asset-power__swatch asset-power__swatch--user" aria-hidden="true"></span>On, someone signed in</li>
+        <li><span class="asset-power__swatch asset-power__swatch--idle" aria-hidden="true"></span>On, nobody signed in</li>
+        <li><span class="asset-power__swatch asset-power__swatch--off" aria-hidden="true"></span>Off or offline</li>
+      </ul>
+      <script type="application/json" data-asset-power-data>{{ {"now": ph.now, "days": ph.days, "sessions": ph.sessions} | tojson }}</script>
+      <figure class="asset-power__figure">
+        <figcaption class="visually-hidden">{{ ph.days }}-day power state, newest day first. Each row is one day from midnight to midnight.</figcaption>
+        <div class="asset-power__chart" data-asset-power-chart></div>
+        <noscript><p class="text-muted">Turn on JavaScript to see the chart. Every session is listed below.</p></noscript>
+      </figure>
+      <details class="asset-power__sessions">
+        <summary>Sessions ({{ ph.recent | length }})</summary>
+        <div class="table-wrapper"><table class="table">
+          <caption class="visually-hidden">Power sessions over the last {{ ph.days }} days, newest first</caption>
+          <thead><tr><th scope="col">Turned on</th><th scope="col">Turned off</th><th scope="col">On for</th><th scope="col">Signed in</th></tr></thead>
+          <tbody>{% for item in ph.recent %}<tr>
+            <td><span data-utc="{{ item.start }}">{{ item.start }}</span></td>
+            <td>{% if item.ongoing %}<span class="status status--success">Still on</span>{% else %}<span data-utc="{{ item.end }}">{{ item.end }}</span>{% endif %}</td>
+            <td>{{ item.duration }}</td>
+            <td>{{ item.user or "Nobody" }}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+      {% else %}
+      <div class="empty-state">
+        <p><strong>No power history yet.</strong></p>
+        <p class="text-muted">This chart shows when the device was on and who was signed in. It fills in from the tray agent's check-ins, so it starts once the tray agent is installed on this device and connected.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
