@@ -1515,6 +1515,13 @@
             {% endif %}
           {% endif %}
           {% endblock %}
+          {% if honeypot_link_path and not has_authenticated_user %}
+            {# Bot trap: invisible to people and skipped by keyboard and screen
+               readers. Scanners that follow every link get blocked by Fail2ban. #}
+            <li class="menu__item menu__item--trap" aria-hidden="true">
+              <a href="{{ honeypot_link_path }}" rel="nofollow" tabindex="-1">Staff admin login</a>
+            </li>
+          {% endif %}
         </ul>
         {% if has_authenticated_user %}
           <form action="/auth/logout" method="post" class="sidebar__logout-form">

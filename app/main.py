@@ -191,7 +191,7 @@ from app.security.trusted_networks import (
     client_ip_seen as trusted_network_client_ip,
     is_trusted_network,
 )
-from app.security.honeypot import HoneypotMiddleware
+from app.security.honeypot import HIDDEN_LINK_TRAP_PATH, HoneypotMiddleware
 from app.security.maintenance import MaintenanceMiddleware
 from app.security.oauth_state import (
     DISCOVERED_TENANT_MAX_AGE_SECONDS,
@@ -1012,6 +1012,9 @@ app.add_middleware(HoneypotMiddleware, enabled=settings.honeypot_enabled)
 
 templates = Jinja2Templates(directory=str(templates_config.template_path))
 templates.env.globals["ai_agent_name"] = get_agent_name
+templates.env.globals["honeypot_link_path"] = (
+    HIDDEN_LINK_TRAP_PATH if settings.honeypot_enabled else None
+)
 register_local_time_helpers(templates.env)
 
 

@@ -204,6 +204,16 @@ html {
   pointer-events: auto;
 }
 
+/* Honeypot link for scanners: kept in the DOM, but off-screen and inert. */
+.menu__item--trap {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
