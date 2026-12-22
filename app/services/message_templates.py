@@ -84,11 +84,55 @@ def _resolve_context_value(context: Mapping[str, Any], path: str) -> Any:
     return current
 
 
+class _ContextTokens:
+    """Token lookup for block conditions: holiday tokens, then context paths."""
+
+    __slots__ = ("_context", "_holiday_tokens")
+
+    def __init__(self, context: Mapping[str, Any], holiday_tokens: Mapping[str, Any]) -> None:
+        self._context = context
+        self._holiday_tokens = holiday_tokens
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        if key in self._holiday_tokens:
+            return self._holiday_tokens[key]
+        if not isinstance(key, str):
+            return default
+        value = _resolve_context_value(self._context, key)
+        if value not in (None, ""):
+            return value
+        # A known context field that is blank or missing is false, not its name.
+        first = key.split(".", 1)[0]
+        if isinstance(self._context, Mapping) and first in self._context:
+            return ""
+        return default
+
+
+def _holiday_tokens() -> dict[str, Any]:
+    from app.services import conditional_expressions, holidays
+
+    tokens: dict[str, Any] = dict(holidays.holiday_tokens())
+    tokens[conditional_expressions.HOLIDAY_NAMES_KEY] = [
+        str(record.get("name") or "") for record in holidays.active_holidays()
+    ]
+    return tokens
+
+
 def render_content(content: str, context: Mapping[str, Any], *, escape_html: bool = False) -> str:
-    """Render ``{{ dotted.path }}`` tokens using the supplied context."""
+    """Render ``{{if …}}`` blocks and ``{{ dotted.path }}`` tokens using the supplied context."""
+
+    from app.services import conditional_expressions
+
+    holiday_tokens = _holiday_tokens()
+    content = conditional_expressions.process_blocks(
+        content, _ContextTokens(context, holiday_tokens)
+    )
 
     def replace(match: re.Match[str]) -> str:
-        value = _resolve_context_value(context, match.group(1))
+        name = match.group(1)
+        value = _resolve_context_value(context, name)
+        if value in (None, "") and name.startswith("holiday"):
+            value = holiday_tokens.get(name, "")
         rendered = "" if value is None else str(value)
         return html_escape(rendered, quote=True) if escape_html else rendered
 
@@ -127,6 +171,9 @@ async def render_template_content(
 ) -> tuple[str, str]:
     """Render a stored message template or a caller-provided default."""
 
+    from app.services import holidays
+
+    await holidays.ensure_cache_current()
     template = await get_template_by_slug(slug)
     content = str((template or {}).get("content") or default_content)
     content_type = _normalise_content_type((template or {}).get("content_type") or default_content_type)

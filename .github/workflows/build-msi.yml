@@ -176,6 +176,13 @@ jobs:
           }
           $certificate.Dispose()
 
+      # The MSI does not include the chat app. The tray service downloads this
+      # zip from MyPortal when chat is enabled. build-id.txt hashes what the
+      # chat app is built from, so devices skip releases that did not change it.
+      - name: Package Windows chat app
+        shell: pwsh
+        run: ./chat-shell/package-windows.ps1 -ChatShellDir dist/windows/chat-shell -Output dist/windows/myportal-tray-chat-windows.zip
+
       - name: Build MSI
         shell: pwsh
         env:
@@ -220,9 +227,16 @@ jobs:
             throw "Invalid Authenticode signature on ${installer}: $($signature.StatusMessage)"
           }
           $certificate.Dispose()
+          $sizeMb = [math]::Round((Get-Item $installer).Length / 1MB, 1)
+          Write-Host "Installer size: $sizeMb MB"
+          if ($sizeMb -gt 60) {
+            throw "myportal-tray.msi is $sizeMb MB. Large optional parts such as the chat app must stay out of it."
+          }
 
       - name: Upload MSI to release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
-          files: tray/dist/windows/myportal-tray.msi
+          files: |
+            tray/dist/windows/myportal-tray.msi
+            tray/dist/windows/myportal-tray-chat-windows.zip

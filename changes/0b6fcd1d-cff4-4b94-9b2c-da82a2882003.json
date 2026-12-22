@@ -1,0 +1,7 @@
+{
+  "guid": "0b6fcd1d-cff4-4b94-9b2c-da82a2882003",
+  "occurred_at": "2026-12-22T05:27Z",
+  "change_type": "Improvement",
+  "summary": "The Windows tray installer is much smaller: the chat app is now downloaded from MyPortal only when a company has chat enabled, and again only when it changes.",
+  "content_hash": "db766ff59569be44932a74aad9eebf9bcf5686bffa9177465016263c6936e8c8"
+}

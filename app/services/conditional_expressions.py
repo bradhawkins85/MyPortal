@@ -3,6 +3,11 @@
 Supports syntax like:
 {{if count:asset:bitdefender > 0 then list:asset:bitdefender}}
 {{if count:asset:bitdefender > 0 then list:asset:bitdefender else "No assets"}}
+
+and block conditionals that wrap any amount of content:
+{{if holiday}} ... {{else}} ... {{endif}}
+{{if not holiday}} ... {{endif}}
+{{if holiday.name == "Christmas 2026"}} ... {{endif}}
 """
 from __future__ import annotations
 
@@ -13,6 +18,9 @@ _CONDITIONAL_OPENER_LENGTH = 2
 _CONDITIONAL_CLOSER_LENGTH = 2
 _MAX_CONDITIONAL_LENGTH = 4096
 _COMPARISON_OPERATORS = frozenset({">", "<", ">=", "<=", "==", "!="})
+_MAX_BLOCK_DEPTH = 32
+_ENDIF_KEYWORDS = frozenset({"endif", "end if", "/if"})
+HOLIDAY_NAMES_KEY = "__holiday_names__"
 
 
 def split_comparison(expression: str) -> tuple[str, str, str] | None:
@@ -269,7 +277,17 @@ def _evaluate_condition(condition: str, token_map: dict[str, Any]) -> bool:
     comparison = split_comparison(condition)
     if comparison:
         left_str, operator, right_str = comparison
-        
+
+        names = token_map.get(HOLIDAY_NAMES_KEY)
+        if (
+            left_str == "holiday.name"
+            and operator in {"==", "!="}
+            and isinstance(names, (list, tuple))
+        ):
+            wanted = str(_parse_value(right_str)).strip().casefold()
+            matched = any(str(name).strip().casefold() == wanted for name in names)
+            return matched if operator == "==" else not matched
+
         # Parse and resolve values
         left_val = _parse_value(left_str)
         right_val = _parse_value(right_str)
@@ -368,3 +386,164 @@ def process_conditionals(text: str, token_map: dict[str, Any]) -> str:
         last_index = end
     parts.append(text[last_index:])
     return "".join(parts)
+
+
+def _classify_block_tag(inner: str) -> tuple[str, str | None] | None:
+    """Return ``("if", condition)``, ``("else", None)`` or ``("endif", None)`` for a block tag."""
+
+    stripped = inner.strip()
+    lowered = " ".join(stripped.lower().split())
+    if lowered == "else":
+        return "else", None
+    if lowered in _ENDIF_KEYWORDS:
+        return "endif", None
+    if len(stripped) > 2 and stripped[:2].lower() == "if" and stripped[2].isspace():
+        condition = stripped[2:].strip()
+        if not condition or _find_clause_keyword(condition, "then") >= 0:
+            return None
+        return "if", condition
+    return None
+
+
+def _scan_block_tags(text: str) -> list[tuple[int, int, str, str | None]]:
+    tags: list[tuple[int, int, str, str | None]] = []
+    search_from = 0
+    while True:
+        start = text.find("{{", search_from)
+        if start < 0:
+            break
+        limit = min(
+            len(text),
+            start + _CONDITIONAL_OPENER_LENGTH + _MAX_CONDITIONAL_LENGTH + _CONDITIONAL_CLOSER_LENGTH,
+        )
+        close = text.find("}}", start + 2, limit)
+        if close < 0:
+            search_from = start + 2
+            continue
+        inner = text[start + 2:close]
+        if "{{" in inner:
+            search_from = start + 2
+            continue
+        classified = _classify_block_tag(inner)
+        if classified is not None:
+            tags.append((start, close + 2, classified[0], classified[1]))
+        search_from = close + 2
+    return tags
+
+
+def _match_blocks(
+    tags: list[tuple[int, int, str, str | None]],
+) -> dict[int, tuple[int | None, int]]:
+    """Pair each ``if`` tag index with its optional ``else`` and its ``endif`` index."""
+
+    pairs: dict[int, tuple[int | None, int]] = {}
+    stack: list[list[int | None]] = []
+    too_deep = 0
+    for index, (_, _, kind, _) in enumerate(tags):
+        if kind == "if":
+            if len(stack) < _MAX_BLOCK_DEPTH and not too_deep:
+                stack.append([index, None])
+            else:
+                too_deep += 1
+        elif too_deep:
+            if kind == "endif":
+                too_deep -= 1
+        elif kind == "else":
+            if stack and stack[-1][1] is None:
+                stack[-1][1] = index
+        elif stack:
+            open_index, else_index = stack.pop()
+            pairs[int(open_index)] = (else_index, index)
+    return pairs
+
+
+def _normalise_identifier(value: str) -> str:
+    """Holiday tokens are matched regardless of capitals (``Holiday.Name``)."""
+
+    trimmed = value.strip()
+    lowered = trimmed.lower()
+    if lowered == "holiday" or lowered.startswith("holiday."):
+        return lowered
+    return trimmed
+
+
+def _evaluate_block_condition(condition: str, token_map: Any) -> bool:
+    negate = False
+    trimmed = condition.strip()
+    if len(trimmed) > 4 and trimmed[:3].lower() == "not" and trimmed[3].isspace():
+        negate = True
+        trimmed = trimmed[4:].strip()
+    try:
+        comparison = split_comparison(trimmed)
+        if comparison:
+            left, operator, right = comparison
+            result = _evaluate_condition(
+                f"{_normalise_identifier(left)} {operator} {_normalise_identifier(right)}",
+                token_map,
+            )
+        else:
+            identifier = _normalise_identifier(trimmed)
+            parsed = _parse_value(identifier)
+            quoted = identifier[:1] in {'"', "'"}
+            if isinstance(parsed, str) and not quoted and token_map.get(identifier) is None:
+                # An unknown name (a typo such as "holidays") is never true.
+                result = False
+            else:
+                result = _evaluate_condition(identifier, token_map)
+    except ValueError:
+        result = False
+    return not result if negate else result
+
+
+def find_block_conditions(text: str) -> list[str]:
+    """Conditions of every ``{{if …}}`` block tag, without a leading ``not``."""
+
+    if not text or not isinstance(text, str):
+        return []
+    conditions: list[str] = []
+    for _, _, kind, condition in _scan_block_tags(text):
+        if kind != "if" or not condition:
+            continue
+        if len(condition) > 4 and condition[:3].lower() == "not" and condition[3].isspace():
+            condition = condition[4:].strip()
+        conditions.append(condition)
+    return conditions
+
+
+def process_blocks(text: str, token_map: Any) -> str:
+    """Resolve ``{{if …}} … {{else}} … {{endif}}`` blocks.
+
+    Blocks nest. A condition may start with ``not``. Tags that do not form a
+    complete block (an ``{{if …}}`` without ``{{endif}}``, a stray
+    ``{{else}}``) are left exactly as written.
+    """
+
+    if not text or not isinstance(text, str) or "{{" not in text:
+        return text
+    tags = _scan_block_tags(text)
+    pairs = _match_blocks(tags)
+    if not pairs:
+        return text
+    position_index = {tags[index][0]: index for index in pairs}
+
+    def render(lo: int, hi: int) -> str:
+        parts: list[str] = []
+        cursor = lo
+        for start in sorted(pos for pos in position_index if lo <= pos < hi):
+            if start < cursor:
+                continue
+            open_index = position_index[start]
+            else_index, end_index = pairs[open_index]
+            parts.append(text[cursor:start])
+            open_end = tags[open_index][1]
+            end_start, end_end = tags[end_index][0], tags[end_index][1]
+            if _evaluate_block_condition(str(tags[open_index][3]), token_map):
+                branch_end = tags[else_index][0] if else_index is not None else end_start
+                parts.append(render(open_end, branch_end))
+            elif else_index is not None:
+                parts.append(render(tags[else_index][1], end_start))
+            cursor = end_end
+        parts.append(text[cursor:hi])
+        return "".join(parts)
+
+    return render(0, len(text))

@@ -97,9 +97,7 @@
 
     <!-- Install directory -->
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLDIR" Name="MyPortalTray">
-        <Directory Id="CHATSHELLDIR" Name="chat-shell" />
-      </Directory>
+      <Directory Id="INSTALLDIR" Name="MyPortalTray" />
     </StandardDirectory>
 
     <!-- Registry key written at install time -->
@@ -202,24 +200,23 @@
     </ComponentGroup>
 
     <!--
-      Dedicated chat shell: a minimal Electron app that opens the MyPortal
-      support chat in an isolated window, completely separate from the
-      user's default browser profile.
-
-      The Windows chat shell is intentionally packaged as Electron's unpacked
-      directory output rather than a portable self-extracting EXE. Portable
-      builds unpack EXE/DLL payloads into %TEMP% on every launch; harvesting
-      the unpacked runtime into CHATSHELLDIR keeps those files in the
-      persistent MyPortal Tray install location.
+      The chat app is not in this package: it carries a whole browser engine
+      and made up most of the installer. The tray service downloads it from
+      MyPortal into [INSTALLDIR]chat-app when chat is enabled (see
+      tray/internal/chatapp). Windows Installer removes only files it
+      installed, so the service removes the download on uninstall. Upgrades
+      leave it in place.
     -->
-    <ComponentGroup Id="ChatShellFiles" Directory="CHATSHELLDIR">
-      <Files Include="$(var.BinDir)\chat-shell\**" />
-    </ComponentGroup>
+    <CustomAction Id="RemoveChatApp" FileRef="ServiceExe" ExeCommand="remove-chat-app"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveChatApp" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
 
     <Feature Id="ProductFeature" Title="MyPortal Tray" Level="1">
       <ComponentGroupRef Id="RegistrySettings" />
       <ComponentGroupRef Id="Binaries" />
-      <ComponentGroupRef Id="ChatShellFiles" />
     </Feature>
   </Package>
 </Wix>

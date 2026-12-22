@@ -1345,6 +1345,14 @@
                   <span class="menu__label">Message Templates</span>
                 </a>
               </li>{% endif %}
+              {% if feature_pack_available('holidays') %}<li class="menu__item">
+                <a href="/admin/holidays" {% if current_path.startswith('/admin/holidays') %}aria-current="page"{% endif %}>
+                  <span class="menu__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" focusable="false"><path d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zm12 8H5v10h14zM5 8h14V6H5z"/><path d="M12 11.5l1.1 2.2 2.4.35-1.75 1.7.4 2.4L12 17l-2.15 1.15.4-2.4-1.75-1.7 2.4-.35z"/></svg>
+                  </span>
+                  <span class="menu__label">Holidays</span>
+                </a>
+              </li>{% endif %}
               {% if feature_pack_available('webhooks') %}<li class="menu__item">
                 <a href="/admin/webhooks" {% if current_path.startswith('/admin/webhooks') %}aria-current="page"{% endif %}>
                   <span class="menu__icon" aria-hidden="true">

@@ -204,3 +204,20 @@ async def test_starts_across_a_daylight_saving_change(monkeypatch, day, first_ut
     # every start belongs to that local day, and none is listed under the days around it
     assert all(scheduling.to_local(start, settings.zone).date() == day for start in starts)
     assert not set(starts) & (set(slots[day - timedelta(days=1)]) | set(slots[day + timedelta(days=1)]))
+
+
+@pytest.mark.asyncio
+async def test_open_intervals_fallback_skips_holiday_days(monkeypatch):
+    from app.services import holidays
+
+    monkeypatch.setattr(business_hours, "get_schedule", AsyncMock(return_value=None))
+    monkeypatch.setattr(holidays, "ensure_cache_current", AsyncMock())
+    holidays.set_cache([{"id": 1, "name": "Staff Day", "starts_on": date(2026, 12, 7), "ends_on": date(2026, 12, 7)}])
+    try:
+        intervals = await booking_slots.open_intervals(
+            T(0, day=4), T(0, day=8), scheduling.Settings(timezone="UTC", day_start_hour=9, day_end_hour=17)
+        )
+    finally:
+        holidays.set_cache([])
+    # Fri 4 open; Mon 7 is a holiday.
+    assert intervals == [(T(9, day=4), T(17, day=4))]
