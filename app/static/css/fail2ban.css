@@ -6,7 +6,7 @@
   --f2b-info: var(--color-text-muted);
 }
 
-.f2b > .management__content,
+.f2b .ce-panels,
 .f2b .card {
   min-width: 0;
 }
@@ -91,17 +91,6 @@
 }
 
 .f2b-jail__stats dd { margin: 0; }
-
-.f2b-activity__counts {
-  margin: 0 0 var(--space-gap-base);
-}
-
-.f2b-activity__counts dd { margin: 0; }
-
-.f2b-subheading {
-  margin: var(--space-gap-base) 0 var(--space-gap-tight);
-  font-size: 1rem;
-}
 
 .f2b-detail,
 .f2b code {

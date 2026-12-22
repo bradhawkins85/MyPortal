@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
 {% from "macros/tables.html" import data_table, table_toolbar %}
+{% from "macros/counters.html" import counter_strip %}
 
 {% macro utc(value, fallback="—") -%}
   {%- if value -%}<span data-utc="{{ value }}">{{ value }}</span>{%- else -%}{{ fallback }}{%- endif -%}
@@ -40,17 +41,72 @@
 {% endblock %}
 
 {% block content %}
-<div class="management management--single f2b">
-  <section class="management__content">
+{% set activity = f2b.activity %}
+{% set show_bans = snap.state == "ok" and snap.fail2ban_running %}
+{% set health_problems = f2b.health | selectattr("status", "in", ["danger", "warning"]) | list | length %}
+<div class="f2b ce-workspace" data-ae-workspace data-ae-storage-key="myportal:fail2ban:active-section" data-ae-default="health">
+  <section class="ce-overview" aria-label="Fail2ban at a glance">
+    {% set overview_items = [] %}
+    {% if show_bans %}
+      {% set _ = overview_items.append({"label": "Blocked now", "value": f2b_bans | length, "variant": ("danger" if f2b_bans else "neutral"), "href": "#f2b-bans-section"}) %}
+    {% endif %}
+    {% for item in activity.counts %}
+      {% set _ = overview_items.append({"label": item.label, "value": item.count, "variant": ("success" if item.kind == "login_success" else ("warning" if item.count else "neutral")), "href": "#f2b-activity"}) %}
+    {% endfor %}
+    {% set _ = overview_items.append({"label": "Addresses", "value": activity.addresses, "variant": "info", "href": "#f2b-connections-section"}) %}
+    {{ counter_strip(overview_items, class="ce-overview__stats") }}
+    {% if f2b.log_truncated %}
+    <p class="f2b-note" role="status">The log is too large to read all 24 hours, so this page covers activity since {{ utc(f2b.log_covered_since) }}.</p>
+    {% endif %}
+  </section>
 
-    <section class="card card--panel" aria-labelledby="f2b-health-title">
-      <header class="card__header">
-        <div>
+  <div class="ce-layout">
+    <nav class="ce-nav" aria-label="Fail2ban sections" data-ae-nav>
+      <div class="ce-nav__search">
+        <label class="visually-hidden" for="f2b-nav-search">Find a section</label>
+        <input type="search" id="f2b-nav-search" class="form-input" placeholder="Find a section…" autocomplete="off" data-ae-search>
+      </div>
+      {% set f2b_groups = [
+        ("Protection", [
+          ("health", "f2b-health", "Health", health_problems or "", true),
+          ("jails", "f2b-jails-section", "Jails", f2b.jails | length, f2b.jails | length > 0),
+          ("bans", "f2b-bans-section", "Blocked now", f2b_bans | length if show_bans else "", show_bans),
+        ]),
+        ("Traffic", [
+          ("activity", "f2b-activity", "Busiest addresses", activity.top_addresses | length, true),
+          ("latest", "f2b-latest-events", "Latest events", activity.latest | length, true),
+          ("connections", "f2b-connections-section", "Recent connections", f2b_connections | length, true),
+        ]),
+      ] %}
+      {% for group_label, items in f2b_groups %}
+        {% set visible_items = items | selectattr(4) | list %}
+        {% if visible_items %}
+        <div class="ce-nav__group" data-ae-nav-group>
+          <p class="ce-nav__group-title" id="f2b-nav-group-{{ loop.index }}">{{ group_label }}</p>
+          <ul class="ce-nav__list" aria-labelledby="f2b-nav-group-{{ loop.index }}">
+            {% for key, target, label, count, _visible in visible_items %}
+              <li><a class="ce-nav__link" href="#{{ target }}" data-ae-link="{{ key }}">
+                <span class="ce-nav__label">{{ label }}</span>
+                {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
+              </a></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      {% endfor %}
+      <p class="ce-nav__empty" data-ae-search-empty hidden>No sections match your search.</p>
+    </nav>
+
+    <div class="ce-panels">
+
+    <section class="card card--panel ce-section" id="f2b-health" data-ae-section="health" aria-labelledby="f2b-health-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
           <h2 class="card__title" id="f2b-health-title">Health</h2>
           <p class="card__subtitle">MyPortal logs failed sign-ins and bot scans; Fail2ban reads that log and blocks the sender.</p>
         </div>
       </header>
-      <div class="card__body">
+      <div class="ce-section__body">
         <ul class="f2b-health">
           {% for check in f2b.health %}
           <li class="f2b-health__item f2b-health__item--{{ check.status }}">
@@ -66,14 +122,14 @@
     </section>
 
     {% if f2b.jails %}
-    <section class="card card--panel" aria-labelledby="f2b-jails-title">
-      <header class="card__header">
-        <div>
+    <section class="card card--panel ce-section" id="f2b-jails-section" data-ae-section="jails" aria-labelledby="f2b-jails-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
           <h2 class="card__title" id="f2b-jails-title">Jails</h2>
           <p class="card__subtitle">Each jail watches the log for one kind of event and blocks addresses that break its rule.</p>
         </div>
       </header>
-      <div class="card__body f2b-jails">
+      <div class="ce-section__body f2b-jails">
         {% for jail in f2b.jails %}
         <article class="f2b-jail" aria-labelledby="f2b-jail-{{ loop.index }}">
           <header class="f2b-jail__header">
@@ -105,15 +161,15 @@
     </section>
     {% endif %}
 
-    {% if snap.state == "ok" and snap.fail2ban_running %}
-    <section class="card card--panel" aria-labelledby="f2b-bans-title">
-      <header class="card__header">
-        <div>
+    {% if show_bans %}
+    <section class="card card--panel ce-section" id="f2b-bans-section" data-ae-section="bans" aria-labelledby="f2b-bans-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
           <h2 class="card__title" id="f2b-bans-title">Blocked now</h2>
           <p class="card__subtitle">This page is view only. To unblock an address, run <code>sudo fail2ban-client unban <var>address</var></code> on the server.</p>
         </div>
       </header>
-      <div class="card__body">
+      <div class="ce-section__body">
         {% set ban_columns = [
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
           {"key": "jail", "label": "Jail", "filter_options": "multiple", "width": "16%"},
@@ -145,26 +201,14 @@
     </section>
     {% endif %}
 
-    {% set activity = f2b.activity %}
-    <section class="card card--panel" aria-labelledby="f2b-activity-title">
-      <header class="card__header">
-        <div>
-          <h2 class="card__title" id="f2b-activity-title">Recent activity</h2>
-          <p class="card__subtitle">What MyPortal reported to Fail2ban in the last 24 hours{% if f2b.log_path %}, from <code>{{ f2b.log_path }}</code>{% endif %}.</p>
+    <section class="card card--panel ce-section" id="f2b-activity" data-ae-section="activity" aria-labelledby="f2b-activity-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
+          <h2 class="card__title" id="f2b-activity-title">Busiest addresses</h2>
+          <p class="card__subtitle">Addresses with the most failed sign-ins, scanner traps and unknown pages in the last 24 hours{% if f2b.log_path %}, from <code>{{ f2b.log_path }}</code>{% endif %}.</p>
         </div>
       </header>
-      <div class="card__body">
-        {% if f2b.log_truncated %}
-        <p class="f2b-note" role="status">The log is too large to read all 24 hours, so this page covers activity since {{ utc(f2b.log_covered_since) }}.</p>
-        {% endif %}
-        <dl class="stats-grid f2b-activity__counts">
-          {% for item in activity.counts %}
-          <div class="stat"><dt class="stat__label">{{ item.label }}</dt><dd class="stat__value">{{ item.count }}</dd></div>
-          {% endfor %}
-          <div class="stat"><dt class="stat__label">Addresses</dt><dd class="stat__value">{{ activity.addresses }}</dd></div>
-        </dl>
-
-        <h3 class="f2b-subheading" id="f2b-top-title">Busiest addresses</h3>
+      <div class="ce-section__body">
         {% if activity.top_addresses %}
         {% set top_columns = [
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
@@ -192,8 +236,17 @@
         {% else %}
         <p class="muted">No failed sign-ins or bot scans in the last 24 hours.</p>
         {% endif %}
+      </div>
+    </section>
 
-        <h3 class="f2b-subheading">Latest events</h3>
+    <section class="card card--panel ce-section" id="f2b-latest-events" data-ae-section="latest" aria-labelledby="f2b-latest-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
+          <h2 class="card__title" id="f2b-latest-title">Latest events</h2>
+          <p class="card__subtitle">Each failed sign-in, scanner trap and unknown page MyPortal reported to Fail2ban in the last 24 hours, newest first{% if f2b.log_path %}, from <code>{{ f2b.log_path }}</code>{% endif %}.</p>
+        </div>
+      </header>
+      <div class="ce-section__body">
         {% if activity.latest %}
         {% set latest_columns = [
           {"key": "when", "label": "When", "sort_type": "date", "width": "15%"},
@@ -222,14 +275,14 @@
       </div>
     </section>
 
-    <section class="card card--panel" aria-labelledby="f2b-connections-title">
-      <header class="card__header">
-        <div>
+    <section class="card card--panel ce-section" id="f2b-connections-section" data-ae-section="connections" aria-labelledby="f2b-connections-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
           <h2 class="card__title" id="f2b-connections-title">Recent connections</h2>
           <p class="card__subtitle">Every address in the last 24 hours of the log, listed once, including sign-ins, bot scans and ordinary page and agent requests. Known addresses are the public IPs your tray agents report now; historical ones were reported before; blocked ones are banned by Fail2ban, so filter Known to show or hide them.</p>
         </div>
       </header>
-      <div class="card__body">
+      <div class="ce-section__body">
         {% if f2b_shodan.enabled %}
         <p class="muted">The Shodan column shows saved reputation checks. Choose <strong>Check reputation</strong> in a row's actions to look an address up; each new lookup uses one Shodan credit from the Fail2ban share (<a href="/admin/shodan">credits and settings</a>).</p>
         {% elif f2b_shodan.reason == "switched_off" %}
@@ -332,7 +385,8 @@
       </div>
     </section>
 
-  </section>
+    </div>
+  </div>
 </div>
 
 {% if f2b_shodan.enabled %}
@@ -489,5 +543,6 @@ sudo fail2ban-client reload</code></pre>
 
 {% block scripts %}
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
   <script src="{{ static_url('/static/js/fail2ban.js') }}" defer></script>
 {% endblock %}
