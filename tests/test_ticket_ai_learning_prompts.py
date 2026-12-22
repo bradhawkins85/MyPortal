@@ -145,6 +145,7 @@ async def test_reply_suggestions_use_learning(monkeypatch, captured_context):
         return {"status": "succeeded", "response": "Replace the toner [KB:printer]."}
 
     monkeypatch.setattr(replies_service.ai_consent, "is_ai_allowed_for_ticket", AsyncMock(return_value=True))
+    monkeypatch.setattr(replies_service.tickets_repo, "list_replies", AsyncMock(return_value=[]))
     monkeypatch.setattr(replies_service, "collect_reply_sources", AsyncMock(return_value=[source]))
     monkeypatch.setattr(replies_service.modules_service, "trigger_module", trigger)
     monkeypatch.setattr(replies_service.modules_service, "module_result_succeeded", lambda result: True)

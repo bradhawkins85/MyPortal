@@ -18,6 +18,8 @@ Mirrors the routes that used to live in ``app/main.py``:
 * ``POST /admin/tickets/{ticket_id}/replies``
 * ``POST /admin/tickets/canned-responses``
 * ``POST /admin/tickets/{ticket_id}/suggest-reply``
+* ``POST /admin/tickets/{ticket_id}/rewrite``
+* ``POST /admin/tickets/{ticket_id}/replies/{reply_id}/translate``
 * ``POST /admin/tickets/{ticket_id}/triage/apply``
 * ``POST /admin/tickets/{ticket_id}/triage/dismiss``
 * ``POST /admin/tickets/{ticket_id}/triage/run``
@@ -38,6 +40,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
 
 from app.core.database import db
 from app.core.logging import log_debug, log_error, log_info
@@ -77,7 +80,9 @@ from app.services import tickets as tickets_service
 from app.services import ticket_sms
 from app.services.sms_gate import config as sms_gate_config
 from app.services.sms_gate import ticket_replies as ticket_reply_sms
+from app.services import modules as modules_service
 from app.services import ticket_reply_suggestions as reply_suggestion_service
+from app.services import ticket_writing
 from app.services import ticket_shipment_tracking as shipment_watch_service
 from app.services import message_templates as message_template_service
 from app.services import unbill_tickets as unbill_tickets_service
@@ -826,9 +831,69 @@ async def admin_ticket_automation_history(
         "checks": [encode(row) for row in checks],
     })
 
+class ReplyDraftRequest(BaseModel):
+    """What the drafted reply should do, and how it should sound."""
+
+    kind: Literal["answer", "holding", "questions", "resolved", "follow_up"] = "answer"
+    tone: Literal["friendly", "formal", "brief"] = "friendly"
+
+
+class RewriteRequest(BaseModel):
+    text: str = Field(max_length=20000)
+    change: str = Field(max_length=20)
+    language: str = Field(default="", max_length=8)
+
+
+class TranslateRequest(BaseModel):
+    language: str = Field(default="en", max_length=8)
+
+
+async def _rewritten(ticket: Mapping[str, Any], text: str, change: str, language: str) -> JSONResponse:
+    try:
+        result = await ticket_writing.rewrite(ticket, text, change, language=language)
+    except ticket_writing.WritingError as exc:
+        return JSONResponse(
+            {"detail": ticket_writing.MESSAGES[exc.code]}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
+        )
+    return JSONResponse({"text": result["text"]})
+
+
+async def _ticket_for_technician(ticket_id: int, request: Request) -> Mapping[str, Any]:
+    _, redirect = await _main()._require_helpdesk_page(request)
+    if redirect:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not permitted")
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    return ticket
+
+
+@router.post("/admin/tickets/{ticket_id:int}/rewrite", response_class=JSONResponse)
+async def admin_rewrite_ticket_text(ticket_id: int, request: Request, payload: RewriteRequest):
+    """Make a reply being written clearer, shorter or correct, or translate it."""
+    ticket = await _ticket_for_technician(ticket_id, request)
+    return await _rewritten(ticket, payload.text, payload.change, payload.language)
+
+
+@router.post("/admin/tickets/{ticket_id:int}/replies/{reply_id:int}/translate", response_class=JSONResponse)
+async def admin_translate_ticket_reply(
+    ticket_id: int, reply_id: int, request: Request, payload: TranslateRequest
+):
+    """Translate one message on the ticket; the ticket is not changed."""
+    ticket = await _ticket_for_technician(ticket_id, request)
+    reply = await tickets_repo.get_reply_by_id(reply_id)
+    if not reply or int(reply.get("ticket_id") or 0) != ticket_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
+    text = modules_service._ai_prompt_ticket_text(reply.get("body"), limit=ticket_writing.MAX_TEXT)
+    return await _rewritten(ticket, text, "translate", payload.language)
+
+
 @router.post("/admin/tickets/{ticket_id:int}/suggest-reply", response_class=JSONResponse)
-async def admin_suggest_ticket_reply(ticket_id: int, request: Request):
-    """Draft a reply from stored DIRECT_MATCH/KNOWN_ISSUE resolutions for review."""
+async def admin_suggest_ticket_reply(
+    ticket_id: int, request: Request, options: ReplyDraftRequest | None = None
+):
+    """Draft a reply from the conversation and any linked known fix, for review."""
+    options = options or ReplyDraftRequest()
     main_module = _main()
     current_user, redirect = await main_module._require_helpdesk_page(request)
     if redirect:
@@ -841,6 +906,8 @@ async def admin_suggest_ticket_reply(ticket_id: int, request: Request):
             ticket,
             user=current_user,
             memberships=getattr(request.state, "available_companies", None) or [],
+            kind=options.kind,
+            tone=options.tone,
         )
     except reply_suggestion_service.ReplySuggestionError as exc:
         # Log the underlying cause server-side and return a generic message so

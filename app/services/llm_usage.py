@@ -140,6 +140,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.ticket_reply_suggestions", "suggest_reply"),),
     ),
     LLMFeature(
+        "ticket_writing", "Rewriting and translation",
+        "Makes a technician's reply clearer or shorter, and translates ticket messages.",
+        callers=(("app.services.ticket_writing", "rewrite"),),
+    ),
+    LLMFeature(
         "ai_rename_ticket", "AI rename ticket",
         "Automation action that rewrites ticket subjects.",
         callers=(("app.services.modules", "_invoke_ai_rename_ticket"),),

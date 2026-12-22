@@ -28,7 +28,7 @@ from .portal_routes import router as portal_router
 
 PACK = FeaturePack(
     slug="tickets",
-    version="1.12.4",
+    version="1.13.0",
     routers=(portal_router, admin_router),
 )
 

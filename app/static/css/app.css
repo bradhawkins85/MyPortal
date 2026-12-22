@@ -14356,6 +14356,38 @@ a.service-card__ai-icon:hover {
   font-size: 0.84rem;
 }
 
+.ticket-ai-writer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-gap-base);
+  margin-bottom: var(--space-gap-base);
+}
+.ticket-ai-writer__field { display: grid; gap: var(--space-gap-tight); }
+.ticket-ai-writer__menu { position: relative; }
+.ticket-ai-writer__menu > summary { list-style: none; cursor: pointer; }
+.ticket-ai-writer__menu > summary::-webkit-details-marker { display: none; }
+.ticket-ai-writer__panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+  min-width: 14rem;
+  padding: var(--space-gap-base);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--hf-shadow-md);
+  z-index: 20;
+}
+.ticket-ai-writer__panel .button { justify-content: flex-start; }
+.timeline__translation {
+  margin-top: var(--space-gap-tight);
+  padding: var(--space-gap-base);
+  border-left: 3px solid var(--color-border);
+  white-space: pre-wrap;
+}
 .ticket-reply-suggestion { padding: 0.65rem 0.8rem; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 0.55rem; font-size: 0.84rem; }
 .ticket-reply-suggestion__status { margin: 0; }
 .ticket-reply-suggestion__status[hidden] { display: none; }

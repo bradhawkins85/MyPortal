@@ -13291,7 +13291,7 @@ async def _render_ticket_detail(
         except Exception as exc:
             log_error("Failed to load linked chat room for ticket", ticket_id=ticket_id, error=str(exc))
 
-    from app.services import ai_consent
+    from app.services import ai_consent, ticket_reply_suggestions, ticket_writing
 
     ticket_ai_opted_out = not await ai_consent.is_ai_allowed_for_ticket(ticket)
     ticket_triage_view = None
@@ -13328,12 +13328,11 @@ async def _render_ticket_detail(
         "ticket_expense_total": ticket_expense_total,
         "ticket_related_auto_scan": False,
         "ticket_related_items": ticket_related_items,
-        "ticket_suggest_reply_available": not ticket_ai_opted_out and any(
-            item.get("available")
-            and item.get("relationship_type") in {"DIRECT_MATCH", "KNOWN_ISSUE"}
-            and item.get("type") in {"knowledge_base", "tickets"}
-            for item in ticket_related_items
-        ),
+        "ticket_suggest_reply_available": not ticket_ai_opted_out,
+        "ticket_reply_kinds": ticket_reply_suggestions.REPLY_KINDS,
+        "ticket_reply_tones": ticket_reply_suggestions.TONES,
+        "ticket_text_changes": ticket_writing.CHANGES,
+        "ticket_text_languages": ticket_writing.LANGUAGES,
         "ticket_triage": ticket_triage_view,
         "ticket_labour_types": labour_types,
         "ticket_billable_minutes": total_billable_minutes,

@@ -52,6 +52,7 @@ INTERACTIVE_FEATURES = frozenset({
     "agent_lookups",
     "agent_follow_up",
     "ticket_reply_suggestions",
+    "ticket_writing",
     "ticket_time_entry_drafts",
     "knowledge_base_search",
     "reporting_ai_query",
@@ -64,6 +65,7 @@ INTERACTIVE_FEATURES = frozenset({
 DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
+    "ticket_writing": FAST,
     "agent_actions": FAST,
     "agent_lookups": FAST,
     "agent_follow_up": FAST,
