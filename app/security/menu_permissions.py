@@ -118,6 +118,7 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
     MenuPermission("menu.admin.backup_history", "Backup History", "Administration", "Access backup history.", admin_only=True),
     MenuPermission("menu.admin.backup_summary", "Backup Summary", "Administration", "Access backup summary.", admin_only=True),
     MenuPermission("menu.admin.message_templates", "Message Templates", "Administration", "Manage message templates.", admin_only=True),
+    MenuPermission("menu.admin.holidays", "Holidays", "Administration", "Manage holiday closure periods used by message templates and bookings.", admin_only=True),
     MenuPermission("menu.admin.forms", "Forms administration", "Administration", "Manage forms and their company and user assignments.", admin_only=True),
     MenuPermission("menu.admin.tag_exclusions", "AI tag exclusions", "Administration", "Manage ticket and knowledge-base AI tag exclusions.", admin_only=True),
     MenuPermission("menu.admin.tag_synonyms", "AI tag synonyms", "Administration", "Merge variant ticket and knowledge-base AI tags into canonical tags.", admin_only=True),

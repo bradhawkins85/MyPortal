@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+
+{% block header_title %}Holidays{% endblock %}
+
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "+ Add holiday", "variant": "primary", "attrs": {"data-hol-add": "", "aria-haspopup": "dialog", "aria-controls": "hol-modal"}},
+    {"label": "Message templates", "type": "link", "href": "/admin/message-templates"},
+    {"label": "Business hours", "type": "link", "href": "/admin/business-hours"}
+  ]) }}
+{% endblock %}
+
+{% macro holiday_row(item, group) -%}
+  <li class="hol-item" data-hol-item data-hol-search="{{ item.name | lower }}">
+    <div class="hol-item__main">
+      <h3 class="hol-item__name">{{ item.name }}</h3>
+      <p class="hol-item__dates">
+        {% if item.days == 1 %}{{ item.starts_label }}{% else %}{{ item.starts_label }} – {{ item.ends_label }}{% endif %}
+      </p>
+      <ul class="hol-item__chips" aria-label="Summary">
+        {% if group == 'current' %}<li><span class="status status--warning">Closed now</span></li>{% endif %}
+        <li><span class="hol-chip">Closed {{ item.days }} day{{ '' if item.days == 1 else 's' }}</span></li>
+        {% if group != 'past' %}<li><span class="hol-chip hol-chip--accent">Reopens {{ item.reopens_label }}</span></li>{% endif %}
+      </ul>
+    </div>
+    <details class="hol-menu" data-floating-menu>
+      <summary class="button button--ghost button--small" aria-label="Actions for {{ item.name }}">Actions <span aria-hidden="true">▾</span></summary>
+      <div class="hol-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ item.name }}">
+        <button type="button" class="hol-menu__item" role="menuitem" data-hol-edit
+                data-id="{{ item.id }}" data-name="{{ item.name }}"
+                data-starts="{{ item.starts_on.isoformat() }}" data-ends="{{ item.ends_on.isoformat() }}"
+                aria-haspopup="dialog" aria-controls="hol-modal">Edit</button>
+        <button type="button" class="hol-menu__item" role="menuitem" data-hol-duplicate
+                data-name="{{ item.name }}"
+                data-starts="{{ item.starts_on.isoformat() }}" data-ends="{{ item.ends_on.isoformat() }}"
+                aria-haspopup="dialog" aria-controls="hol-modal">Duplicate</button>
+        <form method="post" action="/admin/holidays/{{ item.id }}/delete" class="hol-menu__form"
+              data-confirm="Delete {{ item.name }}? Message templates stop treating these days as a holiday."
+              onsubmit="return window.confirm(this.dataset.confirm);">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="hol-menu__item hol-menu__item--danger" role="menuitem">Delete</button>
+        </form>
+      </div>
+    </details>
+  </li>
+{%- endmacro %}
+
+{% block content %}
+<div class="hol-workspace" data-hol-workspace>
+  <section class="card card--panel" aria-labelledby="hol-overview-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="hol-overview-title">When you're closed</h2>
+        <p class="card__subtitle">Add the periods your business is closed. Customers can't book time with technicians on these days, and message templates can change what they say. Clients' own business hours are not affected.</p>
+      </div>
+      {% if holiday_groups.current %}
+        <span class="status status--warning" role="status">Closed today · {{ holiday_groups.current[0].name }}</span>
+      {% else %}
+        <span class="status status--success" role="status">Open today · {{ holiday_today_label }}</span>
+      {% endif %}
+    </div>
+    <div class="card__body">
+      <dl class="hol-stats">
+        <div><dt>Closed now</dt><dd>{{ holiday_groups.current | length }}</dd></div>
+        <div><dt>Upcoming</dt><dd>{{ holiday_groups.upcoming | length }}</dd></div>
+        <div><dt>Past</dt><dd>{{ holiday_groups.past | length }}</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="hol-list-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="hol-list-title">Holidays</h2>
+        <p class="card__subtitle">Each holiday covers its first and last closed day, in the portal's time zone.</p>
+      </div>
+      {% if holiday_total %}
+        <label class="hol-search">
+          <span class="visually-hidden">Find a holiday</span>
+          <input class="form-input" type="search" placeholder="Find a holiday…" data-hol-search-input />
+        </label>
+      {% endif %}
+    </div>
+    <div class="card__body">
+      {% if not holiday_total %}
+        <div class="hol-empty">
+          <p><strong>No holidays yet.</strong> Add the periods your business is closed, like Christmas, and message templates can mention them automatically.</p>
+          <button type="button" class="button" data-hol-add aria-haspopup="dialog" aria-controls="hol-modal">+ Add your first holiday</button>
+        </div>
+      {% else %}
+        {% for group, heading in [('current', 'Closed now'), ('upcoming', 'Upcoming'), ('past', 'Past')] %}
+          {% set items = holiday_groups[group] %}
+          {% if items %}
+            {% if group == 'past' %}<details class="hol-group hol-group--past" data-hol-group>
+              <summary class="hol-group__title">{{ heading }} <span class="hol-group__count">{{ items | length }}</span></summary>
+            {% else %}<div class="hol-group" data-hol-group>
+              <h3 class="hol-group__title">{{ heading }} <span class="hol-group__count">{{ items | length }}</span></h3>
+            {% endif %}
+              <ul class="hol-list">
+                {% for item in items %}{{ holiday_row(item, group) }}{% endfor %}
+              </ul>
+            {% if group == 'past' %}</details>{% else %}</div>{% endif %}
+          {% endif %}
+        {% endfor %}
+        <p class="hol-no-results" data-hol-no-results hidden role="status" aria-live="polite">No holidays match your search.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="hol-help-title">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title" id="hol-help-title">Using holidays in message templates</h2>
+        <p class="card__subtitle">Add these checks to any template body. Templates without them don't change.</p>
+      </div>
+    </div>
+    <div class="card__body">
+      <dl class="hol-help">
+        <div><dt>Say something different while you're closed</dt><dd><code>{% raw %}{{if holiday}}Our office is closed until {{holiday.reopens}}.{{else}}We'll reply within one business day.{{endif}}{% endraw %}</code></dd></div>
+        <div><dt>Add a message for one holiday</dt><dd><code>{% raw %}{{if holiday.name == "Christmas 2026"}}Merry Christmas from the team!{{endif}}{% endraw %}</code></dd></div>
+        <div><dt>Hide a part while you're closed</dt><dd><code>{% raw %}{{if not holiday}}Call us on 1300 000 000.{{endif}}{% endraw %}</code></dd></div>
+        <div><dt>Values you can insert</dt><dd><code>{% raw %}{{holiday.name}}{% endraw %}</code>, <code>{% raw %}{{holiday.starts}}{% endraw %}</code>, <code>{% raw %}{{holiday.ends}}{% endraw %}</code>, <code>{% raw %}{{holiday.reopens}}{% endraw %}</code></dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <noscript>
+    <section class="card card--panel">
+      <div class="card__header"><h2 class="card__title">Add a holiday</h2></div>
+      <div class="card__body">
+        <form method="post" action="/admin/holidays" class="form">
+          {% include "partials/csrf.html" %}
+          <div class="form-field"><label class="form-label" for="hol-ns-name">Name</label>
+            <input class="form-input" id="hol-ns-name" name="name" maxlength="{{ holiday_max_name_length }}" required /></div>
+          <div class="form-field"><label class="form-label" for="hol-ns-starts">First closed day</label>
+            <input class="form-input" type="date" id="hol-ns-starts" name="startsOn" required /></div>
+          <div class="form-field"><label class="form-label" for="hol-ns-ends">Last closed day</label>
+            <input class="form-input" type="date" id="hol-ns-ends" name="endsOn" required /></div>
+          <div class="form-actions"><button class="button" type="submit">Add holiday</button></div>
+        </form>
+      </div>
+    </section>
+  </noscript>
+
+  <div class="modal hol-modal" id="hol-modal" role="dialog" aria-modal="true" aria-labelledby="hol-modal-title" hidden>
+    <form class="modal__panel hol-editor" method="post" action="/admin/holidays" data-hol-form novalidate>
+      {% include "partials/csrf.html" %}
+      <header class="modal__header">
+        <div>
+          <p class="hol-editor__eyebrow">Holiday</p>
+          <h2 class="modal__title" id="hol-modal-title" data-hol-title>Add holiday</h2>
+          <p class="hol-editor__subtitle">The days your business is closed, first and last day included.</p>
+        </div>
+        <button type="button" class="modal__close" data-hol-close aria-label="Close holiday editor"></button>
+      </header>
+      <div class="modal__body hol-editor__body">
+        <div class="hol-editor__main">
+          <div class="form-field">
+            <label class="form-label" for="hol-name">Name</label>
+            <input class="form-input" id="hol-name" name="name" maxlength="{{ holiday_max_name_length }}" placeholder="Christmas 2026" data-hol-name required />
+            <p class="form-help">Templates can check for this exact name, e.g. <code>{% raw %}{{if holiday.name == "Christmas 2026"}}{% endraw %}</code>.</p>
+          </div>
+          <div class="hol-editor__dates">
+            <div class="form-field">
+              <label class="form-label" for="hol-starts">First closed day</label>
+              <input class="form-input" type="date" id="hol-starts" name="startsOn" data-hol-starts required />
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="hol-ends">Last closed day</label>
+              <input class="form-input" type="date" id="hol-ends" name="endsOn" data-hol-ends required />
+            </div>
+          </div>
+          <p class="form-error" data-hol-error role="alert" hidden></p>
+        </div>
+        <aside class="hol-editor__aside" aria-label="Preview">
+          <p class="hol-editor__aside-title">Preview</p>
+          <p class="hol-preview" data-hol-preview role="status" aria-live="polite">Choose the first and last closed days.</p>
+          <p class="hol-editor__aside-note">Customers can't book on these days. Client business hours stay as they are.</p>
+        </aside>
+      </div>
+      <footer class="modal__footer hol-editor__footer">
+        <button type="submit" class="button button--danger" data-hol-delete formaction="" formnovalidate hidden>Delete</button>
+        <span class="hol-editor__spacer"></span>
+        <button type="button" class="button button--ghost" data-hol-close>Cancel</button>
+        <button type="submit" class="button" data-hol-save>Save holiday</button>
+      </footer>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ static_url('/static/js/holidays_admin.js') }}" defer></script>
+{% endblock %}

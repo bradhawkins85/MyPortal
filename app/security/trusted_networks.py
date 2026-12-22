@@ -60,6 +60,7 @@ DEFAULT_RESTRICTED_PATHS: tuple[str, ...] = (
     "/admin/service-status",
     "/admin/custom-forms",
     "/admin/message-templates",
+    "/admin/holidays",
     "/admin/knowledge-base",
     "/admin/business-continuity-plans",
     "/admin/compliance-checks",

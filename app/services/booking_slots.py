@@ -73,11 +73,15 @@ async def open_intervals(start: datetime, end: datetime, settings: "Settings") -
                 break
             intervals.append((max(interval_start, start), min(interval_end, end)))
         return intervals
+    from app.services import holidays
+
+    await holidays.ensure_cache_current()
+    closed_days = holidays.holiday_dates()
     zone = settings.zone
     day = start.replace(tzinfo=timezone.utc).astimezone(zone).date() - timedelta(days=1)
     last = end.replace(tzinfo=timezone.utc).astimezone(zone).date()
     while day <= last:
-        if day.weekday() < 5:
+        if day.weekday() < 5 and day not in closed_days:
             local_start = datetime.combine(day, time(settings.day_start_hour), tzinfo=zone)
             local_end = (datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
                          if settings.day_end_hour >= 24 else datetime.combine(day, time(settings.day_end_hour), tzinfo=zone))

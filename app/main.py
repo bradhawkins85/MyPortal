@@ -673,6 +673,12 @@ async def _load_message_template_cache() -> None:
         await message_templates_service.preload_cache()
     except Exception as exc:  # pragma: no cover - defensive logging
         logger.error("Failed to preload message templates", error=str(exc))
+    try:
+        from app.services import holidays as holidays_service
+
+        await holidays_service.refresh_cache()
+    except Exception as exc:  # pragma: no cover - defensive logging
+        logger.error("Failed to preload holidays", error=str(exc))
 
 
 @app.on_event("startup")
