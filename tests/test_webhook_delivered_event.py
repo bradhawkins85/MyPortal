@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import httpx
@@ -179,3 +180,47 @@ async def test_a_waiting_staff_workflow_keeps_the_loop_guard(queue, sent, monkey
     await webhook_monitor.process_pending_events()
     assert chains == [(5,)] and sent[0][2] == (5,)
     assert automation_dispatch.automation_chain.get() == ()
+
+
+@pytest.mark.parametrize("held_by", ["a restart", "business hours"])
+async def test_a_run_saved_for_later_keeps_the_loop_guard(monkeypatch, held_by):
+    """An automation that waited still knows which automations led to it."""
+
+    saved, chains = [], []
+    record = {"id": 5, "name": "Notify", "status": "active", "trigger_filters": None}
+
+    async def save(**fields):
+        saved.append(json.loads(json.dumps({"id": 1, **fields}, default=str)))
+
+    async def run(automation, *, context=None, **_):
+        chains.append((automation_dispatch.automation_chain.get(), context))
+        return {"status": "succeeded"}
+
+    hours = automations.business_hours_repo
+    monkeypatch.setattr(hours, "create_deferred_run", save)
+    monkeypatch.setattr(hours, "list_stale_deferred_runs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(hours, "list_due_deferred_runs", AsyncMock(side_effect=lambda *a, **k: saved))
+    monkeypatch.setattr(hours, "claim_deferred_run", AsyncMock(return_value=True))
+    monkeypatch.setattr(hours, "finish_deferred_run", AsyncMock())
+    monkeypatch.setattr(automations.automation_repo, "get_automation", AsyncMock(return_value=record))
+    monkeypatch.setattr(automations.automation_repo, "list_event_automations", AsyncMock(
+        side_effect=lambda key: [record] if key == "webhook.delivered" else []
+    ))
+    monkeypatch.setattr(automations, "_execute_automation", run)
+    # Nothing starts by itself, as when MyPortal is stopping.
+    monkeypatch.setattr(automations, "_schedule_background_execution", lambda coro, **_: coro.close())
+    later = datetime.now(timezone.utc) + timedelta(hours=9)
+    gate = {"action": "pause", "run_after": later} if held_by == "business hours" else None
+    monkeypatch.setattr(automations.business_hours_service, "automation_gate", AsyncMock(return_value=gate))
+
+    with automation_dispatch.continue_chain((8,)):
+        await automations.handle_event("webhook.delivered", {"webhook": {"id": 3}})
+    for batch in list(automations._EVENT_BATCHES):
+        automations._EVENT_BATCHES.discard(batch)
+        for automation in batch.waiting:
+            await automations._save_unstarted_run(automation, batch)
+    assert len(saved) == 1
+
+    automations.business_hours_service.automation_gate.return_value = None
+    assert await automations.process_deferred_runs() == 1
+    assert chains == [((8,), {"webhook": {"id": 3}})]

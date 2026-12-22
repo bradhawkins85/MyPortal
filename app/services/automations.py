@@ -96,6 +96,7 @@ class _EventBatch:
     event_key: str
     context: Mapping[str, Any] | None
     waiting: list[Mapping[str, Any]]
+    chain: tuple[int, ...] = ()
 
 
 _RUNS_IN_PROGRESS: set[_RunInProgress] = set()
@@ -271,6 +272,7 @@ AUTOMATION_AUDIT_AUTHOR = "Automation"
 # from separate actions in the same run are never collapsed together.
 _audit_run_id: ContextVar[str | None] = ContextVar("automation_audit_run_id", default=None)
 _automation_chain = automation_dispatch.automation_chain
+_SAVED_CHAIN_KEY = "_automation_chain"
 MAX_AUTOMATION_CHAIN_DEPTH = 5
 AUTOMATION_AUDIT_REFERENCE_PREFIX = tickets_repo.AUTOMATION_AUDIT_REFERENCE_PREFIX
 _AUDITED_ACTION_STATUSES = {"succeeded", "failed", "deferred"}
@@ -1419,7 +1421,7 @@ async def _apply_business_hours_gate(
                 event_name=event_name,
                 company_id=gate.get("company_id"),
                 ticket_id=business_hours_service.ticket_id_from_context(context),
-                context=context,
+                context=_context_to_save(context, _automation_chain.get()),
                 run_after=run_after,
             )
         except Exception as exc:
@@ -2762,6 +2764,14 @@ async def stop_running_automations(grace_seconds: float = _STOP_GRACE_SECONDS) -
             await _save_unstarted_run(automation, batch)
 
 
+def _context_to_save(
+    context: Mapping[str, Any] | None, chain: Sequence[int]
+) -> Mapping[str, Any] | None:
+    """Keep the loop guard with a run that starts later."""
+
+    return {**(context or {}), _SAVED_CHAIN_KEY: list(chain)} if chain else context
+
+
 async def _save_unstarted_run(
     automation: Mapping[str, Any], batch: _EventBatch
 ) -> None:
@@ -2775,7 +2785,7 @@ async def _save_unstarted_run(
             event_name=batch.event_key,
             company_id=int(company_id) if company_id else None,
             ticket_id=business_hours_service.ticket_id_from_context(batch.context),
-            context=batch.context,
+            context=_context_to_save(batch.context, batch.chain),
             run_after=datetime.now(timezone.utc),
         )
     except Exception as exc:
@@ -2814,7 +2824,8 @@ async def process_deferred_runs(limit: int = 50) -> int:
             )
             continue
         raw_context = run.get("context")
-        context = raw_context if isinstance(raw_context, Mapping) else None
+        context = dict(raw_context) if isinstance(raw_context, Mapping) else None
+        chain = context.pop(_SAVED_CHAIN_KEY, ()) if context else ()
         gate = await business_hours_service.automation_gate(automation, context, at=now)
         if gate is not None:
             run_after = gate.get("run_after")
@@ -2831,8 +2842,9 @@ async def process_deferred_runs(limit: int = 50) -> int:
             context.pop("business_hours", None)
             context = await _attach_business_hours_context(context)
         try:
-            async with _deferred_run_in_progress(run_id):
-                result = await _execute_automation(automation, context=context or {})
+            with automation_dispatch.continue_chain(chain):
+                async with _deferred_run_in_progress(run_id):
+                    result = await _execute_automation(automation, context=context or {})
         except Exception as exc:  # pragma: no cover - defensive guard
             await business_hours_repo.finish_deferred_run(
                 run_id, status="failed", error_message=str(exc)
@@ -2971,7 +2983,9 @@ async def handle_event(
         )
         return []
 
-    batch = _EventBatch(event_key=event_key, context=context, waiting=[])
+    batch = _EventBatch(
+        event_key=event_key, context=context, waiting=[], chain=_automation_chain.get()
+    )
     matched: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
 
