@@ -42,8 +42,7 @@
         <h2 class="card__title">Active MyPortal users</h2>
         <p class="card__description">Review active portal accounts, record AI opt-out and anonymisation requests received by email or phone, and remove access that is no longer needed.</p>
         {% if users %}
-          {% set first = (user_paging.page - 1) * user_paging.page_size + 1 %}
-          <p class="card__description">Showing {{ '{:,}'.format(first) }}–{{ '{:,}'.format(first + users|length - 1) }} of {{ '{:,}'.format(user_paging.total) }}{% if user_filters.q %} matching “{{ user_filters.q }}”{% endif %}.</p>
+          <p class="card__description">Showing {{ '{:,}'.format(user_paging.first) }}–{{ '{:,}'.format(user_paging.last) }} of {{ '{:,}'.format(user_paging.total) }}{% if user_filters.q %} matching “{{ user_filters.q }}”{% endif %}.</p>
         {% endif %}
       </div>
     </header>

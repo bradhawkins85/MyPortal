@@ -942,6 +942,7 @@ def _render_webhooks(**context) -> str:
         "webhook_direction": "",
         "webhook_paging": {
             "page": 1, "page_size": 50, "total": len(context.get("events", [])), "total_pages": 1,
+            "first": 1, "last": len(context.get("events", [])),
             "page_sizes": (25, 50, 100, 200), "base_url": "/admin/webhooks?sort=updated&order=desc",
         },
         "webhook_sort": {

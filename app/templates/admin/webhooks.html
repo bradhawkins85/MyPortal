@@ -91,9 +91,8 @@
     <div>
       <h2 class="card__title" id="webhook-log-title">{{ 'Dead-letter queue' if webhook_status == 'failed' else 'Delivery log' }}</h2>
       {% set total = webhook_paging.total %}
-      {% set first = (webhook_paging.page - 1) * webhook_paging.page_size + 1 %}
       <p class="card__subtitle">
-        {%- if total %}Showing {{ '{:,}'.format(first) }}–{{ '{:,}'.format(first + events|length - 1) }} of {{ '{:,}'.format(total) }}{% else %}No{% endif %} {{ whm_status_labels.get(webhook_status, '')|lower ~ ' ' if webhook_status }}webhook event{{ 's' if total != 1 }}{% if webhook_search %} matching “{{ webhook_search }}”{% endif %}.
+        {%- if total %}Showing {{ '{:,}'.format(webhook_paging.first) }}–{{ '{:,}'.format(webhook_paging.last) }} of {{ '{:,}'.format(total) }}{% else %}No{% endif %} {{ whm_status_labels.get(webhook_status, '')|lower ~ ' ' if webhook_status }}webhook event{{ 's' if total != 1 }}{% if webhook_search %} matching “{{ webhook_search }}”{% endif %}.
         {%- if webhook_status == 'failed' %} Inspect attempts, retry failures and track recovery from one place.{% endif %}</p>
     </div>
   </header>

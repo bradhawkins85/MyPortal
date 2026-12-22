@@ -595,7 +595,7 @@ def test_users_page_asks_for_one_filtered_page(world, users_page, client):
     filters = {"search": "a&b", "microsoft_linked": True, "ai_opt_out": True}
     assert users_page["count"] == filters
     assert users_page["list"] == {**filters, "limit": 25, "offset": 25, "sort": "company", "descending": True}
-    assert "Showing 26–29 of 120 matching “a&amp;b”" in html
+    assert "Showing 26–50 of 120 matching “a&amp;b”" in html
     assert "Page 2 of 5" in html
     assert 'data-column-key="company" aria-sort="descending"' in html
     # Every row action returns to this page of this search.

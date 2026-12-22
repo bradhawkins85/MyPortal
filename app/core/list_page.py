@@ -66,6 +66,9 @@ class ListPage:
         return {
             "page": self.page, "page_size": self.page_size, "page_sizes": PAGE_SIZES,
             "total": self.total, "total_pages": self.total_pages,
+            # Positions of the first and last rows shown.
+            "first": (self.page - 1) * self.page_size + 1,
+            "last": min(self.page * self.page_size, self.total),
             "base_url": f"{self.path}?{base}",
         }
 

@@ -125,6 +125,7 @@ def test_webhook_page_loads_one_page_of_the_filtered_log(monkeypatch):
     )
     extra = render.await_args.kwargs["extra"]
     assert (extra["webhook_paging"]["page"], extra["webhook_paging"]["total_pages"]) == (2, 6)
+    assert (extra["webhook_paging"]["first"], extra["webhook_paging"]["last"]) == (26, 50)
     # Links keep the filters, encoded.
     query = "q=time+%26+out&status=failed&direction=incoming"
     assert extra["webhook_paging"]["base_url"] == f"/admin/webhooks?{query}&sort=name&order=asc"
@@ -141,6 +142,7 @@ def test_webhook_page_ignores_choices_it_does_not_offer(monkeypatch):
         status=None, direction=None, search="", limit=50, offset=50, sort="updated", descending=True
     )
     assert render.await_args.kwargs["extra"]["webhook_paging"]["page"] == 2
+    assert render.await_args.kwargs["extra"]["webhook_paging"]["last"] == 60
 
 
 def test_webhook_template_leaves_filtering_and_sorting_to_the_server():
