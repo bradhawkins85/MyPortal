@@ -108,3 +108,13 @@ def test_service_worker_serves_only_the_requested_asset_revision():
     assert 'ignoreSearch' not in first_lookup.split(';', 1)[0]
     assert "url.searchParams.has('v')" in fetch_handler
     assert 'skipWaiting' in source.split('async function installRelease', 1)[1].split('\n}\n', 1)[0]
+
+
+def test_robots_txt_disallows_all_crawling():
+    with TestClient(app) as client:
+        response = client.get('/robots.txt')
+
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/plain')
+    assert response.text == 'User-agent: *\nDisallow: /\n'
+    assert response.headers['X-Robots-Tag'] == 'noindex, nofollow'

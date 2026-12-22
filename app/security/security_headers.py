@@ -16,6 +16,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
 
+#: MyPortal is a private portal: no page, file or API response belongs in a
+#: search index. Routes that already set a stricter value keep it.
+ROBOTS_TAG = "noindex, nofollow"
+
 
 class SecurityHeadersMiddleware:
     """Add security headers to all HTTP responses.
@@ -27,6 +31,8 @@ class SecurityHeadersMiddleware:
     - Referrer-Policy: Control referrer information leakage
     - Permissions-Policy: Disable sensitive browser features
     - Strict-Transport-Security: Enforce HTTPS connections (when TLS is enabled)
+    - X-Robots-Tag: Keep every response out of search indexes (also sent on
+      exempt paths such as static files and uploads)
     """
 
     def __init__(
@@ -44,11 +50,19 @@ class SecurityHeadersMiddleware:
         self._get_extra_connect_sources = get_extra_connect_sources
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        # Skip security headers for exempted paths (e.g., static files)
-        if scope["type"] != "http" or any(
-            scope.get("path", "").startswith(prefix) for prefix in self.exempt_paths
-        ):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+
+        # Exempted paths (e.g., static files) skip the page security headers
+        # but are still kept out of search indexes.
+        if any(scope.get("path", "").startswith(prefix) for prefix in self.exempt_paths):
+            async def send_with_robots_tag(message: Message) -> None:
+                if message["type"] == "http.response.start":
+                    MutableHeaders(scope=message).setdefault("X-Robots-Tag", ROBOTS_TAG)
+                await send(message)
+
+            await self.app(scope, receive, send_with_robots_tag)
             return
 
         request = Request(scope)
@@ -188,6 +202,9 @@ class SecurityHeadersMiddleware:
         # X-XSS-Protection: Legacy header for older browsers
         # Modern browsers use CSP instead, but this provides defense in depth
         headers["X-XSS-Protection"] = "1; mode=block"
+
+        # X-Robots-Tag: Keep the private portal out of search indexes
+        headers.setdefault("X-Robots-Tag", ROBOTS_TAG)
 
     def _is_request_https(self, request: Request) -> bool:
         """Return True when the incoming request is (or was proxied as) HTTPS.

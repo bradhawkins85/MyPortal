@@ -348,3 +348,41 @@ def test_csp_source_validation():
     assert middleware._is_valid_csp_source("ftp://example.com") is False  # Only HTTP/HTTPS allowed
     assert middleware._is_valid_csp_source("") is False
     assert middleware._is_valid_csp_source(None) is False
+
+
+def test_robots_tag_keeps_pages_out_of_search_indexes(test_app):
+    """Every page carries a noindex X-Robots-Tag."""
+    client = TestClient(test_app)
+    response = client.get("/test")
+
+    assert response.headers["X-Robots-Tag"] == "noindex, nofollow"
+
+
+def test_robots_tag_sent_on_exempt_static_paths(test_app):
+    """Exempt paths (static files, uploads) are still kept out of indexes."""
+    client = TestClient(test_app)
+    response = client.get("/static/test.css")
+
+    assert response.status_code == 200
+    assert response.headers["X-Robots-Tag"] == "noindex, nofollow"
+    assert "Content-Security-Policy" not in response.headers
+
+
+def test_robots_tag_keeps_stricter_route_value():
+    """A route's own stricter X-Robots-Tag is not overwritten."""
+    app = FastAPI()
+    strict = "noindex, nofollow, noarchive, nosnippet"
+
+    @app.get("/share")
+    async def share():
+        return JSONResponse({"status": "ok"}, headers={"X-Robots-Tag": strict})
+
+    @app.get("/static/share.pdf")
+    async def static_share():
+        return JSONResponse({"status": "ok"}, headers={"X-Robots-Tag": strict})
+
+    app.add_middleware(SecurityHeadersMiddleware, exempt_paths=("/static",))
+    client = TestClient(app)
+
+    assert client.get("/share").headers["X-Robots-Tag"] == strict
+    assert client.get("/static/share.pdf").headers["X-Robots-Tag"] == strict

@@ -1,0 +1,7 @@
+{
+  "guid": "bc4146de-9278-4e0b-8f65-7ec28c9e822a",
+  "occurred_at": "2026-12-22T06:20Z",
+  "change_type": "Security",
+  "summary": "Search engines are now told to stay out of the portal, so its pages, files and shared links are no longer indexed or shown in search results.",
+  "content_hash": "24a46761a43dd71608485c8fc2e715a261ed92b95fb6aeedafc2decac1b62e34"
+}
