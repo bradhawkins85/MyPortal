@@ -8,8 +8,13 @@ schemas, and troubleshooting tips.
 ## Endpoint & Authentication
 
 - **Endpoint:** `POST /api/mcp/chatgpt`
-- **Authentication:** Provide the shared secret configured on the ChatGPT MCP
-  module as a `Bearer` token. Example: `Authorization: Bearer <secret>`.
+- **Authentication:** Send a `Bearer` token: `Authorization: Bearer <token>`. Use
+  a personal token from **My profile → Security → AI assistants**, which acts as
+  its owner, or the shared secret configured on the ChatGPT MCP module, which can
+  reach every ticket. See the **MCP Integration** page for what each
+  one can do.
+- **AI opt-out:** Tickets requested by people who opted out of AI, and replies
+  they wrote, are never returned.
 - **Content type:** `application/json`
 
 Requests follow the JSON-RPC 2.0 format. Every request must include a `method`

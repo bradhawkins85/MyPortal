@@ -6,10 +6,11 @@ token-authenticated and rate-limited.
 
 Security Features:
 - Disabled by default (requires MCP_ENABLED=true)
-- Token authentication required (via header or query param)
+- Token authentication required (X-MCP-Token or Authorization header)
 - Read-only operations only (no DB writes)
 - Whitelist of allowed models
-- Sensitive fields automatically filtered
+- Fixed list of columns per model
+- Tickets and contact details of people who opted out of AI are left out
 - Per-connection rate limiting
 """
 
@@ -57,56 +58,62 @@ def _is_valid_identifier(name: str) -> bool:
     return _VALID_IDENTIFIER_PATTERN.match(name) is not None
 
 
-# Define sensitive fields to exclude from all responses
-SENSITIVE_FIELDS = {
-    "password_hash",
-    "password",
-    "secret",
-    "token",
-    "api_key",
-    "totp_secret",
-    "encryption_key",
-    "private_key",
-    "client_secret",
-    "webhook_secret",
-    "auth_token",
-}
-
-
+# Only these columns can leave the portal, so a column added to a table later
+# stays private until it is listed here. People who opted out of AI, and their
+# tickets, never match.
 _MCP_MODEL_SELECTS: dict[str, str] = {
-    "users": "SELECT * FROM users",
-    "tickets": "SELECT * FROM tickets",
-    "change_log": "SELECT * FROM change_log",
+    "users": """
+        SELECT id, email, first_name, last_name, company_id, is_active
+        FROM users
+        WHERE COALESCE(ai_opt_out, 0) = 0
+    """,
+    "tickets": """
+        SELECT id, ticket_number, company_id, requester_id, assigned_user_id, subject,
+               description, status, priority, category, module_slug,
+               external_reference, created_at, updated_at, closed_at
+        FROM tickets
+        WHERE NOT EXISTS (
+            SELECT 1 FROM users opted_out
+            WHERE opted_out.ai_opt_out = 1
+              AND (
+                opted_out.id = tickets.requester_id
+                OR LOWER(opted_out.email) = (
+                    SELECT LOWER(contact.email) FROM staff contact
+                    WHERE contact.id = tickets.requester_staff_id
+                )
+              )
+        )
+    """,
+    "change_log": """
+        SELECT id, guid, occurred_at_utc, change_type, summary
+        FROM change_log
+        WHERE 1 = 1
+    """,
 }
 
-_MCP_MODEL_GET_BY_ID: dict[str, str] = {
-    model: f"{select_sql} WHERE id = %s"
-    for model, select_sql in _MCP_MODEL_SELECTS.items()
-}
-
+# Filter names a client may use, and the condition each one adds.
 _MCP_ALLOWED_FILTERS: dict[str, dict[str, str]] = {
     "users": {
-        "id": "id",
-        "email": "email",
-        "company_id": "company_id",
-        "status": "status",
-        "role_id": "role_id",
-        "is_active": "is_active",
+        "id": "id = %s",
+        "email": "email = %s",
+        "company_id": "company_id = %s",
+        "is_active": "is_active = %s",
     },
     "tickets": {
-        "id": "id",
-        "company_id": "company_id",
-        "status": "status",
-        "priority": "priority",
-        "assigned_to": "assigned_to",
-        "requester_email": "requester_email",
-        "ticket_number": "ticket_number",
+        "id": "id = %s",
+        "company_id": "company_id = %s",
+        "status": "status = %s",
+        "priority": "priority = %s",
+        "assigned_user_id": "assigned_user_id = %s",
+        "assigned_to": "assigned_user_id = %s",
+        "requester_email": "requester_id IN (SELECT id FROM users WHERE email = %s)",
+        "ticket_number": "ticket_number = %s",
     },
     "change_log": {
-        "id": "id",
-        "guid": "guid",
-        "change_type": "change_type",
-        "occurred_at": "occurred_at",
+        "id": "id = %s",
+        "guid": "guid = %s",
+        "change_type": "change_type = %s",
+        "occurred_at": "occurred_at_utc = %s",
     },
 }
 
@@ -130,16 +137,6 @@ def _get_allowed_models() -> set[str]:
     return requested_models & set(_MCP_MODEL_SELECTS)
 
 
-def _filter_sensitive_fields(record: dict[str, Any]) -> dict[str, Any]:
-    """Remove sensitive fields from a record."""
-    return {k: v for k, v in record.items() if k.lower() not in SENSITIVE_FIELDS}
-
-
-def _filter_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Filter sensitive fields from a list of records."""
-    return [_filter_sensitive_fields(record) for record in records]
-
-
 def _get_model_select_sql(model: str) -> str:
     """Return the static SELECT query for a supported MCP model."""
     try:
@@ -148,16 +145,8 @@ def _get_model_select_sql(model: str) -> str:
         raise ValueError(f"Unsupported model: {model}") from exc
 
 
-def _get_model_get_sql(model: str) -> str:
-    """Return the static SELECT-by-id query for a supported MCP model."""
-    try:
-        return _MCP_MODEL_GET_BY_ID[model]
-    except KeyError as exc:
-        raise ValueError(f"Unsupported model: {model}") from exc
-
-
-def _get_allowed_filter_columns(model: str) -> dict[str, str]:
-    """Return the static allowlist of filterable columns for a model."""
+def _get_allowed_filters(model: str) -> dict[str, str]:
+    """Return the conditions a client may filter a model by."""
     try:
         return _MCP_ALLOWED_FILTERS[model]
     except KeyError as exc:
@@ -197,7 +186,9 @@ async def _validate_token(websocket: WebSocket) -> tuple[bool, str | None]:
     
     Checks for token in:
     1. X-MCP-Token header
-    2. token query parameter
+    2. Authorization: Bearer header
+
+    A token in the URL is not accepted: proxies and browsers record URLs.
     
     Returns:
         Tuple of (is_valid, error_message)
@@ -208,12 +199,10 @@ async def _validate_token(websocket: WebSocket) -> tuple[bool, str | None]:
     if not settings.mcp_token:
         return False, "MCP server is not configured (missing MCP_TOKEN)"
 
-    # Check header first
     token = websocket.headers.get("x-mcp-token")
-    
-    # Fall back to query parameter
     if not token:
-        token = websocket.query_params.get("token")
+        scheme, _, credentials = websocket.headers.get("authorization", "").partition(" ")
+        token = credentials.strip() if scheme.lower() == "bearer" else None
 
     if not token:
         return False, "Missing authentication token"
@@ -253,7 +242,7 @@ async def _handle_list_action(
         raise ValueError("Filters must be an object of field/value pairs")
 
     select_sql = _get_model_select_sql(model)
-    allowed_filter_columns = _get_allowed_filter_columns(model)
+    allowed_filters = _get_allowed_filters(model)
 
     # Build SQL query
     where_clauses = []
@@ -263,32 +252,23 @@ async def _handle_list_action(
         # Validate field name to prevent SQL injection
         if not _is_valid_identifier(field):
             raise ValueError(f"Invalid filter field name: {field}")
-        column_name = allowed_filter_columns.get(field)
-        if column_name is None:
+        condition = allowed_filters.get(field)
+        if condition is None:
             raise ValueError(f"Filter field '{field}' is not allowed for model '{model}'")
         # Simple equality filter only for security
-        where_clauses.append(f"{column_name} = %s")
+        where_clauses.append(condition)
         where_params.append(value)
 
-    where_sql = ""
-    if where_clauses:
-        where_sql = " WHERE " + " AND ".join(where_clauses)
-
-    sql = f"{select_sql}{where_sql} LIMIT %s OFFSET %s"
+    sql = " AND ".join([select_sql, *where_clauses]) + " ORDER BY id LIMIT %s OFFSET %s"
     where_params.extend([limit, offset])
 
     try:
         records = await db.fetch_all(sql, tuple(where_params))
-        filtered_records = _filter_records([dict(r) for r in records])
-        return {
-            "data": filtered_records,
-            "count": len(filtered_records),
-            "limit": limit,
-            "offset": offset,
-        }
-    except Exception as e:
-        logger.error(f"MCP list query failed for model {model}: {e}")
-        raise ValueError(f"Query failed: {str(e)}")
+    except Exception as exc:
+        logger.exception("MCP list query failed for model {}", model)
+        raise ValueError("Query failed") from exc
+    data = [dict(record) for record in records]
+    return {"data": data, "count": len(data), "limit": limit, "offset": offset}
 
 
 async def _handle_get_action(
@@ -304,17 +284,15 @@ async def _handle_get_action(
     if not record_id:
         raise ValueError("Missing required parameter: id")
 
-    sql = _get_model_get_sql(model)
+    sql = _get_model_select_sql(model) + " AND id = %s"
     try:
         record = await db.fetch_one(sql, (record_id,))
-        if not record:
-            raise ValueError(f"Record not found: {model} id={record_id}")
-        
-        filtered_record = _filter_sensitive_fields(dict(record))
-        return {"data": filtered_record}
-    except Exception as e:
-        logger.error(f"MCP get query failed for model {model} id={record_id}: {e}")
-        raise ValueError(f"Query failed: {str(e)}")
+    except Exception as exc:
+        logger.exception("MCP get query failed for model {}", model)
+        raise ValueError("Query failed") from exc
+    if not record:
+        raise ValueError(f"Record not found: {model} id={record_id}")
+    return {"data": dict(record)}
 
 
 async def _handle_query_action(

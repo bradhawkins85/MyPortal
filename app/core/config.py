@@ -723,6 +723,14 @@ class Settings(BaseSettings):
         ge=0.0,
         le=1.0,
     )
+    llm_log_prompts: bool = Field(
+        default=False,
+        validation_alias="LLM_LOG_PROMPTS",
+        description=(
+            "Store the text of AI prompts and replies in the webhook monitor. Off by "
+            "default because they contain ticket and customer details."
+        ),
+    )
     rag_kb_min_similarity: float = Field(
         default=0.55,
         validation_alias="RAG_KB_MIN_SIMILARITY",

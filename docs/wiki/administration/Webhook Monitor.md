@@ -39,6 +39,17 @@ and queue state. The following additions expand the operational tooling:
   inputs into smaller chunks automatically. The failed attempt keeps the
   provider's `n_prompt_tokens` and `n_ctx` values so the size is visible.
 
+## AI requests
+
+- Requests to the AI module appear as `module.ollama.…` events with the model,
+  prompt length, status and any error from the AI server. The prompt and reply
+  are not stored, because they contain ticket and customer details, so these
+  requests can't be resent from the monitor.
+- To see the text while troubleshooting, set `LLM_LOG_PROMPTS=true` and restart.
+  Turn it off again afterwards.
+- Events recorded before this change keep their text until they are deleted.
+  Use **Delete all failed** and **Delete all successful** to clear them.
+
 ## Admin UI controls
 
 - The **Webhook delivery queue** page now includes a **Delete** action next to

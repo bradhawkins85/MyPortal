@@ -32,6 +32,7 @@ _env_path = _PROJECT_ROOT / ".env"
 if _env_path.exists():
     load_dotenv(_env_path)
 
+from app.core.config import get_settings
 from app.core.database import db
 from app.repositories import companies as company_repo
 from app.repositories import integration_modules as module_repo
@@ -39,6 +40,7 @@ from app.repositories import scheduled_tasks as scheduled_tasks_repo
 from app.repositories import webhook_events as webhook_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import llm_request, llm_usage, module_dispatch
+from app.services.monitored_http import provider_error_summary
 from app.services.module_constants import ALWAYS_ON_TICKET_ACTION_MODULE_SLUGS
 from app.services.transcript_redaction import redact_sensitive_text
 from app.services.transcription import (
@@ -4033,7 +4035,7 @@ async def _invoke_ollama_once(
 ) -> dict[str, Any]:
     on_delta = payload.get("on_delta")
     streaming = callable(on_delta)
-    monitor_redacted = bool(payload.get("monitor_redacted"))
+    monitor_redacted = bool(payload.get("monitor_redacted")) or not get_settings().llm_log_prompts
     provider = (
         str(payload.get("provider") or settings.get("provider") or "ollama")
         .strip()
@@ -4118,7 +4120,8 @@ async def _invoke_ollama_once(
         if api_key:
             request_headers["Authorization"] = f"Bearer {api_key}"
 
-    # Opt-in privacy mode: keep the prompt and reply out of the webhook monitor.
+    # Prompts hold customer data, so the webhook monitor stores them only when
+    # LLM_LOG_PROMPTS is on, and never for a feature that asks for privacy.
     monitor_body: Any = (
         {"model": model, "characters": len(prompt), "redacted": True}
         if monitor_redacted
@@ -4221,11 +4224,10 @@ async def _invoke_ollama_once(
                 )
                 actual_response_body = response_body
     except httpx.HTTPStatusError as exc:
-        response_body = (
-            None
-            if monitor_redacted
-            else (exc.response.text if exc.response is not None else None)
-        )
+        response_body = exc.response.text if exc.response is not None else None
+        if monitor_redacted and response_body is not None:
+            # Keep only the provider's own explanation: some echo the request.
+            response_body = provider_error_summary(response_body)
         updated_event = await _record_failure(
             event_id,
             attempt_number=attempt_number,

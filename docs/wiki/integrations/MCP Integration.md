@@ -7,7 +7,7 @@ The MCP WebSocket server provides authorized agents (such as GitHub Copilot) wit
 The MCP server is a feature-flagged WebSocket endpoint that:
 - Requires token authentication for all connections
 - Provides read-only access to a whitelist of data models
-- Automatically filters sensitive fields from responses
+- Returns a fixed list of columns for each model
 - Enforces per-connection rate limiting
 - Is disabled by default for security
 
@@ -55,9 +55,7 @@ wss://your-domain.com/mcp/ws  (for HTTPS/WSS)
 
 ## Authentication
 
-Provide the authentication token in one of two ways:
-
-### 1. HTTP Header (Recommended)
+Send the authentication token in a header when you connect:
 
 ```javascript
 const ws = new WebSocket('ws://localhost:8000/mcp/ws', {
@@ -67,13 +65,9 @@ const ws = new WebSocket('ws://localhost:8000/mcp/ws', {
 });
 ```
 
-### 2. Query Parameter
-
-```javascript
-const ws = new WebSocket('ws://localhost:8000/mcp/ws?token=your-secret-token-here');
-```
-
-**Note:** The header method is preferred for better security as query parameters may be logged.
+`Authorization: Bearer your-secret-token-here` works too. A token in the address
+(`?token=…`) is refused, because proxies and browsers keep a record of addresses.
+If a client used that form, change it to a header and replace `MCP_TOKEN`.
 
 ## Message Format
 
@@ -245,16 +239,18 @@ Default allowed models:
 - `tickets`
 - `change_log`
 
-### 5. Sensitive Field Filtering
+### 5. Fixed Columns
 
-The following field types are automatically filtered from all responses:
-- `password_hash`, `password`
-- `secret`, `token`, `api_key`
-- `totp_secret`, `encryption_key`
-- `private_key`, `client_secret`
-- `webhook_secret`, `auth_token`
+Each model returns only these columns. Anything else in the table, including
+passwords and columns added later, is never read:
 
-These fields are removed before sending any data to the client.
+- `users`: `id`, `email`, `first_name`, `last_name`, `company_id`, `is_active`
+- `tickets`: `id`, `ticket_number`, `company_id`, `requester_id`,
+  `assigned_user_id`, `subject`, `description`, `status`, `priority`, `category`,
+  `module_slug`, `external_reference`, `created_at`, `updated_at`, `closed_at`
+- `change_log`: `id`, `guid`, `occurred_at_utc`, `change_type`, `summary`
+
+People who opted out of AI, and the tickets they requested, are left out.
 
 ### 6. Rate Limiting
 
@@ -457,7 +453,7 @@ ERROR: MCP list query failed for model users: ...
 **Solution:** 
 - Verify `MCP_TOKEN` is set in `.env`
 - Ensure token matches between server and client
-- Check header name is exactly `X-MCP-Token` or use query param `?token=`
+- Check header name is exactly `X-MCP-Token` or `Authorization: Bearer`
 
 ### "MCP server is disabled" Error
 
@@ -503,12 +499,12 @@ pytest tests/test_mcp.py -v
 ```
 
 The test suite covers:
-- Authentication (header and query param)
+- Authentication (headers only)
 - Token validation
 - Read operations (list, get, query)
 - Write operation rejection
 - Rate limiting
-- Sensitive field filtering
+- Columns returned
 - Error handling
 
 ## Support
@@ -572,17 +568,28 @@ clients.
 }
 ```
 
-The shared secret is the value you set in the **Ollama MCP** module settings
-(`OLLAMA_MCP_SHARED_SECRET`). It is hashed before storage; the plain-text
-value must be supplied in the `Authorization` header.
+Use a personal token (see below) in place of `<your-shared-secret>` so Copilot
+sees only what you may see. The shared secret is the value set in the **Ollama
+MCP** module settings (`OLLAMA_MCP_SHARED_SECRET`). It is hashed before storage;
+the plain-text value must be supplied in the `Authorization` header.
 
 ### Authentication
 
-Provide your shared secret as a bearer token:
+Send one of these as a bearer token (`Authorization: Bearer <token>`):
 
-```
-Authorization: Bearer <plain-text-shared-secret>
-```
+| Token | What it can reach |
+|---|---|
+| **Personal token** (recommended) | Acts as its owner. Technicians see all tickets. Everyone else sees tickets they requested or watch, without internal notes. Replies are always written as the owner and follow the same rules as the portal, only technicians can update tickets, and only super admins can use the log tools. |
+| **Shared secret** | Every ticket, and the tools enabled in the module. Keep it for server-to-server use. |
+
+To create a personal token, open **My profile → Security → AI assistants** and
+choose **Add**. Pick a name, whether it can reply and update, and how long it
+lasts. The token is shown once. Remove it from the same card to cut off access.
+The card appears when the ChatGPT MCP or Ollama MCP module is on. A token stops
+working when it expires, or when its owner is deactivated or opts out of AI.
+
+Tickets whose requester opted out of AI are never returned, with either token,
+and replies written by people who opted out are left out.
 
 ### Available Tools
 

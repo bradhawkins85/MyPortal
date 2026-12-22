@@ -91,6 +91,11 @@ def replay_blocker(event: Mapping[str, Any]) -> str | None:
             "RAG index) so the input is split into smaller pieces."
         )
     payload = event.get("payload")
+    if isinstance(payload, Mapping) and payload.get("redacted") is True:
+        return (
+            "The text sent to the AI model is not stored, so this request cannot be "
+            "resent. Run the feature that made the request again instead."
+        )
     if isinstance(payload, str) and len(payload) >= MONITOR_BODY_LIMIT and payload.endswith("..."):
         return (
             f"This request body was larger than {MONITOR_BODY_LIMIT:,} characters and "

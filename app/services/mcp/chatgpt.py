@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from fastapi import status
 
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
 from app.services import modules as modules_service
 from app.services import tickets as tickets_service
+from app.services.mcp import access
 
 DEFAULT_TOOLS = [
     "listTickets",
@@ -27,14 +25,6 @@ class ChatGPTMCPError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.message = message
-
-
-def _constant_time_compare(candidate: str, expected: str) -> bool:
-    return hmac.compare_digest(candidate, expected)
-
-
-def _hash_secret(secret: str) -> str:
-    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
 def _coerce_optional_int(value: Any, field: str) -> int | None:
@@ -116,8 +106,6 @@ async def _load_settings() -> dict[str, Any]:
     if not isinstance(settings, Mapping):
         raise ChatGPTMCPError(status.HTTP_503_SERVICE_UNAVAILABLE, "ChatGPT MCP settings are invalid")
     secret_hash = str(settings.get("shared_secret_hash") or "").strip()
-    if not secret_hash:
-        raise ChatGPTMCPError(status.HTTP_503_SERVICE_UNAVAILABLE, "ChatGPT MCP shared secret is not configured")
     allowed_actions = settings.get("allowed_actions") or list(DEFAULT_TOOLS)
     max_results = settings.get("max_results") or 50
     allow_updates = bool(settings.get("allow_ticket_updates"))
@@ -200,7 +188,9 @@ def _build_tools(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [definitions[name] for name in allowed if name in definitions]
 
 
-async def _list_tickets(arguments: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
+async def _list_tickets(
+    arguments: Mapping[str, Any], settings: Mapping[str, Any], principal: access.Principal | None
+) -> dict[str, Any]:
     limit = arguments.get("limit")
     try:
         limit_value = int(limit) if limit is not None else int(settings.get("max_results", 50))
@@ -216,8 +206,9 @@ async def _list_tickets(arguments: Mapping[str, Any], settings: Mapping[str, Any
     )
     search = arguments.get("search")
 
-    tickets = await tickets_repo.list_tickets(
-        status=str(status_filter).strip() or None if status_filter else None,
+    tickets = await access.list_tickets(
+        principal,
+        status_filter=str(status_filter).strip() or None if status_filter else None,
         module_slug=str(module_slug).strip() or None if module_slug else None,
         company_id=company_id,
         assigned_user_id=assigned_user_id,
@@ -227,18 +218,16 @@ async def _list_tickets(arguments: Mapping[str, Any], settings: Mapping[str, Any
     return {"tickets": [_serialise_ticket(ticket) for ticket in tickets], "limit": limit_value}
 
 
-async def _get_ticket(arguments: Mapping[str, Any]) -> dict[str, Any]:
+async def _get_ticket(
+    arguments: Mapping[str, Any], principal: access.Principal | None
+) -> dict[str, Any]:
     try:
         ticket_id = int(arguments.get("ticket_id"))
     except (TypeError, ValueError):
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "ticket_id must be an integer")
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise ChatGPTMCPError(status.HTTP_404_NOT_FOUND, f"Ticket {ticket_id} not found")
-    replies = ai_consent.exclude_automation_replies(
-        await tickets_repo.list_replies(ticket_id, include_internal=True)
-    )
-    watchers = await tickets_repo.list_watchers(ticket_id)
+    ticket = await access.get_ticket(principal, ticket_id)
+    replies = await access.list_replies(principal, ticket_id, include_internal=True)
+    watchers = await access.list_watchers(principal, ticket_id)
     return {
         "ticket": _serialise_ticket(ticket),
         "replies": [_serialise_reply(reply) for reply in replies],
@@ -246,7 +235,9 @@ async def _get_ticket(arguments: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _create_reply(arguments: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
+async def _create_reply(
+    arguments: Mapping[str, Any], settings: Mapping[str, Any], principal: access.Principal | None
+) -> dict[str, Any]:
     try:
         ticket_id = int(arguments.get("ticket_id"))
     except (TypeError, ValueError):
@@ -256,7 +247,9 @@ async def _create_reply(arguments: Mapping[str, Any], settings: Mapping[str, Any
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "Reply body cannot be empty")
     author_override = arguments.get("author_id")
     author_id = None
-    if author_override not in (None, ""):
+    if principal:
+        author_id = principal.user_id
+    elif author_override not in (None, ""):
         try:
             author_id = int(author_override)
         except (TypeError, ValueError):
@@ -268,21 +261,12 @@ async def _create_reply(arguments: Mapping[str, Any], settings: Mapping[str, Any
             status.HTTP_400_BAD_REQUEST,
             "A system_user_id must be configured for automated replies or author_id provided",
         )
-    is_internal = bool(arguments.get("is_internal"))
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise ChatGPTMCPError(status.HTTP_404_NOT_FOUND, f"Ticket {ticket_id} not found")
-    reply = await tickets_repo.create_reply(
-        ticket_id=ticket_id,
+    ticket, reply = await access.create_reply(
+        principal,
+        ticket_id,
         author_id=author_id,
         body=body,
-        is_internal=is_internal,
-    )
-    actor_payload = {"id": author_id} if author_id is not None else None
-    await tickets_service.emit_ticket_updated_event(
-        ticket,
-        actor_type="automation",
-        actor=actor_payload,
+        is_internal=bool(arguments.get("is_internal")),
     )
     return {
         "ticket": _serialise_ticket(ticket),
@@ -290,16 +274,16 @@ async def _create_reply(arguments: Mapping[str, Any], settings: Mapping[str, Any
     }
 
 
-async def _update_ticket(arguments: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
+async def _update_ticket(
+    arguments: Mapping[str, Any], settings: Mapping[str, Any], principal: access.Principal | None
+) -> dict[str, Any]:
     if not settings.get("allow_ticket_updates"):
         raise ChatGPTMCPError(status.HTTP_403_FORBIDDEN, "Ticket updates are disabled for ChatGPT")
     try:
         ticket_id = int(arguments.get("ticket_id"))
     except (TypeError, ValueError):
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "ticket_id must be an integer")
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise ChatGPTMCPError(status.HTTP_404_NOT_FOUND, f"Ticket {ticket_id} not found")
+    ticket = await access.get_ticket(principal, ticket_id)
     updates: dict[str, Any] = {}
     if "status" in arguments and arguments["status"] not in (None, ""):
         status_value = str(arguments["status"]).strip().lower()
@@ -324,23 +308,32 @@ async def _update_ticket(arguments: Mapping[str, Any], settings: Mapping[str, An
     updated_ticket = await tickets_repo.get_ticket(ticket_id)
     await tickets_service.emit_ticket_updated_event(
         updated_ticket or ticket,
-        actor_type="automation",
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
     )
     return {"ticket": _serialise_ticket(updated_ticket or ticket), "updated_fields": updates}
 
 
-async def _execute_tool(name: str, arguments: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
+async def _execute_tool(
+    name: str,
+    arguments: Mapping[str, Any],
+    settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
+) -> dict[str, Any]:
     allowed = settings.get("allowed_actions") or DEFAULT_TOOLS
     if name not in allowed:
         raise ChatGPTMCPError(status.HTTP_403_FORBIDDEN, f"Tool {name} is not enabled")
     if name == "listTickets":
-        return await _list_tickets(arguments, settings)
+        return await _list_tickets(arguments, settings, principal)
     if name == "getTicket":
-        return await _get_ticket(arguments)
+        return await _get_ticket(arguments, principal)
     if name == "createTicketReply":
-        return await _create_reply(arguments, settings)
+        access.require_write(principal)
+        return await _create_reply(arguments, settings, principal)
     if name == "updateTicket":
-        return await _update_ticket(arguments, settings)
+        access.require_write(principal)
+        access.require_technician(principal)
+        return await _update_ticket(arguments, settings, principal)
     raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, f"Unsupported tool {name}")
 
 
@@ -349,9 +342,10 @@ async def handle_rpc_request(body: Mapping[str, Any], authorization_header: str 
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "Request body must be a JSON object")
     token = _resolve_token(body, authorization_header)
     settings = await _load_settings()
-    provided_hash = _hash_secret(token)
-    if not _constant_time_compare(provided_hash, settings["secret_hash"]):
-        raise ChatGPTMCPError(status.HTTP_401_UNAUTHORIZED, "Invalid ChatGPT MCP token")
+    try:
+        principal = await access.sign_in(token, settings["secret_hash"])
+    except access.Refused as exc:
+        raise ChatGPTMCPError(exc.status_code, exc.message) from exc
 
     method = str(body.get("method") or "").strip()
     if not method:
@@ -378,7 +372,10 @@ async def handle_rpc_request(body: Mapping[str, Any], authorization_header: str 
         arguments = params.get("arguments") or params.get("args") or {}
         if not isinstance(arguments, Mapping):
             raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "Tool arguments must be an object")
-        data = await _execute_tool(name, arguments, settings)
+        try:
+            data = await _execute_tool(name, arguments, settings, principal)
+        except access.Refused as exc:
+            raise ChatGPTMCPError(exc.status_code, exc.message) from exc
         result = {"content": [{"type": "json", "data": data}]}
     else:
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, f"Unsupported MCP method {method}")

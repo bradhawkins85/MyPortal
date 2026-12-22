@@ -7676,7 +7676,10 @@ async def admin_profile_page(request: Request):
     from app.repositories import user_sso_identities as sso_identity_repo
     from app.services import sso_admin
 
+    from app.services.mcp import access as mcp_access
+
     sso_identity = await sso_identity_repo.get_for_user(int(user["id"]))
+    mcp_enabled = await _mcp_available()
 
     context = await _build_base_context(
         request,
@@ -7697,6 +7700,9 @@ async def admin_profile_page(request: Request):
             ),
             "profile_sso_must_stay_linked": bool(sso_identity)
             and await sso_admin.must_stay_linked(user),
+            "profile_mcp_enabled": mcp_enabled,
+            "profile_mcp_tokens": await mcp_access.list_for_user(int(user["id"])) if mcp_enabled else [],
+            "profile_new_mcp_token": getattr(request.state, "profile_new_mcp_token", None),
             "profile_sales_opt_out": await _profile_sales_opt_out_status(user),
             "profile_anonymisation_request": await _profile_anonymisation_request(user),
             "profile_booking_native": await booking_links_service.native_enabled(),
@@ -7751,6 +7757,70 @@ async def _profile_anonymisation_request(user: Mapping[str, Any]) -> dict[str, A
         return await anonymisation_repo.get_request_for_user(int(user["id"]))
     except Exception:  # pragma: no cover - defensive: profile still renders
         return None
+
+
+async def _mcp_available() -> bool:
+    """Whether an MCP server that accepts personal tokens is switched on."""
+
+    for slug in ("chatgpt-mcp", "ollama-mcp"):
+        if (await modules_service.get_module(slug) or {}).get("enabled"):
+            return True
+    return False
+
+
+@app.post("/admin/profile/mcp-tokens", response_class=HTMLResponse)
+async def profile_mcp_token_create(request: Request):
+    """Create a personal token for an AI assistant and show it once."""
+
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    from app.services.mcp import access as mcp_access
+
+    def refuse(message: str) -> RedirectResponse:
+        return flash_redirect("/admin/profile#security", message, "error")
+
+    session = getattr(request.state, "session", None)
+    if getattr(session, "impersonator_user_id", None) is not None:
+        return refuse("You can't create a token while acting as someone else.")
+    if not await _mcp_available():
+        return refuse("Connecting AI assistants is turned off.")
+    form = await request.form()
+    try:
+        days = int(str(form.get("days") or ""))
+    except ValueError:
+        return refuse("Choose how long the token should last.")
+    can_write = str(form.get("access") or "") == "write"
+    try:
+        token, record = await mcp_access.issue(
+            int(user["id"]), str(form.get("name") or ""), can_write=can_write, days=days
+        )
+    except ValueError as exc:
+        return refuse(str(exc))
+    await audit_service.log_action(
+        action="mcp_token.create", user_id=int(user["id"]), entity_type="mcp_access_token",
+        entity_id=int(record["id"]), new_value={"name": record["name"], "can_write": can_write, "days": days},
+        request=request,
+    )
+    # Rendered in this response, never put in a URL, because it can't be shown again.
+    request.state.profile_new_mcp_token = token
+    return await admin_profile_page(request)
+
+
+@app.post("/admin/profile/mcp-tokens/{token_id}/delete")
+async def profile_mcp_token_delete(request: Request, token_id: int):
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    from app.services.mcp import access as mcp_access
+
+    if not await mcp_access.revoke(int(user["id"]), token_id):
+        return flash_redirect("/admin/profile#security", "That token no longer exists.", "error")
+    await audit_service.log_action(
+        action="mcp_token.delete", user_id=int(user["id"]), entity_type="mcp_access_token",
+        entity_id=token_id, request=request,
+    )
+    return flash_redirect("/admin/profile#security", "Token removed. The assistant using it no longer has access.", "success")
 
 
 @app.post("/admin/profile/marketing-opt-out")

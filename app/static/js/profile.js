@@ -370,6 +370,16 @@
     });
   });
 
+  // ── AI assistants ──────────────────────────────────────────────────────
+  const mcpModal = document.getElementById('profile-mcp-modal');
+
+  document.querySelectorAll('[data-profile-open="profile-mcp-modal"]').forEach((button) => {
+    button.addEventListener('click', () => {
+      document.getElementById('profile-mcp-form')?.reset();
+      openModal(mcpModal, { trigger: button, focus: '#profile-mcp-name' });
+    });
+  });
+
   // ── Password ───────────────────────────────────────────────────────────
   const passwordModal = document.getElementById('profile-password-modal');
   const passwordForm = document.getElementById('password-form');
