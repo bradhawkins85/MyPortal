@@ -38,7 +38,7 @@ from app.repositories import integration_modules as module_repo
 from app.repositories import scheduled_tasks as scheduled_tasks_repo
 from app.repositories import webhook_events as webhook_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
-from app.services import llm_usage, module_dispatch
+from app.services import llm_request, llm_usage, module_dispatch
 from app.services.module_constants import ALWAYS_ON_TICKET_ACTION_MODULE_SLUGS
 from app.services.transcript_redaction import redact_sensitive_text
 from app.services.transcription import (
@@ -3964,6 +3964,7 @@ async def _invoke_ollama(
     from app.services import llm_routing
 
     request_payload = dict(payload)
+    request_payload["tier"] = await llm_routing.tier_for(llm_usage.current_feature())
     if not str(request_payload.get("model") or "").strip():
         tier_model = await llm_routing.model_for(llm_usage.current_feature(), settings)
         if tier_model:
@@ -4081,8 +4082,15 @@ async def _invoke_ollama_once(
             options["temperature"] = payload.get("temperature")
         if payload.get("max_tokens") is not None:
             options["num_predict"] = payload.get("max_tokens")
-        if payload.get("num_ctx") is not None:
-            options["num_ctx"] = payload.get("num_ctx")
+        num_ctx = payload.get("num_ctx")
+        if num_ctx is None:
+            num_ctx = llm_request.context_window(
+                prompt,
+                max_tokens=payload.get("max_tokens"),
+                tier=str(payload.get("tier") or "standard"),
+            )
+        if num_ctx is not None:
+            options["num_ctx"] = num_ctx
         if options:
             body["options"] = options
     else:

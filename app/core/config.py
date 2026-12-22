@@ -737,7 +737,7 @@ class Settings(BaseSettings):
         default=True, validation_alias="ENTITY_EXTRACTION"
     )
     rag_max_context_tokens: int = Field(
-        default=2500, validation_alias="RAG_MAX_CONTEXT_TOKENS", ge=500, le=20000
+        default=6000, validation_alias="RAG_MAX_CONTEXT_TOKENS", ge=500, le=20000
     )
 
     @model_validator(mode="after")

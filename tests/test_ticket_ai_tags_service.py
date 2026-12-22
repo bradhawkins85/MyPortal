@@ -118,8 +118,9 @@ async def test_refresh_ticket_ai_tags_handles_missing_module(monkeypatch):
 
     assert updates
     assert updates[-1]["ai_tags_status"] == "skipped"
-    assert updates[-1]["ai_tags"] is None
-    assert updates[-1]["ai_tags_model"] is None
+    # The previous tags are kept, not blanked.
+    assert "ai_tags" not in updates[-1]
+    assert "ai_tags_model" not in updates[-1]
 
 
 @pytest.mark.anyio
@@ -151,8 +152,9 @@ async def test_refresh_ticket_ai_tags_handles_errors(monkeypatch):
 
     assert updates
     assert updates[-1]["ai_tags_status"] == "error"
-    assert updates[-1]["ai_tags"] is None
-    assert updates[-1]["ai_tags_model"] is None
+    # The previous tags are kept, not blanked.
+    assert "ai_tags" not in updates[-1]
+    assert "ai_tags_model" not in updates[-1]
 
 
 def test_render_tags_prompt_ignores_signatures_and_reply_markers():

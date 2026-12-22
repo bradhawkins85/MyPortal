@@ -54,6 +54,22 @@ provider. When a request to the main provider fails it is sent once to the
 fallback. A streamed answer that has already started showing is not retried.
 Both attempts appear in the webhook monitor and in the usage figures.
 
+### Context size (Ollama)
+
+Ollama silently drops the start of a prompt that does not fit its context
+window, which is where the instructions are. MyPortal therefore asks for a
+window that fits each prompt: 8,192, 16,384 or 32,768 tokens. A prompt that may
+still not fit is written to the application log.
+
+| Setting | Effect |
+|---|---|
+| `OLLAMA_NUM_CTX` | Fixed size for every request; `0` leaves it to the Ollama server |
+| `OLLAMA_FAST_NUM_CTX`, `OLLAMA_REASONING_NUM_CTX` | Fixed size for one tier |
+| `OLLAMA_NUM_CTX_MAX` | Largest size chosen automatically (default 32768) |
+
+A larger window uses more graphics memory. If the model fails to load or slows
+down, lower `OLLAMA_NUM_CTX_MAX`.
+
 Tier choices are audited (`llm_usage.tier.update`) and available through the
 API: `GET /api/admin/llm-usage/tiers` and
 `PUT /api/admin/llm-usage/tiers/{feature}` with `{"tier": "fast"}`.

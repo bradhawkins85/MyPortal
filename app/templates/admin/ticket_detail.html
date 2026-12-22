@@ -990,7 +990,12 @@
                   hidden
                 ></p>
                 <div class="card__body">
-                  {% if ai_status_lower == 'succeeded' and ticket.ai_summary %}
+                  {% if ticket.ai_summary %}
+                    {% if ai_status_lower == 'queued' %}
+                      <p class="form-help">A new summary is being written. This is the previous one.</p>
+                    {% elif ai_status_lower != 'succeeded' %}
+                      <p class="form-help">The latest update did not finish. This is the previous summary.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</p>
+                    {% endif %}
                     {% set paragraphs = ticket.ai_summary.split('\n\n') %}
                     {% for paragraph in paragraphs %}
                       {% set safe_paragraph = (paragraph | e).replace('\n', '<br />') %}
@@ -1005,7 +1010,7 @@
                   {% elif ai_status_lower == 'error' %}
                     <p class="card__empty">The AI model could not generate a summary.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</p>
                   {% else %}
-                    <p class="card__empty">AI summary is not currently available.</p>
+                    <p class="card__empty">{{ 'The AI is writing a summary.' if ai_status_lower == 'queued' else 'AI summary is not currently available.' }}</p>
                   {% endif %}
                   {% if ai_rating_ids is defined %}
                     {{ ai_rating(ai_rating_ids.summary, ai_rating_ids.summary_rating, return_to="/admin/tickets/" ~ ticket.id, csrf_token=csrf_token, label="AI summary") }}

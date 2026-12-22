@@ -57,7 +57,7 @@ def test_insights_prompt_still_ends_with_the_tag_vocabulary():
 
 def test_examples_are_dropped_before_ticket_content_when_the_prompt_is_too_long():
     long_ticket = {**TICKET, "description": "x" * (tickets_service._MAX_AI_PROMPT_CHARS - 2000)}
-    big = UntrustedRecord("rated-example:99", "a previous rated output", {"text": "y" * 3000},
+    big = UntrustedRecord("rated-example:99", "a previous rated output", {"text": "y" * tickets_service._MAX_AI_PROMPT_CHARS},
                           ai_text_learning.EXAMPLE_ALLOWED_USE)
     prompt = tickets_service._render_prompt(long_ticket, REPLIES, {},
                                             learning=TextLearning(guidance=("GUIDANCE-LINE",), records=(big,)))
