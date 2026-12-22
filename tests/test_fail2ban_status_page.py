@@ -661,8 +661,8 @@ async def test_page_counts_requests_and_explains_caps(page_env, monkeypatch):
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
     connections = body.split('<div id="f2b-connections">', 1)[1].split("</table>", 1)[0]
     assert "<code>58.171.213.60</code>" in connections and "<code>220.253.96.24</code>" in connections
-    assert '<span class="stat-strip__stat-label">Addresses</span>\n    <span class="stat-strip__stat-value">3</span>' in body
-    assert '<span class="stat-strip__stat-label">Signed in</span>\n    <span class="stat-strip__stat-value">1</span>' in body
+    assert '<span class="stat-strip__stat-label">Addresses</span> <span class="stat-strip__stat-value">3</span>' in " ".join(body.split())
+    assert '<span class="stat-strip__stat-label">Signed in</span> <span class="stat-strip__stat-value">1</span>' in " ".join(body.split())
     assert "most recent of" not in body and "too large to read" not in body
 
     monkeypatch.setattr(service, "MAX_CONNECTIONS", 1)
@@ -771,7 +771,7 @@ async def test_page_offers_row_actions_and_modals(page_env):
     assert 'id="f2b-lines-modal"' in body and 'id="f2b-block-modal"' in body
     assert body.count('data-f2b-lines-open') == 2
     assert body.count('data-f2b-block-open') == 1
-    assert 'data-f2b-block-open\n                          data-ip="203.0.113.5"' in body
+    assert 'data-f2b-block-open data-ip="203.0.113.5"' in " ".join(body.split())
     assert "myportal-manual" in body
     assert "data-f2b-manual-setup" in body  # no ban snapshot, so the setup steps show
     assert "/static/js/fail2ban.js" in body
