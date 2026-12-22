@@ -1,0 +1,7 @@
+{
+  "guid": "074296aa-aa6f-426e-ad63-63a86a1117a9",
+  "occurred_at": "2026-12-22T19:36Z",
+  "change_type": "Feature",
+  "summary": "Automations can be drafted by describing them in plain English; the editor is filled in for you to check, with a count of the recent tickets the filters fit, and nothing is saved until you save it.",
+  "content_hash": "892d30ebb1b52c746ed2e19e7db48581147dd72dfb6fd292659733459d6f9e41"
+}

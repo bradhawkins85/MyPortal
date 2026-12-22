@@ -62,6 +62,7 @@ INTERACTIVE_FEATURES = frozenset({
     "ticket_form_help",
     "form_fill",
     "rmm_script_drafts",
+    "automation_drafts",
     "chat_assistant",
     "matrix_waiting_assistant",
 })

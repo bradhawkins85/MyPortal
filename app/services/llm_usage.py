@@ -135,6 +135,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "automation_drafts", "Automation drafts",
+        "Fills in the automation editor from a plain-English description.",
+        callers=(("app.services.automation_draft", "write"),),
+    ),
+    LLMFeature(
         "rmm_script_drafts", "Script drafts",
         "Writes a first draft of an RMM script from a description.",
         callers=(("app.services.rmm_script_draft", "write"),),

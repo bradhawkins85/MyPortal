@@ -13,6 +13,35 @@
   </header>
 {% endmacro %}
 
+{% macro describe_card(draft, csrf_token) %}
+  <section class="card card--panel af-card af-describe" id="automation-describe" aria-labelledby="automation-describe-title">
+    {{ card_header("Optional", "Describe it instead", "automation-describe-title", "Say when it should run and what it should do. AI fills in the form below for you to check.") }}
+    <form method="post" action="/admin/automations/draft" class="af-describe__form" data-automation-describe>
+      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+      <label class="form-label" for="automation-describe-text">What should happen?</label>
+      <textarea id="automation-describe-text" name="request" class="form-input" rows="2" minlength="10" maxlength="2000" required placeholder="e.g. When a new ticket mentions VPN, make it urgent and leave an internal note">{{ draft.request or '' }}</textarea>
+      <div class="af-describe__actions">
+        <button type="submit" class="button button--secondary" data-automation-describe-submit>{{ 'Write it again' if draft.ready else 'Fill in the form' }}</button>
+        <span role="status" aria-live="polite" data-automation-describe-status></span>
+      </div>
+    </form>
+    {% if draft.error %}<p class="alert alert--error" role="alert">{{ draft.error }}</p>{% endif %}
+    {% if draft.ready %}
+    <div class="af-describe__result" role="status">
+      <p><strong>The form below is filled in but not saved.</strong> Check the filters and each step, then save it. It stays off until you turn it on.</p>
+      {% if draft.trial %}
+      <p>{% if draft.trial.matched %}These filters fit {{ draft.trial.matched }} of your last {{ draft.trial.scanned }} tickets:{% else %}These filters fit none of your last {{ draft.trial.scanned }} tickets. Check them before you save.{% endif %}</p>
+      {% if draft.trial.examples %}<ul class="af-describe__list">{% for ticket in draft.trial.examples %}<li><a href="/admin/tickets/{{ ticket.id }}" target="_blank" rel="noopener">#{{ ticket.number }}</a> {{ ticket.subject }}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}
+      {% if draft.todo %}
+      <p><strong>Still to do</strong></p>
+      <ul class="af-describe__list">{% for item in draft.todo %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+{% endmacro %}
+
 {% macro details_card(values, order_help) %}
   <section class="card card--panel af-card" aria-labelledby="automation-details-title">
     {{ card_header("Details", "About this automation", "automation-details-title", "Name it so technicians recognise it in the automation list and history.") }}

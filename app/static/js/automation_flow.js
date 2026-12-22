@@ -1119,6 +1119,16 @@
     openModal(reference.modal, { focus: reference.search });
   });
 
+  // ------------------------------------------------- describe it instead
+  const describe = document.querySelector('[data-automation-describe]');
+  if (describe) {
+    describe.addEventListener('submit', () => {
+      const status = describe.querySelector('[data-automation-describe-status]');
+      describe.querySelector('[data-automation-describe-submit]').disabled = true;
+      if (status) status.textContent = 'Filling in the form. This can take a minute.';
+    });
+  }
+
   // ------------------------------------------------- submit + unsaved guard
 
   let initialFormState = '';

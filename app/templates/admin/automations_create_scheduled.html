@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="{{ static_url('/static/css/automation_flow.css') }}">
 {% endblock %}
 
-{% from "admin/_automation_form_macros.html" import card_header, details_card, filters_field, savebar, delete_card %}
+{% from "admin/_automation_form_macros.html" import card_header, describe_card, details_card, filters_field, savebar, delete_card %}
 
 {% block content %}
   {% set values = form_values or {} %}
@@ -35,6 +35,8 @@
 
   <div class="af-page">
     <p class="text-muted af-page__lead">{{ page_subtitle or 'Run steps on a schedule for every ticket that matches your filters.' }}</p>
+
+    {% if can_draft %}{{ describe_card(draft, csrf_token) }}{% endif %}
 
     <form action="{{ action_url }}" method="post" class="af-form" data-automation-form>
       {% if csrf_token %}
