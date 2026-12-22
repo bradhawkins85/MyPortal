@@ -8637,6 +8637,36 @@ async def set_mailbox_forwarding(
     )
 
 
+async def set_mailbox_hidden_from_address_lists(
+    company_id: int,
+    upn: str,
+    *,
+    hidden: bool,
+    object_id: str | None = None,
+) -> None:
+    """Hide a mailbox from, or show it in, the organisation's address lists.
+
+    Raises :exc:`M365Error` (404) when the user has no Exchange Online mailbox.
+    """
+    normalised = str(upn or "").strip()
+    if not normalised:
+        raise M365Error("A user principal name is required", http_status=400)
+    exo_token, tenant_id = await _acquire_exo_access_token(company_id)
+    parameters: dict[str, Any] = {
+        "Identity": normalised,
+        "HiddenFromAddressListsEnabled": bool(hidden),
+    }
+    try:
+        await _exo_invoke_command(exo_token, tenant_id, "Set-Mailbox", parameters)
+    except M365Error as exc:
+        if exc.http_status != 404:
+            raise
+        parameters["Identity"] = await _resolve_mailbox_identity(
+            exo_token, tenant_id, normalised, object_id
+        )
+        await _exo_invoke_command(exo_token, tenant_id, "Set-Mailbox", parameters)
+
+
 _EMAIL_ADDRESS_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 

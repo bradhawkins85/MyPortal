@@ -13,7 +13,7 @@ from .routes import router as staff_router
 
 PACK = FeaturePack(
     slug="staff",
-    version="1.13.0",
+    version="1.14.0",
     routers=(staff_router,),
 )
 

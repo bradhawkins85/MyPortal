@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from starlette.requests import Request
@@ -37,7 +37,7 @@ async def test_create_license_records_actor_company_and_configuration(monkeypatc
     monkeypatch.setattr(routes.license_repo, "create_license", AsyncMock(return_value=created))
     monkeypatch.setattr(routes.license_repo, "record_usage_if_changed", AsyncMock())
     monkeypatch.setattr(
-        routes.staff_workflow_service, "process_paused_license_executions", AsyncMock()
+        routes.staff_workflow_service, "start_paused_license_resume", MagicMock()
     )
     audit = AsyncMock()
     monkeypatch.setattr(routes.audit_service, "record_create", audit)
@@ -66,7 +66,7 @@ async def test_update_license_supplies_before_and_after_for_diffing(monkeypatch)
     monkeypatch.setattr(routes.license_repo, "update_license", AsyncMock(return_value=updated))
     monkeypatch.setattr(routes.license_repo, "record_usage_if_changed", AsyncMock())
     monkeypatch.setattr(
-        routes.staff_workflow_service, "process_paused_license_executions", AsyncMock()
+        routes.staff_workflow_service, "start_paused_license_resume", MagicMock()
     )
     audit = AsyncMock()
     monkeypatch.setattr(routes.audit_service, "record", audit)
@@ -88,7 +88,7 @@ async def test_delete_license_retains_identifying_context(monkeypatch) -> None:
     monkeypatch.setattr(routes.license_repo, "get_license_by_id", AsyncMock(return_value=existing))
     monkeypatch.setattr(routes.license_repo, "delete_license", AsyncMock())
     monkeypatch.setattr(
-        routes.staff_workflow_service, "process_paused_license_executions", AsyncMock()
+        routes.staff_workflow_service, "start_paused_license_resume", MagicMock()
     )
     audit = AsyncMock()
     monkeypatch.setattr(routes.audit_service, "record_delete", audit)
@@ -109,7 +109,7 @@ async def test_staff_assignment_is_audited_but_repeat_is_not(monkeypatch) -> Non
     monkeypatch.setattr(routes.license_repo, "link_staff_to_license", AsyncMock())
     monkeypatch.setattr(routes.license_repo, "record_usage_if_changed", AsyncMock())
     monkeypatch.setattr(
-        routes.staff_workflow_service, "process_paused_license_executions", AsyncMock()
+        routes.staff_workflow_service, "start_paused_license_resume", MagicMock()
     )
     audit = AsyncMock()
     monkeypatch.setattr(routes.audit_service, "record_create", audit)
