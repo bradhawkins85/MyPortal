@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import secrets
 from contextlib import suppress
@@ -222,6 +223,9 @@ class RefreshNotifier:
         except Exception:
             async with self._lock:
                 self._connections.pop(websocket, None)
+            # A stalled browser reconnects once it sees the connection close.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(websocket.close(code=1011), 1)
             return False
 
     async def broadcast_refresh(

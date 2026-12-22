@@ -207,7 +207,7 @@ async def test_one_stalled_browser_does_not_hold_up_the_rest(monkeypatch):
     async def receive(_payload):
         received.set()
 
-    stalled, healthy = MagicMock(send_json=stall), MagicMock(send_json=receive)
+    stalled, healthy = MagicMock(send_json=stall, close=AsyncMock()), MagicMock(send_json=receive)
     notifier = RefreshNotifier()
     notifier._connections = {stalled: None, healthy: None}
 
@@ -216,6 +216,8 @@ async def test_one_stalled_browser_does_not_hold_up_the_rest(monkeypatch):
     assert received.is_set()
     assert results == [False, True]
     assert list(notifier._connections) == [healthy]
+    # Closed, so the browser knows to reconnect.
+    stalled.close.assert_awaited_once()
 
 
 def test_request_stats_count_only_inside_a_request():
