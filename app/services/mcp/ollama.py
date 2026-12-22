@@ -711,6 +711,13 @@ async def _update_ticket(
         actor_type="technician" if principal else "automation",
         actor=principal.user if principal else None,
     )
+    await tickets_service.emit_ticket_assigned_event(
+        updated_ticket or ticket,
+        before=ticket.get("assigned_user_id"),
+        after=updates.get("assigned_user_id"),
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
+    )
     return {
         "ticket": filter_sensitive_fields(serialise_ticket(updated_ticket or ticket)),
         "updated_fields": updates,

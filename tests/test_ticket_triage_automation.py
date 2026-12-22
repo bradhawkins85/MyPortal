@@ -89,6 +89,7 @@ def auto(monkeypatch):
     service = ticket_triage._tickets_service()
     monkeypatch.setattr(service, "emit_ticket_details_updated_event", AsyncMock())
     monkeypatch.setattr(service, "broadcast_ticket_event", AsyncMock())
+    monkeypatch.setattr(service, "_remove_assigned_user_from_watchers", AsyncMock())
     monkeypatch.setattr(service, "_enrich_ticket_context", AsyncMock(side_effect=lambda t: dict(t)))
     monkeypatch.setattr(service.automations_service, "handle_event", event)
     return {"chosen": chosen, "ticket": ticket, "suggestion": suggestion, "updates": updates,
@@ -100,8 +101,8 @@ async def test_a_confident_triage_is_applied_and_announced(auto):
     assert auto["updates"] == [{"category": "Email", "priority": "high", "assigned_user_id": 9}]
     assert auto["recorded"] == [["assignee", "category", "priority"]]
     ticket_triage.audit_service.log_action.assert_awaited_once()
-    name, context = auto["events"][-1]
-    assert name == "tickets.triaged"
+    assert [name for name, _ in auto["events"]] == ["tickets.assigned", "tickets.triaged"]
+    context = auto["events"][-1][1]
     triage = context["ticket"]["triage"]
     assert triage["category"] == "Email" and triage["confidence"] == "high"
     assert triage["applied"] == ["assignee", "category", "priority"]

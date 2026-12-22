@@ -979,6 +979,10 @@ async def admin_apply_ticket_triage(ticket_id: int, request: Request):
         await tickets_service.emit_ticket_details_updated_event(
             ticket_id, actor_type="technician", actor=current_user
         )
+        await tickets_service.emit_ticket_assigned_event(
+            ticket_id, before=ticket.get("assigned_user_id"), after=changes["after"].get("assigned_user_id"),
+            actor_type="technician", actor=current_user,
+        )
         return flash_redirect(destination, "Triage suggestions applied.", "success")
     return flash_redirect(destination, "Triage suggestions closed without changes.", "success")
 
@@ -2068,6 +2072,13 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
     )
 
     await tickets_repo.replace_ticket_assets(ticket_id, validated_asset_ids)
+    await tickets_service.emit_ticket_assigned_event(
+        ticket_id,
+        before=ticket.get("assigned_user_id"),
+        after=assigned_user_id,
+        actor_type="technician",
+        actor=current_user,
+    )
 
     message = "Ticket details updated."
     destination = f"/admin/tickets/{ticket_id}"

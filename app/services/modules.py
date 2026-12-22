@@ -6825,6 +6825,12 @@ async def _invoke_update_ticket(
             ticket_id_int,
             actor_type="automation",
         )
+        await _tickets_service().emit_ticket_assigned_event(
+            ticket_id_int,
+            before=existing.get("assigned_user_id"),
+            after=update_fields.get("assigned_user_id"),
+            actor_type="automation",
+        )
     except Exception as exc:
         logger.error(
             "Ticket update failed",

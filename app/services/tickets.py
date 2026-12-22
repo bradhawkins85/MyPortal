@@ -1316,6 +1316,25 @@ async def emit_ticket_details_updated_event(
     )
 
 
+async def emit_ticket_assigned_event(
+    ticket: Mapping[str, Any] | int,
+    *,
+    before: Any,
+    after: Any,
+    actor_type: str | None = None,
+    actor: Mapping[str, Any] | None = None,
+) -> None:
+    """Emit ``tickets.assigned`` when a ticket was given to someone new.
+
+    ``before`` and ``after`` are the assignee's user id. Nothing is sent when
+    the assignee stayed the same or the ticket was unassigned.
+    """
+
+    if after in (None, "") or str(before or "") == str(after):
+        return
+    await _emit_ticket_event("tickets.assigned", ticket, actor_type=actor_type, actor=actor)
+
+
 def _normalise_reply_marker_line(value: str) -> str:
     candidate = html.unescape(value).strip()
     candidate = candidate.replace("\u200b", "").replace("\ufeff", "").replace("\xad", "")
@@ -2288,6 +2307,16 @@ async def _run_ticket_created_automations(enriched_ticket: Mapping[str, Any]) ->
     except Exception as exc:  # pragma: no cover - defensive logging
         log_error(
             "Failed to execute ticket creation automations",
+            ticket_id=enriched_ticket.get("id"),
+            error=str(exc),
+        )
+    try:
+        await emit_ticket_assigned_event(
+            enriched_ticket, before=None, after=enriched_ticket.get("assigned_user_id")
+        )
+    except Exception as exc:  # pragma: no cover - defensive logging
+        log_error(
+            "Failed to execute ticket assignment automations",
             ticket_id=enriched_ticket.get("id"),
             error=str(exc),
         )

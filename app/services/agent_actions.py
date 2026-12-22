@@ -553,6 +553,11 @@ async def execute(token: str, user: Mapping[str, Any]) -> dict[str, Any]:
     await tickets_service.emit_ticket_updated_event(
         ticket_id, actor_type="technician", actor=user, reply=reply
     )
+    if "assigned_user_id" in after:
+        await tickets_service.emit_ticket_assigned_event(
+            ticket_id, before=before["assigned_user_id"], after=after["assigned_user_id"],
+            actor_type="technician", actor=user,
+        )
     if kind == "send_reply":
         await tickets_service.emit_ticket_replied_event(
             ticket_id, actor_type="technician", actor=user, reply=reply

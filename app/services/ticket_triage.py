@@ -324,6 +324,9 @@ async def _apply_automatically(ticket: Mapping[str, Any], suggestion: Mapping[st
     service = _tickets_service()
     await service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
     await service.emit_ticket_details_updated_event(ticket_id, actor_type="automation")
+    await service.emit_ticket_assigned_event(
+        ticket_id, before=ticket.get("assigned_user_id"), after=update.get("assigned_user_id"), actor_type="automation"
+    )
     return applied
 
 

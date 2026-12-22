@@ -65,7 +65,7 @@ async def test_a_description_becomes_an_automation_that_is_off(model):
         "module": "update-ticket", "order": 0, "note": "Make it urgent", "payload": {"ticket_id": "{{ticket.id}}", "priority": "urgent"}}
     assert draft.todo == []
     prompt = model.payloads[0]["prompt"]
-    assert "Kim Lee" in prompt and "kim@example.test" not in prompt and "tickets.assigned" not in prompt
+    assert "Kim Lee" in prompt and "kim@example.test" not in prompt and "tickets.closed" not in prompt and "tickets.assigned" in prompt
 
 
 @pytest.mark.anyio

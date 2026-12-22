@@ -1170,6 +1170,13 @@ async def update_ticket(
         actor_type="technician" if current_user else "api_key",
         actor=effective_user,
     )
+    await tickets_service.emit_ticket_assigned_event(
+        ticket_id,
+        before=existing.get("assigned_user_id"),
+        after=fields.get("assigned_user_id"),
+        actor_type="technician" if current_user else "api_key",
+        actor=effective_user,
+    )
     updated_ticket = await tickets_repo.get_ticket(ticket_id)
     # Determine the most descriptive audit action: prefer status_change /
     # assign over the generic update so the audit log reflects intent.

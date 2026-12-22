@@ -26,7 +26,7 @@ def env(monkeypatch):
     from app.services import tickets as tickets_service
 
     calls = {"trigger": [], "replies": [], "updates": [], "status": [], "events": [],
-             "replied": [], "created": [], "tasks": []}
+             "replied": [], "created": [], "tasks": [], "assigned": []}
     answer = {"actions": [], "question": None}
 
     async def trigger(slug, payload, *, background=True, on_complete=None):
@@ -58,6 +58,8 @@ def env(monkeypatch):
     monkeypatch.setattr(tickets_service, "broadcast_ticket_event", AsyncMock())
     monkeypatch.setattr(tickets_service, "emit_ticket_updated_event",
                         AsyncMock(side_effect=lambda *a, **k: calls["events"].append(k)))
+    monkeypatch.setattr(tickets_service, "emit_ticket_assigned_event",
+                        AsyncMock(side_effect=lambda *a, **k: calls["assigned"].append((k["before"], k["after"]))))
     monkeypatch.setattr(tickets_service, "refresh_ticket_resolution_steps", AsyncMock())
     monkeypatch.setattr(tickets_service, "emit_ticket_replied_event",
                         AsyncMock(side_effect=lambda *a, **k: calls["replied"].append(k)))
@@ -202,6 +204,7 @@ async def test_assign_to_a_named_technician(env):
     assert '"name": "Kim Wu"' in calls["trigger"][0]["prompt"]
     assert proposal["preview"] == "Assign #1234 Printer offline to Kim Wu"
     assert calls["updates"] == [(1234, {"assigned_user_id": 9})]
+    assert calls["assigned"] == [(None, 9)]
     answer["actions"] = [{"type": "assign_to", "ticket_id": 1234, "technician_id": 500}]
     assert await agent_actions.propose("assign #1234 to Bob", TECH, ticket_ids=[1234]) == []
 
