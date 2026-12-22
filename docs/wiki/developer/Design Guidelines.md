@@ -714,6 +714,13 @@ dispatch `table:columns-changed` on the table so the chips stay accurate. Page
 scripts with their own filter state (the ticket workspace) reuse it through
 `window.MyPortalActiveFilters.render(table, items, onClearAll)`.
 
+**Long lists** should be paged by the server. Mark the table
+`data-table-server-side` so `tables.js` does not filter or sort the one page it
+can see, make every filter a field of the toolbar's GET form, and use the
+`sort_header`, `sort_state` and `pagination` macros. Settle ties in the
+`ORDER BY` with the id so rows are never repeated or skipped between pages.
+`app/templates/admin/webhooks.html` is the example to copy.
+
 #### Row and card action menus
 
 Every *Actions ▾* menu — page header, table toolbar, table row or card — must

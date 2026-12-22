@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
 {% from "macros/counters.html" import counter_strip %}
-{% from "macros/tables.html" import table_column_picker, empty_state %}
+{% from "macros/tables.html" import table_column_picker, empty_state, pagination, sort_header, sort_state %}
 
 {% block title %}Webhooks{% endblock %}
 {% block header_title %}
@@ -24,24 +24,26 @@
           <option value="in_progress" {% if webhook_status == 'in_progress' %}selected{% endif %}>In progress</option>
           <option value="succeeded" {% if webhook_status == 'succeeded' %}selected{% endif %}>Succeeded</option>
         </select>
-        <label class="visually-hidden" for="webhook-event-limit">History window</label>
-        <select class="form-input page-header-toolbar__select" id="webhook-event-limit" name="event_limit" data-whm-autosubmit title="History window">
-          {% for option in webhook_event_limit_options %}
-            <option value="{{ option }}" {% if option == webhook_event_limit %}selected{% endif %}>Latest {{ '{:,}'.format(option) }}</option>
+        <label class="visually-hidden" for="webhook-direction">Direction</label>
+        <select class="form-input page-header-toolbar__select" id="webhook-direction" name="direction" data-whm-autosubmit>
+          <option value="">All directions</option>
+          <option value="incoming" {% if webhook_direction == 'incoming' %}selected{% endif %}>Incoming</option>
+          <option value="outgoing" {% if webhook_direction == 'outgoing' %}selected{% endif %}>Outgoing</option>
+        </select>
+        <label class="visually-hidden" for="webhook-page-size">Events per page</label>
+        <select class="form-input page-header-toolbar__select" id="webhook-page-size" name="page_size" data-whm-autosubmit title="Events per page">
+          {% for option in webhook_paging.page_sizes %}
+            <option value="{{ option }}" {% if option == webhook_paging.page_size %}selected{% endif %}>{{ option }} per page</option>
           {% endfor %}
         </select>
+        <input type="hidden" name="sort" value="{{ webhook_sort.key }}">
+        <input type="hidden" name="order" value="{{ webhook_sort.order }}">
         <button type="submit" class="button button--ghost button--compact">Search</button>
-        {% if webhook_search or webhook_status or llm_context %}
-          <a class="button button--ghost button--compact" href="/admin/webhooks?event_limit={{ webhook_event_limit }}">Clear</a>
+        {% if webhook_search or webhook_status or webhook_direction or llm_context %}
+          <a class="button button--ghost button--compact" href="/admin/webhooks">Clear</a>
         {% endif %}
       </form>
       <div class="page-header-toolbar__group">
-        <label class="visually-hidden" for="webhook-direction-filter">Direction</label>
-        <select class="form-input page-header-toolbar__select" id="webhook-direction-filter" data-table-column-filter="direction" data-table-column-filter-table="webhooks-table">
-          <option value="">All directions</option>
-          <option value="incoming">Incoming</option>
-          <option value="outgoing">Outgoing</option>
-        </select>
         {{ table_column_picker("webhooks", [
           {"key": "direction", "label": "Direction", "default_visible": false},
           {"key": "name", "label": "Event"},
@@ -76,40 +78,39 @@
   'greater_than': 'is greater than', 'less_than': 'is less than',
 } %}
 {% set counts = webhook_status_counts or {} %}
-{% set limit_query = "&event_limit=" ~ webhook_event_limit %}
 
 {{ counter_strip([
-  {"label": "Failed", "value": counts.get('failed', 0), "variant": "danger", "href": "/admin/webhooks?status=failed" ~ limit_query, "title": "Open the dead-letter queue"},
-  {"label": "Pending", "value": counts.get('pending', 0), "variant": "warning", "href": "/admin/webhooks?status=pending" ~ limit_query, "title": "Show events waiting to be delivered"},
-  {"label": "In progress", "value": counts.get('in_progress', 0), "variant": "info", "href": "/admin/webhooks?status=in_progress" ~ limit_query, "title": "Show events being delivered now"},
-  {"label": "Succeeded", "value": counts.get('succeeded', 0), "variant": "success", "href": "/admin/webhooks?status=succeeded" ~ limit_query, "title": "Show delivered events"},
+  {"label": "Failed", "value": counts.get('failed', 0), "variant": "danger", "href": "/admin/webhooks?status=failed", "title": "Open the dead-letter queue"},
+  {"label": "Pending", "value": counts.get('pending', 0), "variant": "warning", "href": "/admin/webhooks?status=pending", "title": "Show events waiting to be delivered"},
+  {"label": "In progress", "value": counts.get('in_progress', 0), "variant": "info", "href": "/admin/webhooks?status=in_progress", "title": "Show events being delivered now"},
+  {"label": "Succeeded", "value": counts.get('succeeded', 0), "variant": "success", "href": "/admin/webhooks?status=succeeded", "title": "Show delivered events"},
 ], total=(counts.values() | sum), total_label="In queue", class="whm-stats") }}
 
 <section class="card card--panel whm-log" aria-labelledby="webhook-log-title">
   <header class="card__header card__header--stacked">
     <div>
       <h2 class="card__title" id="webhook-log-title">{{ 'Dead-letter queue' if webhook_status == 'failed' else 'Delivery log' }}</h2>
-      {% if webhook_status == 'failed' %}
-        <p class="card__subtitle">Showing {{ events|length }} failed webhook event{{ 's' if events|length != 1 }}{% if webhook_search %} matching “{{ webhook_search }}”{% endif %}. Inspect attempts, retry failures and track recovery from one place.</p>
-      {% else %}
-        <p class="card__subtitle">Showing the latest {{ events|length }} {{ whm_status_labels.get(webhook_status, '')|lower ~ ' ' if webhook_status }}webhook event{{ 's' if events|length != 1 }}{% if webhook_search %} matching “{{ webhook_search }}”{% endif %}. Increase the history window to search farther back.</p>
-      {% endif %}
+      {% set total = webhook_paging.total %}
+      {% set first = (webhook_paging.page - 1) * webhook_paging.page_size + 1 %}
+      <p class="card__subtitle">
+        {%- if total %}Showing {{ '{:,}'.format(first) }}–{{ '{:,}'.format(first + events|length - 1) }} of {{ '{:,}'.format(total) }}{% else %}No{% endif %} {{ whm_status_labels.get(webhook_status, '')|lower ~ ' ' if webhook_status }}webhook event{{ 's' if total != 1 }}{% if webhook_search %} matching “{{ webhook_search }}”{% endif %}.
+        {%- if webhook_status == 'failed' %} Inspect attempts, retry failures and track recovery from one place.{% endif %}</p>
     </div>
   </header>
 
   {% if events %}
     <div class="table-wrapper">
-      <table class="table whm-table" id="webhooks-table" data-table data-table-id="webhooks" data-table-paginate aria-labelledby="webhook-log-title">
+      <table class="table whm-table" id="webhooks-table" data-table data-table-id="webhooks" data-table-server-side aria-labelledby="webhook-log-title">
         <thead>
           <tr>
-            <th scope="col" data-sort="string" data-column-key="direction">Direction</th>
-            <th scope="col" data-sort="string" data-column-key="name" data-mobile-priority="essential">Event</th>
-            <th scope="col" data-sort="string" class="table__col--truncate" data-column-key="target">Target</th>
-            <th scope="col" data-sort="string" data-column-key="status" data-mobile-priority="essential">Status</th>
-            <th scope="col" data-sort="number" data-column-key="attempts">Attempts</th>
-            <th scope="col" data-sort="date" data-column-key="next_attempt">Next attempt</th>
-            <th scope="col" data-sort="string" data-column-key="last_error">Last error</th>
-            <th scope="col" data-sort="date" data-column-key="updated">Updated</th>
+            <th scope="col" data-column-key="direction" {{ sort_state("direction", webhook_sort) }}>{{ sort_header("Direction", "direction", webhook_sort) }}</th>
+            <th scope="col" data-column-key="name" data-mobile-priority="essential" {{ sort_state("name", webhook_sort) }}>{{ sort_header("Event", "name", webhook_sort) }}</th>
+            <th scope="col" class="table__col--truncate" data-column-key="target" {{ sort_state("target", webhook_sort) }}>{{ sort_header("Target", "target", webhook_sort) }}</th>
+            <th scope="col" data-column-key="status" data-mobile-priority="essential" {{ sort_state("status", webhook_sort) }}>{{ sort_header("Status", "status", webhook_sort) }}</th>
+            <th scope="col" data-column-key="attempts" {{ sort_state("attempts", webhook_sort) }}>{{ sort_header("Attempts", "attempts", webhook_sort) }}</th>
+            <th scope="col" data-column-key="next_attempt" {{ sort_state("next_attempt", webhook_sort) }}>{{ sort_header("Next attempt", "next_attempt", webhook_sort) }}</th>
+            <th scope="col" data-column-key="last_error" {{ sort_state("last_error", webhook_sort) }}>{{ sort_header("Last error", "last_error", webhook_sort) }}</th>
+            <th scope="col" data-column-key="updated" {{ sort_state("updated", webhook_sort) }}>{{ sort_header("Updated", "updated", webhook_sort) }}</th>
             <th scope="col" class="table__actions" data-column-key="actions" data-mobile-priority="essential"><span class="visually-hidden">Actions</span></th>
           </tr>
         </thead>
@@ -177,19 +178,13 @@
         </tbody>
       </table>
     </div>
-    <div class="table-pagination" data-pagination="webhooks-table">
-      <div class="table-pagination__group">
-        <button type="button" class="button button--ghost button--small table-pagination__button" data-page-prev disabled>Previous</button>
-        <button type="button" class="button button--ghost button--small table-pagination__button" data-page-next>Next</button>
-      </div>
-      <p class="table-pagination__status" data-page-info aria-live="polite"></p>
-    </div>
+    {{ pagination(webhook_paging.page, webhook_paging.total_pages, webhook_paging.page_size, webhook_paging.base_url) }}
   {% endif %}
   <div class="whm-empty" data-webhook-empty {% if events %}hidden{% endif %}>
     {% if llm_context %}
       {{ empty_state("No retained webhook calls match", "Try a different search or queue state. Older requests may have no webhook link, or retention rules may have removed their webhook calls.") }}
-    {% elif webhook_search or webhook_status %}
-      {{ empty_state("No webhook events match", "Try a different search or queue state, or increase the history window to search farther back.") }}
+    {% elif webhook_search or webhook_status or webhook_direction %}
+      {{ empty_state("No webhook events match", "Try a different search, queue state or direction.") }}
     {% else %}
       {{ empty_state("No webhook activity recorded", "Outgoing deliveries and captured incoming webhooks appear here as they happen.") }}
     {% endif %}
