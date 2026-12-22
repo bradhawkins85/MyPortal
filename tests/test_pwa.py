@@ -70,7 +70,8 @@ def test_release_manifest_publishes_content_hashes_and_policy():
     assert body['compatibility'] in {'none', 'soft', 'optional', 'mandatory'}
     assert len(body['release']) == 20
     assert body['assets']['/static/js/pwa.js']
-    assert body['content']['template:base.html']
+    # Public endpoint: only the fields the browser clients read.
+    assert set(body) == {'release', 'compatibility', 'message', 'assets'}
 
 
 def test_service_worker_revision_and_cache_are_manifest_driven():
