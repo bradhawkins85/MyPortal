@@ -1,4 +1,4 @@
-"""The asset page's 7-day power and sign-in chart (like MeshCentral's)."""
+"""The asset page's power and sign-in chart (like MeshCentral's 7-day view)."""
 
 from __future__ import annotations
 
@@ -99,12 +99,41 @@ def build_context(
     }
 
 
-async def asset_context(asset_id: int) -> dict[str, Any]:
+RANGE_CHOICES = (7, 14, 30, 60, 90, 180, 365)
+
+
+def range_choices(retention: int) -> list[int]:
+    """Day ranges the chart offers: the standard ones within ``retention``, and
+    ``retention`` itself, so all the kept history can be shown."""
+    choices = [days for days in RANGE_CHOICES if days < retention]
+    choices.append(retention)
+    return choices
+
+
+def chosen_range(requested: Any, choices: list[int]) -> int:
+    """The requested range when offered, else 7 days (or the shortest choice)."""
+    try:
+        days = int(str(requested or "").strip())
+    except ValueError:
+        days = 0
+    if days in choices:
+        return days
+    default = asset_power_repo.HISTORY_DAYS
+    return default if default in choices else choices[0]
+
+
+async def asset_context(asset_id: int, requested_days: Any = None) -> dict[str, Any]:
     """The chart context for ``asset_id``; empty history if the lookup fails."""
     now = datetime.now(timezone.utc)
+    retention = asset_power_repo.retention_days()
+    choices = range_choices(retention)
+    days = chosen_range(requested_days, choices)
     try:
-        rows = await asset_power_repo.list_sessions(asset_id, now=now)
+        rows = await asset_power_repo.list_sessions(asset_id, days=days, now=now)
     except Exception as exc:  # noqa: BLE001 - history must never break the asset page
         log_warning("Could not load asset power history", asset_id=asset_id, error=str(exc))
         rows = []
-    return build_context(rows, now=now)
+    context = build_context(rows, now=now, days=days)
+    context["ranges"] = choices
+    context["retention_days"] = retention
+    return context

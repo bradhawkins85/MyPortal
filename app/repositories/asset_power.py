@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.config import get_settings
 from app.core.database import db
 from app.core.logging import log_warning
 
@@ -23,8 +24,12 @@ from app.core.logging import log_warning
 SESSION_GAP = timedelta(minutes=5)
 # Extending a stretch rewrites its row at most this often.
 WRITE_INTERVAL = timedelta(seconds=30)
-RETENTION = timedelta(days=90)
 HISTORY_DAYS = 7
+
+
+def retention_days() -> int:
+    """Days of history kept (``ASSET_POWER_HISTORY_RETENTION_DAYS``, default 30)."""
+    return int(get_settings().asset_power_history_retention_days)
 
 
 def _naive_utc(value: datetime | None) -> datetime:
@@ -88,7 +93,7 @@ async def record_check_in(asset_id: int, seen_at: datetime | None, console_user:
     )
     await db.execute(
         "DELETE FROM asset_power_sessions WHERE asset_id = ? AND ended_at < ?",
-        (asset_id, seen - RETENTION),
+        (asset_id, seen - timedelta(days=retention_days())),
     )
 
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
+from starlette.datastructures import URL
 
 from app.repositories import asset_power as repo
 from app.services import asset_power_history as history
@@ -101,11 +103,51 @@ async def test_check_ins_extend_split_and_restart(conn):
 
 
 @pytest.mark.anyio
-async def test_old_history_is_pruned(conn):
-    await repo.record_check_in(1, T0 - timedelta(days=120), "bob")
-    await repo.record_check_in(2, T0 - timedelta(days=120), "bob")
+async def test_history_older_than_retention_is_pruned(conn, monkeypatch):
+    monkeypatch.setattr(repo, "retention_days", lambda: 30)
+    await repo.record_check_in(1, T0 - timedelta(days=31), "bob")
+    await repo.record_check_in(1, T0 - timedelta(days=29), "bob")
+    await repo.record_check_in(2, T0 - timedelta(days=31), "bob")
     await repo.record_check_in(1, T0, "bob")
-    assert [row["asset_id"] for row in conn.execute("SELECT asset_id FROM asset_power_sessions")] == [2, 1]
+    assert [(row["asset_id"], row["started_at"]) for row in conn.execute(
+        "SELECT asset_id, started_at FROM asset_power_sessions ORDER BY id")] == [
+        (1, "2026-11-22 08:00:00"), (2, "2026-11-20 08:00:00"), (1, "2026-12-21 08:00:00"),
+    ]
+
+
+def test_retention_defaults_to_30_days_and_reads_env(monkeypatch):
+    from app.core.config import Settings
+
+    field = Settings.model_fields["asset_power_history_retention_days"]
+    assert field.default == 30
+    assert field.validation_alias == "ASSET_POWER_HISTORY_RETENTION_DAYS"
+    assert "ASSET_POWER_HISTORY_RETENTION_DAYS=30" in (ROOT / ".env.example").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("retention", "requested", "choices", "days"),
+    [(30, None, [7, 14, 30], 7), (30, "30", [7, 14, 30], 30), (30, "90", [7, 14, 30], 7),
+     (30, "x; DROP", [7, 14, 30], 7), (45, "45", [7, 14, 30, 45], 45),
+     (90, "60", [7, 14, 30, 60, 90], 60), (3, None, [3], 3)],
+)
+def test_range_choices_stay_within_retention(retention, requested, choices, days):
+    assert history.range_choices(retention) == choices
+    assert history.chosen_range(requested, choices) == days
+
+
+@pytest.mark.anyio
+async def test_asset_context_uses_chosen_range(monkeypatch):
+    calls = {}
+
+    async def list_sessions(asset_id, *, days, now):
+        calls["days"] = days
+        return []
+
+    monkeypatch.setattr(repo, "retention_days", lambda: 30)
+    monkeypatch.setattr(repo, "list_sessions", list_sessions)
+    ctx = await history.asset_context(5, "14")
+    assert calls["days"] == 14
+    assert ctx["days"] == 14 and ctx["ranges"] == [7, 14, 30] and ctx["retention_days"] == 30
 
 
 @pytest.mark.anyio
@@ -160,19 +202,27 @@ def test_build_context_offline_and_empty():
 
 def _render(power_history):
     env = Environment(loader=FileSystemLoader(str(ROOT / "app" / "templates")), autoescape=True)
-    return env.get_template("assets/_power_history.html").render(power_history=power_history)
+    request = SimpleNamespace(url=URL("https://portal.example/assets/5?stats=24h"))
+    return env.get_template("assets/_power_history.html").render(power_history=power_history, request=request)
 
 
 def test_partial_renders_chart_data_and_empty_state():
     now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
-    html = _render(history.build_context(
+    ctx = history.build_context(
         [{"started_at": "2026-12-22 09:00:00", "ended_at": "2026-12-22 10:00:00", "console_user": "<bob>"}],
         now=now,
-    ))
+    )
+    ctx.update(ranges=[7, 14, 30], retention_days=30)
+    html = _render(ctx)
+    assert "History is kept for 30 days" in html
+    assert "power_days=30#power-history" in html and "stats=24h" in html
     assert 'id="power-history"' in html and 'data-asset-edit-section="power"' in html
     assert "data-asset-power-data" in html and "data-asset-power-chart" in html
     assert "<bob>" not in html
-    assert "No power history yet" in _render(history.build_context([], now=now))
+    empty = history.build_context([], now=now)
+    empty.update(ranges=[7], retention_days=7)
+    html = _render(empty)
+    assert "No power history yet" in html and "power_days" not in html
 
 
 def test_asset_page_links_the_section():

@@ -1,9 +1,12 @@
 {% set ph = power_history %}<section class="card card--panel ce-section" id="power-history" data-asset-edit-section="power" aria-labelledby="asset-power-heading">
     <header class="ce-section__header"><div class="ce-section__heading">
       <h2 class="card__title" id="asset-power-heading">Power &amp; sign-ins</h2>
-      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
+      <p class="card__subtitle">When this device was on over the last {{ ph.days }} days and who was signed in at the time, from its tray agent's check-ins. History is kept for {{ ph.retention_days }} days. Only on, off and the signed-in person are recorded, never what anyone did. Times are in your local time.</p>
     </div></header>
     <div class="ce-section__body asset-power" data-asset-power>
+      {% if ph.ranges | length > 1 %}<nav class="asset-power__ranges" aria-label="Days shown">
+        {% for days in ph.ranges %}<a class="button button--small {{ 'button--primary' if days == ph.days else 'button--ghost' }}" href="{{ request.url.include_query_params(power_days=days).replace(fragment='power-history') }}"{% if days == ph.days %} aria-current="true"{% endif %}>{{ days }} days</a>{% endfor %}
+      </nav>{% endif %}
       {% if ph.sessions %}
       <dl class="asset-power__stats">
         <div><dt>Right now</dt><dd>{% if ph.online %}<span class="status status--success">On</span>{% else %}<span class="status status--neutral">Off or offline</span>{% endif %}</dd></div>
@@ -38,7 +41,7 @@
       {% else %}
       <div class="empty-state">
         <p><strong>No power history yet.</strong></p>
-        <p class="text-muted">This chart shows when the device was on and who was signed in. It fills in from the tray agent's check-ins, so it starts once the tray agent is installed on this device and connected.</p>
+        <p class="text-muted">This section shows when the device was on and who was signed in. It fills in from the tray agent's check-ins, so it starts once the tray agent is installed on this device and connected.</p>
       </div>
       {% endif %}
     </div>

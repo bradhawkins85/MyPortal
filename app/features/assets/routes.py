@@ -2585,7 +2585,8 @@ async def asset_detail_page(
         minidumps_context = await minidump_routes.asset_context(
             dict(record), can_run=bool(rmm_context.get("can_run")))
     # When the device was on and who was signed in, from tray agent check-ins.
-    power_history = None if customer_safe else await asset_power_history.asset_context(asset_id)
+    power_history = None if customer_safe else await asset_power_history.asset_context(
+        asset_id, request.query_params.get("power_days"))
     # Tags belong to the tags pack; the card disappears with it.
     tags_context = None
     if not customer_safe and main_module._feature_pack_available("tags"):

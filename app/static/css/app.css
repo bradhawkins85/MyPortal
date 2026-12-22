@@ -26547,6 +26547,12 @@ body.hol-modal-open {
   gap: var(--space-gap-roomy);
 }
 
+.asset-power__ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
 .asset-power__stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));

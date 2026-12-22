@@ -1,7 +1,0 @@
-{
-  "guid": "3e2d4136-0963-447a-82a6-daa633ad5392",
-  "occurred_at": "2026-12-22T13:08Z",
-  "change_type": "Feature",
-  "summary": "Each asset now has a Power & sign-ins section showing, for the last 7 days, when the device was on and who was signed in, recorded from its tray agent's check-ins.",
-  "content_hash": "e613564cfb5a7c1af9da3dc3e9154cb4972362f615fbc1074f208f5c081e4fec"
-}

@@ -3,7 +3,7 @@
 ## Overview
 
 Each asset's page has a **Power & sign-ins** section (left menu, *Asset* group)
-showing when the device was on over the last 7 days and who was signed in at
+showing when the device was on (the last 7 days by default) and who was signed in at
 the console at the time, drawn as a day-by-day bar chart like MeshCentral's
 power state view. Only on/off and the signed-in person are recorded — never
 what anyone did.
@@ -22,8 +22,20 @@ what anyone did.
 - The RMM agent's two-hourly check-in is too coarse to show on/off and is not
   used.
 
-History is stored in `asset_power_sessions` (UTC) and kept for 90 days; the page
-shows the last 7. Devices without the tray agent show an empty state.
+History is stored in `asset_power_sessions` (UTC). Devices without the tray
+agent show an empty state.
+
+## How long history is kept
+
+Sessions are kept for **30 days** by default. Set
+`ASSET_POWER_HISTORY_RETENTION_DAYS` in `.env` (1–3650) to keep more or less,
+then restart MyPortal. Older sessions are pruned as each device checks in, so
+lowering the value takes effect device by device.
+
+The page shows the last 7 days by default. Buttons above the chart switch to
+14, 30, 60, 90, 180 or 365 days, offering only ranges within the retention
+period plus the retention period itself (e.g. 7, 14, 30 and 45 days when it is
+45).
 
 ## Who can see it
 
