@@ -85,12 +85,20 @@
     <span class="form-label">{{ label }}</span>
     <input type="hidden" id="automation-filters-data" name="triggerFilters" value="{{ values.get('triggerFiltersRaw', '') }}" />
     <input type="hidden" id="automation-filters-mode" name="triggerFiltersMode" value="builder" />
+    <div class="af-filters__match" data-filter-match-row hidden>
+      <label for="automation-filters-match">Match when</label>
+      <select id="automation-filters-match" class="form-input" data-filter-match>
+        <option value="all">all of these are true</option>
+        <option value="any">any of these is true</option>
+      </select>
+    </div>
     <div class="automation-filters" data-filter-builder-list></div>
     <div class="af-filters__actions">
       <button type="button" class="button button--ghost button--small" data-filter-add-condition>+ Add condition</button>
       <button type="button" class="button button--ghost button--small" data-filter-advanced-toggle aria-expanded="false">Advanced JSON</button>
     </div>
     <div data-filter-advanced-panel hidden>
+      <p class="form-help" data-filter-builder-note hidden>These conditions are more detailed than the builder can show, so they are here as JSON. Saving keeps them as they are.</p>
       <label class="visually-hidden" for="automation-filters-advanced">{{ label }} as JSON</label>
       <textarea id="automation-filters-advanced" class="form-input scf-mono af-filters__json" rows="6" placeholder='{{ placeholder }}'>{{ values.get('triggerFiltersRaw', '') }}</textarea>
     </div>

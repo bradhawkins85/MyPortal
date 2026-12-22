@@ -1727,11 +1727,14 @@
     const advancedEditor = query('automation-filters-advanced');
     const hiddenInput = query('automation-filters-data');
     const modeInput = query('automation-filters-mode');
-    if (!list || !addButton || !advancedToggle || !advancedPanel || !advancedEditor || !hiddenInput || !modeInput) {
+    const matchRow = container.querySelector('[data-filter-match-row]');
+    const matchSelect = container.querySelector('[data-filter-match]');
+    const filters = window.MyPortalAutomationFilters;
+    if (!filters || !matchRow || !matchSelect || !list || !addButton || !advancedToggle || !advancedPanel || !advancedEditor || !hiddenInput || !modeInput) {
       return;
     }
 
-    let builderState = { all: [] };
+    let builderState = { match: 'all', rows: [] };
     let advancedMode = false;
 
     const setError = (message) => {
@@ -1747,33 +1750,6 @@
       errorEl.textContent = message;
     };
 
-    const parseTypedValue = (valueType, rawValue) => {
-      if (valueType === 'null') {
-        return null;
-      }
-      if (valueType === 'boolean') {
-        return String(rawValue).trim().toLowerCase() === 'true';
-      }
-      if (valueType === 'number') {
-        const parsed = Number(String(rawValue).trim());
-        return Number.isFinite(parsed) ? parsed : 0;
-      }
-      return String(rawValue);
-    };
-
-    const inferType = (value) => {
-      if (value === null) {
-        return 'null';
-      }
-      if (typeof value === 'boolean') {
-        return 'boolean';
-      }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        return 'number';
-      }
-      return 'string';
-    };
-
     const makeRowState = (partial) => ({
       conditionType: partial && partial.conditionType ? partial.conditionType : 'match',
       fieldPath: partial && partial.fieldPath ? partial.fieldPath : '',
@@ -1782,162 +1758,37 @@
       value: partial && Object.prototype.hasOwnProperty.call(partial, 'value') ? partial.value : '',
     });
 
-    const filterNodeToRow = (node) => {
-      if (!node || typeof node !== 'object') {
-        return null;
-      }
-      const operatorNodes = {
-        match: 'equals',
-        not_equals: 'not_equals',
-        in: 'in',
-        not_in: 'not_in',
-        greater_than: 'greater_than',
-        gt: 'greater_than',
-        greater_than_or_equal: 'greater_than_or_equal',
-        gte: 'greater_than_or_equal',
-        less_than: 'less_than',
-        lt: 'less_than',
-        less_than_or_equal: 'less_than_or_equal',
-        lte: 'less_than_or_equal',
-        starts_with: 'starts_with',
-        ends_with: 'ends_with',
-        contains: 'contains',
-        not_contains: 'not_contains',
-        regex: 'regex',
-      };
-      const operatorKey = Object.keys(operatorNodes).find((key) => (
-        node[key] && typeof node[key] === 'object' && !Array.isArray(node[key])
-      ));
-      if (operatorKey) {
-        const entries = Object.entries(node[operatorKey]);
-        if (entries.length < 1) {
-          return null;
-        }
-        const [fieldPath, value] = entries[0];
-        return makeRowState({
-          conditionType: 'match',
-          fieldPath: String(fieldPath),
-          operator: operatorNodes[operatorKey],
-          valueType: inferType(value),
-          value: value === null ? '' : String(value),
-        });
-      }
-      if (Array.isArray(node.all) || Array.isArray(node.any)) {
-        const key = Array.isArray(node.all) ? 'all' : 'any';
-        const clauses = node[key];
-        if (!Array.isArray(clauses) || clauses.length < 1) {
-          return null;
-        }
-        const child = filterNodeToRow(clauses[0]);
-        if (!child) {
-          return null;
-        }
-        return makeRowState({
-          ...child,
-          conditionType: key,
-        });
-      }
-      if (node.not && typeof node.not === 'object') {
-        const child = filterNodeToRow(node.not);
-        if (!child) {
-          return null;
-        }
-        return makeRowState({
-          ...child,
-          conditionType: 'not',
-        });
-      }
-      return null;
-    };
-
-    const filtersToRows = (filters) => {
-      if (!filters || typeof filters !== 'object') {
-        return [];
-      }
-      if (Array.isArray(filters.all)) {
-        return filters.all.map((node) => filterNodeToRow(node)).filter(Boolean);
-      }
-      const asNode = filterNodeToRow(filters);
-      if (asNode) {
-        return [asNode];
-      }
-      return [];
-    };
-
-    const rowToFilterNode = (row) => {
-      const fieldPath = String(row.fieldPath || '').trim();
-      if (!fieldPath) {
-        return null;
-      }
-      const typedValue = parseTypedValue(row.valueType, row.value);
-      const operatorKey = {
-        not_equals: 'not_equals',
-        in: 'in',
-        not_in: 'not_in',
-        greater_than: 'greater_than',
-        greater_than_or_equal: 'greater_than_or_equal',
-        less_than: 'less_than',
-        less_than_or_equal: 'less_than_or_equal',
-        starts_with: 'starts_with',
-        ends_with: 'ends_with',
-        contains: 'contains',
-        not_contains: 'not_contains',
-        regex: 'regex',
-      }[row.operator] || 'match';
-      const matchNode = { [operatorKey]: { [fieldPath]: typedValue } };
-      if (row.conditionType === 'all') {
-        return { all: [matchNode] };
-      }
-      if (row.conditionType === 'any') {
-        return { any: [matchNode] };
-      }
-      if (row.conditionType === 'not') {
-        return { not: matchNode };
-      }
-      return matchNode;
-    };
-
-    const serializeBuilderState = () => {
-      const rows = Array.isArray(builderState.all) ? builderState.all : [];
-      const nodes = rows.map((row) => rowToFilterNode(row)).filter(Boolean);
-      if (nodes.length < 1) {
-        return null;
-      }
-      return nodes.length === 1 ? nodes[0] : { all: nodes };
-    };
-
     const updateHiddenValue = () => {
-      const payload = serializeBuilderState();
+      const payload = filters.fromBuilder(builderState);
       const serialized = payload ? JSON.stringify(payload, null, 2) : '';
       hiddenInput.value = serialized;
       return serialized;
     };
 
     const handleRowChange = (index, key, value) => {
-      if (!builderState.all[index]) {
+      if (!builderState.rows[index]) {
         return;
       }
-      builderState.all[index][key] = value;
-      const serialized = updateHiddenValue();
-      if (advancedMode) {
-        advancedEditor.value = serialized;
-      }
+      builderState.rows[index][key] = value;
+      updateHiddenValue();
     };
 
     const removeRow = (index) => {
-      builderState.all.splice(index, 1);
+      builderState.rows.splice(index, 1);
       renderRows();
     };
 
     function renderRows() {
       list.textContent = '';
-      if (!Array.isArray(builderState.all) || builderState.all.length < 1) {
+      matchRow.hidden = builderState.rows.length < 2;
+      matchSelect.value = builderState.match;
+      if (builderState.rows.length < 1) {
         const empty = document.createElement('p');
         empty.className = 'form-help';
         empty.textContent = 'No conditions yet. Add one to build trigger filters.';
         list.appendChild(empty);
       }
-      builderState.all.forEach((row, index) => {
+      builderState.rows.forEach((row, index) => {
         const rowWrap = document.createElement('div');
         rowWrap.className = 'form-grid automation-filters__row';
 
@@ -2086,14 +1937,11 @@
         rowWrap.appendChild(removeButton);
         list.appendChild(rowWrap);
       });
-      const serialized = updateHiddenValue();
-      if (advancedMode) {
-        advancedEditor.value = serialized;
-      }
+      updateHiddenValue();
     }
 
     const addRow = (row) => {
-      builderState.all.push(makeRowState(row));
+      builderState.rows.push(makeRowState(row));
       renderRows();
     };
 
@@ -2101,6 +1949,11 @@
       advancedMode = enabled;
       modeInput.value = enabled ? 'advanced' : 'builder';
       advancedPanel.hidden = !enabled;
+      // Only one of the two can be edited at a time, so neither overwrites the other.
+      list.hidden = enabled;
+      addButton.hidden = enabled;
+      matchRow.hidden = enabled || builderState.rows.length < 2;
+      advancedToggle.textContent = enabled ? 'Use the builder' : 'Advanced JSON';
       advancedToggle.setAttribute('aria-expanded', enabled ? 'true' : 'false');
       if (enabled) {
         advancedEditor.value = hiddenInput.value || '';
@@ -2110,6 +1963,10 @@
     };
 
     addButton.addEventListener('click', () => addRow());
+    matchSelect.addEventListener('change', () => {
+      builderState.match = matchSelect.value;
+      updateHiddenValue();
+    });
     advancedToggle.addEventListener('click', () => {
       if (!advancedMode) {
         setAdvancedMode(true);
@@ -2117,18 +1974,17 @@
       }
       const raw = (advancedEditor.value || '').trim();
       if (!raw) {
-        builderState = { all: [] };
+        builderState = { match: 'all', rows: [] };
         setAdvancedMode(false);
         renderRows();
         return;
       }
       try {
-        const parsed = JSON.parse(raw);
-        const rows = filtersToRows(parsed);
-        if (!rows.length) {
-          throw new Error('Advanced JSON could not be represented in the builder.');
+        const state = filters.toBuilder(JSON.parse(raw));
+        if (!state) {
+          throw new Error('The builder cannot show these conditions without changing them, so they stay as JSON.');
         }
-        builderState = { all: rows };
+        builderState = state;
         setError('');
         setAdvancedMode(false);
         renderRows();
@@ -2138,31 +1994,26 @@
     });
 
     const initialRaw = (container.dataset.filterRaw || hiddenInput.value || '').trim();
+    let initialState = null;
     if (initialRaw) {
       try {
-        const parsed = JSON.parse(initialRaw);
-        const rows = filtersToRows(parsed);
-        if (rows.length) {
-          builderState = { all: rows };
-          modeInput.value = 'builder';
-        } else {
-          advancedEditor.value = initialRaw;
-          modeInput.value = 'advanced';
-          setAdvancedMode(true);
-        }
+        initialState = filters.toBuilder(JSON.parse(initialRaw));
       } catch (error) {
-        advancedEditor.value = initialRaw;
-        modeInput.value = 'advanced';
-        setAdvancedMode(true);
+        initialState = null;
       }
     }
-
+    if (initialState) {
+      builderState = initialState;
+    }
     renderRows();
-    if (advancedMode && initialRaw) {
-      // renderRows() syncs from the (empty) builder state; keep filters the
-      // builder can't show, or saving the page would silently erase them.
+    if (initialRaw && !initialState) {
+      // Keep conditions the builder can't show, or saving the page would erase them.
       hiddenInput.value = initialRaw;
-      advancedEditor.value = initialRaw;
+      setAdvancedMode(true);
+      const note = container.querySelector('[data-filter-builder-note]');
+      if (note) {
+        note.hidden = false;
+      }
     }
 
     const form = container.closest('form');

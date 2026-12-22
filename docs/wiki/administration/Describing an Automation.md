@@ -24,7 +24,8 @@ now, so filters about the reply itself may show no matches.
 
 - **Still to do** lists settings the AI could not know, such as an address or a script, and anything you
   asked for that automations cannot do.
-- All filters must be true. If you need "this or that" on different fields, make two automations.
+- The AI writes filters that must all be true. If you need "this or that", change *Match when* to
+  **any of these is true**.
 - If the AI names a trigger, field or action that MyPortal does not have, the answer is refused. It never
   drops a filter quietly.
 

@@ -161,6 +161,22 @@
   }
 }
 
+.af-filters__match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.af-filters__match[hidden],
+.automation-filters[hidden] {
+  display: none;
+}
+
+.af-filters__match .form-input {
+  width: auto;
+}
+
 .af-filters__actions {
   display: flex;
   flex-wrap: wrap;
