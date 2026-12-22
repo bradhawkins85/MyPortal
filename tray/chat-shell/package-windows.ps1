@@ -24,6 +24,7 @@ $buildId = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashDat
 Set-Content -LiteralPath (Join-Path $source 'build-id.txt') -Value $buildId -Encoding ascii
 
 $zip = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $zip) | Out-Null
 Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 [System.IO.Compression.ZipFile]::CreateFromDirectory(
     $source, $zip, [System.IO.Compression.CompressionLevel]::SmallestSize, $false)
