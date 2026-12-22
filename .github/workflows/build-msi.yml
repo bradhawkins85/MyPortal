@@ -233,8 +233,8 @@ jobs:
             throw "myportal-tray.msi is $sizeMb MB. Large optional parts such as the chat app must stay out of it."
           }
 
-      - name: Upload MSI and chat app to release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - name: Upload MSI to release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
           files: |
