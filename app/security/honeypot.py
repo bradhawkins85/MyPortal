@@ -9,6 +9,9 @@ in an error on a path the application does not serve:
 * ``HONEYPOT TRAP`` - the path matches a well-known scanner signature
   (``/wp-login.php``, ``/.env``, ``/.git/config``, ``/phpmyadmin`` ...). These
   are never legitimate for a Python portal, so Fail2ban bans on the first hit.
+  The anonymous sidebar also carries a link to ``HIDDEN_LINK_TRAP_PATH`` that
+  people never see; scanners that crawl every link follow it and are banned
+  on the spot (rule ``hidden_link``).
 * ``HONEYPOT PROBE`` - any other unknown endpoint, including unknown ``/api``
   paths. Fail2ban bans once an address racks up several probes in a window.
 
@@ -62,7 +65,12 @@ DEFAULT_PROBE_EXEMPT_PATHS: frozenset[str] = frozenset(
 # Status codes produced before routing for reasons unrelated to scanning.
 _IGNORED_STATUSES = frozenset({429, 503})
 
+# Target of the link hidden in the anonymous sidebar. No route may ever serve
+# it: the trap relies on the request ending in a 404 on an unrouted path.
+HIDDEN_LINK_TRAP_PATH = "/portal-admin/legacy-login"
+
 _TRAP_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("hidden_link", re.compile(r"^" + re.escape(HIDDEN_LINK_TRAP_PATH) + r"(?:/|$)")),
     (
         "script_extension",
         re.compile(

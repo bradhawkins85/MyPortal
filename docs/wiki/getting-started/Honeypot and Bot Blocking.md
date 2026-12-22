@@ -18,6 +18,7 @@ one of two ways:
 | Log line | When | Default Fail2ban response |
 | --- | --- | --- |
 | `HONEYPOT TRAP` | The path is a well-known scanner target that a Python portal never serves: PHP/ASP/JSP scripts (`/wp-login.php`), dotfiles (`/.env`, `/.git/config`, `/.aws/credentials`), admin tools (`/phpmyadmin`, `/cgi-bin/`, `/actuator`), backup files (`/backup.sql`) and path traversal (`../`). | Blocked on the **first** hit for 1 day; repeat offenders are blocked for longer each time, up to 4 weeks. |
+| `HONEYPOT TRAP` (`rule=hidden_link`) | The visitor followed the hidden *Staff admin login* link in the sidebar of the sign-in, knowledge base and policy pages. People never see this link and keyboard and screen reader users skip it, but bots that crawl every link follow it to `/portal-admin/legacy-login`. | Blocked on the **first** hit, like any other trap. |
 | `HONEYPOT PROBE` | Any other unknown page or API endpoint, for example `/api/v1/users` or `/admin/config`. | Blocked after **10** hits in 10 minutes, for 1 hour (longer for repeat offenders, up to a week). |
 
 So that genuine users are not caught, these are **never** logged:

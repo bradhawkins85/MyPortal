@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from loguru import logger
 
 from app.core.logging import configure_logging
-from app.security.honeypot import HoneypotMiddleware, match_trap_rule
+from app.security.honeypot import HIDDEN_LINK_TRAP_PATH, HoneypotMiddleware, match_trap_rule
 
 FAIL2BAN_DIR = Path(__file__).resolve().parents[1] / "deploy" / "fail2ban"
 CLIENT = ("198.51.100.7", 50000)
@@ -78,6 +78,8 @@ def _client(app: FastAPI) -> TestClient:
         ("/phpmyadmin/", "known_scanner_target"),
         ("/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "script_extension"),
         ("/backup.sql", "backup_archive"),
+        (HIDDEN_LINK_TRAP_PATH, "hidden_link"),
+        (HIDDEN_LINK_TRAP_PATH.upper() + "/", "hidden_link"),
     ],
 )
 def test_scanner_signature_logs_trap(captured, path, rule):

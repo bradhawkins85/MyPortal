@@ -1,0 +1,7 @@
+{
+  "guid": "62d3c64e-072a-4c48-bf0b-26cb54db16f8",
+  "occurred_at": "2026-12-22T06:12Z",
+  "change_type": "Security",
+  "summary": "Bots that crawl every link on the sign-in, knowledge base and policy pages now follow a hidden trap link and are blocked by Fail2ban on their first visit, without affecting real visitors.",
+  "content_hash": "983f777e278a8d972e084db4bdf97ae90ea720912ede2f70c8ae611188dac930"
+}
