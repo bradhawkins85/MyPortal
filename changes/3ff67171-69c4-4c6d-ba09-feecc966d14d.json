@@ -1,0 +1,7 @@
+{
+  "guid": "3ff67171-69c4-4c6d-ba09-feecc966d14d",
+  "occurred_at": "2026-12-22T06:23Z",
+  "change_type": "Security",
+  "summary": "The phone call webhook now only accepts events sent to this portal's own webhook address, and the sample dashboard widget plugin now requires you to be signed in.",
+  "content_hash": "4117a57f7c91556371c92a87382ee281f57a0a277388271045261553c083b3da"
+}

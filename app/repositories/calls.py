@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import secrets
 from collections.abc import Mapping
@@ -103,6 +104,22 @@ async def get_or_create_webhook_token() -> str:
                 settings=settings,
             )
     return token
+
+
+async def webhook_token_is_valid(token: str) -> bool:
+    """Return True only when ``token`` matches this instance's stored webhook token.
+
+    Read-only: an unauthenticated caller must never cause a token to be created.
+    """
+    candidate = str(token or "").strip()
+    if not candidate:
+        return False
+    await _ensure_connection()
+    module = await module_repo.get_module("calls")
+    stored = str(_normalise_settings((module or {}).get("settings")).get("webhook_token") or "").strip()
+    if _token_needs_replacement(stored):
+        return False
+    return hmac.compare_digest(candidate.encode("utf-8"), stored.encode("utf-8"))
 
 
 async def _ensure_connection() -> None:

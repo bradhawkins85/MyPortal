@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.api.dependencies.modules import require_module_enabled
@@ -21,6 +21,8 @@ def _main():
 @router.get("/phonewebhook/{webhook_token}/")
 async def receive_phone_webhook(webhook_token: str, request: Request) -> JSONResponse:
     """Receive ActionURL-compatible HTTP GET call events from phones."""
+    if not await calls_repo.webhook_token_is_valid(webhook_token):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     raw_params = {key: value for key, value in request.query_params.multi_items()}
     supported_params = calls_repo.filter_supported_params(raw_params)
     event_name = calls_repo.normalise_event(raw_params.get("event") or raw_params.get("event_name"))
