@@ -40,6 +40,13 @@
       "attrs": {"data-confirm": "Send this ticket's description and replies to the configured language model to draft an unpublished article?"}
     }) %}
   {% endif %}
+  {% if module_enabled.get('ollama', false) and feature_pack_available('ai_insights') %}
+    {% set _ = ticket_header_actions.append({"type": "section", "label": "Ask AI"}) %}
+    {% for ai_report, ai_label in (('closing_check', 'Check before closing'), ('incident_report', 'Draft an incident report'), ('phishing', 'Check for phishing')) %}
+      {% set _ = ticket_header_actions.append({"label": ai_label, "type": "form", "action": "/admin/ai-insights/run?report=" ~ ai_report ~ "&subject_id=" ~ ticket.id}) %}
+    {% endfor %}
+    {% set _ = ticket_header_actions.append({"type": "section"}) %}
+  {% endif %}
   {% if ticket_booking_native and ticket_booking_link_url %}
     {% set _ = ticket_header_actions.append({
       "label": "Reset booking link",
@@ -126,7 +133,7 @@
       <div class="management__body management__body--columns management__body--ticket-detail management__body--ticket-detail-admin">
         <div class="management__column management__column--details">
           {% set triage = ticket_triage %}
-          {% if triage and (triage.status == 'failed' or (triage.status == 'pending' and (triage.has_changes or triage.missing_info or triage.duplicate_of))) %}
+          {% if triage and (triage.status == 'failed' or (triage.status == 'pending' and (triage.has_changes or triage.missing_info or triage.duplicate_of or triage.applied_labels))) %}
           <section class="card card--panel ticket-triage" aria-labelledby="ticket-triage-title" data-ticket-triage>
             <header class="ticket-triage__header">
               <p class="ticket-triage__eyebrow">AI suggestion</p>
@@ -142,6 +149,9 @@
             {% else %}
               <form method="post" action="/admin/tickets/{{ ticket.id }}/triage/apply" class="ticket-triage__form">
                 {% include "partials/csrf.html" %}
+                {% if triage.applied_labels %}
+                <p class="ticket-triage__note">MyPortal set the {{ triage.applied_labels | join(', ') }} from this triage. Change {{ 'it' if triage.applied_labels | length == 1 else 'them' }} in the ticket details if that is wrong.{% if triage.assignee_reason and 'technician' in triage.applied_labels %} {{ triage.assignee_reason }}{% endif %}</p>
+                {% endif %}
                 {% if triage.has_changes %}
                 <ul class="ticket-triage__list">
                   {% if triage.category %}

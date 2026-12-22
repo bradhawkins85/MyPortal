@@ -6,10 +6,14 @@ reads its subject and description, as an untrusted record
 priority chosen only from the allowed values, a likely duplicate chosen only
 from stored duplicate/direct-match tickets of the same company, and up to
 three questions for details the requester left out. MyPortal adds a suggested
-assignee from who resolved similar tickets recently, without the model.
+assignee from who resolved similar tickets recently, who is available and how
+busy they are, without the model.
 
 Nothing changes on the ticket until a technician applies the suggestions they
-tick on the ticket page; dismissing them hides the card. Tickets whose
+tick on the ticket page; dismissing them hides the card. A super admin can let
+MyPortal apply chosen parts itself (:mod:`app.services.ai_options`): category
+and priority only when the model says it is sure, and never over a value a
+person chose. Either way the ``tickets.triaged`` event then runs automations. Tickets whose
 requester opted out of AI are never sent (:mod:`app.services.ai_consent`).
 """
 
@@ -25,14 +29,16 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_triage as triage_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import users as users_repo
-from app.services import ai_consent, ai_json, ai_outcomes, ai_pending
-from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
+from app.services import ai_consent, ai_json, ai_options, ai_outcomes, ai_pending, technician_availability
+from app.services import audit as audit_service
+from app.services.ai_prompt_security import UntrustedRecord, build_prompt, parse_json_object, validate_object
 
 FEATURE = "ticket_triage"
 MAX_QUESTIONS = 3
 MAX_QUESTION_LENGTH = 200
 ASSIGNEE_HISTORY_DAYS = 180
 APPLICABLE_FIELDS = ("category", "priority", "assignee")
+CONFIDENCE = ("high", "medium", "low")
 
 _pending: dict[int, asyncio.Task[Any]] = {}
 
@@ -85,7 +91,10 @@ def build_triage_prompt(
         "or when it started); return an empty list when nothing is missing. Use "
         "null when nothing fits or a list is empty. Priority guide: urgent = "
         "business stopped or many users down; high = one user fully blocked; "
-        "normal = degraded or workaround exists; low = question or cosmetic.\n"
+        "normal = degraded or workaround exists; low = question or cosmetic. Set "
+        "confidence to high only when the ticket itself makes the category and "
+        "priority clear, medium when you had to assume something and low when "
+        "it could be something else.\n"
         f"Allowed categories: {json.dumps(categories) if categories else '[] (return null)'}\n"
         f"Allowed priorities: {json.dumps(list(priorities))}\n"
         f"Allowed duplicate ticket IDs: {json.dumps(allowed_duplicates) if allowed_duplicates else '[] (return null)'}",
@@ -93,7 +102,7 @@ def build_triage_prompt(
         task=(
             'Return only a JSON object: {"category": string or null, '
             '"priority": string or null, "duplicate_of": integer or null, '
-            '"missing_info": [string, ...]}.'
+            '"missing_info": [string, ...], "confidence": "high" | "medium" | "low"}.'
         ),
     )
 
@@ -111,10 +120,13 @@ def parse_triage(
     category_choices = {value.casefold(): value for value in categories}
     priority_choices = {value: value for value in priorities}
     duplicates = set(duplicate_ids)
+    answer = dict(parse_json_object(modules_service._ai_response_object(
+        response, {"category", "priority", "duplicate_of", "missing_info"}
+    )))
+    # An answer without a usable confidence is still good to show, never to apply.
+    confidence = str(answer.pop("confidence", "") or "").strip().casefold()
     parsed = validate_object(
-        modules_service._ai_response_object(
-            response, {"category", "priority", "duplicate_of", "missing_info"}
-        ),
+        answer,
         {
             "category": lambda value: modules_service._is_optional_choice(value, category_choices),
             "priority": lambda value: modules_service._is_optional_choice(value, priority_choices),
@@ -130,6 +142,7 @@ def parse_triage(
         "priority": priority.strip().casefold() if priority is not None else None,
         "duplicate_of": parsed["duplicate_of"],
         "missing_info": [item.strip() for item in parsed["missing_info"]],
+        "confidence": confidence if confidence in CONFIDENCE else "low",
     }
 
 
@@ -141,42 +154,67 @@ def _display_name(user: Mapping[str, Any]) -> str:
 
 
 async def suggest_assignee(ticket: Mapping[str, Any], category: str | None) -> dict[str, Any] | None:
-    """The technician who resolved the most similar tickets, lighter load first."""
+    """The best available technician for the ticket.
+
+    Counts who resolved this kind of ticket and this customer's tickets, how
+    much they have open, and leaves out people who are away. Outside the
+    customer's business hours it is whoever is on call.
+    """
 
     ticket_id = int(ticket["id"])
+    company_id = ticket.get("company_id")
     since = datetime.now(timezone.utc) - timedelta(days=ASSIGNEE_HISTORY_DAYS)
-    basis = ""
-    candidates: list[dict[str, Any]] = []
-    if category:
-        candidates = await triage_repo.resolvers_for_category(category, since=since, exclude_ticket_id=ticket_id)
-        basis = f"{category} tickets"
-    if not candidates and ticket.get("company_id") is not None:
-        candidates = await triage_repo.resolvers_for_company(
-            int(ticket["company_id"]), since=since, exclude_ticket_id=ticket_id
-        )
-        basis = "tickets for this company"
-    ranked: list[tuple[int, int, dict[str, Any]]] = []
-    for candidate in candidates:
-        user_id = candidate["user_id"]
-        if not await membership_repo.user_has_role_permission(
+
+    async def can_be_assigned(user_id: int) -> bool:
+        return await membership_repo.user_has_role_permission(
             user_id, _tickets_service().TICKET_ASSIGNEE_PERMISSION_KEY
-        ):
+        )
+
+    async def named(user_id: int, reason: str) -> dict[str, Any]:
+        user = await users_repo.get_user_by_id(user_id) or {"id": user_id}
+        return {"user_id": user_id, "name": _display_name(user), "reason": reason[:255]}
+
+    on_call_id = await technician_availability.on_call_out_of_hours(company_id)
+    if on_call_id is not None and await can_be_assigned(on_call_id):
+        return await named(on_call_id, "On call while this customer's business hours are over.")
+
+    by_category = {
+        row["user_id"]: row["resolved"]
+        for row in (
+            await triage_repo.resolvers_for_category(category, since=since, exclude_ticket_id=ticket_id)
+            if category else []
+        )
+    }
+    by_company = {
+        row["user_id"]: row["resolved"]
+        for row in (
+            await triage_repo.resolvers_for_company(int(company_id), since=since, exclude_ticket_id=ticket_id)
+            if company_id is not None else []
+        )
+    }
+    candidates = {*by_category, *by_company}
+    if not candidates:
+        candidates = set(await technician_availability.everyone())
+    candidates -= await technician_availability.away(candidates)
+    ranked: list[tuple[float, int, int]] = []
+    for user_id in sorted(candidates):
+        if not await can_be_assigned(user_id):
             continue
         open_count = await triage_repo.open_ticket_count(user_id)
-        ranked.append((-candidate["resolved"], open_count, {**candidate, "open": open_count}))
+        fit = 3.0 * by_category.get(user_id, 0) / max(by_category.values(), default=1)
+        fit += 1.5 * by_company.get(user_id, 0) / max(by_company.values(), default=1)
+        ranked.append((round(fit - 0.1 * open_count, 4), -open_count, user_id))
     if not ranked:
         return None
-    ranked.sort(key=lambda item: (item[0], item[1]))
-    best = ranked[0][2]
-    user = await users_repo.get_user_by_id(best["user_id"]) or {"id": best["user_id"]}
-    return {
-        "user_id": best["user_id"],
-        "name": _display_name(user),
-        "reason": (
-            f"Resolved {best['resolved']} {basis} in the last six months; "
-            f"{best['open']} open now."
-        )[:255],
-    }
+    best = max(ranked, key=lambda item: (item[0], item[1], -item[2]))
+    user_id, open_count = best[2], -best[1]
+    done = []
+    if by_category.get(user_id):
+        done.append(f"{by_category[user_id]} {category} tickets")
+    if by_company.get(user_id):
+        done.append(f"{by_company[user_id]} tickets for this company")
+    history = f"Resolved {' and '.join(done)} in the last six months" if done else "Fewest open tickets"
+    return await named(user_id, f"{history}; {open_count} open now.")
 
 
 async def triage_ticket(ticket_id: int, *, force: bool = False) -> dict[str, Any] | None:
@@ -221,6 +259,7 @@ async def triage_ticket(ticket_id: int, *, force: bool = False) -> dict[str, Any
                 priority=ai_json.one_of(priorities, optional=True),
                 duplicate_of=ai_json.one_of(candidates, optional=True),
                 missing_info=ai_json.STRINGS,
+                confidence=ai_json.one_of(CONFIDENCE),
             ),
         )
     except ai_json.InvalidAnswer as exc:
@@ -245,6 +284,65 @@ async def triage_ticket(ticket_id: int, *, force: bool = False) -> dict[str, Any
         },
     )
     return await triage_repo.get(ticket_id)
+
+
+async def _apply_automatically(ticket: Mapping[str, Any], suggestion: Mapping[str, Any]) -> list[str]:
+    """Apply the parts a super admin allowed, and return which ones."""
+
+    allowed = set(await ai_options.get("triage_auto_apply"))
+    ticket_id = int(ticket["id"])
+    update: dict[str, Any] = {}
+    applied: list[str] = []
+    sure = suggestion.get("confidence") == "high"
+    if "assignee" in allowed and suggestion.get("assignee_user_id") and ticket.get("assigned_user_id") is None:
+        assignee_id = int(suggestion["assignee_user_id"])
+        if await membership_repo.user_has_role_permission(
+            assignee_id, _tickets_service().TICKET_ASSIGNEE_PERMISSION_KEY
+        ):
+            update["assigned_user_id"] = assignee_id
+            applied.append("assignee")
+    if "category" in allowed and sure and suggestion.get("category") and not ticket.get("category"):
+        update["category"] = suggestion["category"]
+        applied.append("category")
+    # "Normal" is what tickets start with, so it is not a choice someone made.
+    if (
+        "priority" in allowed and sure and suggestion.get("priority")
+        and str(ticket.get("priority") or "normal").casefold() == "normal"
+        and suggestion["priority"] != "normal"
+    ):
+        update["priority"] = suggestion["priority"]
+        applied.append("priority")
+    if not update:
+        return []
+    applied.sort()
+    await tickets_repo.update_ticket(ticket_id, **update)
+    await triage_repo.set_auto_applied(ticket_id, applied)
+    await audit_service.log_action(
+        action="ticket.triage.auto_apply", user_id=None, entity_type="ticket", entity_id=ticket_id,
+        previous_value={key: ticket.get(key) for key in update}, new_value=update,
+    )
+    service = _tickets_service()
+    await service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
+    await service.emit_ticket_details_updated_event(ticket_id, actor_type="automation")
+    return applied
+
+
+async def triage_new_ticket(ticket_id: int) -> None:
+    """Triage a new ticket, apply what is allowed, then run automations."""
+
+    suggestion = await triage_ticket(ticket_id)
+    if not suggestion or suggestion.get("status") != "pending":
+        return
+    ticket = await tickets_repo.get_ticket(ticket_id)
+    if not ticket:
+        return
+    applied = await _apply_automatically(ticket, suggestion)
+    if applied:
+        ticket = await tickets_repo.get_ticket(ticket_id) or ticket
+    await _tickets_service().emit_ticket_triaged_event(ticket, triage={
+        key: suggestion.get(key)
+        for key in ("category", "priority", "confidence", "duplicate_of", "assignee_user_id", "missing_info")
+    } | {"applied": applied})
 
 
 def schedule_triage(ticket_id: int, *, delay: float | None = None) -> None:
@@ -275,7 +373,7 @@ def schedule_triage(ticket_id: int, *, delay: float | None = None) -> None:
 
             module = await module_repo.get_module("ollama")
             if module and module.get("enabled"):
-                await triage_ticket(key)
+                await triage_new_ticket(key)
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Ticket AI triage failed", ticket_id=key, error=str(exc))
         finally:
@@ -287,6 +385,9 @@ def schedule_triage(ticket_id: int, *, delay: float | None = None) -> None:
     _pending[key] = loop.create_task(_run())
 
 
+_APPLIED_LABELS = {"category": "category", "priority": "priority", "assignee": "technician"}
+
+
 async def present(ticket: Mapping[str, Any]) -> dict[str, Any] | None:
     """The pending suggestion for the ticket page, with only what still differs."""
 
@@ -294,6 +395,9 @@ async def present(ticket: Mapping[str, Any]) -> dict[str, Any] | None:
     if not suggestion:
         return None
     view = dict(suggestion)
+    view["applied_labels"] = [
+        label for key, label in _APPLIED_LABELS.items() if key in str(suggestion.get("auto_applied") or "").split(",")
+    ]
     if suggestion.get("status") != "pending":
         return view
     if suggestion.get("category") and suggestion["category"] == (ticket.get("category") or None):

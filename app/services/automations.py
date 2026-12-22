@@ -34,6 +34,7 @@ SCHEDULED_TICKET_SCAN_MAX_CANDIDATES = 50000
 
 TRIGGER_EVENTS: list[dict[str, str]] = [
     {"value": "tickets.created", "label": "Ticket created"},
+    {"value": "tickets.triaged", "label": "Ticket triaged by AI"},
     {"value": "tickets.updated", "label": "Ticket updated"},
     {"value": "tickets.replied", "label": "Ticket reply added"},
     {"value": "tickets.details_updated", "label": "Ticket Details Updated"},

@@ -66,7 +66,8 @@ def test_parse_triage_only_accepts_allowed_values():
         {"response": '{"category": "email", "priority": "HIGH", "duplicate_of": 5, "missing_info": [" Which device? "]}'},
         categories=["Email"], priorities=("urgent", "high", "normal", "low"), duplicate_ids=[5],
     )
-    assert parsed == {"category": "Email", "priority": "high", "duplicate_of": 5, "missing_info": ["Which device?"]}
+    assert parsed == {"category": "Email", "priority": "high", "duplicate_of": 5, "missing_info": ["Which device?"],
+                      "confidence": "low"}
     for bad in (
         {"category": "Made up", "priority": None, "duplicate_of": None, "missing_info": []},
         {"category": None, "priority": "whenever", "duplicate_of": None, "missing_info": []},
@@ -128,6 +129,9 @@ async def test_suggest_assignee_prefers_most_resolved_then_lighter_load(monkeypa
     monkeypatch.setattr(ticket_triage.triage_repo, "resolvers_for_category", AsyncMock(return_value=[
         {"user_id": 1, "resolved": 6}, {"user_id": 2, "resolved": 6}, {"user_id": 3, "resolved": 9},
     ]))
+    monkeypatch.setattr(ticket_triage.triage_repo, "resolvers_for_company", AsyncMock(return_value=[]))
+    monkeypatch.setattr(ticket_triage.technician_availability, "away", AsyncMock(return_value=set()))
+    monkeypatch.setattr(ticket_triage.technician_availability, "on_call_out_of_hours", AsyncMock(return_value=None))
     loads = {1: 5, 2: 1, 3: 0}
     monkeypatch.setattr(ticket_triage.triage_repo, "open_ticket_count", AsyncMock(side_effect=lambda uid: loads[uid]))
 

@@ -527,6 +527,16 @@
               </a>
             </li>
           {% endif %}
+          {% if feature_pack_available('ai_insights') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
+            <li class="menu__item">
+              <a href="/admin/ai-insights" {% if current_path.startswith('/admin/ai-insights') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false"><path d="M9 21h6v-2H9v2zm3-19a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2zm2.9 11.1-.9.6V15h-4v-1.3l-.9-.6A5 5 0 1 1 14.9 13.1z"/></svg>
+                </span>
+                <span class="menu__label">AI Insights</span>
+              </a>
+            </li>
+          {% endif %}
           {% if feature_pack_available('on_call') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
             <li class="menu__item">
               <a href="/admin/on-call" {% if current_path.startswith('/admin/on-call') %}aria-current="page"{% endif %}>

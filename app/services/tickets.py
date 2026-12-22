@@ -1221,6 +1221,21 @@ async def emit_ticket_csat_received_event(
     )
 
 
+async def emit_ticket_triaged_event(ticket: Mapping[str, Any], *, triage: Mapping[str, Any]) -> None:
+    """Emit ``tickets.triaged`` once the AI has read a new ticket."""
+
+    if ticket.get("merged_into_ticket_id"):
+        return
+    enriched = {**await _enrich_ticket_context(ticket), "triage": dict(triage)}
+    await automations_service.handle_event(
+        "tickets.triaged",
+        {
+            "ticket": enriched,
+            "ticket_update": {"actor_type": "system", "actor_label": "System", "actor_user": None},
+        },
+    )
+
+
 async def emit_ticket_updated_event(
     ticket: Mapping[str, Any] | int,
     *,

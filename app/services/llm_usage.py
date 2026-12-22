@@ -135,6 +135,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "ai_insights", "AI Insights reports",
+        "Writes the reports on the AI Insights page and the ones scheduled for every day or week.",
+        callers=(("app.services.ai_insights.core", "write"),),
+    ),
+    LLMFeature(
         "ticket_reply_suggestions", "Ticket reply suggestions",
         "Drafts suggested replies for technicians.",
         callers=(("app.services.ticket_reply_suggestions", "suggest_reply"),),

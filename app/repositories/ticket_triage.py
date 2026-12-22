@@ -47,22 +47,29 @@ async def save(ticket_id: int, values: dict[str, Any]) -> None:
         json.dumps(list(values.get("missing_info") or [])),
         values.get("model"),
         values.get("error"),
+        values.get("confidence"),
         _now(),
     )
     if await db.fetch_one("SELECT ticket_id FROM ticket_triage_suggestions WHERE ticket_id = ?", (ticket_id,)):
         await db.execute(
             "UPDATE ticket_triage_suggestions SET status = ?, category = ?, priority = ?, duplicate_of = ?, "
             "assignee_user_id = ?, assignee_reason = ?, missing_info_json = ?, model = ?, error = ?, "
-            "created_at = ?, decided_at = NULL, decided_by = NULL WHERE ticket_id = ?",
+            "confidence = ?, auto_applied = NULL, created_at = ?, decided_at = NULL, decided_by = NULL WHERE ticket_id = ?",
             params + (ticket_id,),
         )
     else:
         await db.execute(
             "INSERT INTO ticket_triage_suggestions (status, category, priority, duplicate_of, assignee_user_id, "
-            "assignee_reason, missing_info_json, model, error, created_at, ticket_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "assignee_reason, missing_info_json, model, error, confidence, created_at, ticket_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params + (ticket_id,),
         )
+
+
+async def set_auto_applied(ticket_id: int, fields: list[str]) -> None:
+    await db.execute(
+        "UPDATE ticket_triage_suggestions SET auto_applied = ? WHERE ticket_id = ?", (",".join(fields), ticket_id)
+    )
 
 
 async def decide(ticket_id: int, status: str, *, user_id: int) -> None:

@@ -1,0 +1,45 @@
+{% macro utc(value) -%}
+  {%- if value and value.isoformat is defined -%}
+    {%- set iso = value.isoformat() ~ ('' if value.tzinfo else 'Z') -%}<span data-utc="{{ iso }}">{{ iso }}</span>
+  {%- elif value -%}{%- set iso = (value | string).replace(' ', 'T') ~ 'Z' -%}<span data-utc="{{ iso }}">{{ iso }}</span>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% macro report_status(insight) -%}
+  {%- if insight.status == 'working' -%}<span class="status status--info">Writing…</span>
+  {%- elif insight.status == 'failed' -%}<span class="status status--danger">Not written</span>
+  {%- else -%}<span class="status status--success">Ready</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro importance(value) -%}
+  <span class="status status--{{ {'high': 'danger', 'medium': 'warning'}.get(value, 'neutral') }}">{{ {'high': 'High importance', 'medium': 'Medium', 'low': 'Low'}.get(value, value) }}</span>
+{%- endmacro %}
+
+{# One report: what it does, its latest result and the form that writes it. #}
+{% macro report_card(report, insight, companies, csrf_token) -%}
+  <li class="ai-report" data-ai-report>
+    <div class="ai-report__about">
+      <h3 class="ai-report__title" id="ai-report-{{ report.key }}">{{ report.label }}</h3>
+      <p class="ai-report__help">{{ report.description }}</p>
+      <p class="ai-report__latest">
+        {% if insight %}{{ report_status(insight) }} <a href="/admin/ai-insights/{{ insight.id }}">{{ insight.title if report.scope == 'company' else 'Latest report' }}</a>, {{ utc(insight.created_at) }}
+        {% else %}<span class="text-muted">Not written yet</span>{% endif %}
+      </p>
+    </div>
+    <form class="ai-report__form" method="post" action="/admin/ai-insights/run" aria-labelledby="ai-report-{{ report.key }}">
+      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+      <input type="hidden" name="report" value="{{ report.key }}" />
+      {% if report.scope == 'company' %}
+      <label class="visually-hidden" for="ai-report-{{ report.key }}-company">Company</label>
+      <select class="form-input" id="ai-report-{{ report.key }}-company" name="subject_id" required>
+        <option value="">Choose a company…</option>
+        {% for company in companies %}<option value="{{ company.id }}">{{ company.name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      {% if report.request_label %}
+      <label class="ai-report__label" for="ai-report-{{ report.key }}-request">{{ report.request_label }}</label>
+      <textarea class="form-input" id="ai-report-{{ report.key }}-request" name="request" rows="3" maxlength="4000" required></textarea>
+      {% endif %}
+      <button type="submit" class="button button--ghost">{{ 'Write a new one' if insight and report.scope != 'company' else 'Write report' }}</button>
+    </form>
+  </li>
+{%- endmacro %}
