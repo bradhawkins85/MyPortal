@@ -738,6 +738,9 @@ class Database:
             flags=re.IGNORECASE,
         )
         
+        # MySQL names the table when dropping an index; SQLite does not allow it.
+        sql = re.sub(r"(DROP\s+INDEX\s+IF\s+EXISTS\s+\w+)\s+ON\s+\w+", r"\1", sql, flags=re.IGNORECASE)
+
         # Handle ENUM types - convert to VARCHAR with CHECK constraint
         # This is a simplified approach; complex ENUMs may need manual handling
         enum_pattern = r"ENUM\s*\(([^)]+)\)"

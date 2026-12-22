@@ -132,6 +132,7 @@ from app.core.request_cache import RequestCacheMiddleware
 from app.core.stats_database import stats_db
 from app.core.static_assets import CompressedStaticFiles, content_hash, content_hash_for, release_files
 from app.core.features import init_registry
+from app.core.template_whitespace import StripIndentation
 from app.core.legal import LEGAL_POLICIES, LEGAL_POLICIES_CHANGE_SUMMARY, LEGAL_POLICIES_UPDATED
 from app.core.plugin_loader import get_plugin_loader, init_plugin_loader
 from app.core.logging import configure_logging, log_error, log_info, log_warning
@@ -1014,6 +1015,7 @@ app.add_middleware(IncomingWebhookMonitorMiddleware)
 app.add_middleware(HoneypotMiddleware, enabled=settings.honeypot_enabled)
 
 templates = Jinja2Templates(directory=str(templates_config.template_path))
+templates.env.add_extension(StripIndentation)
 templates.env.globals["ai_agent_name"] = get_agent_name
 templates.env.globals["honeypot_link_path"] = (
     HIDDEN_LINK_TRAP_PATH if settings.honeypot_enabled else None
