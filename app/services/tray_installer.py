@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
+import zipfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -35,7 +37,13 @@ from app.services.monitored_http import monitored_client
 from app.core.logging import log_error, log_info, log_warning
 
 _GITHUB_API_BASE = "https://api.github.com"
-_ASSET_NAMES = ("myportal-tray.msi", "myportal-tray.dmg", "myportal-tray.pkg", "myportal-tray-linux.tar.gz")
+_INSTALLER_NAMES = ("myportal-tray.msi", "myportal-tray.dmg", "myportal-tray.pkg", "myportal-tray-linux.tar.gz")
+# The Windows chat app, which the MSI leaves out because of its size. The tray
+# service downloads it from this server when chat is enabled.
+CHAT_APP_ASSET = "myportal-tray-chat-windows.zip"
+_ASSET_NAMES = (*_INSTALLER_NAMES, CHAT_APP_ASSET)
+_CHAT_BUILD_ID_FILE = "build-id.txt"
+_CHAT_BUILD_ID = re.compile(r"[0-9a-f]{64}")
 _TRAY_STATIC_DIR = Path(__file__).resolve().parent.parent / "static" / "tray"
 _DOWNLOAD_LOCK = asyncio.Lock()
 _DOWNLOAD_CHUNK_SIZE = 65536
@@ -151,6 +159,47 @@ def cached_installer_signature(sha256: str | None) -> str | None:
     return None
 
 
+def _read_chat_build_id(path: Path) -> str | None:
+    """Return the build ID inside the chat app zip.
+
+    It changes only when the chat app itself changes, so devices can keep the
+    copy they have when a new tray release did not touch it.
+    """
+
+    try:
+        with zipfile.ZipFile(path) as archive, archive.open(_CHAT_BUILD_ID_FILE) as fh:
+            build_id = fh.read(128).decode("ascii", "replace").strip()
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        log_warning("Could not read the tray chat app build ID", error=str(exc))
+        return None
+    return build_id if _CHAT_BUILD_ID.fullmatch(build_id) else None
+
+
+def cached_chat_app() -> dict[str, Any] | None:
+    """Return the Windows chat app devices can install, or ``None``.
+
+    A build without a release signature is not offered: devices would download
+    it only to refuse it.
+    """
+
+    path = _TRAY_STATIC_DIR / CHAT_APP_ASSET
+    try:
+        metadata = json.loads(_metadata_path(CHAT_APP_ASSET).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    version = _parse_release_version(metadata.get("release_tag"))
+    required = (version, metadata.get("build_id"), metadata.get("sha256"), metadata.get("signature"))
+    if not all(required) or not path.is_file():
+        return None
+    return {
+        "version": version,
+        "build_id": metadata["build_id"],
+        "sha256": metadata["sha256"],
+        "signature": metadata["signature"],
+        "download_path": server_installer_path(CHAT_APP_ASSET),
+    }
+
+
 def _build_headers(github_token: str | None) -> dict[str, str]:
     headers: dict[str, str] = {
         "Accept": "application/vnd.github+json",
@@ -246,7 +295,7 @@ def get_cached_latest_release_info() -> dict[str, Any]:
 
     loaded_assets: list[dict[str, Any]] = []
     latest: dict[str, Any] | None = None
-    for asset_name in _ASSET_NAMES:
+    for asset_name in _INSTALLER_NAMES:
         metadata_file = _metadata_path(asset_name)
         try:
             metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
@@ -420,6 +469,8 @@ async def _download_asset(
                 tmp_path.replace(dest_path)
                 metadata["etag"] = resp.headers.get("etag")
                 metadata["sha256"] = _sha256_file(dest_path)
+                if asset_name == CHAT_APP_ASSET:
+                    metadata["build_id"] = _read_chat_build_id(dest_path)
                 _metadata_path(asset_name).write_text(
                     json.dumps(metadata, sort_keys=True), encoding="utf-8"
                 )

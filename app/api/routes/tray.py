@@ -55,6 +55,7 @@ from app.repositories import users as users_repo
 from app.repositories import user_companies as user_company_repo
 from app.repositories import staff as staff_repo
 from app.schemas.tray import (
+    TrayChatAppResponse,
     TrayChatStartRequest,
     TrayChatStartResponse,
     TrayChatTokenResponse,
@@ -2708,6 +2709,29 @@ def _cached_installer_for(request: Request, agent_os: str) -> dict[str, Any] | N
         if installer.get("platform") == agent_os:
             return installer
     return None
+
+
+@router.get(
+    "/chat-app",
+    response_model=TrayChatAppResponse,
+    summary="Find the Windows chat app build to install",
+    responses={404: {"description": "No signed chat app is cached on this server"}},
+)
+async def get_tray_chat_app(
+    _device: dict = Depends(get_current_tray_device),
+) -> TrayChatAppResponse:
+    """Device-facing endpoint used by the Windows tray service.
+
+    The Windows installer does not include the chat app. Devices with chat
+    enabled download it from ``download_path`` and verify its release
+    signature before installing it.
+    """
+    chat_app = await asyncio.to_thread(tray_installer.cached_chat_app)
+    if chat_app is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="No chat app is available"
+        )
+    return TrayChatAppResponse(**chat_app)
 
 
 @router.get(

@@ -57,7 +57,7 @@ Install, as an administrator:
 | .NET SDK 8+ | `winget install Microsoft.DotNet.SDK.8` |
 | Git | `winget install Git.Git` |
 | Go (the version in `tray/go.mod` or later) | `winget install GoLang.Go` |
-| Node.js 20 LTS | `winget install OpenJS.NodeJS.LTS` |
+| Node.js 20 LTS (used only for older releases that bundle the chat app) | `winget install OpenJS.NodeJS.LTS` |
 
 Install them machine-wide so the agent, which runs as SYSTEM, can find them.
 

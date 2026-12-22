@@ -122,8 +122,7 @@ func openChatAppWindow(chatURL string, cfg *api.ConfigResponse) {
 			return
 		}
 		if mode == "shell" {
-			logger.Warn("openChatAppWindow: chat shell not found and mode=shell; cannot open chat")
-			return
+			logger.Info("openChatAppWindow: the chat app is not downloaded yet; using a browser window for now")
 		}
 	}
 

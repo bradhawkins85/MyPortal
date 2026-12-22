@@ -209,18 +209,22 @@ function Get-Payload([string]$Tag) {
         Pop-Location
     }
 
-    Push-Location (Join-Path $tray 'chat-shell')
-    try {
-        npm ci --no-audit --no-fund | Out-Null
-        Invoke-Native 'npm ci'
-        npm run build:win | Out-Null
-        Invoke-Native 'npm run build:win'
-    } finally {
-        Pop-Location
+    # Newer releases leave the chat app out of the MSI, and the tray service
+    # downloads it from MyPortal. Releases before that still bundle it.
+    if (Select-String -LiteralPath $wxs -Pattern 'ChatShellFiles' -Quiet) {
+        Push-Location (Join-Path $tray 'chat-shell')
+        try {
+            npm ci --no-audit --no-fund | Out-Null
+            Invoke-Native 'npm ci'
+            npm run build:win | Out-Null
+            Invoke-Native 'npm run build:win'
+        } finally {
+            Pop-Location
+        }
+        $unpacked = Join-Path $tray 'chat-shell\dist\win-unpacked'
+        if (-not (Test-Path -LiteralPath $unpacked)) { throw 'electron-builder did not create chat-shell\dist\win-unpacked' }
+        Copy-Item -LiteralPath $unpacked -Destination (Join-Path $bin 'chat-shell') -Recurse -Force
     }
-    $unpacked = Join-Path $tray 'chat-shell\dist\win-unpacked'
-    if (-not (Test-Path -LiteralPath $unpacked)) { throw 'electron-builder did not create chat-shell\dist\win-unpacked' }
-    Copy-Item -LiteralPath $unpacked -Destination (Join-Path $bin 'chat-shell') -Recurse -Force
 
     foreach ($exe in Get-ChildItem -LiteralPath $bin -Filter '*.exe' -File -Recurse) {
         Set-Signature $exe.FullName

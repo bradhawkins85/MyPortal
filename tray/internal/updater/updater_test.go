@@ -69,8 +69,8 @@ func TestIsNewer(t *testing.T) {
 		{"0.9.0", "dev", false},
 	}
 	for _, tc := range cases {
-		if got := isNewer(tc.available, tc.current); got != tc.want {
-			t.Errorf("isNewer(%q, %q) = %v, want %v", tc.available, tc.current, got, tc.want)
+		if got := IsNewer(tc.available, tc.current); got != tc.want {
+			t.Errorf("IsNewer(%q, %q) = %v, want %v", tc.available, tc.current, got, tc.want)
 		}
 	}
 }

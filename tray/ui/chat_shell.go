@@ -12,7 +12,8 @@
 //
 //	""/"app" (default) — use priority order above.
 //	"browser"          — skip to step 3 immediately.
-//	"shell"            — use step 1 only; warn if absent instead of falling back.
+//	"shell"            — use step 1 only. On Windows the tray service downloads
+//	                     the shell after install, so step 2 is used until then.
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"runtime"
 
 	"github.com/bradhawkins85/myportal-tray/internal/api"
+	"github.com/bradhawkins85/myportal-tray/internal/chatapp"
 	"github.com/bradhawkins85/myportal-tray/internal/logger"
 )
 
@@ -67,13 +69,20 @@ func findChatShellInDir(dir string) string {
 // "" when the shell is not installed.
 //
 // Search order:
-//  1. Same directory as the running tray UI binary (legacy single-file install).
-//  2. chat-shell subdirectory next to the running tray UI binary (standard Windows unpacked Electron install).
-//  3. Well-known per-platform install paths as a fallback.
+//  1. The copy the tray service downloaded (Windows; see internal/chatapp).
+//  2. Same directory as the running tray UI binary (macOS .pkg and legacy single-file install).
+//  3. chat-shell subdirectory next to the running tray UI binary (older Windows MSIs that bundled it).
+//  4. Well-known per-platform install paths as a fallback.
 func findChatShell() string {
-	// 1. Sibling of own executable (covers legacy single-file MSI installs and macOS .pkg install).
+	// 1–3. Next to our own executable.
 	if self, err := os.Executable(); err == nil {
 		selfDir := filepath.Dir(self)
+		if runtime.GOOS == "windows" {
+			if p := chatapp.Executable(selfDir); p != "" {
+				logger.Debug("findChatShell: found at %s", p)
+				return p
+			}
+		}
 		if p := findChatShellInDir(selfDir); p != "" {
 			logger.Debug("findChatShell: found at %s", p)
 			return p
@@ -84,7 +93,7 @@ func findChatShell() string {
 		}
 	}
 
-	// 3. Well-known platform-specific install roots.
+	// 4. Well-known platform-specific install roots.
 	switch runtime.GOOS {
 	case "windows":
 		pf := os.Getenv("ProgramFiles")

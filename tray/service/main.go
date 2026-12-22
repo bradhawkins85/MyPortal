@@ -414,6 +414,7 @@ func (d *daemon) run() {
 	go d.updater.Run(updateCtx)
 	go d.rmmVersionLoop(updateCtx)
 	go d.minidumpLoop(updateCtx)
+	go d.chatAppLoop(updateCtx)
 
 	// Main WS + heartbeat loop.
 	go cleanupHealthCheckPawnIO()
@@ -1597,6 +1598,13 @@ func main() {
 	stateNotes := secureStateDirs()
 	if len(os.Args) > 1 && os.Args[1] == overseerCommand {
 		runOverseer(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == removeChatAppCommand {
+		if err := removeChatApp(); err != nil {
+			logger.Error("Remove the chat app: %v", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if err := logger.Init("service"); err != nil {

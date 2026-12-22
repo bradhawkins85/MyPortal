@@ -137,7 +137,7 @@ func (c *Checker) CheckNow(ctx context.Context, force bool) {
 		logger.Warn("Auto-update check failed: %v", err)
 		return
 	}
-	if !isNewer(resp.Version, c.current) {
+	if !IsNewer(resp.Version, c.current) {
 		if force {
 			logger.Info("Auto-update: no newer version available (server offers %s, current %s)", resp.Version, c.current)
 		}
@@ -318,13 +318,13 @@ func removeStaleInstallers(dir string, olderThan time.Duration) {
 	}
 }
 
-// isNewer reports whether available is a newer version than current.
+// IsNewer reports whether available is a newer version than current.
 // Versions compare by their dotted numeric parts ("v" prefix, pre-release
 // and build suffixes ignored), so a device never reinstalls the version it
 // runs or moves to an older one. A version that is not numeric is never
 // newer, so a device cannot be steered onto an older signed release by a
 // version string it cannot compare.
-func isNewer(available, current string) bool {
+func IsNewer(available, current string) bool {
 	a, okA := parseVersion(available)
 	b, okB := parseVersion(current)
 	if !okA || !okB {
