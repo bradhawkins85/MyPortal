@@ -510,12 +510,18 @@ def test_automatic_height_measures_unconstrained_panel_content():
 
 def test_dashboard_renders_each_supported_graph_style_with_axes_and_legend():
     script = Path("app/static/js/dashboard.js").read_text()
+    charts = Path("app/static/js/dashboard_chart.js").read_text()
+    template = Path("app/templates/dashboard.html").read_text()
 
-    assert "panel.chart === 'bar'" in script
-    assert "panel.chart === 'doughnut'" in script
-    assert "panel.chart === 'area'" in script
-    assert "dashboard-chart__grid" in script
+    assert "panel.chart === 'bar'" in charts
+    assert "panel.chart === 'doughnut'" in charts
+    assert "panel.chart === 'area'" in charts
+    assert "dashboard-chart__grid" in charts
     assert "dashboard-chart__legend" in script
+    # The drawing helper has to load before the dashboard that uses it.
+    assert template.index("/js/dashboard_chart.js") < template.index(
+        "/js/dashboard.js"
+    )
 
 
 def test_resolve_layout_omits_report_panels_without_permission(monkeypatch):

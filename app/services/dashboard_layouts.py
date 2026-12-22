@@ -7,6 +7,7 @@ import re
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from app.core.logging import log_error
 from app.repositories import reporting as reporting_repo
 from app.services import reporting as reporting_service
 from app.services.stat_strips import build_items
@@ -442,8 +443,14 @@ async def resolve_layout(
                             ],
                         }
                     else:
+                        # Reports usually start with an id, which means nothing
+                        # to a viewer, so list the first readable column.
+                        shown = next(
+                            (c for c in columns if c.lower() != "id"),
+                            columns[0] if columns else None,
+                        )
                         item["value"] = (
-                            [row.get(columns[0]) for row in rows[:8]] if columns else []
+                            [row.get(shown) for row in rows[:8]] if shown else []
                         )
                 else:
                     # X supplies labels and Y/Y1/Y2/... supply series. Other
@@ -467,13 +474,25 @@ async def resolve_layout(
                             for c in y_columns
                         ],
                     }
-                    if not x_column or not y_columns:
+                    # Columns come from the rows, so an empty result has none.
+                    if rows and (not x_column or not y_columns):
                         item["error"] = (
                             "Graph queries must return columns named X and Y "
                             "(additional series may be named Y1, Y2, ...)."
                         )
-        except Exception as exc:
+        except reporting_service.ReportingQueryError as exc:
             item["error"] = str(exc)
+        except Exception as exc:
+            # Database errors name tables and columns; keep them in the log.
+            log_error(
+                "Dashboard tile report failed",
+                report=panel.get("report"),
+                error=str(exc),
+            )
+            item["error"] = (
+                "This tile's report could not be run. An administrator can open "
+                "the report under Reporting to see why."
+            )
         if panel["type"] != "link":
             action = None if item.get("restricted") else resolve_action(item)
             if action:
