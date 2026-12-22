@@ -689,6 +689,7 @@ async def _resolve_idle_reply(room_id: int, body: str | None, sent_at: datetime)
             {"needs_support": needs_support, "method": method},
         )
         if needs_support:
+            await _chat_assistant_reply(room_id, sent_at)
             return
         # The AI call can take a while; re-check before closing in case the
         # customer wrote again or a technician joined in the meantime.
@@ -724,10 +725,27 @@ async def handle_user_message(room_id: int, sent_at: datetime | None = None, bod
     await chat_repo.mark_customer_message(room_id, sent_at)
     await chat_repo.cancel_active_ai_queue_for_room(room_id, "new_user_message_timer_reset")
     await _audit("matrix_ai_waiting_assistant.user_activity", room_id)
-    if room and awaiting_idle_reply and room.get("status") == "open":
-        # Classify in the background so a slow model never holds up the
-        # request or sync loop that delivered the message.
-        _spawn(_resolve_idle_reply(room_id, body, sent_at))
+    if room and room.get("status") == "open":
+        # Classify and answer in the background so a slow model never holds up
+        # the request or sync loop that delivered the message.
+        if awaiting_idle_reply:
+            _spawn(_resolve_idle_reply(room_id, body, sent_at))
+        else:
+            _spawn(_chat_assistant_reply(room_id, sent_at))
+
+
+async def _chat_assistant_reply(room_id: int, sent_at: datetime | None) -> str:
+    """Let the chat assistant answer, when a super admin has switched it on."""
+
+    from app.services import chat_assistant
+
+    if not _enabled():
+        return "skipped"
+    try:
+        return await chat_assistant.reply_to(room_id, sent_at)
+    except Exception as exc:
+        log_error("Chat assistant failed", room_id=room_id, error=str(exc))
+        return "failed"
 
 
 async def handle_chat_opened(room_id: int, opened_at: datetime | None = None) -> None:
@@ -817,6 +835,8 @@ async def _eligible_room(room: Mapping[str, Any]) -> bool:
 
 
 async def scan_waiting_rooms_once() -> None:
+    from app.services import chat_assistant
+
     if not _enabled():
         return
     settings = get_settings()
@@ -828,6 +848,11 @@ async def scan_waiting_rooms_once() -> None:
         if not room.get("ai_customer_message_at"):
             await _handle_silent_room(room)
             continue
+        if await chat_assistant.is_on():
+            # Also answers a message whose reply was lost in a restart.
+            outcome = await _chat_assistant_reply(int(room["id"]), _as_datetime(room.get("ai_last_user_message_at")))
+            if outcome in {"replied", "ticket"} or int(room.get("ai_bot_response_count") or 0):
+                continue
         count = int(room.get("ai_bot_response_count") or 0)
         if count == 0:
             reserved = await chat_repo.reserve_ai_bot_response(int(room["id"]), expected_count=0, when=_utcnow())

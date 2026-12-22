@@ -43,6 +43,11 @@ OPTIONS: tuple[Option, ...] = (
         (("category", "Category"), ("priority", "Priority"), ("assignee", "Technician")),
     ),
     Option(
+        "chat_assistant", "Answer customers in chat straight away",
+        "In the portal, Matrix and tray chats the assistant answers from articles the customer may open, asks for missing details and "
+        "logs a ticket when it can't help. It stops as soon as a technician writes. Needs the AI waiting assistant to be switched on.",
+    ),
+    Option(
         "daily_reports", "Have these reports ready every morning",
         "Super admins are notified when one finds something of high importance.",
         (("handover", "Shift handover"), ("alert_groups", "What is going on with devices"), ("sla_risk", "Tickets likely to miss their target"),

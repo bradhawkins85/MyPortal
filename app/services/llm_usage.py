@@ -135,6 +135,16 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "chat_assistant", "Chat assistant",
+        "Answers customers in chat from the knowledge base, asks for missing details and logs a ticket.",
+        callers=(("app.services.chat_assistant", "reply_to"),),
+    ),
+    LLMFeature(
+        "ticket_form_help", "Help while writing a request",
+        "Answers a customer's draft request from the knowledge base, points to the right form and asks for missing details.",
+        callers=(("app.services.ticket_form_help", "help_with_draft"),),
+    ),
+    LLMFeature(
         "ai_insights", "AI Insights reports",
         "Writes the reports on the AI Insights page and the ones scheduled for every day or week.",
         callers=(("app.services.ai_insights.core", "write"),),

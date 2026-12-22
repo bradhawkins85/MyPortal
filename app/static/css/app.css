@@ -23884,6 +23884,35 @@ a.sch-item__company:focus-visible {
   color: var(--hf-success);
 }
 
+.ticket-help__result {
+  display: grid;
+  gap: var(--space-gap-tight);
+  font-size: 0.9rem;
+}
+
+.ticket-help__result[hidden] {
+  display: none;
+}
+
+.ticket-help__result p,
+.ticket-help__questions {
+  margin: 0;
+}
+
+.ticket-help__answer {
+  white-space: pre-line;
+}
+
+.ticket-help__result a {
+  margin-right: var(--space-gap-tight);
+  color: var(--hf-accent);
+  font-weight: 600;
+}
+
+.ticket-help__result .button {
+  justify-self: start;
+}
+
 
 /* ------------------------------------------------------------------ */
 /* User feedback widget (rating control in the feedback modal)         */

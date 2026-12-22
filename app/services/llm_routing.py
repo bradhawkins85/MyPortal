@@ -59,6 +59,8 @@ INTERACTIVE_FEATURES = frozenset({
     "product_descriptions",
     "rmm_script_summaries",
     "report_summaries",
+    "ticket_form_help",
+    "chat_assistant",
     "matrix_waiting_assistant",
 })
 
@@ -66,6 +68,8 @@ DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
     "ticket_writing": FAST,
+    "ticket_form_help": FAST,
+    "chat_assistant": FAST,
     "agent_actions": FAST,
     "agent_lookups": FAST,
     "agent_follow_up": FAST,

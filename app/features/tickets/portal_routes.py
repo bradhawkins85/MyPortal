@@ -9,6 +9,7 @@ Mirrors the routes that used to live in ``app/main.py``:
 * ``POST /tickets/{ticket_id}/replies`` — post a reply from the portal.
 * ``POST /tickets/{ticket_id}/resolve`` — end user marks their issue resolved.
 * ``POST /tickets/suggestions``   — KB articles and resolved tickets for a draft.
+* ``POST /tickets/suggestions/answer`` — an answer, a form and missing details for a draft.
 * ``POST /tickets/suggestions/feedback`` — record "Did this fix it?" answers.
 
 URLs and behaviour are intentionally identical to the previous in-line
@@ -37,6 +38,7 @@ from app.services import company_access
 from app.services import ticket_attachments as attachments_service
 from app.services import ai_outcomes
 from app.services import ticket_deflection
+from app.services import ticket_form_help
 from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
 
@@ -355,6 +357,22 @@ async def portal_ticket_suggestions(request: Request):
         company_ticket_ids=company_ids,
     )
     return JSONResponse({"suggestions": suggestions})
+
+
+@router.post("/tickets/suggestions/answer", summary="Answer a request before it is sent")
+async def portal_ticket_answer(request: Request):
+    """An answer citing articles, the right form and missing details for a draft request."""
+
+    user, redirect = await _main()._require_menu_page_access(request, "menu.tickets")
+    if redirect:
+        return JSONResponse({}, status_code=status.HTTP_403_FORBIDDEN)
+    payload = await _read_json_object(request)
+    subject, description = str(payload.get("subject") or ""), str(payload.get("description") or "")
+    suggestions = await ticket_deflection.suggest_for_new_ticket(
+        subject, description, user,
+        active_company_id=tickets_service.parse_company_id(getattr(request.state, "active_company_id", None)),
+    )
+    return JSONResponse(await ticket_form_help.help_with_draft(subject, description, user, suggestions))
 
 
 @router.post("/tickets/suggestions/feedback")

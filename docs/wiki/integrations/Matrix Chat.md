@@ -84,3 +84,24 @@ Revoking an invite rotates the invitee's Matrix password, preventing further acc
    ```
 3. Copy the `access_token` from the response into `MATRIX_BOT_ACCESS_TOKEN`
 4. Use **Admin → Test connection** in MyPortal to verify the configuration
+
+## Chat assistant
+
+The chat assistant answers customers straight away in the portal chat, Matrix
+and the tray app's chat. It is off until a super admin turns on **Answer
+customers in chat straight away** under **AI Insights → What the AI does by
+itself**. It also needs `MATRIXBOT_AI_WAITING_ASSISTANT_ENABLED=true` and
+`MATRIXBOT_AI_OLLAMA_ENABLED=true`, and uses the shared AI module.
+
+A few seconds after the customer's last message it:
+
+1. answers from the knowledge base articles that customer may open, with links;
+2. or asks for one missing detail at a time;
+3. or logs a ticket with a short summary above the chat, and tells the customer
+   its number. This happens when it knows enough, the steps did not work, it is
+   urgent, the customer asks for a person, or after five messages.
+
+It stops as soon as a technician writes or a ticket is linked to the chat, and
+does not answer people who have opted out of AI. Links it was not given are
+removed from its messages. If the AI can't answer, the normal waiting message is
+sent instead. Requests appear in LLM Usage as *Chat assistant*.

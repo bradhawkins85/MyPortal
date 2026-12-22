@@ -11698,6 +11698,7 @@ async def _render_portal_tickets_page(
         status_filter_value = _encode_status_value(selected_status_slugs)
 
     from app.services import ticket_custom_fields as ticket_custom_fields_service
+    from app.services import ticket_form_help
 
     ticket_custom_columns = await ticket_custom_fields_service.list_columns(
         is_super_admin=bool(user.get("is_super_admin")),
@@ -11720,6 +11721,7 @@ async def _render_portal_tickets_page(
         "success_message": success_message,
         "error_message": error_message,
         "form_values": form_values or {},
+        "request_help_available": await ticket_form_help.is_available(user),
     }
     response = await _render_template("tickets/index.html", request, user, extra=extra)
     response.status_code = status_code
