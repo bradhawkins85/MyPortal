@@ -16,6 +16,7 @@ from app.core.logging import log_error
 from app.repositories import knowledge_base as kb_repo
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent, rag_retrieval
+from app.services.knowledge_base_conditionals import shared_content
 
 SOURCE_TYPES = ("knowledge_base", "tickets")
 MIN_QUERY_LENGTH = 12
@@ -59,7 +60,7 @@ async def _kb_suggestion(candidate: Mapping[str, Any]) -> dict[str, Any] | None:
         "type": "knowledge_base",
         "id": int(article["id"]),
         "title": str(article.get("title") or "Knowledge base article"),
-        "summary": _summary(article.get("summary") or article.get("content")),
+        "summary": _summary(article.get("summary") or shared_content(article)),
         "url": f"/knowledge-base/articles/{article['slug']}",
     }
 

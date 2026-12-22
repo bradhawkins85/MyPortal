@@ -20,6 +20,7 @@ from app.services import ai_consent
 from app.services import llm_usage
 from app.services import rag_relationships
 from app.services import rag_embedding_identity
+from app.services.knowledge_base_conditionals import shared_content, shared_sections
 from app.services.rag_urls import canonical_source_url
 from app.services.sanitization import sanitize_rich_text
 
@@ -628,14 +629,13 @@ def _knowledge_base_document(
     for label, value in (
         ("Title", title),
         ("Summary", item.get("summary")),
-        ("Article", item.get("content")),
+        ("Article", None if item.get("sections") else shared_content(item)),
     ):
         section = _labelled_section(label, value)
         if section:
             sections.append(section)
-    for index, article_section in enumerate(item.get("sections") or [], start=1):
-        if not isinstance(article_section, Mapping):
-            continue
+    # One indexed copy serves every company, so restricted text stays out.
+    for index, article_section in enumerate(shared_sections(item), start=1):
         heading = article_section.get("heading") or f"Section {index}"
         section = _labelled_section(str(heading), article_section.get("content"))
         if section:
