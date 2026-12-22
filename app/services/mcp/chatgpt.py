@@ -318,6 +318,13 @@ async def _update_ticket(
         actor_type="technician" if principal else "automation",
         actor=principal.user if principal else None,
     )
+    await tickets_service.emit_ticket_closed_event(
+        updated_ticket or ticket,
+        before=ticket.get("status"),
+        after=updates.get("status"),
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
+    )
     return {"ticket": _serialise_ticket(updated_ticket or ticket), "updated_fields": updates}
 
 

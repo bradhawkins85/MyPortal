@@ -1457,6 +1457,13 @@ async def admin_update_ticket_status(ticket_id: int, request: Request):
         actor_type="technician",
         actor=current_user,
     )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id,
+        before=ticket.get("status"),
+        after=status_value,
+        actor_type="technician",
+        actor=current_user,
+    )
     message = f"Ticket {ticket_id} updated."
     destination = "/admin/tickets"
     safe_return_url = _safe_local_redirect_target(return_url, fallback="")
@@ -2079,6 +2086,13 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
         actor_type="technician",
         actor=current_user,
     )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id,
+        before=ticket.get("status"),
+        after=status_value,
+        actor_type="technician",
+        actor=current_user,
+    )
 
     message = "Ticket details updated."
     destination = f"/admin/tickets/{ticket_id}"
@@ -2363,6 +2377,7 @@ async def admin_bulk_edit_tickets(request: Request):
         )
 
     try:
+        before = {ticket_id: await tickets_repo.get_ticket(ticket_id) or {} for ticket_id in ticket_ids}
         updated_count = await tickets_repo.set_tickets_status(ticket_ids, status_value)
     except Exception as exc:  # pragma: no cover - defensive logging
         log_error("Failed to bulk edit tickets", ticket_ids=ticket_ids, status=status_value, error=str(exc))
@@ -2377,6 +2392,13 @@ async def admin_bulk_edit_tickets(request: Request):
         await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
         await tickets_service.emit_ticket_updated_event(
             ticket_id,
+            actor_type="technician",
+            actor=current_user,
+        )
+        await tickets_service.emit_ticket_closed_event(
+            ticket_id,
+            before=before[ticket_id].get("status"),
+            after=status_value,
             actor_type="technician",
             actor=current_user,
         )
@@ -2927,6 +2949,13 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             actor_type="technician",
             actor=current_user,
             reply=reply_event_payload,
+        )
+        await tickets_service.emit_ticket_closed_event(
+            ticket_id,
+            before=ticket.get("status"),
+            after=reply_status,
+            actor_type="technician",
+            actor=current_user,
         )
         if send_sms and created_reply_id is not None:
             sms_note = await _send_reply_by_sms(

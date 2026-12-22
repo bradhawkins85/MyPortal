@@ -606,12 +606,16 @@ def test_generate_invoice_only_includes_env_billable_statuses(monkeypatch):
     )
     update_ticket = AsyncMock()
     monkeypatch.setattr(invoice_generator.tickets_repo, "update_ticket", update_ticket)
+    monkeypatch.setattr(invoice_generator.tickets_repo, "get_ticket", AsyncMock(return_value={"id": 55, "status": "resolved"}))
+    closed = AsyncMock()
+    monkeypatch.setattr("app.services.tickets.emit_ticket_closed_event", closed)
 
     result = asyncio.run(invoice_generator.generate_invoice(1))
 
     assert result["status"] == "succeeded"
     update_ticket.assert_awaited_once()
     assert update_ticket.await_args.args[0] == 55
+    closed.assert_awaited_once_with(55, before="resolved", after="closed", actor_type="system")
     assert len(created_lines) == 1
 
 

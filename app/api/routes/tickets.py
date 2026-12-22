@@ -1044,6 +1044,13 @@ async def resolve_tacticalrmm_ticket(
             actor_type="technician" if actor.get("user") else "api_key",
             actor=actor.get("user") or actor.get("api_key"),
         )
+        await tickets_service.emit_ticket_closed_event(
+            int(ticket["id"]),
+            before=previous_ticket.get("status"),
+            after=resolved_status,
+            actor_type="technician" if actor.get("user") else "api_key",
+            actor=actor.get("user") or actor.get("api_key"),
+        )
 
         current_user = actor.get("user")
         api_key_record = actor.get("api_key")
@@ -1174,6 +1181,13 @@ async def update_ticket(
         ticket_id,
         before=existing.get("assigned_user_id"),
         after=fields.get("assigned_user_id"),
+        actor_type="technician" if current_user else "api_key",
+        actor=effective_user,
+    )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id,
+        before=existing.get("status"),
+        after=fields.get("status"),
         actor_type="technician" if current_user else "api_key",
         actor=effective_user,
     )

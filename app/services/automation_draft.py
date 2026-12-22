@@ -27,8 +27,8 @@ _EXAMPLES = 5
 _MAX_ACTIONS = 6
 _MAX_CONDITIONS = 8
 
-# Offered in the editor, but nothing sends them yet.
-_UNSENT_TRIGGERS = frozenset({"tickets.closed", "webhook.delivered"})
+# Offered in the editor, but nothing sends it yet.
+_UNSENT_TRIGGERS = frozenset({"webhook.delivered"})
 _OPERATORS = (
     "equals", "not_equals", "in", "not_in", "contains", "not_contains", "starts_with", "ends_with",
     "greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal",

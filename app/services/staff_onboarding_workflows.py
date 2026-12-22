@@ -2412,6 +2412,10 @@ async def _execute_policy_step(
         await tickets_service.emit_ticket_updated_event(
             updated or int(ticket["id"]), actor_type="system"
         )
+        await tickets_service.emit_ticket_closed_event(
+            updated or int(ticket["id"]), before=ticket.get("status"), after=update_fields.get("status"),
+            actor_type="system",
+        )
         return {
             "ticket_id": int(ticket["id"]),
             "ticket_number": ticket.get("ticket_number") or ticket.get("id"),

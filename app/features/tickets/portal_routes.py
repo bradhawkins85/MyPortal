@@ -571,6 +571,9 @@ async def portal_ticket_reply(request: Request, ticket_id: int):
         actor=user,
         reply=reply_event_payload,
     )
+    await tickets_service.emit_ticket_closed_event(
+        ticket_id, before=ticket.get("status"), after=reply_status, actor_type=actor_type, actor=user
+    )
     await tickets_service.broadcast_ticket_event(action="reply", ticket_id=ticket_id)
 
     return flash_redirect(f"/tickets/{ticket_id}", "Reply posted.", "success")
@@ -639,6 +642,9 @@ async def portal_ticket_mark_resolved(request: Request, ticket_id: int):
         updated or ticket_id,
         actor_type=actor_type,
         actor=user,
+    )
+    await tickets_service.emit_ticket_closed_event(
+        updated or ticket_id, before=previous_status, after=resolved_status, actor_type=actor_type, actor=user
     )
     await tickets_service.broadcast_ticket_event(action="updated", ticket_id=ticket_id)
 

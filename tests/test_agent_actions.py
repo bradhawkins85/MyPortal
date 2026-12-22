@@ -26,7 +26,7 @@ def env(monkeypatch):
     from app.services import tickets as tickets_service
 
     calls = {"trigger": [], "replies": [], "updates": [], "status": [], "events": [],
-             "replied": [], "created": [], "tasks": [], "assigned": []}
+             "replied": [], "created": [], "tasks": [], "assigned": [], "closed": []}
     answer = {"actions": [], "question": None}
 
     async def trigger(slug, payload, *, background=True, on_complete=None):
@@ -60,6 +60,8 @@ def env(monkeypatch):
                         AsyncMock(side_effect=lambda *a, **k: calls["events"].append(k)))
     monkeypatch.setattr(tickets_service, "emit_ticket_assigned_event",
                         AsyncMock(side_effect=lambda *a, **k: calls["assigned"].append((k["before"], k["after"]))))
+    monkeypatch.setattr(tickets_service, "emit_ticket_closed_event",
+                        AsyncMock(side_effect=lambda *a, **k: calls["closed"].append((k["before"], k["after"]))))
     monkeypatch.setattr(tickets_service, "refresh_ticket_resolution_steps", AsyncMock())
     monkeypatch.setattr(tickets_service, "emit_ticket_replied_event",
                         AsyncMock(side_effect=lambda *a, **k: calls["replied"].append(k)))
@@ -131,6 +133,7 @@ async def test_token_is_single_use_and_bound_to_the_user(env):
         await agent_actions.execute(token, {"id": 9, "is_super_admin": True})
     await agent_actions.execute(token, TECH)
     assert calls["status"] == [(1234, "waiting_customer")]
+    assert calls["closed"] == [("open", "waiting_customer")]
     with pytest.raises(agent_actions.ActionError, match="already been done"):
         await agent_actions.execute(token, TECH)
 

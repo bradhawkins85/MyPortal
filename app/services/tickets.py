@@ -1335,6 +1335,52 @@ async def emit_ticket_assigned_event(
     await _emit_ticket_event("tickets.assigned", ticket, actor_type=actor_type, actor=actor)
 
 
+async def _is_closed(status: Any) -> bool:
+    """Whether customers see this status as Closed. Resolved is not closed."""
+
+    slug = str(status or "").strip().lower()
+    if slug in ("", "closed"):
+        return bool(slug)
+    try:
+        definitions = await list_status_definitions()
+    except Exception as exc:  # noqa: BLE001 - the built-in status still works
+        log_error("Ticket statuses unavailable while checking for a closed ticket", error=str(exc))
+        return False
+    return any(
+        definition.tech_status == slug
+        and ticket_status_repo.slugify_status_label(str(definition.public_status or "")) == "closed"
+        for definition in definitions
+    )
+
+
+async def emit_ticket_closed_event(
+    ticket: Mapping[str, Any] | int,
+    *,
+    before: Any,
+    after: Any,
+    actor_type: str | None = None,
+    actor: Mapping[str, Any] | None = None,
+) -> None:
+    """Emit ``tickets.closed`` when a ticket that was not closed becomes closed.
+
+    ``before`` and ``after`` are the ticket's statuses. The ticket is already
+    closed by now, so a failing automation is logged and never raised.
+    """
+
+    if str(before or "").strip().lower() == str(after or "").strip().lower():
+        return
+    if not await _is_closed(after) or await _is_closed(before):
+        return
+    try:
+        await _emit_ticket_event("tickets.closed", ticket, actor_type=actor_type, actor=actor)
+    except Exception as exc:  # noqa: BLE001 - see above
+        log_error(
+            "Failed to execute ticket closed automations",
+            ticket_id=ticket.get("id") if isinstance(ticket, Mapping) else ticket,
+            error=str(exc),
+        )
+
+
 def _normalise_reply_marker_line(value: str) -> str:
     candidate = html.unescape(value).strip()
     candidate = candidate.replace("\u200b", "").replace("\ufeff", "").replace("\xad", "")
