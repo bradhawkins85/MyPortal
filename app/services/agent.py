@@ -29,7 +29,7 @@ from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import ticket_attachments as ticket_attachments_repo
 from app.schemas.agent import AgentSourceFeaturePackItem, AgentSources
-from app.services import ai_consent
+from app.services import ai_citations, ai_consent
 from app.services import company_access
 from app.services import backup_jobs as backup_jobs_service
 from app.services import issues as issues_service
@@ -49,7 +49,6 @@ from app.services.ai_prompt_security import (
     UntrustedRecord,
     build_prompt,
     fit_prompt,
-    validate_references,
 )
 
 tiktoken = None
@@ -2789,6 +2788,13 @@ async def execute_agent_query(
             conversation_context=conversation_context,
         )
 
+    authorized_references = {_candidate_label(item) for item in rag_candidates}
+    for item in rag_candidates:
+        authorized_references.update(
+            _candidate_label(duplicate)
+            for duplicate in (item.get("duplicates") or [])
+            if isinstance(duplicate, Mapping)
+        )
     model_name: str | None = None
     answer_text: str | None = None
     event_id: int | None = None
@@ -2851,12 +2857,16 @@ async def execute_agent_query(
         model_calls += 1
         model_input_tokens += _count_tokens(final_prompt)
         streamed_answer = False
+        shown_text = ai_citations.CitationFilter(authorized_references)
+
+        async def show(text: str) -> None:
+            if event_callback and text:
+                await event_callback({"event": "answer_delta", "text": text})
 
         async def emit_delta(text: str) -> None:
             nonlocal streamed_answer
             streamed_answer = True
-            if event_callback and text:
-                await event_callback({"event": "answer_delta", "text": text})
+            await show(shown_text.feed(text))
 
         log_info(
             "Agent LLM invoke starting",
@@ -2951,20 +2961,23 @@ async def execute_agent_query(
         answer_text = final_llm["text"]
         model_name = final_llm["model"]
         event_id = final_llm["event_id"]
-        if event_callback and answer_text and not streamed_answer:
+        if answer_text and not streamed_answer:
             await emit_delta(answer_text)
-    if answer_text:
-        authorized_references = {_candidate_label(item) for item in rag_candidates}
-        for item in rag_candidates:
-            authorized_references.update(
-                _candidate_label(duplicate)
-                for duplicate in (item.get("duplicates") or [])
-                if isinstance(duplicate, Mapping)
+        await show(shown_text.finish())
+    if answer_text and has_relevant_sources:
+        checked = ai_citations.check_citations(answer_text, authorized_references)
+        answer_text = checked.text
+        if checked.removed:
+            log_warning(
+                "Agent answer cited records it was not given",
+                removed=len(checked.removed),
+                supported=len(checked.cited),
             )
-        try:
-            answer_text = validate_references(answer_text, authorized_references)
-        except ValueError as exc:
-            log_error("Agent output reference validation failed", error=str(exc))
+        if checked.removed and checked.cited:
+            message = "Some references that couldn't be checked were removed."
+        elif not checked.cited and not checked.removed:
+            message = "This answer doesn't name a source, so check it before relying on it."
+        elif checked.removed:
             answer_text = (
                 "I couldn't provide a safely grounded answer because the generated "
                 "response cited evidence that was not supplied. Please try again or "

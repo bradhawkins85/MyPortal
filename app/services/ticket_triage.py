@@ -25,7 +25,7 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_triage as triage_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import users as users_repo
-from app.services import ai_consent
+from app.services import ai_consent, ai_outcomes
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_triage"
@@ -317,6 +317,25 @@ async def present(ticket: Mapping[str, Any]) -> dict[str, Any] | None:
     return view
 
 
+def _offered(suggestion: Mapping[str, Any], ticket: Mapping[str, Any]) -> set[str]:
+    """The suggestions the technician was shown: those that differ from the ticket."""
+
+    offered = set()
+    if suggestion.get("category") and suggestion["category"] != (ticket.get("category") or None):
+        offered.add("category")
+    if suggestion.get("priority") and suggestion["priority"] != str(ticket.get("priority") or "").casefold():
+        offered.add("priority")
+    if suggestion.get("assignee_user_id") and ticket.get("assigned_user_id") is None:
+        offered.add("assignee")
+    return offered
+
+
+async def _count_outcomes(offered: set[str], chosen: set[str]) -> None:
+    for item in sorted(offered):
+        outcome = ai_outcomes.USED if item in chosen else ai_outcomes.NOT_USED
+        await ai_outcomes.record("ticket_triage", outcome, item=item)
+
+
 async def apply(
     ticket_id: int, fields: Iterable[str], *, user: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -348,6 +367,7 @@ async def apply(
     if update:
         await tickets_repo.update_ticket(ticket_id, **update)
     await triage_repo.decide(ticket_id, "applied", user_id=int(user["id"]))
+    await _count_outcomes(_offered(suggestion, ticket), chosen)
     return {"before": before, "after": update}
 
 
@@ -356,3 +376,4 @@ async def dismiss(ticket_id: int, *, user: Mapping[str, Any]) -> None:
     if not suggestion or suggestion.get("status") != "pending":
         raise TriageError("These suggestions have already been handled.")
     await triage_repo.decide(ticket_id, "dismissed", user_id=int(user["id"]))
+    await _count_outcomes(_offered(suggestion, await tickets_repo.get_ticket(ticket_id) or {}), set())

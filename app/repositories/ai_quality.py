@@ -569,6 +569,35 @@ async def clear_old_output_text(older_than: datetime) -> int:
 
 
 
+async def record_outcome(feature: str, item: str, outcome: str, *, output_id: int | None = None) -> None:
+    await db.execute(
+        "INSERT INTO ai_outcomes (feature, item, outcome, output_id, created_at) VALUES (?, ?, ?, ?, ?)",
+        (feature, item, outcome, output_id, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+    )
+
+
+async def latest_uncounted_output(feature: str, subject_type: str, subject_id: str | int, *,
+                                  user_id: int, since: datetime) -> dict[str, Any] | None:
+    """The newest output a person asked for that has no outcome yet."""
+    row = await db.fetch_one("""SELECT o.id, o.output_text FROM ai_outputs o
+        WHERE o.feature = ? AND o.subject_type = ? AND o.subject_id = ? AND o.user_id = ?
+          AND o.created_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM ai_outcomes counted WHERE counted.output_id = o.id)
+        ORDER BY o.id DESC LIMIT 1""",
+        (feature, subject_type, str(subject_id), user_id, since.strftime("%Y-%m-%d %H:%M:%S")))
+    return dict(row) if row else None
+
+
+async def outcome_counts(*, since: datetime) -> dict[tuple[str, str], dict[str, int]]:
+    """Number of each outcome, by feature and item."""
+    rows = await db.fetch_all("""SELECT feature, item, outcome, COUNT(*) AS total FROM ai_outcomes
+        WHERE created_at >= ? GROUP BY feature, item, outcome""", (since.strftime("%Y-%m-%d %H:%M:%S"),))
+    counts: dict[tuple[str, str], dict[str, int]] = {}
+    for row in rows:
+        counts.setdefault((str(row["feature"]), str(row["item"])), {})[str(row["outcome"])] = int(row["total"])
+    return counts
+
+
 async def user_rating(response_id: int, user_id: int) -> str | None:
     row = await db.fetch_one(
         "SELECT rating FROM ai_output_feedback WHERE response_id = ? AND user_id = ?", (response_id, user_id)

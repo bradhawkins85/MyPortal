@@ -82,3 +82,18 @@ finds the others. MyPortal no longer has built-in synonyms.
 MariaDB 11.7 or later provides a vector index, and MyPortal uses it automatically.
 Without one, every passage is scored in Python. The first search after a restart
 prepares the passages; later searches reuse them.
+
+## Sources in answers
+
+The Agent may only cite records it was given. Any other citation is taken out as
+the answer appears, and the page says so. If every citation was invented the
+answer is replaced with a message asking the person to try again. An answer that
+names no source is shown with a note to check it first.
+
+## See whether AI helps
+
+**Administration → AI Quality → Results** counts what people did with AI
+suggestions in the last 30 days: triage suggestions applied, drafted replies
+sent as written, changed or dropped, and answers that solved a problem before a
+ticket was raised. A drafted reply is compared with the public reply the same
+person sends within 24 hours. Only counts are kept.

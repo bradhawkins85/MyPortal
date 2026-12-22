@@ -35,6 +35,7 @@ from app.repositories import tickets as tickets_repo
 from app.services import audit as audit_service
 from app.services import company_access
 from app.services import ticket_attachments as attachments_service
+from app.services import ai_outcomes
 from app.services import ticket_deflection
 from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
@@ -381,6 +382,9 @@ async def portal_ticket_suggestion_feedback(request: Request):
         entity_type=suggestion_type,
         entity_id=suggestion_id,
         metadata={"helpful": helpful},
+    )
+    await ai_outcomes.record(
+        "ticket_deflection", ai_outcomes.USED if helpful else ai_outcomes.NOT_USED
     )
     return JSONResponse({"ok": True})
 

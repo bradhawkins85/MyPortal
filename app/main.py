@@ -8338,7 +8338,7 @@ async def admin_ai_quality_page(request: Request):
     if redirect:
         return redirect
     from app.repositories import ai_quality as quality_repo
-    from app.services import llm_usage
+    from app.services import ai_outcomes, llm_usage
 
     now = datetime.now(timezone.utc)
     trends = await quality_repo.helpful_trend_by_feature(now=now)
@@ -8361,6 +8361,7 @@ async def admin_ai_quality_page(request: Request):
     return await _render_template(
         "admin/ai_quality.html", request, current_user,
         extra={"title": "AI Quality", "feature_groups": feature_groups, "overview": overview,
+               "outcomes": await ai_outcomes.summary(days=30),
                "learned_links": learned_links, "learned_lessons": learned_lessons},
     )
 

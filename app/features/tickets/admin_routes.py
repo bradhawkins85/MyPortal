@@ -66,7 +66,7 @@ from app.services import ai_learning
 from app.repositories import users as user_repo
 from app.repositories import site_settings as site_settings_repo
 from app.services import agent as agent_service
-from app.services import ai_consent
+from app.services import ai_consent, ai_outcomes
 from app.services import labour_types as labour_types_service
 from app.services import ticket_attachments as attachments_service
 from app.services import ticket_custom_fields as ticket_custom_fields_service
@@ -2786,6 +2786,8 @@ async def admin_create_ticket_reply(ticket_id: int, request: Request):
             is_not_resolution_step=is_not_resolution_step,
         )
         created_reply_id = created_reply.get("id") if created_reply else None
+        if not is_internal:
+            await ai_outcomes.record_reply(ticket_id, user_id=author_id, body=sanitized_body.html)
         if created_reply_id is not None and inline_attachments:
             await attachments_repo.link_to_reply(
                 [int(item["id"]) for item in inline_attachments if item.get("id") is not None],
