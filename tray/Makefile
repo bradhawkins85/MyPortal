@@ -133,7 +133,7 @@ build-darwin-universal: build-darwin-amd64 build-darwin-arm64
 #
 # electron-builder is platform-specific:
 #   --win  must run on a Windows host (produces win-unpacked/ with myportal-tray-chat.exe and Electron runtime files)
-#   --mac  must run on a macOS host   (produces myportal-tray-chat.app)
+#   --mac  must run on a macOS host   (produces a zipped myportal-tray-chat.app per processor type)
 #
 # Like build-msi, these targets print an explanatory message and exit
 # successfully when run on the wrong host OS.
@@ -166,20 +166,9 @@ build-chat-shell-mac:
 	@case "$(HOST_OS)" in \
 	    Darwin) \
 	        echo "Building chat shell for macOS (x64 + arm64)..."; \
-	        (cd chat-shell && npm ci && CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac); \
-	        mkdir -p $(DIST)/darwin; \
-	        echo "Copying .app bundle to myportal-tray-chat.app..."; \
-	        app_bundle=$$(find chat-shell/dist -maxdepth 3 -type d \
-	            \( -name "myportal-tray-chat.app" -o -name "MyPortal Chat.app" \) \
-	            | sort | head -n 1); \
-	        if [ -z "$$app_bundle" ]; then \
-	            echo "Error: electron-builder did not create a macOS chat shell .app under chat-shell/dist."; \
-	            echo "Available chat-shell/dist contents:"; \
-	            find chat-shell/dist -maxdepth 3 -print 2>/dev/null | sort; \
-	            exit 1; \
-	        fi; \
-	        rm -rf $(DIST)/darwin/myportal-tray-chat.app; \
-	        cp -R "$$app_bundle" $(DIST)/darwin/myportal-tray-chat.app ;; \
+	        (cd chat-shell && npm ci && CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac) && \
+	        bash chat-shell/package-macos.sh amd64 $(DIST)/darwin/myportal-tray-chat-darwin-amd64.zip && \
+	        bash chat-shell/package-macos.sh arm64 $(DIST)/darwin/myportal-tray-chat-darwin-arm64.zip ;; \
 	    *) \
 	        echo "Skipping macOS chat shell build: electron-builder --mac requires a macOS host (host: $(HOST_OS))."; \
 	        echo "Run 'make build-chat-shell-mac' on a macOS machine, or build via the GitHub Actions macos-latest runner."; \

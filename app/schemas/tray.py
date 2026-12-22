@@ -190,8 +190,8 @@ class TrayConfigResponse(BaseModel):
     # Controls how the tray client opens chat windows.
     # "" or "app" (default) = dedicated chat shell / browser app-mode.
     # "browser" = always open in the default system browser.
-    # "shell"   = use the dedicated chat shell. Windows devices use a browser
-    #             app window until they have downloaded it.
+    # "shell"   = use the dedicated chat shell. Devices use a browser window
+    #             until they have downloaded it.
     chat_client_mode: Optional[str] = None
     network_scanner_enabled: bool = False
     network_scan_interval_minutes: int = 360
@@ -200,7 +200,7 @@ class TrayConfigResponse(BaseModel):
 
 
 class TrayChatAppResponse(BaseModel):
-    """The signed Windows chat app build this server offers to devices."""
+    """The signed chat app build this server offers to a device."""
 
     version: str
     build_id: str = Field(description="Changes only when the chat app itself changes")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -13,11 +14,17 @@ import (
 // runtime, so it is well over 100 MB.
 const maxChatAppBytes = 1 << 30
 
-// chatAppDownloadPath is the only path the chat app is fetched from.
-const chatAppDownloadPath = "/static/tray/myportal-tray-chat-windows.zip"
+// ChatAppAssetName is the signed release asset holding the chat app for a
+// platform. The Windows build is x64 only.
+func ChatAppAssetName(goos, goarch string) string {
+	if goos == "darwin" {
+		return "myportal-tray-chat-darwin-" + goarch + ".zip"
+	}
+	return "myportal-tray-chat-windows.zip"
+}
 
-// ChatAppPackage mirrors GET /api/tray/chat-app: the Windows chat app build
-// MyPortal holds.
+// ChatAppPackage mirrors GET /api/tray/chat-app: the chat app build MyPortal
+// holds for this platform.
 type ChatAppPackage struct {
 	Version string `json:"version"`
 	// BuildID changes only when the chat app itself changes, so a device can
@@ -28,10 +35,10 @@ type ChatAppPackage struct {
 	DownloadPath string `json:"download_path"`
 }
 
-// GetChatApp asks which chat app build to install. It returns nil without an
+// GetChatApp asks which chat app build to install on goos/goarch. It returns nil without an
 // error when the portal has none to offer (or predates this endpoint).
-func (c *Client) GetChatApp(ctx context.Context) (*ChatAppPackage, error) {
-	resp, err := c.get(ctx, "/api/tray/chat-app")
+func (c *Client) GetChatApp(ctx context.Context, goos, goarch string) (*ChatAppPackage, error) {
+	resp, err := c.get(ctx, "/api/tray/chat-app?"+url.Values{"os": {goos}, "arch": {goarch}}.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -49,9 +56,10 @@ func (c *Client) GetChatApp(ctx context.Context) (*ChatAppPackage, error) {
 	return &out, nil
 }
 
-// DownloadChatApp writes the chat app zip to w.
-func (c *Client) DownloadChatApp(ctx context.Context, downloadPath string, w io.Writer) error {
-	if downloadPath != chatAppDownloadPath {
+// DownloadChatApp writes the zip for assetName to w. downloadPath must be this
+// portal's own copy of that asset.
+func (c *Client) DownloadChatApp(ctx context.Context, assetName, downloadPath string, w io.Writer) error {
+	if downloadPath != "/static/tray/"+assetName {
 		return fmt.Errorf("chat app download: unexpected path %q", downloadPath)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+downloadPath, nil)

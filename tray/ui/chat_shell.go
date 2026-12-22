@@ -12,8 +12,8 @@
 //
 //	""/"app" (default) — use priority order above.
 //	"browser"          — skip to step 3 immediately.
-//	"shell"            — use step 1 only. On Windows the tray service downloads
-//	                     the shell after install, so step 2 is used until then.
+//	"shell"            — same order. The tray service downloads the shell after
+//	                     install, so steps 2 and 3 are used until then.
 package main
 
 import (
@@ -69,19 +69,17 @@ func findChatShellInDir(dir string) string {
 // "" when the shell is not installed.
 //
 // Search order:
-//  1. The copy the tray service downloaded (Windows; see internal/chatapp).
-//  2. Same directory as the running tray UI binary (macOS .pkg and legacy single-file install).
+//  1. The copy the tray service downloaded (see internal/chatapp).
+//  2. Same directory as the running tray UI binary (older macOS .pkg and legacy single-file installs).
 //  3. chat-shell subdirectory next to the running tray UI binary (older Windows MSIs that bundled it).
 //  4. Well-known per-platform install paths as a fallback.
 func findChatShell() string {
 	// 1–3. Next to our own executable.
 	if self, err := os.Executable(); err == nil {
 		selfDir := filepath.Dir(self)
-		if runtime.GOOS == "windows" {
-			if p := chatapp.Executable(selfDir); p != "" {
-				logger.Debug("findChatShell: found at %s", p)
-				return p
-			}
+		if p := chatapp.Executable(selfDir); p != "" {
+			logger.Debug("findChatShell: found at %s", p)
+			return p
 		}
 		if p := findChatShellInDir(selfDir); p != "" {
 			logger.Debug("findChatShell: found at %s", p)

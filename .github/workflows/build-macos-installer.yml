@@ -48,7 +48,9 @@ jobs:
           cache: npm
           cache-dependency-path: tray/chat-shell/package-lock.json
 
-      - name: Build macOS chat shell
+      # The installers do not include the chat app. The tray service downloads
+      # the zip for its processor type from MyPortal when chat is enabled.
+      - name: Build and package the macOS chat app
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
         run: |
@@ -81,10 +83,20 @@ jobs:
           done
           exit "$status"
 
-      - name: Upload macOS installers to release
+      - name: Check the installers leave out large optional parts
+        run: |
+          for file in dist/darwin/myportal-tray.pkg dist/darwin/myportal-tray.dmg; do
+            mb=$(( $(stat -f %z "$file") / 1048576 ))
+            echo "$file: $mb MB"
+            [ "$mb" -le 60 ] || { echo "::error::$file is $mb MB; the chat app must stay out of it"; exit 1; }
+          done
+
+      - name: Upload macOS installers and chat app to release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
           files: |
             tray/dist/darwin/myportal-tray.pkg
             tray/dist/darwin/myportal-tray.dmg
+            tray/dist/darwin/myportal-tray-chat-darwin-amd64.zip
+            tray/dist/darwin/myportal-tray-chat-darwin-arm64.zip

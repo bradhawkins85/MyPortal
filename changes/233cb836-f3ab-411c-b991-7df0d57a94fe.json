@@ -1,0 +1,7 @@
+{
+  "guid": "233cb836-f3ab-411c-b991-7df0d57a94fe",
+  "occurred_at": "2026-12-22T06:26Z",
+  "change_type": "Improvement",
+  "summary": "The Mac tray installer is much smaller: the chat app is now downloaded from MyPortal only when a company has chat enabled, and each Mac gets the version made for its processor.",
+  "content_hash": "89dda634642ba9041090c1a6ebbead158eb9d367cdca49fd1a09028a29067480"
+}
