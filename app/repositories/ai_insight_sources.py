@@ -72,13 +72,11 @@ async def last_replies(ticket_ids: Sequence[int], *, public_only: bool) -> dict[
 
     if not ticket_ids:
         return {}
-    newest = "SELECT MAX(id) FROM ticket_replies WHERE ticket_id IN (" + _marks(ticket_ids) + ") "
-    if public_only:
-        newest += "AND is_internal = 0 "
     rows = await _all(
         "SELECT r.ticket_id, r.author_id, r.body, r.is_internal, r.created_at FROM ticket_replies r WHERE r.id IN ("
-        + newest + "GROUP BY ticket_id)",
-        ticket_ids,
+        "SELECT MAX(id) FROM ticket_replies WHERE (%s = 0 OR is_internal = 0) AND ticket_id IN ("
+        + _marks(ticket_ids) + ") GROUP BY ticket_id)",  # nosec B608 - only placeholders are added
+        [int(public_only), *ticket_ids],
     )
     return {int(row["ticket_id"]): row for row in rows}
 
@@ -95,8 +93,8 @@ async def ticket_counts(company_id: int, since: datetime) -> dict[str, Any]:
         "AND closed_at >= %s", (company_id, since),
     )
     still_open = await _all(
-        "SELECT COUNT(*) AS open_count FROM tickets t WHERE t.company_id = %s AND t.merged_into_ticket_id IS NULL AND "
-        + _OPEN, (company_id,),
+        "SELECT COUNT(*) AS open_count FROM tickets t WHERE t.company_id = %s AND t.merged_into_ticket_id IS NULL "
+        "AND t.closed_at IS NULL AND LOWER(COALESCE(t.status, '')) NOT IN ('closed', 'resolved')", (company_id,),
     )
     return {**(rows[0] if rows else {}), **(closed[0] if closed else {}), **(still_open[0] if still_open else {})}
 
@@ -115,7 +113,8 @@ async def ticket_volume_by_company(since: datetime, before: datetime | None = No
 async def open_by_company() -> dict[int, int]:
     rows = await _all(
         "SELECT t.company_id, COUNT(*) AS total FROM tickets t WHERE t.company_id IS NOT NULL "
-        "AND t.merged_into_ticket_id IS NULL AND " + _OPEN + "GROUP BY t.company_id"
+        "AND t.merged_into_ticket_id IS NULL AND t.closed_at IS NULL "
+        "AND LOWER(COALESCE(t.status, '')) NOT IN ('closed', 'resolved') GROUP BY t.company_id"
     )
     return {int(row["company_id"]): int(row["total"]) for row in rows}
 
@@ -132,7 +131,7 @@ async def time_on_tickets(ticket_ids: Sequence[int]) -> dict[int, dict[str, Any]
     rows = await _all(
         "SELECT ticket_id, SUM(COALESCE(minutes_spent, 0)) AS minutes, "
         "SUM(CASE WHEN is_billable = 1 THEN COALESCE(minutes_spent, 0) ELSE 0 END) AS billable_minutes, "
-        "COUNT(*) AS reply_count FROM ticket_replies WHERE ticket_id IN (" + _marks(ticket_ids) + ") GROUP BY ticket_id",
+        "COUNT(*) AS reply_count FROM ticket_replies WHERE ticket_id IN (" + _marks(ticket_ids) + ") GROUP BY ticket_id",  # nosec B608 - only placeholders are added
         ticket_ids,
     )
     return {int(row["ticket_id"]): row for row in rows}
@@ -208,7 +207,7 @@ async def article_texts(article_ids: Sequence[int]) -> dict[int, str]:
     if not article_ids:
         return {}
     rows = await _all(
-        "SELECT id, content FROM knowledge_base_articles WHERE id IN (" + _marks(article_ids) + ")", article_ids
+        "SELECT id, content FROM knowledge_base_articles WHERE id IN (" + _marks(article_ids) + ")", article_ids  # nosec B608 - only placeholders are added
     )
     return {int(row["id"]): str(row["content"] or "") for row in rows}
 
@@ -510,8 +509,9 @@ async def process_steps(template_ids: Sequence[int]) -> list[dict[str, Any]]:
     if not template_ids:
         return []
     return await _all(
+        # Only placeholders are added to this text.
         "SELECT s.template_id, s.title, s.instructions FROM process_template_steps s JOIN process_templates p "
-        "ON p.id = s.template_id AND p.current_version = s.version_number WHERE s.template_id IN (" + _marks(template_ids)
+        "ON p.id = s.template_id AND p.current_version = s.version_number WHERE s.template_id IN (" + _marks(template_ids)  # nosec B608
         + ") ORDER BY s.template_id, s.step_order LIMIT 300",
         template_ids,
     )

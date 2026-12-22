@@ -1,6 +1,7 @@
 """AI reports: gathering evidence, checking the answer, storing it and who may see it."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 from pathlib import Path
@@ -141,7 +142,7 @@ async def test_the_least_useful_records_are_left_out_when_there_are_too_many(sto
 async def test_reports_for_admins_and_other_people_stay_private(report):
     insight = {"report_key": "demo", "for_user_id": None}
     assert ai_insights.may_see(insight, TECH)
-    core.REPORTS["demo"] = core.replace(report, super_admin_only=True)
+    core.REPORTS["demo"] = dataclasses.replace(report, super_admin_only=True)
     assert not ai_insights.may_see(insight, TECH)
     assert ai_insights.may_see(insight, ADMIN)
     core.REPORTS["demo"] = report

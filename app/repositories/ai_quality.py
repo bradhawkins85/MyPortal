@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from importlib import import_module
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -155,9 +156,7 @@ async def record_output(*, feature: str, user_id: int | None, company_id: int | 
                         prompt_version: str | None = None, latency_ms: int = 0,
                         outcome: str = "answered") -> int:
     """Record one AI output so it can be rated; the same output is recorded once."""
-    from app.services.llm_usage import FEATURES_BY_KEY
-
-    if feature not in FEATURES_BY_KEY:
+    if feature not in import_module("app.services.llm_usage").FEATURES_BY_KEY:
         raise ValueError(f"Unknown AI feature: {feature}")
     identity = (feature, _identity_part(subject_type), _identity_part(subject_id),
                 _identity_part(target_type), _identity_part(target_id),

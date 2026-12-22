@@ -10,7 +10,7 @@ given is dropped, so every finding links to something a person can check.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field, replace  # noqa: F401 - replace is used by callers
+from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable, Mapping, Sequence
 
 from app.core.logging import log_error

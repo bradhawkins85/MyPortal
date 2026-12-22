@@ -12,7 +12,6 @@ from app.repositories import assets as assets_repo
 from app.repositories import tickets as tickets_repo
 from app.services.rag_retrieval import is_staff
 
-ABOUT_PATTERN = r"^(ticket|asset):[1-9][0-9]{0,9}$"
 _ASSET_DETAILS = (
     ("type", "Type"), ("os_name", "Operating system"), ("serial_number", "Serial number"),
     ("status", "Status"), ("cpu_name", "Processor"), ("ram_gb", "Memory (GB)"), ("last_user", "Last user"),

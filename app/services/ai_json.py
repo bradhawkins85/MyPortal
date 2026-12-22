@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib import import_module
 from typing import Any, Awaitable, Callable, Generic, Mapping, NamedTuple, TypeVar
 
 from app.core.logging import log_warning
@@ -79,7 +80,7 @@ async def request(
     is given to the model. A second bad reply raises :class:`InvalidAnswer`.
     """
 
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     asked = {**payload, "format": "json", "json_schema": dict(schema)}
     result = await send(asked)
@@ -102,7 +103,7 @@ async def request(
 async def ask(payload: Mapping[str, Any], parse: Callable[[Any], T], *, schema: Mapping[str, Any]) -> Answer[T]:
     """:func:`request` through the shared AI module."""
 
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     async def send(body: dict[str, Any]) -> Mapping[str, Any]:
         return await modules_service.trigger_module("ollama", body, background=False)

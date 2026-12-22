@@ -18,6 +18,7 @@ import asyncio
 import json
 import random
 import time
+from importlib import import_module
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
@@ -107,7 +108,7 @@ async def wait_for_running() -> None:
 
 
 async def _send(settings: Mapping[str, Any], payload: Mapping[str, Any]) -> dict[str, Any]:
-    from app.services import modules
+    modules = import_module("app.services.modules")
 
     return await modules._send_ai_request(settings, payload, retries=0)
 
@@ -124,7 +125,7 @@ def _text(result: Mapping[str, Any]) -> str | None:
 def _usable(text: str | None, payload: Mapping[str, Any]) -> bool:
     """Whether an answer came back, in the format the function asked for."""
 
-    from app.services import modules
+    modules = import_module("app.services.modules")
 
     if not text or not text.strip():
         return False

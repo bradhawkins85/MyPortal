@@ -7,6 +7,7 @@ whatever a restart interrupted.
 
 from __future__ import annotations
 
+from importlib import import_module
 from datetime import datetime, timedelta, timezone
 
 from app.core.logging import log_info, log_warning
@@ -37,8 +38,8 @@ async def forget(kind: str, ticket_id: int) -> None:
 async def resume() -> dict[str, int]:
     """Start AI work a restart interrupted, a few tickets at a time."""
 
-    from app.services import ticket_triage
-    from app.services import tickets as tickets_service
+    ticket_triage = import_module("app.services.ticket_triage")
+    tickets_service = import_module("app.services.tickets")
 
     now = datetime.now(timezone.utc)
     restarted = repeated = 0

@@ -9,7 +9,7 @@ import pytest
 
 from app.core.database import Database
 from app.repositories import llm_usage as usage_repo
-from app.services import llm_costs, llm_usage
+from app.services import llm_costs, llm_usage, notifications
 from app.services import modules as modules_service
 
 pytestmark = pytest.mark.anyio
@@ -114,7 +114,7 @@ async def test_super_admins_hear_once_at_each_level(database, monkeypatch):
     async def notify(**kwargs):
         sent.append((kwargs["user_id"], kwargs["metadata"]["percent"]))
 
-    monkeypatch.setattr(llm_costs.notifications, "emit_notification", notify)
+    monkeypatch.setattr(notifications, "emit_notification", notify)
     monkeypatch.setattr(llm_costs, "_super_admin_ids", AsyncMock(return_value=[1, 2]))
     await llm_costs.set_price("big", 10, 0, user_id=1)
     await llm_costs.save_budget(monthly_limit=100, currency="USD", alert_percent=80, pause_background=False, user_id=1)

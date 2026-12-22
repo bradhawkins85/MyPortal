@@ -11,6 +11,7 @@ to someone who has since opted out of AI.
 from __future__ import annotations
 
 import hashlib
+from importlib import import_module
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -49,7 +50,7 @@ def _fingerprint(replies: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _line(reply: Mapping[str, Any]) -> str:
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     created = reply.get("created_at")
     when = created.strftime("%Y-%m-%d") if hasattr(created, "strftime") else str(created or "")[:10]
@@ -85,7 +86,7 @@ def build_notes_prompt(notes: str, replies: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _parse(response: Any) -> str:
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     parsed = validate_object(
         modules_service._ai_response_object(response, {"notes"}), {"notes": lambda value: isinstance(value, str) and bool(value.strip())}

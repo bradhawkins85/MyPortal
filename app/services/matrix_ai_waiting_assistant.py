@@ -6,6 +6,7 @@ import html
 import json
 import re
 import uuid
+from importlib import import_module
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -737,7 +738,7 @@ async def handle_user_message(room_id: int, sent_at: datetime | None = None, bod
 async def _chat_assistant_reply(room_id: int, sent_at: datetime | None) -> str:
     """Let the chat assistant answer, when a super admin has switched it on."""
 
-    from app.services import chat_assistant
+    chat_assistant = import_module("app.services.chat_assistant")
 
     if not _enabled():
         return "skipped"
@@ -835,7 +836,7 @@ async def _eligible_room(room: Mapping[str, Any]) -> bool:
 
 
 async def scan_waiting_rooms_once() -> None:
-    from app.services import chat_assistant
+    chat_assistant = import_module("app.services.chat_assistant")
 
     if not _enabled():
         return

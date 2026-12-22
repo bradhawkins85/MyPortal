@@ -9,6 +9,7 @@ from __future__ import annotations
 import calendar
 import re
 import time
+from importlib import import_module
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
@@ -16,14 +17,13 @@ from loguru import logger
 
 from app.repositories import llm_costs as repo
 from app.repositories import llm_usage as usage_repo
-from app.services import notifications
 
 ALERT_EVENT = "ai.budget"
 _DEFAULT_BUDGET: dict[str, Any] = {
     "monthly_limit": None, "currency": "USD", "alert_percent": 80, "pause_background": False,
 }
 _CACHE_SECONDS = 60.0
-_paused: tuple[float, bool] | None = None
+_paused: dict[str, Any] = {}
 
 
 def _now() -> datetime:
@@ -31,8 +31,7 @@ def _now() -> datetime:
 
 
 def forget_cached_budget() -> None:
-    global _paused
-    _paused = None
+    _paused.clear()
 
 
 async def prices() -> dict[str, tuple[float, float]]:
@@ -147,7 +146,7 @@ async def check_budget(now: datetime | None = None) -> dict[str, Any] | None:
     if reached >= 100 and status["pause_background"]:
         message += " Background AI work is paused until next month or until the budget is raised."
     for user_id in await _super_admin_ids():
-        await notifications.emit_notification(
+        await import_module("app.services.notifications").emit_notification(
             event_type=ALERT_EVENT, message=message, user_id=user_id,
             metadata={"percent": percent, "month": status["month"], "url": "/admin/llm-usage"},
         )
@@ -157,9 +156,8 @@ async def check_budget(now: datetime | None = None) -> dict[str, Any] | None:
 async def background_paused() -> bool:
     """Whether AI work nobody is waiting for should stop until the budget allows it."""
 
-    global _paused
-    if _paused is not None and time.monotonic() - _paused[0] < _CACHE_SECONDS:
-        return _paused[1]
+    if _paused and time.monotonic() - _paused["at"] < _CACHE_SECONDS:
+        return _paused["value"]
     paused = False
     try:
         current = await budget()
@@ -167,5 +165,5 @@ async def background_paused() -> bool:
             paused = ((await budget_status())["percent"] or 0) >= 100
     except Exception as exc:  # never stop AI because spending is unknown
         logger.warning("Could not check the AI budget", error=str(exc))
-    _paused = (time.monotonic(), paused)
+    _paused.update(at=time.monotonic(), value=paused)
     return paused

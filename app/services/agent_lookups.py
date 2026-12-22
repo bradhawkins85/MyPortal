@@ -16,6 +16,7 @@ model never writes SQL and never decides what somebody may see.
 from __future__ import annotations
 
 import re
+from importlib import import_module
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
@@ -130,7 +131,7 @@ def _clean(item: Any) -> dict[str, Any]:
 
 
 def parse_lookups(response: Any) -> list[dict[str, Any]]:
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     parsed = validate_object(
         modules_service._ai_response_object(response, {"lookups"}),

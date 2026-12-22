@@ -4,8 +4,10 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.schemas.ai_quality import AiFeedbackRequest
-from app.services.agent_page_context import ABOUT_PATTERN
 from pydantic import BaseModel, Field, constr, field_validator
+
+# What a question can be about when the Agent is opened from a page.
+ABOUT_PATTERN = r"^(ticket|asset):[1-9][0-9]{0,9}$"
 
 
 class AgentSourceArticle(BaseModel):

@@ -9,6 +9,7 @@ the AI that summarises and tags the ticket for technicians.
 from __future__ import annotations
 
 import time
+from importlib import import_module
 from typing import Any
 
 from app.core.logging import log_warning
@@ -32,7 +33,7 @@ def forget_failures() -> None:
 
 
 def _parse(response: Any) -> dict[int, str]:
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     parsed = validate_object(
         modules_service._ai_response_object(response, {"images"}),

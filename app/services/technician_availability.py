@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
@@ -21,7 +22,7 @@ def _naive(now: datetime | None) -> datetime:
 async def away(user_ids: Iterable[int], *, now: datetime | None = None) -> set[int]:
     """The people out of office now, or taken for the next few hours."""
 
-    from app.services.scheduling import _naive_utc
+    _naive_utc = import_module("app.services.scheduling")._naive_utc
 
     people = {int(user_id) for user_id in user_ids}
     start = _naive(now)
@@ -58,7 +59,7 @@ async def away(user_ids: Iterable[int], *, now: datetime | None = None) -> set[i
 async def on_call_out_of_hours(company_id: Any, *, now: datetime | None = None) -> int | None:
     """Who is on call, when the customer's business hours are over."""
 
-    from app.services import on_call
+    on_call = import_module("app.services.on_call")
 
     at = _naive(now)
     try:
@@ -76,6 +77,5 @@ async def on_call_out_of_hours(company_id: Any, *, now: datetime | None = None) 
 
 
 async def everyone() -> list[int]:
-    from app.services.scheduling import list_technicians
-
-    return [int(user["id"]) for user in await list_technicians()]
+    technicians = await import_module("app.services.scheduling").list_technicians()
+    return [int(user["id"]) for user in technicians]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib import import_module
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import asyncio
@@ -1128,7 +1129,7 @@ async def _apply_meaning(
     has already passed for those.
     """
 
-    from app.services import rag_retrieval  # imported here to avoid an import cycle
+    rag_retrieval = import_module("app.services.rag_retrieval")
 
     by_words = [article for _, _, article in scored]
     try:

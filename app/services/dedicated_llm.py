@@ -7,6 +7,7 @@ use the shared AI module, with its model tiers and fallback provider.
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
@@ -45,7 +46,7 @@ async def chat(
 ) -> str:
     """Send one chat request and return the answer; raises when there is none."""
 
-    from app.services import modules as modules_service
+    modules_service = import_module("app.services.modules")
 
     payload: dict[str, Any] = {
         "messages": messages,

@@ -38,7 +38,7 @@ async def _document_texts(document_ids: Sequence[int]) -> dict[int, str]:
         return {}
     placeholders = ",".join("?" for _ in document_ids)
     rows = await db.fetch_all(
-        "SELECT document_id, chunk_text FROM rag_chunks WHERE is_active = 1 AND document_id IN ("
+        "SELECT document_id, chunk_text FROM rag_chunks WHERE is_active = 1 AND document_id IN ("  # nosec B608 - only placeholders are added
         + placeholders
         + ") ORDER BY document_id, chunk_index",
         tuple(document_ids),

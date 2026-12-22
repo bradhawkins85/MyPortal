@@ -72,12 +72,11 @@ OPTIONS: tuple[Option, ...] = (
 )
 _BY_KEY = {option.key: option for option in OPTIONS}
 _CACHE_SECONDS = 60.0
-_cache: tuple[float, dict[str, Any]] | None = None
+_cache: dict[str, Any] = {}
 
 
 def forget_cached() -> None:
-    global _cache
-    _cache = None
+    _cache.clear()
 
 
 def _decoded(option: Option, stored: Mapping[str, str]) -> Any:
@@ -88,16 +87,15 @@ def _decoded(option: Option, stored: Mapping[str, str]) -> Any:
 
 
 async def values() -> dict[str, Any]:
-    global _cache
-    if _cache is not None and time.monotonic() - _cache[0] < _CACHE_SECONDS:
-        return dict(_cache[1])
+    if _cache and time.monotonic() - _cache["at"] < _CACHE_SECONDS:
+        return dict(_cache["values"])
     try:
         stored = await repo.all_values()
     except Exception as exc:  # nothing is done automatically while the choice can't be read
         log_warning("AI options could not be read", error=str(exc))
         return {option.key: option.default for option in OPTIONS}
     found = {option.key: _decoded(option, stored) for option in OPTIONS}
-    _cache = (time.monotonic(), found)
+    _cache.update(at=time.monotonic(), values=found)
     return dict(found)
 
 

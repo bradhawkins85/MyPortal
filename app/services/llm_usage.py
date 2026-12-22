@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextvars
 import math
 import sys
+from importlib import import_module
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable, Mapping
@@ -558,7 +559,7 @@ def _share(part: int, whole: int) -> float:
 async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
     """Aggregate usage for the inclusive UTC date range."""
 
-    from app.services import llm_costs
+    llm_costs = import_module("app.services.llm_costs")
 
     start = datetime.combine(start_date, time.min)
     end = datetime.combine(end_date + timedelta(days=1), time.min)

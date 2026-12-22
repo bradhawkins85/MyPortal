@@ -3952,10 +3952,11 @@ async def _extract_switch_company_payload(request: Request) -> dict[str, Any]:
 async def _agent_page_context(request: Request, user: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """The record the search page was opened from, when the person may see it."""
 
+    from app.schemas.agent import ABOUT_PATTERN
     from app.services import agent_page_context
 
     about = str(request.query_params.get("about") or "")
-    if not re.fullmatch(agent_page_context.ABOUT_PATTERN, about):
+    if not re.fullmatch(ABOUT_PATTERN, about):
         return None
     return await agent_page_context.resolve(
         about, user, memberships=getattr(request.state, "available_companies", None) or []

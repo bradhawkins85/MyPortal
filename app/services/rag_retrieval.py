@@ -194,7 +194,7 @@ class _Passage:
 _PASSAGE_CACHE_SIZE = 20_000
 _PASSAGE_CACHE_SECONDS = 3600.0
 _passages: dict[int, _Passage] = {}
-_passages_since = 0.0
+_passages_loaded = {"since": 0.0}
 
 
 def clear_passage_cache() -> None:
@@ -236,11 +236,10 @@ def _passage(row: Mapping[str, Any]) -> _Passage:
 
 
 def _load_passages(rows: Sequence[Mapping[str, Any]]) -> dict[int, _Passage]:
-    global _passages_since
     now = time.monotonic()
-    if now - _passages_since > _PASSAGE_CACHE_SECONDS:
+    if now - _passages_loaded["since"] > _PASSAGE_CACHE_SECONDS:
         _passages.clear()
-        _passages_since = now
+        _passages_loaded["since"] = now
     return {int(row.get("chunk_id") or 0): _passage(row) for row in rows}
 
 

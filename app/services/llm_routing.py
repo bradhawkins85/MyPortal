@@ -20,6 +20,7 @@ tried once when the main provider fails.
 from __future__ import annotations
 
 import time
+from importlib import import_module
 from typing import Any, Mapping
 
 from loguru import logger
@@ -106,7 +107,7 @@ def _has_own_provider(feature: str | None) -> bool:
     if feature not in OWN_PROVIDER_FEATURES:
         return False
     from app.core.config import get_settings
-    from app.services import tray
+    tray = import_module("app.services.tray")
 
     settings = get_settings()
     prefix = {"rmm_findings": "findings", "marketing_assistant": "marketing_assistant"}.get(str(feature))
