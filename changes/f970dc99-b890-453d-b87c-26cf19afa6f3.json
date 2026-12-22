@@ -1,0 +1,7 @@
+{
+  "guid": "f970dc99-b890-453d-b87c-26cf19afa6f3",
+  "occurred_at": "2026-12-22T19:47Z",
+  "change_type": "Feature",
+  "summary": "AI Tuning lets super admins give each AI function their own instructions, with every version kept, rated and restorable.",
+  "content_hash": "6e5f6fc614380de46855f84b44c917867de5cec6c14a48694bd2407a55c1a59a"
+}

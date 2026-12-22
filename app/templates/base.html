@@ -1305,6 +1305,14 @@
                   <span class="menu__label">AI Quality</span>
                 </a>
               </li>{% endif %}
+              {% if feature_pack_available('ai_insights') %}<li class="menu__item">
+                <a href="/admin/ai-tuning" {% if current_path.startswith('/admin/ai-tuning') %}aria-current="page"{% endif %}>
+                  <span class="menu__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" focusable="false"><path d="M4 6h8.2a3 3 0 0 1 5.6 0H20v2h-2.2a3 3 0 0 1-5.6 0H4V6Zm0 10h2.2a3 3 0 0 1 5.6 0H20v2h-8.2a3 3 0 0 1-5.6 0H4v-2Z"/></svg>
+                  </span>
+                  <span class="menu__label">AI Tuning</span>
+                </a>
+              </li>{% endif %}
               {% if feature_pack_available('llm_usage') %}<li class="menu__item">
                 <a href="/admin/llm-usage" {% if current_path.startswith('/admin/llm-usage') %}aria-current="page"{% endif %}>
                   <span class="menu__icon" aria-hidden="true">

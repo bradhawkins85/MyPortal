@@ -123,11 +123,13 @@ def unrouted_note(feature: str) -> str | None:
         return "Not a chat model"
     if _has_own_provider(feature):
         return "Uses the troubleshooter AI settings"
+    if feature == "model_trials":
+        return "Uses the model being tried"
     return None
 
 
 def is_routable(feature: str | None) -> bool:
-    return bool(feature) and feature not in NON_CHAT_FEATURES and not _has_own_provider(feature)
+    return bool(feature) and feature not in NON_CHAT_FEATURES and feature != "model_trials" and not _has_own_provider(feature)
 
 
 async def _overrides() -> dict[str, str]:

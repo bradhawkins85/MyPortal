@@ -9,6 +9,10 @@
 * ``GET /api/ai-insights``, ``POST /api/ai-insights``,
   ``GET /api/ai-insights/{id}``, ``GET`` and ``PUT /api/ai-insights/options``
 
+* ``/admin/ai-tuning`` and ``/api/ai-tuning``: an administrator's own
+  instructions for each AI function, and trials of another model or wording
+  (:mod:`.tuning`)
+
 A background job writes the reports a super admin scheduled, on one instance.
 
 Disable it with ``DISABLED_FEATURE_PACKS=ai_insights``: the pages go away and
@@ -21,11 +25,12 @@ from app.core.features import FeaturePack
 from app.services.ai_insights import schedule
 
 from .routes import router
+from .tuning import router as tuning_router
 
 PACK = FeaturePack(
     slug="ai_insights",
-    version="1.0.0",
+    version="1.1.0",
     description="AI reports about tickets, devices, customers and the business, with the records behind each finding.",
-    routers=(router,),
+    routers=(router, tuning_router),
     background_jobs=(schedule.run_job,),
 )

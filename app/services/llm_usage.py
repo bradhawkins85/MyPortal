@@ -43,6 +43,7 @@ class LLMFeature:
 UNATTRIBUTED_FEATURE = "other"
 DIRECT_LLM_FEATURE = "app.services.modules._invoke_ollama"
 SPEECH_TRANSCRIPTION_FEATURE = "speech_transcription"
+TRIAL_FEATURE = "model_trials"
 
 # Every MyPortal function that sends requests to the LLM. ``callers`` are the
 # (module, function) frames that identify the feature on the call stack;
@@ -311,6 +312,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         "matrix_waiting_assistant", "Chat waiting assistant",
         "Replies to customers waiting in Matrix chat.",
         callers=(("app.services.matrix_ai_waiting_assistant", "_ollama_generate"),),
+    ),
+    LLMFeature(
+        TRIAL_FEATURE, "Trials",
+        "Answers some requests a second time with another model or other instructions, to compare them.",
+        callers=(("app.services.ai_trials", "_run"),),
     ),
 )
 

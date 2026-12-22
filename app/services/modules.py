@@ -3962,7 +3962,7 @@ async def _invoke_ollama(
     already started reaching the user.
     """
 
-    from app.services import llm_routing
+    from app.services import ai_instructions, ai_trials, llm_routing
 
     request_payload = dict(payload)
     request_payload["tier"] = await llm_routing.tier_for(llm_usage.current_feature())
@@ -3994,6 +3994,9 @@ async def _invoke_ollama(
             "module": "ollama",
             "reason": "The monthly AI budget is used up, so background AI work is paused",
         }
+    feature = llm_usage.current_feature()
+    plain_payload = request_payload
+    request_payload = ai_instructions.add(await ai_instructions.current(feature), request_payload)
     result = await _send_ai_request(
         settings,
         request_payload,
@@ -4001,6 +4004,8 @@ async def _invoke_ollama(
         event_future=event_future,
         answer_started=lambda: delta_started,
     )
+    if module_result_succeeded(result) and allow_fallback:
+        await ai_trials.consider(feature, settings, plain_payload, result)
     if module_result_succeeded(result) or not allow_fallback or delta_started:
         return result
     fallback = llm_routing.fallback_settings(settings)
@@ -4291,6 +4296,7 @@ async def _invoke_ollama_once(
             extra["can_try_again"] = "brief"
         return _build_event_result(updated_event, extra=extra)
 
+    answered_ms = int((time.monotonic() - usage_started) * 1000)
     await _record_usage("succeeded")
     updated_event = await _record_success(
         event_id,
@@ -4304,7 +4310,10 @@ async def _invoke_ollama_once(
     )
     result = _build_event_result(
         updated_event,
-        extra={"model": model, "endpoint": endpoint, "provider": provider},
+        extra={
+            "model": model, "endpoint": endpoint, "provider": provider,
+            "duration_ms": answered_ms,
+        },
     )
     if monitor_redacted and actual_response_body is not None:
         # The caller still gets the reply in memory; it is never stored.

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "ai_insights/_macros.html" import utc %}
+{% block title %}{{ title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/ai_insights.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">Trial: {{ label }}</span>{% endblock %}
+{% block header_actions %}{{ page_header_actions([{"label": "All trials", "type": "link", "variant": "ghost", "href": "/admin/ai-tuning#ai-tuning-trials"}]) }}{% endblock %}
+{% macro seconds(value) %}{% if value is none %}—{% else %}{{ '%.1f' | format(value / 1000) }} s{% endif %}{% endmacro %}
+
+{% block content %}
+<div class="ai-insights ai-trial">
+  <section class="card card--panel" aria-labelledby="ai-trial-result">
+    <header class="card__header"><h2 class="card__title" id="ai-trial-result">Result so far</h2>
+      {% if trial.status == 'running' %}<span class="status status--info">Running</span>{% else %}<span class="status status--neutral">Finished</span>{% endif %}
+    </header>
+    <p>{% if not summary.samples %}No answers yet. They appear as people use this function.
+      {%- elif summary.judged < 5 %}Compare at least 5 pairs of answers before you decide.
+      {%- elif summary.trial_better > summary.current_better %}The new answers were better more often than the current ones.
+      {%- elif summary.trial_better < summary.current_better %}The current answers were better more often than the new ones.
+      {%- else %}Neither was better more often.{% endif %}</p>
+    <dl class="ai-figures">
+      <div class="ai-figures__item"><dt>Trying</dt><dd>{% if trial.instructions is not none %}Other instructions{% else %}{{ summary.trial_model or 'The fallback server' }}{% endif %}</dd></div>
+      <div class="ai-figures__item"><dt>Answers</dt><dd>{{ summary.samples }} of {{ trial.sample_limit }}</dd></div>
+      <div class="ai-figures__item"><dt>New answers that worked</dt><dd>{{ summary.usable }} of {{ summary.samples }}</dd></div>
+      <div class="ai-figures__item"><dt>Average time, current</dt><dd>{{ seconds(summary.current_ms) }}</dd></div>
+      <div class="ai-figures__item"><dt>Average time, new</dt><dd>{{ seconds(summary.trial_ms) }}</dd></div>
+      <div class="ai-figures__item"><dt>New was better</dt><dd>{{ summary.trial_better }}</dd></div>
+      <div class="ai-figures__item"><dt>Current was better</dt><dd>{{ summary.current_better }}</dd></div>
+      <div class="ai-figures__item"><dt>About the same</dt><dd>{{ summary.same }}</dd></div>
+    </dl>
+    {% if trial.instructions is not none %}<details><summary>Instructions being tried</summary><p class="ai-tuning__text">{{ trial.instructions or 'None: only the built-in instructions.' }}</p></details>
+    {% else %}<p class="text-muted">To switch to this model, change it in the AI module's settings. The speed a function runs at (fast, standard or reasoning) is set on <a href="/admin/llm-usage">LLM Usage</a>.</p>{% endif %}
+    <div class="ai-tuning__actions">
+      {% if trial.status == 'running' %}<form method="post" action="/admin/ai-tuning/trials/{{ trial.id }}/stop">{% include "partials/csrf.html" %}<button type="submit" class="button button--ghost">Stop trial</button></form>{% endif %}
+      {% if trial.instructions is not none and summary.samples %}<form method="post" action="/admin/ai-tuning/trials/{{ trial.id }}/use-instructions">{% include "partials/csrf.html" %}<button type="submit" class="button button--primary">Use these instructions</button></form>{% endif %}
+    </div>
+  </section>
+
+  <section class="card card--panel" aria-labelledby="ai-trial-compare">
+    <header class="card__header"><h2 class="card__title" id="ai-trial-compare">Compare answers</h2></header>
+    {% if pair %}
+    <p>Which answer would you rather have? You aren't told which one is new. <span class="text-muted">{{ summary.waiting }} waiting.</span></p>
+    {% if pair.request %}<details><summary>Show the request</summary><p class="ai-tuning__text">{{ pair.request }}</p></details>{% endif %}
+    <form method="post" action="/admin/ai-tuning/trials/{{ trial.id }}/judge">
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="sample_id" value="{{ pair.id }}">
+      <div class="ai-trial__pair">
+        {% for name, text in [("first", pair.first), ("second", pair.second)] %}
+        <article class="ai-trial__answer" aria-labelledby="ai-trial-{{ name }}">
+          <h3 id="ai-trial-{{ name }}">{{ name | capitalize }} answer</h3>
+          <p class="ai-tuning__text">{{ text }}</p>
+          <button type="submit" class="button button--primary" name="choice" value="{{ name }}">{{ name | capitalize }} is better</button>
+        </article>
+        {% endfor %}
+      </div>
+      <button type="submit" class="button button--ghost" name="choice" value="same">About the same</button>
+    </form>
+    {% else %}
+    <p class="empty-state">{% if summary.judged %}You have compared every answer so far.{% else %}Nothing to compare yet.{% endif %}</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

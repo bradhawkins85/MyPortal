@@ -869,8 +869,8 @@ class SchedulerService:
                 log_error("Automation event checks prune failed", error=str(exc))
 
     async def _run_ai_feedback_lessons(self) -> None:
-        """Rebuild AI text lessons on one worker at a time."""
-        from app.services import ai_text_learning
+        """Rebuild AI text lessons and remove old trial text on one worker at a time."""
+        from app.services import ai_text_learning, ai_trials
 
         async with db.acquire_lock("ai_feedback_lessons", timeout=1) as lock_acquired:
             if not lock_acquired:
@@ -881,6 +881,10 @@ class SchedulerService:
                 log_info("AI feedback lessons rebuilt", active_lessons=count)
             except Exception as exc:  # pragma: no cover - defensive
                 log_error("AI feedback lessons rebuild failed", error=str(exc))
+            try:
+                await ai_trials.tidy_up()
+            except Exception as exc:  # pragma: no cover - defensive
+                log_error("Old AI trial text could not be removed", error=str(exc))
 
     async def _run_dmarc_report_prune(self) -> None:
         """Prune expired DMARC report rows with a distributed lock.
