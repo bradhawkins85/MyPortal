@@ -477,6 +477,11 @@ func loop(ctx context.Context) {
 		defer wg.Done()
 		chocolateySourcesLoop(ctx, api, r)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rustdeskIdleLoop(ctx, api)
+	}()
 
 	jobsFrom := time.Now().Add(jobStartDelay)
 	backoff := 5 * time.Second

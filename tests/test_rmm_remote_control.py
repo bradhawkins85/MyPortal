@@ -514,8 +514,10 @@ async def test_builtin_rustdesk_sends_each_platform_its_own_installer(sqlite_db,
     monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "https://downloads.example.com/rustdesk.exe")
     monkeypatch.setattr(get_settings(), "rustdesk_macos_installer_url", "https://downloads.example.com/rustdesk.dmg")
     monkeypatch.setattr(get_settings(), "rustdesk_options", "")
+    monkeypatch.setattr(get_settings(), "rustdesk_idle_stop_minutes", 60)
     assert remote.rustdesk_environment() == {
-        "cfg_set": False, "options_count": 0, "options_error": "", "installer_set": True, "macos_installer_set": True}
+        "cfg_set": False, "options_count": 0, "options_error": "", "installer_set": True, "macos_installer_set": True,
+        "idle_stop_minutes": 60}
     await remote.save_settings("rustdesk", {"is_enabled": "1"}, user_id=9)
     _r, agent = await _enrol(sqlite_db, os_name="darwin")
 

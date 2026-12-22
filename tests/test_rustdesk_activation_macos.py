@@ -119,7 +119,8 @@ def test_installed_client_is_configured_without_a_download(tmp_path):
     result, events, root = run_script(tmp_path, "installed")
     assert result.returncode == 0, result.stderr
     assert events == [
-        "bootstrap system", "bootstrap gui/501", "--config",
+        "enable system/com.carriez.RustDesk_service", "bootstrap system",
+        "enable gui/501/com.carriez.RustDesk_server", "bootstrap gui/501", "--config",
         "kickstart system/com.carriez.RustDesk_service", "kickstart gui/501/com.carriez.RustDesk_server",
         "--password", "--get-id",
     ]
@@ -132,7 +133,7 @@ def test_options_are_applied_after_the_config_and_before_the_session(tmp_path):
     options = "enable-audio=N\nwhitelist=10.0.0.0/8,172.16.254.0/24\nnote=two words"
     result, events, _root = run_script(tmp_path, "installed", options=options)
     assert result.returncode == 0, result.stderr
-    assert events[2:6] == [
+    assert events[4:8] == [
         "--config", "--option enable-audio [N]",
         "--option whitelist [10.0.0.0/8,172.16.254.0/24]", "--option note [two words]",
     ]
@@ -146,7 +147,8 @@ def test_missing_client_is_installed_before_configuration(tmp_path, arch, asset)
     assert result.returncode == 0, result.stderr
     assert events == [
         "release", f"download:https://github.com/rustdesk/rustdesk/releases/download/9.8.7/rustdesk-9.8.7-{asset}.dmg",
-        "attach", "install", "bootstrap system", "bootstrap gui/501", "--config",
+        "attach", "install", "enable system/com.carriez.RustDesk_service", "bootstrap system",
+        "enable gui/501/com.carriez.RustDesk_server", "bootstrap gui/501", "--config",
         "kickstart system/com.carriez.RustDesk_service", "kickstart gui/501/com.carriez.RustDesk_server",
         "--password", "--get-id",
     ]
