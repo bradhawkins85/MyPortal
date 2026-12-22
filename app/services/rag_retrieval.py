@@ -15,6 +15,7 @@ from app.services.monitored_http import monitored_client
 
 from app.core.config import get_settings
 from app.core.logging import log_info, log_warning
+from app.repositories import company_memberships as membership_repo
 from app.repositories import rag_index as rag_repo
 from app.repositories import rag_vector_index
 from app.services import ai_learning, company_access
@@ -23,6 +24,7 @@ from app.services.rag_index import (
     cosine_similarity,
     embed_text,
     embedding_model,
+    is_staff_only_passage,
     tokenise,
 )
 from app.services.rag_permissions import can_access_current_candidate
@@ -429,15 +431,32 @@ def _group_duplicate_candidates(
     return grouped
 
 
+async def is_staff(user: Mapping[str, Any]) -> bool:
+    """Whether technician-only passages may be shown; unknown means no."""
+
+    if user.get("is_super_admin"):
+        return True
+    try:
+        return await membership_repo.user_has_permission(
+            int(user.get("id") or 0), "helpdesk.technician"
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        log_warning("Could not check technician access for search", error=type(exc).__name__)
+        return False
+
+
 async def _authorise_rows(
     rows: Sequence[Mapping[str, Any]],
     *,
     user: Mapping[str, Any],
     memberships: Sequence[Mapping[str, Any]],
     cache: dict[tuple[str, str], bool],
+    staff: bool,
 ) -> list[Mapping[str, Any]]:
     authorised: list[Mapping[str, Any]] = []
     for row in rows:
+        if not staff and is_staff_only_passage(row.get("chunk_text")):
+            continue
         candidate = {
             "permission_scope": _loads(row.get("permission_scope_json"), {}),
             "company_id": row.get("company_id"),
@@ -459,6 +478,7 @@ async def _prefiltered_source_rows(
     user: Mapping[str, Any],
     memberships: Sequence[Mapping[str, Any]],
     cache: dict[tuple[str, str], bool],
+    staff: bool,
 ) -> list[Mapping[str, Any]]:
     """Fetch the nearest and best full-text chunks for one source type.
 
@@ -491,7 +511,7 @@ async def _prefiltered_source_rows(
             )
             authorised.extend(
                 await _authorise_rows(
-                    rows, user=user, memberships=memberships, cache=cache
+                    rows, user=user, memberships=memberships, cache=cache, staff=staff
                 )
             )
         offset += page
@@ -516,6 +536,7 @@ async def _load_authorised_rows(
     full-text matches per source are loaded; otherwise every active chunk up to
     ``RAG_ACTIVE_CHUNK_LIMIT`` is scored, as before.
     """
+    staff = await is_staff(user)
     if await rag_vector_index.prefilter_ready():
         cache: dict[tuple[str, str], bool] = {}
         try:
@@ -529,6 +550,7 @@ async def _load_authorised_rows(
                         user=user,
                         memberships=memberships,
                         cache=cache,
+                        staff=staff,
                     )
                 )
             return rows
@@ -545,7 +567,7 @@ async def _load_authorised_rows(
             )
         )
     return await _authorise_rows(
-        scanned, user=user, memberships=memberships, cache={}
+        scanned, user=user, memberships=memberships, cache={}, staff=staff
     )
 
 

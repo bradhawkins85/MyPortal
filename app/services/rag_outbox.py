@@ -94,20 +94,51 @@ async def _load_source(source_type: str, source_id: str) -> dict[str, Any] | Non
     return item
 
 
+async def _store_source(
+    source_type: str,
+    source_id: str,
+    item: dict[str, Any] | None,
+    *,
+    source_updated_at: datetime | None = None,
+) -> dict[str, int]:
+    """Index one loaded source, or take it out of the index when it is gone."""
+
+    document = rag_index.document_from_source(source_type, item) if item else None
+    if document is None:
+        deactivated = await rag_repo.deactivate_document(source_type, source_id)
+    else:
+        await rag_index.index_document(document, source_updated_at=source_updated_at)
+        deactivated = 0
+    if source_type == "tickets":
+        notes = (
+            rag_index.internal_note_documents(source_id, item) if item and document else []
+        )
+        for note in notes:
+            await rag_index.index_document(
+                note, source_updated_at=source_updated_at, match_relationships=False
+            )
+        current = {note.source_id for note in notes}
+        stale = [
+            value
+            for value in await rag_repo.list_source_ids("ticket_comments", f"{source_id}:")
+            if value not in current
+        ]
+        if stale:
+            await rag_repo.delete_documents_for_sources("ticket_comments", stale)
+    return {"indexed": int(document is not None), "deactivated": deactivated}
+
+
 async def reindex_source(source_type: str, source_id: str) -> dict[str, int]:
     """Synchronously refresh one allowlisted source for an administrator action."""
     if source_type not in SUPPORTED_SOURCES or not str(source_id).isdigit():
         raise ValueError("Unsupported RAG source")
     item = await _load_source(source_type, source_id)
-    if item is None:
-        deactivated = await rag_repo.deactivate_document(source_type, source_id)
-        return {"indexed": 0, "deactivated": deactivated}
-    document = rag_index.document_from_source(source_type, item)
-    if document is None:
-        deactivated = await rag_repo.deactivate_document(source_type, source_id)
-        return {"indexed": 0, "deactivated": deactivated}
-    await rag_index.index_document(document, source_updated_at=item.get("updated_at"))
-    return {"indexed": 1, "deactivated": 0}
+    return await _store_source(
+        source_type,
+        source_id,
+        item,
+        source_updated_at=item.get("updated_at") if item else None,
+    )
 
 
 async def process_pending(*, limit: int = 100) -> dict[str, int]:
@@ -142,20 +173,13 @@ async def process_pending(*, limit: int = 100) -> dict[str, int]:
                 if row["action"] == "delete"
                 else await _load_source(row["source_type"], row["source_id"])
             )
-            if item is None:
-                await rag_repo.deactivate_document(row["source_type"], row["source_id"])
-            else:
-                document = rag_index.document_from_source(row["source_type"], item)
-                if document is None:
-                    await rag_repo.deactivate_document(
-                        row["source_type"], row["source_id"]
-                    )
-                else:
-                    await rag_index.index_document(
-                        document,
-                        source_updated_at=row.get("source_updated_at")
-                        or item.get("updated_at"),
-                    )
+            await _store_source(
+                row["source_type"],
+                row["source_id"],
+                item,
+                source_updated_at=row.get("source_updated_at")
+                or (item.get("updated_at") if item else None),
+            )
             await db.execute(
                 """UPDATE rag_index_outbox SET status = 'completed', completed_at = CURRENT_TIMESTAMP,
                    last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?""",

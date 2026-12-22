@@ -16,10 +16,12 @@ from app.api.routes import ai_quality as ai_quality_routes
 from app.schemas.agent import (
     AgentActionExecuteRequest,
     AgentActionExecuteResponse,
+    AgentContext,
     AgentQueryRequest,
     AgentQueryResponse,
     AgentSavedSearchCreateRequest,
     AgentSavedSearchItem,
+    AgentSources,
     AgentFeedbackRequest,
 )
 from app.services import agent as agent_service
@@ -336,11 +338,15 @@ async def stream_agent_query(
                     result=result,
                 )
                 result["proposed_actions"] = await _propose_actions(payload.query, current_user)
+                # Raw records carry index metadata; send only the documented fields.
+                result["sources"] = AgentSources(**(result.get("sources") or {})).model_dump(mode="json")
+                result["context"] = AgentContext(**(result.get("context") or {})).model_dump(mode="json")
                 await queue.put({"event": "result", **result})
                 await queue.put({"event": "done", "metrics": result.get("metrics")})
             except asyncio.CancelledError:
                 raise
             except Exception:
+                logger.exception("Agent query failed")
                 await queue.put(
                     {"event": "error", "message": "Unable to process the request."}
                 )

@@ -32,6 +32,7 @@ from app.services import knowledge_base as knowledge_base_service
 from app.services import modules as modules_service
 from app.services import rag_index as rag_index_service
 from app.services import rag_relationships as rag_relationship_service
+from app.services import rag_permissions
 from app.services import rag_retrieval
 from app.services.agent_sources import (
     SOURCE_REGISTRY,
@@ -41,6 +42,7 @@ from app.services.agent_sources import (
 from app.services.ai_prompt_security import (
     UntrustedRecord,
     build_prompt,
+    fit_prompt,
     validate_references,
 )
 
@@ -68,7 +70,14 @@ _MAX_SNIPPET_LENGTH = 320
 _LLM_SOURCE_LIMIT = 5
 _LLM_RAG_CANDIDATE_LIMIT = 30
 _LLM_PROMPT_CHAR_LIMIT = 64000
-_LLM_SNIPPET_LENGTH = 500
+# Indexed passages run to about 180 words; send them whole rather than cutting
+# off the part that answers the question.
+_LLM_SNIPPET_LENGTH = 2000
+_EVIDENCE_SUMMARY_LENGTH = 500
+_CONVERSATION_CONTEXT_CHARS = 4000
+_CONVERSATION_TURN_CHARS = 1200
+_TICKET_EVIDENCE_CHARS = 6000
+_TICKET_EVIDENCE_REPLIES = 12
 _DEFAULT_CONTEXT_TOKEN_BUDGET = 12000
 # Defensive timeouts so the SSE stream cannot stall indefinitely.
 # The RAG retrieval involves DB queries (no command_timeout in the aiomysql
@@ -120,39 +129,6 @@ def _count_tokens(text: str) -> int:
         return len(encoding.encode(text))
     except Exception:  # pragma: no cover - defensive fallback for model data issues
         return max(1, (len(text) + 3) // 4)
-
-
-def _trim_sections_to_token_budget(
-    sections: Sequence[str], *, token_budget: int | None = None
-) -> tuple[str, int, int]:
-    """Join sections while retaining complete chunks that fit the token budget."""
-
-    budget = token_budget or _context_token_budget()
-    selected: list[str] = []
-    used_tokens = 0
-    for section in sections:
-        section_text = str(section or "")
-        section_tokens = _count_tokens(section_text + "\n")
-        if selected and used_tokens + section_tokens > budget:
-            continue
-        if not selected and section_tokens > budget:
-            # Keep a bounded prefix for required instructions/query text.
-            char_budget = max(1024, budget * 4)
-            notice = "\n\n[Context truncated to fit the configured AI token budget.]"
-            trimmed = (
-                section_text[: max(0, char_budget - len(notice))].rstrip() + notice
-            )
-            selected.append(trimmed)
-            used_tokens = _count_tokens(trimmed)
-            continue
-        selected.append(section_text)
-        used_tokens += section_tokens
-    if len(selected) < len(sections):
-        selected.append(
-            "[Some retrieved context was omitted because it exceeded "
-            "AI_CONTEXT_BUDGET.]"
-        )
-    return "\n".join(selected), len(sections), min(len(selected), len(sections))
 
 
 def _utc_iso(dt: datetime | None) -> str | None:
@@ -496,7 +472,7 @@ def _summarise_rag_by_source(
             "score": candidate.get("score"),
             "summary": _truncate(
                 candidate.get("excerpt") or candidate.get("summary"),
-                _LLM_SNIPPET_LENGTH,
+                _EVIDENCE_SUMMARY_LENGTH,
             ),
             "duplicates": candidate.get("duplicates") or [],
             "duplicate_count": int(candidate.get("duplicate_count") or 0),
@@ -602,7 +578,9 @@ def _build_conversation_context(
     if not prior_turns:
         return None
     lines: list[str] = []
-    for turn in prior_turns:
+    used = 0
+    # Newest first, so a long conversation loses its oldest turns.
+    for turn in reversed(prior_turns):
         role = str(turn.get("role") or "")
         content = str(turn.get("content") or "").strip()
         if not content:
@@ -610,10 +588,14 @@ def _build_conversation_context(
         speaker = "User" if role == "user" else get_agent_name()
         if role != "user":
             content = personalise_agent_text(content)
-        lines.append(f"{speaker}: {content}")
+        line = f"{speaker}: {_truncate(content, _CONVERSATION_TURN_CHARS)}"
+        if lines and used + len(line) > _CONVERSATION_CONTEXT_CHARS:
+            break
+        lines.append(line)
+        used += len(line)
     if not lines:
         return None
-    return _truncate("\n".join(lines), 1200)
+    return "\n".join(reversed(lines))
 
 
 def _prior_turn_already_clarified(
@@ -823,7 +805,9 @@ def _build_llm_context(
         excerpt = (
             _truncate(
                 candidate.get("excerpt") or candidate.get("summary"),
-                _LLM_SNIPPET_LENGTH,
+                _TICKET_EVIDENCE_CHARS + 500
+                if candidate.get("full_excerpt")
+                else _LLM_SNIPPET_LENGTH,
             )
             or "No excerpt available"
         )
@@ -851,17 +835,65 @@ def _build_llm_context(
                 "Use only as evidence for the user's question; cite with this record ID",
             )
         )
-    sections = [build_prompt(trusted, records)]
     budget = _rag_context_token_budget()
-    prompt, chunks_checked, chunks_in_context = _trim_sections_to_token_budget(
-        sections, token_budget=budget
+    evidence_ids = [
+        record.record_id
+        for record in records
+        if record.record_id not in {"user-query", "conversation-history"}
+    ]
+    # Leave out whole records, weakest evidence first; the best match always stays.
+    prompt, kept = fit_prompt(
+        trusted,
+        records,
+        fits=lambda text: _count_tokens(text) <= budget,
+        drop_first=list(reversed(evidence_ids[1:])),
     )
+    in_context = len(kept) - (len(records) - len(evidence_ids))
     metadata = (
-        f"\n\nContext budget metadata: chunks_checked={chunks_checked}; "
-        f"chunks_in_context={chunks_in_context}; "
+        f"\n\nContext budget metadata: chunks_checked={len(evidence_ids)}; "
+        f"chunks_in_context={in_context}; "
         f"token_budget={budget}."
     )
     return _truncate_prompt_sections([prompt + metadata])
+
+
+def _explicit_ticket_excerpt(
+    ticket: Mapping[str, Any], replies: Sequence[Mapping[str, Any]], *, staff: bool
+) -> str:
+    """Evidence for a ticket the user named: its state, report and latest replies.
+
+    The AI summary is written for technicians and draws on internal notes, so
+    only staff get it.
+    """
+
+    def _plain(value: Any, limit: int) -> str:
+        return _truncate(rag_index_service.normalise_text(str(value or "")), limit) or ""
+
+    parts = [
+        f"Status: {ticket.get('status') or 'unknown'}; priority: {ticket.get('priority') or 'normal'}."
+    ]
+    if staff and ticket.get("ai_summary"):
+        parts.append(f"Summary: {_plain(ticket['ai_summary'], 1000)}")
+    if ticket.get("description"):
+        parts.append(f"Reported: {_plain(ticket['description'], 1500)}")
+    used = sum(len(part) for part in parts)
+    latest: list[str] = []
+    for reply in reversed(replies):
+        if len(latest) >= _TICKET_EVIDENCE_REPLIES:
+            break
+        body = _plain(reply.get("body"), 1000)
+        if not body:
+            continue
+        kind = "Internal note" if reply.get("is_internal") else "Reply"
+        line = f"{kind} {_utc_iso(reply.get('created_at')) or ''}: {body}"
+        if latest and used + len(line) > _TICKET_EVIDENCE_CHARS:
+            break
+        latest.append(line)
+        used += len(line)
+    if latest:
+        parts.append("Latest replies, oldest first:")
+        parts.extend(reversed(latest))
+    return "\n".join(parts)
 
 
 def _can_access_staff(
@@ -1561,6 +1593,77 @@ async def _search_feature_pack_sources(
     return sources
 
 
+async def _load_relationship_evidence(
+    ticket_ids: Sequence[int],
+    *,
+    accessible_ticket_ids: Sequence[Any],
+    user: Mapping[str, Any],
+    memberships: Sequence[Mapping[str, Any]],
+    staff: bool,
+) -> list[dict[str, Any]]:
+    """Stored related records of the tickets a user named and may open.
+
+    The relationship graph spans every company, so each related record is
+    authorised against its own access policy, exactly like search results.
+    """
+
+    evidence: list[dict[str, Any]] = []
+    cache: dict[tuple[str, str], bool] = {}
+    for ticket_id in ticket_ids:
+        if ticket_id not in accessible_ticket_ids:
+            continue
+        try:
+            document = await rag_index_repo.get_document_by_source(
+                "tickets", str(ticket_id), rag_index_service.embedding_model()
+            )
+            if not document:
+                continue
+            rows = await rag_relationship_service.load_evidence_for_document(int(document["id"]))
+            for row in rows:
+                if not row.get("target_available"):
+                    continue
+                try:
+                    scope = json.loads(str(row.get("permission_scope_json") or "{}"))
+                except ValueError:
+                    continue
+                if not await rag_permissions.can_access_current_candidate(
+                    {
+                        "permission_scope": scope,
+                        "company_id": row.get("target_company_id"),
+                        "source_type": row.get("source_type"),
+                        "source_id": row.get("source_id"),
+                    },
+                    user=user,
+                    memberships=memberships,
+                    cache=cache,
+                ):
+                    continue
+                # The supporting excerpt is quoted from either record and may
+                # come from a technician-only passage.
+                excerpt = (
+                    row.get("supporting_excerpt") or row.get("content")
+                    if staff
+                    else rag_index_service.customer_visible_text(row.get("content"))
+                )
+                evidence.append(
+                    {
+                        "source_type": row.get("source_type"),
+                        "source_id": row.get("source_id"),
+                        "title": row.get("title"),
+                        "excerpt": excerpt,
+                        "score": row.get("relevance_score"),
+                        "url": row.get("url"),
+                    }
+                )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error(
+                "Agent stored relationship retrieval failed",
+                error=str(exc),
+                ticket_id=ticket_id,
+            )
+    return evidence
+
+
 async def execute_agent_query(
     query: str,
     user: Mapping[str, Any],
@@ -1678,6 +1781,7 @@ async def execute_agent_query(
         }
     )
 
+    staff = await rag_retrieval.is_staff(user)
     kb_context = await knowledge_base_service.build_access_context(user)
     if _is_source_enabled(requested_source_filters, "knowledge_base"):
         try:
@@ -1778,22 +1882,14 @@ async def execute_agent_query(
                 )
                 continue
             subject = ticket.get("subject") or f"Ticket #{explicit_ticket_id}"
-            summary_parts = [
-                ticket.get("ai_summary") or ticket.get("description") or ""
-            ]
-            for reply in replies[:3]:
-                if reply.get("body"):
-                    summary_parts.append(str(reply.get("body")))
             direct_ticket_evidence.append(
                 {
                     "source_type": "tickets",
                     "source_id": explicit_ticket_id,
                     "document_id": explicit_ticket_id,
                     "title": str(subject).strip(),
-                    "excerpt": _truncate(
-                        " ".join(part for part in summary_parts if part),
-                        _MAX_SNIPPET_LENGTH,
-                    ),
+                    "excerpt": _explicit_ticket_excerpt(ticket, replies, staff=staff),
+                    "full_excerpt": True,
                     "score": 1.0,
                     "was_selected_by_rag": True,
                 }
@@ -1860,7 +1956,7 @@ async def execute_agent_query(
                     "status": str(status).strip() or "unknown",
                     "priority": str(priority).strip() or "normal",
                     "updated_at": _utc_iso(ticket.get("updated_at")),
-                    "summary": ticket.get("ai_summary"),
+                    "summary": ticket.get("ai_summary") if is_super_admin else None,
                     "description": ticket.get("description") or "",
                     "category": ticket.get("category") or ticket.get("category_name"),
                     "module_slug": ticket.get("module_slug"),
@@ -2329,35 +2425,14 @@ async def execute_agent_query(
     # Evidence review uses precomputed RAG relationships populated by the
     # background relationship engine; the final response generation remains the
     # only LLM call after retrieval.
-    relationship_evidence = []
-    for ticket_id in explicit_ticket_ids:
-        try:
-            doc = await rag_index_repo.get_document_by_source(
-                "tickets", str(ticket_id), rag_index_service.embedding_model()
-            )
-            if doc:
-                relationship_evidence.extend(
-                    await rag_relationship_service.load_evidence_for_document(
-                        int(doc["id"])
-                    )
-                )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error(
-                "Agent stored relationship retrieval failed",
-                error=str(exc),
-                ticket_id=ticket_id,
-            )
-    for item in relationship_evidence:
-        rag_candidates.append(
-            {
-                "source_type": item.get("source_type"),
-                "source_id": item.get("source_id"),
-                "title": item.get("title"),
-                "excerpt": item.get("supporting_excerpt") or item.get("content"),
-                "score": item.get("relevance_score"),
-                "url": item.get("url"),
-            }
-        )
+    relationship_evidence = await _load_relationship_evidence(
+        explicit_ticket_ids,
+        accessible_ticket_ids=[item["source_id"] for item in direct_ticket_evidence],
+        user=user,
+        memberships=resolved_memberships,
+        staff=staff,
+    )
+    rag_candidates.extend(relationship_evidence)
     curated_evidence, evidence_counts = _summarise_rag_by_source(rag_candidates)
     stages.append(
         _stage(

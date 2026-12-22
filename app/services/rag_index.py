@@ -504,6 +504,50 @@ def _labelled_section(label: str, value: Any) -> tuple[str, str] | None:
     return (label, text) if text else None
 
 
+# Passages customers must not see even though they may read the record itself.
+_STAFF_ONLY_PASSAGE = re.compile(r"^\[Section: (?:Internal note|Resolution steps)\b")
+# Written for technicians, partly from internal notes.
+_STAFF_ONLY_TICKET_FIELDS = frozenset(
+    {"ai_summary", "ai_resolution_state", "resolution_steps"}
+)
+
+
+def is_staff_only_passage(chunk_text: Any) -> bool:
+    return bool(_STAFF_ONLY_PASSAGE.match(str(chunk_text or "")))
+
+
+def customer_visible_text(content: Any) -> str:
+    """Drop staff-only passages from the joined passages of one record."""
+
+    passages = re.split(r"(?=\[Section: )", str(content or ""))
+    return "".join(part for part in passages if not is_staff_only_passage(part)).strip()
+
+
+def internal_note_documents(ticket_id: str, item: Mapping[str, Any]) -> list[RagDocument]:
+    """One super-admin-only record per internal note on a ticket."""
+
+    title = str(item.get("subject") or f"Ticket #{ticket_id}").strip()
+    documents: list[RagDocument] = []
+    for reply in item.get("replies") or []:
+        if not isinstance(reply, Mapping) or not reply.get("is_internal") or not reply.get("id"):
+            continue
+        document = document_from_source(
+            "ticket_comments",
+            {
+                "id": f"{ticket_id}:{reply['id']}",
+                "title": f"Internal note for {title}",
+                "replies": [reply],
+                "internal_only": True,
+                "ticket_id": item.get("id"),
+                "company_id": item.get("company_id"),
+                "requester_id": item.get("requester_id"),
+            },
+        )
+        if document:
+            documents.append(document)
+    return documents
+
+
 def _ticket_document(
     source_type: str, source_id: str, item: Mapping[str, Any]
 ) -> RagDocument | None:
@@ -536,6 +580,10 @@ def _ticket_document(
         sections.append(("Error codes", ", ".join(str(code) for code in error_codes)))
     for index, reply in enumerate(item.get("replies") or [], start=1):
         if not isinstance(reply, Mapping):
+            continue
+        # A ticket record is searchable by the ticket's whole company; internal
+        # notes are indexed as their own restricted ``ticket_comments`` records.
+        if source_type == "tickets" and reply.get("is_internal"):
             continue
         kind = "Internal note" if reply.get("is_internal") else "Reply"
         author = reply.get("author_display_name") or reply.get("author_email")
@@ -626,6 +674,7 @@ def _finish_source_document(
         for key, value in item.items()
         if key
         not in {"permission_scope", "description", "content", "sections", "replies"}
+        and key not in _STAFF_ONLY_TICKET_FIELDS
     }
     metadata["identifiers"] = identifiers
     metadata["section_labels"] = [label for label, _ in sections]
@@ -818,7 +867,10 @@ def _permission_scope_for_source(
 
 
 async def index_document(
-    document: RagDocument, *, source_updated_at: Any | None = None
+    document: RagDocument,
+    *,
+    source_updated_at: Any | None = None,
+    match_relationships: bool = True,
 ) -> int:
     previous = await rag_repo.get_document_by_source(
         document.source_type, document.source_id, embedding_model()
@@ -892,9 +944,10 @@ async def index_document(
     await rag_repo.replace_chunks(doc_id, replacement_chunks)
     # A historical document with no active chunks was never retrievable. Treat
     # repairing it like a content change so relationship matching also sees it.
-    await rag_relationships.on_document_indexed(
-        doc_id, content_changed=content_changed or chunks_missing
-    )
+    if match_relationships:
+        await rag_relationships.on_document_indexed(
+            doc_id, content_changed=content_changed or chunks_missing
+        )
     return doc_id
 
 
