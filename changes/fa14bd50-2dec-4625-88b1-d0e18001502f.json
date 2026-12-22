@@ -1,0 +1,7 @@
+{
+  "guid": "fa14bd50-2dec-4625-88b1-d0e18001502f",
+  "occurred_at": "2026-12-22T13:38Z",
+  "change_type": "Improvement",
+  "summary": "The Sign release workflow now starts only after the release builds finish, so it no longer takes a runner slot that the MSI, macOS, Linux tray and RMM agent builds need.",
+  "content_hash": "9315dbe9db067942b9e4eae7b385e168b2dd5abf1b4b6eb58a58e63e6f584efe"
+}
