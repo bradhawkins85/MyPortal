@@ -74,7 +74,13 @@ jobs:
           pip install -e .
           # Fail the job when a known vulnerability is found. The results are
           # still displayed and uploaded by the always() steps below.
-          pip-audit --desc --format json --output pip-audit-results.json
+          #
+          # Ignored advisories (review and remove once a fix is released):
+          # - CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow ImageMath crash when
+          #   dividing by -1. No fixed Pillow release exists, and MyPortal does
+          #   not use ImageMath. Do not start using ImageMath while this is here.
+          pip-audit --desc --format json --output pip-audit-results.json \
+            --ignore-vuln CVE-2026-137940
 
       - name: Display pip-audit results
         if: always()
