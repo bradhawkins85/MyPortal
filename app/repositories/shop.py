@@ -456,7 +456,8 @@ async def list_products_summary(filters: ProductFilters) -> list[dict[str, Any]]
         "created_desc": "p.created_at DESC, p.name ASC",
     }
     order_by = sort_map.get(filters.sort, sort_map["name_asc"])
-    query_parts.append(f"ORDER BY {order_by}")
+    # Products sharing a name must keep their order from one page to the next.
+    query_parts.append(f"ORDER BY {order_by}, p.id")
 
     if filters.limit is not None:
         query_parts.append("LIMIT %s")
@@ -1069,7 +1070,7 @@ async def list_featured_products_for_company(
         query_parts.append(
             "  AND (p.stock > 0 OR p.subscription_category_id IS NOT NULL)"
         )
-    query_parts.append("ORDER BY p.name ASC")
+    query_parts.append("ORDER BY p.name ASC, p.id")
     rows = await db.fetch_all(" ".join(query_parts), tuple(params))
     products = [_normalise_product(row) for row in rows]
     products = await _attach_features_to_products(products)

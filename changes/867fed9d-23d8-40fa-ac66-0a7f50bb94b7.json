@@ -1,0 +1,7 @@
+{
+  "guid": "867fed9d-23d8-40fa-ac66-0a7f50bb94b7",
+  "occurred_at": "2026-12-23T00:56Z",
+  "change_type": "Improvement",
+  "summary": "Shop categories, searches, featured products and packages now show 48 items at a time with page links, so long lists open quickly over slow connections.",
+  "content_hash": "179489e5e1af383afb1988d7cf2f24321e1ebe4f2b698b7f8a1668fa6a7fd83e"
+}

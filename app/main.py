@@ -172,6 +172,7 @@ from app.repositories import user_companies as user_company_repo
 from app.repositories import users as user_repo
 from app.services import asset_presence
 from app.services import knowledge_base as knowledge_base_service
+from app.services import product_images
 from app.services import system_update_history
 from app.services import system_updates as system_updates_service
 from app.services import worker_readiness
@@ -951,6 +952,7 @@ general_rate_limiter = SimpleRateLimiter(
 app.add_middleware(
     CacheControlMiddleware,
     exempt_paths=("/static",),
+    private_cache_paths=("/uploads/shop/",),
 )
 
 app.add_middleware(
@@ -2149,8 +2151,11 @@ async def _require_shop_image_access(
 
 
 @app.get("/uploads/{file_path:path}", response_class=FileResponse, include_in_schema=False)
-async def serve_private_upload(file_path: str, request: Request):
-    """Serve product images stored in the legacy private uploads directory."""
+async def serve_private_upload(file_path: str, request: Request, size: str | None = None):
+    """Serve product images stored in the legacy private uploads directory.
+
+    ``size=thumb`` serves a small copy of a shop product image.
+    """
 
     sanitized_path = _sanitize_upload_path(file_path)
     classification = _classify_private_upload(sanitized_path)
@@ -2170,8 +2175,10 @@ async def serve_private_upload(file_path: str, request: Request):
         "Cache-Control": "public, max-age=86400" if is_public_kb_image else "private, max-age=86400",
         "X-Content-Type-Options": "nosniff",
     }
+    if size == "thumb" and sanitized_path.parts[0] == "shop":
+        resolved_path = await product_images.thumbnail(resolved_path, _private_uploads_path)
     if is_inline_image:
-        media_type = _UPLOAD_INLINE_IMAGE_TYPES[sanitized_path.suffix.lower()]
+        media_type = _UPLOAD_INLINE_IMAGE_TYPES[resolved_path.suffix.lower()]
         return FileResponse(resolved_path, media_type=media_type, headers=headers)
     # Anything that is not a known raster image is forced to download so it
     # can never be rendered as active content on the portal origin.

@@ -207,7 +207,7 @@ def _shop(**overrides) -> str:
         category_cards=[], show_out_of_stock=False, search_term="", active_membership=None,
         cart_summary={"total_quantity": 2}, total_count=0, csrf_token="tok", can_access_cart=True, is_super_admin=False,
         shop_product_name_min_visible_chars=20, low_stock_threshold=5,
-        active_subscription_product_ids=[],
+        active_subscription_product_ids=[], page=1, total_pages=1, first_item=1, last_item=0, paging_url="?",
     )
     context.update(overrides)
     return _env().get_template("shop/index.html").render(**context)
@@ -222,6 +222,14 @@ def test_shop_nav_links_categories_and_marks_the_current_one():
 
     in_category = _shop(current_category=4, showing_category_cards=False)
     assert re.search(r'href="/shop\?category=4" aria-current="page"', in_category)
+    assert "data-pagination" not in in_category
+
+    long_list = _shop(
+        current_category=4, showing_category_cards=False, total_count=1200, page=2, total_pages=25,
+        first_item=49, last_item=96, paging_url="?category=4&q=a+%26+b",
+    )
+    assert "Showing 49–96 of 1,200 items" in long_list
+    assert re.search(r'href="\?category=4&(amp;)?q=a\+%26\+b&(amp;)?page=3"\s+aria-label="Next page"', long_list)
 
 
 ADMIN_SHOP_PAGES = {

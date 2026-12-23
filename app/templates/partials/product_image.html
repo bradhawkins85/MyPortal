@@ -1,0 +1,5 @@
+{# Address of the small copy of a product picture, for cards, tiles and lists.
+   Pictures MyPortal does not store are used as they are. #}
+{% macro thumbnail_url(image_url) -%}
+{{ image_url }}{% if (image_url | string).startswith('/uploads/shop/') %}?size=thumb{% endif %}
+{%- endmacro %}
