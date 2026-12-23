@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, ImageFile
 from starlette.datastructures import Headers
 
 from app.api.routes import companies as companies_api
@@ -195,3 +195,23 @@ def test_icon_macro_shows_the_image_or_the_initials():
     assert ">AW<" in macro({"id": 7, "name": "Acme Widgets Pty"}, None)
     html = macro({"id": 7, "name": "Acme"}, {"content_hash": "abc"})
     assert 'src="/api/companies/7/logos/icon?v=abc"' in html
+
+
+def _photo(fmt: str) -> bytes:
+    out = BytesIO()
+    Image.effect_noise((300, 300), 80).convert("RGB").save(out, fmt)
+    return out.getvalue()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tolerant", [False, True], ids=["strict", "after-weasyprint"])
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP"])
+async def test_cut_off_images_are_refused_even_once_weasyprint_is_loaded(store, monkeypatch, fmt, tolerant):
+    # WeasyPrint sets this for the whole process when it is first imported.
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", tolerant)
+    photo = _photo(fmt)
+    for length in (60, len(photo) // 2, len(photo) - 20):
+        with pytest.raises(HTTPException) as caught:
+            await company_logos.save_logo(7, "icon", _upload(photo[:length]), user_id=1)
+        assert caught.value.status_code == 415
+    assert await company_logos.save_logo(7, "icon", _upload(photo), user_id=1)

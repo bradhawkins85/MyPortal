@@ -44,6 +44,26 @@ def logo_path(logo: Mapping[str, Any]) -> Path:
     return ROOT / str(int(logo["company_id"])) / name
 
 
+def _refuse_cut_off(data: bytes) -> None:
+    """Raise for an incomplete file.
+
+    WeasyPrint tells Pillow, for the whole process, to accept images whose end
+    is missing, so decoding alone does not notice.
+    """
+    with Image.open(BytesIO(data), formats=_FORMATS) as source:
+        is_png = source.format == "PNG"
+        is_webp = source.format == "WEBP"
+        source.verify()  # reads a PNG to its last chunk; does little for the others
+    if is_png:
+        return
+    if is_webp:
+        complete = len(data) >= int.from_bytes(data[4:8], "little") + 8
+    else:  # JPEG: the end marker comes after the start of the last scan
+        complete = data.rfind(b"\xff\xd9") > data.rfind(b"\xff\xda")
+    if not complete:
+        raise ValueError("The image is incomplete")
+
+
 def _decode(data: bytes) -> Image.Image:
     try:
         with Image.open(BytesIO(data), formats=_FORMATS) as source:
@@ -55,6 +75,7 @@ def _decode(data: bytes) -> Image.Image:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="The image is too small. Use one at least 16 pixels wide and tall.",
                 )
+            _refuse_cut_off(data)
             return ImageOps.exif_transpose(source).convert("RGBA")
     except HTTPException:
         raise
