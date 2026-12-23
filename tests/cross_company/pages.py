@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +62,7 @@ async def _use(app: Any, probe: Probe) -> dict[str, Any]:
             headers = {**probe.headers, "accept": request.pop("accept", "application/json")}
             response = await client.request(method, path, headers=headers, **request)
             body: Any = response.text
-            if "json" in response.headers.get("content-type", ""):
+            if response.content and "json" in response.headers.get("content-type", ""):
                 body = response.json()
             answers[name] = {"status": response.status_code, "body": body, "crash": probe.crash}
             probe.crash = ""
@@ -70,6 +71,7 @@ async def _use(app: Any, probe: Probe) -> dict[str, Any]:
         await _continuity(ask, probe.database)
         await _compliance(ask)
         await _tray(ask, probe.database)
+        await _fixed_addresses(ask, answers, probe.database)
         search = {"name": "Printers", "query": "printer offline", "source_filters": ["tickets"]}
         saved = await ask("search_save", "POST", "/api/agent/saved-searches", json=search)
         await ask("search_list", "GET", "/api/agent/saved-searches")
@@ -89,6 +91,10 @@ async def _continuity(ask: Any, database: Database) -> None:
     plan_id = created.get("id", 0)
     plan = f"{bc}/plans/{plan_id}"
     await ask("bc_plan", "GET", plan)
+    await ask("bc_first_sections", "GET", f"{plan}/sections")
+    await ask("bc_first_section_update", "PATCH", f"{plan}/sections/scope", json={"content_json": {"summary": "One site"}})
+    await ask("bc_first_section_missing", "PATCH", f"{plan}/sections/other", json={"content_json": {"summary": "No"}})
+    await ask("bc_first_versions", "GET", f"{plan}/versions")
     version = await ask(
         "bc_version_create", "POST", f"{plan}/versions",
         json={"summary_change_note": "Second", "content_json": {"sections": [
@@ -124,6 +130,47 @@ async def _continuity(ask: Any, database: Database) -> None:
     await ask("bc_notify", "POST", f"{plan}/acknowledgments/notify", json={"user_ids": [READER]})
     await ask("bc_notify_other_company", "POST", f"{plan}/acknowledgments/notify", json={"user_ids": [OTHER_COMPANY]})
     await ask("bc_audit", "GET", f"{plan}/audit")
+
+
+async def _fixed_addresses(ask: Any, answers: dict[str, Any], database: Database) -> None:
+    """Addresses that a more general one, such as ``/api/tickets/{ticket_id}``, could catch."""
+    from app.core.config import get_settings
+    from app.repositories import standing_credential_grants
+
+    await ask("labour_types", "GET", "/api/tickets/labour-types")
+    blocked = await ask("blocklist_add", "POST", "/api/tickets/email-blocklist", json={"email": "blocked@example.com"})
+    await ask("blocklist", "GET", "/api/tickets/email-blocklist")
+    await ask("blocklist_remove", "DELETE", f"/api/tickets/email-blocklist/{blocked.get('id', 0)}")
+
+    settings = get_settings()
+    settings.vault_keys, settings.vault_active_key_id = f"k1:{'A' * 43}=", "k1"
+    database.execute("UPDATE users SET email_verified_at = '2026-01-01 00:00:00' WHERE id = %s", (READER,))
+    database.execute("INSERT INTO user_companies (user_id, company_id) VALUES (%s, %s)", (READER, COMPANY_A))
+    database.execute(
+        "INSERT INTO staff (company_id, first_name, last_name, email, enabled, portal_user_id) "
+        "VALUES (%s, 'Reader', 'Person', 'reader@example.com', 1, %s)", (COMPANY_A, READER),
+    )
+    staff = database.execute("SELECT id FROM staff WHERE portal_user_id = %s", (READER,))[0]["id"]
+    vault = "/api/vault"
+    await ask("vault_enable", "PUT", f"{vault}/admin/companies/{COMPANY_A}/status", json={"enabled": True, "confirmed": True})
+    credential = await ask("vault_credential", "POST", f"{vault}/credentials", json={
+        "company_id": COMPANY_A, "name": "Starter", "credential_class": "onboarding", "secret": "s3cret",
+        "links": [["staff", staff]],
+    })
+    root = f"{vault}/companies/{COMPANY_A}/credentials/{credential.get('id', 0)}"
+    later = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    await ask("vault_grant", "POST", f"{root}/grants", json={
+        "recipient_user_id": READER, "staff_id": staff, "reason": "First day", "expires_at": later,
+    })
+    await ask("vault_standing_grant", "POST", f"{root}/standing-grants", json={
+        "selector_type": "staff", "staff_id": staff, "capabilities": ["enumerate", "reveal"], "purpose": "First day",
+        "review_due_at": later,
+    })
+    await ask("vault_standing_grants", "GET", f"{root}/standing-grants")
+    shared = await standing_credential_grants.reveal(READER, COMPANY_A, credential.get("id", 0))
+    answers["vault_shared_secret"] = {"status": 200, "body": shared and shared[1], "crash": ""}
+    await ask("vault_archive", "POST", f"{root}/archive")
+    await ask("vault_unknown_action", "POST", f"{root}/publish")
 
 
 async def _compliance(ask: Any) -> None:

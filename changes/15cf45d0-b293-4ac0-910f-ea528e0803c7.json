@@ -1,0 +1,7 @@
+{
+  "guid": "15cf45d0-b293-4ac0-910f-ea528e0803c7",
+  "occurred_at": "2026-12-23T07:22Z",
+  "change_type": "Fix",
+  "summary": "Sharing a vault credential works again. The API for labour types and the email blocklist can be reached. The email campaigns page opens for people limited to certain companies on databases with mixed text sorting. Continuity plans made from a template can have their sections listed and edited through the API.",
+  "content_hash": "3d26a2d30bde4500c8bcdea7db84d2bd346ad8f9b6ff8081c4b72df3608ccab6"
+}

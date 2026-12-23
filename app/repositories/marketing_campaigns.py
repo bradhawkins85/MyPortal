@@ -425,8 +425,9 @@ async def list_opt_outs(limit: int = 200, *, company_ids: Iterable[int] | None =
         params = sorted(int(company_id) for company_id in company_ids)
         if not params:
             return []
+        # HEX because the tables can sort text differently, and MySQL refuses to compare those.
         sql += (
-            " WHERE EXISTS (SELECT 1 FROM staff s WHERE LOWER(s.email) = LOWER(o.email) "
+            " WHERE EXISTS (SELECT 1 FROM staff s WHERE HEX(LOWER(s.email)) = HEX(LOWER(o.email)) "
             "AND s.company_id IN (" + _placeholders(params) + "))"  # nosec B608
         )
     rows = await db.fetch_all(sql + " ORDER BY o.created_at DESC LIMIT %s", tuple(params + [int(limit)]))

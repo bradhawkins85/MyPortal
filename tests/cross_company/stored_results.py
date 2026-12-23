@@ -174,6 +174,22 @@ async def _new_rows(checks: Checks) -> None:
     )
 
 
+async def _opt_outs(checks: Checks) -> None:
+    """Older tables use the server's default text sorting, which can differ from the newer ones."""
+    from app.repositories import marketing_campaigns
+
+    checks.database.execute("ALTER TABLE staff CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+    for company, email in ((COMPANY_A, "Ours@example.com"), (COMPANY_B, "theirs@example.com")):
+        checks.database.execute(
+            "INSERT INTO staff (company_id, first_name, last_name, email, enabled) VALUES (%s, 'A', 'Person', %s, 1)",
+            (company, email),
+        )
+        checks.database.execute(
+            "INSERT INTO marketing_email_opt_outs (email, category) VALUES (%s, 'news')", (email.lower(),)
+        )
+    await checks.note("opt_outs", marketing_campaigns.list_opt_outs(company_ids=[COMPANY_A]))
+
+
 async def _website_checks(checks: Checks) -> None:
     """A new site, and two whose checks were abandoned while no check could run."""
     from app.repositories import websites as repo
@@ -254,6 +270,7 @@ async def _main(report: Path) -> None:
     checks = Checks(database)
     await _removals(checks)
     await _new_rows(checks)
+    await _opt_outs(checks)
     await _website_checks(checks)
     report.write_text(json.dumps(checks.answers, default=str))
 

@@ -328,7 +328,9 @@ GET /api/bc/plans/{plan_id}/sections
 
 **Authorization:** Viewer or higher
 
-Returns sections from the current active version.
+Returns sections from the current active version. A plan made from a template
+lists every section of the template, with its title and order, whether or not
+it's filled in. Versions saved with a `sections` list are listed in that order.
 
 #### Update Section
 ```

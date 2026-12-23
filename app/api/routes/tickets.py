@@ -1074,6 +1074,28 @@ async def resolve_tacticalrmm_ticket(
     return await _build_ticket_detail(int(ticket["id"]), detail_user)
 
 
+# Before /{ticket_id}, which would catch this address.
+@router.get("/labour-types", response_model=LabourTypeListResponse)
+async def list_labour_types_endpoint(
+    current_user: dict = Depends(require_helpdesk_technician),
+) -> LabourTypeListResponse:
+    labour_types = await labour_types_service.list_labour_types()
+    items = [
+        LabourTypeModel(
+            id=int(item.get("id")),
+            code=str(item.get("code") or ""),
+            name=str(item.get("name") or ""),
+            rate=item.get("rate"),
+            is_default=bool(item.get("is_default", False)),
+            created_at=item.get("created_at"),
+            updated_at=item.get("updated_at"),
+        )
+        for item in labour_types
+        if item.get("id") is not None
+    ]
+    return LabourTypeListResponse(labour_types=items)
+
+
 @router.get("/{ticket_id}", response_model=TicketDetail)
 async def get_ticket(
     ticket_id: int,
@@ -2305,27 +2327,6 @@ async def upsert_shipment_watch(
             watch
         ).model_dump()
     }
-
-
-@router.get("/labour-types", response_model=LabourTypeListResponse)
-async def list_labour_types_endpoint(
-    current_user: dict = Depends(require_helpdesk_technician),
-) -> LabourTypeListResponse:
-    labour_types = await labour_types_service.list_labour_types()
-    items = [
-        LabourTypeModel(
-            id=int(item.get("id")),
-            code=str(item.get("code") or ""),
-            name=str(item.get("name") or ""),
-            rate=item.get("rate"),
-            is_default=bool(item.get("is_default", False)),
-            created_at=item.get("created_at"),
-            updated_at=item.get("updated_at"),
-        )
-        for item in labour_types
-        if item.get("id") is not None
-    ]
-    return LabourTypeListResponse(labour_types=items)
 
 
 @router.post(
