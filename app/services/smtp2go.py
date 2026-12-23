@@ -495,6 +495,32 @@ def _extract_tracking_identifier(event_data: dict[str, Any] | None) -> str | Non
     return None
 
 
+# SMTP2Go's names for the events that update a message's status.
+_EVENT_TYPES = {
+    "processed": "processed",
+    "delivered": "delivered",
+    "delivery": "delivered",
+    "opened": "open",
+    "open": "open",
+    "clicked": "click",
+    "click": "click",
+    "bounced": "bounce",
+    "bounce": "bounce",
+    "spam": "spam",
+    "spam_complaint": "spam",
+    "rejected": "rejected",
+    "reject": "rejected",
+}
+
+
+def _stored_event_type(event_type: Any) -> tuple[str, bool]:
+    """Return the event type to save and whether it updates a message's status."""
+    name = str(event_type or "").strip().lower()
+    if name in _EVENT_TYPES:
+        return _EVENT_TYPES[name], True
+    return name[:50] or "unknown", False
+
+
 def _normalise_inline_payloads(
     inlines: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]] | None:
@@ -1276,7 +1302,7 @@ async def process_webhook_event(
     Returns:
         Event record as a dict, or None if processing failed
     """
-    normalized_event_type = (event_type or "").lower()
+    internal_event_type, updates_status = _stored_event_type(event_type)
 
     # Extract relevant fields from webhook
     smtp2go_message_id = _extract_tracking_identifier(event_data)
@@ -1299,12 +1325,12 @@ async def process_webhook_event(
     from app.services import email_recipients as _email_recipients
 
     if (
-        normalized_event_type != "processed"
+        internal_event_type != "processed"
         and _email_recipients.is_outbound_audit_recipient(recipient)
     ):
         logger.debug(
             "Ignoring SMTP2Go status event for outbound audit mailbox",
-            event_type=normalized_event_type,
+            event_type=internal_event_type,
             smtp2go_message_id=smtp2go_message_id,
         )
         return None
@@ -1355,33 +1381,7 @@ async def process_webhook_event(
                 event_type=event_type,
             )
 
-        # Map SMTP2Go event types to our event types
-        internal_event_type = None
-        event_url = None
-
-        if normalized_event_type in ['processed']:
-            internal_event_type = 'processed'
-        elif normalized_event_type in ['delivered', 'delivery']:
-            internal_event_type = 'delivered'
-        elif normalized_event_type in ['opened', 'open']:
-            internal_event_type = 'open'
-        elif normalized_event_type in ['clicked', 'click']:
-            internal_event_type = 'click'
-            event_url = event_data.get('url')
-        elif normalized_event_type in ['bounced', 'bounce']:
-            internal_event_type = 'bounce'
-        elif normalized_event_type in ['spam', 'spam_complaint']:
-            internal_event_type = 'spam'
-        elif normalized_event_type in ['rejected', 'reject']:
-            internal_event_type = 'rejected'
-
-        if not internal_event_type:
-            logger.warning(
-                "Unknown SMTP2Go event type",
-                event_type=event_type,
-                smtp2go_message_id=smtp2go_message_id,
-            )
-            return None
+        event_url = event_data.get('url') if internal_event_type == 'click' else None
 
         if reply_id is None:
             # Marketing campaign emails are not ticket replies; update the
@@ -1423,6 +1423,20 @@ async def process_webhook_event(
         }
 
         event_id = await db.execute_returning_lastrowid(insert_query, insert_params)
+        recorded = {
+            'id': event_id,
+            'tracking_id': tracking_id,
+            'event_type': internal_event_type,
+            'occurred_at': occurred_at,
+        }
+        if not updates_status:
+            logger.info(
+                "Recorded SMTP2Go event with an unrecognised type",
+                event_id=event_id,
+                event_type=internal_event_type,
+                smtp2go_message_id=smtp2go_message_id,
+            )
+            return recorded
 
         # Update ticket_replies based on event type when a reply is found
         if reply_id is not None:
@@ -1588,12 +1602,7 @@ async def process_webhook_event(
             smtp2go_message_id=smtp2go_message_id,
         )
 
-        return {
-            'id': event_id,
-            'tracking_id': tracking_id,
-            'event_type': internal_event_type,
-            'occurred_at': occurred_at,
-        }
+        return recorded
 
     except Exception as exc:
         logger.error(
@@ -1614,7 +1623,7 @@ async def record_raw_webhook_event(
     This is used as a fallback to ensure we never drop inbound SMTP2Go webhook
     payloads, even when the email ID is unknown or processing raises an error.
     """
-    normalized_event_type = (event_type or (event_data or {}).get("event") or "unknown").lower()
+    stored_event_type, _ = _stored_event_type(event_type or (event_data or {}).get("event"))
 
     occurred_at = datetime.now(timezone.utc)
     timestamp_str = None
@@ -1641,7 +1650,7 @@ async def record_raw_webhook_event(
 
         insert_params = {
             'tracking_id': tracking_id,
-            'event_type': normalized_event_type or 'unknown',
+            'event_type': stored_event_type,
             'event_url': (event_data or {}).get('url') if isinstance(event_data, dict) else None,
             'user_agent': (event_data or {}).get('user_agent') if isinstance(event_data, dict) else None,
             'ip_address': (event_data or {}).get('ip') if isinstance(event_data, dict) else None,
@@ -1655,13 +1664,13 @@ async def record_raw_webhook_event(
             "Recorded raw SMTP2Go webhook event after processing failure",
             event_id=event_id,
             tracking_id=tracking_id,
-            event_type=normalized_event_type,
+            event_type=stored_event_type,
         )
 
         return {
             'id': event_id,
             'tracking_id': tracking_id,
-            'event_type': normalized_event_type,
+            'event_type': stored_event_type,
             'occurred_at': occurred_at,
         }
     except Exception as exc:  # pragma: no cover - defensive logging

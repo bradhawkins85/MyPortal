@@ -1,0 +1,7 @@
+{
+  "guid": "37f98cd3-a6c3-401d-88bc-a07201084878",
+  "occurred_at": "2026-12-23T06:32Z",
+  "change_type": "Fix",
+  "summary": "SMTP2Go events with a type MyPortal doesn't recognise, such as unsubscribe and resubscribe, are now saved with the email they belong to instead of being lost.",
+  "content_hash": "10ce59604e679a61b94f5bb500b6a8772f56e66230e1cb71456bf140cc69ea4e"
+}

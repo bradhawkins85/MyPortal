@@ -122,6 +122,10 @@ Supported event types:
 - `bounced` - Email bounced (hard or soft)
 - `spam` - Email marked as spam by recipient
 
+Any other event, such as `unsubscribe` or `resubscribe`, is saved in
+`email_tracking_events` under the name SMTP2Go sent, against the email it
+belongs to. It doesn't change the email's delivery status.
+
 ### Security
 
 1. **API Authentication**: API key stored in encrypted module settings
@@ -139,8 +143,8 @@ New columns in `ticket_replies`:
 New column in `email_tracking_events`:
 - `smtp2go_data` TEXT - Full webhook payload as JSON
 
-Extended `event_type` enum:
-- Added: `delivered`, `bounce`, `spam`
+`event_type` is VARCHAR(50) since migration 680, so events with any name can
+be saved. Longer names are cut to 50 characters.
 
 ## Testing Results
 
