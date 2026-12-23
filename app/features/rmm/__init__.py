@@ -76,7 +76,7 @@ from app.repositories import rmm as rmm_repo
 from app.services import (rmm_automation, rmm_availability, rmm_checks, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
                           rmm_scripts,
                           rmm_patching, rmm_printers, rmm_software_updates, rmm_ticket_scripts,
-                          rmm_windows_updates, security_alerts, vulnerabilities)
+                          rmm_vulnerability_patching, rmm_windows_updates, security_alerts, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
 from .availability_routes import router as availability_router
@@ -121,6 +121,8 @@ rmm_automation.register_tick_job(rmm_availability.tick)
 # Snoozes that ended a while ago are tidied away.
 rmm_automation.register_tick_job(rmm_maintenance.tick)
 rmm_automation.register_tick_job(rmm_patching.tick)
+# Update now jobs for vulnerable apps are checked against current findings at dispatch.
+rmm_patching.register_job_check("manual_vulnerability", rmm_vulnerability_patching.update_is_current)
 # Connected Windows devices scan for Windows updates once a day.
 rmm_automation.register_tick_job(rmm_windows_updates.tick)
 # Connected Windows devices report their installed printers once a day.
@@ -149,7 +151,7 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.55.0",
+    version="1.58.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

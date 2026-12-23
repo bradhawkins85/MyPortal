@@ -1,0 +1,57 @@
+{#- The scripts a patch policy runs before and after patching (rmm/patching.html).
+
+    ``states`` holds each phase's choice (rmm_patch_scripts.form_state) and
+    ``scripts`` the scripts to choose from (rmm_patch_scripts.choices).
+    static/js/rmm_patch_scripts.js swaps in a chosen script's fields from its
+    <template>. Without JavaScript they show once the policy is saved. -#}
+{% macro value_fields(phase, fields) -%}
+{% for field in fields %}
+{% set id = "patch-" ~ phase ~ "-value-" ~ loop.index %}
+<div class="form-field">
+  <label class="form-label" for="{{ id }}">{{ field.name }}{% if not field.mandatory or field.default or field.type == "switch" %} <span class="text-muted">optional</span>{% endif %}</label>
+  <input class="form-input" id="{{ id }}" name="{{ phase }}_script_entry:{{ field.key }}" list="patch-script-variables" value="{{ field.value or '' }}"{% if field.sensitive %} type="password" autocomplete="new-password"{% else %} autocomplete="off"{% endif %} placeholder="{% if field.copied %}Not copied: enter it again{% elif field.sensitive and field.value_set %}Saved: leave blank to keep it{% elif field.default %}Default: {{ field.default }}{% elif field.type in ('switch', 'boolean') %}yes or no{% endif %}"{% if field.help %} aria-describedby="{{ id }}-help"{% endif %}>
+  {% if field.help %}<p class="form-help" id="{{ id }}-help">{{ field.help }}</p>{% endif %}
+</div>
+{% endfor %}
+{%- endmacro %}
+
+{% macro script_choice(phase, state, scripts, failure_modes, max_minutes, errors, help) -%}
+{% set p = "patch-" ~ phase ~ "-script" %}
+{% set n = phase ~ "_script_" %}
+{% set known = scripts | selectattr("id", "equalto", state.script_id) | list %}
+<fieldset class="patch-script" data-patch-script="{{ phase }}">
+  <legend class="form-label">{{ state.label }}</legend>
+  <p class="form-help" id="{{ p }}-help">{{ help }}</p>
+  <div class="ce-form-grid">
+    <div class="form-field">
+      <label class="form-label" for="{{ p }}">Script</label>
+      <select class="form-input" id="{{ p }}" name="{{ n }}id" aria-describedby="{{ p }}-help" data-patch-script-select{% if errors.get(n ~ 'id') %} aria-invalid="true"{% endif %}>
+        <option value="">No script</option>
+        {% if state.script_id and not known %}<option value="{{ state.script_id }}" selected>{{ state.script_name or "Script " ~ state.script_id }} (not available)</option>{% endif %}
+        {% for script in scripts %}<option value="{{ script.id }}"{% if script.id == state.script_id %} selected{% endif %}>{{ script.name }} ({{ script.path }})</option>{% endfor %}
+      </select>
+    </div>
+    <div class="form-field" data-patch-script-option>
+      <label class="form-label" for="{{ p }}-timeout">Stop it after (minutes)</label>
+      <input class="form-input" id="{{ p }}-timeout" name="{{ n }}timeout_minutes" type="number" inputmode="numeric" min="1" max="{{ max_minutes }}" value="{{ state.timeout_minutes }}"{% if errors.get(n ~ 'timeout_minutes') %} aria-invalid="true"{% endif %}>
+    </div>
+    {% if phase == "pre" %}
+    <div class="form-field" data-patch-script-option>
+      <label class="form-label" for="{{ p }}-failure">If the script fails</label>
+      <select class="form-input" id="{{ p }}-failure" name="{{ n }}on_failure"{% if errors.get(n ~ 'on_failure') %} aria-invalid="true"{% endif %}>
+        {% for value, label in failure_modes.items() %}<option value="{{ value }}"{% if value == state.on_failure %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+  </div>
+  <div class="ce-form-grid" data-patch-script-values>{{ value_fields(phase, state.fields) }}</div>
+</fieldset>
+{%- endmacro %}
+
+{% macro script_choices(states, scripts, variables, failure_modes, max_minutes, errors) -%}
+{{ script_choice("pre", states.pre, scripts, failure_modes, max_minutes, errors, "For example, back up a database, stop a service or check that the device is ready.") }}
+{{ script_choice("post", states.post, scripts, failure_modes, max_minutes, errors, "For example, start a service again or check that an application still works. It runs even if patching or the script before it failed, and before any restart.") }}
+{% for script in scripts if script.fields %}<template data-patch-script-fields="{{ script.id }}">{{ value_fields("__PHASE__", script.fields) }}</template>
+{% endfor %}
+<datalist id="patch-script-variables">{% for item in variables %}<option value="{{ item.token }}">{{ item.group }}: {{ item.label }}</option>{% endfor %}</datalist>
+{%- endmacro %}

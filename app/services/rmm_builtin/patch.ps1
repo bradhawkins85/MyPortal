@@ -9,6 +9,20 @@ $featureInstaller = $null
 $featureStep = $null
 # Leave time to report within the 4-hour feature or 2-hour standard job timeout.
 $idleDeadline = (Get-Date).AddMinutes($(if ($plan.feature_upgrade) { 220 } else { 100 }))
+# The job's timeout already includes the time the policies' own scripts may take.
+if ($plan.script_seconds) { $idleDeadline = $idleDeadline.AddSeconds([int]$plan.script_seconds) }
+$policyScripts = @()
+$scriptFailed = $false
+$holdForScript = $false
+function Complete-PolicyScripts([string]$result) {
+    # Runs each post script once, whether patching finished or stopped with an error.
+    $scripts = $script:policyScripts
+    $script:policyScripts = @()
+    $variables = @{ MYPORTAL_PATCH_PHASE = 'post'; MYPORTAL_PATCH_RESULT = $result
+        MYPORTAL_PATCH_REBOOT_REQUIRED = ([string][bool]$script:rebootRequired).ToLowerInvariant() }
+    Invoke-MyPortalPatchScripts 'post' $scripts $variables $idleDeadline.AddMinutes(10)
+    if ($script:patchScriptFailures.Count -gt 0) { $script:scriptFailed = $true; $script:holdForScript = $true }
+}
 function Pending-Reboot {
     return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
         (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
@@ -211,6 +225,27 @@ try {
     } else {
         if ($gateClosed) { Write-Output 'A restart is already pending: only Microsoft Store apps and applications set to ignore pending reboots will be patched.' }
         elseif ($pendingReboot) { Write-Output 'Proceeding despite a pending restart as requested.' }
+        # Policies whose updates all wait for the restart keep their scripts for the next run too.
+        $policyScripts = @(Get-MyPortalPatchScripts | Where-Object {
+            $item = $_
+            -not $gateClosed -or $item.kind -eq 'store' -or
+                @($plan.apps | Where-Object { $item.kind -eq 'chocolatey' -and $_.package_id -eq $item.package_id -and
+                    $_.ignore_pending_reboots -eq $true }).Count -gt 0
+        })
+        if ($policyScripts.Count -gt 0) {
+            Invoke-MyPortalPatchScripts 'pre' $policyScripts @{ MYPORTAL_PATCH_PHASE = 'pre' } $idleDeadline
+            foreach ($item in $script:patchScriptFailures) {
+                $scriptFailed = $true
+                if ($item.on_failure -eq 'continue') { Write-Output "Patching $($item.policy) anyway, as the policy allows."; continue }
+                Write-Output "Skipped the updates of $($item.policy) because its pre-patch script failed."
+                $holdForScript = $true
+                switch ($item.kind) {
+                    'windows' { $plan.windows = $null }
+                    'chocolatey' { $plan.apps = @($plan.apps | Where-Object { $_.package_id -ne $item.package_id }) }
+                    'store' { $storeApps = @($storeApps | Where-Object { $_.package_id -ne $item.package_id }) }
+                }
+            }
+        }
         if ($plan.windows -and -not $gateClosed) {
             try {
                 $session = New-Object -ComObject Microsoft.Update.Session
@@ -417,12 +452,18 @@ try {
         }
     }
     $rebootRequired = $rebootRequired -or (Pending-Reboot)
+    if ($policyScripts.Count -gt 0) {
+        Complete-PolicyScripts $(if ($failed) { 'failed' } elseif ($holdForScript) { 'skipped' } else { 'success' })
+        $rebootRequired = $rebootRequired -or (Pending-Reboot)
+    }
     Write-Output "Reboot pending: $rebootRequired"
     if ($plan.windows -or $plan.manual_windows) {
         # Refresh the asset page's Windows updates list; a failed scan never fails the patch run.
         try { Send-MyPortalWindowsUpdateState } catch { Write-Output "Could not report Windows Update status: $_" }
     }
-    if ($rebootRequired -and -not $failed -and $plan.reboot.reboot_mode -ne 'never') {
+    if ($holdForScript -and $rebootRequired) {
+        Write-Output 'Reboot deferred: a policy script failed. Reconsidered at the next policy run.'
+    } elseif ($rebootRequired -and -not $failed -and $plan.reboot.reboot_mode -ne 'never') {
         $featureHold = Get-MyPortalPendingFeatureHold $pendingFeature $plan.feature_upgrade (Get-MyPortalUpdateBlocks)
         if ($featureHold) {
             Write-Output "Reboot deferred: $featureHold"
@@ -440,5 +481,8 @@ try {
             }
         }
     }
-    if ($failed) { exit 1 }
-} finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+    if ($failed -or $scriptFailed) { exit 1 }
+} finally {
+    try { if ($policyScripts.Count -gt 0) { Complete-PolicyScripts 'failed' } }
+    finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+}

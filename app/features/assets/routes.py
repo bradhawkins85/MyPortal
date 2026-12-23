@@ -2604,7 +2604,8 @@ async def asset_detail_page(
         )
         from app.features.rmm import vulnerability_routes as rmm_vulnerability_routes
 
-        rmm_context["vulnerabilities"] = await rmm_vulnerability_routes.asset_vulnerability_context(asset_id)
+        rmm_context["vulnerabilities"] = await rmm_vulnerability_routes.asset_vulnerability_context(
+            asset_id, agent=rmm_context.get("agent"))
         from app.features.rmm import inventory_routes as rmm_inventory_routes
 
         rmm_context["inventory"] = await rmm_inventory_routes.asset_inventory_context(

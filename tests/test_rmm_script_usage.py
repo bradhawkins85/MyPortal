@@ -57,6 +57,12 @@ async def _link_everywhere(fake, script_id: int, other_id: int) -> None:
          ("Other device menu", "device", 20, json.dumps([{"type": "rmm_script", "label": "Clean", "script_id": script_id}]))),
         ("INSERT INTO ai_health_check_remediations (detection_key, company_id, script_id) VALUES (%s, %s, %s)",
          ("volume_low_space", None, script_id)),
+        ("INSERT INTO rmm_patch_policies (name, company_id, kind, settings_json, cron, timezone, scripts_json) "
+         "VALUES (%s, %s, %s, %s, %s, %s, %s)", ("Patch servers", 1, "windows", "{}", "0 2 * * 0", "UTC",
+                                                  json.dumps({"pre": {"script_id": script_id}, "post": {"script_id": script_id}}))),
+        ("INSERT INTO rmm_patch_policies (name, company_id, kind, settings_json, cron, timezone, scripts_json) "
+         "VALUES (%s, %s, %s, %s, %s, %s, %s)", ("Other company patches", 2, "windows", "{}", "0 2 * * 0", "UTC",
+                                                  json.dumps({"post": {"script_id": script_id}}))),
         ("UPDATE rmm_remote_control_providers SET activation_script_id = %s WHERE provider = %s", (script_id, "rustdesk")),
         ("INSERT INTO rmm_remote_control_providers (provider, is_enabled, activation_script_id) VALUES (%s, %s, %s)",
          ("meshcentral", 0, script_id)),
@@ -81,6 +87,7 @@ async def test_usage_lists_every_link_for_super_admins(sqlite_db, monkeypatch):
     assert names["checks"] == ["Disk space", "Script test"]
     assert names["event_log_rules"] == ["Legacy rule", "Other company rule"]
     assert names["result_rules"] == ["Clean after report"]
+    assert names["patch_policies"] == ["Other company patches", "Patch servers"]
     assert names["automations"] == ["By ID", "Low disk ticket"]
     assert names["tray_menus"] == ["Contoso menu", "Other device menu"]
     assert names["health_checks"] == ["A drive is low on space"]
@@ -106,6 +113,7 @@ async def test_usage_is_limited_to_the_selected_company_for_technicians(sqlite_d
     names = _names(await usage.script_usage(script, company_id=1, is_super_admin=False))
     assert names["schedules"] == ["Nightly cleanup"]
     assert names["event_log_rules"] == ["Legacy rule"]
+    assert names["patch_policies"] == ["Patch servers"]
     assert names["tray_menus"] == ["Contoso menu"]
     result = await usage.script_usage(script, company_id=1, is_super_admin=False)
     tray = next(g for g in result["groups"] if g["key"] == "tray_menus")["items"][0]

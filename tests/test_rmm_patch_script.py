@@ -24,6 +24,7 @@ def _patch_script_text() -> str:
     assert mutex in content
     return '\n'.join([
         (builtin / 'windows_feature_upgrade.ps1').read_text(encoding='utf-8'),
+        (builtin / 'patch_scripts.ps1').read_text(encoding='utf-8'),
         content.replace(mutex, '[Threading.Mutex]::new($false)', 1),
     ])
 
@@ -352,9 +353,10 @@ function Get-ItemProperty { param($Path, $Name, $ErrorAction) }
         assert len(skipped) == 1 and '--ignore-checksums' not in skipped[0].split()
 
 
-def test_patch_script_parses():
+@pytest.mark.parametrize('name', ['patch.ps1', 'patch_scripts.ps1'])
+def test_patch_script_parses(name):
     """A parse error stops every patch run; the harnesses above dot-source the script and would not notice."""
-    script = ROOT / 'app/services/rmm_builtin/patch.ps1'
+    script = ROOT / 'app/services/rmm_builtin' / name
     check = ("$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
              f"'{script}', [ref]$null, [ref]$errors); $errors | ForEach-Object {{ \"$($_.Extent.StartLineNumber): $($_.Message)\" }}")
     result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', check],

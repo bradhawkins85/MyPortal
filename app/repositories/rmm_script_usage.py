@@ -1,7 +1,7 @@
 """Where an RMM script is linked: the raw rows behind the Scripts page's *Usage* section.
 
 Every query reads one place that can run a script (schedules, onboarding,
-checks, event log rules, script result rules, ticket automations, tray menus,
+checks, event log rules, script result rules, patch policies, ticket automations, tray menus,
 health check fixes and remote control activation). Places that keep their
 actions as JSON (checks, event log rules, automations, tray menus) are
 returned whole so :mod:`app.services.rmm_script_usage` can look inside them.
@@ -74,6 +74,17 @@ async def list_result_rules(script_id: int) -> list[dict[str, Any]]:
         "LEFT JOIN companies c ON c.id = r.company_id "
         "WHERE r.next_script_id = %s AND r.action = %s ORDER BY r.name, r.id",
         (script_id, "run_script"),
+    )
+    return [dict(row) for row in rows or []]
+
+
+async def list_patch_policies() -> list[dict[str, Any]]:
+    """Patch policies that run any script before or after patching."""
+
+    rows = await db.fetch_all(
+        "SELECT p.id, p.name, p.company_id, p.is_enabled, p.next_run_at, p.scripts_json, c.name AS company_name "
+        "FROM rmm_patch_policies p LEFT JOIN companies c ON c.id = p.company_id "
+        "WHERE p.scripts_json IS NOT NULL ORDER BY p.name, p.id"
     )
     return [dict(row) for row in rows or []]
 
