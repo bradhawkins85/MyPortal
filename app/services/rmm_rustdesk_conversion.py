@@ -85,7 +85,7 @@ async def _finish_running(row: Mapping[str, Any], now: datetime) -> None:
     log_warning("RustDesk conversion failed; will retry", agent_id=agent_id, attempts=attempts, error=reason)
 
 
-async def _queue(agent: Mapping[str, Any]) -> int:
+async def _queue(agent: Mapping[str, Any], *, expires_at: datetime | None) -> int:
     script = rmm_remote_control.builtin_rustdesk_conversion_script()
     problem = rmm_scripts.device_problem(script, agent)
     if problem:
@@ -105,28 +105,37 @@ async def _queue(agent: Mapping[str, Any]) -> int:
         inputs=[],
         payload_encrypted=encrypt_secret(json.dumps({"parameters": {}, "parameter_order": [], "env": env})),
         timeout_seconds=RUN_TIMEOUT_SECONDS,
-        expires_at=_utcnow() + QUEUE_LIFETIME,
+        expires_at=expires_at,
         run_source=RUN_SOURCE,
     )
     rmm_scripts.notify_agent(int(agent["id"]))
     return run_id
 
 
-async def _start(row: Mapping[str, Any], now: datetime) -> None:
+async def _start(row: Mapping[str, Any], now: datetime, *, requested: bool = False) -> None:
+    """Queue one device's conversion.
+
+    A conversion someone ``requested`` joins the device's queue behind its other
+    scripts and waits there like any script. The background job instead leaves
+    busy devices for a later pass. Neither interrupts an open RustDesk session.
+    """
+
     agent_id = int(row["agent_id"])
     agent = await rmm_repo.get_agent(agent_id)
     if not agent or agent.get("status") != "active" or str(agent.get("os") or "").lower() != "windows":
         await repo.mark_retry(agent_id, next_attempt_at=now + OFFLINE_DELAY, error="The agent is not an active Windows agent.",
                               count_attempt=False)
         return
-    if await repo.agent_has_active_run(agent_id) or (
-        agent.get("asset_id") is not None and await repo.asset_has_live_session(int(agent["asset_id"]), now)
-    ):
-        await repo.mark_retry(agent_id, next_attempt_at=now + BUSY_DELAY, error="The device is busy; trying again soon.",
-                              count_attempt=False)
+    busy = None
+    if agent.get("asset_id") is not None and await repo.asset_has_live_session(int(agent["asset_id"]), now):
+        busy = "Someone has a RustDesk session open on this device; trying again soon."
+    elif not requested and await repo.agent_has_active_run(agent_id):
+        busy = "The device is busy; trying again soon."
+    if busy:
+        await repo.mark_retry(agent_id, next_attempt_at=now + BUSY_DELAY, error=busy, count_attempt=False)
         return
     try:
-        run_id = await _queue(agent)
+        run_id = await _queue(agent, expires_at=None if requested else _utcnow() + QUEUE_LIFETIME)
     except rmm_scripts.RunRequestError as exc:
         reason = next(iter(exc.errors.values()), "The conversion cannot run on this device.")
         attempts = int(row.get("attempts") or 0) + 1
@@ -248,7 +257,7 @@ async def convert_now(agent_ids: list[int], now: datetime | None = None) -> dict
             skipped.append(agent_id)
             continue
         try:
-            await _start(row, now)
+            await _start(row, now, requested=True)
         except Exception as exc:  # noqa: BLE001 - one device never stops the rest
             log_error("RustDesk conversion could not start", agent_id=agent_id, error=str(exc))
         queued.append(agent_id)

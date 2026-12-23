@@ -36,7 +36,7 @@ def wire(monkeypatch):
 
         queued = []
 
-        async def queue(agent):
+        async def queue(agent, *, expires_at):
             queued.append(agent["id"])
             return 900
 
@@ -207,7 +207,7 @@ async def test_convert_now_restarts_the_conversion_and_queues_it(sqlite_db, monk
     await real_repo.mark_retry(agent_id, next_attempt_at=NOW + timedelta(hours=8), error="failed", count_attempt=True)
     queued = []
 
-    async def queue(row):
+    async def queue(row, *, expires_at):
         queued.append(row["id"])
         return 4242
 
@@ -339,14 +339,28 @@ async def test_convert_api_runs_the_built_in_script_once_and_is_audited(sqlite_d
 
 
 @pytest.mark.anyio
-async def test_convert_api_says_when_a_busy_device_has_to_wait(sqlite_db, monkeypatch):
+async def test_convert_api_queues_behind_other_scripts_like_any_run(sqlite_db, monkeypatch):
+    from app.services import rmm_tray_repair
+
+    agent_id, api, _routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
+    agent = await conversion.rmm_repo.get_agent(agent_id)
+    first = await rmm_tray_repair.queue_repair(agent=agent, requested_by_user_id=None)
+    result = await api.convert_asset_rustdesk(10, None)
+    run = await conversion.rmm_repo.get_run(result["run_id"])
+    # It waits its turn, however long the scripts before it take.
+    assert run["status"] == "queued" and run["expires_at"] is None
+    assert [job["id"] for job in await conversion.rmm_scripts.claim_jobs(agent)] == [first]
+
+
+@pytest.mark.anyio
+async def test_convert_api_waits_for_an_open_rustdesk_session(sqlite_db, monkeypatch):
     _id, api, _routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
 
-    async def busy(agent_id): return True
+    async def live(asset_id, now=None): return True
 
-    monkeypatch.setattr(real_repo, "agent_has_active_run", busy)
+    monkeypatch.setattr(real_repo, "asset_has_live_session", live)
     result = await api.convert_asset_rustdesk(10, None)
-    assert result["run_id"] is None and "busy" in result["message"]
+    assert result["run_id"] is None and "RustDesk session" in result["message"]
 
 
 @pytest.mark.anyio
