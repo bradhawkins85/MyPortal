@@ -2,7 +2,9 @@
 
 * ``GET /rmm/patching`` the overview of Windows devices and missing updates,
   patch policies and blocked updates; ``?view=all`` shows the overview for
-  every company the technician can see in RMM (every company for super admins)
+  every company the technician can see in RMM (every company for super admins);
+  ``?vuln_vendor=…&vuln_product=…`` opens an unsaved application policy drafted
+  for that vulnerable app
 * ``POST /rmm/patching/scan`` ask chosen devices, or every device in view, for
   a fresh Windows Update scan (across companies, only those where the
   technician can run scripts)
@@ -22,7 +24,8 @@ from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.repositories import rmm_automation as agents_repo, rmm_patching as repo
-from app.services import audit, rmm_patching as patching, rmm_automation, rmm_patch_overview, rmm_targeting
+from app.services import (audit, rmm_patching as patching, rmm_automation, rmm_patch_overview, rmm_targeting,
+                          rmm_vulnerability_patching)
 from app.repositories import rmm_targeting as targeting_repo
 from .check_routes import TargetingPreviewRequest
 from app.services.rmm_scripts import RunRequestError
@@ -163,7 +166,9 @@ async def render(request, context, editing=None, errors=None, view="company"):
 
 @router.get(PATH, response_class=HTMLResponse)
 async def page(request: Request, policy: int | None = Query(None, ge=1), new: bool = False, template: str | None = None,
-               duplicate: Annotated[int | None, Query(ge=1)] = None, view: View = "company"):
+               duplicate: Annotated[int | None, Query(ge=1)] = None, view: View = "company",
+               vuln_vendor: Annotated[str | None, Query(max_length=128)] = None,
+               vuln_product: Annotated[str | None, Query(max_length=128)] = None):
     context = await _context(request)
     if isinstance(context, RedirectResponse):
         return context
@@ -173,6 +178,12 @@ async def page(request: Request, policy: int | None = Query(None, ge=1), new: bo
         editing = form_values(await editable(policy, company_id, user))
     elif can_edit and duplicate:
         editing = duplicate_values(await readable(duplicate, company_id), bool(user.get("is_super_admin")))
+    elif can_edit and vuln_vendor and vuln_product:
+        editing = await rmm_vulnerability_patching.draft_policy(
+            vuln_vendor, vuln_product, company_id=company_id, super_admin=bool(user.get("is_super_admin")))
+        if editing is None:
+            return flash_redirect("/rmm/vulnerabilities",
+                                  "No Windows device has that app with an open vulnerability any more.", "info")
     elif can_edit and (new or template is not None):
         editing = {**patching.DEFAULTS, "timezone": rmm_automation.default_timezone()}
         if template is not None:

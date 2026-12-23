@@ -161,13 +161,15 @@
         <header class="ce-section__header">
           <div class="ce-section__heading">
             <h2 class="card__title" id="patch-form-heading">{{ 'Edit' if e.id else 'Add' }} patch policy</h2>
-            <p class="card__subtitle">{% if e.duplicate_of %}A copy of {{ e.duplicate_of }}. Change the application, schedule or devices, then turn the policy on and save it as a new policy.{% else %}What to patch, when it runs and which Windows devices it reaches.{% endif %}</p>
+            <p class="card__subtitle">{% if e.duplicate_of %}A copy of {{ e.duplicate_of }}. Change the application, schedule or devices, then turn the policy on and save it as a new policy.{% elif e.vulnerable_app %}A draft that updates {{ e.vulnerable_app }} on devices where it has known vulnerabilities. Check the settings, then select Save policy to start using it.{% else %}What to patch, when it runs and which Windows devices it reaches.{% endif %}</p>
           </div>
         </header>
         <form class="ce-section__body form rmm-check-form" id="patch-policy-form" method="post" action="/rmm/patching{% if e.id %}/{{ e.id }}{% endif %}" data-rmm-patch-form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="target_rules" value="{{ e.target_rules | tojson | forceescape }}">
           {% if errors %}<div class="alert alert--error" role="alert"><p>Check these policy settings:</p><ul>{% for key, error in errors.items() %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+
+          {% if e.vulnerable_app %}<div class="alert alert--info" role="status">This policy isn't saved yet, so nothing will be patched until you select <strong>Save policy</strong>.{% if not e.package_id %} No Chocolatey package was found for {{ e.vulnerable_app }}: search for it below or enter its package ID.{% endif %}</div>{% endif %}
 
           <div class="ce-subsection" aria-labelledby="patch-step-policy">
             <h3 id="patch-step-policy">Policy</h3>
@@ -182,7 +184,7 @@
             <h3 id="patch-step-app">Application</h3>
             <div class="form-field">
               <label class="form-label" for="choco-search">Find an application in Chocolatey</label>
-              <div class="form-field__group"><input type="search" class="form-input" id="choco-search" maxlength="255" placeholder="Search apps…" data-choco-search><button type="button" class="button button--secondary" data-choco-search-button>Search</button></div>
+              <div class="form-field__group"><input type="search" class="form-input" id="choco-search" maxlength="255" placeholder="Search apps…" value="{{ e.package_search or '' }}" data-choco-search><button type="button" class="button button--secondary" data-choco-search-button>Search</button></div>
               <p role="status" data-choco-status></p>
               <label class="form-label" for="choco-results">Repository applications</label><select id="choco-results" class="form-input" data-choco-results><option value="">Search or browse applications</option></select>
               <p class="form-help">Selecting an app fills its package ID and name. Adjust the installed name to match the device inventory.</p>

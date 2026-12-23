@@ -65,6 +65,9 @@ open a prefilled policy. You can adjust its settings before saving.
   upgrade step daily. It can restart a device outside active hours when no one
   is signed in.
 
+To patch an app with known vulnerabilities, open its card in **RMM > Vulnerabilities** and select
+**Create patch policy** for a prefilled draft.
+
 Review the company scope, schedule time zone and restart settings. For a pilot,
 choose **Advanced device rules**, then **Preview matching devices** before
 selecting **Save policy**. An enabled policy starts at its next scheduled run.
