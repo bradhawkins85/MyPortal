@@ -443,45 +443,39 @@
                 <div class="definition-list__item">
                   <dt>Watchers</dt>
                   <dd>
-                    <div data-watchers-container>
-                      {% if ticket_watchers %}
-                        <ul class="list" data-watchers-list>
-                          {% for watcher in ticket_watchers %}
-                            {% set watcher_user = watcher.user %}
-                            {% set watcher_email = watcher.email %}
-                            {% set display_text = watcher_user.email if watcher_user else (watcher_email if watcher_email else 'User #' ~ watcher.user_id) %}
-                            <li class="list__item" data-watcher-item 
-                                data-user-id="{{ watcher.user_id if watcher.user_id else '' }}"
-                                data-watcher-email="{{ watcher_email if watcher_email else '' }}">
-                              <div style="display: flex; align-items: center; justify-content: space-between;">
-                                <div>
-                                  <strong>{{ display_text }}</strong>
-                                  {% if watcher.created_at %}
-                                    <div class="list__meta">Watching since {{ local_time(watcher.created_at) }}</div>
-                                  {% endif %}
-                                </div>
-                                <button
-                                  type="button"
-                                  class="button button--small button--ghost"
-                                  data-remove-watcher
-                                  data-user-id="{{ watcher.user_id if watcher.user_id else '' }}"
-                                  data-watcher-email="{{ watcher_email if watcher_email else '' }}"
-                                  data-user-display="{{ display_text }}"
-                                  title="Remove watcher"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </li>
-                          {% endfor %}
-                        </ul>
-                      {% else %}
-                        <ul class="list" data-watchers-list style="display: none;"></ul>
-                        <span class="card__empty" data-watchers-empty>No watchers are subscribed to this ticket.</span>
-                      {% endif %}
-                      <div style="margin-top: 12px; display: flex; gap: 8px; align-items: flex-start; flex-direction: column;">
-                        <div style="display: flex; gap: 8px; align-items: center; width: 100%;">
-                          <select class="form-input" data-watcher-select data-searchable="on" style="flex: 1;">
+                    <div class="ticket-watchers" data-watchers-container>
+                      <ul class="ticket-watchers__list" data-watchers-list aria-label="Watchers" {% if not ticket_watchers %}hidden{% endif %}>
+                        {% for watcher in ticket_watchers %}
+                          {% set watcher_user = watcher.user %}
+                          {% set watcher_email = watcher.email %}
+                          {% set display_text = watcher_user.email if watcher_user else (watcher_email if watcher_email else 'User #' ~ watcher.user_id) %}
+                          <li class="scf-tag ticket-watchers__pill" data-watcher-item
+                              data-user-id="{{ watcher.user_id if watcher.user_id else '' }}"
+                              data-watcher-email="{{ watcher_email if watcher_email else '' }}"
+                              {% if watcher.created_at %}
+                              title="{{ display_text }} – watching since {{ utc_text(watcher.created_at) }}"
+                              data-utc-title="{{ utc_iso(watcher.created_at) }}"
+                              {% else %}
+                              title="{{ display_text }}"
+                              {% endif %}>
+                            <span class="scf-tag__text">{{ display_text }}</span>
+                            <button
+                              type="button"
+                              class="scf-tag__remove"
+                              data-remove-watcher
+                              data-user-id="{{ watcher.user_id if watcher.user_id else '' }}"
+                              data-watcher-email="{{ watcher_email if watcher_email else '' }}"
+                              data-user-display="{{ display_text }}"
+                              aria-label="Remove watcher {{ display_text }}"
+                              title="Remove watcher"
+                            >×</button>
+                          </li>
+                        {% endfor %}
+                      </ul>
+                      <span class="card__empty" data-watchers-empty {% if ticket_watchers %}hidden{% endif %}>No watchers are subscribed to this ticket.</span>
+                      <div class="ticket-watchers__add">
+                        <div class="ticket-watchers__row">
+                          <select class="form-input" data-watcher-select data-searchable="on" aria-label="Staff member to add as a watcher">
                             <option value="">Select a staff member to add...</option>
                             {% if ticket_watcher_staff_options %}
                               {% for staff_user in ticket_watcher_staff_options %}
@@ -511,13 +505,13 @@
                           </button>
                         </div>
                         {% if ticket.company_id %}
-                          <div style="display: flex; gap: 8px; align-items: center; width: 100%;">
+                          <div class="ticket-watchers__row">
                             <input
                               type="email"
                               class="form-input"
                               data-watcher-email-input
                               placeholder="Or enter email address..."
-                              style="flex: 1;"
+                              aria-label="Email address to add as a watcher"
                             />
                             <button
                               type="button"
@@ -528,11 +522,11 @@
                               Add
                             </button>
                           </div>
-                          <p class="form-help" style="margin-top: 4px;">
+                          <p class="form-help">
                             Add company staff from the dropdown, or enter any email address to notify them about ticket updates.
                           </p>
                         {% else %}
-                          <p class="form-help" style="margin-top: 4px;">
+                          <p class="form-help">
                             Link a company to this ticket to add watchers from the company staff.
                           </p>
                         {% endif %}

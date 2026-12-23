@@ -265,13 +265,18 @@
     return form;
   }
 
+  // The small copy of a picture MyPortal stores; other pictures as they are.
+  function thumbnailUrl(url) {
+    return String(url).startsWith('/uploads/shop/') ? `${url}?size=thumb` : url;
+  }
+
   function buildRecommendationCard(item) {
     const card = document.createElement('article');
     card.className = 'product-details-recommendation-card';
 
     if (item.image_url) {
       const image = document.createElement('img');
-      image.src = item.image_url;
+      image.src = thumbnailUrl(item.image_url);
       image.alt = '';
       image.loading = 'lazy';
       image.className = 'product-details-recommendation-card__image';

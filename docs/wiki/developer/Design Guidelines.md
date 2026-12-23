@@ -735,6 +735,10 @@ rows have form actions.
 When columns show values worked out in Python, narrow the finished rows instead
 of the query, as `app/features/assets/list_view.py` does.
 
+**Product pictures** in lists, cards and tiles use the small copy: wrap the
+address in `thumbnail_url` from `templates/partials/product_image.html`. Keep the
+full picture for views that open one product.
+
 #### Row and card action menus
 
 Every *Actions ▾* menu — page header, table toolbar, table row or card — must

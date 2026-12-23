@@ -1,0 +1,7 @@
+{
+  "guid": "db00d942-7e87-427f-bead-b578966d831c",
+  "occurred_at": "2026-12-23T01:07Z",
+  "change_type": "Fix",
+  "summary": "The Subscriptions link in the shop now lists your available subscriptions instead of the product category tiles.",
+  "content_hash": "f2b8a9e480de9c9bcda4135eda6ec75727fef00268cf476f9d07470c9b0b846b"
+}

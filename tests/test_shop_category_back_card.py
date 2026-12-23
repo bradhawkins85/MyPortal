@@ -24,12 +24,3 @@ def test_main_shop_card_shows_for_category_packages_and_featured_pages():
     handlers = Path("app/features/shop/handlers.py").read_text()
 
     assert '"current_category": "packages" if show_packages else "featured"' in handlers
-
-
-def test_shop_template_has_no_bottom_pagination():
-    template = Path("app/templates/shop/index.html").read_text()
-
-    assert "table-pagination" not in template
-    assert "Page {{ page }}" not in template
-    assert "shop_query(current_category, page" not in template
-    assert 'name="pageSize"' not in template

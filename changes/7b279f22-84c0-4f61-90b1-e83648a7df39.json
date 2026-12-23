@@ -1,0 +1,7 @@
+{
+  "guid": "7b279f22-84c0-4f61-90b1-e83648a7df39",
+  "occurred_at": "2026-12-23T01:20Z",
+  "change_type": "Improvement",
+  "summary": "Ticket watchers now show as compact pills with an X to remove them, and the Additional details card uses its full width so long email addresses no longer spill over the side.",
+  "content_hash": "4d0a9777d45a74b9aceb9e8f9c83617101d869aba9da6a02a1eb540442638ac7"
+}

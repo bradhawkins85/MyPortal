@@ -18,7 +18,7 @@ def _make_request(path: str = "/shop") -> Request:
 
 
 @pytest.mark.anyio("asyncio")
-async def test_shop_page_shows_all_visible_products_without_pagination(monkeypatch):
+async def test_shop_pages_count_only_visible_products(monkeypatch):
     request = _make_request("/shop")
     user = {"id": 9, "company_id": 5}
     membership = {"can_access_shop": 1}
@@ -72,10 +72,20 @@ async def test_shop_page_shows_all_visible_products_without_pagination(monkeypat
 
     assert response == "ok"
     assert captured_extra["total_count"] == 3
-    assert captured_extra["total_pages"] == 1
+    assert captured_extra["total_pages"] == 2
     assert captured_extra["page"] == 1
-    assert captured_extra["page_size"] == 3
-    assert [product["id"] for product in captured_extra["products"]] == [1, 4, 5]
+    assert captured_extra["page_size"] == 2
+    assert (captured_extra["first_item"], captured_extra["last_item"]) == (1, 2)
+    assert [product["id"] for product in captured_extra["products"]] == [1, 4]
+
+    await shop_handlers.shop_page(request, page=2, page_size=2)
+    assert [product["id"] for product in captured_extra["products"]] == [5]
+    assert (captured_extra["first_item"], captured_extra["last_item"]) == (3, 3)
+
+    # A saved link can point past the end once products sell out.
+    await shop_handlers.shop_page(request, page=99, page_size=2)
+    assert captured_extra["page"] == 2
+    assert [product["id"] for product in captured_extra["products"]] == [5]
 
 
 @pytest.mark.anyio("asyncio")

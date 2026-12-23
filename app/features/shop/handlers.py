@@ -8,7 +8,7 @@ from contextlib import suppress
 from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 import aiomysql
@@ -18,6 +18,10 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from app.security.flash import flash_redirect
 from app.services.file_storage import copy_product_image, delete_stored_file, store_product_image
 from app.services.sanitization import sanitize_rich_text
+
+
+# Enough to browse without constant clicking, yet light on slow connections.
+_SHOP_PAGE_SIZE = 48
 
 
 def _main():
@@ -330,8 +334,8 @@ async def shop_page(
     subscription_type: int | None = Query(None, alias="subscriptionType"),
     show_out_of_stock: bool = Query(False, alias="showOutOfStock"),
     q: str | None = None,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(24, alias="pageSize", ge=1, le=100),
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = _SHOP_PAGE_SIZE,
     cart_error: str | None = None,
 ):
     from app.repositories import shop as shop_repo
@@ -400,9 +404,15 @@ async def shop_page(
     )
 
     products: list[dict[str, Any]]
+    category_preview_products: list[dict[str, Any]] | None = None
     category_cards: list[dict[str, Any]] = []
-    total_count = 0
-    showing_category_cards = not show_packages and not show_featured and category_id is None and not effective_search
+    showing_category_cards = (
+        not show_packages
+        and not show_featured
+        and not show_subscriptions
+        and category_id is None
+        and not effective_search
+    )
 
     def _product_has_price(product: Mapping[str, Any]) -> bool:
         raw_price = product.get("price")
@@ -507,8 +517,11 @@ async def shop_page(
                 }
             )
 
-        products.sort(key=lambda entry: str(entry.get("name") or "").lower())
-        total_count = len(products)
+        products.sort(key=lambda entry: (str(entry.get("name") or "").lower(), entry["id"]))
+    elif showing_category_cards:
+        # The front page lists categories; the catalogue is only read for them.
+        category_preview_products = _prepare_customer_products(await all_products_task)
+        products = category_preview_products
     else:
         if show_featured:
             products = _prepare_customer_products(
@@ -551,13 +564,19 @@ async def shop_page(
                     and (subscription_type is None or group_id == subscription_type)
                 ]
 
-        total_count = len(products)
+    # Prices, supplier cost and search are checked above, so page what is left.
+    total_count = len(products)
+    total_pages = max(1, -(-total_count // page_size))
+    page = min(page, total_pages)
+    first = (page - 1) * page_size
+    products = products[first:first + page_size]
 
     products = _strip_internal_shop_product_fields(products)
     products = cast(list[dict[str, Any]], _main()._serialise_for_json(products))
 
     categories = await categories_task
-    category_preview_products = _prepare_customer_products(await all_products_task)
+    if category_preview_products is None:
+        category_preview_products = _prepare_customer_products(await all_products_task)
     available_category_ids = {
         int(product["category_id"])
         for product in category_preview_products
@@ -642,10 +661,23 @@ async def shop_page(
         ),
         "active_subscription_product_ids": active_subscription_product_ids,
         "total_count": total_count,
-        "page": 1,
-        "page_size": total_count,
-        "total_pages": 1,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "first_item": first + 1,
+        "last_item": first + len(products),
     }
+    # Page links reopen the same category, search and stock choice.
+    page_query = {
+        "category": extra["current_category"],
+        "subscriptionType": subscription_type if show_subscriptions else None,
+        "q": search_term or None,
+        "showOutOfStock": 1 if show_out_of_stock else None,
+        "pageSize": page_size if page_size != _SHOP_PAGE_SIZE else None,
+    }
+    extra["paging_url"] = "?" + urlencode(
+        {key: value for key, value in page_query.items() if value is not None}
+    )
     return await _main()._render_template("shop/index.html", request, user, extra=extra)
 
 
