@@ -1,0 +1,7 @@
+{
+  "guid": "6346dd7c-5222-45ac-b069-a69771d44939",
+  "occurred_at": "2026-12-22T23:52Z",
+  "change_type": "Fix",
+  "summary": "Companies with more than 200 staff now see everyone in the billing contact list, job title access rules, Microsoft 365 organisation chart, signature preview and targeting, and AI assistant staff search. The staff API also reports when more staff remain after a page of 500.",
+  "content_hash": "fde03a77208990a8b09dad6de7b00980221dbe8416b912595bae48df61716593"
+}

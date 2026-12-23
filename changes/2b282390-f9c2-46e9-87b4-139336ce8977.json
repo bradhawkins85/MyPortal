@@ -1,0 +1,7 @@
+{
+  "guid": "2b282390-f9c2-46e9-87b4-139336ce8977",
+  "occurred_at": "2026-12-22T14:21Z",
+  "change_type": "Fix",
+  "summary": "An email server that stops responding can no longer freeze MyPortal; the sync gives up after a minute and reports the problem.",
+  "content_hash": "39c0de197e009b933fd0ff7165888d12ce8c56f85dd362161a6da4c9f32bbb59"
+}

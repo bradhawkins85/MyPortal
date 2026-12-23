@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from datetime import datetime, timezone
 
@@ -56,17 +55,15 @@ async def org_chart_page(request: Request):
     )
 
 
-def _html_to_pdf(html: str) -> bytes:
+async def _html_to_pdf(html: str) -> bytes:
     try:
-        from weasyprint import HTML  # type: ignore
-
-        from app.services.pdf_rendering import pdf_url_fetcher
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - depends on system packages
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="PDF export requires WeasyPrint and its native dependencies.",
         ) from exc
-    return HTML(string=html, url_fetcher=pdf_url_fetcher()).write_pdf()
+    return await render_pdf(html)
 
 
 def _pdf_filename(company: dict | None, now: datetime) -> str:
@@ -94,7 +91,7 @@ async def export_org_chart_pdf(request: Request):
         company=company,
         generated=f"{now:%d %b %Y %H:%M} UTC",
     )
-    pdf_bytes = await asyncio.to_thread(_html_to_pdf, html)
+    pdf_bytes = await _html_to_pdf(html)
     await audit_service.record(
         action="m365.org_chart.export",
         request=request,

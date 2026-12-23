@@ -12,6 +12,7 @@ from contextlib import suppress
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta, timezone
+from time import monotonic
 from decimal import Decimal
 from html import escape
 from pathlib import Path, PurePosixPath
@@ -128,10 +129,13 @@ from app.core.config import get_settings, get_templates_config
 from app.core.database import DatabaseTimeoutError, db
 from app.core.env_reload import EnvReloader, poll_seconds_from_env
 from app.core.event_log_database import event_log_db
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage, submitted_query
 from app.core.local_time import register as register_local_time_helpers
+from app.core.request_cache import RequestCacheMiddleware
 from app.core.stats_database import stats_db
 from app.core.static_assets import CompressedStaticFiles, content_hash, content_hash_for, release_files
 from app.core.features import init_registry
+from app.core.template_whitespace import StripIndentation
 from app.core.legal import LEGAL_POLICIES, LEGAL_POLICIES_CHANGE_SUMMARY, LEGAL_POLICIES_UPDATED
 from app.core.plugin_loader import get_plugin_loader, init_plugin_loader
 from app.core.logging import configure_logging, log_error, log_info, log_warning
@@ -990,6 +994,7 @@ app.add_middleware(
         PROTECTED_OPENAPI_PATH,
         "/static",
         "/uploads",
+        "/release-manifest.json",
         "/health",
         "/healthz",
         "/readyz",
@@ -1013,6 +1018,7 @@ app.add_middleware(IncomingWebhookMonitorMiddleware)
 app.add_middleware(HoneypotMiddleware, enabled=settings.honeypot_enabled)
 
 templates = Jinja2Templates(directory=str(templates_config.template_path))
+templates.env.add_extension(StripIndentation)
 templates.env.globals["ai_agent_name"] = get_agent_name
 templates.env.globals["honeypot_link_path"] = (
     HIDDEN_LINK_TRAP_PATH if settings.honeypot_enabled else None
@@ -1076,6 +1082,9 @@ def _release_content_hashes() -> dict[str, str]:
         for relative, file_path, signature in release_files(root, skip_dirs=skip_dirs):
             files[prefix + relative] = content_hash_for(file_path, signature)
     return files
+
+
+_RELEASE_MANIFEST_SECONDS = 10.0
 
 
 def _release_manifest() -> dict[str, Any]:
@@ -1244,12 +1253,28 @@ async def pwa_manifest() -> JSONResponse:
     return response
 
 
+_release_manifest_cache: tuple[float, dict[str, Any]] | None = None
+
+
+async def _current_release_manifest() -> dict[str, Any]:
+    """Return the release manifest, checking the files at most every few seconds.
+
+    Every open tab polls it, and each check looks at every static file.
+    """
+    global _release_manifest_cache
+    now = monotonic()
+    if _release_manifest_cache is None or now >= _release_manifest_cache[0]:
+        manifest = await run_in_threadpool(_release_manifest)
+        _release_manifest_cache = (now + _RELEASE_MANIFEST_SECONDS, manifest)
+    return _release_manifest_cache[1]
+
+
 @app.get("/release-manifest.json", include_in_schema=False)
 async def release_manifest() -> JSONResponse:
     """Publish content revisions and the browser compatibility policy."""
 
     return JSONResponse(
-        await run_in_threadpool(_release_manifest),
+        await _current_release_manifest(),
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
 
@@ -1362,6 +1387,7 @@ class _ReleaseCacheHeaders:
 
 # Pure ASGI middleware (not ``@app.middleware``): each BaseHTTPMiddleware
 # layer added a task group and memory streams to every request.
+app.add_middleware(RequestCacheMiddleware)
 app.add_middleware(_CoreComponentAvailabilityGuard)
 app.add_middleware(_ReleaseCacheHeaders)
 
@@ -8770,14 +8796,39 @@ async def admin_impersonation_page(
 
 
 @app.get("/admin/users", response_class=HTMLResponse)
-async def admin_users_page(request: Request):
+async def admin_users_page(
+    request: Request,
+    q: str = "",
+    microsoft: str = "",
+    ai: str = "",
+    page: int = Query(default=1, ge=1),
+    page_size: int = DEFAULT_PAGE_SIZE,
+    sort: str = "name",
+    order: str = "asc",
+):
     current_user, redirect = await _require_super_admin_page(request)
     if redirect:
         return redirect
     from app.repositories import user_sso_identities as sso_identity_repo
     from app.services import sso_policy
 
-    active_users = await user_repo.list_active_users_for_admin()
+    filters = {
+        "search": q,
+        "microsoft_linked": {"linked": True, "not-linked": False}.get(microsoft),
+        "ai_opt_out": {"opted-out": True, "allowed": False}.get(ai),
+    }
+    listing = ListPage(
+        "/admin/users",
+        filters={
+            "q": q,
+            "microsoft": microsoft if filters["microsoft_linked"] is not None else None,
+            "ai": ai if filters["ai_opt_out"] is not None else None,
+        },
+        sorts=user_repo.ACTIVE_USER_SORTS, sort=sort, order=order, default_sort="name",
+        page=page, page_size=page_size,
+        total=await user_repo.count_active_users_for_admin(**filters),
+    )
+    active_users = await user_repo.list_active_users_for_admin(**filters, **listing.window)
     identities = await sso_identity_repo.list_for_users([int(entry["id"]) for entry in active_users])
     for entry in active_users:
         identity = identities.get(int(entry["id"]))
@@ -8789,8 +8840,27 @@ async def admin_users_page(request: Request):
         "admin/users.html",
         request,
         current_user,
-        extra={"title": "Users", "users": active_users},
+        extra={
+            "title": "Users",
+            "users": active_users,
+            "user_filters": listing.filters,
+            "user_paging": listing.paging,
+            "user_sort": listing.sorting,
+            "user_list_query": listing.query,
+        },
     )
+
+
+async def _users_list_url(request: Request) -> str:
+    """Return the page of the user list that a row action was submitted from."""
+
+    query = submitted_query(
+        (await request.form()).get("list_query"),
+        {"q", "microsoft", "ai", "page", "page_size", "sort", "order"},
+    )
+    # flash_redirect decodes the address once, so encode it once more here or a
+    # search containing "&" would come back cut short.
+    return "/admin/users" + ("?" + query.replace("%", "%25") if query else "")
 
 
 @app.post("/admin/users/{user_id}/sso/unlink")
@@ -8800,9 +8870,10 @@ async def admin_user_sso_unlink(request: Request, user_id: int):
         return redirect
     from app.services import sso_admin
 
+    list_url = await _users_list_url(request)
     target = await user_repo.get_user_by_id(user_id)
     if not target:
-        return flash_redirect("/admin/users", "User not found.", "error")
+        return flash_redirect(list_url, "User not found.", "error")
     try:
         deleted = await sso_admin.unlink_identity(
             actor=current_user,
@@ -8812,10 +8883,10 @@ async def admin_user_sso_unlink(request: Request, user_id: int):
             request=request,
         )
     except sso_admin.SsoAdminError as exc:
-        return flash_redirect("/admin/users", exc.message, "error")
+        return flash_redirect(list_url, exc.message, "error")
     if deleted is None:
-        return flash_redirect("/admin/users", "That person has no Microsoft account linked.", "info")
-    return flash_redirect("/admin/users", "Microsoft account unlinked.", "success")
+        return flash_redirect(list_url, "That person has no Microsoft account linked.", "info")
+    return flash_redirect(list_url, "Microsoft account unlinked.", "success")
 
 
 @app.get("/admin/sessions", response_class=HTMLResponse)
@@ -8966,27 +9037,27 @@ async def _apply_user_ai_opt_out(
 
 
 async def _admin_set_user_ai_opt_out(
-    request: Request, current_user: dict[str, Any], user_id: int, *, opt_out: bool
+    request: Request, current_user: dict[str, Any], user_id: int, list_url: str, *, opt_out: bool
 ) -> RedirectResponse:
     """Record an AI opt-out (or opt-in) a user asked for by email or phone."""
 
     target = await user_repo.get_user_by_id(user_id)
     if not target:
-        return flash_redirect("/admin/users", "User not found.", "error")
+        return flash_redirect(list_url, "User not found.", "error")
     label = target.get("email") or "this user"
     updated = await _apply_user_ai_opt_out(
         request, current_user, target, opt_out=opt_out, source="admin_users"
     )
     if updated is None:
         state = "has already opted out of" if opt_out else "already allows"
-        return flash_redirect("/admin/users", f"{label} {state} AI processing.", "info")
+        return flash_redirect(list_url, f"{label} {state} AI processing.", "info")
     if opt_out:
-        return flash_redirect("/admin/users", f"AI processing is now turned off for {label}.", "success")
-    return flash_redirect("/admin/users", f"AI processing is turned back on for {label}.", "success")
+        return flash_redirect(list_url, f"AI processing is now turned off for {label}.", "success")
+    return flash_redirect(list_url, f"AI processing is turned back on for {label}.", "success")
 
 
 async def _admin_anonymise_user(
-    request: Request, current_user: dict[str, Any], user_id: int
+    request: Request, current_user: dict[str, Any], user_id: int, list_url: str
 ) -> RedirectResponse:
     """Anonymise an account for a request received by email or phone."""
 
@@ -8994,10 +9065,10 @@ async def _admin_anonymise_user(
 
     form = await request.form()
     if str(form.get("confirm") or "").strip().lower() not in {"1", "true", "on", "yes"}:
-        return flash_redirect("/admin/users", "Tick the box to confirm the person asked for this.", "error")
+        return flash_redirect(list_url, "Tick the box to confirm the person asked for this.", "error")
     target = await user_repo.get_user_by_id(user_id)
     if target and target.get("is_super_admin") and await user_repo.count_active_super_admins() <= 1:
-        return flash_redirect("/admin/users", "The last active super admin cannot be anonymised.", "error")
+        return flash_redirect(list_url, "The last active super admin cannot be anonymised.", "error")
     try:
         result = await anonymisation_service.start_for_user(
             user_id=user_id,
@@ -9006,7 +9077,7 @@ async def _admin_anonymise_user(
             request=request,
         )
     except anonymisation_service.AnonymisationError as exc:
-        return flash_redirect("/admin/users", str(exc), "error")
+        return flash_redirect(list_url, str(exc), "error")
     detail_url = "/admin/anonymisation/" + str(result["request_id"])
     if not result.get("ledger_recorded"):
         return flash_redirect(detail_url, _ERASURE_LEDGER_WRITE_FAILED, "warning")
@@ -9018,28 +9089,29 @@ async def admin_users_action(request: Request, user_id: int, action: str):
     current_user, redirect = await _require_super_admin_page(request)
     if redirect:
         return redirect
+    list_url = await _users_list_url(request)
     if action in {"ai-opt-out", "ai-opt-in"}:
         return await _admin_set_user_ai_opt_out(
-            request, current_user, user_id, opt_out=action == "ai-opt-out"
+            request, current_user, user_id, list_url, opt_out=action == "ai-opt-out"
         )
     if action == "anonymise":
-        return await _admin_anonymise_user(request, current_user, user_id)
+        return await _admin_anonymise_user(request, current_user, user_id, list_url)
     if action not in {"deactivate", "delete"}:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user action"
         )
     if int(current_user["id"]) == user_id:
         return flash_redirect(
-            "/admin/users",
+            list_url,
             "You cannot deactivate or delete your own account.",
             "error",
         )
 
     target = await user_repo.get_user_by_id(user_id)
     if not target or not bool(target.get("is_active")):
-        return flash_redirect("/admin/users", "Active user not found.", "error")
+        return flash_redirect(list_url, "Active user not found.", "error")
     if target.get("is_super_admin") and await user_repo.count_active_super_admins() <= 1:
-        return flash_redirect("/admin/users", "The last active super admin cannot be removed.", "error")
+        return flash_redirect(list_url, "The last active super admin cannot be removed.", "error")
 
     from app.services import audit as audit_service
 
@@ -9065,7 +9137,7 @@ async def admin_users_action(request: Request, user_id: int, action: str):
         except Exception as exc:
             log_error("Failed to delete user account", user_id=user_id, error=str(exc))
             return flash_redirect(
-                "/admin/users",
+                list_url,
                 "This user could not be deleted because related records still exist. Deactivate the account instead.",
                 "error",
             )
@@ -9079,7 +9151,7 @@ async def admin_users_action(request: Request, user_id: int, action: str):
             after=None,
         )
         message = f"Deleted {target.get('email') or 'user account'}."
-    return flash_redirect("/admin/users", message, "success")
+    return flash_redirect(list_url, message, "success")
 
 
 @app.post("/admin/impersonation", response_class=HTMLResponse)
@@ -9198,15 +9270,23 @@ async def admin_roles(request: Request, company_id: int | None = Query(None), ro
     overview_role = next((role for role in roles_list if int(role["id"]) == role_id), None) if role_id else None
     if company_id and overview_role:
         content_permissions = overview_role.get("permissions") or {}
-        for article in await knowledge_base_service.list_articles_for_context(
+        articles = await knowledge_base_service.list_articles_for_context(
             await knowledge_base_service.build_access_context(current_user), include_unpublished=True, include_permissions=True
-        ):
+        )
+        article_roles = await customer_content_audience_repo.list_role_ids_for_records(
+            company_id, "knowledge_base", [article["id"] for article in articles]
+        )
+        for article in articles:
             company_ids = article.get("allowed_company_ids") or article.get("company_admin_ids") or []
             if company_id in company_ids:
-                granted = role_id in await customer_content_audience_repo.list_role_ids(company_id, "knowledge_base", int(article["id"]))
+                granted = role_id in article_roles.get(int(article["id"]), [])
                 overview.append({"type": "Article / runbook", "title": article["title"], "published": bool(article["is_published"]), "allowed": granted and content_permissions.get("content.knowledge_base") in {"read", "write"}})
-        for asset in await assets_repo.list_company_assets(company_id):
-            granted = role_id in await customer_content_audience_repo.list_role_ids(company_id, "asset", int(asset["id"]))
+        company_assets = await assets_repo.list_company_assets(company_id)
+        asset_roles = await customer_content_audience_repo.list_role_ids_for_records(
+            company_id, "asset", [asset["id"] for asset in company_assets]
+        )
+        for asset in company_assets:
+            granted = role_id in asset_roles.get(int(asset["id"]), [])
             overview.append({"type": "Asset", "title": asset.get("name") or f"Asset {asset['id']}", "published": bool(asset.get("customer_visible")), "allowed": granted and content_permissions.get("content.assets") in {"read", "write"}})
     extra = {
         "title": "Role management",
@@ -13248,7 +13328,6 @@ async def _render_ticket_detail(
     asset_options: list[dict[str, Any]] = []
     if ticket_company_id is not None:
         company_assets = await assets_repo.list_company_assets(ticket_company_id)
-        await asset_presence.apply_tray_presence(company_assets, fields=("status", "last_user"))
         company_asset_ids: list[int] = []
         for asset_row in company_assets:
             try:
@@ -13258,6 +13337,9 @@ async def _render_ticket_detail(
         from app.repositories import tray as tray_repo
 
         tray_devices_by_asset = await tray_repo.list_active_devices_by_asset_ids(company_asset_ids)
+        await asset_presence.apply_tray_presence(
+            company_assets, fields=("status", "last_user"), devices=tray_devices_by_asset,
+        )
 
         def _format_asset_label(asset_row: Mapping[str, Any]) -> str:
             asset_name = str(asset_row.get("name") or "").strip() or "Asset"

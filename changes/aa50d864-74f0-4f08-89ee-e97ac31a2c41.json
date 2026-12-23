@@ -1,0 +1,7 @@
+{
+  "guid": "aa50d864-74f0-4f08-89ee-e97ac31a2c41",
+  "occurred_at": "2026-12-22T23:10Z",
+  "change_type": "Improvement",
+  "summary": "Pages with long lists, such as assets, staff, users and webhooks, are now 30 to 50% smaller to download.",
+  "content_hash": "6b4f1db60a07ca483ed639653929e1c3115ccb58eb18aa2b8c75898feae67644"
+}

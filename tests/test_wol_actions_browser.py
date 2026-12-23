@@ -42,9 +42,12 @@ def _markup(location):
         source = (templates / "assets/index.html").read_text()
         source = source.split("{% block content %}", 1)[1].split("{% endblock %}", 1)[0]
         source = ('{% from "macros/header.html" import page_header_overflow with context %}'
+                  '{% from "macros/tables.html" import pagination %}'
                   '{% import "assets/_action_icons.html" as action_icons %}' + source)
     return env.from_string(source).render(
         asset=asset, assets=[asset], has_assets=True, columns=[], stats={}, rmm=None,
+        asset_paging={"first": 1, "last": 1, "total": 1, "page": 1, "total_pages": 1}, asset_filters={},
+        asset_filter_options={},
         is_super_admin=True, can_edit=True, can_write_assets=True, can_wake=True,
         customer_safe=False, asset_display_name="Offline PC",
     )

@@ -35,17 +35,16 @@ def _main():
     return main_module
 
 
-def _write_pdf(html: str, base_url: str) -> bytes:
+async def _write_pdf(html: str, base_url: str) -> bytes:
     try:
-        from weasyprint import HTML  # type: ignore
-        from app.services.pdf_rendering import pdf_url_fetcher
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - environment dependent
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="PDF export is temporarily unavailable.",
         ) from exc
 
-    return HTML(string=html, base_url=base_url, url_fetcher=pdf_url_fetcher(base_url)).write_pdf()
+    return await render_pdf(html, base_url=base_url)
 
 
 @router.get("/knowledge-base", response_class=HTMLResponse)
@@ -128,7 +127,7 @@ async def knowledge_base_article_pdf(request: Request, slug: str) -> Response:
         kb_article=article,
         generated_at=datetime.now(timezone.utc),
     )
-    pdf_bytes = _write_pdf(rendered_html, str(request.base_url))
+    pdf_bytes = await _write_pdf(rendered_html, str(request.base_url))
     company_id = next(iter(access_context.memberships), None)
     await audit_service.record(
         action="knowledge_base.article.export", request=request,

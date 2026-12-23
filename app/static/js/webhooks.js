@@ -181,8 +181,12 @@
     }
     const hasRows = Boolean(table.querySelector('tbody tr[data-event-id]'));
     if (!hasRows) {
+      if (document.querySelector('.whm-log nav.pagination')) {
+        // Other pages still hold events, so show the next ones.
+        window.location.reload();
+        return;
+      }
       table.closest('.table-wrapper')?.setAttribute('hidden', '');
-      document.querySelector('[data-pagination="webhooks-table"]')?.setAttribute('hidden', '');
       empty.hidden = false;
     }
   }

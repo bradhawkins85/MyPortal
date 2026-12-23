@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import secrets
 from contextlib import suppress
@@ -17,6 +18,7 @@ from redis.exceptions import RedisError
 from app.core.logging import log_warning
 
 _CHAT_ROOM_TOPIC_PREFIX = "chat:room:"
+_SEND_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(slots=True, frozen=True)
@@ -195,9 +197,7 @@ class RefreshNotifier:
         if room_ids and any(not (access and access.is_privileged) for _, access in targets):
             room_members = await self._resolve_room_members(room_ids)
             redacted = _redacted_chat_payload(payload)
-        attempted = 0
-        delivered = 0
-        dropped = 0
+        deliveries: list[Awaitable[bool]] = []
         for websocket, access in targets:
             outgoing: Mapping[str, Any] | None = payload
             if room_ids and not (access and access.is_privileged):
@@ -206,15 +206,27 @@ class RefreshNotifier:
                     outgoing = redacted
             if outgoing is None:
                 continue
-            attempted += 1
-            try:
-                await websocket.send_json(outgoing)
-                delivered += 1
-            except Exception:
-                dropped += 1
-                async with self._lock:
-                    self._connections.pop(websocket, None)
-        return BroadcastResult(attempted=attempted, delivered=delivered, dropped=dropped)
+            deliveries.append(self._deliver(websocket, outgoing))
+        # Together, so that one slow browser does not hold up the others.
+        results = await asyncio.gather(*deliveries)
+        delivered = sum(results)
+        return BroadcastResult(
+            attempted=len(results), delivered=delivered, dropped=len(results) - delivered
+        )
+
+    async def _deliver(self, websocket: WebSocket, payload: Mapping[str, Any]) -> bool:
+        """Send to one browser, and stop tracking it if it fails or stalls."""
+
+        try:
+            await asyncio.wait_for(websocket.send_json(payload), _SEND_TIMEOUT_SECONDS)
+            return True
+        except Exception:
+            async with self._lock:
+                self._connections.pop(websocket, None)
+            # A stalled browser reconnects once it sees the connection close.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(websocket.close(code=1011), 1)
+            return False
 
     async def broadcast_refresh(
         self,

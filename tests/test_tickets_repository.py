@@ -702,7 +702,10 @@ async def test_mysql_ticket_search_uses_fulltext_index_for_comments(monkeypatch)
 
     await tickets.list_tickets_for_user(5, search="Dynamics 365")
 
-    assert "MATCH (t.subject, t.description, t.external_reference)" in dummy_db.fetch_sql
+    assert "MATCH (ts.subject, ts.description, ts.external_reference)" in dummy_db.fetch_sql
+    # Both indexes are read once; no per-ticket lookup of its replies.
+    assert "t.id IN (SELECT hits.ticket_id FROM (" in dummy_db.fetch_sql
+    assert "EXISTS (SELECT 1 FROM ticket_replies" not in dummy_db.fetch_sql
     assert "MATCH (tr_search.body) AGAINST (%s IN BOOLEAN MODE)" in dummy_db.fetch_sql
     assert dummy_db.fetch_params == (
         5,

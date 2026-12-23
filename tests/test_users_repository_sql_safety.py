@@ -66,7 +66,12 @@ async def test_get_user_by_phone_ignores_empty_normalised_values(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_get_user_by_email_is_case_insensitive_and_trims(monkeypatch):
+@pytest.mark.parametrize(
+    ("sqlite", "comparison"),
+    # MySQL columns ignore case already, and LOWER() would bypass the index.
+    [(True, "LOWER(email) = LOWER(%s)"), (False, "WHERE email = %s")],
+)
+async def test_get_user_by_email_is_case_insensitive_and_trims(monkeypatch, sqlite, comparison):
     captured: dict[str, object] = {}
 
     async def fake_fetch_one(query, params):
@@ -74,13 +79,14 @@ async def test_get_user_by_email_is_case_insensitive_and_trims(monkeypatch):
         captured["params"] = params
         return {"id": 7, "email": "Sender@Example.com"}
 
+    monkeypatch.setattr(users.db, "is_sqlite", lambda: sqlite)
     monkeypatch.setattr(users.db, "fetch_one", fake_fetch_one)
 
     result = await users.get_user_by_email(" sender@example.COM ")
 
     assert result == {"id": 7, "email": "Sender@Example.com"}
     assert captured["params"] == ("sender@example.COM",)
-    assert "LOWER(email) = LOWER(%s)" in captured["query"]
+    assert comparison in captured["query"]
 
 
 @pytest.mark.anyio

@@ -1,0 +1,7 @@
+{
+  "guid": "e3a01182-3c33-4f12-99e1-e09f0dbf9653",
+  "occurred_at": "2026-12-22T23:04Z",
+  "change_type": "Improvement",
+  "summary": "Background jobs now run once across all workers instead of once in each, and one slow browser no longer delays live updates for everyone else.",
+  "content_hash": "30f21760f476fc35f9c472caee329ada333226e8b3f5a1c0ab38dd5acac478d0"
+}

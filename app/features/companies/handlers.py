@@ -398,6 +398,13 @@ async def _build_trello_oauth_context(company_record: dict[str, Any]) -> dict[st
     }
 
 
+def _sorted_by_email(people: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order a staff dropdown by address, with anyone who has none at the end."""
+    return sorted(
+        people, key=lambda person: (not person.get("email"), str(person.get("email") or "").lower())
+    )
+
+
 async def _render_company_edit_page(
     request: Request,
     user: dict[str, Any],
@@ -480,19 +487,20 @@ async def _render_company_edit_page(
 
         staff_directory: dict[int, list[dict[str, Any]]] = {}
         pending_assignments_map: dict[int, list[dict[str, Any]]] = {}
+        managed_ids: list[int] = []
         for managed in managed_companies:
-            raw_id = managed.get("id")
             try:
-                managed_company_id = int(raw_id)
+                managed_ids.append(int(managed.get("id")))
             except (TypeError, ValueError):
                 continue
-            staff_rows = await staff_repo.list_staff_with_users(managed_company_id)
+        staff_by_company = await staff_repo.list_staff_with_users_by_company(managed_ids)
+        pending_by_company = await pending_staff_access_repo.list_assignments_by_company(
+            managed_ids
+        )
+        for managed_company_id in managed_ids:
+            staff_rows = staff_by_company.get(managed_company_id, [])
             staff_directory[managed_company_id] = staff_rows
-            pending_assignments = (
-                await pending_staff_access_repo.list_assignments_for_company(
-                    managed_company_id
-                )
-            )
+            pending_assignments = pending_by_company.get(managed_company_id, [])
             pending_assignments_map[managed_company_id] = pending_assignments
             pending_lookup = {
                 entry.get("staff_id"): entry
@@ -1003,7 +1011,7 @@ async def _render_company_edit_page(
                 raise
         # Get all staff for this company for the dropdown
         try:
-            company_staff = await staff_repo.list_staff(company_id)
+            company_staff = _sorted_by_email(await staff_repo.list_staff(company_id))
         except RuntimeError as exc:  # pragma: no cover - defensive guard for tests
             if "Database pool not initialised" in str(exc):
                 company_staff = []
@@ -1762,8 +1770,7 @@ async def admin_assign_user_to_company(request: Request):
             await job_title_access_repo.delete_rule(company_id, job_title)
             new_value = None
         else:
-            staff_rows = await staff_repo.list_staff(company_id)
-            available_titles = {str(row.get("job_title") or "").strip().lower() for row in staff_rows}
+            available_titles = {title.lower() for title in await staff_repo.list_company_job_titles(company_id)}
             if len(job_title) > 255 or (job_title.lower() not in available_titles and previous is None):
                 return await _assign_error("Select a job title from this company's staff.", status.HTTP_400_BAD_REQUEST)
             try:

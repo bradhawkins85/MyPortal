@@ -8108,6 +8108,9 @@ async def run_best_practices(
     scc_token: str | None = None
     scc_tenant_id: str | None = None
 
+    # The company's own email domains, loaded for the first check that needs them
+    email_domains: list[str] | None = None
+
     # Cache for CIS batch group results: group_name → {check_id: result_dict}
     cis_group_cache: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -8169,9 +8172,10 @@ async def run_best_practices(
                     if exo_token is None:
                         exo_token, exo_tenant_id = await _acquire_exo_access_token(company_id)
                     if bp.get("uses_company_email_domains"):
-                        email_domains = (
-                            await companies_repo.get_email_domains_for_company(company_id)
-                        )
+                        if email_domains is None:
+                            email_domains = await companies_repo.get_email_domains_for_company(
+                                company_id
+                            )
                         raw = await _call_check_with_retry(
                             lambda r=runner: r(  # type: ignore[call-arg,misc]
                                 exo_token, exo_tenant_id, email_domains
@@ -8213,7 +8217,10 @@ async def run_best_practices(
                             check_id=check_id,
                         )
                     elif bp.get("uses_company_email_domains"):
-                        email_domains = await companies_repo.get_email_domains_for_company(company_id)
+                        if email_domains is None:
+                            email_domains = await companies_repo.get_email_domains_for_company(
+                                company_id
+                            )
                         raw = await _call_check_with_retry(
                             lambda r=runner: r(graph_token, email_domains),  # type: ignore[call-arg,misc]
                             company_id=company_id,

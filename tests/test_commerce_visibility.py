@@ -148,7 +148,7 @@ async def test_portal_lists_and_totals_only_include_visible_records(monkeypatch,
     else:
         monkeypatch.setattr(module.shop_repo, "list_" + kind[:-1] + "_summaries", AsyncMock(return_value=records(kind)))
     if kind == "quotes":
-        monkeypatch.setattr(module.user_repo, "get_user_by_id", AsyncMock(return_value={"email": "user@example.com"}))
+        monkeypatch.setattr(module.user_repo, "list_user_labels_by_ids", AsyncMock(return_value=[{"id": 5, "email": "user@example.com"}]))
     kwargs = {} if kind == "invoices" else {"status_filter": None}
     if kind == "orders":
         kwargs["shipping_filter"] = None

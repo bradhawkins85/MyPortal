@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +19,11 @@ async def prepare(upload: UploadFile, company_id: int, asset_id: int) -> dict[st
     await upload.close()
     if len(data) > MAX_BYTES:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Photo exceeds the 15 MB limit.")
+    # Decoding and resizing a large photo takes long enough to hold up other requests.
+    return await asyncio.to_thread(_store, data, company_id, asset_id)
+
+
+def _store(data: bytes, company_id: int, asset_id: int) -> dict[str, object]:
     try:
         with Image.open(BytesIO(data)) as source:
             if source.format not in FORMATS:

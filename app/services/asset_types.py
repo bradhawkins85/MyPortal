@@ -176,16 +176,26 @@ def match_text(value: Any) -> str | None:
     The longest matching alias wins, so "wireless access point" beats
     "access point" beats "point", and "virtual server" beats "server".
     """
-    text = _words(value)
+    return _match_words(_words(value))
+
+
+@lru_cache(maxsize=1)
+def _alias_words() -> tuple[tuple[str, str], ...]:
+    """Every alias in matching form with its catalogue key, longest first."""
+    pairs = [
+        (_words(alias), item.key)
+        for item in ASSET_TYPES
+        for alias in (item.key.replace("_", " "), item.label, *item.aliases)
+    ]
+    # The sort is stable, so equally long aliases keep catalogue order.
+    return tuple(sorted((pair for pair in pairs if pair[0].strip()), key=lambda pair: -len(pair[0])))
+
+
+@lru_cache(maxsize=2048)
+def _match_words(text: str) -> str | None:
     if not text.strip():
         return None
-    best: tuple[int, str] | None = None
-    for item in ASSET_TYPES:
-        for alias in (item.key.replace("_", " "), item.label, *item.aliases):
-            words = _words(alias)
-            if words.strip() and words in text and (best is None or len(words) > best[0]):
-                best = (len(words), item.key)
-    return best[1] if best else None
+    return next((key for words, key in _alias_words() if words in text), None)
 
 
 _DESKTOP_OS = re.compile(r"\b(windows|mac ?os|os x|ubuntu|debian|fedora|linux|chrome ?os)\b", re.I)

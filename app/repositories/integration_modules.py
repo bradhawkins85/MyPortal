@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 
 ModuleRecord = dict[str, Any]
 
@@ -50,6 +51,7 @@ def _normalise_module(row: dict[str, Any]) -> ModuleRecord:
     return record
 
 
+@cached_per_request
 async def list_modules() -> list[ModuleRecord]:
     rows = await db.fetch_all(
         """
@@ -61,6 +63,7 @@ async def list_modules() -> list[ModuleRecord]:
     return [_normalise_module(row) for row in rows]
 
 
+@cached_per_request
 async def get_module(slug: str) -> ModuleRecord | None:
     row = await db.fetch_one(
         "SELECT * FROM integration_modules WHERE slug = %s",

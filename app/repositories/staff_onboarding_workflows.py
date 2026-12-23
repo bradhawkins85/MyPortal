@@ -52,7 +52,7 @@ def _normalise_execution(row: dict[str, Any] | None) -> dict[str, Any] | None:
     return record
 
 
-_EXECUTION_STATE_ORDER = {
+EXECUTION_STATE_ORDER = {
     "provisioning": 0,
     "offboarding_in_progress": 0,
     "requested": 0,
@@ -71,7 +71,7 @@ def _most_relevant_execution(executions: list[dict[str, Any]]) -> dict[str, Any]
     return min(
         executions,
         key=lambda item: (
-            _EXECUTION_STATE_ORDER.get(str(item.get("state") or ""), 4),
+            EXECUTION_STATE_ORDER.get(str(item.get("state") or ""), 4),
             -int(item.get("id") or 0),
         ),
     )
@@ -405,15 +405,11 @@ async def list_executions_for_staff_ids(staff_ids: Iterable[int]) -> dict[int, d
     ids = [int(item) for item in staff_ids]
     if not ids:
         return {}
-    ids_csv = ",".join(str(item) for item in ids)
     rows = await db.fetch_all(
-        """
-        SELECT *
-        FROM staff_onboarding_workflow_executions
-        WHERE FIND_IN_SET(staff_id, %s) > 0
-        ORDER BY requested_at DESC, id DESC
-        """,
-        (ids_csv,),
+        "SELECT * FROM staff_onboarding_workflow_executions "  # nosec B608
+        "WHERE staff_id IN (" + ", ".join(["?"] * len(ids)) + ") "
+        "ORDER BY requested_at DESC, id DESC",
+        tuple(ids),
     )
     latest: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
@@ -997,15 +993,11 @@ async def list_step_logs_for_execution_ids(
     ids = [int(item) for item in execution_ids]
     if not ids:
         return {}
-    ids_csv = ",".join(str(item) for item in ids)
     rows = await db.fetch_all(
-        """
-        SELECT *
-        FROM staff_onboarding_workflow_step_logs
-        WHERE FIND_IN_SET(execution_id, %s) > 0
-        ORDER BY started_at ASC, id ASC
-        """,
-        (ids_csv,),
+        "SELECT * FROM staff_onboarding_workflow_step_logs "  # nosec B608
+        "WHERE execution_id IN (" + ", ".join(["?"] * len(ids)) + ") "
+        "ORDER BY started_at ASC, id ASC",
+        tuple(ids),
     )
     mapped: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
@@ -1147,15 +1139,11 @@ async def list_external_checkpoints_for_execution_ids(
     ids = [int(item) for item in execution_ids]
     if not ids:
         return {}
-    ids_csv = ",".join(str(item) for item in ids)
     rows = await db.fetch_all(
-        """
-        SELECT *
-        FROM staff_onboarding_external_checkpoints
-        WHERE FIND_IN_SET(execution_id, %s) > 0
-        ORDER BY created_at ASC, id ASC
-        """,
-        (ids_csv,),
+        "SELECT * FROM staff_onboarding_external_checkpoints "  # nosec B608
+        "WHERE execution_id IN (" + ", ".join(["?"] * len(ids)) + ") "
+        "ORDER BY created_at ASC, id ASC",
+        tuple(ids),
     )
     mapped: dict[int, list[dict[str, Any]]] = {}
     for row in rows:

@@ -124,14 +124,51 @@ def test_redirects_are_not_followed():
     )
 
 
-def test_every_weasyprint_call_site_uses_the_safe_fetcher():
+def test_only_the_shared_renderer_uses_weasyprint():
+    """Every PDF goes through render_pdf: safe fetcher, off the main thread, loaded on demand."""
+    import re
     from pathlib import Path
 
     root = Path(pdf_rendering.__file__).resolve().parents[1]
     offenders = []
     for path in root.rglob("*.py"):
+        if path == Path(pdf_rendering.__file__).resolve():
+            continue
         text = path.read_text(encoding="utf-8")
         for line_number, line in enumerate(text.splitlines(), start=1):
-            if "HTML(string=" in line and "url_fetcher=" not in line:
+            eager = re.match(r"from app\.services(\.pdf_rendering)? import .*(pdf_rendering|render_pdf)", line)
+            if re.search(r"^\s*(from|import) weasyprint", line) or eager:
                 offenders.append(f"{path.relative_to(root)}:{line_number}")
     assert offenders == []
+
+
+@pytest.mark.asyncio
+async def test_rendering_does_not_hold_up_other_work(monkeypatch):
+    import asyncio
+    import threading
+
+    release = threading.Event()
+    calls = {}
+
+    class SlowHTML:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+        def write_pdf(self):
+            assert release.wait(5)
+            return b"%PDF-slow"
+
+    monkeypatch.setattr(pdf_rendering, "HTML", SlowHTML)
+    task = asyncio.create_task(pdf_rendering.render_pdf("<p>Hi</p>", base_url="https://portal.example"))
+    await asyncio.sleep(0.05)
+    assert not task.done()  # The loop is still running while the PDF is being made.
+    release.set()
+
+    assert await task == b"%PDF-slow"
+    assert calls["string"] == "<p>Hi</p>"
+    assert isinstance(calls["url_fetcher"], pdf_rendering.SafePdfUrlFetcher)
+
+
+@pytest.mark.asyncio
+async def test_render_pdf_returns_a_pdf():
+    assert (await pdf_rendering.render_pdf("<p>Hi</p>")).startswith(b"%PDF")

@@ -1,0 +1,7 @@
+{
+  "guid": "a937c29f-2607-411e-8662-58458b1172f0",
+  "occurred_at": "2026-12-23T00:09Z",
+  "change_type": "Improvement",
+  "summary": "The Assets list now loads one page at a time, so it opens much faster for companies with many devices. Search, sorting and the new type, status and RMM agent filters cover every asset, and Select all covers the page shown.",
+  "content_hash": "ab2744bec095dcfa279da20c377bcd8b6f976f0317b70b227a9dd05b8d2a9270"
+}

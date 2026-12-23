@@ -610,7 +610,7 @@ async def render_preview(
 
 
 async def list_preview_staff(company_id: int) -> list[dict[str, Any]]:
-    rows = await staff_repo.list_staff(company_id, enabled=True, exclude_ex_staff=True, page_size=200)
+    rows = await staff_repo.list_staff(company_id, enabled=True, exclude_ex_staff=True)
     options: list[dict[str, Any]] = []
     for row in rows:
         options.append(
@@ -623,7 +623,7 @@ async def list_preview_staff(company_id: int) -> list[dict[str, Any]]:
                 "email": str(row.get("email") or "").strip(),
             }
         )
-    return options
+    return sorted(options, key=lambda option: option["label"].casefold())
 
 
 async def list_variable_suggestions(company_id: int) -> list[str]:
@@ -668,7 +668,7 @@ async def with_custom_fields(company_id: int, staff: dict[str, Any]) -> dict[str
 
 async def list_targeting_fields(company_id: int) -> list[dict[str, Any]]:
     """Fields offered by the targeting editor, with value suggestions."""
-    staff_rows = await staff_repo.list_staff(company_id, enabled=True, exclude_ex_staff=True, page_size=500)
+    staff_rows = await staff_repo.list_staff(company_id, enabled=True, exclude_ex_staff=True)
     domains = await companies_repo.get_email_domains_for_company(company_id)
     definitions = await staff_custom_fields_repo.list_field_definitions(company_id)
 

@@ -17,19 +17,23 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
 from jinja2 import Environment, BaseLoader, select_autoescape
-try:  # pragma: no cover - import guard for optional dependency
-    from weasyprint import HTML
-    from app.services.pdf_rendering import pdf_url_fetcher
-except (ImportError, OSError) as exc:  # pragma: no cover - executed only when missing deps
-    HTML = None  # type: ignore[assignment]
-    _WEASYPRINT_IMPORT_ERROR = exc
-else:
-    _WEASYPRINT_IMPORT_ERROR = None
 
 from app.repositories import bc3 as bc_repo
 from app.repositories import audit_logs as audit_log_repo
 from app.repositories import bcp as bcp_repo
 from app.repositories import users as user_repo
+
+
+async def _write_pdf(html: str) -> bytes:
+    try:
+        from app.services.pdf_rendering import render_pdf
+    except (ImportError, OSError) as exc:  # pragma: no cover - depends on system configuration
+        raise RuntimeError(
+            "PDF export requires WeasyPrint and its native dependencies (libpango and libpangocairo). "
+            "Install the system packages documented at "
+            "https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation"
+        ) from exc
+    return await render_pdf(html)
 
 
 # ============================================================================
@@ -362,13 +366,6 @@ async def export_to_pdf(
     Raises:
         ValueError: If plan or version not found
     """
-    if HTML is None:  # pragma: no cover - depends on system configuration
-        raise RuntimeError(
-            "PDF export requires WeasyPrint and its native dependencies (libpango and libpangocairo). "
-            "Install the system packages documented at "
-            "https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation"
-        ) from _WEASYPRINT_IMPORT_ERROR
-
     # Fetch plan and version data
     plan = await bc_repo.get_plan_by_id(plan_id)
     if not plan:
@@ -421,10 +418,8 @@ async def export_to_pdf(
     )
     
     # Convert HTML to PDF using WeasyPrint
-    pdf_buffer = io.BytesIO()
-    HTML(string=html_content, url_fetcher=pdf_url_fetcher()).write_pdf(pdf_buffer)
-    pdf_buffer.seek(0)
-    
+    pdf_buffer = io.BytesIO(await _write_pdf(html_content))
+
     return pdf_buffer, content_hash
 
 
@@ -457,13 +452,6 @@ async def export_bcp_to_pdf(
         ValueError: If plan not found
         RuntimeError: If WeasyPrint not available
     """
-    if HTML is None:  # pragma: no cover - depends on system configuration
-        raise RuntimeError(
-            "PDF export requires WeasyPrint and its native dependencies (libpango and libpangocairo). "
-            "Install the system packages documented at "
-            "https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation"
-        ) from _WEASYPRINT_IMPORT_ERROR
-
     # Fetch plan data
     plan = await bcp_repo.get_plan_by_id(plan_id)
     if not plan:
@@ -479,10 +467,8 @@ async def export_bcp_to_pdf(
     html_content = _render_bcp_pdf_html(plan, data)
     
     # Convert HTML to PDF using WeasyPrint
-    pdf_buffer = io.BytesIO()
-    HTML(string=html_content, url_fetcher=pdf_url_fetcher()).write_pdf(pdf_buffer)
-    pdf_buffer.seek(0)
-    
+    pdf_buffer = io.BytesIO(await _write_pdf(html_content))
+
     return pdf_buffer, content_hash
 
 

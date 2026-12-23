@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 
 
 async def list_user_permissions(user_id: int, company_id: int) -> list[str]:
@@ -18,6 +19,41 @@ async def list_user_permissions(user_id: int, company_id: int) -> list[str]:
         (user_id, company_id),
     )
     return [row["permission"] for row in rows]
+
+
+@cached_per_request
+async def list_permissions_by_company(user_id: int) -> dict[int, list[str]]:
+    """Get every permission directly assigned to a user, keyed by company."""
+    rows = await db.fetch_all(
+        """
+        SELECT company_id, permission
+        FROM user_permissions
+        WHERE user_id = %s
+        ORDER BY company_id, permission
+        """,
+        (user_id,),
+    )
+    grouped: dict[int, list[str]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["company_id"]), []).append(row["permission"])
+    return grouped
+
+
+async def list_company_permissions_by_user(company_id: int) -> dict[int, list[str]]:
+    """Get every permission directly assigned in a company, keyed by user."""
+    rows = await db.fetch_all(
+        """
+        SELECT user_id, permission
+        FROM user_permissions
+        WHERE company_id = %s
+        ORDER BY user_id, permission
+        """,
+        (company_id,),
+    )
+    grouped: dict[int, list[str]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["user_id"]), []).append(row["permission"])
+    return grouped
 
 
 async def get_user_permission(user_id: int, company_id: int, permission: str) -> Optional[dict[str, Any]]:
