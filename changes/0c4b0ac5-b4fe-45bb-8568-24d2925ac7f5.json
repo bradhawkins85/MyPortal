@@ -1,0 +1,7 @@
+{
+  "guid": "0c4b0ac5-b4fe-45bb-8568-24d2925ac7f5",
+  "occurred_at": "2026-12-23T07:54Z",
+  "change_type": "Feature",
+  "summary": "Add a banner and an icon for each company under Edit company, Branding; the icon also appears on that company's staff contacts in Unifi Talk.",
+  "content_hash": "d4ced3b13748b4d7d1923a8ffd8e59767b38da2c9a3a2369fcfe3cde5db01b51"
+}
