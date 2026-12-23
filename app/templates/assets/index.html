@@ -20,6 +20,8 @@
         <input type="search" id="asset-search" class="form-input page-header-toolbar__search" name="q" value="{{ asset_filters.q or '' }}" placeholder="Search assets" title="Looks in every column you can choose, on all pages" />
         <input type="hidden" name="sort" value="{{ asset_sort.key }}" />
         <input type="hidden" name="order" value="{{ asset_sort.order }}" />
+        {#- The filters set in the column headings (tables.js). -#}
+        <input type="hidden" id="asset-column-filters" name="filters" value="{{ asset_filters.filters or '' }}" autocomplete="off" />
         <button type="submit" class="button button--ghost button--compact">Search</button>
       </form>
       {% if can_export_assets %}
@@ -154,7 +156,7 @@
           <label class="visually-hidden" for="asset-agent-filter">RMM agent</label>
           <select form="asset-filter-form" class="form-input page-header-toolbar__select" id="asset-agent-filter" name="rmm_agent" data-submit-on-change>
             <option value="">Any RMM agent</option>
-            {% for value, label in [("connected", "Agent connected"), ("offline", "Agent offline"), ("missing", "No agent")] if value in asset_filter_options.rmm_agent %}
+            {% for value, label in [("connected", "Agent online"), ("stale", "Agent stale"), ("offline", "Agent offline"), ("missing", "Agent not installed")] if value in asset_filter_options.rmm_agent %}
               <option value="{{ value }}" {% if asset_filters.rmm_agent == value %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>
@@ -169,7 +171,7 @@
       </div>
     </div>
     <div class="table-wrapper">
-      <table class="table table--stack-mobile" id="assets-table" data-table data-table-id="assets" data-table-server-side>
+      <table class="table table--stack-mobile" id="assets-table" data-table data-table-id="assets" data-table-server-side data-table-server-filters="asset-column-filters">
         <thead>
           <tr>
             {% if can_bulk_actions %}
@@ -179,9 +181,12 @@
             {% endif %}
             {% for column in columns %}
               {% set mobile_priority = column.priority %}
+              {% set column_filter = (asset_column_filters or {}).get(column.key) %}
               <th
                 scope="col"
                 data-column="{{ column.key }}"
+                data-column-key="{{ column.key }}"
+                {% if column_filter %}data-filter-label="{{ column.label }}" data-filter-type="{{ column_filter.type }}"{% if column_filter.type == 'multi' %} data-filter-options="multiple" data-filter-values='{{ column_filter["values"] | tojson }}'{% endif %}{% else %}data-column-filter-disabled{% endif %}
                 {% if mobile_priority %}data-mobile-priority="{{ mobile_priority }}"{% endif %}
                 {{ sort_state(column.key, asset_sort) }}
               >
@@ -224,7 +229,7 @@
                     {% if asset.tags %}{{ tag_list(asset.tags, compact=true, label="Tags on " ~ (asset.name or 'this asset')) }}{% else %}<span class="text-muted">—</span>{% endif %}
                   </td>
                 {% elif key == 'rmm_agent' %}
-                  <td data-label="{{ column.label }}" data-column="{{ key }}" data-value="{{ {'connected': 2, 'offline': 1}.get(value, 0) }}">
+                  <td data-label="{{ column.label }}" data-column="{{ key }}" data-value="{{ {'connected': 3, 'offline': 2, 'stale': 1}.get(value, 0) }}">
                     {{ rmm_ui.agent_indicator(value) }}
                     {% if asset.rmm_install %}<a class="rmm-install-latest status status--{{ asset.rmm_install.variant }}" href="/assets/{{ asset.id }}#scripts" title="{{ asset.rmm_install.reason or asset.rmm_install.label }}">Install: {{ asset.rmm_install.label | lower }}</a>{% endif %}
                   </td>

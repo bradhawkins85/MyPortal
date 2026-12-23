@@ -14,16 +14,17 @@ Asset = Mapping[str, Any]
 RMM_AGENT_LABELS = {
     "connected": "RMM agent connected",
     "offline": "RMM agent installed but not connected",
+    "stale": "RMM agent stale: not connected for over 14 days",
     "missing": "RMM agent not installed",
 }
-_RMM_AGENT_RANKS = {"missing": 0, "offline": 1, "connected": 2}
+_RMM_AGENT_RANKS = {"missing": 0, "stale": 1, "offline": 2, "connected": 3}
 # Columns that keep the value to sort by under a name of their own.
 _SORT_VALUE_KEYS = {"warranty_end_date": "warranty_end_sort"}
 # Filter name in the address, and the column it narrows.
 FILTER_COLUMNS = {"asset_type": "type", "asset_status": "status", "rmm_agent": "rmm_agent"}
 
 
-def _text(asset: Asset, key: str) -> str:
+def shown_text(asset: Asset, key: str) -> str:
     """What a column shows, as text."""
     value = asset.get(key)
     if value is None or isinstance(value, bool):
@@ -45,7 +46,7 @@ def search(assets: Sequence[Asset], columns: Sequence[Mapping[str, Any]], query:
     keys = [column["key"] for column in columns]
 
     def matches(asset: Asset) -> bool:
-        shown = "\n".join(_text(asset, key) for key in keys).casefold()
+        shown = "\n".join(shown_text(asset, key) for key in keys).casefold()
         return all(word in shown for word in words)
 
     return [asset for asset in assets if matches(asset)]
@@ -60,12 +61,12 @@ def filter_options(assets: Sequence[Asset], columns: Sequence[Mapping[str, Any]]
     }
 
 
-def _sort_value(asset: Asset, column: Mapping[str, Any]) -> Any:
+def sort_value(asset: Asset, column: Mapping[str, Any]) -> Any:
     key = column["key"]
     if key == "rmm_agent":
         return _RMM_AGENT_RANKS.get(asset.get(key), 0)
     if column["sort"] not in ("number", "date"):
-        return _text(asset, key).casefold() or None
+        return shown_text(asset, key).casefold() or None
     value = asset.get(_SORT_VALUE_KEYS.get(key, f"{key}_sort"), asset.get(key))
     if value is None or value == "":
         return None
@@ -80,8 +81,8 @@ def _sort_value(asset: Asset, column: Mapping[str, Any]) -> Any:
 def sort(assets: Sequence[Asset], column: Mapping[str, Any], *, descending: bool) -> list[Asset]:
     """Sort by one column, by name within equal values, and with blanks last either way."""
     filled, blank = [], []
-    for asset in sorted(assets, key=lambda item: (_text(item, "name").casefold(), item.get("id") or 0)):
-        value = _sort_value(asset, column)
+    for asset in sorted(assets, key=lambda item: (shown_text(item, "name").casefold(), item.get("id") or 0)):
+        value = sort_value(asset, column)
         if value is None:
             blank.append(asset)
         else:

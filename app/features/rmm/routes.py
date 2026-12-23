@@ -34,7 +34,7 @@ Agent side (``Authorization: Bearer`` token):
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -62,6 +62,7 @@ from app.services import rmm_agent_uninstall
 from app.services import rmm_automation
 from app.services import rmm_checks
 from app.services import rmm_commands
+from app.services import rmm_findings
 from app.services import rmm_live
 from app.services import rmm_remote_control
 from app.services import rmm_script_parser as parser
@@ -266,7 +267,9 @@ async def company_agent_details(company_id: int) -> dict[int, dict[str, Any]]:
     agents = await rmm_repo.list_company_asset_agents(company_id)
     return {
         asset_id: {
-            "state": rmm_scripts.agent_state(agent),
+            "state": rmm_scripts.agent_list_state(
+                agent, stale_after=timedelta(days=rmm_findings.STALE_AGENT_DAYS)
+            ),
             "version": agent.get("agent_version"),
             "os": str(agent.get("os") or "").lower(),
             "command_languages": rmm_commands.languages_for(agent),

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
 from app.core.logging import log_info, log_warning
-from app.features.assets import list_view
+from app.features.assets import column_filters, list_view
 from app.repositories import asset_column_restrictions as asset_column_restrictions_repo
 from app.repositories import asset_custom_fields as asset_custom_fields_repo
 from app.repositories import assets as asset_repo
@@ -343,6 +343,7 @@ async def assets_page(
     asset_type: str = "",
     asset_status: str = "",
     rmm_agent: str = "",
+    filters: str = "",
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
     sort: str = "name",
@@ -764,18 +765,20 @@ async def assets_page(
     }
     filter_options = list_view.filter_options(prepared, all_columns)
     submitted = {"asset_type": asset_type, "asset_status": asset_status, "rmm_agent": rmm_agent}
-    filters = {
+    chosen = {
         name: value for name, value in submitted.items()
         if value in filter_options[list_view.FILTER_COLUMNS[name]]
     }
+    heading_filters = column_filters.parse(filters, all_columns)
     query = q.strip()
     matching = [
         asset for asset in list_view.search(prepared, all_columns, query)
-        if all(asset.get(list_view.FILTER_COLUMNS[name]) == value for name, value in filters.items())
+        if all(asset.get(list_view.FILTER_COLUMNS[name]) == value for name, value in chosen.items())
     ]
+    matching = column_filters.apply(matching, all_columns, heading_filters)
     columns_by_key = {column["key"]: column for column in all_columns}
     listing = ListPage(
-        "/assets", filters={"q": query, **filters}, sorts=columns_by_key, sort=sort, order=order,
+        "/assets", filters={"q": query, **chosen, "filters": column_filters.serialise(heading_filters)}, sorts=columns_by_key, sort=sort, order=order,
         default_sort="name", page=page, page_size=page_size, total=len(matching),
     )
     window = listing.window
@@ -791,6 +794,7 @@ async def assets_page(
         "asset_sort": listing.sorting,
         "asset_filters": listing.filters,
         "asset_filter_options": filter_options,
+        "asset_column_filters": column_filters.describe(prepared, all_columns),
         "columns": all_columns,
         "default_columns": _DEFAULT_ASSET_COLUMNS,
         "company": company,

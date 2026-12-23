@@ -1323,23 +1323,43 @@ def mark_run_next(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return runs
 
 
-def agent_state(agent: Mapping[str, Any] | None, *, now: datetime | None = None) -> str:
-    """``connected``, ``offline`` (installed, not polling) or ``missing`` (no RMM agent)."""
+def _agent_last_seen(agent: Mapping[str, Any]) -> datetime | None:
+    """When the agent last checked in, as naive UTC."""
 
-    if not agent:
-        return "missing"
     last_seen = agent.get("last_seen_utc")
     if isinstance(last_seen, str):
         try:
             last_seen = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
         except ValueError:
-            last_seen = None
+            return None
     if not isinstance(last_seen, datetime):
-        return "offline"
+        return None
     if last_seen.tzinfo is not None:
         last_seen = last_seen.astimezone(timezone.utc).replace(tzinfo=None)
+    return last_seen
+
+
+def agent_state(agent: Mapping[str, Any] | None, *, now: datetime | None = None) -> str:
+    """``connected``, ``offline`` (installed, not polling) or ``missing`` (no RMM agent)."""
+
+    if not agent:
+        return "missing"
+    last_seen = _agent_last_seen(agent)
+    if last_seen is None:
+        return "offline"
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     return "connected" if now - last_seen <= AGENT_CONNECTED_WINDOW else "offline"
+
+
+def agent_list_state(
+    agent: Mapping[str, Any] | None, *, stale_after: timedelta, now: datetime | None = None
+) -> str:
+    """``agent_state``, with ``stale`` for an agent that has been silent for longer than ``stale_after``."""
+
+    state = agent_state(agent, now=now)
+    last_seen = _agent_last_seen(agent) if agent and state == "offline" else None
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    return "stale" if last_seen and now - last_seen > stale_after else state
 
 
 async def claim_jobs(agent: Mapping[str, Any]) -> list[dict[str, Any]]:

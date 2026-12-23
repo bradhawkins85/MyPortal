@@ -729,7 +729,13 @@ can see, make every filter a field of the toolbar's GET form, and use the
 `sort_header`, `sort_state` and `pagination` macros, fed by `ListPage` from
 `app/core/list_page.py`. Settle ties in the `ORDER BY` with the id so rows are
 never repeated or skipped between pages. Row actions that reload the page
-should return to the same page, search and order. Copy
+should return to the same page, search and order. For column
+filters on such a table, name the form's hidden field in
+`data-table-server-filters`, give each heading `data-filter-label`,
+`data-filter-type` and (for a pick list) `data-filter-options="multiple"` with
+every choice in `data-filter-values`, and apply the submitted JSON on the server
+as `app/features/assets/column_filters.py` does. A column with a fixed set of
+values must offer them by name ("Online", "Yes"), never as stored numbers. Copy
 `app/templates/admin/webhooks.html`, or `app/templates/admin/users.html` when
 rows have form actions.
 When columns show values worked out in Python, narrow the finished rows instead

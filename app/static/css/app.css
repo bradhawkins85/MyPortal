@@ -13078,6 +13078,11 @@ a.service-card__ai-icon:hover {
   color: var(--color-warning, #d97706);
 }
 
+.rmm-agent-indicator--stale {
+  border: 2px dashed var(--color-text-muted);
+  color: var(--color-text-muted);
+}
+
 .rmm-agent-indicator--missing {
   color: var(--color-danger, #dc2626);
 }

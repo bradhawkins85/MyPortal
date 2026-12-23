@@ -176,6 +176,11 @@
       }
     });
 
+    // The bar of active column filters marks the ones on hidden columns.
+    function announceColumns() {
+      table.dispatchEvent(new CustomEvent('table:columns-changed'));
+    }
+
     function renderColumns(columns) {
       toggles.forEach((input) => {
         const column = input.dataset.column;
@@ -186,6 +191,7 @@
         input.checked = shouldShow || input.disabled;
         setColumnVisibility(table, column, shouldShow);
       });
+      announceColumns();
     }
 
     const availableColumns = toggles.map((input) => input.dataset.column).filter(Boolean);
@@ -223,6 +229,7 @@
         }
         preference.save(selected);
         setColumnVisibility(table, column, input.checked);
+        announceColumns();
       });
     });
   }
