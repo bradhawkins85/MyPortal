@@ -5,6 +5,7 @@ Tests cover repository functions, Pydantic schemas, and API endpoints.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import AsyncMock
@@ -270,7 +271,7 @@ async def test_create_contact(monkeypatch):
     
     from app.repositories import bc3 as bc_repo
     
-    monkeypatch.setattr("app.repositories.bc3.db.execute", mock_execute)
+    monkeypatch.setattr("app.repositories.bc3.db.execute_returning_lastrowid", mock_execute)
     monkeypatch.setattr("app.repositories.bc3.db.fetch_one", mock_fetch_one)
     
     result = await bc_repo.create_contact(
@@ -355,7 +356,7 @@ async def test_create_vendor(monkeypatch):
     
     from app.repositories import bc3 as bc_repo
     
-    monkeypatch.setattr("app.repositories.bc3.db.execute", mock_execute)
+    monkeypatch.setattr("app.repositories.bc3.db.execute_returning_lastrowid", mock_execute)
     monkeypatch.setattr("app.repositories.bc3.db.fetch_one", mock_fetch_one)
     
     result = await bc_repo.create_vendor(
@@ -394,14 +395,16 @@ async def test_create_process_with_dependencies(monkeypatch):
     }
     
     async def mock_execute(query: str, params: tuple) -> int:
+        # MariaDB keeps JSON as text and refuses a dict.
+        assert json.loads(params[-1]) == dependencies
         return process_data["id"]
     
     async def mock_fetch_one(query: str, params: tuple) -> dict[str, Any]:
-        return process_data
+        return {**process_data, "dependencies_json": json.dumps(dependencies)}
     
     from app.repositories import bc3 as bc_repo
     
-    monkeypatch.setattr("app.repositories.bc3.db.execute", mock_execute)
+    monkeypatch.setattr("app.repositories.bc3.db.execute_returning_lastrowid", mock_execute)
     monkeypatch.setattr("app.repositories.bc3.db.fetch_one", mock_fetch_one)
     
     result = await bc_repo.create_process(

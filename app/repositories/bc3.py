@@ -10,6 +10,21 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.core.database import db
+from app.repositories import company_memberships as membership_repo
+
+_PLAN_READER_PERMISSIONS = frozenset({"bc.viewer", "bc.editor", "bc.approver", "bc.admin"})
+
+
+def _to_json(value: Any) -> Any:
+    """Return the text to store in a JSON column."""
+    return value if value is None or isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _from_json(row: dict[str, Any] | None, column: str) -> dict[str, Any] | None:
+    """Return ``row`` with a JSON column decoded; MariaDB and SQLite return it as text."""
+    if row and isinstance(row.get(column), str):
+        return {**row, column: json.loads(row[column])}
+    return row
 
 
 # ============================================================================
@@ -24,15 +39,12 @@ async def create_template(
 ) -> dict[str, Any]:
     """Create a new BC template."""
 
-    if schema_json is not None and not isinstance(schema_json, str):
-        schema_json = json.dumps(schema_json, ensure_ascii=False)
-
     query = """
         INSERT INTO bc_template (name, version, is_default, schema_json)
         VALUES (%s, %s, %s, %s)
     """
     template_id = await db.execute_returning_lastrowid(
-        query, (name, version, is_default, schema_json)
+        query, (name, version, is_default, _to_json(schema_json))
     )
     return await get_template_by_id(template_id)
 
@@ -44,7 +56,7 @@ async def get_template_by_id(template_id: int) -> dict[str, Any] | None:
         FROM bc_template
         WHERE id = %s
     """
-    return await db.fetch_one(query, (template_id,))
+    return _from_json(await db.fetch_one(query, (template_id,)), "schema_json")
 
 
 async def list_templates(limit: int = 100) -> list[dict[str, Any]]:
@@ -55,7 +67,7 @@ async def list_templates(limit: int = 100) -> list[dict[str, Any]]:
         ORDER BY is_default DESC, created_at DESC
         LIMIT %s
     """
-    return await db.fetch_all(query, (limit,))
+    return [_from_json(row, "schema_json") for row in await db.fetch_all(query, (limit,))]
 
 
 async def get_default_template() -> dict[str, Any] | None:
@@ -66,7 +78,7 @@ async def get_default_template() -> dict[str, Any] | None:
         WHERE is_default = TRUE
         LIMIT 1
     """
-    return await db.fetch_one(query)
+    return _from_json(await db.fetch_one(query), "schema_json")
 
 
 async def update_template(
@@ -90,10 +102,8 @@ async def update_template(
         updates.append("is_default = %s")
         params.append(is_default)
     if schema_json is not None:
-        if not isinstance(schema_json, str):
-            schema_json = json.dumps(schema_json, ensure_ascii=False)
         updates.append("schema_json = %s")
-        params.append(schema_json)
+        params.append(_to_json(schema_json))
     
     if not updates:
         return await get_template_by_id(template_id)
@@ -124,7 +134,7 @@ async def create_plan(
         INSERT INTO bc_plan (org_id, title, status, template_id, owner_user_id)
         VALUES (%s, %s, %s, %s, %s)
     """
-    plan_id = await db.execute(query, (org_id, title, status, template_id, owner_user_id))
+    plan_id = await db.execute_returning_lastrowid(query, (org_id, title, status, template_id, owner_user_id))
     return await get_plan_by_id(plan_id)
 
 
@@ -289,9 +299,9 @@ async def create_version(
         (plan_id, version_number, status, authored_by_user_id, summary_change_note, content_json)
         VALUES (%s, %s, %s, %s, %s, %s)
     """
-    version_id = await db.execute(
+    version_id = await db.execute_returning_lastrowid(
         query,
-        (plan_id, version_number, status, authored_by_user_id, summary_change_note, content_json)
+        (plan_id, version_number, status, authored_by_user_id, summary_change_note, _to_json(content_json))
     )
     return await get_version_by_id(version_id)
 
@@ -305,7 +315,7 @@ async def get_version_by_id(version_id: int) -> dict[str, Any] | None:
         FROM bc_plan_version
         WHERE id = %s
     """
-    return await db.fetch_one(query, (version_id,))
+    return _from_json(await db.fetch_one(query, (version_id,)), "content_json")
 
 
 async def list_plan_versions(plan_id: int) -> list[dict[str, Any]]:
@@ -318,7 +328,7 @@ async def list_plan_versions(plan_id: int) -> list[dict[str, Any]]:
         WHERE plan_id = %s
         ORDER BY version_number DESC
     """
-    return await db.fetch_all(query, (plan_id,))
+    return [_from_json(row, "content_json") for row in await db.fetch_all(query, (plan_id,))]
 
 
 async def get_active_version(plan_id: int) -> dict[str, Any] | None:
@@ -331,7 +341,7 @@ async def get_active_version(plan_id: int) -> dict[str, Any] | None:
         WHERE plan_id = %s AND status = 'active'
         LIMIT 1
     """
-    return await db.fetch_one(query, (plan_id,))
+    return _from_json(await db.fetch_one(query, (plan_id,)), "content_json")
 
 
 async def get_next_version_number(plan_id: int) -> int:
@@ -409,7 +419,7 @@ async def update_version_content(
         SET content_json = %s
         WHERE id = %s
     """
-    await db.execute(query, (content_json, version_id))
+    await db.execute(query, (_to_json(content_json), version_id))
     return await get_version_by_id(version_id)
 
 
@@ -428,7 +438,7 @@ async def create_review(
         INSERT INTO bc_review (plan_id, requested_by_user_id, reviewer_user_id, status, notes)
         VALUES (%s, %s, %s, 'pending', %s)
     """
-    review_id = await db.execute(query, (plan_id, requested_by_user_id, reviewer_user_id, notes))
+    review_id = await db.execute_returning_lastrowid(query, (plan_id, requested_by_user_id, reviewer_user_id, notes))
     return await get_review_by_id(review_id)
 
 
@@ -484,7 +494,7 @@ async def create_acknowledgment(
         INSERT INTO bc_ack (plan_id, user_id, ack_version_number)
         VALUES (%s, %s, %s)
     """
-    ack_id = await db.execute(query, (plan_id, user_id, ack_version_number))
+    ack_id = await db.execute_returning_lastrowid(query, (plan_id, user_id, ack_version_number))
     return await get_acknowledgment_by_id(ack_id)
 
 
@@ -521,79 +531,75 @@ async def get_user_acknowledgment(plan_id: int, user_id: int) -> dict[str, Any] 
     return await db.fetch_one(query, (plan_id, user_id))
 
 
+async def _list_plan_readers(plan_id: int) -> list[dict[str, Any]]:
+    """Return the people who are expected to acknowledge a plan.
+
+    They are the active members of the plan's own company who may read its
+    plans, by role or by a permission given to them there. Super admins are
+    left out, as they typically don't need to acknowledge plans.
+    """
+    people = await db.fetch_all(
+        """
+        SELECT u.id, u.email, u.first_name, u.last_name, p.org_id
+        FROM bc_plan p
+        INNER JOIN effective_company_memberships cm ON cm.company_id = p.org_id AND cm.status = 'active'
+        INNER JOIN users u ON u.id = cm.user_id
+        WHERE p.id = %s AND u.is_super_admin = 0 AND u.is_active = 1
+        ORDER BY u.first_name, u.last_name, u.email
+        """,
+        (plan_id,),
+    )
+    if not people:
+        return []
+    memberships = await membership_repo.list_company_memberships(int(people[0]["org_id"]))
+    readers = {
+        int(membership["user_id"])
+        for membership in memberships
+        if _PLAN_READER_PERMISSIONS.intersection(membership["combined_permissions"])
+    }
+    return [
+        {
+            "id": int(person["id"]),
+            "email": person["email"],
+            "name": " ".join(filter(None, (person["first_name"], person["last_name"]))) or None,
+        }
+        for person in people
+        if int(person["id"]) in readers
+    ]
+
+
+async def _list_acknowledged_user_ids(plan_id: int, version_number: int) -> set[int]:
+    """Return who has acknowledged this version of a plan, or a later one."""
+    rows = await db.fetch_all(
+        """
+        SELECT DISTINCT user_id
+        FROM bc_ack
+        WHERE plan_id = %s
+        AND (ack_version_number IS NULL OR ack_version_number >= %s)
+        """,
+        (plan_id, version_number),
+    )
+    return {int(row["user_id"]) for row in rows}
+
+
 async def get_users_pending_acknowledgment(
     plan_id: int,
     version_number: int,
 ) -> list[dict[str, Any]]:
-    """
-    Get users who have not acknowledged a specific version.
-    
-    Returns users with BC viewer permission or higher who have not acknowledged
-    the specified version yet. Super admins are excluded from the list as they
-    typically don't need to acknowledge plans.
-    """
-    query = """
-        SELECT DISTINCT u.id, u.email, u.name
-        FROM users u
-        INNER JOIN effective_company_memberships cm ON cm.user_id = u.id
-        INNER JOIN permissions p ON (
-            (p.company_id = cm.company_id AND p.user_id IS NULL) OR
-            (p.user_id = u.id AND p.company_id IS NULL)
-        )
-        WHERE p.permission_key IN ('bc.viewer', 'bc.editor', 'bc.approver', 'bc.admin')
-        AND u.is_super_admin = FALSE
-        AND u.id NOT IN (
-            -- Exclude users who already acknowledged this version or later
-            SELECT user_id
-            FROM bc_ack
-            WHERE plan_id = %s
-            AND (ack_version_number IS NULL OR ack_version_number >= %s)
-        )
-        ORDER BY u.name, u.email
-    """
-    return await db.fetch_all(query, (plan_id, version_number))
+    """Get the plan's readers who have not acknowledged a specific version."""
+    acknowledged = await _list_acknowledged_user_ids(plan_id, version_number)
+    return [reader for reader in await _list_plan_readers(plan_id) if reader["id"] not in acknowledged]
 
 
 async def get_acknowledgment_summary(plan_id: int, version_number: int) -> dict[str, Any]:
-    """
-    Get acknowledgment summary for a plan version.
-    
-    Returns counts of total users with BC access, acknowledged users, and pending users.
-    Super admins are excluded from counts.
-    """
-    # Get total users with BC access (excluding super admins)
-    total_query = """
-        SELECT COUNT(DISTINCT u.id) as total_users
-        FROM users u
-        INNER JOIN effective_company_memberships cm ON cm.user_id = u.id
-        INNER JOIN permissions p ON (
-            (p.company_id = cm.company_id AND p.user_id IS NULL) OR
-            (p.user_id = u.id AND p.company_id IS NULL)
-        )
-        WHERE p.permission_key IN ('bc.viewer', 'bc.editor', 'bc.approver', 'bc.admin')
-        AND u.is_super_admin = FALSE
-    """
-    total_result = await db.fetch_one(total_query)
-    total_users = total_result["total_users"] if total_result else 0
-    
-    # Get users who acknowledged this version or later
-    ack_query = """
-        SELECT COUNT(DISTINCT ba.user_id) as acknowledged_users
-        FROM bc_ack ba
-        INNER JOIN users u ON u.id = ba.user_id
-        WHERE ba.plan_id = %s
-        AND (ba.ack_version_number IS NULL OR ba.ack_version_number >= %s)
-        AND u.is_super_admin = FALSE
-    """
-    ack_result = await db.fetch_one(ack_query, (plan_id, version_number))
-    acknowledged_users = ack_result["acknowledged_users"] if ack_result else 0
-    
-    pending_users = total_users - acknowledged_users
-    
+    """Count the plan's readers, and how many have acknowledged a version."""
+    readers = await _list_plan_readers(plan_id)
+    acknowledged = await _list_acknowledged_user_ids(plan_id, version_number)
+    acknowledged_users = sum(reader["id"] in acknowledged for reader in readers)
     return {
-        "total_users": total_users,
+        "total_users": len(readers),
         "acknowledged_users": acknowledged_users,
-        "pending_users": pending_users,
+        "pending_users": len(readers) - acknowledged_users,
         "version_number": version_number,
     }
 
@@ -617,7 +623,7 @@ async def create_attachment(
         (plan_id, file_name, storage_path, content_type, size_bytes, uploaded_by_user_id, hash)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
     """
-    attachment_id = await db.execute(
+    attachment_id = await db.execute_returning_lastrowid(
         query,
         (plan_id, file_name, storage_path, content_type, size_bytes, uploaded_by_user_id, file_hash)
     )
@@ -668,7 +674,7 @@ async def create_audit_entry(
         INSERT INTO bc_audit (plan_id, action, actor_user_id, details_json)
         VALUES (%s, %s, %s, %s)
     """
-    audit_id = await db.execute(query, (plan_id, action, actor_user_id, details_json))
+    audit_id = await db.execute_returning_lastrowid(query, (plan_id, action, actor_user_id, _to_json(details_json)))
     return await get_audit_entry_by_id(audit_id)
 
 
@@ -679,7 +685,7 @@ async def get_audit_entry_by_id(audit_id: int) -> dict[str, Any] | None:
         FROM bc_audit
         WHERE id = %s
     """
-    return await db.fetch_one(query, (audit_id,))
+    return _from_json(await db.fetch_one(query, (audit_id,)), "details_json")
 
 
 async def list_plan_audit_trail(plan_id: int, limit: int = 100) -> list[dict[str, Any]]:
@@ -691,7 +697,7 @@ async def list_plan_audit_trail(plan_id: int, limit: int = 100) -> list[dict[str
         ORDER BY at_utc DESC
         LIMIT %s
     """
-    return await db.fetch_all(query, (plan_id, limit))
+    return [_from_json(row, "details_json") for row in await db.fetch_all(query, (plan_id, limit))]
 
 
 # ============================================================================
@@ -707,7 +713,7 @@ async def create_change_log_mapping(
         INSERT INTO bc_change_log_map (plan_id, change_guid)
         VALUES (%s, %s)
     """
-    mapping_id = await db.execute(query, (plan_id, change_guid))
+    mapping_id = await db.execute_returning_lastrowid(query, (plan_id, change_guid))
     return await get_change_log_mapping_by_id(mapping_id)
 
 
@@ -750,7 +756,7 @@ async def create_risk(
         INSERT INTO bc_risk (plan_id, threat, likelihood, impact, rating, mitigation, owner_user_id)
         VALUES (%s, %s, %s, %s, %s, %s, %s)
     """
-    risk_id = await db.execute(query, (plan_id, threat, likelihood, impact, rating, mitigation, owner_user_id))
+    risk_id = await db.execute_returning_lastrowid(query, (plan_id, threat, likelihood, impact, rating, mitigation, owner_user_id))
     return await get_risk_by_id(risk_id)
 
 
@@ -843,7 +849,7 @@ async def create_contact(
         INSERT INTO bc_contact (plan_id, name, role, phone, email, notes)
         VALUES (%s, %s, %s, %s, %s, %s)
     """
-    contact_id = await db.execute(query, (plan_id, name, role, phone, email, notes))
+    contact_id = await db.execute_returning_lastrowid(query, (plan_id, name, role, phone, email, notes))
     return await get_contact_by_id(contact_id)
 
 
@@ -935,9 +941,9 @@ async def create_process(
                                 mtpd_minutes, impact_rating, dependencies_json)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
     """
-    process_id = await db.execute(
+    process_id = await db.execute_returning_lastrowid(
         query,
-        (plan_id, name, description, rto_minutes, rpo_minutes, mtpd_minutes, impact_rating, dependencies_json),
+        (plan_id, name, description, rto_minutes, rpo_minutes, mtpd_minutes, impact_rating, _to_json(dependencies_json)),
     )
     return await get_process_by_id(process_id)
 
@@ -950,7 +956,7 @@ async def get_process_by_id(process_id: int) -> dict[str, Any] | None:
         FROM bc_process
         WHERE id = %s
     """
-    return await db.fetch_one(query, (process_id,))
+    return _from_json(await db.fetch_one(query, (process_id,)), "dependencies_json")
 
 
 async def list_processes_by_plan(plan_id: int) -> list[dict[str, Any]]:
@@ -962,7 +968,7 @@ async def list_processes_by_plan(plan_id: int) -> list[dict[str, Any]]:
         WHERE plan_id = %s
         ORDER BY name
     """
-    return await db.fetch_all(query, (plan_id,))
+    return [_from_json(row, "dependencies_json") for row in await db.fetch_all(query, (plan_id,))]
 
 
 async def update_process(
@@ -999,7 +1005,7 @@ async def update_process(
         params.append(impact_rating)
     if dependencies_json is not None:
         updates.append("dependencies_json = %s")
-        params.append(dependencies_json)
+        params.append(_to_json(dependencies_json))
     
     if not updates:
         return await get_process_by_id(process_id)
@@ -1041,7 +1047,7 @@ async def create_vendor(
                                contact_phone, sla_notes, contract_reference, criticality)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
-    vendor_id = await db.execute(
+    vendor_id = await db.execute_returning_lastrowid(
         query,
         (plan_id, name, vendor_type, contact_name, contact_email, contact_phone, 
          sla_notes, contract_reference, criticality),

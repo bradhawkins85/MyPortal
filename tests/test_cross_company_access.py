@@ -15,24 +15,14 @@ skipped without one::
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
-import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-import pymysql
 import pytest
 
 from tests.cross_company import personas
-
-ROOT = Path(__file__).resolve().parents[1]
-HOST = os.environ.get("CROSS_COMPANY_DB_HOST", "")
-PORT = os.environ.get("CROSS_COMPANY_DB_PORT", "3306")
-USER = os.environ.get("CROSS_COMPANY_DB_USER", "root")
-PASSWORD = os.environ.get("CROSS_COMPANY_DB_PASSWORD", "")
+from tests.cross_company.server import HOST, new_database
 
 pytestmark = pytest.mark.skipif(not HOST, reason="needs a MariaDB server, see CROSS_COMPANY_DB_HOST")
 
@@ -52,45 +42,17 @@ RUNS = [
 @pytest.fixture
 def probe(tmp_path: Path) -> Iterator[Callable[[str, str], dict[str, Any]]]:
     """Run one persona in its own process on its own new database."""
-    name = f"cross_company_{uuid.uuid4().hex[:12]}"
-    server = pymysql.connect(host=HOST, port=int(PORT), user=USER, password=PASSWORD, autocommit=True)
-    with server.cursor() as cursor:
-        cursor.execute(f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-    environment = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(tmp_path),
-        "ENVIRONMENT": "test",
-        "SESSION_SECRET": "cross-company-session-secret-0123456789",
-        "TOTP_ENCRYPTION_KEY": "A" * 64,
-        "DB_HOST": HOST,
-        "DB_PORT": PORT,
-        "DB_USER": USER,
-        "DB_PASSWORD": PASSWORD,
-        "DB_NAME": name,
-        "PRIVACY_ERASURE_LEDGER_PATH": str(tmp_path / "erasures.jsonl"),
-    }
+    with new_database(tmp_path) as run:
 
-    def run(*command: str) -> None:
-        result = subprocess.run(
-            [sys.executable, *command], cwd=ROOT, env=environment, capture_output=True, text=True, timeout=600,
-        )
-        assert result.returncode == 0, (result.stdout + result.stderr)[-4000:]
+        def start(persona: str, part: str) -> dict[str, Any]:
+            report = tmp_path / "report.json"
+            run("-m", "tests.cross_company.probe", persona, str(report), part)
+            result = json.loads(report.read_text())
+            # Shown with a failure: a route that crashed was not really tested.
+            print(json.dumps({key: result[key] for key in ("statuses", "errors", "seconds")}, indent=1))
+            return result
 
-    def start(persona: str, part: str) -> dict[str, Any]:
-        report = tmp_path / "report.json"
-        run("manage.py", "migrate", "--target-release", "cross-company-tests", "--maintenance")
-        run("-m", "tests.cross_company.probe", persona, str(report), part)
-        result = json.loads(report.read_text())
-        # Shown with a failure: a route that crashed was not really tested.
-        print(json.dumps({key: result[key] for key in ("statuses", "errors", "seconds")}, indent=1))
-        return result
-
-    try:
         yield start
-    finally:
-        with server.cursor() as cursor:
-            cursor.execute(f"DROP DATABASE `{name}`")
-        server.close()
 
 
 @pytest.mark.timeout(900)

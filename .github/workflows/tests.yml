@@ -65,7 +65,8 @@ jobs:
   cross-company:
     # Sends every route requests for another company's data, as each role and
     # as an API key limited to one company. See
-    # tests/test_cross_company_access.py.
+    # tests/test_cross_company_access.py. Also uses features that only fail on
+    # a real MariaDB server, in tests/test_features_on_mariadb.py.
     name: Cross-company access
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -112,7 +113,7 @@ jobs:
           CROSS_COMPANY_DB_USER: root
           CROSS_COMPANY_DB_PASSWORD: cross-company-tests
         run: >-
-          pytest tests/test_cross_company_access.py
+          pytest tests/test_cross_company_access.py tests/test_features_on_mariadb.py
           -n 3
           -p no:cacheprovider
           -q

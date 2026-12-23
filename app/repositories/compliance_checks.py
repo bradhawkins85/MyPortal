@@ -45,6 +45,13 @@ def _fmt(value: Any) -> Optional[str]:
     return value  # type: ignore[return-value]
 
 
+def _to_db_time(value: Any) -> Any:
+    """Return a time as UTC without an offset, which MariaDB refuses in a DATETIME."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
 def _is_overdue(next_review_at: Any) -> bool:
     if next_review_at is None:
         return False
@@ -544,7 +551,7 @@ async def update_assignment(
             old_status=old_status,
             new_status=updates.get("status"),
             old_last_checked_at=old_last_checked,
-            new_last_checked_at=_fmt(updates.get("last_checked_at")),
+            new_last_checked_at=updates.get("last_checked_at"),
             change_summary=f"Status changed from {old_status} to {updates.get('status')}",
         )
 
@@ -600,6 +607,10 @@ async def get_assignment_summary(company_id: int) -> dict[str, Any]:
 # =============================================================================
 
 
+def _build_evidence(row: Any) -> dict[str, Any]:
+    return {**row, "uploaded_at": _fmt(row.get("uploaded_at"))}
+
+
 async def list_evidence(assignment_id: int) -> list[dict[str, Any]]:
     query = """
         SELECT id, assignment_id, evidence_type, title, content, file_path, uploaded_by, uploaded_at
@@ -608,7 +619,7 @@ async def list_evidence(assignment_id: int) -> list[dict[str, Any]]:
         ORDER BY uploaded_at DESC
     """
     rows = await db.fetch_all(query, {"assignment_id": assignment_id})
-    return [dict(r) for r in rows]
+    return [_build_evidence(r) for r in rows]
 
 
 async def add_evidence(
@@ -639,7 +650,7 @@ async def add_evidence(
         "FROM company_compliance_check_evidence WHERE id = %(id)s",
         {"id": new_id},
     )
-    return dict(row) if row else {}
+    return _build_evidence(row) if row else {}
 
 
 async def delete_evidence(assignment_id: int, evidence_id: int) -> None:
@@ -683,8 +694,8 @@ async def append_audit(
         "action": action,
         "old_status": old_status,
         "new_status": new_status,
-        "old_checked": _fmt(old_last_checked_at),
-        "new_checked": _fmt(new_last_checked_at),
+        "old_checked": _to_db_time(old_last_checked_at),
+        "new_checked": _to_db_time(new_last_checked_at),
         "summary": change_summary,
     })
 
@@ -700,4 +711,7 @@ async def list_audit(assignment_id: int, *, limit: int = 100) -> list[dict[str, 
         LIMIT %(limit)s
     """
     rows = await db.fetch_all(query, {"assignment_id": assignment_id, "limit": limit})
-    return [dict(r) for r in rows]
+    return [
+        {**r, **{key: _fmt(r.get(key)) for key in ("old_last_checked_at", "new_last_checked_at", "created_at")}}
+        for r in rows
+    ]

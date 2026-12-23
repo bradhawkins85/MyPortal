@@ -31,6 +31,7 @@ from urllib.parse import quote
 import httpx
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from app.api.dependencies.auth import (
@@ -1922,7 +1923,7 @@ async def list_install_tokens(
     current_user: dict = Depends(require_super_admin),
 ) -> JSONResponse:
     rows = await tray_repo.list_install_tokens(company_id=company_id)
-    return JSONResponse([_serialise_token(row) for row in rows])
+    return JSONResponse(jsonable_encoder([_serialise_token(row) for row in rows]))
 
 
 @router.post(
@@ -1996,7 +1997,7 @@ async def list_menu_configs(
     current_user: dict = Depends(require_super_admin),
 ) -> JSONResponse:
     rows = await tray_repo.list_menu_configs()
-    return JSONResponse([_serialise_config(row) for row in rows])
+    return JSONResponse(jsonable_encoder([_serialise_config(row) for row in rows]))
 
 
 @router.post(
@@ -2020,7 +2021,7 @@ async def create_menu_config(
         created_by_user_id=int(current_user["id"]),
     )
     await tray_service.broadcast_config_changed()
-    return JSONResponse(_serialise_config(record), status_code=201)
+    return JSONResponse(jsonable_encoder(_serialise_config(record)), status_code=201)
 
 
 @router.put(
@@ -2058,7 +2059,7 @@ async def update_menu_config(
     )
     await tray_service.broadcast_config_changed()
     refreshed = await tray_repo.get_menu_config(config_id)
-    return JSONResponse(_serialise_config(refreshed or existing))
+    return JSONResponse(jsonable_encoder(_serialise_config(refreshed or existing)))
 
 
 @router.get(
@@ -2155,7 +2156,7 @@ async def list_devices(
             status_code=403, detail="Helpdesk technician privileges required"
         )
     rows = await tray_repo.list_devices(company_id=company_id, status=status_filter)
-    return JSONResponse([_serialise_device(row) for row in rows])
+    return JSONResponse(jsonable_encoder([_serialise_device(row) for row in rows]))
 
 
 @router.post(
@@ -2449,7 +2450,7 @@ async def admin_list_ticket_questions(
         q = _serialise_question(r)
         q["conditions"] = cond_index.get(int(r["id"]), [])
         out.append(q)
-    return JSONResponse(out)
+    return JSONResponse(jsonable_encoder(out))
 
 
 @router.post(
@@ -2485,7 +2486,7 @@ async def admin_create_ticket_question(
         )
     record["conditions"] = [c.model_dump() for c in payload.conditions]
     return JSONResponse(
-        _serialise_question(record) | {"conditions": record["conditions"]}
+        jsonable_encoder(_serialise_question(record) | {"conditions": record["conditions"]})
     )
 
 
@@ -2519,7 +2520,7 @@ async def admin_update_ticket_question(
     conditions = await tq_repo.list_conditions_for_question(question_id)
     out = _serialise_question(updated or existing)
     out["conditions"] = conditions
-    return JSONResponse(out)
+    return JSONResponse(jsonable_encoder(out))
 
 
 @router.delete(
