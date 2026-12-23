@@ -677,6 +677,16 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
+        # Look for icons on the websites of companies without one. Daily at 04:40.
+        if not self._scheduler.get_job("company-icon-search"):
+            self._scheduler.add_job(
+                self._run_company_icon_search,
+                CronTrigger(hour=4, minute=40, timezone=self._scheduler.timezone),
+                id="company-icon-search",
+                replace_existing=True,
+                coalesce=True,
+                max_instances=1,
+            )
         if not self._scheduler.get_job("dmarc-report-prune"):
             self._scheduler.add_job(
                 self._run_dmarc_report_prune,
@@ -702,6 +712,18 @@ class SchedulerService:
             await llm_costs.check_budget()
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("AI budget check failed", error=str(exc))
+
+    async def _run_company_icon_search(self) -> None:
+        from app.services import company_icon_finder
+
+        async with db.acquire_lock("company_icon_search", timeout=1) as lock_acquired:
+            if not lock_acquired:
+                log_info("Company icon search already running on another worker, skipping")
+                return
+            try:
+                await company_icon_finder.find_missing_icons()
+            except Exception as exc:  # pragma: no cover - defensive logging
+                log_error("Company icon search failed", error=str(exc))
 
     async def _run_event_log_prune(self) -> None:
         """Prune old RMM event log entries, and compact ones stored before

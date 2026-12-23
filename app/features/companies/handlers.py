@@ -1139,6 +1139,7 @@ async def _render_company_edit_page(
         "company_addresses": company_addresses,
         "company_phone_numbers": company_phone_numbers,
         "company_logos": company_logos,
+        "company_icon_search": await company_logos_repo.get_icon_search(company_id),
         "company_sla": await __import__("app.repositories.slas", fromlist=["slas"]).get_for_company(company_id),
         "sla_templates": await __import__("app.repositories.slas", fromlist=["slas"]).list_templates(),
     }
@@ -1614,6 +1615,23 @@ async def admin_upload_company_logo(company_id: int, kind: str, request: Request
     return _main()._company_edit_redirect(company_id=company_id, success=f"{_LOGO_LABELS[kind]} saved.")
 
 
+async def admin_find_company_icon(company_id: int, request: Request):
+    from app.repositories import companies as company_repo
+    from app.services import company_icon_finder
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    if not await company_repo.get_company_by_id(company_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    result = await company_icon_finder.find_icon(company_id, force=True)
+    message = company_icon_finder.MESSAGES[result]
+    if result != "found":
+        return _main()._company_edit_redirect(company_id=company_id, error=message)
+    await _audit_company_logo("company.logo.find", company_id, "icon", request, current_user)
+    return _main()._company_edit_redirect(company_id=company_id, success=message)
+
+
 async def admin_delete_company_logo(company_id: int, kind: str, request: Request):
     from app.services import company_logos as company_logos_service
 
@@ -1673,7 +1691,7 @@ async def admin_update_company_variables(company_id: int, request: Request):
 async def admin_create_company(request: Request):
     from app.core.logging import log_error
     from app.repositories import companies as company_repo
-    from app.services import company_domains
+    from app.services import company_domains, company_icon_finder
 
     current_user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
@@ -1732,6 +1750,7 @@ async def admin_create_company(request: Request):
             error_message="Unable to create company. Please try again.",
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+    company_icon_finder.request_search(int(created["id"]))
     return _main()._companies_redirect(
         company_id=created.get("id"),
         success=f"Company {created.get('name')} created.",
@@ -2044,7 +2063,7 @@ async def admin_update_company(company_id: int, request: Request):
     from app.core.logging import log_error, log_info
     from app.repositories import companies as company_repo
     from app.repositories import scheduled_tasks as scheduled_tasks_repo
-    from app.services import company_domains
+    from app.services import company_domains, company_icon_finder
     from app.services.scheduler import scheduler_service
 
     current_user, redirect = await _main()._require_super_admin_page(request)
@@ -2280,6 +2299,7 @@ async def admin_update_company(company_id: int, request: Request):
             error_message=error_message,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+    company_icon_finder.request_search(company_id)
     if huntress_organization_id:
         existing_commands = await scheduled_tasks_repo.get_commands_for_company(
             company_id

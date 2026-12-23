@@ -13,6 +13,7 @@ from app.services import audit as audit_service
 from app.services import business_hours as business_hours_service
 from app.services import client_onboarding as onboarding_service
 from app.services import client_onboarding_questions as questions_service
+from app.services import company_icon_finder
 
 router = APIRouter(tags=["Client Onboarding"])
 
@@ -326,6 +327,7 @@ async def admin_approve_onboarded_company(company_id: int, request: Request):
         entity_type="company",
         entity_id=company_id,
     )
+    company_icon_finder.request_search(company_id)
     return flash_redirect(edit_url, "Company approved. It is now active and its contacts are enabled.", "success")
 
 

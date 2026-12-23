@@ -45,7 +45,30 @@ async def remove_logo(company_id: int, kind: str) -> bool:
     logo = await logos_repo.get(company_id, kind)
     if not logo:
         return False
+    if kind == "icon":
+        await logos_repo.mark_icon_removed(company_id)
     await logos_repo.delete(company_id, kind)
     files.logo_path(logo).unlink(missing_ok=True)
     _changed(kind)
     return True
+
+
+async def save_found_icon(company_id: int, data: bytes, source_host: str, *, replacing: str | None) -> bool:
+    """Store an icon found on the company's website, unless one was uploaded.
+
+    ``replacing`` is the storage name of the found icon it takes over from.
+    """
+    stored = await asyncio.to_thread(files.store, data, company_id, "icon", from_website=True)
+    saved = False
+    try:
+        saved = await logos_repo.save_found_icon(
+            company_id, replacing=replacing, source_host=source_host, **stored
+        )
+    finally:
+        if not saved:
+            files.logo_path({**stored, "company_id": company_id}).unlink(missing_ok=True)
+    if saved:
+        if replacing:
+            files.logo_path({"company_id": company_id, "storage_name": replacing}).unlink(missing_ok=True)
+        _changed("icon")
+    return saved

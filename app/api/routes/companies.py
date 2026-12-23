@@ -36,6 +36,7 @@ from app.schemas.company_recurring_invoice_items import (
 from app.schemas.users import StaffRequesterOption
 from app.services import audit as audit_service
 from app.services import company_id_lookup
+from app.services import company_icon_finder
 from app.services import company_logo_files
 from app.services import company_logos as company_logos_service
 from app.services import m365 as m365_service
@@ -90,6 +91,8 @@ async def create_company(
         before=None,
         after=created,
     )
+    if company_id:
+        company_icon_finder.request_search(int(company_id))
     return created
 
 
@@ -282,6 +285,28 @@ async def upload_company_logo(
     return saved
 
 
+@router.post("/{company_id}/logos/icon/find", response_model=CompanyLogoResponse)
+async def find_company_icon(
+    company_id: int,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Look for an icon on the company's website now. Never replaces an uploaded icon (409)."""
+    await _require_company(company_id)
+    result = await company_icon_finder.find_icon(company_id, force=True)
+    if result != "found":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT if result == "skipped" else status.HTTP_404_NOT_FOUND,
+            detail=company_icon_finder.MESSAGES[result],
+        )
+    await audit_service.record(
+        action="company.logo.find", request=request, user_id=int(current_user["id"]),
+        entity_type="company", entity_id=company_id, metadata={"kind": "icon"},
+    )
+    return await company_logos_repo.get(company_id, "icon")
+
+
 @router.delete("/{company_id}/logos/{kind}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_company_logo(
     company_id: int,
@@ -348,6 +373,8 @@ async def update_company(
         before=company,
         after=final_record,
     )
+    if "email_domains" in data:
+        company_icon_finder.request_search(company_id)
     return final_record
 
 

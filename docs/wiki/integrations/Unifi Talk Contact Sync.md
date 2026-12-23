@@ -54,6 +54,8 @@ picture on that company's synced contacts. Changing or removing the icon
 updates them at the next sync, which starts straight away when automatic sync
 is on.
 
+- A company without an uploaded icon can get one from its own website; see
+  [Finding icons on company websites](#finding-icons-on-company-websites).
 - A picture someone added by hand in Talk is never replaced or removed. To
   switch such a contact to the company icon, remove its picture in Talk.
 - Removing a company icon's picture in Talk does not last: the next sync puts
@@ -62,6 +64,26 @@ is on.
   error is logged and the picture is tried again at the next sync.
 - Only staff become Talk contacts, so a call from a company's main number shows
   the icon only if a staff member has that number.
+
+## Finding icons on company websites
+
+When a company has no icon, MyPortal looks for one on the websites of its email
+domains (`acme.com`, then `www.acme.com`). A newly onboarded client without
+email domains is searched by its site contacts' email domains instead.
+
+- It looks when an onboarded client is approved, a company is created or its
+  details are saved, and every night at 04:40 for companies still without one.
+  A website with no suitable icon is tried again after 30 days, or sooner if
+  the company's email domains change.
+- The icon the site offers to phones is preferred over its favicon. Icons under
+  48 pixels, wide images, and white icons without a background are not used.
+- An uploaded icon is never replaced. If you remove an icon, MyPortal does not
+  look for another unless you choose **Find icon from website** under
+  **Edit company → Branding**.
+- Personal email providers (Gmail, Outlook, Bigpond and so on) and domains that
+  redirect to sites such as Facebook are skipped.
+- Only the company's own website is asked; no logo service is told who your
+  clients are. The MyPortal server needs outbound web access (ports 80 and 443).
 
 ## Unmatched Talk contacts
 
