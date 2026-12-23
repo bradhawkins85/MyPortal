@@ -400,7 +400,7 @@ const pageData = JSON.parse(document.getElementById('tray-configuration-form-dat
             <label class="form-label" for="${rowId}-script">Tactical RMM script</label>
             <select class="form-input" id="${rowId}-script" data-node-script-id>
               <option value="">Select a TRMM script…</option>
-              ${TRMM_SCRIPTS.map((script) => `<option value="${script.id}">${escapeHtml(script.name || ('Script #' + script.id))}</option>`).join('')}
+              ${TRMM_SCRIPTS.map((script) => `<option value="${Number(script.id)}">${escapeHtml(script.name || ('Script #' + script.id))}</option>`).join('')}
             </select>
           </div>
         </div>
@@ -410,7 +410,7 @@ const pageData = JSON.parse(document.getElementById('tray-configuration-form-dat
               <label class="form-label" for="${rowId}-rmm-script">MyPortal RMM script</label>
               <select class="form-input" id="${rowId}-rmm-script" data-node-rmm-script-id>
                 <option value="">Select an RMM script…</option>
-                ${RMM_SCRIPTS.map((script) => `<option value="${script.id}">${escapeHtml(rmmScriptOptionLabel(script))}</option>`).join('')}
+                ${RMM_SCRIPTS.map((script) => `<option value="${Number(script.id)}">${escapeHtml(rmmScriptOptionLabel(script))}</option>`).join('')}
               </select>
             </div>
             <div class="form-field form-field--checkbox">

@@ -1027,7 +1027,8 @@
     if (!/^(https?:|mailto:|\/)/i.test(url)) {
       return null;
     }
-    return url;
+    // Encode anything that could end the attribute; keep existing %xx as typed.
+    return encodeURI(url).replace(/%25/g, '%');
   }
 
   const imagePicker = document.createElement('input');
@@ -1098,7 +1099,7 @@
       if (selection && selection.isCollapsed && !existing) {
         const anchor = document.createElement('a');
         anchor.href = safeUrl;
-        anchor.textContent = safeUrl;
+        anchor.textContent = url.trim();
         insertNodeAtSelection(editor, anchor);
       } else {
         document.execCommand('createLink', false, safeUrl);
