@@ -2793,6 +2793,15 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   margin-left: auto;
 }
 
+/* Buttons for a collapsible card. They sit in its content, because a control
+   inside <summary> can't be reached by every screen reader. */
+.card__content-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
 .card__toggle-icon {
   display: inline-flex;
   align-items: center;

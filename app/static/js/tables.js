@@ -373,7 +373,11 @@
       const parsedMax = maxPageSizeAttr ? Number.parseInt(maxPageSizeAttr, 10) : NaN;
       this.maxPageSize = Number.isNaN(parsedMax) || parsedMax <= 0 ? null : parsedMax;
       this.rowHeight = 0;
-      this.shouldPaginate = table.hasAttribute('data-table-paginate');
+      // data-page-size="50" pages by a set number of rows instead of by what
+      // fits on the screen.
+      const fixedSize = Number.parseInt(table.getAttribute('data-page-size') || '', 10);
+      this.fixedPageSize = fixedSize > 0 ? fixedSize : null;
+      this.shouldPaginate = table.hasAttribute('data-table-paginate') || this.fixedPageSize !== null;
       this.paginationElement = this.shouldPaginate && table.id
         ? document.querySelector(`[data-pagination="${table.id}"]`)
         : null;
@@ -1241,6 +1245,10 @@
 
     recalculatePageSize() {
       if (!this.paginationElement) {
+        return;
+      }
+      if (this.fixedPageSize) {
+        this.pageSize = this.fixedPageSize;
         return;
       }
       const availableHeight = this.computeAvailableHeight();

@@ -1,0 +1,7 @@
+{
+  "guid": "3bf2d030-650f-4bcd-96d2-95b36ace5f4c",
+  "occurred_at": "2026-12-22T23:49Z",
+  "change_type": "Improvement",
+  "summary": "Pages load a little faster on repeat visits because their scripts are now cached files instead of part of every page.",
+  "content_hash": "86f18dcbf3aae81d77610bd487467deb6e89d9bf2c43c6281ba532ad4dc5bebf"
+}

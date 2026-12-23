@@ -262,11 +262,19 @@ def test_every_sidebar_link_has_a_place_in_the_default_layout():
     from app.repositories.sidebar_preferences import build_default_sidebar_preferences
 
     base = Path("app/templates/base.html").read_text(encoding="utf-8")
-    items = re.findall(r'<li class="menu__item"([^>]*)>\s*<a href="([^"]+)"', base)
+    items = re.findall(
+        r'<li class="menu__item"([^>]*)>\s*<a href="([^"]+)".*?<span class="menu__label">([^<]*)',
+        base,
+        re.S,
+    )
     keys = set()
-    for attributes, href in items:
+    for attributes, href, label in items:
         key = re.search(r'data-menu-key="([^"]+)"', attributes)
-        keys.add(key.group(1) if key else href)
+        if key:
+            keys.add(key.group(1))
+        else:
+            # Same rule as createMenuKey() in layout.js.
+            keys.add(href if href.startswith(("/", "{")) else f"label:{label.strip().lower()}")
     defaults = build_default_sidebar_preferences()
     placed = set(defaults["order"])
     for group in defaults["groups"]:

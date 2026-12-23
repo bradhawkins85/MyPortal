@@ -73,22 +73,14 @@
   }
 
   function showToast(message, type = 'info') {
-    // Simple toast notification (can be enhanced)
-    const toast = document.createElement('div');
-    toast.className = `toast toast--${type}`;
-    toast.textContent = message;
-    toast.style.cssText = 'position: fixed; bottom: 20px; right: 20px; padding: 16px 24px; background: #333; color: white; border-radius: 4px; z-index: 10000;';
-    document.body.appendChild(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, 3000);
+    window.MyPortalUI.notify(message, type);
   }
 
   // Modal controls
-  function openModal(title = 'Add Custom Field', fieldId = null) {
+  function openModal(title = 'Add custom field', fieldId = null) {
     modalTitle.textContent = title;
     editingFieldId = fieldId;
-    modal.style.display = 'flex';
+    window.MyPortalUI.openModal(modal, document.activeElement);
     
     if (fieldId) {
       loadFieldData(fieldId);
@@ -98,7 +90,7 @@
   }
 
   function closeModal() {
-    modal.style.display = 'none';
+    window.MyPortalUI.closeModal(modal);
     form.reset();
     editingFieldId = null;
   }
@@ -122,7 +114,7 @@
 
   // Event listeners
   document.querySelector('[data-add-field]')?.addEventListener('click', () => {
-    openModal('Add Custom Field');
+    openModal('Add custom field');
   });
 
   document.querySelectorAll('[data-modal-close]').forEach(btn => {
@@ -178,7 +170,7 @@
 
     if (editBtn) {
       const fieldId = editBtn.dataset.editField;
-      openModal('Edit Custom Field', fieldId);
+      openModal('Edit custom field', fieldId);
     }
 
     if (deleteBtn) {
@@ -198,13 +190,6 @@
           showToast('Failed to delete field', 'error');
         }
       }
-    }
-  });
-
-  // Close modal on escape key
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modal.style.display === 'flex') {
-      closeModal();
     }
   });
 

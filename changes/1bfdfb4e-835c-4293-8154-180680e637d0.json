@@ -1,0 +1,7 @@
+{
+  "guid": "1bfdfb4e-835c-4293-8154-180680e637d0",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "Messages and questions now appear in MyPortal's own style instead of browser pop-ups, and cancelling a question never carries out the action.",
+  "content_hash": "10841ae498d874aa2748caf64216de6c77788279a9d0fe1af92a67cd72bdf316"
+}

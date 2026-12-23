@@ -98,7 +98,7 @@
     if (window.__portalToast && typeof window.__portalToast.show === 'function') {
       window.__portalToast.show(message, { variant: variant || 'info' });
     } else {
-      window.alert(message);
+      window.MyPortalUI.notify(message, variant);
     }
   }
 

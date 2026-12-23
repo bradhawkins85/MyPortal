@@ -85,7 +85,7 @@
         if (window.__portalToast) {
           window.__portalToast.show(message, { variant: 'error' });
         } else {
-          window.alert(message);
+          window.MyPortalUI.notify(message);
         }
       }
     });
@@ -1875,7 +1875,7 @@
           })
           .catch((error) => {
             console.error('Failed to open tray chat', error);
-            window.alert(`Failed to open chat: ${error.message || 'Unknown error'}`);
+            window.MyPortalUI.notify(`Failed to open chat: ${error.message || 'Unknown error'}`);
             chatButton.disabled = false;
           });
         return;
@@ -1923,7 +1923,7 @@
                 ? `${aiAgentName} started on ${assetName}. Progress and the result will be posted to this ticket as internal notes.`
                 : `${aiAgentName} queued for ${assetName}. It will start when the device next checks in; progress will be posted as internal notes.`;
             if (!showToast(message, 'success')) {
-              window.alert(message);
+              window.MyPortalUI.notify(message);
             }
             troubleshootButton.disabled = false;
           })
@@ -1931,7 +1931,7 @@
             console.error(`Failed to start ${aiAgentName}`, error);
             const message = `Failed to start ${aiAgentName}: ${error.message || 'Unknown error'}`;
             if (!showToast(message, 'error')) {
-              window.alert(message);
+              window.MyPortalUI.notify(message);
             }
             troubleshootButton.disabled = false;
           });
@@ -2136,7 +2136,7 @@
         if (window.__portalToast && typeof window.__portalToast.show === 'function') {
           window.__portalToast.show(message, { variant: 'success' });
         } else {
-          window.alert(message);
+          window.MyPortalUI.notify(message);
         }
       } catch (err) {
         setError(err.message || 'Unable to continue AI troubleshooting.');
@@ -2606,7 +2606,7 @@
       }
 
       async function handleEditTask(task) {
-        const newName = prompt('Edit task name:', task.task_name);
+        const newName = await window.MyPortalUI.ask({ title: 'Rename task', label: 'Task name', value: task.task_name, maxLength: 255 });
         if (!newName || newName.trim() === '' || newName === task.task_name) {
           return;
         }
@@ -2633,7 +2633,7 @@
           await loadTasks();
         } catch (error) {
           console.error('Failed to update task', error);
-          alert('Failed to update task. Please try again.');
+          window.MyPortalUI.notify('Failed to update task. Please try again.');
         }
       }
 
@@ -2660,7 +2660,7 @@
           await loadTasks();
         } catch (error) {
           console.error('Failed to delete task', error);
-          alert('Failed to delete task. Please try again.');
+          window.MyPortalUI.notify('Failed to delete task. Please try again.');
         }
       }
 
@@ -2692,7 +2692,7 @@
           await loadTasks();
         } catch (error) {
           console.error('Failed to create linked ticket', error);
-          alert('Failed to create linked ticket. Please try again.');
+          window.MyPortalUI.notify('Failed to create linked ticket. Please try again.');
         } finally {
           if (button) {
             button.disabled = false;
@@ -2701,7 +2701,7 @@
       }
 
       async function handleAddTask() {
-        const taskName = prompt('Enter task name:');
+        const taskName = await window.MyPortalUI.ask({ title: 'Add task', label: 'Task name', confirmLabel: 'Add task', maxLength: 255 });
         if (!taskName || taskName.trim() === '') {
           return;
         }
@@ -2728,7 +2728,7 @@
           await loadTasks();
         } catch (error) {
           console.error('Failed to create task', error);
-          alert('Failed to create task. Please try again.');
+          window.MyPortalUI.notify('Failed to create task. Please try again.');
         }
       }
 
@@ -3112,7 +3112,7 @@
         );
       } catch (error) {
         console.error('Failed to add watcher:', error);
-        alert(error instanceof Error ? error.message : 'Failed to add watcher');
+        window.MyPortalUI.notify(error instanceof Error ? error.message : 'Failed to add watcher');
       } finally {
         addButton.disabled = !selectElement.value;
         addButton.removeAttribute('aria-busy');
@@ -3151,7 +3151,7 @@
           addWatcherToList(null, email, email);
         } catch (error) {
           console.error('Failed to add watcher by email:', error);
-          alert(error instanceof Error ? error.message : 'Failed to add watcher');
+          window.MyPortalUI.notify(error instanceof Error ? error.message : 'Failed to add watcher');
         } finally {
           addEmailButton.disabled = true;
           addEmailButton.removeAttribute('aria-busy');
@@ -3307,7 +3307,7 @@
           }
         } catch (error) {
           console.error('Failed to remove watcher:', error);
-          alert(error instanceof Error ? error.message : 'Failed to remove watcher');
+          window.MyPortalUI.notify(error instanceof Error ? error.message : 'Failed to remove watcher');
         } finally {
           button.disabled = false;
           button.removeAttribute('aria-busy');
@@ -3409,7 +3409,7 @@
         updateEmptyState();
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to remove attachment';
-        alert(message);
+        window.MyPortalUI.notify(message);
       } finally {
         button.disabled = false;
         button.removeAttribute('aria-busy');
@@ -3443,7 +3443,7 @@
           button.closest('[data-attachment-id]')?.remove();
           updateEmptyState();
         } catch (error) {
-          alert(error instanceof Error ? error.message : 'Failed to block attachment');
+          window.MyPortalUI.notify(error instanceof Error ? error.message : 'Failed to block attachment');
           button.disabled = false;
         }
       });
@@ -3539,7 +3539,13 @@
       const ids = checkedIds(checkboxes);
       const recordingIds = checkedIds(recordingCheckboxes);
       if (ids.length === 0 && recordingIds.length === 0) return;
-      const subject = window.prompt('Subject for the new split ticket:', `Split from ticket #${ticketId}`);
+      const subject = await window.MyPortalUI.ask({
+        title: 'Split into a new ticket',
+        label: 'Subject',
+        help: 'The replies and call recordings you ticked move to the new ticket.',
+        value: `Split from ticket #${ticketId}`,
+        confirmLabel: 'Split ticket',
+      });
       if (!subject || !subject.trim()) return;
       splitButton.disabled = true;
       const originalLabel = splitButton.textContent;
@@ -3564,10 +3570,10 @@
         }
         const payload = await response.json();
         const newId = payload && payload.new_ticket ? payload.new_ticket.id : null;
-        window.alert(newId ? `Ticket split to #${newId}.` : 'Ticket split successfully.');
+        window.MyPortalUI.notify(newId ? `Ticket split to #${newId}.` : 'Ticket split successfully.', 'success', { afterReload: true });
         window.location.reload();
       } catch (error) {
-        window.alert(error instanceof Error ? error.message : 'Unable to split ticket.');
+        window.MyPortalUI.notify(error instanceof Error ? error.message : 'Unable to split ticket.');
         splitButton.disabled = false;
         splitButton.textContent = originalLabel;
         updateButton();

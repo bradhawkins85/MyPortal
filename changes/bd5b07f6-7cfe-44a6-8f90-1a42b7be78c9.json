@@ -1,0 +1,7 @@
+{
+  "guid": "bd5b07f6-7cfe-44a6-8f90-1a42b7be78c9",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "Browser tabs name the page first, so open tabs are easy to tell apart.",
+  "content_hash": "c63019afa039352e45e3f8004cc3604739cb8c2e2602d30006bd90c29d8ab9bb"
+}

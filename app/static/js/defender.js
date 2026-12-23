@@ -6,7 +6,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return response.json();
   };
   document.querySelector('[data-defender-enable]')?.addEventListener('click', async () => {
-    try { await send('/api/defender/enabled', { method: 'POST', body: JSON.stringify({ enabled: true }) }); location.reload(); } catch (error) { alert(error.message); }
+    try { await send('/api/defender/enabled', { method: 'POST', body: JSON.stringify({ enabled: true }) }); location.reload(); } catch (error) { window.MyPortalUI.notify(error.message); }
   });
   const looksLikeRegistryPath = (value) => /^(HKLM|HKCU|HKCR|HKU|HKCC|HKEY_)/i.test((value || '').trim());
   document.querySelector('#defender-exclusion-form')?.addEventListener('submit', async (event) => {
@@ -35,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
       form.elements.value.value = '';
       const status = document.querySelector('[data-defender-exclusion-status]');
       if (status) status.textContent = 'Exclusion added.';
-    } catch (error) { alert(error.message); }
+    } catch (error) { window.MyPortalUI.notify(error.message); }
   });
   document.querySelectorAll('[data-defender-settings-form]').forEach((form) => form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -47,7 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     data.auto_ticket_min_severity = data.auto_ticket_min_severity || null;
     ['auto_ticket_antivirus_off', 'auto_ticket_realtime_off', 'auto_ticket_tamper_off', 'auto_ticket_threat_detected']
       .forEach((name) => { data[name] = Boolean(document.querySelector(`[name="${name}"]`)?.checked); });
-    try { await send('/api/defender/settings', { method: 'PUT', body: JSON.stringify(data) }); location.reload(); } catch (error) { alert(error.message); }
+    try { await send('/api/defender/settings', { method: 'PUT', body: JSON.stringify(data) }); location.reload(); } catch (error) { window.MyPortalUI.notify(error.message); }
   }));
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-delete-exclusion]');
@@ -58,7 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
       button.closest('tr')?.remove();
       const status = document.querySelector('[data-defender-exclusion-status]');
       if (status) status.textContent = 'Exclusion removed.';
-    } catch (error) { alert(error.message); }
+    } catch (error) { window.MyPortalUI.notify(error.message); }
   });
   const itemMarkup = '<div class="form-grid" data-exclusion-list-item><label>Type<select name="exclusion_type"><option value="path">Path</option><option value="process">Process</option><option value="extension">Extension</option><option value="registry">Registry path (not supported by Defender)</option></select></label><label>Value<input name="value" required maxlength="1000"></label><button class="button button--ghost" type="button" data-remove-list-item>Remove</button></div>';
   document.querySelectorAll('[data-add-list-item]').forEach((button) => button.addEventListener('click', () => {
@@ -81,15 +81,15 @@ document.addEventListener('DOMContentLoaded', () => {
         method: listId ? 'PUT' : 'POST', body: JSON.stringify({ name: form.elements.name.value.trim(), exclusions, company_ids }),
       });
       location.reload();
-    } catch (error) { alert(error.message); }
+    } catch (error) { window.MyPortalUI.notify(error.message); }
   }));
   document.querySelectorAll('[data-delete-exclusion-list]').forEach((button) => button.addEventListener('click', async () => {
     if (!confirm('Delete this exclusion list from every assigned company?')) return;
-    try { await send(`/api/defender/exclusion-lists/${button.dataset.deleteExclusionList}`, { method: 'DELETE' }); location.reload(); } catch (error) { alert(error.message); }
+    try { await send(`/api/defender/exclusion-lists/${button.dataset.deleteExclusionList}`, { method: 'DELETE' }); location.reload(); } catch (error) { window.MyPortalUI.notify(error.message); }
   }));
   document.querySelectorAll('[data-defender-command]').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await send(`/api/defender/devices/${button.dataset.deviceId}/commands/${button.dataset.defenderCommand}`, { method: 'POST', body: '{}' }); button.textContent = 'Queued'; } catch (error) { alert(error.message); button.disabled = false; }
+    try { await send(`/api/defender/devices/${button.dataset.deviceId}/commands/${button.dataset.defenderCommand}`, { method: 'POST', body: '{}' }); button.textContent = 'Queued'; } catch (error) { window.MyPortalUI.notify(error.message); button.disabled = false; }
   }));
   document.querySelectorAll('[data-defender-management]').forEach((button) => button.addEventListener('click', async () => {
     const currentlyManaged = button.dataset.managed === 'true';
@@ -100,11 +100,11 @@ document.addEventListener('DOMContentLoaded', () => {
         method: 'PUT', body: JSON.stringify({ managed: !currentlyManaged }),
       });
       location.reload();
-    } catch (error) { alert(error.message); button.disabled = false; }
+    } catch (error) { window.MyPortalUI.notify(error.message); button.disabled = false; }
   }));
   document.querySelectorAll('[data-detection-action]').forEach((button) => button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await send(`/api/defender/detections/${button.dataset.detectionId}/actions`, { method: 'POST', body: JSON.stringify({ action: button.dataset.detectionAction }) }); location.reload(); } catch (error) { alert(error.message); button.disabled = false; }
+    try { await send(`/api/defender/detections/${button.dataset.detectionId}/actions`, { method: 'POST', body: JSON.stringify({ action: button.dataset.detectionAction }) }); location.reload(); } catch (error) { window.MyPortalUI.notify(error.message); button.disabled = false; }
   }));
   document.querySelectorAll('[data-detection-exclude-value]').forEach((button) => button.addEventListener('click', () => {
     const exclusionForm = document.querySelector('#defender-exclusion-form');

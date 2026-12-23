@@ -287,4 +287,6 @@ def test_company_edit_template_offers_custom_billing_email():
     assert "data-billing-email-input" in section
     assert "data-billing-email-add" in section
     assert "data-billing-email-remove" in section
-    assert "billing-contacts/emails/add" in template
+    assert "js/company_edit_page.js" in template
+    script = (ROOT / "app" / "static" / "js" / "company_edit_page.js").read_text()
+    assert "billing-contacts/emails/add" in script

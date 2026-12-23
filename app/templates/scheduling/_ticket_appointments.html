@@ -6,11 +6,13 @@
   <summary class="card__header card__header--collapsible">
     <h2 class="card__title">Appointments{% if ta.upcoming %} <span class="badge">{{ ta.upcoming }} upcoming</span>{% endif %}</h2>
     <div class="card__collapsible-meta">
-      <a class="button button--ghost button--small" href="/admin/schedule?new=1&amp;ticket_id={{ ticket.id }}{% if ticket.assigned_user_id %}&amp;technician_id={{ ticket.assigned_user_id }}{% endif %}&amp;return_to=/admin/tickets/{{ ticket.id }}" {% if ta.technicians is defined %}data-sch-open aria-haspopup="dialog" aria-controls="sch-modal"{% endif %}>Book appointment</a>
       <span class="card__toggle-icon" aria-hidden="true"></span>
     </div>
   </summary>
   <div class="card-collapsible__content"><div class="card__body">
+    <div class="card__content-actions">
+      <a class="button button--ghost button--small" href="/admin/schedule?new=1&amp;ticket_id={{ ticket.id }}{% if ticket.assigned_user_id %}&amp;technician_id={{ ticket.assigned_user_id }}{% endif %}&amp;return_to=/admin/tickets/{{ ticket.id }}" {% if ta.technicians is defined %}data-sch-open aria-haspopup="dialog" aria-controls="sch-modal"{% endif %}>Book appointment</a>
+    </div>
     {% if ta["items"] %}
     <ul class="ticket-appointments">
       {% for item in ta["items"] %}

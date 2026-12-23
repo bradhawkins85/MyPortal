@@ -19,7 +19,7 @@
   {"key": "reference", "label": "Reference", "default_visible": false},
 ] %}
 
-{% block title %}Subscriptions - {{ app_name }}{% endblock %}
+{% block title %}{{ title | default('Subscriptions', true) }}{% endblock %}
 
 {% block header_title %}
 <div class="page-header-bar">
@@ -72,7 +72,7 @@
   <section class="card card--panel admin-grid__full" aria-label="Subscriptions">
     {% if subscriptions %}
     <div class="table-wrapper">
-      <table class="table" id="admin-subscriptions-table" data-table data-table-id="admin-subscriptions">
+      <table class="table" id="admin-subscriptions-table" data-table data-page-size="50" data-table-id="admin-subscriptions">
         <caption class="visually-hidden">Customer subscriptions with their price, renewal date and status</caption>
         <thead>
           <tr>

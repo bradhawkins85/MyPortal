@@ -675,3 +675,10 @@ button.bcp-checklist__box:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* Phone numbers and addresses sit close together; give each a full target. */
+.contact-detail a {
+  display: inline-block;
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}

@@ -740,6 +740,10 @@ its toggle and flip it upward when there is not enough room below:
 
 Do not build a row menu as a plain absolutely positioned panel.
 
+Never put a button or link inside a `<summary>`: some screen readers can't
+reach it. Put a collapsible card's buttons in a `.card__content-actions` row at
+the top of its content.
+
 When a row has more than one action, or one that is not the obvious next step,
 put them in a row menu with `row_actions_menu(name)` from `macros/tables.html`
 rather than a line of buttons. `name` is read out as "Actions for …":
@@ -756,7 +760,8 @@ rather than a line of buttons. `name` is read out as "Actions for …":
 {% endcall %}
 ```
 
-Long `data-table` lists add `table_pager("table-id")` for Previous and Next. A
+Long `data-table` lists add `table_pager("table-id")` for Previous and Next,
+and `data-page-size="50"` on the table. A
 secondary line under a cell's value uses `<span class="table__meta">`, which
 also keeps it under the value when the table stacks on a phone.
 
@@ -852,7 +857,7 @@ and back, and keeps Tab inside it. Add `aria-controls` and
 
 Scripts use `window.MyPortalUI`: `openModal(modal)`, `closeModal(modal)`,
 `notify(message, variant)` in place of `alert()`, and `ask({...})` in place of
-`prompt()`. Pass `{ afterReload: true }` to `notify` when the page is about to
+`prompt()`; give `ask` an `options` list for a drop-down. Pass `{ afterReload: true }` to `notify` when the page is about to
 reload, so the message appears on the new page.
 
 Rules:

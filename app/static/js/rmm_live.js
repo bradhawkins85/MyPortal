@@ -610,7 +610,7 @@
       try {
         await client.request('process.kill', { pid: p.pid, force: tree.force, tree: tree.tree });
         refresh();
-      } catch (err) { h.showError ? h.showError(err.message) : window.alert(err.message); }
+      } catch (err) { h.showError ? h.showError(err.message) : window.MyPortalUI.notify(err.message); }
     }
     function confirmEndTree(p) {
       if (!window.confirm('End ' + (p.name || 'process ' + p.pid) + ' (PID ' + p.pid + ') and its child processes?')) return null;
@@ -694,7 +694,7 @@
       if (action === 'stop' && !window.confirm('Stop ' + (s.display_name || s.name) + '?')) return;
       if (btn) btn.disabled = true;
       try { const updated = await client.request('service.control', { name: s.name, action }); mergeService(updated); render(); setTimeout(refresh, 1500); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
       finally { if (btn) btn.disabled = false; }
     }
     async function changeStart(s) {
@@ -704,7 +704,7 @@
       });
       if (!result) return;
       try { const updated = await client.request('service.set_start', { name: s.name, start_type: result.start_type }); mergeService(updated); render(); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     function mergeService(updated) {
       if (!updated || !updated.name) return;
@@ -791,18 +791,18 @@
       const result = await h.openPrompt({ title: 'Rename', message: entry.path, fields: [{ name: 'name', label: 'New name', value: entry.name }] });
       if (!result || !result.name) return;
       try { await client.request('fs.rename', { path: entry.path, name: result.name }); list(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function remove(entry, isDir) {
       if (!window.confirm('Delete ' + entry.path + (isDir ? ' and everything in it?' : '?'))) return;
       try { await client.request('fs.delete', { path: entry.path, recursive: isDir }); list(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function mkdir() {
       const result = await h.openPrompt({ title: 'New folder', message: 'In ' + current, fields: [{ name: 'name', label: 'Folder name', value: '' }] });
       if (!result || !result.name) return;
       try { await client.request('fs.mkdir', { path: current + sep() + result.name }); list(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
 
     /* Download: the agent streams base64 chunks; we acknowledge each one. */
@@ -810,7 +810,7 @@
     client.on('fs.chunk', (chunk) => {
       const dl = downloads.get(chunk.transfer);
       if (!dl) return;
-      if (chunk.error) { setProgress(''); window.alert(chunk.error); downloads.delete(chunk.transfer); return; }
+      if (chunk.error) { setProgress(''); window.MyPortalUI.notify(chunk.error); downloads.delete(chunk.transfer); return; }
       if (chunk.data) dl.parts.push(Uint8Array.from(atob(chunk.data), (c) => c.charCodeAt(0)));
       client.send('fs.download.ack', { transfer: chunk.transfer });
       dl.received += 1;
@@ -830,7 +830,7 @@
         const info = await client.request('fs.download', { path: entry.path });
         downloads.set(info.transfer, { name: info.name, parts: [], received: 0 });
         setProgress('Downloading ' + info.name + '…');
-      } catch (err) { window.alert(err.message); }
+      } catch (err) { window.MyPortalUI.notify(err.message); }
     }
 
     /* Upload: chunk the file and send base64 fragments. */
@@ -843,8 +843,8 @@
       } catch (err) {
         if (/already exists/.test(err.message) && window.confirm(file.name + ' exists. Overwrite?')) {
           try { const begin = await client.request('fs.upload.begin', { path: target, size: file.size, overwrite: true }); await sendChunks(file, begin); }
-          catch (e2) { window.alert(e2.message); }
-        } else { window.alert(err.message); }
+          catch (e2) { window.MyPortalUI.notify(e2.message); }
+        } else { window.MyPortalUI.notify(err.message); }
       }
     }
     async function sendChunks(file, begin) {
@@ -914,13 +914,13 @@
     });
     async function startScan() {
       const path = pathInput.value.trim() || rootsSelect.value;
-      if (!path) { window.alert('Choose a drive or enter a folder to scan.'); return; }
+      if (!path) { window.MyPortalUI.notify('Choose a drive or enter a folder to scan.'); return; }
       body.innerHTML = '<tr><td colspan="5" class="text-muted">Scanning…</td></tr>';
       scanBtn.disabled = true; cancelBtn.hidden = false;
       try {
         const result = await client.request('diskusage.scan', { path, same_filesystem: sameFs.checked });
         scanId = result.scan; rootPath = result.path;
-      } catch (err) { scanBtn.disabled = false; cancelBtn.hidden = true; window.alert(err.message); }
+      } catch (err) { scanBtn.disabled = false; cancelBtn.hidden = true; window.MyPortalUI.notify(err.message); }
     }
     async function open(path) {
       if (!scanId) return;
@@ -982,7 +982,7 @@
         await client.request('fs.delete', { path: item.path, recursive: item.type === 'dir' });
         await client.request('diskusage.remove', { scan: scanId, path: item.path });
         open(currentDuPath());
-      } catch (err) { window.alert(err.message); }
+      } catch (err) { window.MyPortalUI.notify(err.message); }
     }
     function currentDuPath() {
       const link = crumbs.querySelector('a:last-of-type');
@@ -1068,15 +1068,15 @@
       if (!result) return;
       const data = isMulti ? result.data.split('\n').map((s) => s.trim()).filter(Boolean) : result.data;
       try { await client.request('registry.set', { path: current, name: value.name, type: value.type, data }); open(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function deleteValue(value) {
       if (!window.confirm('Delete value ' + (value.name || '(Default)') + '?')) return;
       try { await client.request('registry.delete_value', { path: current, name: value.name }); open(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function newValue() {
-      if (!current) { window.alert('Open a key first.'); return; }
+      if (!current) { window.MyPortalUI.notify('Open a key first.'); return; }
       const result = await h.openPrompt({
         title: 'New value', message: 'In ' + current,
         fields: [
@@ -1088,18 +1088,18 @@
       if (!result) return;
       const data = result.type === 'REG_MULTI_SZ' ? result.data.split('\n').map((s) => s.trim()).filter(Boolean) : result.data;
       try { await client.request('registry.set', { path: current, name: result.name, type: result.type, data }); open(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function newKey() {
       const result = await h.openPrompt({ title: 'New key', message: 'Under ' + (current || 'a hive'), fields: [{ name: 'name', label: 'Key name', value: '' }] });
       if (!result || !result.name) return;
       try { await client.request('registry.create_key', { path: (current ? current + '\\' : '') + result.name }); open(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     async function deleteKey(path) {
       if (!window.confirm('Delete key ' + path + ' and all its sub-keys and values?')) return;
       try { await client.request('registry.delete_key', { path, recursive: true }); open(current); }
-      catch (err) { window.alert(err.message); }
+      catch (err) { window.MyPortalUI.notify(err.message); }
     }
     h.el('[data-live-reg-go]').addEventListener('click', () => open(pathInput.value.trim()));
     pathInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); open(pathInput.value.trim()); } });

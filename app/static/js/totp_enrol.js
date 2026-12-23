@@ -53,7 +53,7 @@
       window.__portalToast.show(message, { variant });
       return;
     }
-    window.alert(message);
+    window.MyPortalUI.notify(message, variant);
   }
 
   function formatError(data, fallback) {

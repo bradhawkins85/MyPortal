@@ -44,7 +44,7 @@
                   type="checkbox"
                   class="asset-column-toggle"
                   data-column="{{ column.key }}"
-                  {% if column.key == 'name' %}checked disabled{% else %}checked{% endif %}
+                  {% if default_columns is not defined or column.key in default_columns %}checked{% endif %}{% if column.key == 'name' %} disabled{% endif %}
                 />
                 <span>{{ column.label }}</span>
               </label>

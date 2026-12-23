@@ -62,7 +62,7 @@
       window.__portalToast.show(message, { variant });
       return;
     }
-    window.alert(message);
+    window.MyPortalUI.notify(message, variant);
   }
 
   function clearMessages(_elements) {

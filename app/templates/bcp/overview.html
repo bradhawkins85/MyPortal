@@ -1,6 +1,6 @@
 {% extends "bcp/layout.html" %}
 {% from "macros/counters.html" import counter_strip %}
-
+{% from "bcp/_macros.html" import plan_date with context %}
 
 {% block header_title %}BCP — Overview{% endblock %}
 {% block bcp_content %}
@@ -13,8 +13,8 @@
         <ul class="scf-item__chips ce-overview__chips" aria-label="Plan summary">
           <li class="scf-chip">{{ plan.title }}</li>
           <li class="scf-chip scf-chip--muted">Version {{ plan.version }}</li>
-          <li class="scf-chip{% if not plan.last_reviewed %} scf-chip--muted{% endif %}">{{ 'Reviewed ' ~ plan.last_reviewed.strftime('%Y-%m-%d') if plan.last_reviewed else 'Not reviewed yet' }}</li>
-          <li class="scf-chip{% if not plan.next_review %} scf-chip--muted{% endif %}">{{ 'Next review ' ~ plan.next_review.strftime('%Y-%m-%d') if plan.next_review else 'Next review not scheduled' }}</li>
+          <li class="scf-chip{% if not plan.last_reviewed %} scf-chip--muted{% endif %}">{% if plan.last_reviewed %}Reviewed {{ plan_date(plan.last_reviewed) }}{% else %}Not reviewed yet{% endif %}</li>
+          <li class="scf-chip{% if not plan.next_review %} scf-chip--muted{% endif %}">{% if plan.next_review %}Next review {{ plan_date(plan.next_review) }}{% else %}Next review not scheduled{% endif %}</li>
         </ul>
       </div>
     </div>
@@ -90,8 +90,8 @@
           </dl>
           {% endif %}
           <dl class="definition-list">
-            <dt>Last reviewed</dt><dd>{{ plan.last_reviewed.strftime('%Y-%m-%d') if plan.last_reviewed else 'Not reviewed yet' }}</dd>
-            <dt>Next review</dt><dd>{{ plan.next_review.strftime('%Y-%m-%d') if plan.next_review else 'Not scheduled' }}</dd>
+            <dt>Last reviewed</dt><dd>{{ plan_date(plan.last_reviewed, empty='Not reviewed yet') }}</dd>
+            <dt>Next review</dt><dd>{{ plan_date(plan.next_review, empty='Not scheduled') }}</dd>
           </dl>
         </div>
       </section>
@@ -218,7 +218,7 @@
           <tbody>
             {% for item in recent_reviews %}
             <tr>
-              <td data-label="Review Date" data-mobile-title>{{ item.review_date.strftime('%Y-%m-%d') if item.review_date else '-' }}</td>
+              <td data-label="Review Date" data-mobile-title>{{ plan_date(item.review_date, empty='-') }}</td>
               <td data-label="Version">{{ item.version_label or plan.version or '-' }}</td>
               <td data-label="Status">{{ item.approval_status or 'Draft' }}</td>
               <td class="text-sm" data-label="Snapshot">{{ item.approval_snapshot or item.changes_made or '-' }}</td>

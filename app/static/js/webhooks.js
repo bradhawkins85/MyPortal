@@ -49,7 +49,7 @@
       toast.show(message, { variant: variant || 'info', persist: false });
       return;
     }
-    window.alert(message);
+    window.MyPortalUI.notify(message, variant);
   }
 
   function getCookie(name) {

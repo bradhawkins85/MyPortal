@@ -133,9 +133,9 @@
       toast(`Copied ${value}`);
     };
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(value).then(done, () => window.prompt('Copy this token', value));
+      navigator.clipboard.writeText(value).then(done, () => window.MyPortalUI.ask({ title: 'Copy this token', label: 'Press Ctrl+C or ⌘C to copy', value: value, readOnly: true, confirmLabel: 'Done' }));
     } else {
-      window.prompt('Copy this token', value);
+      window.MyPortalUI.ask({ title: 'Copy this token', label: 'Press Ctrl+C or ⌘C to copy', value: value, readOnly: true, confirmLabel: 'Done' });
     }
   }
 

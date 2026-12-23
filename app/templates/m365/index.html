@@ -61,7 +61,7 @@
       <div class="ce-overview__summary">
         <ul class="scf-item__chips ce-overview__chips" aria-label="Microsoft 365 summary">
           <li class="scf-chip">{{ company.name if company and company.name else 'This company' }}</li>
-          <li class="scf-chip{% if connection_health.state != 'healthy' %} scf-chip--muted{% endif %}" role="status">{{ connection_health.label }}</li>
+          <li class="scf-chip{% if connection_health.state != 'healthy' %} scf-chip--muted{% endif %}"><span role="status">{{ connection_health.label }}</span></li>
           <li class="scf-chip{% if not has_credentials %} scf-chip--muted{% endif %}">{{ 'Credentials saved' if has_credentials else 'No credentials yet' }}</li>
           {% if is_super_admin %}<li class="scf-chip scf-chip--muted">{{ 'Company provisioning override' if has_admin_credentials else ('Global provisioning' if admin_credentials_configured else 'Provisioning not configured') }}</li>{% endif %}
         </ul>

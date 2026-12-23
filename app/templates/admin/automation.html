@@ -154,12 +154,12 @@
   </section>
 </div>
 
-<div class="modal" id="task-editor-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="task-editor-modal-title" id="task-editor-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content" role="document">
     <button type="button" class="modal__close" data-modal-close>
       <span class="visually-hidden">Close task editor</span>
     </button>
-    <h2 class="modal__title">Scheduled task</h2>
+    <h2 id="task-editor-modal-title" class="modal__title">Scheduled task</h2>
     <div class="modal__body">
       <form id="scheduled-task-form" class="form" autocomplete="off">
         <input type="hidden" name="task_id" id="task-id" />
@@ -247,7 +247,7 @@
   </div>
 </div>
 
-<div class="modal" id="task-logs-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="task-logs-title" id="task-logs-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content" role="document">
     <button type="button" class="modal__close" data-modal-close>
       <span class="visually-hidden">Close task logs</span>

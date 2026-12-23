@@ -2,7 +2,6 @@
 {% from "macros/tables.html" import empty_state %}
 {% from "macros/forms.html" import cron_field %}
 
-{% block title %}Voice Monitor{% endblock %}
 {% block header_title %}<span class="header__title-text">{% if subscriptions_page %}Voice Monitor subscriptions{% else %}Voice Monitor{% endif %}</span>{% endblock %}
 {% block header_actions %}
   {% if not subscriptions_page %}

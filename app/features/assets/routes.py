@@ -192,6 +192,20 @@ def _customer_asset(record: dict[str, Any]) -> dict[str, Any]:
     return {key: record.get(key) for key in _CUSTOMER_ASSET_FIELDS}
 
 
+# Shown until someone picks their own columns; the rest are one tick away in
+# the Columns menu.
+_DEFAULT_ASSET_COLUMNS = frozenset(
+    {
+        "name",
+        "type",
+        "status",
+        "rmm_agent",
+        "os_name",
+        "last_user",
+        "last_sync",
+    }
+)
+
 # Built-in asset table columns admins may hide from end users. Name always
 # stays so every row can be opened.
 _RESTRICTABLE_ASSET_COLUMNS: list[dict[str, str]] = [
@@ -742,6 +756,7 @@ async def assets_page(request: Request):
         "title": "Assets",
         "assets": prepared,
         "columns": all_columns,
+        "default_columns": _DEFAULT_ASSET_COLUMNS,
         "company": company,
         "stats": stats,
         "has_assets": bool(prepared),

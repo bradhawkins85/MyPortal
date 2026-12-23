@@ -1328,16 +1328,18 @@
       const form = document.querySelector('[data-next-ticket-number-form]');
       const input = document.querySelector('[data-next-ticket-number-input]');
       if (!button || !form || !input) return;
-      button.addEventListener('click', () => {
+      button.addEventListener('click', async () => {
         const currentValue = button.getAttribute('data-current-next-ticket-number') || '';
-        const value = window.prompt('Enter the next ticket number to use for newly-created tickets.', currentValue);
+        const value = await window.MyPortalUI.ask({
+          title: 'Next ticket number',
+          label: 'Ticket number',
+          help: 'New tickets count up from here.',
+          value: currentValue,
+          inputMode: 'numeric',
+          validate: (entered) => (/^\d+$/.test(entered) && Number(entered) > 0 ? '' : 'Enter a whole number above zero.'),
+        });
         if (value === null) return;
-        const cleaned = value.trim();
-        if (!/^\d+$/.test(cleaned) || Number(cleaned) <= 0) {
-          window.alert('Enter a positive whole number.');
-          return;
-        }
-        input.value = cleaned;
+        input.value = value;
         form.requestSubmit();
       });
     });
@@ -1347,15 +1349,18 @@
       const form = document.querySelector('[data-unbill-tickets-form]');
       const input = document.querySelector('[data-unbill-tickets-date-input]');
       if (!button || !form || !input) return;
-      button.addEventListener('click', () => {
-        const value = window.prompt('Enter the cutoff date in yyyyMMdd format. Billed tickets created before this UTC date will be un-billed.');
+      button.addEventListener('click', async () => {
+        const value = await window.MyPortalUI.ask({
+          title: 'Un-bill older tickets',
+          label: 'Tickets created before',
+          help: 'Uses UTC dates. This removes the billing marks and billed time entries from those tickets.',
+          type: 'date',
+          confirmLabel: 'Un-bill tickets',
+          danger: true,
+        });
         if (value === null) return;
-        const cleaned = value.trim();
-        if (!/^\d{8}$/.test(cleaned)) {
-          window.alert('Enter the date in yyyyMMdd format, for example 20240131.');
-          return;
-        }
-        const confirmed = window.confirm(`Un-bill billed tickets created before ${cleaned}? This removes ticket billing markers and billed time-entry records.`);
+        const cleaned = value.replaceAll('-', '');
+        const confirmed = window.confirm(`Un-bill billed tickets created before ${value}? This removes ticket billing markers and billed time-entry records.`);
         if (!confirmed) return;
         input.value = cleaned;
         form.requestSubmit();

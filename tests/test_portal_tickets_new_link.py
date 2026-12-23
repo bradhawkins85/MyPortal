@@ -52,4 +52,12 @@ def test_tickets_page_opens_create_modal_for_new_hash():
         Path(__file__).resolve().parents[1] / "app" / "templates" / "tickets" / "index.html"
     ).read_text(encoding="utf-8")
 
-    assert "window.location.hash === '#new'" in template
+    assert "js/tickets_portal_list.js" in template
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "static"
+        / "js"
+        / "tickets_portal_list.js"
+    ).read_text(encoding="utf-8")
+    assert "window.location.hash === '#new'" in script

@@ -261,10 +261,12 @@
     const help = modal.querySelector(`#${id}-help`);
     const error = modal.querySelector(`#${id}-error`);
     const submit = modal.querySelector('[type="submit"]');
-    const input = document.createElement(settings.multiline ? 'textarea' : 'input');
+    const input = document.createElement(settings.options ? 'select' : settings.multiline ? 'textarea' : 'input');
     input.id = `${id}-value`;
     input.className = 'form-input';
-    if (settings.multiline) {
+    if (settings.options) {
+      settings.options.forEach((option) => input.add(new Option(option.label, option.value)));
+    } else if (settings.multiline) {
       input.rows = 4;
     } else {
       input.type = settings.type || 'text';
@@ -274,7 +276,9 @@
         input[name] = settings[name];
       }
     });
-    input.value = settings.value ?? '';
+    if (!settings.options || settings.value !== undefined) {
+      input.value = settings.value ?? '';
+    }
     input.setAttribute('aria-describedby', `${id}-help ${id}-error`);
     label.after(input);
     modal.querySelector('.modal__title').textContent = settings.title || 'Enter a value';
@@ -315,7 +319,7 @@
         resolve(result);
       });
       openModal(modal);
-      if (!settings.multiline || input.readOnly) {
+      if (!settings.options && (!settings.multiline || input.readOnly)) {
         input.select();
       }
     });

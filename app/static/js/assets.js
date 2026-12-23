@@ -116,7 +116,7 @@
         if (window.__portalToast && typeof window.__portalToast.show === 'function') {
           window.__portalToast.show('No asset columns are available to export.', { variant: 'error' });
         } else {
-          window.alert('No asset columns are available to export.');
+          window.MyPortalUI.notify('No asset columns are available to export.');
         }
         return;
       }
@@ -184,11 +184,13 @@
       });
     }
 
-    const defaultColumns = toggles.map((input) => input.dataset.column).filter(Boolean);
+    const availableColumns = toggles.map((input) => input.dataset.column).filter(Boolean);
+    // Until someone picks their own columns, show the ones ticked by the page.
+    const defaultColumns = toggles.filter((input) => input.checked).map((input) => input.dataset.column).filter(Boolean);
     const preference = window.MyPortalViewPrefs.bindVisibleColumns({
       key: PREFERENCE_KEY,
       defaults: defaultColumns,
-      available: defaultColumns,
+      available: availableColumns,
       required: 'name',
       legacyKey: LEGACY_STORAGE_KEY,
       // A list holding only the locked "name" column was persisted on first
@@ -261,7 +263,7 @@
           if (window.__portalToast && typeof window.__portalToast.show === 'function') {
             window.__portalToast.show('Failed to open chat. Please try again.', { variant: 'error' });
           } else {
-            window.alert('Failed to open chat. Please try again.');
+            window.MyPortalUI.notify('Failed to open chat. Please try again.');
           }
           button.disabled = false;
         }
@@ -304,7 +306,7 @@
           updateVisibleCount(table);
         } catch (error) {
           console.error('Failed to delete asset', error);
-          window.alert('Unable to delete asset. Please try again.');
+          window.MyPortalUI.notify('Unable to delete asset. Please try again.');
           button.disabled = false;
         }
       });

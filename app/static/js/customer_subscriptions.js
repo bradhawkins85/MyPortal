@@ -336,7 +336,6 @@
           if (Array.isArray(detail)) throw new Error(detail.map((item) => item.msg).join('; '));
           throw new Error(detail || 'The subscription could not be created.');
         }
-        const subscription = await response.json();
         closeModal(existingDialog);
         reloadWith('Subscription added.');
       } catch (error) {

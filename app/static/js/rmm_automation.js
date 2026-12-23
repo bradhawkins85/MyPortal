@@ -54,7 +54,7 @@
 
   function show(text, isError) {
     if (!message) {
-      window.alert(text);
+      window.MyPortalUI.notify(text, isError ? 'error' : 'success');
       return;
     }
     message.textContent = text;

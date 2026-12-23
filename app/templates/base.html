@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ app_name }} - {{ title | default('Dashboard') }}</title>
+    {# The page comes first so tabs stay readable when they are narrow. #}
+    <title>{% block title %}{{ title | default('Dashboard', true) }}{% endblock %} · {{ app_name }}</title>
     <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}" />
     <script src="{{ static_url('/static/js/local_time.js') }}"></script>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
