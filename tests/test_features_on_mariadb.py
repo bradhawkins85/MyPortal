@@ -135,3 +135,14 @@ def test_websites_are_checked_once_and_again_after_an_abandoned_check(results: d
         }, name
     assert results["sites"]["down"]["last_failure_message"] == "Website hostname could not be resolved"
     assert results["sites"]["down"]["checks"] == 0
+
+
+def test_smtp2go_events_with_other_names_are_kept_with_their_email(results: dict[str, Any]) -> None:
+    long_name = ("a_new_event_" + "x" * 60)[:50]
+    assert results["reply_events"] == [
+        {"tracking_id": "reply-track", "event_type": "unsubscribe", "kept": 1},
+        {"tracking_id": "reply-track", "event_type": long_name, "kept": 1},
+        {"tracking_id": "reply-track", "event_type": "unknown", "kept": 1},
+        {"tracking_id": "mail-4", "event_type": "open", "kept": 1},
+    ]
+    assert results["reply_recipients"] == 0

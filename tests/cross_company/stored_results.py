@@ -158,6 +158,20 @@ async def _new_rows(checks: Checks) -> None:
     event = {"event": "delivered", "email_id": "mail-1"}
     await checks.note("smtp2go_event", smtp2go.process_webhook_event("delivered", event))
     await checks.note("smtp2go_raw_event", smtp2go.record_raw_webhook_event("bounce", {"event": "bounce", "email_id": "mail-2"}))
+    reply = checks.add(
+        "INSERT INTO ticket_replies (ticket_id, author_id, body, email_tracking_id, smtp2go_message_id) "
+        "VALUES (%s, %s, 'Hello', 'reply-track', 'mail-3')", (TICKET, USER),
+    )
+    for name in ("unsubscribe", "a_new_event_" + "x" * 60, ""):
+        await smtp2go.process_webhook_event(name, {"event": name, "email_id": "mail-3", "rcpt": "user@example.com"})
+    await smtp2go.record_raw_webhook_event("opened", {"event": "opened", "email_id": "mail-4"})
+    checks.answers["reply_events"] = checks.database.execute(
+        "SELECT tracking_id, event_type, smtp2go_data IS NOT NULL AS kept FROM email_tracking_events "
+        "WHERE tracking_id IN ('reply-track', 'mail-4') ORDER BY id"
+    )
+    checks.answers["reply_recipients"] = checks.one(
+        "SELECT COUNT(*) FROM ticket_reply_email_recipients WHERE ticket_reply_id = %s", (reply,)
+    )
 
 
 async def _website_checks(checks: Checks) -> None:
