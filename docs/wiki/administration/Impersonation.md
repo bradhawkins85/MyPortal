@@ -37,5 +37,14 @@ Impersonation also ends by itself, and you are asked to sign in again, when:
 - the administrator is deactivated, loses super admin, or resets or changes their password.
 - the administrator's own session is revoked in **Administration ▸ Sessions**.
 
-Both APIs are documented in Swagger under the **Auth** tag. Audit logs capture impersonation start and stop events alongside the
-original and impersonated session identifiers.
+Both APIs are documented in Swagger under the **Auth** tag.
+
+## Who did what
+
+Audit logs capture impersonation start and stop events alongside the original and impersonated session identifiers. Every audited
+action taken in between is recorded against the impersonated user **and** the administrator behind it: the **Actor** column in
+**Administration ▸ Audit logs** shows the user, an **Impersonated** label and the administrator's email address. To list everything an administrator did as someone
+else, enter their user ID in the **Impersonated by (user ID)** filter, or search for their email address.
+
+Actions taken before this was added cannot be labelled afterwards. For those, compare the times with the `impersonation.start` and
+`impersonation.stop` entries.

@@ -15,6 +15,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
+from app.security.csp_nonce import end_nonce, get_nonce, start_nonce
 
 #: MyPortal is a private portal: no page, file or API response belongs in a
 #: search index. Routes that already set a stricter value keep it.
@@ -66,13 +67,17 @@ class SecurityHeadersMiddleware:
             return
 
         request = Request(scope)
+        nonce_token = start_nonce()
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 await self._apply_headers(request, MutableHeaders(scope=message))
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        finally:
+            end_nonce(nonce_token)
 
     async def _apply_headers(self, request: Request, headers: MutableHeaders) -> None:
         path = request.url.path
@@ -90,13 +95,12 @@ class SecurityHeadersMiddleware:
                 validated_portal_url = portal_url
 
         # Build script-src directive with dynamic sources.
-        # NOTE: ``unsafe-inline`` is retained temporarily until all inline
-        # <script> blocks in Jinja2 templates have been migrated to external
-        # files or updated to carry a ``nonce="{{ csp_nonce }}"`` attribute.
-        # ``unsafe-eval`` has been removed as no production code uses eval().
+        # Inline scripts run only with this response's nonce; templates add it
+        # with ``nonce="{{ csp_nonce }}"``. Attributes such as ``onclick`` never
+        # run: use the data attributes in ``static/js/page_actions.js``.
         script_sources = [
             "'self'",
-            "'unsafe-inline'",
+            f"'nonce-{get_nonce()}'",
             "https://cal.com",
             "https://app.cal.com",
             "https://static.cloudflareinsights.com",
@@ -138,7 +142,7 @@ class SecurityHeadersMiddleware:
             form_action_sources.append(validated_portal_url)
         
         # Content-Security-Policy: Restrict resource loading to same origin
-        # Allow 'unsafe-inline' for styles and scripts that are inline in templates
+        # Allow 'unsafe-inline' for styles that are inline in templates
         # htmx and the portal's other core dependencies are served from this
         # application's static assets and are covered by 'self'. External
         # sources below support optional integrations and analytics only.
@@ -191,11 +195,13 @@ class SecurityHeadersMiddleware:
             and self._is_request_https(request)
         )
         if should_send_hsts:
-            # ``includeSubDomains`` covers any portal subdomain; ``preload`` is
-            # opt-in for the HSTS preload list, appropriate for production
-            # hosts with TLS for all subdomains.
-            hsts_value = "max-age=31536000; includeSubDomains"
-            if self._settings.is_production():
+            # Covering subdomains and joining the browsers' preload list also
+            # affect sites MyPortal does not run, and the preload list is slow
+            # to leave, so both are opt-in.
+            hsts_value = "max-age=31536000"
+            if self._settings.hsts_include_subdomains or self._settings.hsts_preload:
+                hsts_value += "; includeSubDomains"
+            if self._settings.hsts_preload:
                 hsts_value += "; preload"
             headers["Strict-Transport-Security"] = hsts_value
 

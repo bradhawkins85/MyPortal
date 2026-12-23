@@ -156,6 +156,7 @@ async def test_editing_approved_staff_does_not_queue_again(monkeypatch, before, 
     await routes.update_staff(
         staff_id=3,
         payload=StaffUpdate(**changes),
+        request=None,
         _=None,
         current_user={"id": 1, "is_super_admin": True},
         api_key_record=None,

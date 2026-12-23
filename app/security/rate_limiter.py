@@ -18,6 +18,7 @@ from app.core.logging import log_warning
 from app.security.client_ip import get_client_ip
 from app.services import rate_limit_store
 
+# How long to count in this process only after Redis stops answering.
 _REDIS_RETRY_SECONDS = 30.0
 
 

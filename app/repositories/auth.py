@@ -271,34 +271,42 @@ async def get_login_attempt_count(identifier: str, *, window_seconds: int) -> in
 async def register_login_attempt(
     identifier: str, *, window_seconds: int, max_attempts: int
 ) -> bool:
+    """Count an attempt for *identifier* and return whether it is within the limit.
+
+    The count is raised in one statement, so attempts sent in parallel are all
+    counted.
+    """
     now = datetime.utcnow()
+    expired = now - timedelta(seconds=window_seconds)
+    if db.is_sqlite():
+        await db.execute(
+            """
+            INSERT INTO login_rate_limits (identifier, window_start, attempts)
+            VALUES (?, ?, 1)
+            ON CONFLICT(identifier) DO UPDATE SET
+                attempts = CASE WHEN window_start < ? THEN 1 ELSE attempts + 1 END,
+                window_start = CASE WHEN window_start < ? THEN ? ELSE window_start END
+            """,
+            (identifier, now, expired, expired, now),
+        )
+    else:
+        # MySQL assigns left to right, so ``attempts`` is set from the old
+        # ``window_start`` before that is moved.
+        await db.execute(
+            """
+            INSERT INTO login_rate_limits (identifier, window_start, attempts)
+            VALUES (%s, %s, 1)
+            ON DUPLICATE KEY UPDATE
+                attempts = IF(window_start < %s, 1, attempts + 1),
+                window_start = IF(window_start < %s, %s, window_start)
+            """,
+            (identifier, now, expired, expired, now),
+        )
     row = await db.fetch_one(
-        "SELECT * FROM login_rate_limits WHERE identifier = %s",
+        "SELECT attempts FROM login_rate_limits WHERE identifier = %s",
         (identifier,),
     )
-    if not row:
-        await db.execute(
-            "INSERT INTO login_rate_limits (identifier, window_start, attempts) VALUES (%s, %s, %s)",
-            (identifier, now, 1),
-        )
-        return True
-
-    window_start_dt = _parse_window_start(row["window_start"])
-    attempts = int(row["attempts"])
-
-    if now - window_start_dt > timedelta(seconds=window_seconds):
-        await db.execute(
-            "UPDATE login_rate_limits SET window_start = %s, attempts = %s WHERE identifier = %s",
-            (now, 1, identifier),
-        )
-        return True
-
-    attempts += 1
-    await db.execute(
-        "UPDATE login_rate_limits SET attempts = %s WHERE identifier = %s",
-        (attempts, identifier),
-    )
-    return attempts <= max_attempts
+    return row is None or int(row["attempts"]) <= max_attempts
 
 
 async def clear_login_attempts(identifier: str) -> None:

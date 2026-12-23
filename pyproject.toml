@@ -47,7 +47,7 @@ dependencies = [
     "paramiko",
     "defusedxml",
     "tiktoken>=0.6",
-    "dnspython>=2.7",
+    "dnspython>=2.9.2",
     "publicsuffix2>=2.20191221",
 ]
 

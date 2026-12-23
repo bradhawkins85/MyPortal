@@ -158,9 +158,17 @@
         </p>
         <form id="plugin-install-form" class="stack stack--sm">
           <label for="plugin-path"><strong>Install from directory</strong></label>
-          <input id="plugin-path" name="plugin_path" type="text" placeholder="/absolute/path/to/plugin-package" />
+          <input id="plugin-path" name="plugin_path" type="text" placeholder="/absolute/path/to/plugin-package" {% if plugin_signature_required %}disabled{% endif %} />
           <label for="plugin-zip"><strong>Or install from ZIP</strong></label>
           <input id="plugin-zip" name="plugin_zip" type="file" accept=".zip,application/zip" />
+          {% if plugin_signature_required %}
+          <label for="plugin-signature"><strong>Signature</strong></label>
+          <input id="plugin-signature" name="plugin_signature" type="text" autocomplete="off" maxlength="200" aria-describedby="plugin-signature-help" />
+          <p class="muted" id="plugin-signature-help">Paste the contents of the <code>.sig</code> file supplied with the plugin. This portal only installs signed ZIP files.</p>
+          {% endif %}
+          <label for="plugin-password"><strong>Your current password</strong></label>
+          <input id="plugin-password" name="current_password" type="password" autocomplete="current-password" required aria-describedby="plugin-password-help" />
+          <p class="muted" id="plugin-password-help">A plugin can do anything the portal can, so we check it's you.</p>
           <div>
             <button type="submit" class="button button--small">Install plugin</button>
           </div>

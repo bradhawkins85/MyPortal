@@ -298,7 +298,7 @@
 </div>
 
 <script type="application/json" id="chat-initial-messages">{{ messages | tojson }}</script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   'use strict';
 

@@ -39,6 +39,8 @@ _REPORTING_QUERY_CLIENT_MESSAGES = {
     "select_only": "Only SELECT statements are allowed.",
     "forbidden_keyword": "Statement contains a forbidden SQL keyword.",
     "forbidden_phrase": "Statement contains a forbidden SQL phrase.",
+    "unreadable": "Check the quotes and comments in this query.",
+    "secret_column": "The query uses a column that holds secrets in a way that could reveal it.",
 }
 _AI_QUERY_CLIENT_MESSAGES = {
     "module_no_query": "The configured LLM module did not generate a query.",

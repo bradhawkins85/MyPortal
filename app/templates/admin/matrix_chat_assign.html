@@ -155,8 +155,7 @@
                       <li class="header-title-menu__item" role="none">
                         <form action="/chat/auto-assign/rules/{{ rule.id }}/delete"
                               method="post" class="inline-form"
-                              data-confirm-name="{{ rule.name | e }}"
-                              onsubmit="return confirm('Delete rule \'' + this.dataset.confirmName + '\'?');">
+                              data-confirm="Delete rule '{{ rule.name }}'?">
                           {% if csrf_token %}
                             <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                           {% endif %}

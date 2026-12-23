@@ -651,14 +651,14 @@
                                 <button 
                                   type="button" 
                                   class="tag__remove" 
-                                  onclick="removeTag({{ tag | tojson | forceescape }})"
+                                  data-action="removeTag" data-action-args="{{ [tag] | tojson | forceescape }}"
                                   aria-label="Remove tag {{ tag }}"
                                   title="Remove this tag"
                                 >×</button>
                                 <button
                                   type="button"
                                   class="tag__exclude"
-                                  onclick="excludeAndRemoveTag({{ tag | tojson | forceescape }})"
+                                  data-action="excludeAndRemoveTag" data-action-args="{{ [tag] | tojson | forceescape }}"
                                   aria-label="Exclude tag {{ tag }} from future use"
                                   title="Remove and exclude from future use"
                                 ><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M8.27 3 3 8.27v7.46L8.27 21h7.46L21 15.73V8.27L15.73 3H8.27zm4.5 13h-1.5v-1.5h1.5V16zm0-3h-1.5V8h1.5v5z"/></svg></button>
@@ -1467,7 +1467,7 @@
                           <td>{% if expense.billed_at %}Billed{% else %}Unbilled{% endif %}</td>
                           <td>
                             {% if not expense.billed_at %}
-                              <form method="post" action="/admin/tickets/{{ ticket.id }}/expenses/{{ expense.id }}/delete" onsubmit="return confirm('Remove this expense?');">
+                              <form method="post" action="/admin/tickets/{{ ticket.id }}/expenses/{{ expense.id }}/delete" data-confirm="Remove this expense?">
                                 <button type="submit" class="button button--ghost button--small">Remove</button>
                               </form>
                             {% endif %}
@@ -1798,7 +1798,7 @@
                     </summary>
                     <div class="ticket-reply-submit__menu" data-floating-menu-panel role="menu" aria-label="Post reply and set status">
                       {% for status_definition in ticket_status_definitions %}
-                        <button type="submit" value="{{ status_definition.tech_status }}" class="ticket-reply-submit__menu-item" role="menuitem" onclick="this.form.querySelector('[data-ticket-reply-status-input]').value = this.value;">
+                        <button type="submit" value="{{ status_definition.tech_status }}" class="ticket-reply-submit__menu-item" role="menuitem" data-set-fields="{{ {'replyStatus': status_definition.tech_status} | tojson | forceescape }}">
                           {{ status_definition.tech_label }}
                         </button>
                       {% endfor %}

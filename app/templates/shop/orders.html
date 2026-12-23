@@ -9,14 +9,14 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="order-status-filter">Status</label>
-        <select id="order-status-filter" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="order-status-filter" name="status" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All statuses</option>
           {% for option in status_options %}
             <option value="{{ option.value }}" {% if status_filter and status_filter == option.value %}selected{% endif %}>{{ option.label }}</option>
           {% endfor %}
         </select>
         <label class="visually-hidden" for="order-shipping-filter">Shipping</label>
-        <select id="order-shipping-filter" name="shippingStatus" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="order-shipping-filter" name="shippingStatus" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All shipping statuses</option>
           {% for option in shipping_options %}
             <option value="{{ option.value }}" {% if shipping_filter and shipping_filter == option.value %}selected{% endif %}>{{ option.label }}</option>

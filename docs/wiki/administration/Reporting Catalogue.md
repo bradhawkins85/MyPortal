@@ -46,6 +46,11 @@ should set `category` in their `INSERT`.
   device times are UTC.
 - Reporting redacts any column whose name contains *token*, so AI usage
   reports label token totals `input_tok` and `output_tok`.
+- Columns that hold secrets, such as password hashes and access tokens, show
+  `[REDACTED]`. A query that renames one, compares it or sorts by it is refused,
+  because the result would no longer be hidden. `IS NULL` and `IS NOT NULL`
+  still work, so a report can count accounts that have a password. With `UNION`,
+  list the columns you need instead of using `*` on a table that holds secrets.
 - Reports that filter on an example value (for example
   *RMM Software: Devices With an Application*, which matches `Chrome`) are
   meant to be cloned and edited.

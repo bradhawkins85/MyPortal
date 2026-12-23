@@ -7,6 +7,7 @@
     <title>{% block title %}{{ title | default('Dashboard', true) }}{% endblock %} · {{ app_name }}</title>
     <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}" />
     <script src="{{ static_url('/static/js/local_time.js') }}"></script>
+    <script src="{{ static_url('/static/js/page_actions.js') }}"></script>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="apple-touch-icon" type="image/svg+xml" href="/static/logo.svg" />
     <link rel="mask-icon" href="/static/logo.svg" color="#0f172a" />
@@ -74,7 +75,7 @@
         </form>
       </div>
     </div>
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (function () {
         var form = document.querySelector('[data-policies-accept-form]');
         var banner = document.querySelector('[data-policies-banner]');

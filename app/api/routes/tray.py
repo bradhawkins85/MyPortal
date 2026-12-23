@@ -113,6 +113,7 @@ from app.services import tray as tray_service
 from app.services import tray_ticket_questions as tq_service
 from app.services import asset_importer
 from app.services.sanitization import sanitize_rich_text
+from app.security.csp_nonce import get_nonce
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.repositories import tray_ticket_questions as tq_repo
 from app.repositories import network_devices as network_devices_repo
@@ -408,6 +409,7 @@ async def enrol_device(
 )
 async def sync_trmm_agent(
     payload: TrayTRMMSyncRequest,
+    request: Request,
     api_key: dict = Depends(require_api_key),
 ) -> TrayTRMMSyncResponse:
     """Synchronise one agent without waiting for the scheduled TRMM import.
@@ -449,6 +451,13 @@ async def sync_trmm_agent(
         device_id=device.get("id"),
         asset_id=asset_id,
         trmm_agent_id=agent_id,
+    )
+    await audit_service.record(
+        action="tray.trmm.link",
+        request=request,
+        entity_type="tray_device",
+        entity_id=int(device["id"]),
+        metadata={"company_id": int(company_id), "asset_id": asset_id, "agent_id": agent_id},
     )
     return TrayTRMMSyncResponse(
         status="linked",
@@ -1500,8 +1509,9 @@ def _render_ticket_form(
 .recaptcha-notice{{margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.5}}.recaptcha-notice a{{color:#0b6f77;text-decoration:underline;text-underline-offset:2px}}
 .alert{{border-radius:12px;padding:12px 14px;margin-bottom:18px}}.alert-error{{background:#fef2f2;color:#991b1b;border:1px solid #fecaca}}.alert-success{{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}}
 @media(max-width:760px){{.shell{{display:block}}.nav{{padding:16px}}.main{{padding:16px}}}}
-</style>{captcha_script}</head><body><div class="shell"><aside class="nav"><div class="brand"><img src="{_html.escape(branding_icon_url, quote=True)}" alt=""><h1>{_html.escape(brand_name)}</h1></div><p>{_html.escape(device_copy)}</p></aside><header class="header"><h2>{_html.escape(title)}</h2><p>{_html.escape(intro)}</p></header><main class="main"><form class="card" method="post" action="{form_action}"><input type="hidden" name="token" value="{_html.escape(token)}"><input type="hidden" name="csrf" value="{_html.escape(csrf)}"><input type="hidden" id="question-meta" value="{meta_json}">{notice}{done}{"".join(fields)}{captcha}<div class="actions"><button type="button" class="secondary" onclick="window.close()">Cancel</button><button class="primary" type="submit"{disabled}>Send Request</button></div></form></main></div>
-<script>
+</style>{captcha_script}</head><body><div class="shell"><aside class="nav"><div class="brand"><img src="{_html.escape(branding_icon_url, quote=True)}" alt=""><h1>{_html.escape(brand_name)}</h1></div><p>{_html.escape(device_copy)}</p></aside><header class="header"><h2>{_html.escape(title)}</h2><p>{_html.escape(intro)}</p></header><main class="main"><form class="card" method="post" action="{form_action}"><input type="hidden" name="token" value="{_html.escape(token)}"><input type="hidden" name="csrf" value="{_html.escape(csrf)}"><input type="hidden" id="question-meta" value="{meta_json}">{notice}{done}{"".join(fields)}{captcha}<div class="actions"><button type="button" class="secondary" id="close-window">Cancel</button><button class="primary" type="submit"{disabled}>Send Request</button></div></form></main></div>
+<script nonce="{get_nonce()}">
+document.getElementById('close-window').addEventListener('click',()=>window.close());
 const meta=JSON.parse(document.getElementById('question-meta').value||'[]');
 function valueFor(id){{const el=document.querySelector(`[data-question-input="${{id}}"]`);if(!el)return'';if(el.type==='checkbox')return el.checked?'Yes':'No';return (el.value||'').trim();}}
 function matches(c){{const actual=valueFor(c.parent_question_id).toLowerCase();const expected=(c.expected_value||'').toLowerCase();if(c.operator==='not_equals')return actual!==expected;if(c.operator==='contains')return actual.includes(expected);return actual===expected;}}

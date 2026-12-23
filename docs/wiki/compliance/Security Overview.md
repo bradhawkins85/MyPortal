@@ -10,7 +10,8 @@ This document provides a comprehensive overview of the security measures impleme
 
 The application enforces a strict Content Security Policy that:
 - Restricts resource loading to same-origin (`default-src 'self'`)
-- Allows inline scripts and styles (with plans to migrate to nonces)
+- Runs an inline script only when it carries the one-time nonce of that response, and never runs `onclick`-style attributes, so injected HTML cannot run code
+- Allows inline styles
 - Prevents framing (`frame-ancestors 'none'`)
 - Restricts form submissions to same origin (`form-action 'self'`)
 - Sets secure base URI (`base-uri 'self'`)
@@ -46,9 +47,12 @@ Disables sensitive browser features:
 ### HTTP Strict Transport Security (HSTS)
 **Status:** ✅ Implemented
 
-`Strict-Transport-Security` header enforces HTTPS connections for 1 year when TLS is enabled. Only sent over HTTPS to prevent stripping attacks.
+The `Strict-Transport-Security` header makes browsers use HTTPS for this host for 1 year. It is only sent over HTTPS.
 
-**Configuration:** Set `ENABLE_HSTS=true` in environment variables
+**Configuration:**
+- On by default when `ENVIRONMENT=production`. Set `ENABLE_HSTS=true` to turn it on elsewhere, or `ENABLE_HSTS=false` to turn it off.
+- `HSTS_INCLUDE_SUBDOMAINS=true` also covers every subdomain of the portal's host name. Turn it on only when all of them serve HTTPS.
+- `HSTS_PRELOAD=true` allows the domain on the browsers' preload list. It includes subdomains and takes months to undo.
 
 ### Legacy XSS Protection
 **Status:** ✅ Implemented
@@ -236,7 +240,7 @@ Protection measures:
 **Recommendations:**
 1. Configure reverse proxy (nginx/Apache) to enforce TLS 1.3
 2. Disable TLS 1.0, 1.1, and weak cipher suites
-3. Enable HSTS with `ENABLE_HSTS=true`
+3. Set `ENVIRONMENT=production`, which turns HSTS on
 4. Use strong cipher suites:
    - TLS_AES_128_GCM_SHA256
    - TLS_AES_256_GCM_SHA384
@@ -364,7 +368,7 @@ pip-audit
 **Status:** ✅ Addressed
 - Rate limiting on login
 - Password complexity requirements
-- Account lockout after failed attempts
+- Repeated wrong passwords pause sign-in for 15 minutes, rising to 60. Browsers that have signed in to the account before are counted separately, so a stranger cannot lock someone out
 - Secure session management
 - TOTP 2FA support
 
@@ -393,7 +397,7 @@ pip-audit
 - [ ] Change default `SESSION_SECRET` and `TOTP_ENCRYPTION_KEY`
 - [ ] Enable TLS 1.3 on reverse proxy
 - [ ] Configure `ALLOWED_ORIGINS` for CORS
-- [ ] Set `ENABLE_HSTS=true`
+- [ ] Set `ENVIRONMENT=production` (turns on HSTS)
 - [ ] Review and restrict `ALLOWED_ORIGINS`
 - [ ] Configure firewall rules
 - [ ] Enable `ENABLE_CSRF=true` (default)

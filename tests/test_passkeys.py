@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -543,6 +544,8 @@ async def test_delete_passkey_requires_current_password(monkeypatch):
 
     monkeypatch.setattr(auth_routes.auth_repo, "get_passkey_by_id", fake_get_passkey_by_id)
     monkeypatch.setattr(auth_routes.auth_repo, "delete_passkey", fake_delete_passkey)
+    monkeypatch.setattr(auth_routes.auth_repo, "register_login_attempt", AsyncMock(return_value=True))
+    monkeypatch.setattr(auth_routes.auth_repo, "get_login_attempt_count", AsyncMock(return_value=1))
     monkeypatch.setattr(auth_routes, "verify_password", lambda provided, stored: False)
 
     with pytest.raises(HTTPException) as exc_info:

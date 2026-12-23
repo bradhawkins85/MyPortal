@@ -16,7 +16,7 @@
           placeholder="Description or prefix"
         />
         <label class="visually-hidden" for="filter-order">Sort by</label>
-        <select class="form-input page-header-toolbar__select" id="filter-order" name="order_by" onchange="this.form.submit()">
+        <select class="form-input page-header-toolbar__select" id="filter-order" name="order_by" data-autosubmit>
           {% for option in order_options %}
             <option value="{{ option.value }}" {% if option.value == filters.order_by %}selected{% endif %}>
               Sort: {{ option.label }}
@@ -24,7 +24,7 @@
           {% endfor %}
         </select>
         <label class="visually-hidden" for="filter-direction">Direction</label>
-        <select class="form-input page-header-toolbar__select" id="filter-direction" name="order_direction" onchange="this.form.submit()">
+        <select class="form-input page-header-toolbar__select" id="filter-direction" name="order_direction" data-autosubmit>
           {% for option in direction_options %}
             <option value="{{ option.value }}" {% if option.value == filters.order_direction %}selected{% endif %}>
               {{ option.label }}
@@ -37,7 +37,7 @@
             id="filter-include-expired"
             name="include_expired"
             value="1"
-            onchange="this.form.submit()"
+            data-autosubmit
             {% if filters.include_expired %}checked{% endif %}
           />
           <span>Include expired</span>

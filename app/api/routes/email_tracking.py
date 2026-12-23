@@ -19,6 +19,7 @@ from loguru import logger
 
 from app.api.dependencies.auth import get_current_user
 from app.repositories import tickets as tickets_repo
+from app.security.client_ip import get_client_ip
 from app.services import email_recipients, email_tracking
 
 router = APIRouter(prefix="/api/email-tracking", tags=["Email Tracking"])
@@ -77,14 +78,7 @@ async def tracking_pixel(
     referrer = request.headers.get("referer") or request.headers.get("referrer")
     
     # Get client IP address
-    ip_address = None
-    if request.client:
-        ip_address = request.client.host
-    # Check for forwarded IP (if behind proxy)
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        # Take the first IP if multiple are present
-        ip_address = forwarded_for.split(",")[0].strip()
+    ip_address = get_client_ip(request, default=None)
     
     # Record the tracking event asynchronously
     try:
@@ -148,14 +142,7 @@ async def tracking_click(
     referrer = request.headers.get("referer") or request.headers.get("referrer")
     
     # Get client IP address
-    ip_address = None
-    if request.client:
-        ip_address = request.client.host
-    # Check for forwarded IP (if behind proxy)
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        # Take the first IP if multiple are present
-        ip_address = forwarded_for.split(",")[0].strip()
+    ip_address = get_client_ip(request, default=None)
     
     # Record the tracking event asynchronously
     try:

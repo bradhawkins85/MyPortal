@@ -835,7 +835,7 @@ def test_profile_unlink_form_asks_for_confirmation(world, client):
     world.identities[1] = _identity(1)
     html = client.get("/admin/profile").text
     form = html[html.index('action="/admin/profile/microsoft-sign-in/unlink"') :]
-    assert "confirm(" in form[: form.index(">")]
+    assert "data-confirm=" in form[: form.index(">")]
 
 
 # --- static assets -------------------------------------------------------------------

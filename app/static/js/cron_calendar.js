@@ -12,6 +12,7 @@
   const repeatingList = root.querySelector('[data-calendar-repeating-list]');
   // Filters and navigation render in the page header bar, outside root.
   const searchInput = document.querySelector('[data-calendar-search]');
+  document.querySelector('[data-calendar-filters]')?.addEventListener('submit', (event) => event.preventDefault());
   const inactiveInput = document.querySelector('[data-calendar-inactive]');
 
   function startOfDay(date) { const result = new Date(date); result.setHours(0, 0, 0, 0); return result; }

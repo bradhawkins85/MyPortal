@@ -1,0 +1,7 @@
+{
+  "guid": "83a0cfad-57b5-4843-aafb-f292f00c71c6",
+  "occurred_at": "2026-12-23T00:46Z",
+  "change_type": "Security",
+  "summary": "Installing a plugin now asks for your password, has a size limit and is recorded in the audit log. You can also accept only signed plugins by setting PLUGIN_TRUSTED_KEYS.",
+  "content_hash": "95584703264a3072f441f1c19b7b7f49e8d7239945d41341bb1d2faf36648947"
+}

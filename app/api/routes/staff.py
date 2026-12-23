@@ -302,9 +302,59 @@ async def list_staff(
     return [StaffResponse.model_validate(record) for record in records]
 
 
+# The staff details an audit entry may hold. Home addresses, notes and the
+# helpdesk identity code are left out; an update names the fields it changed.
+_AUDITED_STAFF_FIELDS = (
+    "company_id",
+    "first_name",
+    "last_name",
+    "email",
+    "enabled",
+    "is_ex_staff",
+    "department",
+    "job_title",
+    "manager_name",
+    "account_action",
+    "date_onboarded",
+    "date_offboarded",
+    "onboarding_status",
+    "approval_status",
+)
+
+
+def _audit_staff_view(staff: dict) -> dict:
+    return {field: staff.get(field) for field in _AUDITED_STAFF_FIELDS}
+
+
+def _audit_staff_changes(before: dict, after: dict) -> dict[str, dict]:
+    """Return ``before``/``after`` for an update, or nothing if no listed field moved.
+
+    A change to an unlisted field alone would otherwise look like no change at
+    all and not be recorded.
+    """
+    before_view, after_view = _audit_staff_view(before), _audit_staff_view(after)
+    if before_view == after_view:
+        return {}
+    return {"before": before_view, "after": after_view}
+
+
+async def _audit_phone_number_change(
+    verb: str, request: Request, *, staff: dict, phone_id: int, current_user: dict | None
+) -> None:
+    await audit_service.record(
+        action=f"staff.phone_number.{verb}",
+        request=request,
+        user_id=int(current_user["id"]) if current_user else None,
+        entity_type="staff",
+        entity_id=int(staff["id"]),
+        metadata={"company_id": int(staff["company_id"]), "phone_number_id": phone_id},
+    )
+
+
 @router.post("", response_model=StaffResponse, status_code=status.HTTP_201_CREATED)
 async def create_staff(
     payload: StaffCreate,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
@@ -331,6 +381,15 @@ async def create_staff(
         values=custom_fields,
     )
     created = await staff_repo.get_staff_by_id(created["id"]) or created
+    await audit_service.record_create(
+        action="staff.create",
+        request=request,
+        user_id=acting_user_id,
+        entity_type="staff",
+        entity_id=int(created["id"]),
+        after=_audit_staff_view(created),
+        metadata={"company_id": int(created["company_id"])},
+    )
     await staff_onboarding_workflow_service.enqueue_staff_onboarding_workflow(
         company_id=int(created["company_id"]),
         staff_id=int(created["id"]),
@@ -1732,14 +1791,19 @@ async def list_staff_phone_numbers(
 async def create_staff_phone_number(
     staff_id: int,
     payload: StaffPhoneNumberInput,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
 ):
     """Add a labelled phone number to a staff member."""
     _require_staff_phone_writer(current_user, api_key_record)
-    await _require_staff(staff_id, api_key_record)
-    return await staff_phone_numbers_repo.create(staff_id, **payload.model_dump())
+    staff = await _require_staff(staff_id, api_key_record)
+    created = await staff_phone_numbers_repo.create(staff_id, **payload.model_dump())
+    await _audit_phone_number_change(
+        "create", request, staff=staff, phone_id=int(created["id"]), current_user=current_user
+    )
+    return created
 
 
 @router.put("/{staff_id}/phone-numbers/{phone_id}", response_model=StaffPhoneNumberResponse)
@@ -1747,16 +1811,20 @@ async def update_staff_phone_number(
     staff_id: int,
     phone_id: int,
     payload: StaffPhoneNumberInput,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
 ):
     """Replace the label and number of one of a staff member's phone numbers."""
     _require_staff_phone_writer(current_user, api_key_record)
-    await _require_staff(staff_id, api_key_record)
+    staff = await _require_staff(staff_id, api_key_record)
     updated = await staff_phone_numbers_repo.update(staff_id, phone_id, **payload.model_dump())
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    await _audit_phone_number_change(
+        "update", request, staff=staff, phone_id=phone_id, current_user=current_user
+    )
     return updated
 
 
@@ -1764,15 +1832,19 @@ async def update_staff_phone_number(
 async def delete_staff_phone_number(
     staff_id: int,
     phone_id: int,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
 ):
     """Delete one of a staff member's labelled phone numbers."""
     _require_staff_phone_writer(current_user, api_key_record)
-    await _require_staff(staff_id, api_key_record)
+    staff = await _require_staff(staff_id, api_key_record)
     if not await staff_phone_numbers_repo.delete(staff_id, phone_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
+    await _audit_phone_number_change(
+        "delete", request, staff=staff, phone_id=phone_id, current_user=current_user
+    )
     return None
 
 
@@ -1809,6 +1881,7 @@ async def get_staff(
 async def update_staff(
     staff_id: int,
     payload: StaffUpdate,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
@@ -1865,6 +1938,18 @@ async def update_staff(
         updated = await staff_repo.get_staff_by_id(staff_id) or updated
 
     changed_fields = payload.model_dump(exclude_unset=True, by_alias=False)
+    await audit_service.record(
+        action="staff.update",
+        request=request,
+        user_id=acting_user_id,
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata={
+            "company_id": int(updated["company_id"]),
+            "changed_fields": sorted(changed_fields),
+        },
+        **_audit_staff_changes(existing, updated),
+    )
     if {"date_onboarded", "date_offboarded"} & changed_fields.keys():
         await staff_onboarding_workflow_service.reschedule_pending_executions(
             staff_id=staff_id,
@@ -1896,6 +1981,7 @@ async def update_staff(
 @router.delete("/{staff_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_staff(
     staff_id: int,
+    request: Request,
     _: None = Depends(require_database),
     current_user: dict | None = Depends(get_optional_user),
     api_key_record: dict | None = Depends(get_optional_api_key),
@@ -1904,6 +1990,15 @@ async def delete_staff(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     if current_user is not None and not current_user.get("is_super_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super admin privileges required")
-    await _require_staff(staff_id, api_key_record)
+    existing = await _require_staff(staff_id, api_key_record)
     await staff_repo.delete_staff(staff_id)
+    await audit_service.record_delete(
+        action="staff.delete",
+        request=request,
+        user_id=int(current_user["id"]) if current_user else None,
+        entity_type="staff",
+        entity_id=staff_id,
+        before=_audit_staff_view(existing),
+        metadata={"company_id": int(existing["company_id"])},
+    )
     return None

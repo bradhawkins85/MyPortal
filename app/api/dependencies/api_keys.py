@@ -120,6 +120,8 @@ async def _resolve_api_key_record(request: Request, record: dict) -> dict:
             )
     await api_key_repo.record_api_key_usage(record["id"], source_ip or "unknown")
     request.state.api_key_id = record["id"]
+    # Names the key in audit entries; the prefix alone cannot be used to sign in.
+    request.state.api_key_label = record.get("key_prefix")
     return record
 
 

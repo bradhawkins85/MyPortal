@@ -7,13 +7,13 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="automation-filter-status">Status</label>
-        <select id="automation-filter-status" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="automation-filter-status" name="status" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All statuses</option>
           <option value="active" {% if automation_filters.status == 'active' %}selected{% endif %}>Active</option>
           <option value="inactive" {% if automation_filters.status == 'inactive' %}selected{% endif %}>Inactive</option>
         </select>
         <label class="visually-hidden" for="automation-filter-kind">Kind</label>
-        <select id="automation-filter-kind" name="kind" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="automation-filter-kind" name="kind" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All kinds</option>
           <option value="scheduled" {% if automation_filters.kind == 'scheduled' %}selected{% endif %}>Scheduled</option>
           <option value="event" {% if automation_filters.kind == 'event' %}selected{% endif %}>Event</option>

@@ -218,6 +218,7 @@ from app.security.rate_limiter import (
 from app.security.session import ensure_datetime
 from app.security.request_logger import RequestLoggingMiddleware
 from app.security.addin_cors import OutlookAddinCORSMiddleware
+from app.security.csp_nonce import TemplateNonce, get_nonce
 from app.security.security_headers import SecurityHeadersMiddleware
 from app.security.session import session_manager
 from app.services.scheduler import scheduler_service, COMMANDS_BY_MODULE
@@ -263,7 +264,7 @@ from app.services import service_status as service_status_service
 from app.services import system_state as system_state_service
 from app.services import impersonation as impersonation_service
 from app.services import role_switching
-from app.services.realtime import refresh_notifier
+from app.services.realtime import ConnectionAccess, refresh_notifier
 from app.services.redis import close_redis_client, get_redis_client
 from app.services.sanitization import sanitize_rich_text
 from app.services import custom_forms
@@ -1024,6 +1025,7 @@ templates.env.globals["ai_agent_name"] = get_agent_name
 templates.env.globals["honeypot_link_path"] = (
     HIDDEN_LINK_TRAP_PATH if settings.honeypot_enabled else None
 )
+templates.env.globals["csp_nonce"] = TemplateNonce()
 register_local_time_helpers(templates.env)
 
 
@@ -1393,6 +1395,30 @@ app.add_middleware(_CoreComponentAvailabilityGuard)
 app.add_middleware(_ReleaseCacheHeaders)
 
 
+# How often an open refresh socket checks that its session is still valid.
+_REFRESH_RECHECK_SECONDS = 60.0
+
+
+async def _refresh_socket_access(user_id: int) -> ConnectionAccess | None:
+    """Return what a user may receive over the socket, or ``None`` for nothing."""
+    user = await user_repo.get_user_by_id(user_id)
+    if not user or not is_user_active(user):
+        return None
+    if not await auth_repo.user_has_totp_authenticator(user_id):
+        return None
+    is_privileged = bool(user.get("is_super_admin")) or await _is_helpdesk_technician(user)
+    return ConnectionAccess(user_id=user_id, is_privileged=is_privileged)
+
+
+async def _refresh_session_is_live(session_id: int) -> bool:
+    """Check a session without extending it, so an idle open tab still times out."""
+    record = await auth_repo.get_session_by_id(session_id)
+    if not record or int(record.get("is_active") or 0) != 1:
+        return False
+    expires_at = ensure_datetime(record.get("expires_at"))
+    return expires_at is None or expires_at > datetime.utcnow()
+
+
 @app.websocket("/ws/refresh")
 async def refresh_updates(websocket: WebSocket) -> None:
     """Maintain a websocket connection for realtime refresh notifications.
@@ -1402,10 +1428,12 @@ async def refresh_updates(websocket: WebSocket) -> None:
     configured portal URL (cross-site websocket hijacking protection).  The
     authenticated identity is attached to the connection so chat events are
     only delivered to users who can access the room.
+
+    The connection is checked again every minute and closed once the session
+    has ended, the account is deactivated or its role has changed.
     """
 
     from app.security.websocket_origin import origin_allowed
-    from app.services.realtime import ConnectionAccess
 
     if not origin_allowed(websocket, settings):
         await websocket.close(code=4403)
@@ -1416,23 +1444,41 @@ async def refresh_updates(websocket: WebSocket) -> None:
     except Exception as exc:  # pragma: no cover - defensive guard for DB failures
         log_error("Failed to load session for refresh websocket", error=str(exc))
         session = None
-    user = await user_repo.get_user_by_id(session.user_id) if session else None
-    if not session or not user:
+    access = await _refresh_socket_access(int(session.user_id)) if session else None
+    if not session or not access:
         await websocket.close(code=4401)
         return
 
-    is_privileged = bool(user.get("is_super_admin")) or await _is_helpdesk_technician(user)
-    access = ConnectionAccess(user_id=int(user["id"]), is_privileged=is_privileged)
+    async def consume_messages() -> None:
+        # Keep reading so we detect client disconnects promptly.
+        try:
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            return
 
     await refresh_notifier.connect(websocket, access=access)
+    reader = asyncio.create_task(consume_messages())
     try:
         while True:
-            # Keep the connection open and consume incoming messages so we
-            # detect client disconnects promptly.
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        return
+            done, _ = await asyncio.wait({reader}, timeout=_REFRESH_RECHECK_SECONDS)
+            if done:
+                await reader
+                return
+            try:
+                still_allowed = (
+                    await _refresh_session_is_live(session.id)
+                    and await _refresh_socket_access(access.user_id) == access
+                )
+            except Exception as exc:
+                # A database hiccup must not disconnect everyone at once.
+                log_error("Failed to recheck refresh websocket session", error=str(exc))
+                continue
+            if not still_allowed:
+                await websocket.close(code=4401)
+                return
     finally:
+        reader.cancel()
         await refresh_notifier.disconnect(websocket)
 
 
@@ -1699,7 +1745,7 @@ async def authenticated_swagger_ui(request: Request) -> Response:
     if not await _is_helpdesk_technician(user, request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API documentation access denied")
 
-    return get_swagger_ui_html(
+    page = get_swagger_ui_html(
         openapi_url=PROTECTED_OPENAPI_PATH,
         title=f"{settings.app_name} API Docs",
         oauth2_redirect_url=None,
@@ -1707,6 +1753,10 @@ async def authenticated_swagger_ui(request: Request) -> Response:
         swagger_css_url="/static/css/swagger-ui.css",
         swagger_favicon_url="/static/favicon.svg",
     )
+    # FastAPI writes this page itself, so its inline script is marked here.
+    html = page.body.decode("utf-8").replace("<script>", f'<script nonce="{get_nonce()}">')
+    return HTMLResponse(html)
+
 
 @app.get("/credential-share", response_class=HTMLResponse, include_in_schema=False)
 async def credential_share_page(request: Request):
@@ -11256,8 +11306,9 @@ async def admin_tray_delete_ticket_question(question_id: int, request: Request):
 async def admin_audit_logs(
     request: Request,
     entity_type: str | None = None,
-    entity_id: int | None = None,
-    user_id: int | None = None,
+    entity_id: str | None = None,
+    user_id: str | None = None,
+    impersonator_user_id: str | None = None,
     action: str | None = None,
     request_id: str | None = None,
     ip_address: str | None = None,
@@ -11281,13 +11332,19 @@ async def admin_audit_logs(
         except ValueError:
             return None
 
+    def _parse_filter_id(value: str | None) -> int | None:
+        # The filter form submits every box, so blank means "no filter".
+        text = (value or "").strip()
+        return int(text) if text.isdecimal() else None
+
     since_dt = _parse_filter_dt(since)
     until_dt = _parse_filter_dt(until)
 
     filter_kwargs = dict(
         entity_type=entity_type or None,
-        entity_id=entity_id,
-        user_id=user_id,
+        entity_id=_parse_filter_id(entity_id),
+        user_id=_parse_filter_id(user_id),
+        impersonator_user_id=_parse_filter_id(impersonator_user_id),
         action=(action or "").strip() or None,
         request_id=(request_id or "").strip() or None,
         ip_address=(ip_address or "").strip() or None,
@@ -11318,6 +11375,7 @@ async def admin_audit_logs(
             "entity_type": entity_type or "",
             "entity_id": entity_id or "",
             "user_id": user_id or "",
+            "impersonator_user_id": impersonator_user_id or "",
             "action": action or "",
             "request_id": request_id or "",
             "ip_address": ip_address or "",
@@ -13640,6 +13698,7 @@ async def admin_feature_packs_page(
         "title": "Feature packs",
         "packs": packs,
         "plugins": plugins,
+        "plugin_signature_required": bool(settings.plugin_trusted_keys.strip()),
         "core_components": core_components,
     }
     return await _render_template(

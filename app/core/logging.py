@@ -3,7 +3,8 @@ from __future__ import annotations
 import logging
 import tempfile
 from importlib import import_module
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
@@ -22,6 +23,9 @@ _request_id_ctx: ContextVar[str | None] = ContextVar("request_id", default=None)
 _user_id_ctx: ContextVar[int | None] = ContextVar("user_id", default=None)
 _route_ctx: ContextVar[str | None] = ContextVar("route", default=None)
 _client_ip_ctx: ContextVar[str | None] = ContextVar("client_ip", default=None)
+# (impersonator user id, impersonated user id) while an administrator is
+# signed in as someone else. Set whenever a browser session is loaded.
+_impersonation_ctx: ContextVar[tuple[int, int] | None] = ContextVar("impersonation", default=None)
 
 
 def set_request_context(
@@ -84,6 +88,39 @@ def get_request_context() -> dict[str, Any]:
     if client_ip:
         snapshot["client_ip"] = client_ip
     return snapshot
+
+
+def set_impersonation_context(impersonator_user_id: int | None, impersonated_user_id: int) -> None:
+    """Record who is behind the current session, or clear it for an ordinary one."""
+
+    _impersonation_ctx.set(
+        None if impersonator_user_id is None else (impersonator_user_id, impersonated_user_id)
+    )
+
+
+def get_impersonation_context() -> tuple[int, int] | None:
+    """Return ``(impersonator user id, impersonated user id)``, if impersonating."""
+
+    return _impersonation_ctx.get()
+
+
+@contextmanager
+def detached_request_context() -> Iterator[None]:
+    """Run unattended work without the identity of the request that set it up.
+
+    asyncio timers copy the context they were created in, so a job scheduled
+    during a request would otherwise be logged and audited as that person.
+    """
+
+    variables: tuple[ContextVar[Any], ...] = (
+        _request_id_ctx, _user_id_ctx, _route_ctx, _client_ip_ctx, _impersonation_ctx,
+    )
+    tokens = [(variable, variable.set(None)) for variable in variables]
+    try:
+        yield
+    finally:
+        for variable, token in tokens:
+            variable.reset(token)
 
 
 def _infer_feature_from_record(record: dict[str, Any]) -> str:

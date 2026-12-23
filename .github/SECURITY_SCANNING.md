@@ -56,7 +56,7 @@ Security linter that finds common security issues in Python code.
 
 **Features:**
 - Scans the `app/` directory recursively
-- Detects medium+ severity security issues
+- Fails the check on any medium or high severity issue; mark a reviewed false positive with `# nosec <test id>` and a reason
 - Generates SARIF reports uploaded to GitHub Security tab
 - Checks for hardcoded passwords, SQL injection risks, weak crypto, etc.
 

@@ -8,7 +8,7 @@
     {% if preview_recipients %}
       <form method="get" class="page-header-toolbar">
         <label class="visually-hidden" for="preview-recipient">Preview as</label>
-        <select id="preview-recipient" class="form-input page-header-toolbar__select" name="email" onchange="this.form.submit()" title="Preview as">
+        <select id="preview-recipient" class="form-input page-header-toolbar__select" name="email" data-autosubmit title="Preview as">
           {% for recipient in preview_recipients %}
             <option value="{{ recipient.email }}" {% if recipient.email == preview_recipient.email %}selected{% endif %}>{{ recipient.company_name or 'No company' }} — {{ recipient.name or recipient.email }}</option>
           {% endfor %}

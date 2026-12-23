@@ -86,7 +86,7 @@
   {%- set field_class = 'page-header-toolbar__group' if header else 'table-toolbar__field' -%}
   {%- set label_class = ' class="visually-hidden"' if header else '' -%}
   {%- set select_class = 'form-input page-header-toolbar__select' if header else 'input' -%}
-  {%- set autosubmit = ' onchange="this.form.submit()"' if header else '' -%}
+  {%- set autosubmit = ' data-autosubmit' if header else '' -%}
   <div class="{{ 'page-header-toolbar' if header else 'table-toolbar' }} {{ extra_class }}" data-table-toolbar
        data-table-toolbar-for="{{ table_id }}">
     {%- if search or filters or page_sizes -%}
@@ -235,7 +235,7 @@
   {% elif button.type == 'button' %}
   <button type="button" 
           class="btn btn-{{ button.variant|default('secondary') }} btn-{{ button.size|default('sm') }}"
-          {% if button.onclick %}onclick="{{ button.onclick }}"{% endif %}
+          {% if button.action %}data-action="{{ button.action }}"{% endif %}
           {% if button.title %}title="{{ button.title }}"{% endif %}>
     {% if button.icon %}
     <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">
@@ -248,7 +248,7 @@
   <form method="{{ button.method|default('post') }}" 
         action="{{ button.action }}" 
         style="display: inline;"
-        {% if button.confirm %}onsubmit="return confirm({{ button.confirm | tojson | forceescape }})"{% endif %}>
+        {% if button.confirm %}data-confirm="{{ button.confirm }}"{% endif %}>
     {% if csrf_token %}
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     {% endif %}

@@ -83,7 +83,7 @@
     <div class="modal__body">
       <div class="form-field">
         <label class="form-label" for="phone-webhook-url">Address for your phones</label>
-        <input class="form-input" id="phone-webhook-url" value="{{ webhook_url }}" readonly onfocus="this.select()" aria-describedby="phone-webhook-help" />
+        <input class="form-input" id="phone-webhook-url" value="{{ webhook_url }}" readonly data-select-on-focus aria-describedby="phone-webhook-help" />
         <p class="form-help" id="phone-webhook-help">Keep it private: anyone with this address can add calls to the log.</p>
       </div>
       <div class="form-field">

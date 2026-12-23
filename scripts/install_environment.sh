@@ -846,15 +846,18 @@ if [[ "$ENVIRONMENT" == "production" ]]; then
 
 "
   fi
+  setup_code=$(cd "${DEPLOY_ROOT}/current" && .venv/bin/python manage.py setup-code 2>/dev/null | tail -n 1) || setup_code=""
+  [[ -n "$setup_code" ]] || setup_code="run 'sudo .venv/bin/python manage.py setup-code' in ${DEPLOY_ROOT}/current"
   cat <<MESSAGE
 MyPortal production environment is ready.
 - Environment file: ${ENV_FILE}
 - Control checkout: ${PROJECT_ROOT}
 - Serving release:  $(readlink -f "${DEPLOY_ROOT}/current" 2>/dev/null || echo "<unknown>")
 - Portal URL:       http://$(hostname -f 2>/dev/null || hostname)/
+- Setup code:       ${setup_code}
 
-${gitea_note}${sms_gate_note}Open the portal URL and register the first account; it becomes the super
-administrator. Apply future updates from the portal (Administration > System
+${gitea_note}${sms_gate_note}Open the portal URL and register the first account with the setup code; it
+becomes the super administrator. Apply future updates from the portal (Administration > System
 Updates) or with:
   sudo myportal-upgrade
 
@@ -881,6 +884,8 @@ MyPortal development environment is ready.
 
 Run the development server manually with:
   ${VENV_DIR}/bin/python -m uvicorn app.main:app --reload
+create the first account with the setup code printed by:
+  ${VENV_DIR}/bin/python manage.py setup-code
 and apply new migrations after pulling changes with:
   ${VENV_DIR}/bin/python manage.py migrate --target-release development
 MESSAGE

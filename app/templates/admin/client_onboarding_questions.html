@@ -216,7 +216,7 @@
                 </summary>
                 <div class="coq-question__body">
                   {{ question_editor(question_form if is_editing else question, editor_id, question.id) }}
-                  <form class="coq-delete" action="/admin/client-onboarding/questions/{{ question.id }}/delete" method="post" data-confirm="Remove this question from unsubmitted onboarding forms? Answers on submitted forms will be kept." onsubmit="return window.confirm(this.dataset.confirm);">
+                  <form class="coq-delete" action="/admin/client-onboarding/questions/{{ question.id }}/delete" method="post" data-confirm="Remove this question from unsubmitted onboarding forms? Answers on submitted forms will be kept.">
                     {% include "partials/csrf.html" %}
                     <button type="submit" class="button button--danger">Remove question<span class="visually-hidden">: {{ question.label }}</span></button>
                     <p class="form-help">Removing a question keeps answers already submitted.</p>

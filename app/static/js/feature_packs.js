@@ -122,7 +122,8 @@ const pageData = JSON.parse(document.getElementById('feature-packs-data').textCo
          });
         })
         .then(function (result) {
-         var query = result.ok ? 'success=Plugin+installed' : 'error=Plugin+install+failed';
+         var reason = typeof result.body.detail === 'string' ? result.body.detail : 'Plugin install failed';
+         var query = result.ok ? 'success=Plugin+installed' : 'error=' + encodeURIComponent(reason);
          window.location.href = '/admin/feature-packs?' + query;
         })
         .catch(function () {

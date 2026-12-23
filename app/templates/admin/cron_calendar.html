@@ -2,7 +2,7 @@
 {% block header_title %}
   <div class="page-header-bar">
     <span class="header__title-text">Scheduled Tasks</span>
-    <form class="page-header-toolbar" data-calendar-filters onsubmit="return false">
+    <form class="page-header-toolbar" data-calendar-filters>
       {% set scheduled_tasks_view = "calendar" %}
       {% include "admin/_scheduled_tasks_views.html" %}
       <label class="visually-hidden" for="cron-calendar-search">Search tasks</label>

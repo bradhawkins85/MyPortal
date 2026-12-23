@@ -14,11 +14,11 @@ from app.core.database import Database
 from app.features.reporting import handlers as reporting_handlers
 from app.repositories import reporting as reporting_repo
 from app.services.reporting import (
-    _SENSITIVE_COLUMN_PATTERN,
     substitute_query_context,
     uses_company_context,
     validate_select_query,
 )
+from app.services.reporting_secrets import SENSITIVE_COLUMN_PATTERN
 
 ROOT = Path(__file__).parent.parent
 MIGRATION = ROOT / "migrations" / "525_company_scoped_reporting_queries.sql"
@@ -90,7 +90,7 @@ def test_every_copy_is_scoped_to_the_current_company_and_passes_validation():
         for company_id in (7, None):
             assert "{{" not in substitute_query_context(query, company_id=company_id), slug
         for alias in re.findall(r"\bAS (\w+)", query):
-            assert not _SENSITIVE_COLUMN_PATTERN.search(alias), (slug, alias)
+            assert not SENSITIVE_COLUMN_PATTERN.search(alias), (slug, alias)
 
 
 def test_copies_add_a_company_filter_to_the_original_query():

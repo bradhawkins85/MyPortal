@@ -2029,7 +2029,8 @@
   }
 
   function bindConfirmationButtons() {
-    document.querySelectorAll('[data-confirm]').forEach((element) => {
+    // Forms are asked about once, when they are submitted, by layout.js.
+    document.querySelectorAll('[data-confirm]:not(form)').forEach((element) => {
       element.addEventListener('click', (event) => {
         const message = element.getAttribute('data-confirm') || 'Are you sure?';
         if (!window.confirm(message)) {

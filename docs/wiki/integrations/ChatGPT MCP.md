@@ -12,7 +12,7 @@ schemas, and troubleshooting tips.
   a personal token from **My profile → Security → AI assistants**, which acts as
   its owner, or the shared secret configured on the ChatGPT MCP module, which can
   reach every ticket. See the **MCP Integration** page for what each
-  one can do.
+  one can do. The token is only read from this header, not from the request body.
 - **AI opt-out:** Tickets requested by people who opted out of AI, and replies
   they wrote, are never returned.
 - **Content type:** `application/json`
@@ -154,7 +154,7 @@ Invokes one of the enabled tools. `params.name` selects the tool and
 | --- | --- | --- |
 | `listTickets` | Returns recent tickets sorted by `updated_at`. | `status`, `module_slug`, `company_id`, `assigned_user_id`, `search`, `limit` |
 | `getTicket` | Fetches a single ticket plus replies and watchers. | `ticket_id` (required) |
-| `createTicketReply` | Appends a reply. Requires the module `system_user_id` or an `author_id` argument. | `ticket_id` (required), `body` (required), `is_internal`, `author_id` |
+| `createTicketReply` | Appends a reply, written as the token's owner or, for the shared secret, as the module's system user. | `ticket_id` (required), `body` (required), `is_internal` |
 | `updateTicket` | Updates ticket status, priority, assignment, and metadata when `allow_ticket_updates` is enabled. | `ticket_id` (required) plus any of `status`, `priority`, `assigned_user_id`, `category`, `module_slug` |
 
 ## Error Handling
@@ -179,5 +179,5 @@ Errors are returned as standard FastAPI `HTTPException` payloads with a JSON
   `Allow ChatGPT to update tickets` toggle set. Without both, update attempts
   return `403`.
 - When posting replies, set the system user ID to an existing user so audit
-  trails remain accurate. You can override the author per request using the
-  `author_id` argument.
+  trails remain accurate. Replies sent with the shared secret are always written
+  as that user; an `author_id` argument is ignored.

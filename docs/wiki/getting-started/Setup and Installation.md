@@ -96,9 +96,16 @@ The installer:
 6. Installs `/etc/cron.d/myportal-update`, which applies updates requested from
    the admin UI.
 
-When it finishes, open `http://<server>/` and register. **The first account
-becomes the super administrator** and is asked to enrol two-factor
-authentication.
+When it finishes, the installer prints a setup code. Open `http://<server>/`
+and register with that code. **The first account becomes the super
+administrator** and is asked to enrol two-factor authentication. The code stops
+anyone else who can reach the portal from registering first. To see it again:
+
+```bash
+cd /opt/myportal/current && sudo .venv/bin/python manage.py setup-code
+```
+
+The code comes from `SESSION_SECRET`, and is not used once an account exists.
 
 The first deployment deploys `origin/main` of the checkout, not the files in
 your working tree.
@@ -255,8 +262,9 @@ After pulling new code, apply new migrations with:
 .venv/bin/python manage.py migrate --target-release development
 ```
 
-Then open http://localhost:8000. The first registered account becomes the
-super administrator. The API documentation is at http://localhost:8000/docs.
+Then open http://localhost:8000 and register with the setup code printed by
+`.venv/bin/python manage.py setup-code`. The first registered account becomes
+the super administrator. The API documentation is at http://localhost:8000/docs.
 
 ## Database migrations
 

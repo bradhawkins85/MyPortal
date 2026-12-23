@@ -1,0 +1,7 @@
+{
+  "guid": "cacd0f55-3e5f-49a1-9a5c-37806f93e2f6",
+  "occurred_at": "2026-12-23T00:00Z",
+  "change_type": "Security",
+  "summary": "The audit log now names the administrator behind every action taken while impersonating someone, and you can filter by that administrator.",
+  "content_hash": "6536185fa06545ef1acfe0a717ed9b08f095c7aa82f6a9c27a7ab2e5a2579701"
+}

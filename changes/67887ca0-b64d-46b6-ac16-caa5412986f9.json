@@ -1,0 +1,7 @@
+{
+  "guid": "67887ca0-b64d-46b6-ac16-caa5412986f9",
+  "occurred_at": "2026-12-23T00:31Z",
+  "change_type": "Security",
+  "summary": "Updated third-party packages that had published security advisories, including the tools that build the tray chat window.",
+  "content_hash": "4e80bd395d67e0ed02cb0083bfbe75a1a6e1c65a7a931f370359f6a79acc7dcd"
+}

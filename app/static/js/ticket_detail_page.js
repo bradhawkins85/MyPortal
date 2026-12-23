@@ -151,3 +151,5 @@ async function excludeAndRemoveTag(tagSlug) {
     window.MyPortalUI.notify(error.message || 'Failed to exclude tag. Please try again.');
   }
 }
+
+pageActions.register({ excludeAndRemoveTag, removeTag });

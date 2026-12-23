@@ -17,8 +17,9 @@ MyPortal provides comprehensive authentication features including session-based 
 When no users exist in the system:
 1. Visit the application at http://localhost:8000
 2. You'll be automatically redirected to the registration page
-3. The first registered user becomes the super administrator
-4. Session is automatically established after registration
+3. Enter the setup code printed by the installer, or by `python manage.py setup-code` on the server
+4. The first registered user becomes the super administrator
+5. Session is automatically established after registration
 
 ### Standard Login
 
@@ -51,8 +52,9 @@ available through the profile.
 **POST /auth/register**
 
 Creates the first super administrator when no users exist and issues a session
-cookie. For subsequent sign-ups the account is created pending email
-verification.
+cookie. This needs `setup_code` in the request body; without the right code the
+request is refused with HTTP 403. For subsequent sign-ups the account is created
+pending email verification.
 
 The request body must include ``accept_policies`` set to ``true`` to confirm
 agreement with the portal's Terms and Conditions, Acceptable Use Policy, and
@@ -217,8 +219,17 @@ Session secrets are configured via the `SESSION_SECRET` environment variable.
 
 Authentication endpoints are protected by rate limiting to prevent brute force attacks:
 
-- Failed login attempts are tracked per IP address
-- Excessive failures trigger temporary blocks
+- **Per address:** five sign-in attempts per email and IP address every five minutes.
+- **Per account:** ten wrong passwords or authenticator codes from any addresses lock password sign-in for
+  15 minutes. Each further lockout within a day lasts longer: 30 minutes, then an hour. The response is the
+  same as for a wrong password.
+- **Known browsers:** a browser that has signed in to the account before is counted separately, through the
+  signed `myportal_known_device` cookie (180 days). Someone guessing from elsewhere cannot lock the owner out
+  of it. The cookie never replaces a password or second factor.
+- **Ways back in:** a lockout never affects passkeys or Microsoft sign-in, and resetting the password ends it.
+- **Password checks while signed in:** changing the password and adding or removing authenticators and
+  passkeys ask for the current password. The fifth wrong one ends that session with `401`, recorded as
+  `auth.reauthentication.lock` in the audit log.
 - Can be enhanced with [Fail2ban integration](Fail2ban)
 
 ## Security Best Practices

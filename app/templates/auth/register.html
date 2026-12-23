@@ -63,6 +63,13 @@
       novalidate
     >
       {% include "partials/csrf.html" %}
+      {% if is_first %}
+        <div class="form-field">
+          <label class="form-label" for="register-setup-code">Setup code</label>
+          <input id="register-setup-code" class="form-input auth-form__code" type="text" name="setup_code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" placeholder="ABCD-EFGH-IJKL-MNOP" required aria-describedby="register-setup-code-help" />
+          <p class="form-help" id="register-setup-code-help">Shows that you run this server. The installer prints it when it finishes. To see it again, run <code>python manage.py setup-code</code> on the server.</p>
+        </div>
+      {% endif %}
       <div class="auth-form__row">
         <div class="form-field">
           <label class="form-label" for="register-first-name">First name</label>

@@ -29,14 +29,14 @@
     <input type="search" id="subscriptions-search" class="form-input page-header-toolbar__search" placeholder="Search product or company" data-table-filter="admin-subscriptions-table" />
     <form method="get" action="/admin/subscriptions" class="page-header-toolbar__group">
       <label class="visually-hidden" for="subscriptions-filter-status">Status</label>
-      <select id="subscriptions-filter-status" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+      <select id="subscriptions-filter-status" name="status" class="form-input page-header-toolbar__select" data-autosubmit>
         <option value="">All statuses</option>
         {% for value, label in status_labels.items() %}
           <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
       <label class="visually-hidden" for="subscriptions-filter-category">Category</label>
-      <select id="subscriptions-filter-category" name="category" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+      <select id="subscriptions-filter-category" name="category" class="form-input page-header-toolbar__select" data-autosubmit>
         <option value="">All categories</option>
         {% for category in categories %}
           <option value="{{ category.id }}" {% if filters.category == category.id|string %}selected{% endif %}>{{ category.name }}</option>

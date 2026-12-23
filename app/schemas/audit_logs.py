@@ -10,6 +10,8 @@ class AuditLogResponse(BaseModel):
     id: int
     user_id: Optional[int] = None
     user_email: Optional[str] = None
+    impersonator_user_id: Optional[int] = None
+    impersonator_email: Optional[str] = None
     action: str
     entity_type: Optional[str] = None
     entity_id: Optional[int] = None

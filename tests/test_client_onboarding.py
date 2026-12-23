@@ -691,7 +691,7 @@ def test_onboarding_detail_actions_match_state_and_include_csrf(state):
     assert ('action="/admin/companies/42/approve"' in html) == (state == "submitted")
     if state in {"pending", "submitted"}:
         assert 'name="_csrf" value="test-csrf-token"' in html
-        assert "window.confirm" in html
+        assert 'data-confirm="' in html
     if state == "declined":
         assert "Declined" in html
         assert "contacts remain disabled" in html
@@ -716,4 +716,4 @@ def test_company_header_decline_requires_pending_company_and_csrf(pending):
     assert ('action="/admin/companies/42/decline"' in html) == pending
     if pending:
         assert 'name="_csrf" value="test-csrf-token"' in html
-        assert "window.confirm" in html
+        assert 'data-confirm="' in html

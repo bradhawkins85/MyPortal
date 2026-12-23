@@ -1,0 +1,7 @@
+{
+  "guid": "82a5864e-439d-47db-9ed4-01ff6038b431",
+  "occurred_at": "2026-12-23T00:30Z",
+  "change_type": "Security",
+  "summary": "Mac tray notifications and confirmations now treat text from the portal as plain text, so it can't run commands on the computer.",
+  "content_hash": "6ff45d32fc67c8e53570ed754309c6fc132b1a519f1002176a9834d216d7e15a"
+}

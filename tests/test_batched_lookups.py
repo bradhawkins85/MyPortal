@@ -19,7 +19,7 @@ async def data(monkeypatch):
         CREATE TABLE users (id INTEGER PRIMARY KEY, company_id INT, email TEXT, first_name TEXT, last_name TEXT);
         CREATE TABLE staff (id INTEGER PRIMARY KEY, company_id INT, first_name TEXT, last_name TEXT, email TEXT, enabled INT);
         CREATE TABLE pending_staff_access (id INTEGER PRIMARY KEY, staff_id INT, company_id INT, role_id INT);
-        CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, user_id INT, action TEXT, entity_type TEXT, entity_id INT,
+        CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, user_id INT, impersonator_user_id INT, action TEXT, entity_type TEXT, entity_id INT,
             previous_value TEXT, new_value TEXT, metadata TEXT, created_at TEXT);
         CREATE TABLE staff_custom_field_definitions (id INTEGER PRIMARY KEY, company_id INT, base_definition_id INT,
             name TEXT, display_name TEXT, help_text TEXT, field_type TEXT, field_group TEXT, display_order INT,
@@ -58,7 +58,7 @@ async def data(monkeypatch):
     )
     for number in range(4):
         conn.execute(
-            "INSERT INTO audit_logs (user_id, action, entity_type, entity_id, metadata, created_at) VALUES (1, ?, 'staff', 10, '{}', ?)",
+            "INSERT INTO audit_logs (user_id, impersonator_user_id, action, entity_type, entity_id, metadata, created_at) VALUES (1, 2, ?, 'staff', 10, '{}', ?)",
             (f"change {number}", f"2026-01-0{number + 1} 00:00:00"),
         )
     conn.execute("INSERT INTO audit_logs (action, entity_type, entity_id, created_at) VALUES ('other', 'asset', 10, '2026-01-09')")
@@ -105,6 +105,8 @@ async def test_recent_history_keeps_the_newest_entries_for_each_record(data):
     assert len(data) == 1
     assert [entry["action"] for entry in history[10]] == ["change 3", "change 2", "change 1"]
     assert [entry["action"] for entry in history[20]] == ["only"]
+    assert history[10][0]["impersonator_email"] is not None
+    assert history[20][0]["impersonator_email"] is None
     assert history[10] == await audit_logs.list_audit_logs(entity_type="staff", entity_id=10, limit=3)
     assert 30 not in history
 

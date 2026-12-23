@@ -9,7 +9,7 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="quote-status-filter">Status</label>
-        <select id="quote-status-filter" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="quote-status-filter" name="status" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All statuses</option>
           {% for option in status_options %}
             <option value="{{ option.value }}" {% if status_filter and status_filter == option.value %}selected{% endif %}>{{ option.label }}</option>
@@ -311,7 +311,7 @@
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/admin.js') }}" defer></script>
   <script src="{{ static_url('/static/js/quotes.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // Allow row-level action dropdowns to overflow the table wrapper.
     document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('#quotes-table [data-header-menu]').forEach(function (menu) {

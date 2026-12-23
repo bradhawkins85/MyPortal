@@ -145,7 +145,7 @@
               </div>
               <div class="card__collapsible-meta">
                 {% if control.compliance_help_url %}
-                <a href="{{ control.compliance_help_url }}" class="requirement-item__help-btn" title="Get compliance help: {{ control.compliance_help_label }}" aria-label="Get compliance help" onclick="event.stopPropagation()" target="_blank" rel="noopener">?</a>
+                <a href="{{ control.compliance_help_url }}" class="requirement-item__help-btn" title="Get compliance help: {{ control.compliance_help_label }}" aria-label="Get compliance help" data-stop-click target="_blank" rel="noopener">?</a>
                 {% endif %}
                 <div class="requirement-item__status">
                   <span class="badge badge--status-{{ control.status }}" data-requirement-status>{{ status_label(control.status) }}</span>

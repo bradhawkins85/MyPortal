@@ -1,0 +1,7 @@
+{
+  "guid": "70a17922-2a1a-4ec3-bf3b-cd93a687c840",
+  "occurred_at": "2026-12-23T00:48Z",
+  "change_type": "Security",
+  "summary": "Live page updates now stop within a minute of a session ending or an account being deactivated. HTTPS is only forced on subdomains if you turn that on, shared rate limits recover after a Redis outage, email tracking ignores forged addresses, and replying to someone else's ticket no longer reveals whether it is billed.",
+  "content_hash": "d1e8f259e41c6b3c62a2e1e2dc2e235272994159ab572f56b8641ffcb9f5f107"
+}

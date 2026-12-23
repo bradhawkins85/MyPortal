@@ -62,6 +62,11 @@ The inbound SMS webhook carries no company, so the limit does not apply to it.
 A key with no companies listed is not limited and works for every company, except on the endpoints that
 require a listed company, such as staff onboarding and offboarding requests.
 
+## Audit trail
+
+Every change made with an API key is recorded in the audit log with the key's ID and prefix, so you can
+see which integration made it and which key to revoke.
+
 ## Admin console workflow
 
 The create and rotate forms in the API credentials dashboard accept one entry per line in the

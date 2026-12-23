@@ -389,6 +389,18 @@ def _build_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
 
+async def _audit_build_agent(
+    verb: str, request: Request, build_id: int, metadata: dict | None = None
+) -> None:
+    await audit_service.record(
+        action=f"tray.build.{verb}",
+        request=request,
+        entity_type="tray_deployment_build",
+        entity_id=build_id,
+        metadata=metadata,
+    )
+
+
 @router.post(
     "/api/tray/build-agent/jobs/claim",
     response_model=None,
@@ -414,6 +426,7 @@ async def build_agent_claim(
             headers={"X-MyPortal-Build-Status": reason},
         )
     log_info("Tray deployment build claimed", build_id=job["id"], release_tag=job["release_tag"])
+    await _audit_build_agent("claim", request, int(job["id"]), {"release_tag": job["release_tag"]})
     return JSONResponse(job, headers={"Cache-Control": "no-store"})
 
 
@@ -442,6 +455,7 @@ async def build_agent_upload(
                 return {"status": "partial"}
     except (builds.BuildNotFound, builds.BuildStateError) as exc:
         raise _build_error(exc) from exc
+    await _audit_build_agent("upload", request, build_id, {"kind": kind, "sha256": sha256})
     return {"status": "uploaded", "sha256": sha256}
 
 
@@ -451,6 +465,7 @@ async def build_agent_upload(
 )
 async def build_agent_complete(
     build_id: int,
+    request: Request,
     payload: TrayDeploymentBuildComplete | None = None,
     _api_key: dict = Depends(require_scoped_api_key),
 ) -> dict:
@@ -459,6 +474,7 @@ async def build_agent_complete(
         await builds.complete_build(build_id, provisioning_password=password)
     except (builds.BuildNotFound, builds.BuildStateError) as exc:
         raise _build_error(exc) from exc
+    await _audit_build_agent("complete", request, build_id)
     return {"status": "ready"}
 
 
@@ -469,10 +485,12 @@ async def build_agent_complete(
 async def build_agent_fail(
     build_id: int,
     payload: TrayDeploymentBuildFailure,
+    request: Request,
     _api_key: dict = Depends(require_scoped_api_key),
 ) -> dict:
     try:
         await builds.fail_build(build_id, payload.error)
     except (builds.BuildNotFound, builds.BuildStateError) as exc:
         raise _build_error(exc) from exc
+    await _audit_build_agent("fail", request, build_id)
     return {"status": "failed"}

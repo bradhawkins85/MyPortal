@@ -55,7 +55,7 @@ no-op updates.
 
 | Origin | Actor fields | Correlation fields | Required metadata |
 | --- | --- | --- | --- |
-| UI/user session | `user_id` | `request_id`, source IP | `source="ui"`; `company_id` when scoped |
+| UI/user session | `user_id`; `impersonator_user_id` when an administrator is impersonating them | `request_id`, source IP | `source="ui"`; `company_id` when scoped |
 | API key | key identity in `api_key`; `user_id` when delegated | `request_id`, source IP | `source="api_key"`; tenant and concise outcome |
 | Webhook | `actor` = verified provider/integration | delivery/request ID and source IP when trustworthy | `source="webhook"`; tenant and provider event ID (not payload) |
 | Scheduled task | `actor` = stable task name | run/job ID | `source="scheduled"`; tenant and concise outcome |
@@ -64,6 +64,11 @@ no-op updates.
 
 For an unattended event, `user_id` may be null, but `actor` must identify the
 system. Never invent a user. Source and actor are stored in redacted metadata.
+
+`impersonator_user_id` is filled in by the audit service from the current
+session, for `record` and `log_action` alike, so call sites must not pass it.
+Scheduled jobs run without the context of the request that scheduled them, so
+they are never attributed to the person who last saved a schedule.
 
 ## Action taxonomy
 

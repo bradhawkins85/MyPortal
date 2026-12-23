@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from unittest.mock import patch
 
 import pytest
@@ -159,9 +160,10 @@ def test_csp_header_configuration(test_app):
     assert "base-uri 'self'" in csp
     assert "form-action 'self'" in csp
     # Core portal JavaScript is self-hosted; only integration sources remain.
-    assert (
-        "script-src 'self' 'unsafe-inline' https://cal.com https://app.cal.com https://static.cloudflareinsights.com"
-        in csp
+    assert re.search(
+        r"script-src 'self' 'nonce-[\w-]{22,}' https://cal\.com https://app\.cal\.com "
+        r"https://static\.cloudflareinsights\.com",
+        csp,
     )
     assert "https://unpkg.com" not in csp
     # unsafe-eval must not be present (removed to harden CSP)
@@ -386,3 +388,33 @@ def test_robots_tag_keeps_stricter_route_value():
 
     assert client.get("/share").headers["X-Robots-Tag"] == strict
     assert client.get("/static/share.pdf").headers["X-Robots-Tag"] == strict
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({}, "max-age=31536000"),
+        ({"HSTS_INCLUDE_SUBDOMAINS": "true"}, "max-age=31536000; includeSubDomains"),
+        # The preload list only takes sites that also cover their subdomains.
+        ({"HSTS_PRELOAD": "true"}, "max-age=31536000; includeSubDomains; preload"),
+    ],
+)
+@pytest.mark.parametrize("environment", ["production", "development"])
+def test_hsts_only_covers_other_sites_when_asked(environment, extra, expected):
+    from app.core.config import Settings
+
+    env = {
+        "SESSION_SECRET": "xK9-qLw3_ZtR7vBn2MfY8pHd5cJg4sQa6eUo1iXy",
+        "TOTP_ENCRYPTION_KEY": "Pw4_nVb8-TzE2rGk6HmC9xLf3sYd7qJu5aRo0iWe",
+        "ENVIRONMENT": environment,
+        "ENABLE_HSTS": "true",
+        "PORTAL_URL": "https://portal.example.com",
+        **extra,
+    }
+    with patch.dict(os.environ, env):
+        settings = Settings(_env_file=None)
+    app = FastAPI()
+    with patch("app.security.security_headers.get_settings", return_value=settings):
+        app.add_middleware(SecurityHeadersMiddleware)
+        response = TestClient(app, base_url="https://portal.example.com").get("/missing")
+    assert response.headers["Strict-Transport-Security"] == expected

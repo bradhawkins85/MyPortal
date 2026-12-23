@@ -649,8 +649,8 @@ tracing permission changes, login events, or entity modifications.
 }
 ```
 
-**Response fields:** `id`, `user_id`, `user_email`, `action`, `entity_type`,
-`entity_id`, `ip_address`, `request_id`, `created_at`.  
+**Response fields:** `id`, `user_id`, `user_email`, `impersonator_user_id`,
+`impersonator_email`, `action`, `entity_type`, `entity_id`, `ip_address`, `request_id`, `created_at`.  
 Sensitive fields (`api_key`, `previous_value`, `new_value`, `metadata`) are
 **never** included.
 

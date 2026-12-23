@@ -52,7 +52,7 @@
     <p class="text-muted">The clock pauses while a ticket is {{ template.pause_statuses | map('replace', '_', ' ') | join(', ') }}.</p>
     <form action="/admin/sla-templates/{{ template.id }}/business-hours" method="post" class="form form--inline">
       {% include "partials/csrf.html" %}
-      <label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" {% if template.business_hours_only %}checked{% endif %} onchange="this.form.submit()" /><span>Only count time during business hours</span></label>
+      <label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" {% if template.business_hours_only %}checked{% endif %} data-autosubmit /><span>Only count time during business hours</span></label>
       <noscript><button class="button button--ghost button--small" type="submit">Save</button></noscript>
     </form>
   </section>

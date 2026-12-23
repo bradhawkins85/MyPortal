@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.logging import log_warning
 from app.repositories import assets as assets_repo
 from app.repositories import asset_custom_fields as asset_custom_fields_repo
 from app.repositories import issues as issues_repo
@@ -362,6 +363,15 @@ async def build_dynamic_token_map(
                 result[token] = "0" if action == "count" else ""
                 continue
             sql_query = str(report.get("sql_query") or "")
+            try:
+                reporting_service.validate_select_query(
+                    reporting_service.substitute_query_context(sql_query, company_id=company_id)
+                )
+            except reporting_service.ReportingQueryError as exc:
+                # One report that can no longer run must not stop the automation.
+                log_warning("Report variable skipped", report_slug=slug, reason=exc.client_code)
+                result[token] = "0" if action == "count" else ""
+                continue
             if action == "count":
                 if slug not in count_cache:
                     count_cache[slug] = await reporting_service.count_query_rows(

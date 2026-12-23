@@ -1,0 +1,7 @@
+{
+  "guid": "2e1d755c-0a29-433a-803a-d3a8c6534756",
+  "occurred_at": "2026-12-23T00:54Z",
+  "change_type": "Security",
+  "summary": "Creating the first administrator account now needs a setup code, which the installer prints. This stops someone else who can reach a new portal from registering first.",
+  "content_hash": "255d82431e98b4b6d46cba26702523807485d560940d05281c654e1a20070f71"
+}

@@ -61,7 +61,12 @@
           {% for entry in correlated_audit_logs %}
             <tr>
               <td data-label="When">{% if entry.created_at_iso %}<span data-utc="{{ entry.created_at_iso }}"></span>{% else %}—{% endif %}</td>
-              <td data-label="Action">{{ entry.action }}</td>
+              <td data-label="Action">
+                {{ entry.action }}
+                {% if entry.impersonator_user_id %}
+                  <span class="stacked"><span><span class="status status--warning">Impersonated</span></span><span class="text-muted">by {{ entry.impersonator_email or 'user #%s' | format(entry.impersonator_user_id) }}</span></span>
+                {% endif %}
+              </td>
               <td data-label="Entity">{{ entry.entity_type or '—' }}{% if entry.entity_id %} #{{ entry.entity_id }}{% endif %}</td>
               <td data-label="Request ID">
                 {% if entry.request_id %}

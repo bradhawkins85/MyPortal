@@ -16,7 +16,8 @@ query we:
 * Redact values in any result column whose name contains a sensitive keyword
   (``password``, ``secret``, ``token``, ``api_key``, ``totp``, ``encrypted``,
   ``credential``, ``private_key`` …) so that credentials stored in the
-  database are never returned in plain text.
+  database are never returned in plain text, and refuse queries that would
+  return such a column under another name (see ``reporting_secrets``).
 """
 
 from __future__ import annotations
@@ -32,19 +33,11 @@ from html import escape
 from typing import Any, Iterable, Mapping
 
 from app.core.database import db
+from app.services import reporting_secrets
 
 MAX_RESULT_ROWS = 5000
 
 _REDACTED = "[REDACTED]"
-
-# Column names that match this pattern contain secrets and must never be
-# returned in plain text.  The check is applied after query execution so it
-# covers both bare column names and aliases that still include the sensitive
-# word (e.g. ``user_password_hash``, ``m365_client_secret``, …).
-_SENSITIVE_COLUMN_PATTERN = re.compile(
-    r"(?<![a-zA-Z])(password[s]?|passwd|secret[s]?|token[s]?|api[_\-]?key[s]?|totp|otp[s]?|credential[s]?|private[_\-]?key[s]?|encrypted)(?![a-zA-Z])",
-    re.IGNORECASE,
-)
 
 _CURRENT_COMPANY_PATTERN = re.compile(
     r"\{\{\s*current\.company(?:_id)?\s*\}\}", re.IGNORECASE
@@ -99,6 +92,8 @@ _FORBIDDEN_KEYWORDS = (
     "PRAGMA",
     "MERGE",
     "USE",
+    # MariaDB's PROCEDURE ANALYSE() lists the values held in every column.
+    "PROCEDURE",
 )
 
 _FORBIDDEN_PHRASES = (
@@ -243,7 +238,16 @@ def validate_select_query(sql: str) -> str:
     upper = statement.upper()
     # For keyword scanning, strip string literals so values inside quotes do
     # not trigger false positives like WHERE name = 'UPDATE'.
-    upper_no_strings = _strip_string_literals(upper)
+    # The second reading follows the database's own rules for quotes, so that
+    # nothing can be hidden inside what only looks like a string.
+    try:
+        upper_no_strings = (
+            _strip_string_literals(upper)
+            + " "
+            + reporting_secrets.keywords(statement, sqlite=db.is_sqlite())
+        )
+    except reporting_secrets.UnreadableQueryError as exc:
+        raise ReportingQueryError(str(exc), client_code="unreadable") from exc
 
     # Must begin with SELECT or WITH
     first_token_match = re.match(r"\s*([A-Z]+)", upper_no_strings)
@@ -267,7 +271,43 @@ def validate_select_query(sql: str) -> str:
                 client_code="forbidden_phrase",
             )
 
+    secret = reporting_secrets.find_exposed_secret(statement, sqlite=db.is_sqlite())
+    if secret:
+        raise _secret_column_error(f"'{secret}'")
+
     return statement
+
+
+def _secret_column_error(what: str) -> ReportingQueryError:
+    return ReportingQueryError(
+        f"{what} holds secrets, so reports cannot rename, compare or sort by it. "
+        "Remove it from the query, or use IS NULL to check whether it is set.",
+        client_code="secret_column",
+    )
+
+
+async def _refuse_renamed_wildcards(statement: str) -> None:
+    """Refuse ``*`` on a table with secrets when the query renames its columns."""
+    sqlite = db.is_sqlite()
+    if not reporting_secrets.wildcard_needs_checking(statement, sqlite=sqlite):
+        return
+    if sqlite:
+        columns = await db.fetch_all(
+            "SELECT m.name AS table_name, p.name AS column_name "
+            "FROM sqlite_master m JOIN pragma_table_info(m.name) p"
+        )
+    else:
+        columns = await db.fetch_all(
+            "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name "
+            "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()"
+        )
+    table = reporting_secrets.tables_exposed_by_wildcard(statement, columns, sqlite=sqlite)
+    if table:
+        raise ReportingQueryError(
+            f"The table '{table}' holds secrets, so list the columns you need "
+            "instead of using * in this query.",
+            client_code="secret_column",
+        )
 
 
 def _redact_sensitive_rows(
@@ -276,11 +316,11 @@ def _redact_sensitive_rows(
     """Return *rows* with values in sensitive columns replaced by ``[REDACTED]``.
 
     A column is considered sensitive when its name (or alias) matches
-    :data:`_SENSITIVE_COLUMN_PATTERN`.  The column names themselves are left
+    :data:`app.services.reporting_secrets.SENSITIVE_COLUMN_PATTERN`.  The column names themselves are left
     intact so callers can still see *which* columns were present.
     """
     sensitive: set[str] = {
-        col for col in columns if _SENSITIVE_COLUMN_PATTERN.search(col)
+        col for col in columns if reporting_secrets.SENSITIVE_COLUMN_PATTERN.search(col)
     }
     if not sensitive:
         return rows
@@ -298,6 +338,7 @@ async def run_query(sql: str, *, max_rows: int = MAX_RESULT_ROWS) -> dict[str, A
     returned more than ``max_rows`` rows (the result is capped at the limit).
     """
     statement = validate_select_query(sql)
+    await _refuse_renamed_wildcards(statement)
     # Use cursor-level fetchmany so we never compose user SQL into a wrapper
     # string (which would be flagged as SQL injection).  fetch_many transfers
     # at most fetch_limit rows from the database without adding a LIMIT clause

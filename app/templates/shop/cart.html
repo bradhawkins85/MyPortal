@@ -429,7 +429,7 @@
   <script type="application/json" id="cart-items-data">{{ cart_items_payload | tojson }}</script>
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/cart.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       var freightTotal = {{ (freight_total | float) | tojson }};
       var subtotalEl = document.getElementById('cart-subtotal-amount');
