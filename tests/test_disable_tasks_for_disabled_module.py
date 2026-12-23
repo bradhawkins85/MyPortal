@@ -46,7 +46,7 @@ async def test_disable_tasks_for_commands_executes_update(monkeypatch):
         executed_queries.append((query, params))
         return 2  # 2 rows affected
 
-    monkeypatch.setattr(scheduled_tasks_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(scheduled_tasks_repo.db, "execute_rowcount", fake_execute)
 
     count = await scheduled_tasks_repo.disable_tasks_for_commands({"sync_m365_data", "sync_to_xero"})
 
@@ -65,7 +65,7 @@ async def test_disable_tasks_for_commands_empty_list(monkeypatch):
     async def fake_execute(query, params=()):
         executed_queries.append((query, params))  # pragma: no cover
 
-    monkeypatch.setattr(scheduled_tasks_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(scheduled_tasks_repo.db, "execute_rowcount", fake_execute)
 
     count = await scheduled_tasks_repo.disable_tasks_for_commands(set())
     assert count == 0

@@ -74,6 +74,7 @@ async def test_per_recipient_webhook_updates_independently(monkeypatch):
 
     monkeypatch.setattr(database.db, "fetch_one", mock_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
 
     # Bob is delivered.
     await smtp2go.process_webhook_event("delivered", {
@@ -139,6 +140,7 @@ async def test_audit_bcc_open_does_not_update_reply_status(monkeypatch):
 
     monkeypatch.setattr(database.db, "fetch_one", fail_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
 
     result = await smtp2go.process_webhook_event("open", {
         "email_id": "MSG-AUDIT",

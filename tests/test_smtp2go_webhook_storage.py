@@ -19,7 +19,7 @@ async def test_process_webhook_event_records_without_ticket_reply(monkeypatch):
             self.fetch_one_calls.append({"query": query, "params": params})
             return None  # Simulate missing ticket reply
 
-        async def execute(self, query, params):
+        async def execute_returning_lastrowid(self, query, params):
             self.execute_calls.append({"query": query, "params": params})
             return len(self.execute_calls)
 
@@ -62,7 +62,7 @@ async def test_process_webhook_event_uses_message_id_when_email_id_missing(monke
             self.fetch_one_calls.append({"query": query, "params": params})
             return None  # No matching ticket reply
 
-        async def execute(self, query, params):
+        async def execute_returning_lastrowid(self, query, params):
             self.execute_calls.append({"query": query, "params": params})
             return len(self.execute_calls)
 

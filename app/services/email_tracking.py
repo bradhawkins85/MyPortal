@@ -216,7 +216,7 @@ async def record_tracking_event(
     }
     
     try:
-        event_id = await db.execute(insert_query, insert_params)
+        event_id = await db.execute_returning_lastrowid(insert_query, insert_params)
         
         # If this is an open event, update the ticket_replies table
         if event_type == 'open':

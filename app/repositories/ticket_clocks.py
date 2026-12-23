@@ -15,7 +15,7 @@ async def start_clock(ticket_id: int, user_id: int) -> int:
 
 
 async def touch_clock(clock_id: int, ticket_id: int, user_id: int) -> bool:
-    affected = await db.execute(
+    affected = await db.execute_rowcount(
         """
         UPDATE ticket_page_clocks
         SET last_seen_at = CURRENT_TIMESTAMP
@@ -27,7 +27,7 @@ async def touch_clock(clock_id: int, ticket_id: int, user_id: int) -> bool:
 
 
 async def stop_clock(clock_id: int, ticket_id: int, user_id: int) -> bool:
-    affected = await db.execute(
+    affected = await db.execute_rowcount(
         """
         UPDATE ticket_page_clocks
         SET ended_at = CURRENT_TIMESTAMP, last_seen_at = CURRENT_TIMESTAMP

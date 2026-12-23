@@ -28,7 +28,7 @@ def test_worker_finishes_claimed_check_once(monkeypatch):
 
 def test_failed_job_uses_backoff_without_erasing_observation(monkeypatch):
     execute = AsyncMock(return_value=1)
-    monkeypatch.setattr(websites.db, "execute", execute)
+    monkeypatch.setattr(websites.db, "execute_rowcount", execute)
     job = {"id": 3, "website_id": 9, "attempt_count": 1, "max_attempts": 3}
 
     asyncio.run(websites.finish_job(job, owner="worker", ok=False,
@@ -45,14 +45,15 @@ def test_failed_job_uses_backoff_without_erasing_observation(monkeypatch):
 def test_expired_lease_can_be_reclaimed(monkeypatch):
     candidate = {"id": 2, "website_id": 5, "company_id": 7}
     monkeypatch.setattr(websites.db, "fetch_all", AsyncMock(return_value=[candidate]))
-    monkeypatch.setattr(websites.db, "execute", AsyncMock(side_effect=[0, 1]))
+    monkeypatch.setattr(websites.db, "execute", AsyncMock(return_value=None))
+    monkeypatch.setattr(websites.db, "execute_rowcount", AsyncMock(return_value=1))
     monkeypatch.setattr(websites.db, "fetch_one", AsyncMock(return_value=candidate | {"lease_owner": "new"}))
 
     claimed = asyncio.run(websites.claim_jobs(owner="new", now=datetime(2026, 1, 1),
                                                lease_seconds=60, limit=1, company_limit=1))
 
     assert len(claimed) == 1
-    update = websites.db.execute.await_args.args[0]
+    update = websites.db.execute_rowcount.await_args.args[0]
     assert "lease_expires_at < %s" in update
     assert "lease_owner = %s" in update
 
@@ -82,7 +83,8 @@ def test_company_limit_bounds_claims(monkeypatch):
         {"id": 2, "website_id": 2, "company_id": 4},
     ]
     monkeypatch.setattr(websites.db, "fetch_all", AsyncMock(return_value=candidates))
-    monkeypatch.setattr(websites.db, "execute", AsyncMock(return_value=1))
+    monkeypatch.setattr(websites.db, "execute", AsyncMock(return_value=None))
+    monkeypatch.setattr(websites.db, "execute_rowcount", AsyncMock(return_value=1))
     monkeypatch.setattr(websites.db, "fetch_one", AsyncMock(side_effect=[candidates[0]]))
 
     claimed = asyncio.run(websites.claim_jobs(owner="one", now=datetime(2026, 1, 1),

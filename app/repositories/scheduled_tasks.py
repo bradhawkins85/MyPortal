@@ -242,11 +242,10 @@ async def delete_tasks(task_ids: list[int]) -> int:
         return 0
     placeholders = ",".join(["%s"] * len(task_ids))
     # The IN placeholders are derived only from the supplied task id count; values remain bound.
-    result = await db.execute(
+    return await db.execute_rowcount(
         "DELETE FROM scheduled_tasks WHERE id IN (" + placeholders + ")",  # nosec B608
         tuple(task_ids),
     )
-    return int(result or 0)
 
 
 async def rename_task(task_id: int, name: str) -> None:
@@ -379,18 +378,16 @@ async def disable_tasks_for_commands(commands: Iterable[str], *, module_slug: st
         return 0
     placeholders = ",".join(["%s"] * len(command_list))
     # The IN placeholders are derived only from the filtered command count; values remain bound.
-    result = await db.execute(
+    return await db.execute_rowcount(
         "UPDATE scheduled_tasks SET active = 0, disabled_by_module = %s"  # nosec B608
         " WHERE active = 1 AND command IN (" + placeholders + ")",
         (module_slug, *command_list),
     )
-    return int(result or 0)
 
 
 async def restore_tasks_disabled_by_module(module_slug: str) -> int:
     """Restore only tasks this module toggle previously deactivated."""
-    result = await db.execute(
+    return await db.execute_rowcount(
         "UPDATE scheduled_tasks SET active = 1, disabled_by_module = NULL WHERE disabled_by_module = %s",
         (module_slug,),
     )
-    return int(result or 0)

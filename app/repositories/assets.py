@@ -397,7 +397,7 @@ async def list_company_reconciliation_queue(company_id: int) -> list[dict[str, A
 
 
 async def reject_reconciliation(company_id: int, source_record_id: int) -> bool:
-    result = await db.execute(
+    result = await db.execute_rowcount(
         """UPDATE asset_source_records SET status = 'rejected', asset_id = NULL,
                   last_error = 'Match rejected by an authorised technician'
            WHERE id = %s AND company_id = %s
@@ -408,7 +408,7 @@ async def reject_reconciliation(company_id: int, source_record_id: int) -> bool:
 
 
 async def approve_reconciliation(company_id: int, asset_id: int, source_record_id: int) -> bool:
-    result = await db.execute(
+    result = await db.execute_rowcount(
         """UPDATE asset_source_records SET status = 'active', last_error = NULL
            WHERE id = %s AND company_id = %s AND asset_id = %s
              AND status = 'possible_match'""",
@@ -495,7 +495,7 @@ async def create_relationship(
 
 
 async def delete_relationship(company_id: int, relationship_id: int) -> bool:
-    result = await db.execute(
+    result = await db.execute_rowcount(
         "DELETE FROM asset_relationships WHERE id = %s AND company_id = %s",
         (relationship_id, company_id),
     )

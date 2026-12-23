@@ -87,7 +87,7 @@ async def create_website(company_id: int, values: dict[str, Any], user_id: int) 
 
 
 async def update_website(company_id: int, website_id: int, values: dict[str, Any]) -> bool:
-    result = await db.execute(
+    result = await db.execute_rowcount(
         """UPDATE websites SET name = %s, url = %s, owner = %s, notes = %s,
         monitor_availability = %s, monitor_tls = %s, collect_dns = %s,
         collect_domain_expiry = %s, updated_at = CURRENT_TIMESTAMP
@@ -100,7 +100,7 @@ async def update_website(company_id: int, website_id: int, values: dict[str, Any
 
 
 async def delete_website(company_id: int, website_id: int) -> bool:
-    return bool(await db.execute(
+    return bool(await db.execute_rowcount(
         "DELETE FROM websites WHERE id = %s AND company_id = %s", (website_id, company_id)
     ))
 
@@ -241,6 +241,15 @@ async def enqueue_due(now: datetime, limit: int) -> int:
                 # application instances schedule the same due observation.
                 if "unique" not in str(exc).lower() and "duplicate" not in str(exc).lower():
                     raise
+                # With no open or later check, the key belongs to one that was
+                # abandoned. A new due time gives the next poll a new key.
+                await db.execute(
+                    """UPDATE websites SET next_check_at = %s
+                    WHERE id = %s AND (next_check_at IS NULL OR next_check_at < %s)
+                    AND NOT EXISTS (SELECT 1 FROM website_check_jobs j WHERE j.website_id = websites.id
+                                    AND j.check_type = 'website' AND j.status IN ('pending', 'running'))""",
+                    (now, row["id"], now),
+                )
     return created
 
 
@@ -269,7 +278,7 @@ async def claim_jobs(*, owner: str, now: datetime, lease_seconds: int, limit: in
         company_id = int(candidate["company_id"])
         if company_counts.get(company_id, 0) >= company_limit:
             continue
-        changed = await db.execute(
+        changed = await db.execute_rowcount(
             """UPDATE website_check_jobs SET status = 'running', lease_owner = %s,
             lease_expires_at = %s, started_at = COALESCE(started_at, %s),
             attempt_count = attempt_count + 1, updated_at = %s
@@ -290,7 +299,7 @@ async def claim_jobs(*, owner: str, now: datetime, lease_seconds: int, limit: in
 async def finish_job(job: dict[str, Any], *, owner: str, ok: bool, now: datetime,
                      interval_seconds: int, error: str | None = None) -> None:
     if ok:
-        changed = await db.execute(
+        changed = await db.execute_rowcount(
             "UPDATE website_check_jobs SET status = 'completed', completed_at = %s, lease_owner = NULL, lease_expires_at = NULL, last_error = NULL, updated_at = %s WHERE id = %s AND lease_owner = %s AND status = 'running'",
             (now, now, job["id"], owner),
         )
@@ -301,7 +310,7 @@ async def finish_job(job: dict[str, Any], *, owner: str, ok: bool, now: datetime
     exhausted = attempts >= int(job.get("max_attempts") or 3)
     delay = interval_seconds if exhausted else min(3600, 30 * (2 ** max(0, attempts - 1)))
     status = "failed" if exhausted else "pending"
-    changed = await db.execute(
+    changed = await db.execute_rowcount(
         "UPDATE website_check_jobs SET status = %s, available_at = %s, lease_owner = NULL, lease_expires_at = NULL, last_error = %s, completed_at = %s, updated_at = %s WHERE id = %s AND lease_owner = %s AND status = 'running'",
         (status, now + timedelta(seconds=delay), (error or "Website check failed")[:500], now if exhausted else None, now, job["id"], owner),
     )

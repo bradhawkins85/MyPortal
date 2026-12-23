@@ -33,6 +33,7 @@ async def test_webhook_processed_event_sets_email_sent_at(monkeypatch):
     from app.core import database
     monkeypatch.setattr(database.db, "fetch_one", mock_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
     
     # Test processing 'processed' event
     event_data = {
@@ -75,6 +76,7 @@ async def test_record_smtp2go_message_id_does_not_set_sent_at(monkeypatch):
     # Mock database
     from app.core import database
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
     
     # Call the function
     await smtp2go.record_smtp2go_message_id(

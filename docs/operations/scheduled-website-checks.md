@@ -27,6 +27,9 @@ per-run idempotency key prevents two application instances from inserting the
 same due-window job. Batch size and per-company concurrency remain controlled
 by `WEBSITE_CHECK_BATCH_SIZE` and `WEBSITE_CHECK_COMPANY_CONCURRENCY`.
 
+If a check is abandoned on its last attempt, for example because the server
+stopped, the website becomes due again and the next poll queues a new check.
+
 Task run details report scope plus queued, checked, changed, skipped, and failed
 counts. `checked` and `changed` are zero at enqueue time; the website job list
 and DNS history contain the independently retried observation results.

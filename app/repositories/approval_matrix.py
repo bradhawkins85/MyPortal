@@ -208,7 +208,7 @@ async def set_configuration_active(configuration_id: int, company_id: int, is_ac
 
 
 async def delete_configuration(configuration_id: int, company_id: int) -> bool:
-    result = await db.execute(
+    result = await db.execute_rowcount(
         "DELETE FROM approval_configurations WHERE id = %s AND company_id = %s",
         (configuration_id, company_id),
     )

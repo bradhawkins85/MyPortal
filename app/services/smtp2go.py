@@ -1422,7 +1422,7 @@ async def process_webhook_event(
             'smtp2go_data': json.dumps(event_data) if event_data else None,  # Store full webhook data for debugging
         }
 
-        event_id = await db.execute(insert_query, insert_params)
+        event_id = await db.execute_returning_lastrowid(insert_query, insert_params)
 
         # Update ticket_replies based on event type when a reply is found
         if reply_id is not None:
@@ -1649,7 +1649,7 @@ async def record_raw_webhook_event(
             'smtp2go_data': json.dumps(event_data) if event_data else None,
         }
 
-        event_id = await db.execute(insert_query, insert_params)
+        event_id = await db.execute_returning_lastrowid(insert_query, insert_params)
 
         logger.info(
             "Recorded raw SMTP2Go webhook event after processing failure",

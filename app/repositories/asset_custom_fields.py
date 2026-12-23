@@ -34,16 +34,15 @@ async def create_field_definition(
     field_type: str,
     display_order: int = 0,
     display_name: str | None = None,
-) -> int | None:
+) -> int:
     """Create a new custom field definition."""
-    result = await db.execute(
+    return await db.execute_returning_lastrowid(
         """
         INSERT INTO asset_custom_field_definitions (name, display_name, field_type, display_order)
         VALUES (%s, %s, %s, %s)
         """,
         (name, display_name or None, field_type, display_order),
     )
-    return result
 
 
 async def update_field_definition(

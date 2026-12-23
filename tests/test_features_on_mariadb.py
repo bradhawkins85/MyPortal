@@ -1,7 +1,9 @@
 """Features that worked against mocked rows but failed on a real MariaDB server.
 
 Needs a server like ``tests/test_cross_company_access.py`` does, and is skipped
-without one. ``tests/cross_company/pages.py`` sends the requests.
+without one. ``tests/cross_company/pages.py`` sends requests, and
+``tests/cross_company/stored_results.py`` calls the functions that report what
+a write did.
 """
 
 from __future__ import annotations
@@ -21,12 +23,20 @@ pytestmark = [
 ]
 
 
+def _report(module: str, folder: Path) -> dict[str, Any]:
+    with new_database(folder) as run:
+        run("-m", f"tests.cross_company.{module}", str(folder / "report.json"))
+    return json.loads((folder / "report.json").read_text())
+
+
 @pytest.fixture(scope="module")
 def answers(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    folder = tmp_path_factory.mktemp("pages")
-    with new_database(folder) as run:
-        run("-m", "tests.cross_company.pages", str(folder / "report.json"))
-    return json.loads((folder / "report.json").read_text())
+    return _report("pages", tmp_path_factory.mktemp("pages"))
+
+
+@pytest.fixture(scope="module")
+def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    return _report("stored_results", tmp_path_factory.mktemp("results"))
 
 
 def test_nothing_fails(answers: dict[str, Any]) -> None:
@@ -86,3 +96,42 @@ def test_a_saved_search_is_kept_and_can_be_deleted_once(answers: dict[str, Any])
     assert saved["id"] > 0
     assert [row["name"] for row in answers["search_list"]["body"]] == ["Printers"]
     assert answers["search_delete"]["body"] == {"deleted": True}
+
+
+def test_changes_are_reported_once(results: dict[str, Any]) -> None:
+    done = {name for name in results if f"{name}_again" in results}
+
+    assert {name: results[name] for name in done} == {
+        **dict.fromkeys(done, True), "accessories_dismiss": 2, "tasks_disable": 2, "tasks_restore": 2,
+    }
+    assert not any(results[f"{name}_again"] for name in done)
+    assert results["tasks_delete"] == 2
+    assert results["clock_seen"] is True
+    assert results["website_update"] is True
+    assert results["website_update_other_company"] is False
+    assert results["match_provenance"] == "integration"
+
+
+def test_new_rows_are_returned_with_their_id(results: dict[str, Any]) -> None:
+    assert results["field_create"] == results["field_id"]
+    assert results["essential8_audit"] > 0
+    for name in (
+        "plan_create", "plan_permission", "essential8_control", "essential8_requirement", "vault_create",
+        "email_open", "smtp2go_event", "smtp2go_raw_event",
+    ):
+        assert isinstance(results[name], dict) and results[name]["id"] > 0, (name, results[name])
+
+
+def test_a_saved_credential_can_be_revealed(results: dict[str, Any]) -> None:
+    assert results["vault_reveal"] == [1, "s3cret"]
+
+
+def test_websites_are_checked_once_and_again_after_an_abandoned_check(results: dict[str, Any]) -> None:
+    assert (results["claimed_first"], results["claimed_second"]) == (1, 0)
+    for name in ("new", "never_checked", "overdue"):
+        assert results["sites"][name] == {
+            "last_http_status": 200, "certificate_status": "valid", "last_failure_message": None,
+            "next_check_planned": 1, "checks": 1,
+        }, name
+    assert results["sites"]["down"]["last_failure_message"] == "Website hostname could not be resolved"
+    assert results["sites"]["down"]["checks"] == 0

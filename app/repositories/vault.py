@@ -87,7 +87,7 @@ async def create_credential(
     workflow_step_identity: str | None = None,
 ) -> dict[str, Any]:
     await _validate_links(company_id, links)
-    credential_id = await db.execute(
+    credential_id = await db.execute_returning_lastrowid(
         "INSERT INTO credentials (company_id, name, username, credential_class, owner, intended_recipient, expires_on, review_on, current_version, last_rotated_at, created_by, workflow_execution_id, workflow_step_identity) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, CURRENT_TIMESTAMP, %s, %s, %s)",
         (
             company_id,

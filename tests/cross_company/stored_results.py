@@ -1,0 +1,249 @@
+"""Call every function that reports what a write did, and note its answer.
+
+``db.execute`` returns nothing. A new row's id comes from
+``execute_returning_lastrowid`` and a row count from ``execute_rowcount``.
+
+Run as ``python -m tests.cross_company.stored_results <report.json>`` against
+an empty, migrated database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from collections.abc import Awaitable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from .database import COMPANY_A, COMPANY_B, Database
+
+ASSET, OTHER_ASSET, USER, TICKET = 1001, 1002, 1003, 1004
+
+
+def _rows(database: Database) -> None:
+    for company in (COMPANY_A, COMPANY_B):
+        database.execute("INSERT INTO companies (id, name) VALUES (%s, %s)", (company, f"Company {company}"))
+    database.execute(
+        "INSERT INTO users (id, email, password_hash, company_id) VALUES (%s, 'user@example.com', 'x', %s)",
+        (USER, COMPANY_A),
+    )
+    for asset in (ASSET, OTHER_ASSET):
+        database.execute("INSERT INTO assets (id, company_id, name) VALUES (%s, %s, %s)", (asset, COMPANY_A, f"PC {asset}"))
+    database.execute(
+        "INSERT INTO tickets (id, company_id, subject, status, priority) VALUES (%s, %s, 'Printer', 'open', 'normal')",
+        (TICKET, COMPANY_A),
+    )
+
+
+class Checks:
+    def __init__(self, database: Database) -> None:
+        self.database = database
+        self.answers: dict[str, Any] = {}
+
+    def add(self, sql: str, params: tuple[Any, ...] = ()) -> int:
+        self.database.execute(sql, params)
+        return int(self.database.execute("SELECT LAST_INSERT_ID() AS id")[0]["id"])
+
+    def one(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
+        return next(iter(self.database.execute(sql, params)[0].values()))
+
+    async def note(self, name: str, call: Awaitable[Any]) -> Any:
+        try:
+            result = await call
+        except Exception as exc:  # noqa: BLE001 - reported to the test
+            result = f"{type(exc).__name__}: {str(exc)[:200]}"
+        self.answers[name] = result
+        return result
+
+
+async def _removals(checks: Checks) -> None:
+    """Each is done twice: the second time there is nothing left to do."""
+    from app.repositories import (
+        approval_matrix, assets, notification_exclusions, scheduled_tasks, shop, ticket_clocks, websites,
+    )
+
+    approval = checks.add(
+        "INSERT INTO approval_configurations (company_id, name, guid) VALUES (%s, 'Changes', UUID())", (COMPANY_A,)
+    )
+    relationship = checks.add(
+        "INSERT INTO asset_relationships (company_id, source_asset_id, target_type, target_id, relationship_type) "
+        "VALUES (%s, %s, 'asset', %s, 'depends_on')", (COMPANY_A, ASSET, OTHER_ASSET),
+    )
+    exclusion = checks.add(
+        "INSERT INTO notification_exclusions (user_id, event_type, message_pattern) VALUES (%s, 'tickets.created', '')", (USER,)
+    )
+    website = checks.add(
+        "INSERT INTO websites (company_id, name, url) VALUES (%s, 'Old', 'https://old.example.com')", (COMPANY_A,)
+    )
+    clock = await ticket_clocks.start_clock(TICKET, USER)
+    checks.database.execute("UPDATE ticket_page_clocks SET last_seen_at = '2026-01-01 00:00:00' WHERE id = %s", (clock,))
+    accessories = [
+        checks.add("INSERT INTO shop_optional_accessories (sku, product_name) VALUES (%s, 'Cable')", (f"SKU-{number}",))
+        for number in range(3)
+    ]
+    matches = {
+        name: checks.add(
+            "INSERT INTO asset_source_records (company_id, asset_id, source, external_id, status) "
+            "VALUES (%s, %s, 'syncro', %s, 'possible_match')", (COMPANY_A, ASSET, name),
+        )
+        for name in ("approve", "reject")
+    }
+    checks.database.execute("UPDATE assets SET provenance = 'manual' WHERE id = %s", (ASSET,))
+    tasks = [
+        checks.add(
+            "INSERT INTO scheduled_tasks (name, command, cron, active) VALUES (%s, 'probe_command', '0 0 * * *', 1)", (name,)
+        )
+        for name in ("One", "Two")
+    ]
+    await checks.note("clock_seen", ticket_clocks.touch_clock(clock, TICKET, USER))
+    values = {
+        "name": "New", "url": "https://new.example.com", "monitor_availability": 1, "monitor_tls": 0, "collect_dns": 0,
+        "collect_domain_expiry": 0,
+    }
+    await checks.note("website_update", websites.update_website(COMPANY_A, website, values))
+    await checks.note("website_update_other_company", websites.update_website(COMPANY_B, website, values))
+    for turn in ("", "_again"):
+        await checks.note(f"approval_delete{turn}", approval_matrix.delete_configuration(approval, COMPANY_A))
+        await checks.note(f"relationship_delete{turn}", assets.delete_relationship(COMPANY_A, relationship))
+        await checks.note(f"match_approve{turn}", assets.approve_reconciliation(COMPANY_A, ASSET, matches["approve"]))
+        await checks.note(f"match_reject{turn}", assets.reject_reconciliation(COMPANY_A, matches["reject"]))
+        await checks.note(f"exclusion_delete{turn}", notification_exclusions.delete_exclusion(USER, exclusion))
+        await checks.note(f"website_delete{turn}", websites.delete_website(COMPANY_A, website))
+        await checks.note(f"clock_stop{turn}", ticket_clocks.stop_clock(clock, TICKET, USER))
+        await checks.note(f"accessory_dismiss{turn}", shop.dismiss_pending_optional_accessory(accessories[0]))
+        await checks.note(f"accessories_dismiss{turn}", shop.bulk_dismiss_pending_optional_accessories(accessories[1:]))
+        await checks.note(
+            f"tasks_disable{turn}", scheduled_tasks.disable_tasks_for_commands(["probe_command"], module_slug="probe")
+        )
+    for turn in ("", "_again"):
+        await checks.note(f"accessory_restore{turn}", shop.restore_dismissed_optional_accessory(accessories[0]))
+        await checks.note(f"tasks_restore{turn}", scheduled_tasks.restore_tasks_disabled_by_module("probe"))
+    await checks.note("tasks_delete", scheduled_tasks.delete_tasks([*tasks, 999999]))
+    checks.answers["match_provenance"] = checks.one("SELECT provenance FROM assets WHERE id = %s", (ASSET,))
+
+
+async def _new_rows(checks: Checks) -> None:
+    from app.core.config import get_settings
+    from app.repositories import asset_custom_fields, business_continuity_plans, essential8, vault
+    from app.services import email_tracking, smtp2go
+
+    await checks.note("field_create", asset_custom_fields.create_field_definition("Rack", "text"))
+    checks.answers["field_id"] = checks.one("SELECT id FROM asset_custom_field_definitions WHERE name = 'Rack'")
+    await checks.note("plan_create", business_continuity_plans.create_plan(
+        title="Old style plan", plan_type="disaster_recovery", content="Text", version="1", status="draft", created_by=USER,
+    ))
+    plan_id = checks.one("SELECT MAX(id) FROM business_continuity_plans")
+    await checks.note("plan_permission", business_continuity_plans.add_plan_permission(plan_id, user_id=USER))
+    control, requirement = (
+        checks.one(f"SELECT MIN(id) FROM {table}") for table in ("essential8_controls", "essential8_requirements")
+    )
+    await checks.note("essential8_control", essential8.create_company_compliance(COMPANY_A, control))
+    await checks.note("essential8_requirement", essential8.create_company_requirement_compliance(COMPANY_A, requirement))
+    await checks.note("essential8_audit", essential8.create_compliance_audit(
+        checks.one("SELECT MAX(id) FROM company_essential8_compliance"), COMPANY_A, control, USER, "status_updated",
+    ))
+    settings = get_settings()
+    settings.vault_keys, settings.vault_active_key_id = f"k1:{'A' * 43}=", "k1"
+    credential = await checks.note("vault_create", vault.create_credential(
+        company_id=COMPANY_A, name="Router", username="admin", credential_class="password", owner=None,
+        intended_recipient=None, expires_on=None, review_on=None, plaintext="s3cret", created_by=USER,
+        links=[("asset", ASSET)],
+    ))
+    if isinstance(credential, dict):
+        await checks.note("vault_reveal", vault.reveal(COMPANY_A, credential["id"]))
+    await checks.note("email_open", email_tracking.record_tracking_event("track-1", "click", "https://example.com"))
+    event = {"event": "delivered", "email_id": "mail-1"}
+    await checks.note("smtp2go_event", smtp2go.process_webhook_event("delivered", event))
+    await checks.note("smtp2go_raw_event", smtp2go.record_raw_webhook_event("bounce", {"event": "bounce", "email_id": "mail-2"}))
+
+
+async def _website_checks(checks: Checks) -> None:
+    """A new site, and two whose checks were abandoned while no check could run."""
+    from app.repositories import websites as repo
+    from app.services import website_monitoring
+    from app.services.website_check_worker import WebsiteCheckWorker
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    overdue = now - timedelta(days=30)
+    sites = {}
+    for name, due in (("new", None), ("never_checked", None), ("overdue", overdue), ("down", None)):
+        sites[name] = checks.add(
+            "INSERT INTO websites (company_id, name, url, monitor_availability, monitor_tls, collect_dns, "
+            "collect_domain_expiry, next_check_at) VALUES (%s, %s, %s, 1, 1, 1, 1, %s)",
+            (COMPANY_A, name, f"https://{name.replace('_', '-')}.example.com", due),
+        )
+    for name, due in (("never_checked", "initial"), ("overdue", overdue)):
+        checks.add(
+            "INSERT INTO website_check_jobs (website_id, check_type, status, attempt_count, last_error, idempotency_key) "
+            "VALUES (%s, 'website', 'failed', 3, 'Website check timed out', %s)",
+            (sites[name], f"website:{sites[name]}:{due}"),
+        )
+
+    async def address(url: str) -> tuple[str, int, list[str]]:
+        host = url.removeprefix("https://")
+        if host.startswith("down"):
+            raise ValueError("Website hostname could not be resolved")
+        return host, 443, ["203.0.113.10"]
+
+    async def certificate(*_args: Any) -> dict[str, Any]:
+        return {"status": "valid", "source": "tls-handshake", "expires_at": now + timedelta(days=60)}
+
+    async def registration(_host: str) -> dict[str, Any]:
+        return {"status": "available", "source": "rdap", "expires_at": now + timedelta(days=200)}
+
+    async def records(host: str) -> dict[str, Any]:
+        return {"source": "recursive-dns", "coverage": "public lookup",
+                "records": [{"name": f"{host}.", "type": "A", "values": ["203.0.113.10"]}]}
+
+    async def available(*_args: Any) -> int:
+        return 200
+
+    website_monitoring.validate_public_url = address
+    website_monitoring.inspect_certificate = certificate
+    website_monitoring.lookup_domain_expiry = registration
+    website_monitoring.lookup_dns = records
+    website_monitoring.fetch_availability = available
+
+    await repo.enqueue_check(sites["new"])
+    lease = {"now": now, "lease_seconds": 60, "limit": 10, "company_limit": 10}
+    first = await checks.note("claimed_first", repo.claim_jobs(owner="one", **lease))
+    second = await checks.note("claimed_second", repo.claim_jobs(owner="two", **lease))
+    checks.answers["claimed_first"], checks.answers["claimed_second"] = len(first), len(second)
+    checks.database.execute("DELETE FROM website_check_jobs WHERE website_id = %s", (sites["new"],))
+
+    for _turn in range(5):
+        await checks.note("worker", WebsiteCheckWorker().run_once())
+        await asyncio.sleep(1)  # The times that tell one check from the next are whole seconds.
+    checks.answers["sites"] = {
+        name: checks.database.execute(
+            "SELECT last_http_status, certificate_status, last_failure_message, "
+            "next_check_at > %s AS next_check_planned, "
+            "(SELECT COUNT(*) FROM website_check_jobs j WHERE j.website_id = w.id AND j.status = 'completed') AS checks "
+            "FROM websites w WHERE id = %s", (now + timedelta(hours=23), site),
+        )[0]
+        for name, site in sites.items()
+    }
+
+
+async def _main(report: Path) -> None:
+    from app.core.database import db
+
+    database = Database(
+        host=os.environ["DB_HOST"], port=int(os.environ.get("DB_PORT") or 3306), user=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"], database=os.environ["DB_NAME"], charset="utf8mb4",
+    )
+    _rows(database)
+    await db.connect()
+    checks = Checks(database)
+    await _removals(checks)
+    await _new_rows(checks)
+    await _website_checks(checks)
+    report.write_text(json.dumps(checks.answers, default=str))
+
+
+if __name__ == "__main__":
+    asyncio.run(_main(Path(sys.argv[1])))
+    os._exit(0)

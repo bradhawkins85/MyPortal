@@ -1,0 +1,7 @@
+{
+  "guid": "7ed30bdf-2aff-47a6-9fff-885d0a66759c",
+  "occurred_at": "2026-12-23T06:12Z",
+  "change_type": "Fix",
+  "summary": "Website monitoring runs again: checks were never picked up on MySQL and MariaDB, and websites with an abandoned check are now checked again. Saving a vault credential works. Deleting websites, notification exclusions and approval settings, approving or rejecting asset matches, and adding continuity plans and permissions no longer report an error after succeeding.",
+  "content_hash": "5ae1aaee82d98410bd902768e30ea18ad4db834b25093b568861b782aa3266d7"
+}
