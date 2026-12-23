@@ -21,7 +21,7 @@ from app.services.cron_expression import parse as parse_cron_expression
 from app.core import module_capabilities
 from app.core.config import get_settings
 from app.core.database import db
-from app.core.logging import log_error, log_info
+from app.core.logging import detached_request_context, log_error, log_info
 from app.repositories import scheduled_tasks as scheduled_tasks_repo
 from app.repositories import m365 as m365_repo
 from app.services import asset_importer
@@ -224,7 +224,8 @@ def _slot_gated(func: Any) -> Any:
         async def gated_async(*args: Any, **kwargs: Any) -> Any:
             if not deployment_slot.is_serving_slot():
                 return None
-            return await func(*args, **kwargs)
+            with detached_request_context():
+                return await func(*args, **kwargs)
 
         gated_async._slot_gated = True  # type: ignore[attr-defined]
         return gated_async

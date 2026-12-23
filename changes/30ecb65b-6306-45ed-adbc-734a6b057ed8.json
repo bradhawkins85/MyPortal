@@ -1,0 +1,7 @@
+{
+  "guid": "30ecb65b-6306-45ed-adbc-734a6b057ed8",
+  "occurred_at": "2026-12-23T00:00Z",
+  "change_type": "Fix",
+  "summary": "Filtering the audit log works again when the ID boxes are left blank, and scheduled jobs are no longer logged as the person who last saved a schedule.",
+  "content_hash": "af9f4963fa5f7f3d99c987bc0d9b05ec5ad46f08b8eceee588f7c20e8242c672"
+}

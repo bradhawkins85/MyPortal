@@ -19,14 +19,16 @@ async def create_audit_log(
     api_key: str | None = None,
     ip_address: str | None = None,
     request_id: str | None = None,
+    impersonator_user_id: int | None = None,
 ) -> None:
     await db.execute(
         """
-        INSERT INTO audit_logs (user_id, action, entity_type, entity_id, previous_value, new_value, metadata, api_key, ip_address, request_id, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO audit_logs (user_id, impersonator_user_id, action, entity_type, entity_id, previous_value, new_value, metadata, api_key, ip_address, request_id, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             user_id,
+            impersonator_user_id,
             action,
             entity_type,
             entity_id,
@@ -46,6 +48,7 @@ async def list_audit_logs(
     entity_type: str | None = None,
     entity_id: int | None = None,
     user_id: int | None = None,
+    impersonator_user_id: int | None = None,
     action: str | None = None,
     metadata_filters: dict[str, Any] | None = None,
     request_id: str | None = None,
@@ -67,6 +70,9 @@ async def list_audit_logs(
     if user_id is not None:
         clauses.append("al.user_id = %s")
         params.append(user_id)
+    if impersonator_user_id is not None:
+        clauses.append("al.impersonator_user_id = %s")
+        params.append(impersonator_user_id)
     if action:
         clauses.append("al.action LIKE %s")
         params.append(f"%{action}%")
@@ -88,18 +94,19 @@ async def list_audit_logs(
         params.append(until)
     if search:
         clauses.append(
-            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s)"
+            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s OR iu.email LIKE %s)"
         )
         like_value = f"%{search}%"
-        params.extend([like_value, like_value, like_value])
+        params.extend([like_value, like_value, like_value, like_value])
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.append(int(limit))
     params.append(int(offset))
     rows = await db.fetch_all(
         """
-        SELECT al.*, u.email AS user_email
+        SELECT al.*, u.email AS user_email, iu.email AS impersonator_email
         FROM audit_logs AS al
         LEFT JOIN users AS u ON u.id = al.user_id
+        LEFT JOIN users AS iu ON iu.id = al.impersonator_user_id
         """  # nosec B608
         + where
         + """
@@ -116,6 +123,7 @@ async def count_audit_logs(
     entity_type: str | None = None,
     entity_id: int | None = None,
     user_id: int | None = None,
+    impersonator_user_id: int | None = None,
     action: str | None = None,
     metadata_filters: dict[str, Any] | None = None,
     request_id: str | None = None,
@@ -135,6 +143,9 @@ async def count_audit_logs(
     if user_id is not None:
         clauses.append("al.user_id = %s")
         params.append(user_id)
+    if impersonator_user_id is not None:
+        clauses.append("al.impersonator_user_id = %s")
+        params.append(impersonator_user_id)
     if action:
         clauses.append("al.action LIKE %s")
         params.append(f"%{action}%")
@@ -156,16 +167,17 @@ async def count_audit_logs(
         params.append(until)
     if search:
         clauses.append(
-            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s)"
+            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s OR iu.email LIKE %s)"
         )
         like_value = f"%{search}%"
-        params.extend([like_value, like_value, like_value])
+        params.extend([like_value, like_value, like_value, like_value])
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     row = await db.fetch_one(
         """
         SELECT COUNT(*) AS total
         FROM audit_logs AS al
         LEFT JOIN users AS u ON u.id = al.user_id
+        LEFT JOIN users AS iu ON iu.id = al.impersonator_user_id
         """  # nosec B608
         + where,
         tuple(params),
@@ -232,9 +244,10 @@ async def prune_audit_logs(*, retention_days: int) -> int:
 async def get_audit_log(log_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         """
-        SELECT al.*, u.email AS user_email
+        SELECT al.*, u.email AS user_email, iu.email AS impersonator_email
         FROM audit_logs AS al
         LEFT JOIN users AS u ON u.id = al.user_id
+        LEFT JOIN users AS iu ON iu.id = al.impersonator_user_id
         WHERE al.id = %s
         """,
         (log_id,),

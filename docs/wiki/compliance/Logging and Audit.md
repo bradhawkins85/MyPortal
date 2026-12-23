@@ -143,6 +143,11 @@ What the helper does for you:
   (e.g. ticket reply `body`).
 - **Context propagation** — `request_id`, `user_id`, IP and API key are
   pulled from the request context if not supplied explicitly.
+- **Impersonation** — while an administrator is
+  [impersonating](../administration/Impersonation.md) someone, `user_id` is the
+  impersonated user and `impersonator_user_id` is the administrator. It is
+  written to the database row and the disk audit line, returned by
+  `GET /audit-logs`, and can be filtered with `?impersonator_user_id=`.
 - **Failure isolation** — if the database write fails the user request is
   not affected; the failure is logged to disk for investigation.
 

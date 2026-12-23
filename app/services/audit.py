@@ -5,7 +5,12 @@ from typing import Any, Literal
 
 from fastapi import Request
 
-from app.core.logging import get_request_context, log_audit_event, log_error
+from app.core.logging import (
+    get_impersonation_context,
+    get_request_context,
+    log_audit_event,
+    log_error,
+)
 from app.repositories import audit_logs as audit_repo
 from app.security.client_ip import get_client_ip
 from app.services.audit_diff import diff as compute_diff
@@ -82,6 +87,24 @@ def _extract_request_id(request: Request | None) -> str | None:
     return get_request_context().get("request_id")
 
 
+def _resolve_impersonator(request: Request | None, user_id: int | None) -> int | None:
+    """Return the administrator acting as ``user_id``, if they are being impersonated.
+
+    Events recorded as anyone else are left alone: ending impersonation is
+    recorded as the administrator, and a browser holding an impersonated
+    session can still sign in as another person.
+    """
+
+    impersonation = get_impersonation_context()
+    session = getattr(request.state, "session", None) if request is not None else None
+    impersonator_user_id = getattr(session, "impersonator_user_id", None)
+    if impersonator_user_id is not None:
+        impersonation = (impersonator_user_id, session.user_id)
+    if impersonation is None or user_id not in (None, impersonation[1]):
+        return None
+    return impersonation[0]
+
+
 async def log_action(
     *,
     action: str,
@@ -97,12 +120,14 @@ async def log_action(
 ) -> None:
     ip_address = _extract_ip(request)
     resolved_request_id = request_id or _extract_request_id(request)
+    impersonator_user_id = _resolve_impersonator(request, user_id)
 
     # Log to database. Audit writes must never break the user request, so any
     # repository-level error is logged and swallowed here.
     try:
         await audit_repo.create_audit_log(
             user_id=user_id,
+            impersonator_user_id=impersonator_user_id,
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,
@@ -126,6 +151,8 @@ async def log_action(
     # Log to disk for external tools (Fail2ban, SIEM platforms)
     event_type = _determine_event_type(action)
     extra_meta: dict[str, Any] = {}
+    if impersonator_user_id is not None:
+        extra_meta["impersonator_user_id"] = impersonator_user_id
     if api_key:
         extra_meta["api_key"] = api_key
     if resolved_request_id:

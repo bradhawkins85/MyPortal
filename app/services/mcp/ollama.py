@@ -136,6 +136,8 @@ def serialise_audit_log(record: Mapping[str, Any]) -> dict[str, Any]:
         "id": record.get("id"),
         "user_id": record.get("user_id"),
         "user_email": record.get("user_email"),
+        "impersonator_user_id": record.get("impersonator_user_id"),
+        "impersonator_email": record.get("impersonator_email"),
         "action": record.get("action"),
         "entity_type": record.get("entity_type"),
         "entity_id": record.get("entity_id"),

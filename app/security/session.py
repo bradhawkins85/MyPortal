@@ -8,6 +8,7 @@ from urllib.parse import unquote
 from fastapi import Request, Response
 
 from app.core.config import get_settings
+from app.core.logging import set_impersonation_context
 from app.repositories import auth as auth_repo
 from app.security.account_status import is_user_active
 from app.security.client_ip import get_client_ip
@@ -131,6 +132,7 @@ class SessionManager:
     ) -> Optional[SessionData]:
         cached: SessionData | None = getattr(request.state, "session", None)
         if cached:
+            set_impersonation_context(cached.impersonator_user_id, cached.user_id)
             return cached
         tokens = self._session_cookie_candidates(request)
         if not tokens:
@@ -184,6 +186,7 @@ class SessionManager:
             )
             session.expires_at = new_expires_at
             session.last_seen_at = now
+        set_impersonation_context(session.impersonator_user_id, session.user_id)
         request.state.session = session
         request.state.active_company_id = session.active_company_id
         if session.impersonator_user_id is not None:

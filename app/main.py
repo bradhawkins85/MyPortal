@@ -11166,8 +11166,9 @@ async def admin_tray_delete_ticket_question(question_id: int, request: Request):
 async def admin_audit_logs(
     request: Request,
     entity_type: str | None = None,
-    entity_id: int | None = None,
-    user_id: int | None = None,
+    entity_id: str | None = None,
+    user_id: str | None = None,
+    impersonator_user_id: str | None = None,
     action: str | None = None,
     request_id: str | None = None,
     ip_address: str | None = None,
@@ -11191,13 +11192,19 @@ async def admin_audit_logs(
         except ValueError:
             return None
 
+    def _parse_filter_id(value: str | None) -> int | None:
+        # The filter form submits every box, so blank means "no filter".
+        text = (value or "").strip()
+        return int(text) if text.isdecimal() else None
+
     since_dt = _parse_filter_dt(since)
     until_dt = _parse_filter_dt(until)
 
     filter_kwargs = dict(
         entity_type=entity_type or None,
-        entity_id=entity_id,
-        user_id=user_id,
+        entity_id=_parse_filter_id(entity_id),
+        user_id=_parse_filter_id(user_id),
+        impersonator_user_id=_parse_filter_id(impersonator_user_id),
         action=(action or "").strip() or None,
         request_id=(request_id or "").strip() or None,
         ip_address=(ip_address or "").strip() or None,
@@ -11228,6 +11235,7 @@ async def admin_audit_logs(
             "entity_type": entity_type or "",
             "entity_id": entity_id or "",
             "user_id": user_id or "",
+            "impersonator_user_id": impersonator_user_id or "",
             "action": action or "",
             "request_id": request_id or "",
             "ip_address": ip_address or "",
