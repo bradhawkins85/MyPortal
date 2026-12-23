@@ -4,6 +4,8 @@
 {% from "macros/counters.html" import counter_strip %}
 {% from "admin/_client_onboarding_answers.html" import answer_list, answer_sections %}
 {% from "tags/_picker.html" import tag_picker %}
+{% from "macros/company_logo.html" import company_icon, company_logo_url %}
+{% set company_logos = company_logos | default({}) %}
 
 {% set company_display_name = form_data.name or company.name %}
 {% set ce_email_domains = (form_data.email_domains or '').split(',') | map('trim') | select | list %}
@@ -100,7 +102,7 @@
     {% endif %}
     <section class="ce-overview" aria-label="Company at a glance">
       <div class="ce-overview__identity">
-        <span class="ce-overview__avatar" aria-hidden="true">{{ (company_display_name or '?')[:1] | upper }}</span>
+        {{ company_icon({'id': company.id, 'name': company_display_name}, company_logos.get('icon')) }}
         <div class="ce-overview__summary">
           <ul class="scf-item__chips ce-overview__chips" aria-label="Company summary">
             {% if form_data.is_vip %}<li class="scf-chip scf-chip--logic">VIP pricing</li>{% endif %}
@@ -137,6 +139,7 @@
         {% set ce_groups = [
           ("Company", [
             ("general", "ce-general", "Profile", "", true),
+            ("branding", "ce-branding", "Branding", company_logos | length or "", true),
             ("phone-numbers", "ce-phone-numbers", "Phone numbers", company_phone_numbers | length, true),
             ("addresses", "ce-addresses", "Addresses", company_addresses | length, true),
             ("company-variables", "ce-company-variables", "Variables", company_variables | length, true),
@@ -284,6 +287,46 @@
             </div>
           </noscript>
         </form>
+      </div>
+    </section>
+    <section class="card card--panel ce-section" id="ce-branding" data-company-edit-section="branding" aria-labelledby="ce-branding-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
+          <h2 class="card__title" id="ce-branding-title">Branding</h2>
+          <p class="card__subtitle">The logo images MyPortal shows for {{ company_display_name }}.</p>
+        </div>
+      </header>
+      <div class="ce-section__body ce-branding">
+        {% for kind, label, help in [
+          ("icon", "Icon", "A square logo or symbol. Other shapes are padded to a square, not cropped." ~ (" It is also shown on this company's staff contacts in Unifi Talk, unless a contact already has its own picture." if module_enabled.get('unifi-talk', false) else "")),
+          ("banner", "Banner", "A wide logo, usually with the company's name. It keeps its shape."),
+        ] %}
+        {% set logo = company_logos.get(kind) %}
+        <div class="ce-logo" data-ce-logo>
+          <h3 class="scf-panel__title" id="ce-logo-{{ kind }}-title">{{ label }}</h3>
+          <div class="ce-logo__preview ce-logo__preview--{{ kind }}">
+            {% if logo %}<img src="{{ company_logo_url(company.id, logo) }}" alt="{{ label }} for {{ company_display_name }}" data-ce-logo-image />
+            {% else %}
+              <img alt="Preview of the new {{ label | lower }}" data-ce-logo-image hidden />
+              <span data-ce-logo-placeholder>{% if kind == 'icon' %}{{ company_icon({'id': company.id, 'name': company_display_name}, class='company-icon--large') }}{% else %}<span class="text-muted">No banner yet</span>{% endif %}</span>
+            {% endif %}
+          </div>
+          <p class="form-help" id="ce-logo-{{ kind }}-help">{{ help }} PNG, JPEG or WebP, up to 5 MB.</p>
+          <form action="/admin/companies/{{ company.id }}/logos/{{ kind }}" method="post" enctype="multipart/form-data" class="ce-logo__form">
+            {% include "partials/csrf.html" %}
+            <label class="visually-hidden" for="ce-logo-{{ kind }}">{{ 'Replace' if logo else 'Choose' }} {{ label | lower }}</label>
+            <input class="form-input" type="file" id="ce-logo-{{ kind }}" name="image" accept="image/png,image/jpeg,image/webp" aria-describedby="ce-logo-{{ kind }}-help ce-logo-{{ kind }}-error" required data-ce-logo-input />
+            <button class="button" type="submit">{{ 'Replace' if logo else 'Upload' }} {{ label | lower }}</button>
+          </form>
+          <p class="form-error" id="ce-logo-{{ kind }}-error" role="alert" data-ce-logo-error hidden></p>
+          {% if logo %}
+          <form action="/admin/companies/{{ company.id }}/logos/{{ kind }}/delete" method="post" data-confirm="Remove the {{ label | lower }} for {{ company_display_name }}?">
+            {% include "partials/csrf.html" %}
+            <button class="button button--ghost button--small" type="submit">Remove {{ label | lower }}</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
       </div>
     </section>
     <section class="card card--panel ce-section" id="ce-phone-numbers" data-company-edit-section="phone-numbers" aria-labelledby="ce-phone-numbers-title">
@@ -3216,6 +3259,7 @@
   {% if ce_tags is not none %}<script src="{{ static_url('/static/js/tag_picker.js') }}" defer></script>{% endif %}
   <script src="{{ static_url('/static/js/admin.js') }}" defer></script>
   <script src="{{ static_url('/static/js/company_edit_sections.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/company_branding.js') }}" defer></script>
   {% if sso_can_manage | default(false) %}<script src="{{ static_url('/static/js/company_sso_admin.js') }}" defer></script>{% endif %}
   {% if is_super_admin %}
     <script src="{{ static_url('/static/js/action-payload-editor.js') }}" defer></script>

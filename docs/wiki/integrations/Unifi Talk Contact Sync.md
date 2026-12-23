@@ -19,6 +19,7 @@ UniFi OS update could change them.
 | Organization | Company name |
 | Title | Job title |
 | Numbers | Mobile (labelled *mobile*) and landline (labelled *work*), in `+61…` form |
+| Picture | The company's icon (see below) |
 
 Staff with no phone number are not sent. Talk contact lists are not used.
 
@@ -45,6 +46,22 @@ Staff with no phone number are not sent. Talk contact lists are not used.
 
 Contacts that MyPortal has not linked to a staff member are never changed or
 deleted, so contacts added directly in Talk are left alone.
+
+## Company icons
+
+When a company has an icon (**Edit company → Branding**), it becomes the
+picture on that company's synced contacts. Changing or removing the icon
+updates them at the next sync, which starts straight away when automatic sync
+is on.
+
+- A picture someone added by hand in Talk is never replaced or removed. To
+  switch such a contact to the company icon, remove its picture in Talk.
+- Removing a company icon's picture in Talk does not last: the next sync puts
+  it back while the company has an icon.
+- If Talk refuses a picture, the contact's name and numbers still sync. The
+  error is logged and the picture is tried again at the next sync.
+- Only staff become Talk contacts, so a call from a company's main number shows
+  the icon only if a staff member has that number.
 
 ## Unmatched Talk contacts
 
