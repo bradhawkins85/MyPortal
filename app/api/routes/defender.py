@@ -1,4 +1,5 @@
 """Company-scoped Windows Defender UI and tray-agent API."""
+from html import escape
 from importlib import import_module
 from app.services import tray as tray_service
 from app.core.logging import log_warning
@@ -328,13 +329,24 @@ async def tray_status(payload: DefenderStatusReport, request: Request):
             continue
         if await repo.alert_ticket(device_id, alert_type):
             continue
+        reference = f"defender-alert:{device_id}:{alert_type}"
+        # The link is cleared whenever protection recovers, which happens on
+        # every reboot, so look for a ticket that is still open for this issue.
+        open_ticket = await tickets_service.find_open_alert_ticket(
+            await repo.alert_ticket_history(company_id, reference), company_id=company_id)
+        if open_ticket:
+            await tickets_service.add_repeat_alert_reply(
+                open_ticket, "<p>Windows Defender reported again that "
+                f"<strong>{escape(issue)}</strong> on <strong>{escape(hostname)}</strong>.</p>")
+            await repo.link_alert_ticket(company_id, device_id, alert_type, open_ticket["id"])
+            continue
         ticket = await tickets_service.create_ticket(
             subject=f"Defender alert: {issue} on {hostname}",
             description=(f"Windows Defender automatically reported that **{issue}** on **{hostname}**.\n\n"
                          "This ticket was created automatically for investigation."),
             requester_id=None, company_id=company_id, assigned_user_id=None, priority="high",
             status=None, category="Windows Defender", module_slug=None,
-            external_reference=f"defender-alert:{device_id}:{alert_type}", send_creation_notification=False)
+            external_reference=reference, send_creation_notification=False)
         await repo.link_alert_ticket(company_id, device_id, alert_type, ticket["id"])
         if device.get("asset_id"):
             await tickets_repo.replace_ticket_assets(ticket["id"], [device["asset_id"]])
@@ -350,6 +362,21 @@ async def tray_detection(payload: DefenderDetectionReport, request: Request):
     automatic = settings.get("defender_auto_ticket_threat_detected")
     severity_matches = not threshold or rank.get(payload.severity, 0) >= rank.get(str(threshold), 99)
     if detection and automatic and severity_matches and not detection.get("ticket_id"):
+        company_id = int(device["company_id"])
+        # Defender gives each recurrence of a threat its own detection ID.
+        open_ticket = await tickets_service.find_open_alert_ticket(
+            await repo.detection_ticket_history(company_id, int(device["id"]), payload.threat_name),
+            company_id=company_id)
+        if open_ticket:
+            hostname = device.get("hostname") or f"tray device #{device['id']}"
+            files = "".join(f"<li><code>{escape(path)}</code></li>" for path in payload.infected_files)
+            await tickets_service.add_repeat_alert_reply(open_ticket, (
+                f"<p>Windows Defender reported <strong>{escape(payload.threat_name)}</strong> "
+                f"({escape(payload.severity)}) again on <strong>{escape(hostname)}</strong>.</p>"
+                f"<p>Status: {escape(payload.status)}. Detection reference: {escape(payload.detection_uid)}</p>"
+                + (f"<p>Affected files:</p><ul>{files}</ul>" if files else "")))
+            await repo.link_ticket(detection["id"], open_ticket["id"])
+            return {"status": "accepted"}
         ticket = await tickets_service.create_ticket(subject=f"Defender detection: {payload.threat_name}",
             description=f"Windows Defender automatically reported **{payload.threat_name}** ({payload.severity}) on tray device #{device['id']}.",
             requester_id=None, company_id=int(device["company_id"]), assigned_user_id=None,

@@ -241,6 +241,23 @@ async def clear_alert_ticket(device_id: int, alert_type: str) -> None:
         (device_id, alert_type),
     )
 
+async def alert_ticket_history(company_id: int, external_reference: str) -> list[int]:
+    """Return unfinished or merged tickets raised for an alert, newest first."""
+    rows = await db.fetch_all("""SELECT id FROM tickets
+      WHERE external_reference=%s AND company_id=%s
+      AND (merged_into_ticket_id IS NOT NULL OR status NOT IN ('resolved','closed'))
+      ORDER BY id DESC LIMIT 50""", (external_reference, company_id))
+    return [int(row["id"]) for row in rows or []]
+
+async def detection_ticket_history(company_id: int, device_id: int, threat_name: str) -> list[int]:
+    """Return unfinished or merged tickets for a threat on one device, newest first."""
+    rows = await db.fetch_all("""SELECT DISTINCT t.id FROM defender_detections dd
+      JOIN tickets t ON t.id=dd.ticket_id
+      WHERE dd.tray_device_id=%s AND dd.company_id=%s AND dd.threat_name=%s AND t.company_id=%s
+      AND (t.merged_into_ticket_id IS NOT NULL OR t.status NOT IN ('resolved','closed'))
+      ORDER BY t.id DESC LIMIT 50""", (device_id, company_id, threat_name, company_id))
+    return [int(row["id"]) for row in rows or []]
+
 async def report_detection(device_id: int, company_id: int, payload: Any) -> dict[str, Any] | None:
     await db.execute("""INSERT INTO defender_detections (company_id,tray_device_id,detection_uid,threat_name,severity,status,detected_at,infected_files_json,details_json)
       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE threat_name=VALUES(threat_name),severity=VALUES(severity),status=VALUES(status),infected_files_json=VALUES(infected_files_json),details_json=VALUES(details_json)""",

@@ -1,16 +1,18 @@
 """Regression coverage for the Windows Defender management surface."""
 import asyncio
 import json
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 from app.api.routes import defender
 from app.api.routes.defender import router
 from app.repositories import defender as defender_repo
-from app.schemas.defender import (DefenderExclusionCreate, DefenderExclusionListCreate,
+from app.schemas.defender import (DefenderDetectionReport, DefenderExclusionCreate, DefenderExclusionListCreate,
     DefenderSettingsUpdate, DefenderStatusReport)
 from app.security.menu_permissions import MENU_PERMISSION_MAP
 
@@ -375,6 +377,7 @@ def test_status_report_automatically_creates_configured_alert_ticket(monkeypatch
     monkeypatch.setattr(defender.repo, "alert_ticket", lambda *_args: asyncio.sleep(0, result=None))
     monkeypatch.setattr(defender.repo, "link_alert_ticket", lambda *_args: asyncio.sleep(0))
     monkeypatch.setattr(defender.repo, "clear_alert_ticket", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(defender.repo, "alert_ticket_history", lambda *_args: asyncio.sleep(0, result=[]))
     monkeypatch.setattr(defender.tickets_service, "create_ticket", create_ticket)
     monkeypatch.setattr(defender.tickets_repo, "replace_ticket_assets", lambda *_args: asyncio.sleep(0))
 
@@ -388,6 +391,197 @@ def test_status_report_automatically_creates_configured_alert_ticket(monkeypatch
     assert len(created) == 1
     assert created[0]["subject"] == "Defender alert: Anti Virus is off on PC-07"
     assert created[0]["external_reference"] == "defender-alert:7:antivirus_off"
+
+
+def _ticket_store(monkeypatch, tickets):
+    """Replace the ticket layer with an in-memory store and record what happens."""
+    log = {"created": [], "replies": [], "linked": []}
+
+    async def create_ticket(**kwargs):
+        ticket = {"id": max(tickets, default=0) + 1, "status": "open", **kwargs}
+        tickets[ticket["id"]] = ticket
+        log["created"].append(ticket)
+        return ticket
+
+    async def create_reply(**kwargs):
+        log["replies"].append(kwargs)
+        return {"id": len(log["replies"]), **kwargs}
+
+    async def get_ticket(ticket_id):
+        return tickets.get(ticket_id)
+
+    async def merged_target(ticket_id):
+        return tickets[ticket_id].get("merged_into_ticket_id")
+
+    async def no_definitions():
+        return []
+
+    monkeypatch.setattr(defender.tickets_service, "create_ticket", create_ticket)
+    monkeypatch.setattr(defender.tickets_service, "list_status_definitions", no_definitions)
+    monkeypatch.setattr(defender.tickets_service, "emit_ticket_updated_event", lambda *_a, **_k: asyncio.sleep(0))
+    monkeypatch.setattr(defender.tickets_service, "broadcast_ticket_event", lambda **_k: asyncio.sleep(0))
+    monkeypatch.setattr(defender.tickets_repo, "create_reply", create_reply)
+    monkeypatch.setattr(defender.tickets_repo, "get_ticket", get_ticket)
+    monkeypatch.setattr(defender.tickets_repo, "get_merged_target_ticket_id", merged_target)
+    monkeypatch.setattr(defender.tickets_repo, "replace_ticket_assets", lambda *_args: asyncio.sleep(0))
+    return log
+
+
+def _alert_harness(monkeypatch, tickets):
+    """Drive the status endpoint against in-memory alert links."""
+    log = _ticket_store(monkeypatch, tickets)
+    links = {}
+
+    async def tray(_request):
+        return {"id": 7, "company_id": 42, "hostname": "PC-07", "asset_id": 99}
+
+    async def alert_ticket(device_id, alert_type):
+        return links.get((device_id, alert_type))
+
+    async def link(_company_id, device_id, alert_type, ticket_id):
+        links[(device_id, alert_type)] = {"ticket_id": ticket_id}
+
+    async def clear(device_id, alert_type):
+        links.pop((device_id, alert_type), None)
+
+    async def history(company_id, reference):
+        return [key for key in sorted(tickets, reverse=True)
+                if tickets[key]["company_id"] == company_id and tickets[key].get("external_reference") == reference]
+
+    monkeypatch.setattr(defender, "_tray", tray)
+    monkeypatch.setattr(defender.repo, "report_status", lambda *_args: asyncio.sleep(0))
+    monkeypatch.setattr(defender.repo, "settings", lambda _company_id: asyncio.sleep(0, result={
+        "defender_auto_ticket_antivirus_off": True, "defender_auto_ticket_tamper_off": True}))
+    monkeypatch.setattr(defender.repo, "alert_ticket", alert_ticket)
+    monkeypatch.setattr(defender.repo, "link_alert_ticket", link)
+    monkeypatch.setattr(defender.repo, "clear_alert_ticket", clear)
+    monkeypatch.setattr(defender.repo, "alert_ticket_history", history, raising=False)
+
+    def report(**overrides):
+        state = {"antivirus_enabled": True, "realtime_protection_enabled": True, "tamper_protection_enabled": True}
+        request = Request({"type": "http", "method": "POST", "path": "/api/tray/defender/status", "headers": []})
+        asyncio.run(defender.tray_status(DefenderStatusReport(**{**state, **overrides}), request))
+
+    return log, report
+
+
+def test_alert_returning_after_a_reboot_replies_to_the_open_ticket(monkeypatch):
+    log, report = _alert_harness(monkeypatch, {})
+
+    report(antivirus_enabled=False)
+    report(antivirus_enabled=False)
+    assert (len(log["created"]), len(log["replies"])) == (1, 0)
+
+    report()
+    report(antivirus_enabled=False)
+    report(antivirus_enabled=False)
+
+    assert len(log["created"]) == 1
+    assert len(log["replies"]) == 1
+    assert log["replies"][0]["ticket_id"] == log["created"][0]["id"]
+    assert "Anti Virus is off" in log["replies"][0]["body"]
+
+
+def test_different_alert_types_keep_separate_tickets(monkeypatch):
+    log, report = _alert_harness(monkeypatch, {})
+
+    report(antivirus_enabled=False)
+    report(tamper_protection_enabled=False)
+
+    assert len(log["created"]) == 2
+    assert log["replies"] == []
+
+
+@pytest.mark.parametrize("status", ["resolved", "closed"])
+def test_alert_opens_a_new_ticket_once_the_previous_one_is_finished(monkeypatch, status):
+    tickets = {}
+    log, report = _alert_harness(monkeypatch, tickets)
+    report(antivirus_enabled=False)
+    tickets[1]["status"] = status
+
+    report()
+    report(antivirus_enabled=False)
+
+    assert len(log["created"]) == 2
+    assert log["replies"] == []
+
+
+def test_alert_follows_a_merged_ticket_to_its_open_target(monkeypatch):
+    tickets = {50: {"id": 50, "company_id": 42, "status": "open"}}
+    log, report = _alert_harness(monkeypatch, tickets)
+    report(antivirus_enabled=False)
+    tickets[51].update(status="closed", merged_into_ticket_id=50)
+
+    report()
+    report(antivirus_enabled=False)
+
+    assert len(log["created"]) == 1
+    assert [reply["ticket_id"] for reply in log["replies"]] == [50]
+
+
+def test_repeat_detection_of_the_same_threat_replies_to_the_open_ticket(monkeypatch):
+    tickets = {}
+    log = _ticket_store(monkeypatch, tickets)
+    rows = {}
+
+    async def tray(_request):
+        return {"id": 7, "company_id": 42, "hostname": "PC-07", "asset_id": None}
+
+    async def report_detection(_device_id, _company_id, payload):
+        return rows.setdefault(payload.detection_uid, {
+            "id": len(rows) + 1, "threat_name": payload.threat_name, "ticket_id": None})
+
+    async def link_ticket(detection_id, ticket_id):
+        next(row for row in rows.values() if row["id"] == detection_id)["ticket_id"] = ticket_id
+
+    async def history(_company_id, _device_id, threat_name):
+        return [row["ticket_id"] for row in rows.values() if row["threat_name"] == threat_name and row["ticket_id"]]
+
+    monkeypatch.setattr(defender, "_tray", tray)
+    monkeypatch.setattr(defender.repo, "report_detection", report_detection)
+    monkeypatch.setattr(defender.repo, "link_ticket", link_ticket)
+    monkeypatch.setattr(defender.repo, "detection_ticket_history", history, raising=False)
+    monkeypatch.setattr(defender.repo, "settings", lambda _company_id: asyncio.sleep(0, result={
+        "defender_auto_ticket_threat_detected": True}))
+
+    def report(uid, threat):
+        request = Request({"type": "http", "method": "POST", "path": "/api/tray/defender/detections", "headers": []})
+        asyncio.run(defender.tray_detection(DefenderDetectionReport(
+            detection_uid=uid, threat_name=threat, severity="high", detected_at="2026-12-01T01:02:03Z",
+            infected_files=[r"C:\Temp\bad.exe"]), request))
+
+    report("a", "Trojan:Win32/Example")
+    report("b", "Trojan:Win32/Example")
+    report("b", "Trojan:Win32/Example")
+    report("c", "Trojan:Win32/Other")
+
+    assert [ticket["subject"] for ticket in log["created"]] == [
+        "Defender detection: Trojan:Win32/Example", "Defender detection: Trojan:Win32/Other"]
+    assert [reply["ticket_id"] for reply in log["replies"]] == [log["created"][0]["id"]]
+    assert rows["b"]["ticket_id"] == log["created"][0]["id"]
+    assert r"C:\Temp\bad.exe" in log["replies"][0]["body"]
+
+
+def test_ticket_history_queries_stay_within_the_company_and_issue(monkeypatch):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.executescript("""
+        CREATE TABLE tickets (id INTEGER, company_id INTEGER, external_reference TEXT, status TEXT, merged_into_ticket_id INTEGER);
+        CREATE TABLE defender_detections (id INTEGER, company_id INTEGER, tray_device_id INTEGER, threat_name TEXT, ticket_id INTEGER);
+        INSERT INTO tickets VALUES (1,42,'ref','open',NULL),(2,42,'ref','closed',NULL),(3,42,'ref','closed',1),
+          (4,43,'ref','open',NULL),(5,42,'other','open',NULL),(6,42,'ref','in_progress',NULL);
+        INSERT INTO defender_detections VALUES (1,42,7,'T',1),(2,42,7,'T',1),(3,42,7,'T',2),(4,42,8,'T',5),
+          (5,42,7,'U',6),(6,42,7,'T',NULL),(7,42,7,'T',3);
+    """)
+
+    async def fetch_all(sql, params):
+        return [dict(row) for row in connection.execute(sql.replace("%s", "?"), params)]
+
+    monkeypatch.setattr(defender_repo.db, "fetch_all", fetch_all)
+
+    assert asyncio.run(defender_repo.alert_ticket_history(42, "ref")) == [6, 3, 1]
+    assert asyncio.run(defender_repo.detection_ticket_history(42, 7, "T")) == [3, 1]
+    connection.close()
 
 
 def test_defender_reporting_catalog_supports_reports_and_dashboard_panels():
