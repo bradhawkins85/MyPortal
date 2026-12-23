@@ -1,4 +1,6 @@
 """Tests for Xero sync diagnostic information when tickets are not billed."""
+from unittest.mock import AsyncMock
+
 import pytest
 from decimal import Decimal
 
@@ -194,6 +196,9 @@ async def test_sync_company_reports_no_billable_tickets(monkeypatch):
     monkeypatch.setattr(recurring_items_repo, "list_company_recurring_invoice_items", fake_list_recurring_items)
     monkeypatch.setattr(tickets_repo, "list_tickets", fake_list_tickets)
     monkeypatch.setattr(billed_time_repo, "get_unbilled_reply_ids", fake_get_unbilled_reply_ids)
+    monkeypatch.setattr(
+        billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(assets_repo, "count_active_assets", fake_count_active_assets)
     monkeypatch.setattr(assets_repo, "count_active_assets_by_type", fake_count_active_assets_by_type)
     
@@ -280,6 +285,9 @@ async def test_sync_company_skips_when_no_rates_available(monkeypatch):
     monkeypatch.setattr(tickets_repo, "list_tickets", fake_list_tickets)
     monkeypatch.setattr(tickets_repo, "list_replies", fake_list_replies)
     monkeypatch.setattr(billed_time_repo, "get_unbilled_reply_ids", fake_get_unbilled_reply_ids)
+    monkeypatch.setattr(
+        billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(xero_service, "fetch_xero_item_rates", fake_fetch_xero_item_rates)
     monkeypatch.setattr(assets_repo, "count_active_assets", fake_count_active_assets)
     monkeypatch.setattr(assets_repo, "count_active_assets_by_type", fake_count_active_assets_by_type)

@@ -212,6 +212,9 @@ async def test_local_invoice_generator_skips_fixed_fee_time_but_keeps_expenses(m
     monkeypatch.setattr(repo, "fixed_fee_ticket_ids", AsyncMock(return_value={2}))
     unbilled = AsyncMock(side_effect=lambda ticket_id: {10 * ticket_id})
     monkeypatch.setattr(invoice_generator.billed_time_repo, "get_unbilled_reply_ids", unbilled)
+    monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(invoice_generator.expenses_repo, "list_expenses", AsyncMock(return_value=[]))
     seen_replies = []
 

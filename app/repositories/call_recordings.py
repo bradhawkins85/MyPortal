@@ -817,3 +817,43 @@ async def get_staff_company_id(staff_id: int) -> int | None:
     if not row or row.get("company_id") is None:
         return None
     return int(row["company_id"])
+
+
+async def list_billable_time_entries(
+    *,
+    company_id: int | None = None,
+    limit: int = 1000,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Return billable call recording time linked to tickets, on billed tickets too."""
+    company_filter = ""
+    params: list[Any] = []
+    if company_id is not None:
+        company_filter = " AND t.company_id = %s"
+        params.append(int(company_id))
+    params.extend([int(max(1, limit)), int(max(0, offset))])
+    rows = await db.fetch_all(
+        "SELECT cr.id, cr.linked_ticket_id AS ticket_id, cr.minutes_spent, "
+        "t.ticket_number, t.subject, lt.name AS labour_type_name, lt.code AS labour_type_code "
+        "FROM call_recordings cr "
+        "INNER JOIN tickets t ON t.id = cr.linked_ticket_id "
+        "LEFT JOIN ticket_labour_types lt ON lt.id = cr.labour_type_id "
+        "WHERE cr.is_billable = 1 AND cr.minutes_spent > 0" + company_filter  # nosec B608 - fixed filter, bound value
+        + " ORDER BY cr.call_date ASC, cr.id ASC LIMIT %s OFFSET %s",
+        tuple(params),
+    )
+    return [dict(row) for row in rows]
+
+
+async def mark_recordings_non_billable(recording_ids: list[int]) -> int:
+    """Clear the billable flag for the supplied recordings and return affected rows."""
+    clean_ids = sorted({int(recording_id) for recording_id in recording_ids if recording_id})
+    if not clean_ids:
+        return 0
+    placeholders = ", ".join(["%s"] * len(clean_ids))
+    return await db.execute_rowcount(
+        "UPDATE call_recordings SET is_billable = 0 WHERE is_billable = 1 AND id IN ("
+        + placeholders  # nosec B608 - placeholders only
+        + ")",
+        tuple(clean_ids),
+    )

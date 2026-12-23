@@ -109,6 +109,9 @@ def test_generate_invoice_preview_uses_xero_line_item_template(monkeypatch):
         scheduled_task_preview.billed_time_repo, "get_unbilled_reply_ids", fake_unbilled
     )
     monkeypatch.setattr(
+        scheduled_task_preview.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         scheduled_task_preview.expenses_repo,
         "list_expenses",
         AsyncMock(return_value=[]),
@@ -204,6 +207,9 @@ def test_generate_invoice_preview_prefers_env_xero_line_item_template(monkeypatc
         scheduled_task_preview.billed_time_repo, "get_unbilled_reply_ids", fake_unbilled
     )
     monkeypatch.setattr(
+        scheduled_task_preview.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         scheduled_task_preview.expenses_repo,
         "list_expenses",
         AsyncMock(return_value=[]),
@@ -283,6 +289,9 @@ def test_generate_invoice_preview_resolves_requester_name_for_template(monkeypat
         scheduled_task_preview.billed_time_repo, "get_unbilled_reply_ids", fake_unbilled
     )
     monkeypatch.setattr(
+        scheduled_task_preview.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         scheduled_task_preview.expenses_repo,
         "list_expenses",
         AsyncMock(return_value=[]),
@@ -343,6 +352,9 @@ def test_generate_invoice_preview_includes_expense_only_ticket(monkeypatch):
         scheduled_task_preview.billed_time_repo,
         "get_unbilled_reply_ids",
         AsyncMock(return_value=[]),
+    )
+    monkeypatch.setattr(
+        scheduled_task_preview.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(
         scheduled_task_preview.expenses_repo,
@@ -409,6 +421,11 @@ def test_unbill_time_entries_preview_lists_billable_entries(monkeypatch):
         "list_billable_time_entries",
         fake_entries,
     )
+    monkeypatch.setattr(
+        scheduled_task_preview.unbill_time_entries_service.call_recordings_repo,
+        "list_billable_time_entries",
+        AsyncMock(return_value=[]),
+    )
 
     preview = asyncio.run(
         scheduled_task_preview.preview_task(
@@ -452,6 +469,11 @@ def test_unbill_time_entries_preview_scans_all_ticket_pages(monkeypatch):
         scheduled_task_preview.unbill_time_entries_service.tickets_repo,
         "list_billable_time_entries",
         fake_entries,
+    )
+    monkeypatch.setattr(
+        scheduled_task_preview.unbill_time_entries_service.call_recordings_repo,
+        "list_billable_time_entries",
+        AsyncMock(return_value=[]),
     )
 
     preview = asyncio.run(

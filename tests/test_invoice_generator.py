@@ -331,6 +331,9 @@ def test_generate_invoice_billable_ticket_uses_hours_and_minutes(monkeypatch):
         "get_unbilled_reply_ids",
         get_unbilled_reply_ids,
     )
+    monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     list_replies = AsyncMock(
         return_value=[
             {
@@ -500,6 +503,9 @@ def test_generate_invoice_resolves_requester_name_for_template(monkeypatch):
         AsyncMock(return_value=[1]),
     )
     monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
         invoice_generator.tickets_repo,
         "list_replies",
         AsyncMock(
@@ -575,6 +581,9 @@ def test_generate_invoice_only_includes_env_billable_statuses(monkeypatch):
         invoice_generator.billed_time_repo,
         "get_unbilled_reply_ids",
         AsyncMock(return_value=[1]),
+    )
+    monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(
         invoice_generator.tickets_repo,
@@ -662,6 +671,9 @@ def test_generate_invoice_expense_description_excludes_minutes_and_amount(monkey
         invoice_generator.billed_time_repo,
         "get_unbilled_reply_ids",
         AsyncMock(return_value=[1]),
+    )
+    monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(
         invoice_generator.expenses_repo,

@@ -1,0 +1,7 @@
+{
+  "guid": "521890eb-f7b3-4310-8a7b-255abb7011ca",
+  "occurred_at": "2026-12-23T23:49Z",
+  "change_type": "Fix",
+  "summary": "Billable time on call recordings now counts in the ticket list's billable minutes and is included on invoices sent to Xero, so phone work is no longer missed.",
+  "content_hash": "a095fc73332c46d44ad4e6f38b4f1cf5f3bc884dfb8348f80fa7466d269926d7"
+}

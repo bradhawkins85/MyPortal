@@ -87,6 +87,10 @@ Technicians add time entries to tickets with:
 - Billable flag (checked for billable time)
 - Labour type (optional, e.g., "Remote Support", "On-site")
 
+Call recordings linked to a ticket carry the same three settings. Billable call time is added to the ticket's billable minutes and invoiced with the rest of its time. An invoiced ticket accepts no more time, so calls on it are not billed later unless the ticket is un-billed first.
+
+When a call is filed to a ticket automatically, its length is also recorded on the internal note as non-billable time. Mark either the call or the note as billable, not both, or the time is billed twice.
+
 ### 2. Ticket Status
 
 When a ticket reaches a billable status (e.g., "resolved"), it becomes eligible for billing.
@@ -137,7 +141,8 @@ Tracks which time entries have been billed to prevent duplicates:
 CREATE TABLE ticket_billed_time_entries (
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ticket_id INT NOT NULL,
-    reply_id INT NOT NULL,
+    reply_id INT NULL,           -- set for time on a reply
+    call_recording_id INT NULL,  -- set for time on a call recording
     xero_invoice_number VARCHAR(64) NOT NULL,
     billed_at DATETIME(6) NOT NULL,
     minutes_billed INT NOT NULL,

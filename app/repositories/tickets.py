@@ -1846,7 +1846,7 @@ async def count_time_entries(ticket_id: int) -> int:
 async def get_time_totals_by_ticket_ids(
     ticket_ids: list[int],
 ) -> dict[int, dict[str, int]]:
-    """Return billable and non-billable minute totals keyed by ticket ID."""
+    """Return billable and non-billable reply and call recording minutes keyed by ticket ID."""
     if not ticket_ids:
         return {}
     placeholders = ", ".join(["%s"] * len(ticket_ids))
@@ -1856,11 +1856,18 @@ async def get_time_totals_by_ticket_ids(
             ticket_id,
             SUM(CASE WHEN is_billable = 1 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS billable_minutes,
             SUM(CASE WHEN is_billable = 0 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS non_billable_minutes
-        FROM ticket_replies
-        WHERE ticket_id IN ({placeholders}) AND minutes_spent IS NOT NULL AND minutes_spent > 0
+        FROM (
+            SELECT ticket_id, is_billable, minutes_spent
+            FROM ticket_replies
+            WHERE ticket_id IN ({placeholders}) AND minutes_spent > 0
+            UNION ALL
+            SELECT linked_ticket_id AS ticket_id, is_billable, minutes_spent
+            FROM call_recordings
+            WHERE linked_ticket_id IN ({placeholders}) AND minutes_spent > 0
+        ) AS time_entries
         GROUP BY ticket_id
         """,  # nosec B608
-        tuple(ticket_ids),
+        (*ticket_ids, *ticket_ids),
     )
     result: dict[int, dict[str, int]] = {}
     for row in rows:
@@ -1893,10 +1900,17 @@ async def get_automation_filter_context(ticket_id: int) -> dict[str, Any]:
         SELECT
             SUM(CASE WHEN is_billable = 1 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS billable_minutes,
             SUM(CASE WHEN is_billable = 0 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS non_billable_minutes
-        FROM ticket_replies
-        WHERE ticket_id = %s AND minutes_spent IS NOT NULL AND minutes_spent > 0
+        FROM (
+            SELECT is_billable, minutes_spent
+            FROM ticket_replies
+            WHERE ticket_id = %s AND minutes_spent > 0
+            UNION ALL
+            SELECT is_billable, minutes_spent
+            FROM call_recordings
+            WHERE linked_ticket_id = %s AND minutes_spent > 0
+        ) AS time_entries
         """,
-        (ticket_id,),
+        (ticket_id, ticket_id),
     )
     attachment_rows = await db.fetch_all(
         "SELECT original_filename, filename FROM ticket_attachments WHERE ticket_id = %s",
@@ -2000,25 +2014,11 @@ async def get_automation_filter_context_by_ticket_ids(
         for ticket_id in unique_ids
     }
 
-    time_rows = await db.fetch_all(
-        f"""
-        SELECT
-            ticket_id,
-            SUM(CASE WHEN is_billable = 1 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS billable_minutes,
-            SUM(CASE WHEN is_billable = 0 AND minutes_spent IS NOT NULL THEN minutes_spent ELSE 0 END) AS non_billable_minutes
-        FROM ticket_replies
-        WHERE ticket_id IN ({placeholders}) AND minutes_spent IS NOT NULL AND minutes_spent > 0
-        GROUP BY ticket_id
-        """,  # nosec B608
-        tuple(unique_ids),
-    )
-    for row in time_rows:
-        ticket_id = int(row["ticket_id"])
-        billable_minutes = int(row.get("billable_minutes") or 0)
-        non_billable_minutes = int(row.get("non_billable_minutes") or 0)
-        result[ticket_id]["billable_minutes"] = billable_minutes
-        result[ticket_id]["non_billable_minutes"] = non_billable_minutes
-        result[ticket_id]["total_minutes"] = billable_minutes + non_billable_minutes
+    for ticket_id, totals in (await get_time_totals_by_ticket_ids(unique_ids)).items():
+        result[ticket_id].update(totals)
+        result[ticket_id]["total_minutes"] = (
+            totals["billable_minutes"] + totals["non_billable_minutes"]
+        )
 
     attachment_rows = await db.fetch_all(
         f"""

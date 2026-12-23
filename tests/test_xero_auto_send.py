@@ -40,6 +40,7 @@ async def test_sync_billable_tickets_auto_send_sets_authorised_status():
         
         mock_tickets_repo.list_tickets = AsyncMock(return_value=tickets)
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
             "id": 1,
             "name": "Test Company",
@@ -116,6 +117,7 @@ async def test_sync_billable_tickets_draft_status_without_auto_send():
         
         mock_tickets_repo.list_tickets = AsyncMock(return_value=tickets)
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
             "id": 1,
             "name": "Test Company",

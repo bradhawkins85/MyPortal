@@ -90,6 +90,7 @@ async def test_sync_company_uses_exact_template():
         mock_tickets_repo.update_ticket = AsyncMock()
         
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_billed_repo.create_billed_time_entry = AsyncMock()
         
         mock_recurring_repo.list_company_recurring_invoice_items = AsyncMock(return_value=[])

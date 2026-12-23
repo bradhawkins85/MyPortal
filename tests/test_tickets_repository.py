@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from app.repositories import tickets
@@ -128,7 +130,7 @@ class _AutomationContextDB:
 
 class _AssetAutomationContextDB:
     async def fetch_one(self, sql, params):
-        assert params == (42,)
+        assert params == ((42, 42) if "FROM call_recordings" in sql else (42,))
         if "FROM ticket_assets" in sql:
             return {"linked_asset_count": 2}
         if "FROM ticket_suggested_assets" in sql:
@@ -445,6 +447,47 @@ async def test_bulk_automation_filter_context_includes_total_minutes(monkeypatch
 
     assert context[5]["total_minutes"] == 50
     assert context[6]["total_minutes"] == 0
+
+
+class _TimeEntriesDB:
+    """Run the time total queries against real rows."""
+
+    def __init__(self):
+        self._connection = sqlite3.connect(":memory:")
+        self._connection.row_factory = sqlite3.Row
+        self._connection.executescript(
+            """
+            CREATE TABLE ticket_replies (ticket_id INT, is_billable INT, minutes_spent INT);
+            CREATE TABLE call_recordings (linked_ticket_id INT, is_billable INT, minutes_spent INT);
+            INSERT INTO ticket_replies VALUES (5, 1, 30), (5, 0, 5), (5, 1, NULL), (7, 1, 12);
+            INSERT INTO call_recordings VALUES (5, 1, 45), (5, 0, 10), (6, 1, 20), (6, 1, NULL), (NULL, 1, 99);
+            """
+        )
+
+    async def fetch_all(self, sql, params):
+        if "minutes_spent" not in sql:
+            return []
+        return [dict(row) for row in self._connection.execute(sql.replace("%s", "?"), params)]
+
+    async def fetch_one(self, sql, params):
+        return next(iter(await self.fetch_all(sql, params)), None)
+
+
+@pytest.mark.anyio
+async def test_time_totals_include_call_recordings(monkeypatch):
+    monkeypatch.setattr(tickets, "db", _TimeEntriesDB())
+
+    # Ticket 6 only has call time, ticket 7 only has reply time.
+    assert await tickets.get_time_totals_by_ticket_ids([5, 6, 7]) == {
+        5: {"billable_minutes": 75, "non_billable_minutes": 15},
+        6: {"billable_minutes": 20, "non_billable_minutes": 0},
+        7: {"billable_minutes": 12, "non_billable_minutes": 0},
+    }
+    listed = await tickets.get_automation_filter_context_by_ticket_ids([5, 6, 8])
+    assert [listed[ticket]["billable_minutes"] for ticket in (5, 6, 8)] == [75, 20, 0]
+    assert listed[5]["total_minutes"] == 90
+    single = await tickets.get_automation_filter_context(5)
+    assert (single["billable_minutes"], single["non_billable_minutes"]) == (75, 15)
 
 
 @pytest.mark.anyio

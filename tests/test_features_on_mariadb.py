@@ -168,3 +168,23 @@ def test_fixed_addresses_are_not_caught_by_a_general_one(answers: dict[str, Any]
 
 def test_opt_outs_of_chosen_companies_are_listed(results: dict[str, Any]) -> None:
     assert [item["email"] for item in results["opt_outs"]] == ["ours@example.com"]
+
+
+def test_billable_call_time_is_totalled_and_invoiced_once(results: dict[str, Any]) -> None:
+    assert results["call_totals"] == {"billable_minutes": 75, "non_billable_minutes": 10}
+    assert results["call_filter_minutes"] == 75
+    # The call on the ticket that is already invoiced is left alone.
+    assert results["call_preview"] == [[True, 75]]
+    assert results["call_invoice"]["status"] == "succeeded"
+    assert float(results["call_invoice_quantity"]) == 75
+    assert results["call_billed"] == [
+        {"minutes_billed": 30, "reply": 1, "recording": None},
+        {"minutes_billed": 45, "reply": 0, "recording": 1},
+    ]
+    assert results["call_invoice_repeat"]["status"] == "skipped"
+
+
+def test_unbilling_time_entries_includes_calls(results: dict[str, Any]) -> None:
+    assert results["call_unbill"]["unbilledTimeEntries"] == 3
+    assert results["call_unbill"]["removedBilledTimeMarkers"] == 2
+    assert results["call_billable_left"] == 0

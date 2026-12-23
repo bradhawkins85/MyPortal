@@ -158,26 +158,24 @@ async def _preview_generate_invoice(
             if unbilled_ids
             else []
         )
+        time_entries = [
+            r for r in replies if r.get("id") in unbilled_ids and r.get("is_billable")
+        ] + await billed_time_repo.list_unbilled_call_recordings(ticket_id)
         minutes = sum(
-            invoice_generator_service._coerce_minutes(r.get("minutes_spent"))
-            for r in replies
-            if r.get("id") in unbilled_ids and r.get("is_billable")
+            invoice_generator_service._coerce_minutes(entry.get("minutes_spent"))
+            for entry in time_entries
         )
-        billable_reply_count += len(
-            [r for r in replies if r.get("id") in unbilled_ids and r.get("is_billable")]
-        )
+        billable_reply_count += len(time_entries)
         labour_map: dict[tuple[str | None, str | None], dict[str, Any]] = {}
-        for reply in replies:
-            if reply.get("id") not in unbilled_ids or not reply.get("is_billable"):
-                continue
-            reply_minutes = invoice_generator_service._coerce_minutes(
-                reply.get("minutes_spent")
+        for entry in time_entries:
+            entry_minutes = invoice_generator_service._coerce_minutes(
+                entry.get("minutes_spent")
             )
-            if reply_minutes <= 0:
+            if entry_minutes <= 0:
                 continue
-            labour_code = str(reply.get("labour_type_code") or "").strip() or None
-            labour_name = str(reply.get("labour_type_name") or "").strip() or None
-            labour_rate = reply.get("labour_type_rate")
+            labour_code = str(entry.get("labour_type_code") or "").strip() or None
+            labour_name = str(entry.get("labour_type_name") or "").strip() or None
+            labour_rate = entry.get("labour_type_rate")
             key = (labour_code, labour_name)
             bucket = labour_map.get(key)
             if not bucket:
@@ -188,7 +186,7 @@ async def _preview_generate_invoice(
                     "rate": labour_rate,
                 }
                 labour_map[key] = bucket
-            bucket["minutes"] += reply_minutes
+            bucket["minutes"] += entry_minutes
         (
             requester_name,
             requester_email,

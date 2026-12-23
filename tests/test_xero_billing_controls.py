@@ -194,6 +194,9 @@ def test_generate_invoice_supports_manual_bill_now_filters_and_approval(monkeypa
     monkeypatch.setattr(invoice_generator.xero_service, "build_recurring_invoice_items", recurring_builder)
     monkeypatch.setattr(invoice_generator.tickets_repo, "list_tickets", fake_list_tickets)
     monkeypatch.setattr(invoice_generator.billed_time_repo, "get_unbilled_reply_ids", fake_unbilled_reply_ids)
+    monkeypatch.setattr(
+        invoice_generator.billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(invoice_generator.expenses_repo, "list_expenses", fake_list_expenses)
     monkeypatch.setattr(invoice_generator.tickets_repo, "list_replies", fake_list_replies)
     monkeypatch.setattr(invoice_generator.invoice_repo, "get_max_invoice_seq", AsyncMock(return_value=0))
