@@ -1,0 +1,7 @@
+{
+  "guid": "8bee3861-4cf1-48b9-b0a6-1eda1e6a2f83",
+  "occurred_at": "2026-12-23T00:12Z",
+  "change_type": "Fix",
+  "summary": "Windows Defender alerts that come back after a reboot, and repeat detections of the same threat on a device, now add a reply to the ticket that is already open instead of creating a new one.",
+  "content_hash": "a30036507d4d8cc0e453d74d3f586dd55350c66565f306a6fd53cec08ebf1b3f"
+}
