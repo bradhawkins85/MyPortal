@@ -1528,6 +1528,8 @@ body.navigation--top .rmm-library {
   align-items: flex-start;
   gap: var(--space-2);
 }
+.rdi-selection { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap-base); }
+.rdi-selection > .form-help { margin: 0; }
 .rdi-toolbar > .table-toolbar { flex: 1 1 auto; }
 
 /* Patch management overview (rmm/_patch_overview.html). */

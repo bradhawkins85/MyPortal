@@ -1,5 +1,5 @@
 // RustDesk installations (/rmm/remote-control/rustdesk-installs): row selection
-// for the bulk "Convert selected to Chocolatey" action, and the By version list
+// for the bulk "Convert or recheck selected" action, and the By version list
 // filtering the device table. Without JavaScript the checkboxes still submit.
 (function () {
   'use strict';
@@ -27,6 +27,16 @@
   page.addEventListener('change', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-rdi-select')) update();
   });
+
+  // Picks the rows on screen, so a filter such as "Already on Chocolatey" can be acted on at once.
+  const selectShown = page.querySelector('[data-rdi-select-shown]');
+  if (selectShown && !blocked) {
+    selectShown.hidden = false;
+    selectShown.addEventListener('click', () => {
+      boxes().forEach((box) => { box.checked = box.closest('tr').offsetParent !== null; });
+      update();
+    });
+  }
 
   page.querySelectorAll('[data-rdi-version]').forEach((button) => {
     button.addEventListener('click', () => {

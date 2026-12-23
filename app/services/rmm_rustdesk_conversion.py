@@ -197,7 +197,10 @@ def _describe(row: Mapping[str, Any]) -> dict[str, Any]:
     else:
         state, variant = "Not checked yet", "neutral"
     item["conversion_label"], item["conversion_variant"] = state, variant
-    item["can_convert"] = is_windows and status != "running" and item["installation"] == "legacy"
+    available = is_windows and status != "running"
+    item["can_convert"] = available and item["installation"] == "legacy"
+    # The script leaves a healthy Chocolatey install alone and converts one marked by mistake.
+    item["can_recheck"] = available and item["installation"] == "chocolatey"
     return item
 
 
@@ -229,13 +232,16 @@ async def list_installations() -> dict[str, Any]:
     }
 
 
-async def can_convert(agent: Mapping[str, Any] | None) -> bool:
-    """Whether the device has a RustDesk install that can be moved to Chocolatey now."""
+async def available_action(agent: Mapping[str, Any] | None) -> str | None:
+    """``convert`` for a RustDesk install not from Chocolatey, ``recheck`` for one marked as Chocolatey, or None."""
 
     if not agent or str(agent.get("os") or "").lower() != "windows" or conversion_blocked_reason():
-        return False
+        return None
     row = await repo.get_installation(int(agent["id"]))
-    return bool(row and _describe(row)["can_convert"])
+    if not row:
+        return None
+    item = _describe(row)
+    return "convert" if item["can_convert"] else "recheck" if item["can_recheck"] else None
 
 
 async def convert_now(agent_ids: list[int], now: datetime | None = None) -> dict[str, list[int]]:
