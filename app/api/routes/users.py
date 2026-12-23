@@ -20,6 +20,7 @@ from app.schemas.users import UserCreate, UserResponse, UserUpdate
 from app.security.profile_access import require_profile_technician_tools
 from app.services import ai_opt_out
 from app.services import audit as audit_service
+from app.services import security_alerts
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
@@ -296,6 +297,8 @@ async def update_user(
     metadata: dict[str, object] | None = None
     if "is_super_admin" in data and bool(user.get("is_super_admin")) != bool(data["is_super_admin"]):
         metadata = {"role_changed": True}
+        if data["is_super_admin"]:
+            security_alerts.super_admin_added(actor_id=int(current_user["id"]), user_id=user_id)
     if data or requested_opt_out is None:
         await audit_service.record(
             action="user.update",

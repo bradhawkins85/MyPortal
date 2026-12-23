@@ -18,6 +18,7 @@ from app.schemas.api_keys import (
 )
 from app.security.api_keys import mask_api_key
 from app.services import audit as audit_service
+from app.services import security_alerts
 
 router = APIRouter(prefix="/api-keys", tags=["API Keys"])
 
@@ -89,6 +90,7 @@ async def create_api_key(
             "is_enabled": payload.is_enabled,
         },
     )
+    security_alerts.api_key_created(actor_id=user.get("id"), key=row)
     return ApiKeyCreateResponse(api_key=raw_key, **formatted)
 
 
@@ -276,6 +278,7 @@ async def rotate_api_key(
         },
         metadata=metadata,
     )
+    security_alerts.api_key_created(actor_id=user.get("id"), key=new_row, replaced=True)
     if payload.retire_previous:
         retirement_date = date.today()
         await api_key_repo.update_api_key_expiry(api_key_id, retirement_date)

@@ -58,7 +58,7 @@ class _DummyUserRepo:
 
 
 class _DummySessionManager:
-    async def create_session(self, user_id: int, request: Request, *, active_company_id: int | None = None):
+    async def create_session(self, user_id: int, request: Request, *, active_company_id: int | None = None, auth_method=None):
         return SessionData(
             id=99,
             user_id=user_id,

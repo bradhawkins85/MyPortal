@@ -68,7 +68,7 @@ class _Users:
 
 
 class _Sessions:
-    async def create_session(self, user_id, request, *, active_company_id=None):
+    async def create_session(self, user_id, request, *, active_company_id=None, auth_method=None):
         now = datetime(2026, 1, 1)
         return SessionData(
             id=1, user_id=user_id, session_token="t", csrf_token="c", created_at=now,

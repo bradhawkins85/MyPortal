@@ -38,6 +38,7 @@ async def create_session(
     impersonator_user_id: int | None = None,
     impersonator_session_id: int | None = None,
     impersonation_started_at: datetime | None = None,
+    auth_method: str | None = None,
 ) -> dict[str, Any]:
     log_info(
         "Creating user session",
@@ -61,8 +62,9 @@ async def create_session(
             pending_totp_secret,
             impersonator_user_id,
             impersonator_session_id,
-            impersonation_started_at
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            impersonation_started_at,
+            auth_method
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             user_id,
@@ -78,6 +80,7 @@ async def create_session(
             impersonator_user_id,
             impersonator_session_id,
             impersonation_started_at,
+            auth_method,
         ),
     )
     log_info("User session created successfully", user_id=user_id)
@@ -90,7 +93,12 @@ async def get_session_by_token(token: str) -> Optional[dict[str, Any]]:
     # cookie, which defeats hashing the token in the first place.
     token_hash = _hash_session_token(token)
     row = await db.fetch_one(
-        "SELECT * FROM user_sessions WHERE session_token = %s",
+        """
+        SELECT s.*, u.is_super_admin AS user_is_super_admin
+        FROM user_sessions AS s
+        LEFT JOIN users AS u ON u.id = s.user_id
+        WHERE s.session_token = %s
+        """,
         (token_hash,),
     )
     return row
@@ -128,6 +136,7 @@ async def update_session(
     impersonator_session_id: Any = _SENTINEL,
     impersonation_started_at: Any = _SENTINEL,
     selected_role_id: Any = _SENTINEL,
+    confirmed_at: datetime | None = None,
 ) -> None:
     updates: list[str] = []
     params: list[Any] = []
@@ -161,6 +170,9 @@ async def update_session(
     if selected_role_id is not _SENTINEL:
         updates.append("selected_role_id = %s")
         params.append(selected_role_id)
+    if confirmed_at is not None:
+        updates.append("confirmed_at = %s")
+        params.append(confirmed_at)
     if not updates:
         return
     params.append(session_id)
@@ -617,6 +629,13 @@ async def delete_passkey(user_id: int, passkey_id: int) -> None:
         "DELETE FROM user_passkeys WHERE user_id = %s AND id = %s",
         (user_id, passkey_id),
     )
+
+
+async def delete_passkeys_for_user(user_id: int) -> int:
+    """Remove every passkey an account holds and return how many there were."""
+    removed = await count_passkeys(user_id)
+    await db.execute("DELETE FROM user_passkeys WHERE user_id = %s", (user_id,))
+    return removed
 
 
 async def create_passkey_challenge(

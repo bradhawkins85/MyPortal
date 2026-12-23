@@ -19,6 +19,7 @@ changed only by super admins.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -27,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_automation as automation_repo
+from app.security.action_confirmation import require_confirmation
 from app.services import audit as audit_service
 from app.services import rmm_automation as automation
 from app.services import rmm_scripts
@@ -177,12 +179,25 @@ async def get_schedule_api(schedule_id: int, request: Request):
     return {"schedule": {**_schedule_public(schedule), "values": await _editable(schedule)}}
 
 
+async def _confirm_schedule(request: Request, schedule: Mapping[str, Any]) -> None:
+    """A schedule that can reach several devices needs the person to confirm it's them."""
+    one_device = (
+        schedule.get("target_mode") == "assets"
+        and schedule.get("target_rules") is None
+        and len(set(schedule.get("asset_ids") or [])) <= 1
+    )
+    if not one_device:
+        await require_confirmation(request)
+
+
 async def _save_schedule(request: Request, payload: ScheduleRequest, schedule_id: int | None):
     user, _company, company_id, _can_run = await _context(request, write=True, api=True)
     if schedule_id is not None:
         existing = _check_visible(await automation_repo.get_schedule(schedule_id), company_id, "Schedule")
         _check_writable(existing, user)
     scope_company = _scope_company(payload.scope, company_id, user)
+    if payload.enabled or payload.frequency == "now":
+        await _confirm_schedule(request, payload.model_dump())
     try:
         saved_id = await automation.save_schedule(
             schedule_id=schedule_id, company_id=scope_company, payload=payload.model_dump(), user_id=user.get("id"),
@@ -231,6 +246,8 @@ async def _writable_schedule(request: Request, schedule_id: int):
 @router.post("/api/rmm/schedules/{schedule_id:int}/enabled", summary="Turn a schedule on or off")
 async def schedule_enabled_api(schedule_id: int, payload: EnabledRequest, request: Request):
     user, schedule = await _writable_schedule(request, schedule_id)
+    if payload.enabled:
+        await _confirm_schedule(request, schedule)
     try:
         await automation.set_schedule_enabled(schedule, payload.enabled)
     except RunRequestError as exc:
@@ -244,7 +261,8 @@ async def schedule_enabled_api(schedule_id: int, payload: EnabledRequest, reques
 
 @router.post("/api/rmm/schedules/{schedule_id:int}/run", summary="Run a schedule now")
 async def schedule_run_now_api(schedule_id: int, request: Request):
-    user, _schedule = await _writable_schedule(request, schedule_id)
+    user, schedule = await _writable_schedule(request, schedule_id)
+    await _confirm_schedule(request, schedule)
     result = await automation.run_schedule(schedule_id, requested_by_user_id=user.get("id"))
     await audit_service.record(
         action="rmm.schedule.run", request=request, user_id=user.get("id"), entity_type="rmm_schedule",
@@ -307,6 +325,8 @@ async def _save_step(request: Request, payload: StepRequest, step_id: int | None
         _check_writable(existing, user)
         # A step keeps its scope; the editor does not move it between lists.
         scope_company = None if existing.get("company_id") is None else int(company_id)
+    # A step runs on every new device it matches.
+    await require_confirmation(request)
     try:
         saved_id = await automation.save_step(
             step_id=step_id, company_id=scope_company, payload=payload.model_dump(), user_id=user.get("id"),

@@ -37,7 +37,7 @@ from app.services import rmm_remote_control as remote_control
 from app.services import rmm_rustdesk_conversion as rustdesk_conversion
 from app.services import rmm_scripts
 
-from .routes import PERMISSION, _assets_routes, _context, get_current_rmm_agent
+from .routes import PERMISSION, _assets_routes, _context, confirm_if_many, get_current_rmm_agent
 
 router = APIRouter(tags=["RMM remote control"])
 
@@ -112,6 +112,7 @@ async def convert_installs(request: Request):
             continue
     if not agent_ids:
         return flash_redirect(INSTALLS_PATH, "Choose at least one device to convert.", "error")
+    await confirm_if_many(request, len(set(agent_ids)))
     result = await rustdesk_conversion.convert_now(agent_ids)
     await audit_service.record(
         action="rmm.remote_control.rustdesk_convert",

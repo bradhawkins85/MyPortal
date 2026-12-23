@@ -89,6 +89,7 @@ async def test_feature_only_policy_round_trips_and_queues_the_release_catalog(pa
     _, agent = await _enrol(patch_db)
     monkeypatch.setattr(patch_routes, '_context', AsyncMock(return_value=({'id': 9}, {}, 1, True)))
     monkeypatch.setattr(patch_routes.audit, 'record', AsyncMock())
+    monkeypatch.setattr(patch_routes, 'require_confirmation', AsyncMock())
     form = payload(target_release=' 26h2 ', categories=[], reboot_mode='no_users')
     request = SimpleNamespace(form=AsyncMock(return_value=FormData({k: v for k, v in form.items() if k != 'categories'})))
 

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block header_title %}Confirm it's you{% endblock %}
+
+{% block content %}
+<section class="card card--panel" aria-labelledby="confirm-page-title">
+  <header class="card__header">
+    <h2 class="card__title" id="confirm-page-title">Enter a code to continue</h2>
+    <p class="card__subtitle">What you tried can change customers' devices, so nothing was sent. Confirm it's you, then try again. You won't be asked again for 15 minutes.</p>
+  </header>
+  <div class="card__body">
+    <form class="form" method="post" action="/security/confirm">
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="next" value="{{ next_path }}" />
+      <div class="form-field">
+        <label class="form-label" for="confirm-page-code">Authenticator code</label>
+        <input class="form-input auth-form__code totp-code" id="confirm-page-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required aria-describedby="confirm-page-help" />
+        <p class="form-help" id="confirm-page-help">The 6-digit code your authenticator app shows for {{ app_name }}.</p>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="button">Confirm</button>
+        <a class="button button--ghost" href="{{ next_path }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

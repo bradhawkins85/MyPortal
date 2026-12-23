@@ -49,6 +49,7 @@ from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_live as rmm_live_repo
 from app.repositories import rmm_script_result_rules as result_rules_repo
 from app.repositories import rmm_remote_control as rmm_remote_control_repo
+from app.security.action_confirmation import require_confirmation
 from app.security.client_ip import get_client_ip
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
@@ -110,6 +111,12 @@ async def _context(request: Request, *, write: bool = False, api: bool = False, 
     if write and not can_run:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission to run scripts is required")
     return user, company, company_id, can_run
+
+
+async def confirm_if_many(request: Request, devices: int) -> None:
+    """Changing several devices at once needs the person to confirm it's them."""
+    if devices > 1:
+        await require_confirmation(request)
 
 
 def _iso(value: Any) -> Any:
@@ -920,6 +927,7 @@ async def run_script_api(
     script_id: int, payload: RunRequest, request: Request, asset_id: int | None = Query(default=None, ge=1),
 ):
     user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    await confirm_if_many(request, len(set(payload.asset_ids)))
     try:
         result = await rmm_scripts.queue_runs(
             script_id=script_id,
@@ -998,6 +1006,7 @@ class CommandRequest(BaseModel):
 @router.post("/api/rmm/assets/{asset_id:int}/commands", summary="Run an ad hoc command on a device")
 async def run_command_api(asset_id: int, payload: CommandRequest, request: Request):
     user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    await require_confirmation(request)
     agent = await rmm_repo.get_asset_agent(asset_id)
     if not agent or int(agent.get("company_id") or 0) != int(company_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No RMM agent is installed on this device.")
@@ -1243,6 +1252,7 @@ async def live_tools_page(asset_id: int, request: Request):
 @router.post("/api/rmm/assets/{asset_id:int}/live-session", summary="Start a live tools session on a device")
 async def start_live_session_api(asset_id: int, request: Request):
     user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    await require_confirmation(request)
     agent = await _live_agent(asset_id, company_id)
     if rmm_scripts.agent_state(agent) != "connected":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The RMM agent is not connected right now.")

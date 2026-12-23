@@ -197,6 +197,13 @@ async def count_active_users_for_admin(
     return int(row["count"]) if row else 0
 
 
+async def list_active_super_admin_ids() -> list[int]:
+    rows = await db.fetch_all(
+        "SELECT id FROM users WHERE is_active = 1 AND is_super_admin = 1 ORDER BY id"
+    )
+    return [int(row["id"]) for row in rows]
+
+
 async def count_active_super_admins() -> int:
     row = await db.fetch_one(
         "SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND is_super_admin = 1"

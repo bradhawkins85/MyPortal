@@ -1,0 +1,26 @@
+{# Asks who is at the keyboard before a risky action; see confirm_identity.js. #}
+<div class="modal" id="confirm-identity-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-identity-title" aria-describedby="confirm-identity-intro" hidden data-confirm-identity-modal>
+  <div class="modal__content" role="document">
+    <button type="button" class="modal__close" data-modal-close aria-label="Cancel">&times;</button>
+    <h2 class="modal__title" id="confirm-identity-title">Confirm it's you</h2>
+    <p class="modal__subtitle" id="confirm-identity-intro">This can change customers' devices. Once you confirm, you won't be asked again for 15 minutes.</p>
+    <p class="alert alert--error" role="alert" data-confirm-identity-error hidden></p>
+    <div data-confirm-identity-passkey hidden>
+      <div class="form-actions">
+        <button type="button" class="button" data-confirm-identity-use-passkey data-autofocus>Use your passkey</button>
+        <button type="button" class="button button--ghost" data-confirm-identity-show-code>Use a code instead</button>
+      </div>
+    </div>
+    <form class="form" novalidate data-confirm-identity-code hidden>
+      <div class="form-field">
+        <label class="form-label" for="confirm-identity-code">Authenticator code</label>
+        <input class="form-input auth-form__code totp-code" id="confirm-identity-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autocorrect="off" autocapitalize="none" required aria-describedby="confirm-identity-code-help" />
+        <p class="form-help" id="confirm-identity-code-help">The 6-digit code your authenticator app shows for {{ app_name }}. <span data-confirm-identity-hint hidden>Tip: with a passkey added under Profile, you won't need a code here.</span></p>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="button">Confirm</button>
+        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>

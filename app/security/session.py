@@ -39,6 +39,8 @@ class SessionData:
     impersonator_session_id: int | None = None
     impersonation_started_at: datetime | None = None
     selected_role_id: int | None = None
+    auth_method: str | None = None
+    confirmed_at: datetime | None = None
 
 
 class SessionManager:
@@ -54,6 +56,15 @@ class SessionManager:
         )
         self.impersonation_ttl = timedelta(
             minutes=int(getattr(self._settings, "impersonation_max_minutes", 60) or 60)
+        )
+        # A super admin session opens every company, so it ends sooner.
+        self.super_admin_ttl = min(
+            self.session_ttl,
+            timedelta(minutes=int(getattr(self._settings, "super_admin_session_idle_minutes", 120) or 120)),
+        )
+        self.super_admin_absolute_ttl = min(
+            self.session_absolute_ttl,
+            timedelta(hours=int(getattr(self._settings, "super_admin_session_max_hours", 12) or 12)),
         )
         self.session_touch_interval = SESSION_TOUCH_INTERVAL
 
@@ -94,6 +105,7 @@ class SessionManager:
         active_company_id: int | None = None,
         impersonator_user_id: int | None = None,
         impersonator_session_id: int | None = None,
+        auth_method: str | None = None,
     ) -> SessionData:
         now = datetime.utcnow()
         expires_at = now + self.session_ttl
@@ -116,6 +128,7 @@ class SessionManager:
             impersonator_user_id=impersonator_user_id,
             impersonator_session_id=impersonator_session_id,
             impersonation_started_at=now if impersonator_user_id is not None else None,
+            auth_method=auth_method,
         )
         # The repository stores only a hash of the session token. Keep the raw
         # token in the in-memory session returned to the login handler so the
@@ -159,9 +172,19 @@ class SessionManager:
         if expires_at and expires_at < now:
             await auth_repo.update_session(record["id"], is_active=False)
             return None
+        is_super_admin = bool(record.get("user_is_super_admin"))
+        idle_ttl = self.super_admin_ttl if is_super_admin else self.session_ttl
+        absolute_ttl = self.super_admin_absolute_ttl if is_super_admin else self.session_absolute_ttl
+        if is_super_admin and record.get("last_seen_at"):
+            # The stored expiry can still be the longer one, for example when
+            # the account became a super admin after signing in.
+            last_seen_at = ensure_datetime(record.get("last_seen_at")).replace(tzinfo=None)
+            if last_seen_at + idle_ttl + self.session_touch_interval <= now:
+                await auth_repo.update_session(record["id"], is_active=False)
+                return None
         absolute_expiry: datetime | None = None
         if record.get("created_at"):
-            absolute_expiry = ensure_datetime(record.get("created_at")) + self.session_absolute_ttl
+            absolute_expiry = ensure_datetime(record.get("created_at")) + absolute_ttl
             if absolute_expiry.tzinfo is not None:
                 absolute_expiry = absolute_expiry.replace(tzinfo=None)
             if absolute_expiry <= now:
@@ -175,7 +198,7 @@ class SessionManager:
                 return None
             if absolute_expiry is None or impersonation_expiry < absolute_expiry:
                 absolute_expiry = impersonation_expiry
-        new_expires_at = now + self.session_ttl
+        new_expires_at = now + idle_ttl
         if absolute_expiry is not None and absolute_expiry < new_expires_at:
             new_expires_at = absolute_expiry
         if not self._recently_touched(record, now=now, new_expires_at=new_expires_at):
@@ -248,6 +271,12 @@ class SessionManager:
 
     async def revoke_session(self, session: SessionData) -> None:
         await auth_repo.deactivate_session(session.id)
+
+    async def mark_confirmed(self, session: SessionData) -> None:
+        """Record that the signed-in person has just proved who they are again."""
+        now = datetime.utcnow()
+        await auth_repo.update_session(session.id, confirmed_at=now)
+        session.confirmed_at = now
 
     async def set_active_company(self, session: SessionData, company_id: int | None) -> None:
         await auth_repo.update_session(session.id, active_company_id=company_id)
@@ -346,6 +375,8 @@ class SessionManager:
                 else None
             ),
             pending_totp_secret=pending_secret,
+            auth_method=record.get("auth_method"),
+            confirmed_at=ensure_datetime(record["confirmed_at"]) if record.get("confirmed_at") else None,
             impersonator_user_id=(
                 int(record["impersonator_user_id"])
                 if record.get("impersonator_user_id") is not None

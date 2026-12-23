@@ -35,12 +35,17 @@ def _warn_unscoped_api_key(record: dict) -> None:
     )
 
 
+class CompanyAccessDenied(HTTPException):
+    """A company was asked for that the caller may not reach."""
+
+    def __init__(self, company_id: int, detail: str) -> None:
+        super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+        self.company_id = company_id
+
+
 def require_api_key_company_access(record: dict, company_id: int) -> None:
     if company_id not in api_key_company_ids(record):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="API key not permitted for this company",
-        )
+        raise CompanyAccessDenied(company_id, "API key not permitted for this company")
 
 
 def api_key_company_ids(record: dict | None) -> set[int]:

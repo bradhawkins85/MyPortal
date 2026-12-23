@@ -1720,6 +1720,20 @@
               </div>
             </div>
           </div>
+          {% if suggest_passkey | default(false) %}
+          <div class="update-banner" role="region" aria-label="Security suggestion" data-passkey-reminder hidden>
+            <div class="update-banner__body">
+              <div class="update-banner__copy">
+                <p class="update-banner__title">Protect your super admin account with a passkey</p>
+                <p class="update-banner__message">Unlike a password and code, a passkey can't be tricked out of you by a fake sign-in page.</p>
+              </div>
+              <div class="update-banner__actions">
+                <a class="button" href="/admin/profile#security">Add a passkey</a>
+                <button type="button" class="button button--ghost" data-passkey-reminder-dismiss>Remind me in 30 days</button>
+              </div>
+            </div>
+          </div>
+          {% endif %}
           {% block content %}{% endblock %}
         </section>
       </main>
@@ -1779,6 +1793,7 @@
       </div>
     {% endif %}
     {% if has_authenticated_user %}{% include "partials/find_anything.html" %}{% endif %}
+    {% if has_authenticated_user %}{% include "partials/confirm_identity.html" %}{% endif %}
     {% if page_flash %}
       <script id="page-flash-data" type="application/json">{{ page_flash | tojson }}</script>
     {% endif %}
@@ -1793,6 +1808,10 @@
     <script src="{{ static_url('/static/js/ai_rating.js') }}" defer></script>
     {% if has_authenticated_user %}<script src="{{ static_url('/static/js/find_anything.js') }}" defer></script>{% endif %}
     <script src="{{ static_url('/static/js/main.js') }}" defer></script>
+    {% if has_authenticated_user %}
+    <script src="{{ static_url('/static/js/passkey_utils.js') }}" defer></script>
+    <script src="{{ static_url('/static/js/confirm_identity.js') }}" defer></script>
+    {% endif %}
     {% if has_authenticated_user and feature_pack_available('click_to_call') %}
     <script src="{{ static_url('/static/js/click_to_call.js') }}" defer></script>
     {% endif %}

@@ -27,7 +27,7 @@ from app.services import audit as audit_service
 from app.services import rmm_scripts
 from app.services import rmm_software
 
-from .routes import _assets_routes, _context, _serialise
+from .routes import _assets_routes, _context, _serialise, confirm_if_many
 
 router = APIRouter(tags=["RMM software deployment"])
 
@@ -186,6 +186,7 @@ async def _deploy(request: Request, package_id: int, *, action: str, asset_ids: 
     wanted = {int(value) for value in asset_ids}
     agents = [agent for agent in await rmm_repo.list_company_agents(company_id)
               if agent.get("asset_id") is not None and int(agent["asset_id"]) in wanted]
+    await confirm_if_many(request, len(agents))
     result = await rmm_software.deploy(package, agents, action=action, company_id=company_id,
                                        user_id=user.get("id"))
     await audit_service.record(action="rmm.software.deploy", request=request, user_id=user.get("id"),

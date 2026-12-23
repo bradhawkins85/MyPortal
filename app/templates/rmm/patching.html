@@ -119,7 +119,7 @@
                 <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ p.name }}">
                   {% if p.can_edit %}<a class="dropdown__item" role="menuitem" href="/rmm/patching?policy={{ p.id }}#patch-form">Edit</a>{% endif %}
                   <a class="dropdown__item" role="menuitem" href="/rmm/patching?duplicate={{ p.id }}#patch-form" title="Open a copy of this policy to adjust and save as a new policy">Duplicate</a>
-                  {% if p.can_edit and p.is_enabled %}<form method="post" action="/rmm/patching/{{ p.id }}/run" class="rmm-menu__form" data-confirm="Run this patch policy now on matching Windows devices?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item" role="menuitem" type="submit">Run now</button></form>{% endif %}
+                  {% if p.can_edit and p.is_enabled %}<form method="post" action="/rmm/patching/{{ p.id }}/run" class="rmm-menu__form" data-confirm-identity data-confirm="Run this patch policy now on matching Windows devices?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item" role="menuitem" type="submit">Run now</button></form>{% endif %}
                   {% if p.can_edit %}<form method="post" action="/rmm/patching/{{ p.id }}/delete" class="rmm-menu__form" data-confirm="Delete this patch policy?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="dropdown__item dropdown__item--danger" role="menuitem" type="submit">Delete</button></form>{% endif %}
                 </div>
               </details>{% endif %}</td>
@@ -164,7 +164,7 @@
             <p class="card__subtitle">{% if e.duplicate_of %}A copy of {{ e.duplicate_of }}. Change the application, schedule or devices, then turn the policy on and save it as a new policy.{% else %}What to patch, when it runs and which Windows devices it reaches.{% endif %}</p>
           </div>
         </header>
-        <form class="ce-section__body form rmm-check-form" id="patch-policy-form" method="post" action="/rmm/patching{% if e.id %}/{{ e.id }}{% endif %}" data-rmm-patch-form>
+        <form class="ce-section__body form rmm-check-form" id="patch-policy-form" method="post" action="/rmm/patching{% if e.id %}/{{ e.id }}{% endif %}" data-confirm-identity data-rmm-patch-form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="target_rules" value="{{ e.target_rules | tojson | forceescape }}">
           {% if errors %}<div class="alert alert--error" role="alert"><p>Check these policy settings:</p><ul>{% for key, error in errors.items() %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}

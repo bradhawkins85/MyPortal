@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "auth/_auth_macros.html" import auth_brand %}
+
+{% block header_title %}Secure your account{% endblock %}
+
+{% block sidebar_menu %}{% endblock %}
+
+{% block content %}
+<div class="auth-shell auth-shell--single auth-shell--wide" id="passkey-enrol-root">
+  {{ auth_brand(app_name) }}
+  <section class="auth-card" aria-labelledby="passkey-title">
+    <header class="auth-card__header">
+      <p class="auth-card__eyebrow">One more step</p>
+      <h1 class="auth-card__title" id="passkey-title">Add a passkey</h1>
+      <p class="auth-card__subtitle">Super admins sign in to {{ app_name }} with a passkey: your fingerprint, face, device PIN or a security key. Nobody can trick you into giving it away, unlike a password or code.</p>
+    </header>
+
+    <p class="alert alert--error" role="alert" data-passkey-error hidden></p>
+    <p class="alert alert--warning" data-passkey-unsupported hidden>This browser can't create passkeys. Sign in again from an up-to-date browser, or on another device.</p>
+
+    <form class="auth-form" id="passkey-enrol-form" novalidate>
+      <div class="form-field">
+        <label class="form-label" for="passkey-enrol-name">Passkey name</label>
+        <input class="form-input" id="passkey-enrol-name" name="name" maxlength="100" required placeholder="e.g. Work laptop" aria-describedby="passkey-enrol-name-help" />
+        <p class="form-help" id="passkey-enrol-name-help">Helps you tell your passkeys apart later.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="passkey-enrol-password">Current password</label>
+        <input class="form-input" id="passkey-enrol-password" name="currentPassword" type="password" maxlength="128" autocomplete="current-password" required />
+      </div>
+      <p class="form-help">From now on you sign in with this passkey. Add a second one from another device under Profile, so losing one doesn't lock you out.</p>
+    </form>
+
+    <footer class="totp-enrol__actions">
+      <button type="button" class="button button--ghost" data-logout>Sign out</button>
+      <span class="scf-editor__spacer"></span>
+      <button type="submit" class="button" form="passkey-enrol-form" data-passkey-submit>Add passkey</button>
+    </footer>
+  </section>
+</div>
+<noscript><p class="alert alert--warning auth-noscript">Adding a passkey needs JavaScript. Turn it on in your browser to continue.</p></noscript>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('/static/js/passkey_utils.js') }}"></script>
+<script type="module" src="{{ static_url('/static/js/passkey_enrol.js') }}"></script>
+{% endblock %}

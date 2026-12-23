@@ -76,7 +76,7 @@ from app.repositories import rmm as rmm_repo
 from app.services import (rmm_automation, rmm_availability, rmm_checks, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
                           rmm_scripts,
                           rmm_patching, rmm_printers, rmm_software_updates, rmm_ticket_scripts,
-                          rmm_windows_updates, vulnerabilities)
+                          rmm_windows_updates, security_alerts, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
 from .availability_routes import router as availability_router
@@ -141,13 +141,15 @@ rmm_scripts.register_poll_provider(
 rmm_automation.register_tick_job(rmm_live.sweep)
 # Failed built-in runs keep their values for Retry for a week, then they are cleared.
 rmm_automation.register_tick_job(rmm_scripts.purge_replay_values)
+# Super admins hear when one person runs scripts on unusually many devices.
+rmm_automation.register_tick_job(security_alerts.rmm_volume_tick)
 # Onboarding steps can install Chocolatey packages through the patch job.
 rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids, queue=rmm_software_updates.queue_apps,
                                       validate_version=rmm_software_updates.package_version)
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.51.0",
+    version="1.52.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

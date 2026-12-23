@@ -925,6 +925,27 @@
     }
   });
 
+  // Super admins without a passkey are reminded, at most once every 30 days.
+  const passkeyReminder = document.querySelector('[data-passkey-reminder]');
+  if (passkeyReminder) {
+    const reminderKey = 'myportal.passkey-reminder-until';
+    let hiddenUntil = 0;
+    try {
+      hiddenUntil = Number(window.localStorage.getItem(reminderKey)) || 0;
+    } catch (_) {
+      hiddenUntil = 0;
+    }
+    passkeyReminder.hidden = Date.now() < hiddenUntil;
+    passkeyReminder.querySelector('[data-passkey-reminder-dismiss]')?.addEventListener('click', () => {
+      passkeyReminder.hidden = true;
+      try {
+        window.localStorage.setItem(reminderKey, String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+      } catch (_) {
+        // Without storage the reminder returns on the next page.
+      }
+    });
+  }
+
   // A top-navigation submenu is transient: choosing a destination or
   // clicking elsewhere closes it instead of leaving several panels open.
   document.addEventListener('click', (event) => {

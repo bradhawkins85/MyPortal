@@ -15,6 +15,7 @@ from app.repositories import users as user_repo
 from app.security.session import SessionData, session_manager
 from app.services import audit as audit_service
 from app.services import company_access
+from app.services import security_alerts
 
 
 class ImpersonationError(Exception):
@@ -190,6 +191,7 @@ async def start_impersonation(
         },
         request=request,
     )
+    security_alerts.impersonation_started(actor_id=actor_id, user_id=target_user_id)
     log_info(
         "Impersonation session created",
         actor_id=actor_id,

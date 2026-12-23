@@ -110,7 +110,7 @@ async def test_finish_passkey_authentication_creates_session(monkeypatch):
     async def fake_update_passkey_after_authentication(**kwargs):
         recorded["updated_passkey"] = kwargs
 
-    async def fake_create_session(user_id, request, *, active_company_id=None):
+    async def fake_create_session(user_id, request, *, active_company_id=None, auth_method=None):
         return SessionData(
             id=90,
             user_id=user_id,

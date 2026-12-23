@@ -676,6 +676,28 @@ async def create_run(
     )
 
 
+# Runs that only read from the device, or that MyPortal starts by itself.
+_READ_ONLY_RUN_SOURCES = ("check", "event_log", "printer_scan", "update_scan")
+
+
+async def busiest_requesters(*, window_seconds: int, min_devices: int) -> list[dict[str, Any]]:
+    """People who had runs queued on at least *min_devices* devices in the window."""
+    rows = await db.fetch_all(
+        """
+        SELECT requested_by_user_id AS user_id, COUNT(DISTINCT agent_id) AS devices, COUNT(*) AS runs,
+               COUNT(DISTINCT company_id) AS companies
+        FROM rmm_script_runs
+        WHERE queued_at >= %s
+          AND requested_by_user_id IS NOT NULL
+          AND run_source NOT IN (%s, %s, %s, %s)
+        GROUP BY requested_by_user_id
+        HAVING COUNT(DISTINCT agent_id) >= %s
+        """,
+        (_utcnow() - timedelta(seconds=window_seconds), *_READ_ONLY_RUN_SOURCES, min_devices),
+    )
+    return [dict(row) for row in rows]
+
+
 async def get_run(run_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         "SELECT r.id, r.script_id, r.script_name, r.script_path, r.language, r.agent_id, "
