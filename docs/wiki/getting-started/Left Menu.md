@@ -2,7 +2,7 @@
 
 The menu sits down the left side of the page by default and is grouped into
 collapsible sections. You can move it to the top of the page in **My Profile →
-Left menu**; the top menu wraps onto extra lines when it runs out of room. Each person only
+Left menu**; entries that do not fit across the top move into a **More** menu at the end. Each person only
 sees the links their role allows, and a section with nothing in it for that
 person is not shown.
 

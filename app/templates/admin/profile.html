@@ -478,14 +478,14 @@
           </label>
           <label class="navigation-style__option">
             <input type="radio" name="navigation-style" value="top" />
-            <span><strong>Top menu</strong><small>Keep a horizontal menu at the top, with grouped items in drop-down menus. It wraps onto extra lines when it runs out of room.</small></span>
+            <span><strong>Top menu</strong><small>Keep a horizontal menu at the top, with grouped items in drop-down menus. Entries that do not fit move into a More menu at the end.</small></span>
           </label>
         </fieldset>
         <fieldset class="navigation-style" data-top-menu-labels-preference>
           <legend class="form-label">Top menu labels</legend>
           <label class="navigation-style__option">
             <input type="checkbox" name="top-menu-labels" />
-            <span><strong>Always show menu labels</strong><small>On by default. Turn this off to keep the menu to fewer lines: labels are then hidden when space is limited, with a hover tooltip for each item.</small></span>
+            <span><strong>Always show menu labels</strong><small>On by default. Turn this off if the menu doesn't fit your screen: labels are then hidden when space is limited, with a hover tooltip for each item. Items that don't fit are always under More.</small></span>
           </label>
         </fieldset>
         {% if role_switcher_allowed | default(false) %}

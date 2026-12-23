@@ -79,7 +79,9 @@ details > * {
 }
 
 :root {
-  color-scheme: light dark;
+  /* The interface is dark only. Offering light here makes browsers in light
+   * mode use their dark blue link colour and light form controls on it. */
+  color-scheme: dark;
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
   background-color: #0b1119;
   color: #f1f5f9;
@@ -816,10 +818,10 @@ body.navigation--top .role-switcher__popover {
 
 body.navigation--top .menu {
   min-width: 0;
-  flex: 1 1 auto;
+  /* Zero basis: the row's width must not depend on how many items it holds,
+   * because layout.js measures it to decide which ones fit. */
+  flex: 1 1 0;
   flex-direction: row;
-  /* Every entry stays reachable: a menu wider than the screen wraps. */
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-gap-tight);
 }
@@ -903,6 +905,32 @@ body.navigation--top .menu__submenu .menu__item--expanded > .menu__submenu--alig
  * otherwise also imply overflow-x: auto and crop the sub-menu at the edge. */
 body.navigation--top .menu__submenu:has(.menu__item--expandable) {
   overflow: visible;
+}
+
+/* "More" drop-down (built by layout.js) for the items that do not fit. It sits
+ * at the right-hand end of the row, so it opens leftwards, and its groups open
+ * in place rather than flying out past the edge of the screen. */
+body.navigation--top .menu__item--more > .menu__submenu {
+  left: auto;
+  right: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body.navigation--top .menu__item--more .menu__submenu .menu__submenu {
+  position: static;
+  flex-shrink: 0;
+  min-width: 0;
+  max-height: none;
+  padding: 0 0 0 var(--space-compact-inline);
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body.navigation--top .menu__item--more .menu__submenu > li {
+  flex: 0 0 auto;
 }
 
 body.navigation--top .sidebar__logout-form,
@@ -3617,6 +3645,12 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   gap: 2rem;
 }
 
+/* Wide content (boards, tables) scrolls inside its own card instead of
+ * stretching the page past the screen. */
+.admin-grid > * {
+  min-width: 0;
+}
+
 .admin-grid--columns {
   grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
   align-items: flex-start;
@@ -3673,8 +3707,8 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   margin-left: auto;
 }
 
-.table-wrapper,
-.table-responsive {
+.table-responsive,
+.table-wrapper {
   max-width: 100%;
   overflow-x: auto;
 }
@@ -11956,7 +11990,7 @@ body.navigation--top .menu .menu__item--expandable[hidden] {
   outline: none;
 }
 
-.menu__item--expanded .menu__toggle {
+.menu__item--expanded > .menu__toggle {
   background: var(--hf-panel);
   box-shadow: inset 0 0 0 1px var(--hf-line);
   color: var(--hf-copy-strong);
@@ -11978,7 +12012,7 @@ body.navigation--top .menu .menu__item--expandable[hidden] {
   fill: currentColor;
 }
 
-.menu__item--expanded .menu__expand-icon {
+.menu__item--expanded > .menu__toggle .menu__expand-icon {
   transform: rotate(180deg);
 }
 
