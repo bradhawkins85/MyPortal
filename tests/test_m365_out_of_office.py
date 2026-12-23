@@ -12,6 +12,14 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def no_scheduled_replies(monkeypatch):
+    async def supersede_started(company_id, mailboxes, now):
+        return None
+
+    monkeypatch.setattr(m365_out_of_office.schedules_repo, "supersede_started", supersede_started)
+
+
 def _fake_batch(handler, calls=None):
     """Return a fake ``_graph_post`` that answers Graph $batch calls.
 

@@ -68,3 +68,28 @@ class OutOfOfficeDisable(BaseModel):
     def remove_duplicates(self):
         self.mailboxes = _dedupe_mailboxes(self.mailboxes)
         return self
+
+
+class OutOfOfficeScheduleMailbox(BaseModel):
+    mailbox: str
+    status: Literal["pending", "applied", "failed", "missed", "superseded", "cancelled"]
+    attempts: int
+    error: str | None = None
+    next_attempt_at: datetime | None = None
+    applied_at: datetime | None = None
+
+
+class OutOfOfficeSchedule(BaseModel):
+    """A reply MyPortal keeps and sends to Microsoft 365 when it starts."""
+
+    id: int
+    start_time: datetime
+    end_time: datetime
+    internal_message: str
+    external_message: str
+    same_message: bool
+    external_audience: Literal["none", "contactsOnly", "all"]
+    scheduled_by: int | None = None
+    scheduled_by_email: str | None = None
+    created_at: datetime | None = None
+    mailboxes: list[OutOfOfficeScheduleMailbox]

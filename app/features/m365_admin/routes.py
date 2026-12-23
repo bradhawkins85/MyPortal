@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime, timezone
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -23,6 +24,7 @@ from app.services import m365_signature_addin as signature_addin_service
 from app.services import m365_signature_deployment as signature_deploy_service
 from app.services import m365_signatures as signatures_service
 from app.services import m365_spam_purge as purge_service
+from app.services import m365_oof_schedules as schedule_service
 from app.services import m365_out_of_office as oof_service
 from app.services import m365_reported_emails as reported_service
 from app.services.m365_signature_import import (
@@ -262,6 +264,8 @@ async def out_of_office_page(request: Request):
     return await _main()._render_template("m365/out_of_office.html", request, user, extra={
         "title": "Out of Office", "mailboxes": mailboxes, "can_write": can_write,
         "states": states, "state_error": state_error, "outcomes": [], "submitted": {},
+        "schedules": await schedule_service.list_schedules(company_id),
+        "now": datetime.now(timezone.utc),
     })
 
 
@@ -279,6 +283,10 @@ async def set_out_of_office(request: Request):
         "same_message": form.get("same_message") == "on",
         "external_audience": str(form.get("external_audience", "none")),
     }
+    if form.get("intent") != "disable" and form.get("mode") == "later":
+        return await _save_scheduled_reply(
+            request, company_id, int(user["id"]), submitted, str(form.get("schedule_id") or "").strip()
+        )
     try:
         if form.get("intent") == "disable":
             payload = OutOfOfficeDisable(mailboxes=form.getlist("mailboxes"))
@@ -321,7 +329,58 @@ async def set_out_of_office(request: Request):
         "title": "Out of Office", "mailboxes": mailboxes, "can_write": can_write,
         "states": states, "state_error": state_error, "outcomes": results,
         "submitted": submitted, "completed_action": action,
+        "schedules": await schedule_service.list_schedules(company_id),
+        "now": datetime.now(timezone.utc),
     })
+
+
+async def _save_scheduled_reply(
+    request: Request, company_id: int, user_id: int, submitted: dict[str, Any], schedule_id: str
+):
+    """Keep a reply in MyPortal until it starts, leaving Microsoft 365 alone."""
+    try:
+        payload = OutOfOfficeCreate(**submitted)
+        if schedule_id:
+            schedule = await schedule_service.update_schedule(
+                company_id, user_id, int(schedule_id), payload, request=request
+            )
+        else:
+            schedule = await schedule_service.create_schedule(company_id, user_id, payload, request=request)
+    except ValidationError as exc:
+        message = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+        return flash_redirect("/m365/out-of-office", message, "error")
+    except (LookupError, ValueError) as exc:
+        return flash_redirect("/m365/out-of-office", str(exc), "error")
+    count = len(schedule["mailboxes"])
+    return flash_redirect(
+        "/m365/out-of-office",
+        f"Reply scheduled for {count} mailbox{'' if count == 1 else 'es'}. Current replies keep running until it starts.",
+        "success",
+    )
+
+
+@router.post("/m365/out-of-office/scheduled/{schedule_id}/cancel")
+async def cancel_scheduled_out_of_office(schedule_id: int, request: Request):
+    user, company_id, redirect = await _oof_context(request, write=True)
+    if redirect:
+        return redirect
+    try:
+        await schedule_service.cancel_schedule(company_id, int(user["id"]), schedule_id, request=request)
+    except LookupError as exc:
+        return flash_redirect("/m365/out-of-office", str(exc), "error")
+    return flash_redirect("/m365/out-of-office", "Scheduled reply cancelled.", "success")
+
+
+@router.post("/m365/out-of-office/scheduled/{schedule_id}/retry")
+async def retry_scheduled_out_of_office(schedule_id: int, request: Request):
+    user, company_id, redirect = await _oof_context(request, write=True)
+    if redirect:
+        return redirect
+    try:
+        await schedule_service.retry_schedule(company_id, int(user["id"]), schedule_id, request=request)
+    except (LookupError, ValueError) as exc:
+        return flash_redirect("/m365/out-of-office", str(exc), "error")
+    return flash_redirect("/m365/out-of-office", "Trying again within the next minute.", "success")
 
 
 @router.get("/m365/signatures", response_class=HTMLResponse)

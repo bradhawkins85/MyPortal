@@ -263,7 +263,7 @@ Each asset shows its agent's status, version and install history, and has a one-
 | **Best practices:** tenant checks scored against CIS-style benchmarks, with business-impact notes and remediation. | **Licences:** per-SKU totals, allocation, expiry, and auto-renew status. |
 
 - Guided tenant connection through an enterprise app (PKCE), with connection diagnostics. User and shared mailbox
-  reporting, Secure Score, out-of-office, spam search and purge, and user-reported emails from Defender.
+  reporting, Secure Score, [out-of-office replies](docs/wiki/m365/Out%20of%20Office.md) set now or scheduled for later, spam search and purge, and user-reported emails from Defender.
 - **Tenant policies.** Apply a baseline of standards to matching tenants and choose to report, alert on, or fix drift.
 - **[Single sign-on](docs/wiki/m365/Microsoft%20365%20single%20sign-on.md).** Let a company's people sign in to MyPortal
   with their Microsoft 365 account, as an option or a requirement.

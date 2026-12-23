@@ -55,11 +55,94 @@
   </section>
 {% endif %}
 
+{% set oof_names = {} %}
+{% for mailbox in mailboxes %}{% set _ = oof_names.update({(mailbox.user_principal_name | lower): mailbox.display_name or mailbox.user_principal_name}) %}{% endfor %}
+{% set oof_next = {} %}
+{% for schedule in schedules if schedule.start_time > now %}
+  {% for person in schedule.mailboxes if person.status == 'pending' and person.mailbox not in oof_next %}
+    {% set _ = oof_next.update({person.mailbox: schedule}) %}
+  {% endfor %}
+{% endfor %}
+
+{% if mailboxes or schedules %}
+<section class="card card--panel oof" aria-labelledby="oof-upcoming-title" data-oof-upcoming>
+  <header class="card__header">
+    <div>
+      <h2 class="card__title" id="oof-upcoming-title">Upcoming replies</h2>
+      <p class="card__subtitle">MyPortal keeps these and sets each one in Microsoft 365 when it starts. Until then, current replies keep running.</p>
+    </div>
+    {% if can_write and mailboxes %}
+      <button type="button" class="button button--small" data-oof-new="later" aria-haspopup="dialog" aria-controls="oof-modal">Schedule a reply</button>
+    {% endif %}
+  </header>
+  <div class="card__body card__body--stacked">
+    {% if schedules %}
+      <ul class="scf-list oof__list">
+        {% for schedule in schedules %}
+          {% set waiting = schedule.mailboxes | selectattr('status', 'equalto', 'pending') | list %}
+          {% set unset = schedule.mailboxes | selectattr('status', 'in', ['failed', 'missed']) | list %}
+          {% set retrying = waiting | selectattr('attempts') | list %}
+          {% set shown = schedule.mailboxes | rejectattr('status', 'in', ['cancelled', 'superseded']) | list %}
+          {% set started = schedule.start_time <= now %}
+          {% set ended = schedule.end_time <= now %}
+          <li class="scf-item oof-upcoming-item{% if unset %} oof-upcoming-item--attention{% endif %}" data-oof-schedule="{{ schedule.id }}">
+            <div class="scf-item__main">
+              <div class="scf-item__heading">
+                <span class="oof-item__name">{{ local_time(schedule.start_time, 'short') }} → {{ local_time(schedule.end_time, 'short') }}</span>
+              </div>
+              <ul class="scf-item__chips" aria-label="People">
+                {% for person in shown[:6] %}
+                  <li class="scf-chip" title="{{ person.mailbox }}">{{ oof_names.get(person.mailbox, person.mailbox) }}</li>
+                {% endfor %}
+                {% if shown | length > 6 %}<li class="scf-chip scf-chip--muted">+ {{ (shown | length) - 6 }} more</li>{% endif %}
+              </ul>
+              <ul class="scf-item__chips" aria-label="Details">
+                <li class="scf-chip">{{ oof_audience_labels.get(schedule.external_audience) }}</li>
+                {% if started and not unset and not retrying %}<li class="scf-chip oof-status oof-status--scheduled">Starting now</li>{% endif %}
+                {% if retrying %}<li class="scf-chip sif-chip--warning">Trying again for {{ retrying | length }}</li>{% endif %}
+                {% if unset %}<li class="scf-chip sif-chip--warning">Not set for {{ unset | length }}</li>{% endif %}
+              </ul>
+              {% for person in retrying + unset %}
+                <p class="scf-item__help"><strong>{{ oof_names.get(person.mailbox, person.mailbox) }}:</strong> {{ person.error }}</p>
+              {% endfor %}
+              <p class="scf-item__help oof-item__excerpt">“{{ schedule.internal_message | striptags | truncate(140) }}”</p>
+              {% if schedule.scheduled_by_email %}<p class="scf-item__help">Scheduled by {{ schedule.scheduled_by_email }}</p>{% endif %}
+            </div>
+            {% if can_write %}
+              <div class="scf-item__actions">
+                {% if (unset or retrying) and not ended %}
+                  <form method="post" action="/m365/out-of-office/scheduled/{{ schedule.id }}/retry">
+                    {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+                    <button type="submit" class="button button--small">Retry</button>
+                  </form>
+                {% endif %}
+                {% if not started and mailboxes %}
+                  <button type="button" class="button button--ghost button--small" data-oof-schedule-edit="{{ schedule.id }}" aria-haspopup="dialog" aria-controls="oof-modal">Edit</button>
+                {% endif %}
+                {% if mailboxes %}
+                  <button type="button" class="button button--ghost button--small" data-oof-schedule-duplicate="{{ schedule.id }}" aria-haspopup="dialog" aria-controls="oof-modal">Duplicate</button>
+                {% endif %}
+                <form method="post" action="/m365/out-of-office/scheduled/{{ schedule.id }}/cancel" data-oof-schedule-cancel{% if unset and not waiting %}="dismiss"{% endif %}>
+                  {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+                  <button type="submit" class="button button--ghost button--small">{{ 'Dismiss' if unset and not waiting else 'Cancel reply' }}</button>
+                </form>
+              </div>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-muted oof-upcoming__empty">Nothing scheduled. Line up a reply here when someone needs a different message later, such as after a Christmas closure.</p>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
 <section class="card card--panel oof" aria-labelledby="oof-title" data-oof-root>
   <header class="card__header card__header--stacked">
     <div>
       <h2 class="card__title" id="oof-title">Automatic replies</h2>
-      <p class="card__subtitle">Read live from Microsoft 365 for each user mailbox on this company's email domains. Nothing changes until you save.</p>
+      <p class="card__subtitle">Read live from Microsoft 365 for each user mailbox on this company's email domains.</p>
     </div>
   </header>
   <div class="card__body card__body--stacked">
@@ -91,7 +174,7 @@
         {% endif %}
         {% if can_write %}
           <button type="button" class="button button--ghost button--small" data-oof-select-visible>Select all shown</button>
-          <button type="button" class="button button--small" data-oof-new aria-haspopup="dialog" aria-controls="oof-modal">Set replies</button>
+          <button type="button" class="button button--small" data-oof-new="now" aria-haspopup="dialog" aria-controls="oof-modal">Set replies</button>
         {% endif %}
       </div>
 
@@ -141,6 +224,8 @@
                   <li class="scf-chip oof-status oof-status--{{ graph_status }}" data-oof-status>{{ {'disabled': 'Off', 'alwaysEnabled': 'Replying', 'scheduled': 'Scheduled'}.get(graph_status, graph_status) }}</li>
                   {% if graph_status != 'disabled' %}<li class="scf-chip">{{ oof_audience_labels.get(setting.externalAudience or 'none', setting.externalAudience) }}</li>{% endif %}
                 {% endif %}
+                {% set next_reply = oof_next.get(upn | lower) %}
+                {% if next_reply %}<li class="scf-chip oof-status oof-status--scheduled">Next reply: {{ local_time(next_reply.start_time, 'short') }}</li>{% endif %}
               </ul>
               {% if setting.internalReplyMessage and graph_status != 'disabled' %}
                 <p class="scf-item__help oof-item__excerpt" data-oof-excerpt>“{{ setting.internalReplyMessage | striptags | truncate(140) }}”</p>
@@ -179,7 +264,22 @@
     'setting': state.setting if state and state.success else none,
   }) %}
 {% endfor %}
+{% set oof_schedules = [] %}
+{% for schedule in schedules %}
+  {% set _ = oof_schedules.append({
+    'id': schedule.id,
+    'start': utc_iso(schedule.start_time),
+    'end': utc_iso(schedule.end_time),
+    'internal': schedule.internal_message,
+    'external': schedule.external_message,
+    'same': schedule.same_message,
+    'audience': schedule.external_audience,
+    'mailboxes': schedule.mailboxes | rejectattr('status', 'in', ['cancelled', 'superseded']) | map(attribute='mailbox') | list,
+    'waiting': schedule.mailboxes | selectattr('status', 'equalto', 'pending') | map(attribute='mailbox') | list,
+  }) %}
+{% endfor %}
 <script type="application/json" id="oof-data">{{ {
+  'schedules': oof_schedules,
   'mailboxes': oof_data,
   'submitted': submitted or {},
   'failed': (outcomes | selectattr('success', 'equalto', false) | map(attribute='mailbox') | list) if outcomes else [],
@@ -192,6 +292,7 @@
     {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
     <input type="hidden" name="start_time" data-oof-out="start" />
     <input type="hidden" name="end_time" data-oof-out="end" />
+    <input type="hidden" name="schedule_id" data-oof-schedule-id />
 
     <header class="modal__header scf-editor__header">
       <div>
@@ -227,10 +328,25 @@
           <p class="scf-error" data-oof-error="who" hidden></p>
         </section>
 
+        <section class="oof-section" aria-labelledby="oof-mode-title">
+          <h3 class="scf-panel__title" id="oof-mode-title">When to set it</h3>
+          <div class="scf-choice-list oof-audience" role="radiogroup" aria-labelledby="oof-mode-title">
+            <label class="scf-choice">
+              <input type="radio" name="mode" value="now" data-oof-mode checked />
+              <span><strong>Set now</strong><span class="text-muted">Saves to Microsoft 365 straight away and replaces any current reply.</span></span>
+            </label>
+            <label class="scf-choice">
+              <input type="radio" name="mode" value="later" data-oof-mode />
+              <span><strong>Schedule for later</strong><span class="text-muted">Current replies keep running until this one starts.</span></span>
+            </label>
+          </div>
+        </section>
+
         <section class="oof-section" aria-labelledby="oof-when-title">
-          <h3 class="scf-panel__title" id="oof-when-title">When</h3>
+          <h3 class="scf-panel__title" id="oof-when-title">Reply dates</h3>
           <div class="oof-presets" role="group" aria-label="Quick dates">
             <button type="button" class="sig-var oof-preset" data-oof-preset="today">Rest of today</button>
+            <button type="button" class="sig-var oof-preset" data-oof-preset="after" hidden>When the current reply ends</button>
             <button type="button" class="sig-var oof-preset" data-oof-preset="tomorrow">Tomorrow</button>
             <button type="button" class="sig-var oof-preset" data-oof-preset="week">Next 7 days</button>
             <button type="button" class="sig-var oof-preset" data-oof-preset="workweek">Rest of this week</button>
@@ -246,6 +362,7 @@
             </div>
           </div>
           <p class="form-help" data-oof-range role="status" aria-live="polite"></p>
+          <ul class="oof-notes" data-oof-notes role="status" aria-live="polite" hidden></ul>
           <p class="scf-error" data-oof-error="when" hidden></p>
         </section>
 
@@ -287,7 +404,7 @@
               <p class="scf-error" data-oof-error="external" hidden></p>
             </div>
           </div>
-          <p class="form-help">Turning replies off keeps each mailbox's saved messages and audience.</p>
+          <p class="form-help" data-oof-off-help>Turning replies off keeps each mailbox's saved messages and audience.</p>
         </section>
       </div>
 
@@ -311,7 +428,7 @@
       <button type="submit" class="button button--danger" name="intent" value="disable" data-oof-disable>Turn off replies</button>
       <span class="scf-editor__spacer"></span>
       <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
-      <button type="submit" class="button" name="intent" value="schedule" data-oof-save>Save schedule</button>
+      <button type="submit" class="button" name="intent" value="schedule" data-oof-save>Set reply</button>
     </footer>
   </form>
 </div>

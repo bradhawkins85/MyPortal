@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import html
 import time
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
 from app.repositories import companies as companies_repo
 from app.repositories import m365 as m365_repo
+from app.repositories import m365_oof_schedules as schedules_repo
 from app.schemas.m365_out_of_office import OutOfOfficeCreate, OutOfOfficeDisable
 from app.core.logging import log_warning
 from app.services import m365 as m365_service
@@ -53,6 +55,10 @@ _HTML_TAGS = {
     "h5",
     "h6",
 }
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _contains_known_html_markup(text: str) -> bool:
@@ -262,36 +268,94 @@ async def get_selectable_mailboxes(company_id: int) -> list[dict[str, object]]:
     return [mailbox for mailbox in mailboxes if _mailbox_uses_company_domain(mailbox, domains)]
 
 
-async def set_automatic_replies(company_id: int, payload: OutOfOfficeCreate) -> list[dict[str, object]]:
-    """Set scheduled automatic replies, restricted to cached user mailboxes."""
-    allowed = {
-        str(row["user_principal_name"]).casefold(): str(row["user_principal_name"])
-        for row in await get_selectable_mailboxes(company_id)
-    }
-    requested = [str(mailbox) for mailbox in payload.mailboxes]
+async def resolve_mailboxes(company_id: int, requested: list[str]) -> list[str]:
+    """Return the requested mailboxes as Microsoft 365 names them, or raise for unknown ones."""
+    allowed = await _allowed_mailboxes(company_id)
     unknown = [mailbox for mailbox in requested if mailbox.casefold() not in allowed]
     if unknown:
         raise ValueError("Unknown user mailbox selection: " + ", ".join(unknown))
+    return [allowed[mailbox.casefold()] for mailbox in requested]
 
-    token = await m365_service.acquire_access_token(company_id, force_client_credentials=True)
-    setting = {
+
+async def _allowed_mailboxes(company_id: int) -> dict[str, str]:
+    return {
+        str(row["user_principal_name"]).casefold(): str(row["user_principal_name"])
+        for row in await get_selectable_mailboxes(company_id)
+    }
+
+
+def _scheduled_setting(
+    *,
+    start_time: datetime,
+    end_time: datetime,
+    internal_message: str,
+    external_message: str | None,
+    external_audience: str,
+) -> dict[str, Any]:
+    """Return the mailboxSettings body for a reply that runs between two UTC times."""
+    return {
         "automaticRepliesSetting": {
             "status": "scheduled",
-            "externalAudience": payload.external_audience,
+            "externalAudience": external_audience,
             "scheduledStartDateTime": {
-                "dateTime": payload.start_time.replace(tzinfo=None).isoformat(),
+                "dateTime": start_time.replace(tzinfo=None).isoformat(),
                 "timeZone": "UTC",
             },
             "scheduledEndDateTime": {
-                "dateTime": payload.end_time.replace(tzinfo=None).isoformat(),
+                "dateTime": end_time.replace(tzinfo=None).isoformat(),
                 "timeZone": "UTC",
             },
-            "internalReplyMessage": _as_reply_html(payload.internal_message),
-            "externalReplyMessage": _as_reply_html(payload.external_message),
+            "internalReplyMessage": _as_reply_html(internal_message),
+            "externalReplyMessage": _as_reply_html(external_message),
         }
     }
-    mailboxes = [allowed[submitted.casefold()] for submitted in requested]
-    return await _patch_mailbox_settings(token, mailboxes, setting)
+
+
+async def _changed_by_hand(company_id: int, results: list[dict[str, object]]) -> None:
+    """Stop MyPortal retrying a started scheduled reply over a change made by hand."""
+    changed = [str(result["mailbox"]) for result in results if result["success"]]
+    await schedules_repo.supersede_started(company_id, changed, _utcnow())
+
+
+async def set_automatic_replies(company_id: int, payload: OutOfOfficeCreate) -> list[dict[str, object]]:
+    """Set scheduled automatic replies, restricted to cached user mailboxes."""
+    mailboxes = await resolve_mailboxes(company_id, [str(mailbox) for mailbox in payload.mailboxes])
+    token = await m365_service.acquire_access_token(company_id, force_client_credentials=True)
+    results = await _patch_mailbox_settings(token, mailboxes, _scheduled_setting(
+        start_time=payload.start_time, end_time=payload.end_time,
+        internal_message=payload.internal_message, external_message=payload.external_message,
+        external_audience=payload.external_audience,
+    ))
+    await _changed_by_hand(company_id, results)
+    return results
+
+
+async def send_scheduled_reply(
+    company_id: int, mailboxes: list[str], reply: dict[str, Any]
+) -> dict[str, str | None]:
+    """Send a stored reply and return each mailbox's error, or ``None`` when it was set.
+
+    A mailbox that has left the company since the reply was scheduled fails on
+    its own instead of stopping the others.
+    """
+    allowed = await _allowed_mailboxes(company_id)
+    outcome: dict[str, str | None] = {
+        mailbox: "This is no longer a user mailbox on the company's email domains"
+        for mailbox in mailboxes if mailbox.casefold() not in allowed
+    }
+    known = [mailbox for mailbox in mailboxes if mailbox.casefold() in allowed]
+    if known:
+        token = await m365_service.acquire_access_token(company_id, force_client_credentials=True)
+        results = await _patch_mailbox_settings(
+            token, [allowed[mailbox.casefold()] for mailbox in known], _scheduled_setting(
+                start_time=reply["start_time"], end_time=reply["end_time"],
+                internal_message=reply["internal_message"], external_message=reply["external_message"],
+                external_audience=reply["external_audience"],
+            ),
+        )
+        for mailbox, result in zip(known, results):
+            outcome[mailbox] = None if result["success"] else str(result["error"])
+    return outcome
 
 
 async def get_automatic_replies(company_id: int) -> list[dict[str, object]]:
@@ -330,16 +394,10 @@ async def disable_automatic_replies(
     company_id: int, payload: OutOfOfficeDisable
 ) -> list[dict[str, object]]:
     """Disable replies without overwriting messages, audience, or schedule fields."""
-    allowed = {
-        str(row["user_principal_name"]).casefold(): str(row["user_principal_name"])
-        for row in await get_selectable_mailboxes(company_id)
-    }
-    requested = [str(mailbox) for mailbox in payload.mailboxes]
-    unknown = [mailbox for mailbox in requested if mailbox.casefold() not in allowed]
-    if unknown:
-        raise ValueError("Unknown user mailbox selection: " + ", ".join(unknown))
+    mailboxes = await resolve_mailboxes(company_id, [str(mailbox) for mailbox in payload.mailboxes])
     token = await m365_service.acquire_access_token(company_id, force_client_credentials=True)
-    mailboxes = [allowed[submitted.casefold()] for submitted in requested]
-    return await _patch_mailbox_settings(
+    results = await _patch_mailbox_settings(
         token, mailboxes, {"automaticRepliesSetting": {"status": "disabled"}}
     )
+    await _changed_by_hand(company_id, results)
+    return results

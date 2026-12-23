@@ -39,6 +39,7 @@ from app.services import audit as audit_service
 from app.services import email as email_service
 from app.services import m365 as m365_service
 from app.services.m365 import M365Error
+from app.services import m365_oof_schedules
 from app.services import notifications as notifications_service
 from app.services import staff_workflow_scripts
 from app.services import system_variables
@@ -4152,6 +4153,20 @@ async def _run_offboarding_step(
             access_token, user_id, enabled=False
         )
         steps_executed.append("disable_sign_in")
+
+    # A reply queued before the person left must not replace the leaver's
+    # message later. Failing to clear it is no reason to stop the offboarding.
+    try:
+        await m365_oof_schedules.cancel_for_mailboxes(
+            company_id, [user_upn, staff.get("email")]
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_error(
+            "Offboarding: scheduled out-of-office replies could not be cancelled",
+            company_id=company_id,
+            user_id=user_id,
+            error=str(exc),
+        )
 
     # Apply the OOO reply and email forwarding BEFORE removing licences: once
     # the Exchange Online licence is revoked the mailbox stops accepting these
