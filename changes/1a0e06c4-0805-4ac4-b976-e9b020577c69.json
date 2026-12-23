@@ -1,0 +1,7 @@
+{
+  "guid": "1a0e06c4-0805-4ac4-b976-e9b020577c69",
+  "occurred_at": "2026-12-23T23:42Z",
+  "change_type": "Fix",
+  "summary": "Assets column headings have filters again, covering every page, and columns with set values list them by name: RMM agent offers Online, Stale, Offline and Not installed, and checkbox fields offer Yes and No.",
+  "content_hash": "a9767dea559aa44bce7fe7ad6a91d0b9b6a3e03efcfaaae363f3db0c9507893a"
+}
