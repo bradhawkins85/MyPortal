@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.repositories import unifi_talk_contact_links as links_repo
-from app.services import company_logos
+from app.services import company_logo_files
 from app.services import unifi_talk_contact_sync as sync
 from tests.test_unifi_talk_contact_sync import SETTINGS, FakeConsole, _staff, store  # noqa: F401
 
@@ -64,7 +64,7 @@ def pictures(store, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(links_repo, "set_avatar", set_avatar)
     monkeypatch.setattr(links_repo, "save_link", save_link)
-    monkeypatch.setattr(company_logos, "talk_picture", talk_picture)
+    monkeypatch.setattr(company_logo_files, "talk_picture", talk_picture)
     return store
 
 

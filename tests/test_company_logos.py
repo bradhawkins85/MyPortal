@@ -13,7 +13,7 @@ from app.api.routes import companies as companies_api
 from app.core.database import db
 from app.repositories import company_logos as logos_repo
 from app.repositories import user_companies as user_company_repo
-from app.services import company_logos, unifi_talk_contact_sync
+from app.services import company_logo_files, company_logos, unifi_talk_contact_sync
 
 MIGRATION = Path("migrations/681_company_logos.sql")
 
@@ -45,7 +45,7 @@ def store(monkeypatch, tmp_path):
 
     for name, fn in {"get": get, "save": save, "delete": delete}.items():
         monkeypatch.setattr(logos_repo, name, fn)
-    monkeypatch.setattr(company_logos, "ROOT", tmp_path)
+    monkeypatch.setattr(company_logo_files, "ROOT", tmp_path)
     monkeypatch.setattr(unifi_talk_contact_sync, "request_sync", lambda: syncs.append(True))
     return {"rows": rows, "syncs": syncs, "root": tmp_path}
 
@@ -54,7 +54,7 @@ def store(monkeypatch, tmp_path):
 async def test_icon_is_padded_to_a_square_without_cropping(store):
     row = await company_logos.save_logo(7, "icon", _upload(_image((400, 200))), user_id=1)
     assert (row["width"], row["height"]) == (400, 400)
-    with Image.open(company_logos.logo_path(row)) as image:
+    with Image.open(company_logo_files.logo_path(row)) as image:
         assert image.format == "PNG"
         assert image.getpixel((200, 10))[3] == 0  # padding is transparent
         assert image.getpixel((0, 200)) == (255, 0, 0, 255)
@@ -72,9 +72,9 @@ async def test_banner_keeps_its_shape_and_does_not_sync_talk(store):
 @pytest.mark.asyncio
 async def test_replacing_and_removing_delete_the_old_file(store):
     first = await company_logos.save_logo(7, "icon", _upload(_image()), user_id=1)
-    old = company_logos.logo_path(first)
+    old = company_logo_files.logo_path(first)
     second = await company_logos.save_logo(7, "icon", _upload(_image((50, 50))), user_id=1)
-    assert not old.exists() and company_logos.logo_path(second).exists()
+    assert not old.exists() and company_logo_files.logo_path(second).exists()
     assert await company_logos.remove_logo(7, "icon") is True
     assert not list(store["root"].rglob("*.png"))
     assert await company_logos.remove_logo(7, "icon") is False
@@ -105,13 +105,13 @@ async def test_unsuitable_files_are_refused(store, data, code):
 async def test_trailing_active_content_is_not_kept(store):
     payload = _image() + b"<script>alert(1)</script>"
     row = await company_logos.save_logo(7, "icon", _upload(payload, "x.html", "text/html"), user_id=1)
-    assert b"<script>" not in company_logos.logo_path(row).read_bytes()
+    assert b"<script>" not in company_logo_files.logo_path(row).read_bytes()
 
 
 @pytest.mark.asyncio
 async def test_talk_picture_is_300px_and_flattened_on_white(store):
     row = await company_logos.save_logo(7, "icon", _upload(_image((400, 200))), user_id=1)
-    with Image.open(BytesIO(await company_logos.talk_picture(7, row["storage_name"]))) as image:
+    with Image.open(BytesIO(await company_logo_files.talk_picture(7, row["storage_name"]))) as image:
         assert (image.format, image.mode, image.size) == ("PNG", "RGB", (300, 300))
         assert image.getpixel((150, 5)) == (255, 255, 255)
         assert image.getpixel((150, 150)) == (255, 0, 0)
@@ -120,7 +120,7 @@ async def test_talk_picture_is_300px_and_flattened_on_white(store):
 def test_stored_names_cannot_leave_the_company_folder():
     for name in ("../8/icon-a.png", "/etc/passwd", ""):
         with pytest.raises(HTTPException):
-            company_logos.logo_path({"company_id": 7, "storage_name": name})
+            company_logo_files.logo_path({"company_id": 7, "storage_name": name})
 
 
 @pytest.mark.asyncio

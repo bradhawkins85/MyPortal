@@ -30,7 +30,7 @@ from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
 from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
-from app.services import company_logos, unifi_talk_api
+from app.services import company_logo_files, unifi_talk_api
 
 MODULE_SLUG = "unifi-talk"
 _MATCH_DIGITS = 9
@@ -301,7 +301,7 @@ async def _change_picture(
     if item["picture"] == "send":
         icon_hash = str(item["icon_hash"])
         if icon_hash not in icons:
-            icons[icon_hash] = await company_logos.talk_picture(int(item["company_id"]), str(item["icon_name"]))
+            icons[icon_hash] = await company_logo_files.talk_picture(int(item["company_id"]), str(item["icon_name"]))
         picture = icons[icon_hash]
     await session.update_contact(
         talk_id, item["contact"], picture=picture,

@@ -36,6 +36,7 @@ from app.schemas.company_recurring_invoice_items import (
 from app.schemas.users import StaffRequesterOption
 from app.services import audit as audit_service
 from app.services import company_id_lookup
+from app.services import company_logo_files
 from app.services import company_logos as company_logos_service
 from app.services import m365 as m365_service
 from app.services import recurring_item_conversion
@@ -252,7 +253,7 @@ async def get_company_logo(
         if not await user_company_repo.get_user_company(int(current_user["id"]), company_id):
             raise not_found
     logo = await company_logos_repo.get(company_id, kind)
-    path = company_logos_service.logo_path(logo) if logo else None
+    path = company_logo_files.logo_path(logo) if logo else None
     if path is None or not path.is_file():
         raise not_found
     return FileResponse(
@@ -361,7 +362,7 @@ async def delete_company(
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
     await company_repo.delete_company(company_id)
-    company_logos_service.remove_files(company_id)
+    company_logo_files.remove_files(company_id)
     await audit_service.record(
         action="company.delete",
         request=request,
