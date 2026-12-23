@@ -1,9 +1,9 @@
 {# Asks who is at the keyboard before a risky action; see confirm_identity.js. #}
 <div class="modal" id="confirm-identity-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-identity-title" aria-describedby="confirm-identity-intro" hidden data-confirm-identity-modal>
-  <div class="modal__content" role="document">
+  <div class="modal__content modal__content--compact" role="document">
     <button type="button" class="modal__close" data-modal-close aria-label="Cancel">&times;</button>
     <h2 class="modal__title" id="confirm-identity-title">Confirm it's you</h2>
-    <p class="modal__subtitle" id="confirm-identity-intro">This can change customers' devices. Once you confirm, you won't be asked again for 15 minutes.</p>
+    <p id="confirm-identity-intro">This can change customers' devices. Once you confirm, you won't be asked again for 15 minutes.</p>
     <p class="alert alert--error" role="alert" data-confirm-identity-error hidden></p>
     <div data-confirm-identity-passkey hidden>
       <div class="form-actions">

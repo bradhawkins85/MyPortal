@@ -13824,7 +13824,7 @@ async def passkey_enrollment_page(request: Request):
     real_user = await user_repo.get_user_by_id(int(user["id"]))
     if not real_user or not await admin_sign_in.must_add_passkey(real_user, request.state.session):
         return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    context = await _build_base_context(request, user, extra={"title": "Add a passkey"})
+    context = await _build_base_context(request, user, extra={"title": "Add a passkey", "suggest_passkey": False})
     return templates.TemplateResponse(context["request"], "auth/passkey_enrol.html", context)
 
 

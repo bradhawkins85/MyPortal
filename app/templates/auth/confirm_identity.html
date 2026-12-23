@@ -5,8 +5,10 @@
 {% block content %}
 <section class="card card--panel" aria-labelledby="confirm-page-title">
   <header class="card__header">
-    <h2 class="card__title" id="confirm-page-title">Enter a code to continue</h2>
-    <p class="card__subtitle">What you tried can change customers' devices, so nothing was sent. Confirm it's you, then try again. You won't be asked again for 15 minutes.</p>
+    <div>
+      <h2 class="card__title" id="confirm-page-title">Enter a code to continue</h2>
+      <p class="card__subtitle">What you tried can change customers' devices, so nothing was sent. Confirm it's you, then try again. You won't be asked again for 15 minutes.</p>
+    </div>
   </header>
   <div class="card__body">
     <form class="form" method="post" action="/security/confirm">
