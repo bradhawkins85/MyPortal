@@ -108,7 +108,7 @@
           </div>
           <div class="table-wrapper"><table class="table table--stack-mobile" data-table data-table-id="patch-policies"><caption class="visually-hidden">Patch policies. Select a column heading to sort, or use its filter.</caption><thead><tr><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="policy" data-filter-type="text">Policy<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="type" data-filter-options="multiple" data-filter-values='["Windows Update","Chocolatey","Microsoft Store"]'>Type<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="scope">Scope<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="schedule">Schedule<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values='["On","Off"]'>Status<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col">Actions</th></tr></thead><tbody>
           {% for p in policies %}<tr>
-            <td data-label="Policy"><span><strong>{{ p.name }}</strong>{% if p.kind == 'windows' %}{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% elif p.package_id %}<br>{{ (p.settings.display_name if p.kind == 'store' and p.settings) or p.package_id }}{% endif %}</span></td>
+            <td data-label="Policy"><span><strong>{{ p.name }}</strong>{% if p.kind == 'windows' %}{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% elif p.package_id %}<br>{{ (p.settings.display_name if p.kind == 'store' and p.settings) or p.package_id }}{% endif %}{% if p.scripts_summary %}{% for phase, label in [("pre", "Before"), ("post", "After")] if p.scripts_summary[phase] %}<br><span class="text-muted">{{ label }}: {{ p.scripts_summary[phase].script_name }}</span>{% endfor %}{% endif %}</span></td>
             <td data-label="Type">{{ {'windows': 'Windows Update', 'store': 'Microsoft Store'}.get(p.kind, 'Chocolatey') }}</td>
             <td data-label="Scope"><span>{{ 'Every company' if p.company_id is none else 'This company' }}{% if p.target_rules is not none %}<br>Advanced rules{% endif %}</span></td>
             <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}{% if p.deployment_window_label %}<br><span class="text-muted">Devices spread over {{ p.deployment_window_label }}</span>{% endif %}</span></td>
@@ -255,6 +255,15 @@
             <p class="form-help">Restarts wait until outside active hours. The effective Windows policy also controls restarts after app patching. Pending restarts are reconsidered at the next run. Windows or installer reboot settings outside MyPortal may still apply.</p>
           </div>
 
+          {% if script_states %}
+          <div class="ce-subsection" aria-labelledby="patch-step-scripts">
+            <h3 id="patch-step-scripts">Pre and post scripts</h3>
+            <p class="form-help">Run your own scripts on each device as part of this policy. Choose from the PowerShell scripts in <a href="/rmm/scripts">Scripts</a> that run as System and have no associated files; a policy for every company can only use scripts in the <code>Common</code> folder. Values can include variables such as <code>{% raw %}{{asset.name}}{% endraw %}</code>.</p>
+            {% import "rmm/_patch_scripts.html" as patch_scripts %}
+            {{ patch_scripts.script_choices(script_states, script_choices, script_variables, script_failure_modes, script_max_minutes, errors) }}
+          </div>
+          {% endif %}
+
           <div class="ce-subsection" aria-labelledby="patch-step-schedule">
             <h3 id="patch-step-schedule">Schedule</h3>
             <div class="ce-form-grid">
@@ -367,4 +376,4 @@
   {% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script><script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_targeting.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patching.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_windows_updates.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patch_overview.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script><script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_targeting.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patching.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patch_scripts.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_windows_updates.js') }}" defer></script><script src="{{ static_url('/static/js/rmm_patch_overview.js') }}" defer></script>{% endblock %}

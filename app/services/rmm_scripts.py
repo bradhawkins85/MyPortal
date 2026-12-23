@@ -1414,6 +1414,7 @@ async def claim_jobs(agent: Mapping[str, Any]) -> list[dict[str, Any]]:
                 # time, so runs queued or retried across an update get its fixes.
                 from app.services import rmm_patching
                 job["script"] = rmm_patching.script_content()
+                await rmm_patching.attach_scripts(agent, job)
                 job["sha256"] = hashlib.sha256(job["script"].encode("utf-8")).hexdigest()
         for hook in list(_DISPATCH_HOOKS.values()):
             await hook(agent, row, job)

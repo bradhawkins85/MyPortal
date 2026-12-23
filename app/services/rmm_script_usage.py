@@ -3,7 +3,7 @@
 :func:`script_usage` gathers every place that runs a script for the Scripts
 page's *Usage* section: schedules, onboarding steps, checks (as the test or as
 an action), event log rules, script result rules (as the follow-up script),
-ticket automations, tray menu items, health check fixes and remote control
+patch policies (before or after patching), ticket automations, tray menu items, health check fixes and remote control
 activation. With it come how often the script ran recently and when it last
 ran, so a script that is linked nowhere and has not run is easy to spot.
 
@@ -20,6 +20,7 @@ from typing import Any, Iterable, Mapping
 
 from app.repositories import rmm_script_usage as usage_repo
 from app.services import rmm_action_steps
+from app.services.rmm_patch_scripts import PHASES
 
 RECENT_DAYS = 90
 ALL_COMPANIES = "All companies"
@@ -31,6 +32,7 @@ GROUPS: tuple[tuple[str, str, str], ...] = (
     ("checks", "Checks", "Tests a device, or runs when a check fails."),
     ("event_log_rules", "Event log rules", "Runs when a matching event is logged."),
     ("result_rules", "Script result rules", "Runs after another script finishes."),
+    ("patch_policies", "Patch policies", "Runs before or after a device is patched."),
     ("automations", "Ticket automations", "Runs on a ticket's devices."),
     ("tray_menus", "Tray menus", "Offered to users in the tray app."),
     ("health_checks", "Health check fixes", "Runs when a health check finds a problem."),
@@ -220,6 +222,23 @@ async def _result_rules(script_id: int, company_id: int | None) -> list[dict[str
     return items
 
 
+async def _patch_policies(script_id: int, company_id: int | None) -> list[dict[str, Any]]:
+    items = []
+    for row in await usage_repo.list_patch_policies():
+        scripts = _decode(row.get("scripts_json"), {})
+        if not _visible(row.get("company_id"), company_id) or not isinstance(scripts, Mapping):
+            continue
+        uses = [label for phase, label in PHASES.items()
+                if isinstance(scripts.get(phase), Mapping) and scripts[phase].get("script_id") == script_id]
+        if not uses:
+            continue
+        enabled = bool(row.get("is_enabled"))
+        items.append(_item(row.get("name") or f"Policy {row['id']}", _scope(row), enabled,
+                           detail="; ".join(uses).capitalize(), href="/rmm/patching#policies",
+                           when=row.get("next_run_at") if enabled else None, when_label="Next run"))
+    return items
+
+
 async def _automations(script: Mapping[str, Any], is_super_admin: bool) -> list[dict[str, Any]]:
     items = []
     for row in await usage_repo.list_script_automations():
@@ -294,6 +313,7 @@ async def script_usage(script: Mapping[str, Any], *, company_id: int | None, is_
         "checks": await _checks(script_id, company_id),
         "event_log_rules": await _event_log_rules(script_id, company_id),
         "result_rules": await _result_rules(script_id, company_id),
+        "patch_policies": await _patch_policies(script_id, company_id),
         "automations": await _automations(script, is_super_admin),
         "tray_menus": await _tray_menus(script_id, company_id, is_super_admin),
         "health_checks": await _health_checks(script_id, company_id),

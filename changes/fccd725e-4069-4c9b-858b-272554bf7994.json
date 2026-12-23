@@ -1,0 +1,7 @@
+{
+  "guid": "fccd725e-4069-4c9b-858b-272554bf7994",
+  "occurred_at": "2026-12-23T05:33Z",
+  "change_type": "Feature",
+  "summary": "Patch policies can now run your own scripts on each device before and after patching, for example to back up data or stop and restart a service.",
+  "content_hash": "e457f7c4640acaa57954faea6153f6c782babeef835e09cbbeddc88f54df0514"
+}

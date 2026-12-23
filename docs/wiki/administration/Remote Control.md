@@ -27,7 +27,8 @@ RUSTDESK_MACOS_INSTALLER_URL=https://downloads.example.com/rustdesk-aarch64.dmg
 When a technician starts a RustDesk session, the RMM agent:
 
 1. checks for an existing RustDesk installation; if it is missing on Windows, installs the
-   `rustdesk` package with Chocolatey, so application patch policies keep it up to date
+   `rustdesk` package with Chocolatey, so application patch policies keep it up to date. If
+   RustDesk was removed without Chocolatey, which then still lists it, it is reinstalled
    (`RUSTDESK_INSTALLER_URL` makes Windows download that `.exe` instead). On macOS it downloads
    the latest stable release from `rustdesk/rustdesk` on GitHub for the Mac's processor
    (`RUSTDESK_MACOS_INSTALLER_URL` overrides the `.dmg`). An existing installation is used as it is;
