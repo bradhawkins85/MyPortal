@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable, Mapping
 from loguru import logger
 from app.repositories import rmm as rmm_repo, rmm_automation as automation_repo, rmm_patching as repo
 from app.security.encryption import encrypt_secret
-from app.services import rmm_automation as automation, rmm_device_targeting as targeting, rmm_scripts, rmm_targeting
+from app.services import rmm_automation as automation, rmm_device_targeting as targeting, rmm_patch_scripts, rmm_scripts, rmm_targeting
 from app.repositories import rmm_targeting as targeting_repo
 from app.services.rmm_scripts import RunRequestError
 from app.services import chocolatey_sources
@@ -42,6 +42,9 @@ DEPLOYMENT_WINDOW_MAX_MINUTES = 720
 DEPLOYMENT_WINDOW_OPTIONS = [(0, "Start every device at once"), (15, "15 minutes"), (30, "30 minutes"),
                              (60, "1 hour"), (120, "2 hours"), (180, "3 hours"), (240, "4 hours"),
                              (360, "6 hours"), (480, "8 hours"), (720, "12 hours")]
+
+# Without a feature upgrade or policy scripts, a patch job may run this long.
+JOB_TIMEOUT_SECONDS = 7200
 
 # Microsoft publishes the minimum cumulative update for each enablement package.
 # These baselines apply to enablement offers; the update source can also offer a full upgrade.
@@ -195,7 +198,8 @@ def valid_saved(policy: Mapping[str, Any]) -> bool:
                             "scope": "global" if policy.get("company_id") is None else "company",
                             "target_mode": "rules" if policy.get("target_rules") is not None else "all"},
                            int(policy.get("company_id") or 1), True)
-        return checked["settings"] == policy["settings"] and checked["package_id"] == policy["package_id"]
+        return (checked["settings"] == policy["settings"] and checked["package_id"] == policy["package_id"]
+                and rmm_patch_scripts.valid(policy.get("scripts")))
     except (RunRequestError, KeyError, TypeError, ValueError, RecursionError):
         return False
 
@@ -252,11 +256,20 @@ def plan(policies: list[dict[str, Any]], selected: set[int]) -> dict[str, Any]:
     return config
 
 
+def script_allowance(config: Mapping[str, Any], policies: list[dict[str, Any]]) -> int:
+    """Seconds added to the job's time limit for the policies' own scripts.
+
+    A feature upgrade job already has the longest limit an agent accepts."""
+    if config.get("feature_upgrade"):
+        return 0
+    return min(rmm_patch_scripts.total_seconds(policies), rmm_scripts.MAX_TIMEOUT_SECONDS - JOB_TIMEOUT_SECONDS)
+
+
 def script_content() -> str:
     # Windows Update functions skip blocked updates and report the device's new
     # update status after installing (see app.services.rmm_windows_updates).
     builtin = Path(__file__).parent / "rmm_builtin"
-    files = ("windows_updates.ps1", "windows_feature_upgrade.ps1", "store_apps.ps1", "patch.ps1")
+    files = ("windows_updates.ps1", "windows_feature_upgrade.ps1", "store_apps.ps1", "patch_scripts.ps1", "patch.ps1")
     catalog = f"$myPortalFeatureReleases = '{json.dumps(FEATURE_RELEASES)}' | ConvertFrom-Json"
     return "\n".join([chocolatey_sources.script(), catalog] + [
         (builtin / name).read_text(encoding="utf-8") for name in files
@@ -365,6 +378,10 @@ async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], select
         return None
     if config["apps"]:
         config["sources"] = await chocolatey_sources.for_company(int(agent["company_id"]), secrets=True)
+    chosen = [p for p in policies if int(p["id"]) in selected]
+    allowance = script_allowance(config, chosen)
+    if allowance:
+        config["script_seconds"] = allowance
     content = script_content()
     script = {"id": None, "name": "Patch management", "path": "builtin/patch.ps1", "language": "powershell",
               "content_sha256": hashlib.sha256(content.encode()).hexdigest()}
@@ -372,7 +389,7 @@ async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], select
     if problem:
         raise RunRequestError({"device": problem})
     inputs = [{"key": "policies", "label": "Policies",
-               "value": ", ".join(p["name"] for p in policies if int(p["id"]) in selected)}]
+               "value": ", ".join(p["name"] for p in chosen)}, *rmm_patch_scripts.run_inputs(chosen)]
     feature_upgrade = config.get("feature_upgrade")
     if feature_upgrade:
         inputs.append({"key": "target_release", "label": "Target Windows release",
@@ -381,7 +398,7 @@ async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], select
         company_id=int(agent["company_id"]), asset_id=agent.get("asset_id"), requested_by_user_id=user_id,
         inputs=inputs,
         payload_encrypted=encrypt_secret(json.dumps({"env": {"MYPORTAL_PATCH_PLAN": json.dumps(config)}})),
-        timeout_seconds=rmm_scripts.MAX_TIMEOUT_SECONDS if feature_upgrade else 7200,
+        timeout_seconds=rmm_scripts.MAX_TIMEOUT_SECONDS if feature_upgrade else JOB_TIMEOUT_SECONDS + allowance,
         expires_at=expires_at, run_source="patch", scheduled_for=scheduled_for)
     rmm_scripts.notify_agent(int(agent["id"]))
     return run_id
@@ -420,6 +437,13 @@ async def job_is_current(agent: Mapping[str, Any], job: Mapping[str, Any]) -> bo
             config["reboot_policy"] == next((stamp(p) for p in policies if p["kind"] == "windows"), None))
     except (ValueError, KeyError, TypeError):
         return False
+
+
+async def attach_scripts(agent: Mapping[str, Any], job: dict[str, Any]) -> None:
+    """Add the policies' pre and post scripts to a job that :func:`job_is_current`."""
+    config = json.loads(job["env"]["MYPORTAL_PATCH_PLAN"])
+    policies = [await repo.get_policy(int(item["id"])) for item in config.get("policies") or []]
+    await rmm_patch_scripts.attach(agent, [policy for policy in policies if policy], job)
 
 
 async def tick() -> None:

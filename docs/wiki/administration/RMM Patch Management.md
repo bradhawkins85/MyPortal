@@ -114,6 +114,53 @@ history as **Patch policy**. Failures return a failed run; successful installati
 is distinct from a completed restart. A run that times out may need review because
 an installer can continue outside the PowerShell process.
 
+## Pre and post scripts
+
+A policy can run your own scripts on each device as part of patching. In the policy
+editor's **Pre and post scripts** section, choose a script to run **Before patching**,
+one to run **After patching**, or both, then fill in their values. Apply migration
+**677** with the portal deployment; no new agent version is required.
+
+Scripts come from the **Scripts** library. The list shows PowerShell scripts that are
+enabled for Windows, run as System and have no associated files. A policy for every
+company can only use scripts in the `Common` folder. Values can include MyPortal
+variables such as `{{asset.name}}` or `{{company.variables.TenantId}}`, resolved for
+each device. Secrets are stored encrypted and are not copied when you duplicate a policy.
+
+- **The pre script** runs before the policy's updates. A script fails when it returns an
+  exit code other than 0, stops with an error, reaches its time limit or is no longer
+  available. Then **Skip this policy's updates** (the default) leaves them for the next
+  run, and **Install the updates anyway** carries on. Other policies in the same job are
+  not affected.
+- **The post script** runs after patching, even if patching or the pre script failed, so
+  it can start a service the pre script stopped. It runs before any restart MyPortal requests.
+- **Restarts**: if a post script fails, or a failed pre script skipped its updates,
+  MyPortal does not restart the device in that run and reconsiders it at the next one.
+- **Pending restarts**: when a restart is already pending and the policy's updates wait
+  for it, its scripts wait too.
+- **Time limits**: each script can run for 1–60 minutes. The time is added to the job's
+  two-hour limit, up to four hours in total. Jobs that target a Windows release keep their
+  four-hour limit. A job stopped at its limit, aborted or cut off by a shutdown cannot run
+  the post script.
+
+When several policies share a job, all their pre scripts run first, then the updates, then
+all their post scripts. Each policy runs its own scripts, so a script chosen in two policies
+runs twice. The job uses each script's latest synced content when the device collects it.
+Scripts do not run for updates or applications a technician installs by hand.
+
+Scripts can read these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MYPORTAL_PATCH_PHASE` | `pre` or `post` |
+| `MYPORTAL_PATCH_RESULT` | Post only, for the whole job: `success`, `failed`, or `skipped` when a failed pre script held back updates |
+| `MYPORTAL_PATCH_REBOOT_REQUIRED` | Post only: `true` or `false` |
+
+Script output, including `##myportal[asset.Name]=value` lines, appears in the patch job's
+output in **Scripts → Run history**. A failed script marks the run as failed. If you use
+application control, allow the script files the patch job creates under the RMM agent's
+working folder.
+
 ## Windows Update
 
 Select security, critical, rollup, general or definition updates and a deferral

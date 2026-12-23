@@ -1570,3 +1570,16 @@ body.patch-install-open { overflow: hidden; }
 }
 
 .rmm-detail .rmm-savebar { margin-left: 0; }
+
+/* Scripts a patch policy runs before and after patching. */
+.patch-script {
+  display: grid;
+  gap: var(--space-gap-base);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-gap-roomy);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 0.5rem);
+}
+.patch-script > .form-help { margin: 0; }
+.patch-script [hidden] { display: none; }
