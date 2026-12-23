@@ -1021,7 +1021,7 @@ the device's **Actions** menu on **Assets**:
 
 Super admins and technicians (helpdesk technicians with write access to assets) get a
 checkbox column at the far left of **Assets**. Tick devices, or use the header checkbox to
-select every row shown, then choose an action from **Bulk actions** in the page header:
+select every row on the page shown, then choose an action from **Bulk actions** in the page header:
 
 | Action | Applies to | How it runs |
 |---|---|---|

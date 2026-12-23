@@ -723,6 +723,8 @@ never repeated or skipped between pages. Row actions that reload the page
 should return to the same page, search and order. Copy
 `app/templates/admin/webhooks.html`, or `app/templates/admin/users.html` when
 rows have form actions.
+When columns show values worked out in Python, narrow the finished rows instead
+of the query, as `app/features/assets/list_view.py` does.
 
 #### Row and card action menus
 

@@ -3128,6 +3128,23 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   color: #fca5a5;
 }
 
+.asset-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-roomy);
+  margin-block: var(--space-gap-roomy);
+}
+
+.asset-list-bar .card__subtitle {
+  margin: 0;
+}
+
+.asset-list-bar__filters {
+  flex: 0 1 auto;
+}
+
 .asset-summary {
   display: grid;
   gap: var(--space-gap-roomy);
