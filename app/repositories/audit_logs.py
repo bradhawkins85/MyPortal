@@ -132,7 +132,7 @@ async def list_recent_by_entity(
         placeholders = ", ".join(["%s"] * len(batch))
         rows = await db.fetch_all(
             """
-            SELECT recent.*, u.email AS user_email
+            SELECT recent.*, u.email AS user_email, iu.email AS impersonator_email
             FROM (
                 SELECT al.*, ROW_NUMBER() OVER (
                     PARTITION BY al.entity_id ORDER BY al.created_at DESC, al.id DESC
@@ -143,6 +143,7 @@ async def list_recent_by_entity(
             + """)
             ) AS recent
             LEFT JOIN users AS u ON u.id = recent.user_id
+            LEFT JOIN users AS iu ON iu.id = recent.impersonator_user_id
             WHERE recent.entry_position <= %s
             ORDER BY recent.created_at DESC, recent.id DESC
             """,
