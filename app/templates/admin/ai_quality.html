@@ -24,7 +24,7 @@
         <input type="search" id="ai-quality-nav-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
       </div>
       {% set ai_quality_groups = [
-        ("Ratings", [("by-feature", "By feature", feature_groups | length)]),
+        ("Ratings", [("by-feature", "By feature", feature_groups | length), ("results", "Results", "")]),
         ("What MyPortal learned", [("learned-links", "Learned: links", learned_links | length),
                                    ("learned-lessons", "Learned: lessons", learned_lessons | length)]),
       ] %}
@@ -84,6 +84,34 @@
             </tr>
             {% else %}
             <tr><td colspan="8" class="table__empty">No AI output has been rated yet. Ratings appear here as people use 👍/👎 on AI content.</td></tr>
+            {% endfor %}
+          {% endcall %}
+        </div>
+      </section>
+
+      <section class="card card--panel ce-section" id="ai-quality-results" data-ae-section="results" aria-labelledby="ai-quality-results-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-quality-results-title">Results</h2>
+          <p class="card__subtitle">What people did with AI suggestions in the last 30 days, whether or not they rated them. Only counts are kept, never names or ticket text.</p>
+        </div></header>
+        <div class="ce-section__body">
+          {% set result_columns = [
+            {"key": "measure", "label": "Suggestion", "mobile_priority": "essential"},
+            {"key": "used_pct", "label": "Used", "sort_type": "number", "mobile_priority": "essential"},
+            {"key": "as_written", "label": "As suggested", "sort_type": "number"},
+            {"key": "edited", "label": "After changes", "sort_type": "number"},
+            {"key": "not_used", "label": "Not used", "sort_type": "number", "mobile_priority": "essential"},
+          ] %}
+          {{ table_toolbar("ai-quality-results-table", search=true, search_placeholder="Filter suggestions", columns=result_columns) }}
+          {% call data_table(result_columns, table_id="ai-quality-results-table", columns=result_columns, aria_label="What people did with AI suggestions") %}
+            {% for row in outcomes %}
+            <tr>
+              <td data-column-key="measure">{{ row.label }}</td>
+              <td data-column-key="used_pct" data-sort-value="{{ row.used_pct if row.used_pct is not none else -1 }}">{% if row.used_pct is not none %}{{ row.used_pct }}% of {{ row.total }}{% else %}Nothing yet{% endif %}</td>
+              <td data-column-key="as_written" data-sort-value="{{ row.used }}">{{ row.used }}</td>
+              <td data-column-key="edited" data-sort-value="{{ row.edited or 0 }}">{{ row.edited if row.edited is not none else "—" }}</td>
+              <td data-column-key="not_used" data-sort-value="{{ row.not_used }}">{{ row.not_used }}</td>
+            </tr>
             {% endfor %}
           {% endcall %}
         </div>

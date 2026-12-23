@@ -16,6 +16,17 @@
       </p>
     </header>
 
+    {% if about %}
+    <p class="agent-context" data-agent-about="{{ about.about }}">
+      <span>Asking about <strong>{{ about.label }}</strong></span>
+      <a class="button button--ghost button--small" href="/search">Ask about anything</a>
+    </p>
+    {% endif %}
+    <p class="agent-context" hidden data-agent-conversation>
+      <span>Your next message continues this conversation.</span>
+      <button type="button" class="button button--ghost button--small" data-agent-new-conversation>Start a new question</button>
+    </p>
+
     <form class="agent-panel__form" data-agent-form>
       <label class="agent-panel__label" for="agent-search-query">What are you looking for?</label>
       <div class="agent-panel__controls">
@@ -81,6 +92,10 @@
         <h3 class="agent-sources__heading" id="agent-actions-heading">Suggested actions</h3>
         <p class="agent-actions__help">Nothing changes until you confirm. Suggestions expire after 15 minutes.</p>
         <ul class="agent-actions__list" data-agent-action-list></ul>
+        <div class="agent-actions__all" hidden data-agent-all-actions>
+          <button type="button" class="button button--primary" data-agent-confirm-all>Confirm all</button>
+          <span role="status" data-agent-all-result></span>
+        </div>
       </article>
 
       <article class="agent-sources" hidden data-agent-sources>

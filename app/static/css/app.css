@@ -460,6 +460,78 @@ html {
   color: var(--hf-accent);
 }
 
+.find-box {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
+.find-box__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  width: min(42rem, 100%);
+  max-height: 75vh;
+  padding: var(--space-gap-roomy);
+}
+
+.find-box__bar {
+  display: flex;
+  gap: var(--space-gap-base);
+}
+
+.find-box__bar .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.find-box__status,
+.find-box__ask,
+.find-box__group {
+  margin: 0;
+}
+
+.find-box__results {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.find-box__group {
+  padding: var(--space-gap-base) var(--space-compact-inline) var(--space-gap-tight);
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.find-box__item {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-compact) var(--space-compact-inline);
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-copy);
+  text-decoration: none;
+}
+
+.find-box__item:hover,
+.find-box__item[aria-selected='true'] {
+  background: var(--hf-accent-soft);
+}
+
+.find-box__title {
+  overflow-wrap: anywhere;
+}
+
+.find-box__detail {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: 0.85rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-box__ask a {
+  color: var(--color-accent);
+}
+
 .menu__icon {
   width: 1.25rem;
   height: 1.25rem;
@@ -8599,6 +8671,10 @@ body:has(.stf-modal.is-visible) {
   padding-top: 0;
 }
 
+.profile-credential--plain {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .profile-credential__icon {
   width: 2rem;
   height: 2rem;
@@ -14401,6 +14477,38 @@ a.service-card__ai-icon:hover {
   font-size: 0.84rem;
 }
 
+.ticket-ai-writer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-gap-base);
+  margin-bottom: var(--space-gap-base);
+}
+.ticket-ai-writer__field { display: grid; gap: var(--space-gap-tight); }
+.ticket-ai-writer__menu { position: relative; }
+.ticket-ai-writer__menu > summary { list-style: none; cursor: pointer; }
+.ticket-ai-writer__menu > summary::-webkit-details-marker { display: none; }
+.ticket-ai-writer__panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  display: grid;
+  gap: var(--space-gap-tight);
+  min-width: 14rem;
+  padding: var(--space-gap-base);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--hf-shadow-md);
+  z-index: 20;
+}
+.ticket-ai-writer__panel .button { justify-content: flex-start; }
+.timeline__translation {
+  margin-top: var(--space-gap-tight);
+  padding: var(--space-gap-base);
+  border-left: 3px solid var(--color-border);
+  white-space: pre-wrap;
+}
 .ticket-reply-suggestion { padding: 0.65rem 0.8rem; border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 0.55rem; font-size: 0.84rem; }
 .ticket-reply-suggestion__status { margin: 0; }
 .ticket-reply-suggestion__status[hidden] { display: none; }
@@ -23958,6 +24066,35 @@ a.sch-item__company:focus-visible {
   color: var(--hf-success);
 }
 
+.ticket-help__result {
+  display: grid;
+  gap: var(--space-gap-tight);
+  font-size: 0.9rem;
+}
+
+.ticket-help__result[hidden] {
+  display: none;
+}
+
+.ticket-help__result p,
+.ticket-help__questions {
+  margin: 0;
+}
+
+.ticket-help__answer {
+  white-space: pre-line;
+}
+
+.ticket-help__result a {
+  margin-right: var(--space-gap-tight);
+  color: var(--hf-accent);
+  font-weight: 600;
+}
+
+.ticket-help__result .button {
+  justify-self: start;
+}
+
 
 /* ------------------------------------------------------------------ */
 /* User feedback widget (rating control in the feedback modal)         */
@@ -24216,6 +24353,30 @@ a.sch-item__company:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-gap-tight);
+}
+
+.llmu-costs__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-gap-roomy);
+}
+
+#llmu-costs-modal .modal__panel > .modal__footer {
+  margin: 0;
+}
+
+.llmu-costs__check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-roomy) 0;
+}
+
+.llmu-costs__prices caption {
+  caption-side: top;
+  color: var(--color-text-muted);
+  text-align: left;
+  padding-bottom: var(--space-gap-base);
 }
 
 .llmu-tier__select {
@@ -25218,6 +25379,27 @@ a.sch-item__company:focus-visible {
 }
 
 /* Agent: ticket actions waiting for the technician's confirmation. */
+.agent-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin: 0 0 var(--space-gap-base);
+}
+
+.agent-context[hidden],
+.agent-actions__all[hidden] {
+  display: none;
+}
+
+.agent-actions__all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+  margin-top: var(--space-gap-base);
+}
+
 .agent-actions__help {
   margin: 0 0 var(--space-gap-base);
   color: var(--color-text-muted);

@@ -1,0 +1,7 @@
+{
+  "guid": "214f401e-e673-402d-ae6a-ba8aee94d53e",
+  "occurred_at": "2026-12-22T19:47Z",
+  "change_type": "Feature",
+  "summary": "AI trials answer some real requests a second time with another model or other instructions, so you can compare the answers before you switch.",
+  "content_hash": "84ff92a69f06938bf825d78a22366c37a7c2710bc7f7e0af006de38b881c483e"
+}

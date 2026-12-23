@@ -1,73 +1,69 @@
-"""Ticket search must match each ticket with its own replies."""
+"""Searching tickets by the words in their replies."""
 
-import aiosqlite
+from __future__ import annotations
+
 import pytest
-import pytest_asyncio
 
-from app.repositories import tickets
+from app.repositories import tickets as repo
+from tests.migration_schema import FakeDatabase
 
-
-class _SqliteTickets:
-    """Run the repository's SQL against a real in-memory database."""
-
-    def __init__(self, conn):
-        self._conn = conn
-
-    @staticmethod
-    def is_sqlite() -> bool:
-        return True
-
-    async def fetch_all(self, sql, params=None):
-        cursor = await self._conn.execute(sql.replace("%s", "?"), params or ())
-        return [dict(row) for row in await cursor.fetchall()]
-
-    async def fetch_one(self, sql, params=None):
-        rows = await self.fetch_all(sql, params)
-        return rows[0] if rows else None
+pytestmark = pytest.mark.anyio
 
 
-@pytest_asyncio.fixture
-async def ticket_db(monkeypatch):
-    async with aiosqlite.connect(":memory:") as conn:
-        conn.row_factory = aiosqlite.Row
-        await conn.executescript(
-            """
-            CREATE TABLE tickets (
-                id INTEGER PRIMARY KEY, subject TEXT, description TEXT, external_reference TEXT,
-                ticket_number TEXT, merged_into_ticket_id INTEGER, updated_at TEXT
-            );
-            CREATE TABLE ticket_replies (id INTEGER PRIMARY KEY, ticket_id INTEGER, body TEXT);
-            INSERT INTO tickets (id, subject, description, ticket_number, updated_at) VALUES
-                (7, 'Printer jam', 'Paper is stuck', 'T-0007', '2026-01-01 00:00:00'),
-                (9, 'New laptop', 'Please order one', 'T-42', '2026-01-02 00:00:00');
-            INSERT INTO ticket_replies (id, ticket_id, body) VALUES
-                (1, 7, 'Replaced the wombat roller'),
-                (9, 9, 'Order placed, qz');
-            """
-        )
-        monkeypatch.setattr(tickets, "db", _SqliteTickets(conn))
-        yield
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
 
 
-@pytest.mark.asyncio
-async def test_search_finds_a_ticket_by_text_that_is_only_in_a_reply(ticket_db):
-    found = await tickets.list_tickets(search="wombat")
+@pytest.fixture
+def database(monkeypatch):
+    database = FakeDatabase()
+    database.is_sqlite = lambda: True
+    monkeypatch.setattr(repo, "db", database)
+    for number, subject in ((1, "Printer"), (2, "Email"), (3, "Phone")):
+        database.add("tickets", id=number, ticket_number=str(1000 + number), subject=subject, description="", status="open",
+                     requester_id=7, updated_at=f"2026-01-0{number}")
+    # Reply numbers match ticket numbers, as on a new installation.
+    database.add("ticket_replies", id=1, ticket_id=1, body="Thanks", is_internal=0)
+    database.add("ticket_replies", id=2, ticket_id=2, body="It was the router", is_internal=0)
+    database.add("ticket_replies", id=9, ticket_id=1, body="Replaced the toner", is_internal=0)
+    database.add("ticket_replies", id=10, ticket_id=3, body="Customer is difficult", is_internal=1)
+    return database
 
-    assert [ticket["id"] for ticket in found] == [7]
-    assert await tickets.count_tickets(search="wombat") == 1
+
+@pytest.mark.parametrize(("words", "expected"), [("router", [2]), ("toner", [1]), ("difficult", [3]), ("nothing", [])])
+async def test_staff_find_only_the_tickets_whose_replies_match(database, words, expected):
+    assert [ticket["id"] for ticket in await repo.list_tickets(search=words)] == expected
+    assert await repo.count_tickets(search=words) == len(expected)
 
 
-@pytest.mark.asyncio
-async def test_very_short_search_looks_at_subject_and_number_only(ticket_db):
-    assert [ticket["id"] for ticket in await tickets.list_tickets(search="42")] == [9]
-    assert await tickets.list_tickets(search="qz") == []
+async def test_customers_do_not_find_tickets_by_internal_notes(database):
+    found = {words: [ticket["id"] for ticket in await repo.list_tickets_for_user(7, search=words)] for words in ("toner", "difficult")}
+    assert found == {"toner": [1], "difficult": []}
 
 
-def test_mysql_search_names_the_ticket_table(monkeypatch):
-    monkeypatch.setattr(tickets, "db", type("Db", (), {"is_sqlite": staticmethod(lambda: False)}))
+async def test_company_wide_access_is_for_staff_only_without_a_company(database):
+    database.connection.execute("UPDATE tickets SET company_id = 5")
+    assert [ticket["id"] for ticket in await repo.list_tickets_in_companies(company_ids=None, search="difficult")] == [3]
+    assert await repo.count_tickets_in_companies(company_ids=None, search="difficult") == 1
+    assert await repo.list_tickets_in_companies(company_ids=[5], search="difficult") == []
+    assert await repo.count_tickets_in_companies(company_ids=[5], search="difficult") == 0
+    assert await repo.count_tickets_for_user(7, search="difficult") == 0
+
+
+async def test_very_short_search_looks_at_subject_and_number_only(database):
+    # "It" is in a reply on ticket 2, "03" only in the number of ticket 3.
+    assert await repo.list_tickets(search="It") == []
+    assert [ticket["id"] for ticket in await repo.list_tickets(search="03")] == [3]
+
+
+@pytest.mark.parametrize("public_replies_only", [False, True])
+def test_mysql_search_names_the_ticket_table_and_scopes_replies(monkeypatch, public_replies_only):
+    monkeypatch.setattr(repo, "db", type("Db", (), {"is_sqlite": staticmethod(lambda: False)}))
     where, params = [], []
 
-    tickets._append_ticket_search_filter(where, params, search="wombat")
+    repo._append_ticket_search_filter(where, params, search="wombat", public_replies_only=public_replies_only)
 
     assert where[0].startswith("tickets.id IN (SELECT hits.ticket_id FROM (")
+    assert ("tr_search.is_internal = 0" in where[0]) is public_replies_only
     assert params == ["+wombat*", "+wombat*"]

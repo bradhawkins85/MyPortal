@@ -17,10 +17,11 @@ from typing import Any
 import qrcode
 from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.responses import JSONResponse
 
 from app.api.dependencies.auth import get_current_user
+from app.core.logging import log_error
 from app.repositories import forms as forms_repo
 from app.repositories import companies as companies_repo
 from app.schemas.forms import (
@@ -32,7 +33,7 @@ from app.schemas.forms import (
     FormFieldUpdate,
     FormUpdate,
 )
-from app.services import custom_forms
+from app.services import custom_forms, form_fill
 from app.services.custom_forms import CONFIG_TYPES, FILE_TYPES, FormValidationError, OPTION_TYPES
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.security.flash import flash_redirect
@@ -426,20 +427,45 @@ async def save_custom_form_page(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/forms/{slug}/submit")
-async def api_submit_form(
-    slug: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
-):
+async def _available_form(slug: str, user: dict[str, Any]) -> dict[str, Any]:
     form = await forms_repo.get_form_by_slug(slug)
     if not form or not form.get("active"):
         raise HTTPException(status_code=404, detail="Form not found.")
-    user_id = int(user["id"])
     if not await forms_repo.can_access_form(
-        form["id"], user_id, is_super_admin=bool(user.get("is_super_admin"))
+        form["id"], int(user["id"]), is_super_admin=bool(user.get("is_super_admin"))
     ):
         raise HTTPException(
             status_code=403, detail="You do not have access to this form."
         )
+    return form
+
+
+class FormFillRequest(BaseModel):
+    text: str = Field(min_length=10, max_length=3000)
+
+
+@router.post("/api/forms/{slug}/fill", summary="Suggest answers to a form from a description")
+async def api_fill_form(
+    slug: str, payload: FormFillRequest, user: dict[str, Any] = Depends(get_current_user)
+):
+    """Answers by field id. Nothing is saved or submitted."""
+
+    form = await _available_form(slug, user)
+    try:
+        answers = await form_fill.suggest_answers(
+            form, await forms_repo.list_fields(form["id"]), payload.text, user
+        )
+    except Exception as exc:
+        log_error("Form answers could not be suggested", form_id=form["id"], error=str(exc))
+        raise HTTPException(status_code=503, detail="The form could not be filled in right now.") from exc
+    return {"answers": answers}
+
+
+@router.post("/forms/{slug}/submit")
+async def api_submit_form(
+    slug: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+):
+    form = await _available_form(slug, user)
     return await _submit_form_request(form, request, user)
 
 

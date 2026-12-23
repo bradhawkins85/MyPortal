@@ -108,6 +108,7 @@ def _append_ticket_search_filter(
     search: str | None,
     column_prefix: str = "",
     include_external_reference: bool = True,
+    public_replies_only: bool = False,
 ) -> None:
     mode, value = _prepare_ticket_search_term(search)
     if not mode or value is None:
@@ -117,6 +118,8 @@ def _append_ticket_search_filter(
     # are compared with must always name its table: a bare ``id`` inside one
     # that reads ticket_replies would mean the reply's ID.
     ticket_id = f"{column_prefix}id" if column_prefix else "tickets.id"
+    # Whoever may not read internal notes must not find a ticket by them either.
+    reply_scope = "AND tr_search.is_internal = 0 " if public_replies_only else ""
 
     if mode == "fulltext":
         searchable_columns = ["ts.subject", "ts.description"]
@@ -130,7 +133,7 @@ def _append_ticket_search_filter(
             f"WHERE MATCH ({', '.join(searchable_columns)}) AGAINST (%s IN BOOLEAN MODE)"
             " UNION "
             "SELECT tr_search.ticket_id FROM ticket_replies AS tr_search "
-            "WHERE MATCH (tr_search.body) AGAINST (%s IN BOOLEAN MODE)"
+            f"WHERE MATCH (tr_search.body) AGAINST (%s IN BOOLEAN MODE) {reply_scope}"
             ") AS hits)"  # nosec B608
         )
         params.extend([value, value])
@@ -151,7 +154,7 @@ def _append_ticket_search_filter(
         like_clause.append(
             "EXISTS ("
             "SELECT 1 FROM ticket_replies AS tr_search "
-            f"WHERE tr_search.ticket_id = {ticket_id} "
+            f"WHERE tr_search.ticket_id = {ticket_id} {reply_scope}"
             "AND LOWER(COALESCE(tr_search.body, '')) LIKE LOWER(%s)"
             ")"  # nosec B608
         )
@@ -182,6 +185,7 @@ def _build_ticket_search_clause(
     search: str | None,
     column_prefix: str = "",
     include_external_reference: bool = True,
+    public_replies_only: bool = False,
 ) -> tuple[str, list[Any]]:
     where: list[str] = []
     params: list[Any] = []
@@ -191,6 +195,7 @@ def _build_ticket_search_clause(
         search=search,
         column_prefix=column_prefix,
         include_external_reference=include_external_reference,
+        public_replies_only=public_replies_only,
     )
     if not where:
         return "1=1", []
@@ -767,6 +772,7 @@ async def list_tickets_for_user(
         search=search,
         column_prefix="t.",
         include_external_reference=True,
+        public_replies_only=True,
     )
 
     where_clauses = ["t.merged_into_ticket_id IS NULL", f"({search_clause})", "%s > 0"]
@@ -844,6 +850,7 @@ async def list_tickets_in_companies(
         search=search,
         column_prefix="t.",
         include_external_reference=True,
+        public_replies_only=company_ids is not None,
     )
 
     where_clauses = ["t.merged_into_ticket_id IS NULL", f"({search_clause})"]
@@ -895,6 +902,7 @@ async def count_tickets_in_companies(
         search=search,
         column_prefix="t.",
         include_external_reference=True,
+        public_replies_only=company_ids is not None,
     )
 
     where_clauses = ["t.merged_into_ticket_id IS NULL", f"({search_clause})"]
@@ -937,6 +945,7 @@ async def count_tickets_for_user(
         search=search,
         column_prefix="t.",
         include_external_reference=True,
+        public_replies_only=True,
     )
 
     where_clauses = ["t.merged_into_ticket_id IS NULL", f"({search_clause})", "%s > 0"]

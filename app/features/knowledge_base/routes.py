@@ -282,6 +282,40 @@ async def admin_edit_knowledge_base_article_page(request: Request, slug: str):
 __all__ = ["router"]
 
 
+@router.post("/admin/call-recordings/{recording_id:int}/kb-draft", response_class=HTMLResponse,
+             summary="Draft a knowledge base article from a phone call")
+async def draft_article_from_call(recording_id: int, request: Request):
+    """Have the language model draft an unpublished article from the call, then open it."""
+
+    from urllib.parse import quote
+
+    from app.repositories import call_recordings as calls_repo
+    from app.security.flash import flash_redirect
+    from app.services import kb_drafts
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    recording = await calls_repo.get_call_recording_by_id(recording_id)
+    if not recording:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Call not found")
+    try:
+        result = await kb_drafts.draft_from_call(recording, user_id=current_user.get("id"))
+    except kb_drafts.DraftError as exc:
+        return flash_redirect("/admin/call-recordings", str(exc), "error")
+    except Exception as exc:  # noqa: BLE001 - never show provider details
+        log_error("Knowledge base draft failed", recording_id=recording_id, error=str(exc))
+        return flash_redirect("/admin/call-recordings", "Could not draft an article from this call.", "error")
+    if result["created"]:
+        await audit_service.record(action="knowledge_base.draft_from_call", request=request,
+                                   user_id=current_user.get("id"), entity_type="call_recording", entity_id=recording_id,
+                                   metadata={"slug": result["slug"]})
+    message = ("Drafted an unpublished article. Review every step, then publish it." if result["created"]
+               else "This call already has a draft article.")
+    return flash_redirect(f"/admin/knowledge-base/articles/{quote(result['slug'])}", message,
+                          "success" if result["created"] else "info")
+
+
 @router.post("/admin/tickets/{ticket_id:int}/kb-draft", response_class=HTMLResponse,
              summary="Draft a knowledge base article from a ticket")
 async def draft_article_from_ticket(ticket_id: int, request: Request):

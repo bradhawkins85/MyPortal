@@ -58,6 +58,11 @@ def _get(monkeypatch, rows, overview, links=(), lessons=(), trends=None):
         return dict(trends or {})
 
     monkeypatch.setattr(quality_repo, "helpful_trend_by_feature", fake_trends)
+
+    async def fake_outcome_counts(*, since):
+        return {("ticket_reply_suggestions", ""): {"used": 2, "edited": 1, "not_used": 1}}
+
+    monkeypatch.setattr(quality_repo, "outcome_counts", fake_outcome_counts)
     monkeypatch.setattr(quality_repo, "learned_links", fake_learned_links)
     monkeypatch.setattr(quality_repo, "list_lessons", fake_list_lessons)
     monkeypatch.setattr(main_module.session_manager, "load_session", fake_load_session)
@@ -293,3 +298,10 @@ async def test_lesson_routes_require_super_admin(lesson_routes, monkeypatch):
         _FormRequest({"feature": "ticket_ai_summary", "reason": "incomplete"}))
     assert response.headers["location"] == "/login"
     assert lesson_routes["ignored"] == []
+
+
+def test_results_show_what_people_did_with_suggestions(monkeypatch):
+    html = _get(monkeypatch, [], {"ratings_since": 0, "helpful_pct": None, "features_rated": 0}).text
+    assert 'id="ai-quality-results"' in html
+    assert "75% of 4" in html
+    assert "Nothing yet" in html

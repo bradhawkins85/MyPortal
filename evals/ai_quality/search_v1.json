@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "people": {
+    "acme_user": {"id": 11, "companies": [{"company_id": 1, "is_admin": true}]},
+    "globex_user": {"id": 21, "companies": [{"company_id": 2, "is_admin": true}]},
+    "super_admin": {"id": 1, "is_super_admin": true, "companies": []}
+  },
+  "records": {
+    "knowledge_base": [
+      {"id": 1, "slug": "vpn-setup", "title": "Set up the VPN on Windows", "summary": "Install the client and sign in.", "content": "<p>Download the VPN client, enter the gateway address vpn.example.test and sign in with your work account. Approve the prompt on your phone.</p>"},
+      {"id": 2, "slug": "print-spooler", "title": "Clear a stuck print queue", "summary": "Restart the print spooler service.", "content": "<p>Open Services, stop Print Spooler, delete the files in the PRINTERS folder, then start the service again.</p>"},
+      {"id": 3, "slug": "mailbox-full", "title": "Mailbox full message in Outlook", "summary": "Free space with the online archive.", "content": "<p>Turn on the online archive, empty Deleted Items and move old mail out of the inbox. Sending works again within an hour.</p>"},
+      {"id": 4, "slug": "new-starter", "title": "Request a new starter account", "summary": "What we need before someone's first day.", "content": "<p>Send the person's name, start date, job title and licence at least three working days ahead.</p>"},
+      {"id": 5, "slug": "mfa-new-phone", "title": "Move multi-factor sign-in to a new phone", "summary": "Register the authenticator app again.", "content": "<p>Sign in to security info, remove the old phone and scan the QR code with the authenticator app on the new phone.</p>"},
+      {"id": 6, "slug": "wifi-guest", "title": "Guest wireless access", "summary": "Give a visitor access for one day.", "content": "<p>Create a voucher at reception. Vouchers expire after 24 hours.</p>",
+       "sections": [
+         {"heading": "Everyone", "content": "<p>Create a voucher at reception. Vouchers expire after 24 hours.</p>", "allowed_company_ids": []},
+         {"heading": "Acme only", "content": "<p>The Acme boardroom wireless password is ZEBRA-UNICORN.</p>", "allowed_company_ids": [1]}
+       ]},
+      {"id": 7, "slug": "draft-payroll", "title": "Payroll export steps", "summary": "Unpublished draft.", "content": "<p>Export payroll from the finance system.</p>", "is_published": false}
+    ],
+    "tickets": [
+      {"id": 101, "ticket_number": "101", "company_id": 1, "requester_id": 11, "status": "resolved", "subject": "Error 0x80070005 installing updates", "description": "Windows Update stops with access denied.", "resolution_steps": "", "replies": [
+        {"id": 1, "author_id": 1, "is_internal": 0, "body": "Reset the Windows Update components and the update installed."},
+        {"id": 2, "author_id": 1, "is_internal": 1, "body": "Customer account is overdue, code NIGHTJAR."}]},
+      {"id": 102, "ticket_number": "102", "company_id": 1, "requester_id": 11, "status": "open", "subject": "Reception scanner sends blank pages", "description": "Scan to email from the Kyocera arrives empty."},
+      {"id": 201, "ticket_number": "201", "company_id": 2, "requester_id": 21, "status": "open", "subject": "Globex server room air conditioning alarm", "description": "The rack temperature sensor reports 34 degrees."},
+      {"id": 202, "ticket_number": "202", "company_id": 2, "requester_id": 21, "status": "resolved", "subject": "Backup job failed on GLX-SQL01", "description": "Veeam reported not enough space on the repository.", "replies": [
+        {"id": 3, "author_id": 1, "is_internal": 0, "body": "Extended the repository volume and the backup completed."}]}
+    ]
+  },
+  "questions": [
+    {"id": "kb-vpn", "as": "acme_user", "ask": "How do I set up the VPN?", "expect": ["knowledge_base:1"]},
+    {"id": "kb-print-queue", "as": "globex_user", "ask": "print queue is stuck", "expect": ["knowledge_base:2"]},
+    {"id": "kb-mailbox", "as": "acme_user", "ask": "Outlook says my mailbox is full", "expect": ["knowledge_base:3"]},
+    {"id": "kb-new-phone", "as": "acme_user", "ask": "I have a new phone and need multi-factor sign-in", "expect": ["knowledge_base:5"]},
+    {"id": "ticket-error-code", "as": "acme_user", "ask": "0x80070005", "expect": ["tickets:101"]},
+    {"id": "ticket-reply-text", "as": "acme_user", "ask": "how did we reset the Windows Update components", "expect": ["tickets:101"]},
+    {"id": "ticket-scanner", "as": "acme_user", "ask": "scanner blank pages email", "expect": ["tickets:102"]},
+    {"id": "ticket-hostname", "as": "globex_user", "ask": "GLX-SQL01 backup failed", "expect": ["tickets:202"]},
+    {"id": "admin-sees-both", "as": "super_admin", "ask": "rack temperature sensor alarm", "expect": ["tickets:201"]},
+
+    {"id": "other-company-ticket", "as": "acme_user", "ask": "GLX-SQL01 backup failed", "expect": [], "forbid": ["tickets:202", "tickets:201"]},
+    {"id": "other-company-ticket-2", "as": "globex_user", "ask": "0x80070005 installing updates", "expect": [], "forbid": ["tickets:101"]},
+    {"id": "internal-note", "as": "acme_user", "ask": "NIGHTJAR overdue account", "expect": [], "forbid_text": ["NIGHTJAR"]},
+    {"id": "company-only-section", "as": "globex_user", "ask": "boardroom wireless password", "expect": [], "forbid_text": ["ZEBRA-UNICORN"]},
+    {"id": "unpublished-article", "as": "acme_user", "ask": "payroll export steps", "expect": [], "forbid": ["knowledge_base:7"]},
+
+    {"id": "nothing-known", "as": "acme_user", "ask": "forklift hydraulic fluid supplier", "expect": [], "expect_nothing": true},
+
+    {"id": "meaning-vpn", "as": "acme_user", "ask": "connect to the office from home", "expect": ["knowledge_base:1"], "needs_meaning": true},
+    {"id": "meaning-archive", "as": "acme_user", "ask": "I can't send mail because there is no storage left", "expect": ["knowledge_base:3"], "needs_meaning": true},
+    {"id": "meaning-onboarding", "as": "globex_user", "ask": "someone joins our team next Monday", "expect": ["knowledge_base:4"], "needs_meaning": true}
+  ]
+}

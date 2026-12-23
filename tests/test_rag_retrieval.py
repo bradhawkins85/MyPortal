@@ -3,14 +3,16 @@ from app.services import rag_retrieval
 
 def test_profile_extracts_entities_and_expands_domain_terms():
     profile = rag_retrieval._profile_query(
-        "CMOS batteries purchase Trello card Brad Hawkins created 24425 Jimmi Nolan eBay"
+        "CMOS batteries purchase message Brad Hawkins created 24425 Jimmi Nolan eBay",
+        [["cmos", "rtc battery"], ["ebay", "online listing"], ["printer", "copier"]],
     )
 
     assert "24425" in profile.entities["ids"]
     assert "Brad Hawkins" in profile.entities["names"]
     assert "Jimmi Nolan" in profile.entities["names"]
     assert "rtc battery" in profile.expanded
-    assert "board" in profile.expanded
+    assert "online listing" in profile.expanded
+    assert "copier" not in profile.expanded
     assert "created" not in profile.tokens
     assert "Support Ticket" in profile.intents
     assert "Chat" in profile.intents
@@ -33,23 +35,19 @@ def test_hybrid_score_prefers_exact_entities_over_semantic_neighbour():
         "source_type": "knowledge_base",
         "chunk_text": "Lenovo ThinkPad touchpad mouse dock sleeve troubleshooting guide.",
     }
-    metadata = {
-        1: {
-            "ticket": 24425,
-            "author": "Brad Hawkins",
-            "keywords": ["CMOS", "battery", "ebay"],
-        },
-        2: {},
+    relevant["metadata_json"] = {
+        "ticket": 24425,
+        "author": "Brad Hawkins",
+        "keywords": ["CMOS", "battery", "ebay"],
     }
+    passages = rag_retrieval._load_passages([relevant, irrelevant])
 
-    scores = rag_retrieval._bm25_scores(
-        [relevant, irrelevant], profile.tokens, metadata
-    )
+    scores = rag_retrieval._bm25_scores(passages, profile.tokens)
 
     assert scores[1] > scores.get(2, 0)
     assert rag_retrieval._metadata_boost(
-        profile, relevant, metadata[1]
-    ) > rag_retrieval._metadata_boost(profile, irrelevant, metadata[2])
+        profile, passages[1]
+    ) > rag_retrieval._metadata_boost(profile, passages[2])
 
 
 def test_group_duplicate_candidates_exposes_duplicates_without_repeating_snippets():
@@ -112,7 +110,7 @@ def test_retrieve_candidates_demotes_other_company_evidence_in_stored_score(monk
         return rows if source_types == ["tickets"] else []
 
     monkeypatch.setattr(rag_retrieval.rag_repo, "list_active_chunks", fake_chunks)
-    monkeypatch.setattr(rag_retrieval, "embed_text", AsyncMock(return_value=[1.0, 0.0]))
+    monkeypatch.setattr(rag_retrieval, "embed_query", AsyncMock(return_value=[1.0, 0.0]))
     monkeypatch.setattr(
         rag_retrieval, "can_access_current_candidate", AsyncMock(return_value=True)
     )
@@ -176,7 +174,7 @@ def _patch_prefilter(monkeypatch, rows_by_id, vector_pages, lexical_ids=()):
     monkeypatch.setattr(vector_index, "lexical_chunk_ids", lexical)
     monkeypatch.setattr(rag_retrieval.rag_repo, "list_active_chunks_by_ids", by_ids)
     monkeypatch.setattr(rag_retrieval.rag_repo, "list_active_chunks", full_scan)
-    monkeypatch.setattr(rag_retrieval, "embed_text", AsyncMock(return_value=[1.0, 0.0]))
+    monkeypatch.setattr(rag_retrieval, "embed_query", AsyncMock(return_value=[1.0, 0.0]))
     return calls
 
 
@@ -286,7 +284,7 @@ def _retrieve_kb(monkeypatch, lessons):
         return [_kb_row()] if source_types == ["knowledge_base"] else []
 
     monkeypatch.setattr(rag_retrieval.rag_repo, "list_active_chunks", fake_chunks)
-    monkeypatch.setattr(rag_retrieval, "embed_text", AsyncMock(return_value=[1.0, 0.0]))
+    monkeypatch.setattr(rag_retrieval, "embed_query", AsyncMock(return_value=[1.0, 0.0]))
     monkeypatch.setattr(rag_retrieval, "can_access_current_candidate", AsyncMock(return_value=True))
     if isinstance(lessons, Exception):
         async def broken(*, since=None):

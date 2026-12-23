@@ -38,8 +38,14 @@ def _display_name(user: Mapping[str, Any] | None, fallback: str = "Support") -> 
     return full_name or str(user.get("display_name") or user.get("email") or fallback)
 
 
-async def create_ticket_from_chat(room_id: int, *, actor: Mapping[str, Any]) -> dict[str, Any]:
-    """Create and link a helpdesk ticket from a chat room transcript."""
+async def create_ticket_from_chat(
+    room_id: int, *, actor: Mapping[str, Any] | None, subject: str | None = None, summary: str | None = None
+) -> dict[str, Any]:
+    """Create and link a helpdesk ticket from a chat room transcript.
+
+    ``actor`` is ``None`` when the chat assistant logs it; it then also gives a
+    ``subject`` and a ``summary`` to put above the transcript.
+    """
 
     room = await chat_repo.get_room(room_id)
     if not room:
@@ -59,6 +65,7 @@ async def create_ticket_from_chat(room_id: int, *, actor: Mapping[str, Any]) -> 
 
     messages = await chat_repo.get_messages(room_id, limit=1000)
     transcript_lines: list[str] = [
+        *([summary, ""] if summary else []),
         f"Ticket created from chat #{room_id}.",
         "",
         "Chat transcript:",
@@ -72,7 +79,7 @@ async def create_ticket_from_chat(room_id: int, *, actor: Mapping[str, Any]) -> 
 
     status_value = await tickets_service.resolve_status_or_default(None)
     ticket = await tickets_service.create_ticket(
-        subject=f"Chat: {room.get('subject') or f'Room {room_id}'}"[:255],
+        subject=(subject or f"Chat: {room.get('subject') or f'Room {room_id}'}")[:255],
         description="\n".join(transcript_lines),
         requester_id=requester_id,
         company_id=room.get("company_id"),
@@ -89,7 +96,7 @@ async def create_ticket_from_chat(room_id: int, *, actor: Mapping[str, Any]) -> 
     await chat_repo.update_room(room_id, linked_ticket_id=ticket_id, updated_at=_utcnow_naive())
 
     await link_chat_ticket(room_id=room_id, ticket_id=ticket_id, sync_direction="ticket_created")
-    await tickets_service.emit_ticket_updated_event(ticket_id, actor_type="technician", actor=actor)
+    await tickets_service.emit_ticket_updated_event(ticket_id, actor_type="technician" if actor else "system", actor=actor)
     log_info("Created ticket from chat", room_id=room_id, ticket_id=ticket_id)
     return ticket
 

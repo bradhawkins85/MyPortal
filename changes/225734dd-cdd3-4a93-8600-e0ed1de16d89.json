@@ -1,0 +1,7 @@
+{
+  "guid": "225734dd-cdd3-4a93-8600-e0ed1de16d89",
+  "occurred_at": "2026-12-22T14:22Z",
+  "change_type": "Security",
+  "summary": "The AI Agent now checks access to every related record before using it, so naming another company's ticket reveals nothing.",
+  "content_hash": "094bb603313f470ae2f0b0a338b7eaf041b20cd2061c8bd9f073324839c92bd0"
+}

@@ -1,0 +1,7 @@
+{
+  "guid": "677e5f08-6e40-4df5-8cb2-1fcc893c2364",
+  "occurred_at": "2026-12-22T22:52Z",
+  "change_type": "Fix",
+  "summary": "Running database migrations by hand uses the port set in DB_PORT.",
+  "content_hash": "1014db1be9bf9cfb2b5385b4d9fb3be3facad9e08716bd63275e99fe539ff3cc"
+}

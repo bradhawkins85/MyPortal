@@ -1,0 +1,7 @@
+{
+  "guid": "37e4fcc7-54b6-40ef-869a-08525077aecf",
+  "occurred_at": "2026-12-22T23:24Z",
+  "change_type": "Fix",
+  "summary": "Automations that start on \"Ticket closed\" now run when a ticket is closed. Before, this trigger never ran.",
+  "content_hash": "9d1f0acabd0188e69aefa2bec2b606f5e85496e4fb2dfc0f6231d995d6f7a672"
+}

@@ -12,7 +12,7 @@ from app.core.logging import log_error, log_info
 from app.repositories import ai_consent as ai_consent_repo
 from app.repositories import rag_index as rag_repo
 from app.repositories import users as user_repo
-from app.services import ai_consent, rag_outbox
+from app.services import ai_consent, ai_trials, rag_outbox
 
 
 async def purge_user_from_rag_index(user_id: int) -> dict[str, int]:
@@ -82,6 +82,10 @@ async def set_user_ai_opt_out(
             await purge_user_from_rag_index(user_id)
         except Exception as exc:  # pragma: no cover - the opt-out itself is saved
             log_error("Failed to purge opted-out user from the AI index", user_id=user_id, error=str(exc))
+        try:
+            await ai_trials.forget_text()
+        except Exception as exc:  # pragma: no cover - the opt-out itself is saved
+            log_error("Failed to remove AI trial text after an opt-out", user_id=user_id, error=str(exc))
     return updated
 
 

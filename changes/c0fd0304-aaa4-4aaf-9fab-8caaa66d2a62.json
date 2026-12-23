@@ -1,0 +1,7 @@
+{
+  "guid": "c0fd0304-aaa4-4aaf-9fab-8caaa66d2a62",
+  "occurred_at": "2026-12-22T18:41Z",
+  "change_type": "Fix",
+  "summary": "AI summaries, tags, triage and resolution steps that were waiting or running when MyPortal restarted are now picked up again instead of being lost or stuck on Queued.",
+  "content_hash": "8e38cf5ac0ac9543827733300960d75a88296a94f180703252db6c8796c33951"
+}

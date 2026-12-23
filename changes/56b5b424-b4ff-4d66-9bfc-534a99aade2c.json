@@ -1,0 +1,7 @@
+{
+  "guid": "56b5b424-b4ff-4d66-9bfc-534a99aade2c",
+  "occurred_at": "2026-12-22T23:34Z",
+  "change_type": "Fix",
+  "summary": "Automations that start on \"Webhook delivered\" now run when a webhook is delivered. Before, this trigger never ran.",
+  "content_hash": "d4552a4b2704ec7d92e59196255aa8c9b5cbc0686d088b189e19223864d2eb80"
+}

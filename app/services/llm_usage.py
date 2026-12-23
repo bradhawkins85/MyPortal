@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextvars
 import math
 import sys
+from importlib import import_module
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable, Mapping
@@ -43,6 +44,7 @@ class LLMFeature:
 UNATTRIBUTED_FEATURE = "other"
 DIRECT_LLM_FEATURE = "app.services.modules._invoke_ollama"
 SPEECH_TRANSCRIPTION_FEATURE = "speech_transcription"
+TRIAL_FEATURE = "model_trials"
 
 # Every MyPortal function that sends requests to the LLM. ``callers`` are the
 # (module, function) frames that identify the feature on the call stack;
@@ -120,6 +122,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.agent_actions", "propose"),),
     ),
     LLMFeature(
+        "agent_lookups", "Agent live figures",
+        "Chooses which counts and lists to look up when someone asks the Agent for current figures.",
+        callers=(("app.services.agent_lookups", "run"), ("app.services.agent_lookups", "_choose")),
+    ),
+    LLMFeature(
         "ticket_sentiment", "Customer mood",
         "Reads the latest customer reply on open tickets for the at-risk tickets queue.",
         callers=(("app.services.ticket_risk", "check_sentiment"),),
@@ -130,9 +137,54 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.report_summaries", "write_summary"),),
     ),
     LLMFeature(
+        "automation_drafts", "Automation drafts",
+        "Fills in the automation editor from a plain-English description.",
+        callers=(("app.services.automation_draft", "write"),),
+    ),
+    LLMFeature(
+        "rmm_script_drafts", "Script drafts",
+        "Writes a first draft of an RMM script from a description.",
+        callers=(("app.services.rmm_script_draft", "write"),),
+    ),
+    LLMFeature(
+        "form_fill", "Filling in forms",
+        "Fills in a custom form from what someone writes in their own words.",
+        callers=(("app.services.form_fill", "suggest_answers"),),
+    ),
+    LLMFeature(
+        "ticket_history_notes", "Notes on long tickets",
+        "Keeps short notes on a long ticket's older replies so its summary doesn't forget them.",
+        callers=(("app.services.ticket_history", "for_ticket"),),
+    ),
+    LLMFeature(
+        "ticket_files", "Files on tickets",
+        "Reads error messages in screenshots attached to tickets.",
+        callers=(("app.services.ticket_files", "_describe"),),
+    ),
+    LLMFeature(
+        "chat_assistant", "Chat assistant",
+        "Answers customers in chat from the knowledge base, asks for missing details and logs a ticket.",
+        callers=(("app.services.chat_assistant", "reply_to"),),
+    ),
+    LLMFeature(
+        "ticket_form_help", "Help while writing a request",
+        "Answers a customer's draft request from the knowledge base, points to the right form and asks for missing details.",
+        callers=(("app.services.ticket_form_help", "help_with_draft"),),
+    ),
+    LLMFeature(
+        "ai_insights", "AI Insights reports",
+        "Writes the reports on the AI Insights page and the ones scheduled for every day or week.",
+        callers=(("app.services.ai_insights.core", "write"),),
+    ),
+    LLMFeature(
         "ticket_reply_suggestions", "Ticket reply suggestions",
         "Drafts suggested replies for technicians.",
         callers=(("app.services.ticket_reply_suggestions", "suggest_reply"),),
+    ),
+    LLMFeature(
+        "ticket_writing", "Rewriting and translation",
+        "Makes a technician's reply clearer or shorter, and translates ticket messages.",
+        callers=(("app.services.ticket_writing", "rewrite"),),
     ),
     LLMFeature(
         "ai_rename_ticket", "AI rename ticket",
@@ -192,6 +244,21 @@ FEATURES: tuple[LLMFeature, ...] = (
         ),
     ),
     LLMFeature(
+        "call_participants", "Caller names",
+        "Reads the names people give at the start of a recorded call.",
+        callers=(("app.services.call_participants", "extract_participant_names"),),
+    ),
+    LLMFeature(
+        "ai_ticket_matching", "Call and booking ticket matching",
+        "Finds the ticket a recorded call or booking is about.",
+        callers=(("app.services.ai_ticket_matching", "_ask_ai"),),
+    ),
+    LLMFeature(
+        "kb_drafts", "Knowledge base drafts",
+        "Drafts a knowledge base article from resolved tickets.",
+        callers=(("app.services.kb_drafts", "_generate"),),
+    ),
+    LLMFeature(
         SPEECH_TRANSCRIPTION_FEATURE, "Speech transcription",
         "Transcribes call recordings, ticket voicemail attachments and voice monitor calls.",
     ),
@@ -226,6 +293,15 @@ FEATURES: tuple[LLMFeature, ...] = (
         callers=(("app.services.rag_index", "embed_text"),),
     ),
     LLMFeature(
+        "rag_rerank", "Search result reranking",
+        "Puts the best search results first before the Agent answers.",
+        callers=(("app.services.rag_retrieval", "_rerank"),),
+    ),
+    LLMFeature(
+        "agent_follow_up", "Agent follow-up questions",
+        "Rewrites a follow-up in the Agent as a complete question before searching.",
+    ),
+    LLMFeature(
         "reporting_ai_query", "Reporting AI query",
         "Builds report queries from plain-English questions.",
         callers=(
@@ -237,6 +313,11 @@ FEATURES: tuple[LLMFeature, ...] = (
         "matrix_waiting_assistant", "Chat waiting assistant",
         "Replies to customers waiting in Matrix chat.",
         callers=(("app.services.matrix_ai_waiting_assistant", "_ollama_generate"),),
+    ),
+    LLMFeature(
+        TRIAL_FEATURE, "Trials",
+        "Answers some requests a second time with another model or other instructions, to compare them.",
+        callers=(("app.services.ai_trials", "_run"),),
     ),
 )
 
@@ -292,10 +373,10 @@ def infer_feature_from_stack() -> str | None:
                 return key
         infrastructure = module in {
             __name__, "app.services.module_dispatch",
-            "app.services.module_runtime",
+            "app.services.module_runtime", "app.services.ai_json", "app.services.llm_queue",
         } or (module == "app.services.modules" and names[0] in {
             "trigger_module", "_invoke_ollama", "_invoke_ollama_once",
-            "invoke_llm_with_settings",
+            "_send_ai_request", "_ask_ai_action", "invoke_llm_with_settings",
         })
         if fallback is None and module.startswith("app.") and not infrastructure:
             fallback = f"{module}.{names[0]}"
@@ -478,15 +559,19 @@ def _share(part: int, whole: int) -> float:
 async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
     """Aggregate usage for the inclusive UTC date range."""
 
+    llm_costs = import_module("app.services.llm_costs")
+
     start = datetime.combine(start_date, time.min)
     end = datetime.combine(end_date + timedelta(days=1), time.min)
     totals = await usage_repo.summarise(start, end)
     feature_rows = await usage_repo.usage_by_feature(start, end)
     model_rows = await usage_repo.usage_by_model(start, end)
     day_rows = await usage_repo.usage_by_day(start, end)
+    price_list = await llm_costs.prices()
 
     total_tokens = totals["input_tokens"] + totals["output_tokens"]
     totals["total_tokens"] = total_tokens
+    totals["cost"] = llm_costs.cost_of(model_rows, price_list)
 
     legacy_rows = [row for row in feature_rows if not _usable_feature(row["feature"])]
     used = {row["feature"]: row for row in feature_rows if _usable_feature(row["feature"])}
@@ -507,7 +592,10 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
         feature = FEATURES_BY_KEY.get(key)
         tokens = row["input_tokens"] + row["output_tokens"]
         features.append({
-            **row,
+            **{name: value for name, value in row.items() if name != "tokens_by_model"},
+            "average_ms": row.get("average_ms"),
+            "slowest_ms": row.get("slowest_ms"),
+            "cost": llm_costs.cost_of(row.get("tokens_by_model", []), price_list),
             "feature": key,
             "models": row.get("models", []),
             "label": feature_label(key),
@@ -526,7 +614,10 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
     models = []
     for row in model_rows:
         tokens = row["input_tokens"] + row["output_tokens"]
-        models.append({**row, "total_tokens": tokens, "share": _share(tokens, total_tokens)})
+        models.append({
+            **row, "total_tokens": tokens, "share": _share(tokens, total_tokens),
+            "cost": llm_costs.cost_of([row], price_list),
+        })
     models.sort(key=lambda item: -item["total_tokens"])
 
     by_day = {row["day"]: row for row in day_rows}
@@ -545,5 +636,8 @@ async def build_report(start_date: date, end_date: date) -> dict[str, Any]:
         "unattributed": unattributed,
         "features": features,
         "models": models,
+        "unpriced_models": sorted({
+            str(row["model"]) for row in model_rows if row.get("model") and str(row["model"]) not in price_list
+        }),
         "days": days,
     }

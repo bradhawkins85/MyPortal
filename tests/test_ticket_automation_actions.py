@@ -78,6 +78,22 @@ async def test_invoke_update_ticket_changes_status(monkeypatch, mock_webhook_mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("payload", "sent"), [({"assigned_user_id": 9}, [(4, 9)]), ({"priority": "high"}, [(4, None)])])
+async def test_invoke_update_ticket_announces_the_new_assignee(monkeypatch, mock_webhook_monitor, mock_record_success, payload, sent):
+    from app.repositories import tickets as tickets_repo
+    from app.services import tickets as tickets_service
+
+    seen = []
+    monkeypatch.setattr(tickets_repo, "get_ticket", AsyncMock(return_value={"id": 1, "status": "open", "assigned_user_id": 4}))
+    monkeypatch.setattr(tickets_repo, "update_ticket", AsyncMock())
+    monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", AsyncMock())
+    monkeypatch.setattr(tickets_service, "emit_ticket_assigned_event",
+                        AsyncMock(side_effect=lambda *a, **k: seen.append((k["before"], k["after"]))))
+    await modules._invoke_update_ticket({}, {"ticket_id": 1, **payload}, event_future=None)
+    assert seen == sent
+
+
+@pytest.mark.asyncio
 async def test_invoke_update_ticket_normalises_status(monkeypatch, mock_webhook_monitor, mock_record_success):
     """Status values are normalised to slug format for consistency."""
     from app.repositories import tickets as tickets_repo

@@ -1,0 +1,7 @@
+{
+  "guid": "958d9413-1aee-4e26-b61b-f22b355a2d05",
+  "occurred_at": "2026-12-22T18:49Z",
+  "change_type": "Feature",
+  "summary": "The LLM Usage page now shows what each AI model and function costs and how long answers take, with a monthly budget, alerts to super admins, and an option to pause background AI work when the budget is used up.",
+  "content_hash": "da7c00bbbf2e5cb4225afb756e366e746bd0cb15435442f3cc87207d44ce914e"
+}

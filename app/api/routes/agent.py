@@ -6,6 +6,8 @@ import time
 import uuid
 from datetime import datetime
 
+from typing import Any, Awaitable, Callable
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse, Response
 import csv
@@ -16,10 +18,12 @@ from app.api.routes import ai_quality as ai_quality_routes
 from app.schemas.agent import (
     AgentActionExecuteRequest,
     AgentActionExecuteResponse,
+    AgentContext,
     AgentQueryRequest,
     AgentQueryResponse,
     AgentSavedSearchCreateRequest,
     AgentSavedSearchItem,
+    AgentSources,
     AgentFeedbackRequest,
 )
 from app.services import agent as agent_service
@@ -37,17 +41,19 @@ from app.services import rag_outbox, rag_relationships as rag_relationship_servi
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
 
 
-async def _propose_actions(query: str, current_user: dict) -> list[dict]:
+async def _plan_actions(query: str, current_user: dict, about_ticket_id: int | None) -> dict[str, Any]:
     """Ticket actions the technician asked for, for them to confirm."""
 
     from app.services import agent_actions
 
     try:
-        ticket_ids = agent_service._extract_explicit_ticket_ids(query)
-        return await agent_actions.propose(query, current_user, ticket_ids=ticket_ids)
+        ticket_ids = agent_service.ticket_ids_for(query, about_ticket_id)
+        return dict(await agent_actions.plan(query, current_user, ticket_ids=ticket_ids))
     except Exception:
         logger.exception("Agent ticket action proposal failed")
-        return []
+        return {"actions": [], "question": None}
+
+
 _RAG_INDEX_TASKS: dict[int, asyncio.Task[None]] = {}
 
 
@@ -69,8 +75,8 @@ async def _load_agent_conversation(
     """Resolve (or mint) a conversation for this user turn.
 
     Returns ``(conversation_id, prior_turns, original_query, effective_query)``
-    where ``effective_query`` combines the original question with every user
-    refinement so retrieval can use the full conversational intent.
+    where ``effective_query`` is this message as a complete question, so a
+    follow-up can be searched without the earlier conversation.
     """
 
     user_id = int(current_user["id"])
@@ -95,20 +101,7 @@ async def _load_agent_conversation(
         source_filters=list(payload.source_filters or []),
     )
 
-    user_parts: list[str] = []
-
-    def _push(text: str | None) -> None:
-        text = (text or "").strip()
-        if text and text not in user_parts:
-            user_parts.append(text)
-
-    _push(original_query)
-    for turn in prior_turns:
-        if str(turn.get("role") or "") == "user":
-            _push(str(turn.get("content") or ""))
-    _push(payload.query)
-
-    effective_query = " ".join(user_parts)
+    effective_query = await agent_service.standalone_question(payload.query, prior_turns)
     return conversation_id, prior_turns, original_query, effective_query
 
 
@@ -159,27 +152,49 @@ async def _persist_agent_turns(
         )
 
 
-@router.post("/query", response_model=AgentQueryResponse, dependencies=[Depends(require_llm_search)])
-async def query_agent(
+async def _answer_question(
     payload: AgentQueryRequest,
     request: Request,
-    current_user: dict = Depends(get_current_user),
-) -> AgentQueryResponse:
+    current_user: dict,
+    *,
+    event_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """Answer one message: evidence, answer, actions to confirm, saved turn."""
+
+    from app.services import agent_page_context
+
     active_company_id = getattr(request.state, "active_company_id", None)
     memberships = getattr(request.state, "available_companies", None)
     started = time.monotonic()
     conversation_id, prior_turns, original_query, effective_query = (
         await _load_agent_conversation(payload, current_user, active_company_id)
     )
-    result = await agent_service.execute_agent_query(
-        effective_query,
-        current_user,
-        active_company_id=active_company_id,
-        memberships=memberships,
-        source_filters=payload.source_filters,
-        conversation_id=conversation_id,
-        prior_turns=prior_turns,
-    )
+    page = await agent_page_context.resolve(payload.about, current_user, memberships=memberships or [])
+    about_ticket_id = page["ticket_id"] if page else None
+    planning = asyncio.create_task(_plan_actions(effective_query, current_user, about_ticket_id))
+    try:
+        result = await agent_service.execute_agent_query(
+            effective_query,
+            current_user,
+            active_company_id=active_company_id,
+            memberships=memberships,
+            source_filters=payload.source_filters,
+            conversation_id=conversation_id,
+            prior_turns=prior_turns,
+            event_callback=event_callback,
+            about_ticket_id=about_ticket_id,
+            page_evidence=page["evidence"] if page else (),
+        )
+    except BaseException:
+        planning.cancel()
+        raise
+    plan = await planning
+    result["proposed_actions"] = plan["actions"]
+    if plan["question"] and not plan["actions"]:
+        # They asked for a change, so the missing detail matters more than an answer.
+        result.update(
+            needs_clarification=True, clarifying_question=plan["question"], clarification_options=[]
+        )
     try:
         result["quality_response_id"] = await quality_repo.record_response(
             user_id=int(current_user["id"]), company_id=active_company_id,
@@ -199,8 +214,17 @@ async def query_agent(
         source_filters=list(payload.source_filters or []),
         result=result,
     )
-    result["proposed_actions"] = await _propose_actions(payload.query, current_user)
-    return AgentQueryResponse(**result)
+    result["conversation_id"] = conversation_id
+    return result
+
+
+@router.post("/query", response_model=AgentQueryResponse, dependencies=[Depends(require_llm_search)])
+async def query_agent(
+    payload: AgentQueryRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+) -> AgentQueryResponse:
+    return AgentQueryResponse(**await _answer_question(payload, request, current_user))
 
 
 @router.post("/actions/execute", response_model=AgentActionExecuteResponse)
@@ -288,8 +312,6 @@ async def stream_agent_query(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> StreamingResponse:
-    active_company_id = getattr(request.state, "active_company_id", None)
-    memberships = getattr(request.state, "available_companies", None)
     async def events():
         queue: asyncio.Queue[dict | None] = asyncio.Queue()
 
@@ -298,49 +320,18 @@ async def stream_agent_query(
 
         async def run_query() -> None:
             try:
-                conversation_id, prior_turns, original_query, effective_query = (
-                    await _load_agent_conversation(
-                        payload, current_user, active_company_id
-                    )
+                result = await _answer_question(
+                    payload, request, current_user, event_callback=publish
                 )
-                result = await agent_service.execute_agent_query(
-                    effective_query,
-                    current_user,
-                    active_company_id=active_company_id,
-                    memberships=memberships,
-                    source_filters=payload.source_filters,
-                    conversation_id=conversation_id,
-                    prior_turns=prior_turns,
-                    event_callback=publish,
-                )
-                try:
-                    result["quality_response_id"] = await quality_repo.record_response(
-                        user_id=int(current_user["id"]),
-                        company_id=active_company_id,
-                        feature="agent",
-                        query=payload.query,
-                        evidence=result.get("evidence") or {},
-                        model=result.get("model"),
-                        latency_ms=int((result.get("metrics") or {}).get("total_latency_ms") or 0),
-                        confidence_band=result.get("answer_confidence_label"),
-                        outcome="answered" if result.get("answer") else "no_answer",
-                    )
-                except Exception:
-                    result["quality_response_id"] = None
-                await _persist_agent_turns(
-                    conversation_id,
-                    prior_turns,
-                    user_query=payload.query,
-                    original_query=original_query,
-                    source_filters=list(payload.source_filters or []),
-                    result=result,
-                )
-                result["proposed_actions"] = await _propose_actions(payload.query, current_user)
+                # Raw records carry index metadata; send only the documented fields.
+                result["sources"] = AgentSources(**(result.get("sources") or {})).model_dump(mode="json")
+                result["context"] = AgentContext(**(result.get("context") or {})).model_dump(mode="json")
                 await queue.put({"event": "result", **result})
                 await queue.put({"event": "done", "metrics": result.get("metrics")})
             except asyncio.CancelledError:
                 raise
             except Exception:
+                logger.exception("Agent query failed")
                 await queue.put(
                     {"event": "error", "message": "Unable to process the request."}
                 )

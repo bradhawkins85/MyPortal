@@ -4347,6 +4347,11 @@
         .join('');
     }
 
+    // Sources are listed under the button; the customer should not see markers.
+    function withoutCitations(text) {
+      return String(text).replace(/[ \t]*\[(?:KB|Ticket):[^\]\n]+\]/g, '');
+    }
+
     function insertDraft(text) {
       if (editor instanceof HTMLElement) {
         const current = editor.innerHTML.trim();
@@ -4396,23 +4401,27 @@
       button.classList.add('is-loading');
       panel.hidden = false;
       renderSources([]);
-      setStatus('Drafting a reply from related resolutions...');
+      setStatus('Drafting a reply from the conversation…');
       try {
         const headers = { Accept: 'application/json' };
         const csrfToken = getCsrfToken();
         if (csrfToken) {
           headers['X-CSRF-Token'] = csrfToken;
         }
+        headers['Content-Type'] = 'application/json';
+        const kind = document.querySelector('[data-ticket-reply-kind]');
+        const tone = document.querySelector('[data-ticket-reply-tone]');
         const response = await fetch(`/admin/tickets/${encodeURIComponent(ticketId)}/suggest-reply`, {
           method: 'POST',
           headers,
+          body: JSON.stringify({ kind: kind ? kind.value : 'answer', tone: tone ? tone.value : 'friendly' }),
         });
         if (!response.ok) {
           throw new Error(await getApiErrorMessage(response, 'Unable to draft a reply.'));
         }
         const payload = await response.json();
-        insertDraft(String(payload.draft || ''));
-        setStatus('');
+        insertDraft(withoutCitations(payload.draft || ''));
+        setStatus(payload.sources && payload.sources.length ? '' : 'AI draft inserted below. Check it before sending.');
         renderSources(Array.isArray(payload.sources) ? payload.sources : []);
         showSuggestionRating(payload.quality_response_id);
       } catch (error) {
@@ -4420,6 +4429,139 @@
       } finally {
         button.disabled = false;
         button.classList.remove('is-loading');
+      }
+    });
+  }
+
+  async function postForText(url, body) {
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!response.ok) {
+      throw new Error(await getApiErrorMessage(response, 'The AI model could not rewrite the text.'));
+    }
+    return String((await response.json()).text || '');
+  }
+
+  function plainTextToHtml(text) {
+    return String(text)
+      .replace(/\r\n?/g, '\n')
+      .trim()
+      .split(/\n{2,}/)
+      .map((paragraph) => `<p>${paragraph.split('\n').map((line) => escapeHtml(line)).join('<br>')}</p>`)
+      .join('');
+  }
+
+  // Rewrite what is in the reply editor; Undo puts the original back.
+  function initialiseReplyRewriting() {
+    const writer = document.querySelector('[data-ticket-ai-writer]');
+    const editor = document.querySelector('#ticket-reply-form [data-rich-text-content]');
+    const panel = document.querySelector('[data-ticket-suggest-reply-panel]');
+    const statusEl = document.querySelector('[data-ticket-suggest-reply-status]');
+    if (!(writer instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+      return;
+    }
+    const undo = writer.querySelector('[data-ticket-rewrite-undo]');
+    const language = writer.querySelector('[data-ticket-rewrite-language]');
+    let original = null;
+
+    function say(message) {
+      if (panel instanceof HTMLElement && statusEl instanceof HTMLElement) {
+        panel.hidden = false;
+        statusEl.hidden = false;
+        statusEl.textContent = message;
+      }
+    }
+
+    function replaceEditor(html) {
+      editor.innerHTML = html;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    writer.querySelectorAll('[data-ticket-rewrite]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const menu = button.closest('details');
+        if (menu) {
+          menu.open = false;
+        }
+        const text = editor.innerText.trim();
+        if (!text) {
+          say('Write your reply first, then improve it.');
+          return;
+        }
+        if (editor.querySelector('img, table')) {
+          say('This reply has pictures or a table, which rewriting would remove. Take them out first.');
+          return;
+        }
+        const before = editor.innerHTML;
+        writer.querySelectorAll('button').forEach((item) => { item.disabled = true; });
+        say('Rewriting your text…');
+        try {
+          const rewritten = await postForText(
+            `/admin/tickets/${encodeURIComponent(writer.dataset.ticketId || '')}/rewrite`,
+            {
+              text,
+              change: button.dataset.ticketRewrite,
+              language: button.dataset.ticketRewrite === 'translate' && language ? language.value : '',
+            },
+          );
+          if (editor.innerHTML !== before) {
+            say('You changed the text while it was being rewritten, so your version was kept.');
+            return;
+          }
+          original = before;
+          replaceEditor(plainTextToHtml(rewritten));
+          say('Text replaced. Check it before sending.');
+          if (undo) {
+            undo.hidden = false;
+          }
+        } catch (error) {
+          say(error instanceof Error ? error.message : 'The AI model could not rewrite the text.');
+        } finally {
+          writer.querySelectorAll('button').forEach((item) => { item.disabled = false; });
+        }
+      });
+    });
+
+    if (undo) {
+      undo.addEventListener('click', () => {
+        if (original !== null) {
+          replaceEditor(original);
+          original = null;
+          say('Your original text is back.');
+        }
+        undo.hidden = true;
+      });
+    }
+  }
+
+  function initialiseReplyTranslation() {
+    document.addEventListener('click', async (event) => {
+      const button = event.target instanceof Element ? event.target.closest('[data-reply-translate]') : null;
+      if (!(button instanceof HTMLButtonElement)) {
+        return;
+      }
+      const reply = button.closest('[data-ticket-reply]');
+      const timeline = button.closest('[data-ticket-timeline]');
+      const output = reply ? reply.querySelector('[data-reply-translation]') : null;
+      if (!reply || !timeline || !output) {
+        return;
+      }
+      button.disabled = true;
+      output.hidden = false;
+      output.textContent = 'Translating…';
+      try {
+        output.textContent = await postForText(
+          `/admin/tickets/${encodeURIComponent(timeline.dataset.ticketId || '')}/replies/${encodeURIComponent(reply.dataset.replyId || '')}/translate`,
+          { language: 'en' },
+        );
+        button.hidden = true;
+      } catch (error) {
+        output.textContent = error instanceof Error ? error.message : 'The message could not be translated.';
+        button.disabled = false;
       }
     });
   }
@@ -4835,6 +4977,8 @@
     initialiseTicketMentions();
     initialiseCannedResponses();
     initialiseSuggestedReply();
+    initialiseReplyRewriting();
+    initialiseReplyTranslation();
     initialiseTriageQuestions();
     initialiseTimeEntryDraft();
     initialiseAttachmentActions();

@@ -1,0 +1,7 @@
+{
+  "guid": "add685d1-b11d-48b7-9a87-4b4d63c3362d",
+  "occurred_at": "2026-12-22T22:52Z",
+  "change_type": "Fix",
+  "summary": "MyPortal starts on Python 3.11 again.",
+  "content_hash": "eb1861f02ffa26e092f34604c07267d13f9241195e100b2f0d1b0de9117214b1"
+}

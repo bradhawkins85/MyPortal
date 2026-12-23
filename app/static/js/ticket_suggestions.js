@@ -147,6 +147,101 @@
       }
     }
 
+    const help = form.querySelector('[data-ticket-help]');
+    const helpButton = help && help.querySelector('[data-ticket-help-button]');
+    const helpStatus = help && help.querySelector('[data-ticket-help-status]');
+    const helpResult = help && help.querySelector('[data-ticket-help-result]');
+
+    function add(parent, tag, text, className) {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      if (className) {
+        element.className = className;
+      }
+      parent.appendChild(element);
+      return element;
+    }
+
+    function addLink(parent, item) {
+      if (!isLocalPath(item.url)) {
+        return;
+      }
+      const link = add(parent, 'a', item.title);
+      link.href = item.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
+
+    function addQuestions(questions) {
+      questions.forEach((question) => {
+        const line = document.createElement('p');
+        line.textContent = `${question} `;
+        descriptionSurface.appendChild(line);
+      });
+      descriptionSurface.dispatchEvent(new Event('input', { bubbles: true }));
+      descriptionSurface.focus();
+    }
+
+    function renderHelp(data) {
+      helpResult.replaceChildren();
+      const sources = Array.isArray(data.sources) ? data.sources : [];
+      const questions = Array.isArray(data.questions) ? data.questions : [];
+      if (data.answer && sources.length) {
+        add(helpResult, 'p', data.answer, 'ticket-help__answer');
+        const from = add(helpResult, 'p', 'From: ', 'ticket-help__sources');
+        sources.forEach((source) => addLink(from, source));
+      }
+      if (data.form) {
+        const line = add(helpResult, 'p', 'There is a form for this: ', 'ticket-help__form');
+        addLink(line, data.form);
+      }
+      if (questions.length && descriptionSurface) {
+        add(helpResult, 'p', 'Your request will be quicker to fix if you also say:', 'ticket-help__lead');
+        const items = add(helpResult, 'ul', '', 'ticket-help__questions');
+        questions.forEach((question) => add(items, 'li', question));
+        const button = add(helpResult, 'button', 'Add these to my description', 'button button--small button--ghost');
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          addQuestions(questions);
+          button.remove();
+        });
+      }
+      helpResult.hidden = !helpResult.children.length;
+      helpStatus.textContent = helpResult.hidden ? 'No answer found. Send your request and a technician will help.' : '';
+    }
+
+    async function askForHelp() {
+      helpButton.disabled = true;
+      helpResult.hidden = true;
+      helpStatus.textContent = 'Looking for an answer…';
+      try {
+        const response = await fetch('/tickets/suggestions/answer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(readDraft()),
+        });
+        if (!response.ok) {
+          throw new Error('Request failed');
+        }
+        renderHelp(await response.json());
+      } catch (error) {
+        helpStatus.textContent = 'An answer could not be found right now. You can still send your request.';
+      } finally {
+        helpButton.disabled = false;
+      }
+    }
+
+    function showHelp() {
+      const draft = readDraft();
+      help.hidden = `${draft.subject}\n${draft.description}`.trim().length < MIN_QUERY_LENGTH;
+    }
+
+    if (helpButton && helpStatus && helpResult) {
+      helpButton.addEventListener('click', askForHelp);
+      form.addEventListener('input', showHelp);
+      showHelp();
+    }
+
     function schedule() {
       window.clearTimeout(timer);
       timer = window.setTimeout(refresh, DEBOUNCE_MS);

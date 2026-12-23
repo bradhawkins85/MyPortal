@@ -20,6 +20,9 @@
       {%- endif %}
     </span>
     {%- endif %}
+    {%- if ticket_mood and ticket_mood.sentiment != 'calm' %}
+    <span class="status status--{{ 'danger' if ticket_mood.sentiment == 'angry' else 'warning' }}" title="{{ ticket_mood.reason or 'From the latest reply, read by AI' }}">Customer sounds {{ ticket_mood.sentiment }}</span>
+    {%- endif %}
   </div>
 {% endblock %}
 
@@ -39,6 +42,13 @@
       "action": "/admin/tickets/" ~ ticket.id ~ "/kb-draft",
       "attrs": {"data-confirm": "Send this ticket's description and replies to the configured language model to draft an unpublished article?"}
     }) %}
+  {% endif %}
+  {% if module_enabled.get('ollama', false) and feature_pack_available('ai_insights') %}
+    {% set _ = ticket_header_actions.append({"type": "section", "label": "Ask AI"}) %}
+    {% for ai_report, ai_label in (('closing_check', 'Check before closing'), ('incident_report', 'Draft an incident report'), ('phishing', 'Check for phishing')) %}
+      {% set _ = ticket_header_actions.append({"label": ai_label, "type": "form", "action": "/admin/ai-insights/run?report=" ~ ai_report ~ "&subject_id=" ~ ticket.id}) %}
+    {% endfor %}
+    {% set _ = ticket_header_actions.append({"type": "section"}) %}
   {% endif %}
   {% if ticket_booking_native and ticket_booking_link_url %}
     {% set _ = ticket_header_actions.append({
@@ -126,7 +136,7 @@
       <div class="management__body management__body--columns management__body--ticket-detail management__body--ticket-detail-admin">
         <div class="management__column management__column--details">
           {% set triage = ticket_triage %}
-          {% if triage and (triage.status == 'failed' or (triage.status == 'pending' and (triage.has_changes or triage.missing_info or triage.duplicate_of))) %}
+          {% if triage and (triage.status == 'failed' or (triage.status == 'pending' and (triage.has_changes or triage.missing_info or triage.duplicate_of or triage.applied_labels))) %}
           <section class="card card--panel ticket-triage" aria-labelledby="ticket-triage-title" data-ticket-triage>
             <header class="ticket-triage__header">
               <p class="ticket-triage__eyebrow">AI suggestion</p>
@@ -142,6 +152,9 @@
             {% else %}
               <form method="post" action="/admin/tickets/{{ ticket.id }}/triage/apply" class="ticket-triage__form">
                 {% include "partials/csrf.html" %}
+                {% if triage.applied_labels %}
+                <p class="ticket-triage__note">MyPortal set the {{ triage.applied_labels | join(', ') }} from this triage. Change {{ 'it' if triage.applied_labels | length == 1 else 'them' }} in the ticket details if that is wrong.{% if triage.assignee_reason and 'technician' in triage.applied_labels %} {{ triage.assignee_reason }}{% endif %}</p>
+                {% endif %}
                 {% if triage.has_changes %}
                 <ul class="ticket-triage__list">
                   {% if triage.category %}
@@ -990,7 +1003,12 @@
                   hidden
                 ></p>
                 <div class="card__body">
-                  {% if ai_status_lower == 'succeeded' and ticket.ai_summary %}
+                  {% if ticket.ai_summary %}
+                    {% if ai_status_lower == 'queued' %}
+                      <p class="form-help">A new summary is being written. This is the previous one.</p>
+                    {% elif ai_status_lower != 'succeeded' %}
+                      <p class="form-help">The latest update did not finish. This is the previous summary.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</p>
+                    {% endif %}
                     {% set paragraphs = ticket.ai_summary.split('\n\n') %}
                     {% for paragraph in paragraphs %}
                       {% set safe_paragraph = (paragraph | e).replace('\n', '<br />') %}
@@ -1005,7 +1023,7 @@
                   {% elif ai_status_lower == 'error' %}
                     <p class="card__empty">The AI model could not generate a summary.{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}</p>
                   {% else %}
-                    <p class="card__empty">AI summary is not currently available.</p>
+                    <p class="card__empty">{{ 'The AI is writing a summary.' if ai_status_lower == 'queued' else 'AI summary is not currently available.' }}</p>
                   {% endif %}
                   {% if ai_rating_ids is defined %}
                     {{ ai_rating(ai_rating_ids.summary, ai_rating_ids.summary_rating, return_to="/admin/tickets/" ~ ticket.id, csrf_token=csrf_token, label="AI summary") }}
@@ -1474,15 +1492,6 @@
               <div class="card__title-group">
                 <h2 class="card__title">Add a reply</h2>
                 <button type="button" class="button button--secondary button--small" data-canned-responses-open>Use canned response</button>
-                {% if ticket_suggest_reply_available %}
-                  <button
-                    type="button"
-                    class="button button--secondary button--small"
-                    data-ticket-suggest-reply
-                    data-ticket-id="{{ ticket.id }}"
-                    title="Draft a reply from the resolution steps of direct matches and known issues"
-                  >Suggest reply</button>
-                {% endif %}
                 <button type="button" class="button button--secondary button--small" data-ticket-reply-cache-load data-ticket-reply-cache-target="ticket-reply-form" hidden>Load Previous Reply</button>
               </div>
               <div class="card__collapsible-meta">
@@ -1490,6 +1499,46 @@
               </div>
             </summary>
             <div class="card-collapsible__content">
+            {% set ai_writer = ticket_suggest_reply_available and module_enabled.get('ollama', false) %}
+            {% if ai_writer %}
+              <div class="ticket-ai-writer" role="group" aria-label="Write with AI" data-ticket-ai-writer data-ticket-id="{{ ticket.id }}">
+                <label class="ticket-ai-writer__field">
+                  <span class="form-label">What should the reply do?</span>
+                  <select class="form-input" data-ticket-reply-kind>
+                    {% for key, kind in (ticket_reply_kinds or {}).items() %}
+                      <option value="{{ key }}">{{ kind[0] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label class="ticket-ai-writer__field">
+                  <span class="form-label">Tone</span>
+                  <select class="form-input" data-ticket-reply-tone>
+                    {% for key, tone in (ticket_reply_tones or {}).items() %}
+                      <option value="{{ key }}">{{ tone[0] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <button type="button" class="button button--secondary button--small" data-ticket-suggest-reply data-ticket-id="{{ ticket.id }}">Draft reply</button>
+                <details class="ticket-ai-writer__menu" data-floating-menu>
+                  <summary class="button button--ghost button--small">Improve my text <span aria-hidden="true">▾</span></summary>
+                  <div class="ticket-ai-writer__panel" data-floating-menu-panel>
+                    {% for key, change in (ticket_text_changes or {}).items() if key != 'translate' %}
+                      <button type="button" class="button button--ghost button--small" data-ticket-rewrite="{{ key }}">{{ change[0] }}</button>
+                    {% endfor %}
+                    <label class="ticket-ai-writer__field">
+                      <span class="form-label">Translate into</span>
+                      <select class="form-input" data-ticket-rewrite-language>
+                        {% for key, language in (ticket_text_languages or {}).items() %}
+                          <option value="{{ key }}">{{ language }}</option>
+                        {% endfor %}
+                      </select>
+                    </label>
+                    <button type="button" class="button button--secondary button--small" data-ticket-rewrite="translate">Translate</button>
+                  </div>
+                </details>
+                <button type="button" class="button button--ghost button--small" data-ticket-rewrite-undo hidden>Undo</button>
+              </div>
+            {% endif %}
             <form
               id="ticket-reply-form"
               action="/admin/tickets/{{ ticket.id }}/replies"
@@ -1530,11 +1579,11 @@
                   Remove the watcher, untick the recipient below or change the requester before sending.
                 </div>
               {% endif %}
-              {% if ticket_suggest_reply_available %}
+              {% if ai_writer %}
                 <div class="ticket-reply-suggestion" data-ticket-suggest-reply-panel hidden>
                   <p class="ticket-reply-suggestion__status" role="status" aria-live="polite" data-ticket-suggest-reply-status></p>
                   <div data-ticket-suggest-reply-sources hidden>
-                    <p class="text-muted">AI draft inserted below. Review it and remove the citation markers before sending. Sources:</p>
+                    <p class="text-muted">AI draft inserted below. Check it before sending. It is based on:</p>
                     <ul class="ticket-reply-suggestion__sources" data-ticket-suggest-reply-source-list></ul>
                   </div>
                 </div>
@@ -1801,7 +1850,7 @@
                 </div>
               </div>
             </form>
-            {% if ticket_suggest_reply_available %}
+            {% if ai_writer %}
               {# Outside the reply form (forms can't nest); ticket_detail.js reveals it with the draft's id. #}
               <div class="ticket-reply-suggestion__rating" data-ticket-suggest-reply-rating hidden>
                 {{ ai_rating("pending", label="Suggested reply", csrf_token=csrf_token) }}
@@ -2091,6 +2140,10 @@
                           >
                             Expand message
                           </button>
+                          {% if reply_kind == 'customer' and ai_writer %}
+                            <button type="button" class="button button--ghost button--small" data-reply-translate>Translate to English</button>
+                            <div class="timeline__translation" role="status" aria-live="polite" data-reply-translation hidden></div>
+                          {% endif %}
                           {% if reply.attachments %}
                           <ul class="timeline__attachments" data-reply-attachments aria-label="Attachments">
                             {% for a in reply.attachments %}

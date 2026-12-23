@@ -27,14 +27,12 @@ from loguru import logger
 from app.core.config import get_settings as _get_app_settings
 from app.repositories import audit_logs as audit_logs_repo
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
 from app.services import modules as modules_service
 from app.services import tickets as tickets_service
 
+from . import access
 from ._common import (
-    constant_time_compare,
     filter_sensitive_fields,
-    hash_secret,
     serialise_reply,
     serialise_ticket,
     serialise_watcher,
@@ -186,12 +184,6 @@ async def _load_settings() -> dict[str, Any]:
             rpc_code=ERR_DISABLED,
         )
     secret_hash = str(settings_obj.get("shared_secret_hash") or "").strip()
-    if not secret_hash:
-        raise OllamaMCPError(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Ollama MCP shared secret is not configured",
-            rpc_code=ERR_DISABLED,
-        )
     raw_actions = settings_obj.get("allowed_actions") or list(DEFAULT_TOOLS)
     if isinstance(raw_actions, str):
         raw_actions = [raw_actions]
@@ -535,6 +527,7 @@ def _resolve_limit(arguments: Mapping[str, Any], settings: Mapping[str, Any]) ->
 async def _list_tickets(
     arguments: Mapping[str, Any],
     settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
     *,
     require_query: bool = False,
 ) -> dict[str, Any]:
@@ -559,8 +552,9 @@ async def _list_tickets(
         "assigned_user_id",
     )
 
-    tickets = await tickets_repo.list_tickets(
-        status=str(status_filter).strip() or None if status_filter else None,
+    tickets = await access.list_tickets(
+        principal,
+        status_filter=str(status_filter).strip() or None if status_filter else None,
         module_slug=str(module_slug).strip() or None if module_slug else None,
         company_id=company_id,
         assigned_user_id=assigned_user_id,
@@ -581,6 +575,7 @@ async def _list_tickets(
 async def _get_ticket(
     arguments: Mapping[str, Any],
     settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
 ) -> dict[str, Any]:
     ticket_id = _coerce_optional_int(arguments.get("ticket_id"), "ticket_id")
     if ticket_id is None:
@@ -589,18 +584,12 @@ async def _get_ticket(
             "ticket_id is required",
             rpc_code=ERR_INVALID_PARAMS,
         )
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise OllamaMCPError(
-            status.HTTP_404_NOT_FOUND,
-            f"Ticket {ticket_id} not found",
-            rpc_code=ERR_NOT_FOUND,
-        )
+    ticket = await access.get_ticket(principal, ticket_id)
     include_internal = bool(settings.get("include_internal_replies"))
-    replies = ai_consent.exclude_automation_replies(
-        await tickets_repo.list_replies(ticket_id, include_internal=include_internal)
+    replies = await access.list_replies(
+        principal, ticket_id, include_internal=include_internal
     )
-    watchers = await tickets_repo.list_watchers(ticket_id)
+    watchers = await access.list_watchers(principal, ticket_id)
     return {
         "ticket": filter_sensitive_fields(serialise_ticket(ticket)),
         "replies": [filter_sensitive_fields(serialise_reply(r)) for r in replies],
@@ -615,6 +604,7 @@ def _list_statuses(settings: Mapping[str, Any]) -> dict[str, Any]:
 async def _create_reply(
     arguments: Mapping[str, Any],
     settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
 ) -> dict[str, Any]:
     if not settings.get("allow_ticket_replies"):
         raise OllamaMCPError(
@@ -638,7 +628,9 @@ async def _create_reply(
         )
     author_override = arguments.get("author_id")
     author_id: int | None = None
-    if author_override not in (None, ""):
+    if principal:
+        author_id = principal.user_id
+    elif author_override not in (None, ""):
         author_id = _coerce_optional_int(author_override, "author_id")
     elif settings.get("system_user_id") not in (None, ""):
         try:
@@ -651,25 +643,12 @@ async def _create_reply(
             "A system_user_id must be configured or author_id provided",
             rpc_code=ERR_INVALID_PARAMS,
         )
-    is_internal = bool(arguments.get("is_internal"))
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise OllamaMCPError(
-            status.HTTP_404_NOT_FOUND,
-            f"Ticket {ticket_id} not found",
-            rpc_code=ERR_NOT_FOUND,
-        )
-    reply = await tickets_repo.create_reply(
-        ticket_id=ticket_id,
+    ticket, reply = await access.create_reply(
+        principal,
+        ticket_id,
         author_id=author_id,
         body=body,
-        is_internal=is_internal,
-    )
-    actor_payload = {"id": author_id} if author_id is not None else None
-    await tickets_service.emit_ticket_updated_event(
-        ticket,
-        actor_type="automation",
-        actor=actor_payload,
+        is_internal=bool(arguments.get("is_internal")),
     )
     return {
         "ticket": filter_sensitive_fields(serialise_ticket(ticket)),
@@ -680,6 +659,7 @@ async def _create_reply(
 async def _update_ticket(
     arguments: Mapping[str, Any],
     settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
 ) -> dict[str, Any]:
     if not settings.get("allow_ticket_updates"):
         raise OllamaMCPError(
@@ -694,13 +674,7 @@ async def _update_ticket(
             "ticket_id is required",
             rpc_code=ERR_INVALID_PARAMS,
         )
-    ticket = await tickets_repo.get_ticket(ticket_id)
-    if not ticket:
-        raise OllamaMCPError(
-            status.HTTP_404_NOT_FOUND,
-            f"Ticket {ticket_id} not found",
-            rpc_code=ERR_NOT_FOUND,
-        )
+    ticket = await access.get_ticket(principal, ticket_id)
     updates: dict[str, Any] = {}
     if arguments.get("status") not in (None, ""):
         status_value = str(arguments["status"]).strip().lower()
@@ -734,7 +708,22 @@ async def _update_ticket(
     updated_ticket = await tickets_repo.get_ticket(ticket_id)
     await tickets_service.emit_ticket_updated_event(
         updated_ticket or ticket,
-        actor_type="automation",
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
+    )
+    await tickets_service.emit_ticket_assigned_event(
+        updated_ticket or ticket,
+        before=ticket.get("assigned_user_id"),
+        after=updates.get("assigned_user_id"),
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
+    )
+    await tickets_service.emit_ticket_closed_event(
+        updated_ticket or ticket,
+        before=ticket.get("status"),
+        after=updates.get("status"),
+        actor_type="technician" if principal else "automation",
+        actor=principal.user if principal else None,
     )
     return {
         "ticket": filter_sensitive_fields(serialise_ticket(updated_ticket or ticket)),
@@ -961,10 +950,14 @@ def _read_tail(path: str, n: int) -> list[str]:
         return list(collections.deque(fh, maxlen=n))
 
 
+_LOG_TOOLS = frozenset({"search_audit_logs", "get_audit_log", "get_application_logs"})
+
+
 async def _execute_tool(
     name: str,
     arguments: Mapping[str, Any],
     settings: Mapping[str, Any],
+    principal: access.Principal | None = None,
 ) -> dict[str, Any]:
     allowed = settings.get("allowed_actions") or list(DEFAULT_TOOLS)
     if name not in allowed:
@@ -973,18 +966,23 @@ async def _execute_tool(
             f"Tool '{name}' is not enabled for this MCP server",
             rpc_code=ERR_FORBIDDEN,
         )
+    if name in _LOG_TOOLS:
+        access.require_super_admin(principal)
+    if name in OPTIONAL_WRITE_TOOLS:
+        access.require_write(principal)
     if name == "search_tickets":
-        return await _list_tickets(arguments, settings, require_query=True)
+        return await _list_tickets(arguments, settings, principal, require_query=True)
     if name == "list_tickets":
-        return await _list_tickets(arguments, settings, require_query=False)
+        return await _list_tickets(arguments, settings, principal, require_query=False)
     if name == "get_ticket":
-        return await _get_ticket(arguments, settings)
+        return await _get_ticket(arguments, settings, principal)
     if name == "list_ticket_statuses":
         return _list_statuses(settings)
     if name == "create_ticket_reply":
-        return await _create_reply(arguments, settings)
+        return await _create_reply(arguments, settings, principal)
     if name == "update_ticket":
-        return await _update_ticket(arguments, settings)
+        access.require_technician(principal)
+        return await _update_ticket(arguments, settings, principal)
     if name == "search_audit_logs":
         return await _search_audit_logs(arguments, settings)
     if name == "get_audit_log":
@@ -1038,6 +1036,21 @@ def _tool_call_result(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_REFUSED_RPC_CODES = {
+    status.HTTP_401_UNAUTHORIZED: ERR_AUTH,
+    status.HTTP_403_FORBIDDEN: ERR_FORBIDDEN,
+    status.HTTP_404_NOT_FOUND: ERR_NOT_FOUND,
+}
+
+
+def _refused(exc: access.Refused) -> OllamaMCPError:
+    return OllamaMCPError(
+        exc.status_code,
+        exc.message,
+        rpc_code=_REFUSED_RPC_CODES.get(exc.status_code, ERR_FORBIDDEN),
+    )
+
+
 async def handle_rpc_request(
     body: Mapping[str, Any] | None,
     authorization_header: str | None,
@@ -1071,12 +1084,10 @@ async def handle_rpc_request(
 
     token = _resolve_token(authorization_header)
     settings_obj = await _load_settings()
-    if not constant_time_compare(hash_secret(token), settings_obj["secret_hash"]):
-        raise OllamaMCPError(
-            status.HTTP_401_UNAUTHORIZED,
-            "Invalid Ollama MCP token",
-            rpc_code=ERR_AUTH,
-        )
+    try:
+        principal = await access.sign_in(token, settings_obj["secret_hash"])
+    except access.Refused as exc:
+        raise _refused(exc) from exc
 
     try:
         if method == "initialize":
@@ -1136,7 +1147,7 @@ async def handle_rpc_request(
                     "Tool arguments must be an object",
                     rpc_code=ERR_INVALID_PARAMS,
                 )
-            data = await _execute_tool(name, arguments, settings_obj)
+            data = await _execute_tool(name, arguments, settings_obj, principal)
             return _ok_envelope(request_id, _tool_call_result(data))
 
         # Unknown method — return a notification-safe response.
@@ -1149,6 +1160,8 @@ async def handle_rpc_request(
         )
     except OllamaMCPError:
         raise
+    except access.Refused as exc:
+        raise _refused(exc) from exc
     except Exception:
         logger.exception("Unexpected error processing Ollama MCP request")
         raise OllamaMCPError(
@@ -1177,8 +1190,9 @@ def public_manifest() -> dict[str, Any]:
             "scheme": "Bearer",
             "header": "Authorization",
             "description": (
-                "Provide the shared secret configured for the 'ollama-mcp' "
-                "module as a bearer token."
+                "Provide a personal token from your profile, or the shared "
+                "secret configured for the 'ollama-mcp' module, as a "
+                "bearer token."
             ),
         },
         "tools": list(DEFAULT_TOOLS),

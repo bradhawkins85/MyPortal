@@ -1,0 +1,7 @@
+{
+  "guid": "83f65aea-e1da-4a2d-b742-d2d2a31b2b70",
+  "occurred_at": "2026-12-22T18:20Z",
+  "change_type": "Security",
+  "summary": "The text of AI prompts and replies is no longer stored in the webhook monitor unless an administrator turns it on.",
+  "content_hash": "ff0ed506df8e0723a6322d23c00ad72210a196f7ebc3ac51590f0d3561410879"
+}

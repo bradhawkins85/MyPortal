@@ -1414,17 +1414,18 @@ async def dispatch_update_command(
 def build_troubleshoot_llm_config(model_override: str | None = None) -> dict[str, str]:
     """Resolve the LLM endpoint / model / key for the AI troubleshooting agent.
 
-    Returns a dict with ``base_url``, ``model`` and ``api_key``. The agent calls
-    the OpenAI-compatible ``{base_url}/v1/chat/completions`` endpoint (which
-    Ollama also serves), so the same config works for both Ollama and
-    OpenAI-compatible providers.
+    Returns a dict for :func:`app.services.dedicated_llm.chat` with ``base_url``,
+    ``model`` and ``api_key``. The server must offer the OpenAI-compatible
+    ``{base_url}/v1/chat/completions`` endpoint (which Ollama also does), or be
+    Anthropic's.
 
     Dedicated troubleshooter settings (``TROUBLESHOOT_LLM_*``) are preferred so
     the troubleshooter can run against a different model / endpoint / key than
     the Matrix-bot AI waiting assistant. When none of the troubleshooter
     settings are configured, the Matrix-bot AI Ollama settings
     (``MATRIXBOT_AI_OLLAMA_*``) are used as a fallback so a single LLM can serve
-    both. A per-run ``model_override`` always wins for the model.
+    both. With neither, the shared AI module is used (``shared`` is set). A
+    per-run ``model_override`` always wins for the model.
     """
 
     troubleshoot_base_url = str(_settings.troubleshoot_llm_base_url or "").strip()
@@ -1445,12 +1446,37 @@ def build_troubleshoot_llm_config(model_override: str | None = None) -> dict[str
         model = str(_settings.matrixbot_ai_ollama_model or "").strip()
         api_key = str(_settings.matrixbot_ai_ollama_api_key or "").strip()
 
-    base_url = base_url.rstrip("/")
-    if not base_url:
+    override = (model_override or "").strip()
+    config = {
         # Match the local default used by the Matrix-bot AI assistant.
-        base_url = "http://127.0.0.1:11434"
-    model = (model_override or "").strip() or model or "llama3"
-    return {"base_url": base_url, "model": model, "api_key": api_key}
+        "base_url": base_url.rstrip("/") or "http://127.0.0.1:11434",
+        "model": override or model or "llama3",
+        "api_key": api_key,
+    }
+    if not (base_url or model or api_key):
+        # No AI server of its own: the shared AI module answers when it is
+        # enabled, otherwise the local default above.
+        config.update(
+            shared="1",
+            model_override=override,
+            default_model="llama3",
+            model=override or _shared_ai_model_name(),
+        )
+    return config
+
+
+def troubleshooter_has_own_llm() -> bool:
+    return not build_troubleshoot_llm_config().get("shared")
+
+
+def _shared_ai_model_name() -> str:
+    """Model to show for a run; the AI module's tier has the final say."""
+
+    return (
+        os.getenv("OLLAMA_REASONING_MODEL", "").strip()
+        or os.getenv("OLLAMA_MODEL", "").strip()
+        or "shared AI model"
+    )
 
 
 async def dispatch_troubleshoot_command(

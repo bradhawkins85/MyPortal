@@ -1,0 +1,7 @@
+{
+  "guid": "57846412-2658-4d0d-998c-1f54bff5b72a",
+  "occurred_at": "2026-12-22T18:09Z",
+  "change_type": "Improvement",
+  "summary": "AI search uses your own synonym groups instead of built-in product words.",
+  "content_hash": "7ea44b7fe513c326c77fa1e7bc3335e5b8cff7b81cc5dd528db3cd8dde51c600"
+}

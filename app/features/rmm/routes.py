@@ -65,6 +65,8 @@ from app.services import rmm_live
 from app.services import rmm_remote_control
 from app.services import rmm_script_parser as parser
 from app.services import rmm_script_result_rules
+from app.services import rmm_script_draft
+from app.services import rmm_script_review
 from app.services import rmm_script_summary
 from app.services import rmm_script_usage
 from app.services import rmm_script_files
@@ -279,6 +281,7 @@ async def _script_detail(script_id: int, company_id: int, *, is_super_admin: boo
         "fields": rmm_scripts.script_fields(script),
         "source_url": await rmm_scripts.script_source_url(script),
         "ai": rmm_script_summary.summary_state(script),
+        "review": rmm_script_review.review(script.get("content") or ""),
         "runs": [
             _serialise(run)
             for run in await rmm_repo.list_script_runs(script["id"], company_id=usage_company, limit=25)
@@ -492,6 +495,28 @@ async def summarise_script_api(script_id: int, request: Request):
         metadata={"script": script["name"], "model": state["model"]},
     )
     return state
+
+
+class ScriptDraftRequest(BaseModel):
+    request: str = Field(min_length=10, max_length=2000)
+    language: str = Field(max_length=16)
+
+
+@router.post("/api/rmm/scripts/draft", summary="Draft a script from a description")
+async def draft_script_api(payload: ScriptDraftRequest, request: Request):
+    """A script to review and commit to Gitea. It is neither saved nor run."""
+
+    user, _company, _company_id, _can_run = await _context(request, write=True, api=True)
+    try:
+        draft = await rmm_script_draft.write(payload.request, payload.language)
+    except rmm_script_draft.DraftUnavailable as exc:
+        detail = rmm_script_draft.MESSAGES.get(exc.code, rmm_script_draft.MESSAGES["unusable"])
+        return JSONResponse({"detail": detail}, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    await audit_service.record(
+        action="rmm.script.draft", request=request, user_id=user.get("id"), entity_type="rmm_script",
+        metadata={"name": draft["name"], "language": payload.language},
+    )
+    return draft
 
 
 def _policy_timeout(raw: Any) -> int:

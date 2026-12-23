@@ -1,0 +1,7 @@
+{
+  "guid": "d6389f57-ec4d-458d-8ebf-199426ce7d92",
+  "occurred_at": "2026-12-22T22:55Z",
+  "change_type": "Fix",
+  "summary": "Automations that start on \"Ticket assigned\" now run when a ticket is given to a technician. Before, this trigger never ran.",
+  "content_hash": "a4cda920b0fe63ca4e83137aca39179c5aee06a0f8c880af60ca6191519d2896"
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib import import_module
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import asyncio
@@ -11,11 +12,13 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import nh3
 
+from app.core.config import get_settings
 from app.core.logging import log_error, log_warning
 from app.repositories import knowledge_base as kb_repo
 from app.repositories import customer_content_audience as audience_repo
 from app.services import ai_learning, company_access
-from app.services.rag_index import embed_text
+from app.services import ai_consent
+from app.services.rag_index import embed_query
 from app.services import modules as modules_service
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt
 from app.services.tagging import (
@@ -1099,7 +1102,7 @@ async def _apply_link_learning(
     if not any(keyed):
         return scored
     try:
-        query_embedding = await asyncio.wait_for(embed_text(query), _LEARNING_EMBED_TIMEOUT_SECONDS)
+        query_embedding = await asyncio.wait_for(embed_query(query), _LEARNING_EMBED_TIMEOUT_SECONDS)
     except Exception as exc:
         log_warning("Could not embed KB search query for AI link lessons", error=str(exc))
         return scored
@@ -1115,6 +1118,42 @@ async def _apply_link_learning(
     return adjusted
 
 
+async def _apply_meaning(
+    query: str,
+    scored: list[tuple[float, float, Mapping[str, Any]]],
+    visible: Mapping[str, Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """Combine the word matches with articles that mean the same thing.
+
+    Only articles in ``visible`` can be returned: the reader's own access check
+    has already passed for those.
+    """
+
+    rag_retrieval = import_module("app.services.rag_retrieval")
+
+    by_words = [article for _, _, article in scored]
+    try:
+        by_meaning = await asyncio.wait_for(
+            rag_retrieval.rank_by_meaning(
+                query, "knowledge_base", visible.keys(),
+                min_similarity=get_settings().rag_kb_min_similarity,
+            ),
+            _LEARNING_EMBED_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 - word matches are still useful
+        log_warning("Knowledge base search by meaning failed", error=type(exc).__name__)
+        return by_words
+    # Reciprocal rank fusion: a place in either list counts, both count more.
+    points: dict[int, float] = {}
+    articles: dict[int, Mapping[str, Any]] = {}
+    for ranking in (by_words, [visible[source_id] for source_id in by_meaning]):
+        for position, article in enumerate(ranking):
+            article_id = int(article["id"])
+            articles[article_id] = article
+            points[article_id] = points.get(article_id, 0.0) + 1 / (60 + position)
+    return [articles[key] for key in sorted(points, key=lambda key: points[key], reverse=True)]
+
+
 async def search_articles(
     query: str,
     context: ArticleAccessContext,
@@ -1122,9 +1161,16 @@ async def search_articles(
     limit: int = 8,
     use_ollama: bool = True,
     include_access_metadata: bool = False,
+    semantic: bool | None = None,
 ) -> dict[str, Any]:
+    """Search the articles this reader may see.
+
+    ``semantic`` also matches articles by meaning, which sends the query to the
+    embedding server. By default that is done for signed-in readers only.
+    """
+
     candidates = await kb_repo.list_articles(include_unpublished=context.is_super_admin)
-    visible: list[dict[str, Any]] = []
+    readable: dict[str, Mapping[str, Any]] = {}
     tokens = _tokenise(query)
     scored: list[tuple[int, float, Mapping[str, Any]]] = []
 
@@ -1137,6 +1183,9 @@ async def search_articles(
             continue
         if not _article_visible(article, context):
             continue
+        for key in ("id", "slug"):  # either identifies the article in the index
+            if article.get(key):
+                readable[str(article[key])] = article
         score = _score_article(article, query=query, tokens=tokens)
         if score < min_score_threshold:
             continue
@@ -1146,11 +1195,20 @@ async def search_articles(
             updated_ts = updated.timestamp()
         scored.append((score, updated_ts, article))
 
-    if context.user_id is not None:
-        # Anonymous searches never trigger the outbound embedding call.
+    # Anonymous searches never trigger the outbound embedding call.
+    if semantic is None:
+        semantic = context.user_id is not None
+    if semantic and not await ai_consent.is_ai_allowed_for_user(context.user_id):
+        semantic = False
+    if semantic:
         scored = await _apply_link_learning(query, scored, min_score_threshold)
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    visible = [dict(item[2]) for item in scored[:limit]]
+    matches = (
+        await _apply_meaning(query, scored, readable)
+        if semantic
+        else [article for _, _, article in scored]
+    )
+    visible = [dict(article) for article in matches[:limit]]
     results: list[dict[str, Any]] = []
     for article in visible:
         authorised = _serialise_article(

@@ -1,11 +1,17 @@
-"""Draft a technician reply from a ticket's stored resolution relationships.
+"""Draft a technician reply from a ticket's conversation and known fixes.
 
-Only DIRECT_MATCH and KNOWN_ISSUE relationships are used: they are the
-relationship types that assert the related record fixes, or is the same
-recurring fault as, the current ticket.  The model only sees records the
-technician is authorised to read, and its draft is rejected if it cites a
-record it was not given.  The draft is never sent automatically; it is
-inserted into the reply editor for the technician to review.
+The technician picks what the reply should do (answer, say it is in hand, ask
+for details, say it is fixed, follow up) and a tone. The model reads the
+ticket and its public conversation; internal notes are never included, because
+the draft is written to the customer.
+
+An answer also uses fixes from related records. Only DIRECT_MATCH and
+KNOWN_ISSUE relationships are used: they are the relationship types that
+assert the related record fixes, or is the same recurring fault as, the
+current ticket.  The model only sees records the technician is authorised to
+read, and its draft is rejected if it cites a record it was not given.  The
+draft is never sent automatically; it is inserted into the reply editor for
+the technician to review.
 """
 
 from __future__ import annotations
@@ -35,15 +41,58 @@ _MAX_SOURCES = 6
 _MAX_SOURCE_CHARS = 2000
 _MAX_TICKET_CHARS = 2000
 
+_MAX_CONVERSATION_REPLIES = 12
+_MAX_REPLY_CHARS = 1500
+
+# What the reply should do: label on the page, and what the model is asked for.
+REPLY_KINDS: dict[str, tuple[str, str]] = {
+    "answer": (
+        "Answer the customer",
+        "answers their latest message. Do not suggest anything the conversation shows was already tried",
+    ),
+    "holding": (
+        "Say we're working on it",
+        "tells them their request is being worked on and what, according to the conversation, has happened so far. "
+        "Do not promise a time or a result",
+    ),
+    "questions": (
+        "Ask for missing details",
+        "asks for the one to three details most needed to solve the problem that the conversation does not already "
+        "give, and says briefly how to find each one",
+    ),
+    "resolved": (
+        "Say it's fixed",
+        "says what was done according to the conversation, asks them to confirm that it works, and tells them to "
+        "reply if it happens again",
+    ),
+    "follow_up": (
+        "Follow up on no reply",
+        "politely asks again for the answer or confirmation still outstanding in the conversation",
+    ),
+}
+TONES: dict[str, tuple[str, str]] = {
+    "friendly": ("Friendly", "Use a warm, plain-spoken tone."),
+    "formal": ("Formal", "Use a formal, businesslike tone."),
+    "brief": ("Brief", "Keep it to three short sentences or fewer, or a short list of steps."),
+}
+
 _INSTRUCTIONS = (
     "You draft helpdesk replies for a technician to review before sending. "
-    "Write a polite, concise reply to the requester of the current ticket that "
-    "explains the resolution steps found in the supplied related records. Use only "
-    "the supplied resolution evidence; do not invent steps, products, or facts. "
+    "Write a polite, concise reply to the requester of the current ticket that {goal}. {tone} "
+    "Read the whole conversation first and do not repeat what was already said. Use only "
+    "the supplied records; do not invent steps, products, names, times or facts. "
+    "Reply in the language the requester writes in."
+)
+_WITH_SOURCES = (
+    " Explain the resolution steps found in the supplied related records. "
     "After each sentence or step that relies on a related record, cite it with that "
     "record's exact record_id in square brackets, for example [KB:vpn-reset] or "
     "[Ticket:123]. Never cite the current ticket and never cite any other identifier. "
-    "If the evidence does not fit the current ticket, say so briefly instead of guessing."
+    "If the evidence does not fit the current ticket, ignore it instead of guessing."
+)
+_WITHOUT_SOURCES = (
+    " No known fix is linked to this ticket. If the conversation does not contain the answer, "
+    "ask the most useful next question or say what will be checked next. Do not cite anything."
 )
 _TASK = (
     "Return only the reply body as plain text with short paragraphs or a numbered "
@@ -175,8 +224,33 @@ async def collect_reply_sources(
     return sources
 
 
+async def _conversation(ticket: Mapping[str, Any]) -> list[UntrustedRecord]:
+    """The latest public replies, oldest first."""
+
+    from app.services.ticket_risk import is_customer_reply
+
+    replies = await tickets_repo.list_replies(int(ticket["id"]), include_internal=False)
+    records = []
+    for reply in replies[-_MAX_CONVERSATION_REPLIES:]:
+        text = modules_service._ai_prompt_ticket_text(reply.get("body"), limit=_MAX_REPLY_CHARS)
+        if text.strip():
+            records.append(UntrustedRecord(
+                f"reply-{reply.get('id')}",
+                "message from the requester" if is_customer_reply(reply, ticket) else "message from the helpdesk",
+                {"text": text},
+                "Use only to understand the conversation (not citable)",
+            ))
+    return records
+
+
 def build_reply_prompt(
-    ticket: Mapping[str, Any], sources: Sequence[ReplySource], *, learning: TextLearning = _NO_LEARNING
+    ticket: Mapping[str, Any],
+    sources: Sequence[ReplySource],
+    *,
+    learning: TextLearning = _NO_LEARNING,
+    conversation: Sequence[UntrustedRecord] = (),
+    kind: str = "answer",
+    tone: str = "friendly",
 ) -> str:
     records = [
         UntrustedRecord(
@@ -189,6 +263,7 @@ def build_reply_prompt(
             "Use only to understand what the requester needs",
         )
     ]
+    records.extend(conversation)
     for source in sources:
         records.append(
             UntrustedRecord(
@@ -204,17 +279,19 @@ def build_reply_prompt(
                 "Use as resolution evidence and cite by record_id",
             )
         )
-    return build_prompt(learning.instructions(_INSTRUCTIONS), [*records, *learning.records], task=_TASK)
+    instructions = _INSTRUCTIONS.format(goal=REPLY_KINDS[kind][1], tone=TONES[tone][1])
+    instructions += _WITH_SOURCES if sources else _WITHOUT_SOURCES
+    return build_prompt(learning.instructions(instructions), [*records, *learning.records], task=_TASK)
 
 
-def _response_text(result: Mapping[str, Any]) -> str:
+def response_text(result: Mapping[str, Any]) -> str:
     payload = result.get("response")
     if isinstance(payload, Mapping):
         return str(payload.get("response") or payload.get("message") or payload.get("text") or "")
     return str(payload or "")
 
 
-def _clean_draft(text: str) -> str:
+def clean_draft(text: str) -> str:
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"^```\w*\s*|\s*```$", "", text.strip())
     return text.strip()
@@ -225,20 +302,27 @@ async def suggest_reply(
     *,
     user: Mapping[str, Any],
     memberships: Sequence[Mapping[str, Any]],
+    kind: str = "answer",
+    tone: str = "friendly",
 ) -> dict[str, Any]:
-    """Return ``{"draft", "sources"}``; raise ReplySuggestionError otherwise."""
+    """Return ``{"draft", "sources", "model"}``; raise ReplySuggestionError otherwise."""
     ticket_id = int(ticket["id"])
+    if kind not in REPLY_KINDS or tone not in TONES:
+        raise ReplySuggestionError("Choose what the reply should do.")
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
         raise ReplySuggestionError(ai_consent.TICKET_OPTED_OUT_REASON)
-    sources = await collect_reply_sources(ticket_id, user=user, memberships=memberships)
-    if not sources:
-        raise ReplySuggestionError(
-            "No direct matches or known issues with resolution steps are linked to this ticket yet."
-        )
+    conversation = await _conversation(ticket)
+    sources = (
+        await collect_reply_sources(ticket_id, user=user, memberships=memberships) if kind == "answer" else []
+    )
+    if not (sources or conversation or str(ticket.get("subject") or ticket.get("description") or "").strip()):
+        raise ReplySuggestionError("There is nothing on this ticket to reply to yet.")
     learning = await ai_text_learning.context_for(
         "ticket_reply_suggestions", ticket.get("company_id"), subject_id=ticket_id
     )
-    prompt = build_reply_prompt(ticket, sources, learning=learning)
+    prompt = build_reply_prompt(
+        ticket, sources, learning=learning, conversation=conversation, kind=kind, tone=tone
+    )
     try:
         result = await modules_service.trigger_module(
             "ollama",
@@ -250,7 +334,7 @@ async def suggest_reply(
         raise ReplySuggestionError("The configured LLM could not draft a reply.") from exc
     if not modules_service.module_result_succeeded(result):
         raise ReplySuggestionError("The configured LLM could not draft a reply.")
-    draft = _clean_draft(_response_text(result))
+    draft = clean_draft(response_text(result))
     if not draft:
         raise ReplySuggestionError("The configured LLM returned an empty draft.")
     try:
@@ -261,4 +345,8 @@ async def suggest_reply(
             "The drafted reply cited records it was not given, so it was discarded. Please try again."
         ) from exc
     cited = [source for source in sources if source.reference in draft]
-    return {"draft": draft, "sources": [source.public_dict() for source in cited or sources]}
+    return {
+        "draft": draft,
+        "sources": [source.public_dict() for source in cited or sources],
+        "model": result.get("model"),
+    }

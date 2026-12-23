@@ -22,12 +22,12 @@ from app.repositories import company_memberships as membership_repo
 from app.repositories import ticket_statuses as ticket_status_repo
 from app.repositories import staff as staff_repo
 from app.repositories.tickets import TicketRecord
-from app.services import ai_consent
+from app.services import ai_consent, ai_pending
 from app.services import automation_dispatch as automations_service
 from app.services import module_dispatch as modules_service
 from app.services import ai_text_learning
 from app.services import ticket_sms
-from app.services.ai_prompt_security import UntrustedRecord, build_prompt
+from app.services.ai_prompt_security import UntrustedRecord, fit_prompt
 from app.services.ai_text_learning import EMPTY as _NO_LEARNING, TextLearning
 from app.repositories import users as user_repo
 from app.services.tagging import (
@@ -161,9 +161,10 @@ _RESOLUTION_PROMPT_HEADER = (
 # deliberately conservative for log-heavy descriptions, which tokenize less
 # efficiently than ordinary prose.
 _MAX_AI_PROMPT_CHARS = 12_000
-_PROMPT_TRUNCATION_NOTICE = (
-    "\n\n[Older ticket content truncated to fit the AI context window]\n\n"
-)
+# A long report or pasted log must not crowd out the conversation.
+_MAX_AI_DESCRIPTION_CHARS = 4_000
+_MAX_AI_REPLY_CHARS = 3_000
+_PROMPT_SHORTENED_NOTICE = "\n[… shortened …]\n"
 
 
 _TICKET_UPDATE_ACTOR_LABELS: dict[str, str] = {
@@ -1220,6 +1221,34 @@ async def emit_ticket_csat_received_event(
     )
 
 
+async def emit_customer_upset_event(ticket: Mapping[str, Any], *, mood: Mapping[str, str]) -> None:
+    """Emit ``tickets.customer_upset`` when a customer's latest reply sounds frustrated or angry."""
+
+    enriched = {**await _enrich_ticket_context(ticket), "mood": dict(mood)}
+    await automations_service.handle_event(
+        "tickets.customer_upset",
+        {
+            "ticket": enriched,
+            "ticket_update": {"actor_type": "system", "actor_label": "System", "actor_user": None},
+        },
+    )
+
+
+async def emit_ticket_triaged_event(ticket: Mapping[str, Any], *, triage: Mapping[str, Any]) -> None:
+    """Emit ``tickets.triaged`` once the AI has read a new ticket."""
+
+    if ticket.get("merged_into_ticket_id"):
+        return
+    enriched = {**await _enrich_ticket_context(ticket), "triage": dict(triage)}
+    await automations_service.handle_event(
+        "tickets.triaged",
+        {
+            "ticket": enriched,
+            "ticket_update": {"actor_type": "system", "actor_label": "System", "actor_user": None},
+        },
+    )
+
+
 async def emit_ticket_updated_event(
     ticket: Mapping[str, Any] | int,
     *,
@@ -1285,6 +1314,71 @@ async def emit_ticket_details_updated_event(
         actor=actor,
         trigger_automations=trigger_automations,
     )
+
+
+async def emit_ticket_assigned_event(
+    ticket: Mapping[str, Any] | int,
+    *,
+    before: Any,
+    after: Any,
+    actor_type: str | None = None,
+    actor: Mapping[str, Any] | None = None,
+) -> None:
+    """Emit ``tickets.assigned`` when a ticket was given to someone new.
+
+    ``before`` and ``after`` are the assignee's user id. Nothing is sent when
+    the assignee stayed the same or the ticket was unassigned.
+    """
+
+    if after in (None, "") or str(before or "") == str(after):
+        return
+    await _emit_ticket_event("tickets.assigned", ticket, actor_type=actor_type, actor=actor)
+
+
+async def _is_closed(status: Any) -> bool:
+    """Whether customers see this status as Closed. Resolved is not closed."""
+
+    slug = str(status or "").strip().lower()
+    if slug in ("", "closed"):
+        return bool(slug)
+    try:
+        definitions = await list_status_definitions()
+    except Exception as exc:  # noqa: BLE001 - the built-in status still works
+        log_error("Ticket statuses unavailable while checking for a closed ticket", error=str(exc))
+        return False
+    return any(
+        definition.tech_status == slug
+        and ticket_status_repo.slugify_status_label(str(definition.public_status or "")) == "closed"
+        for definition in definitions
+    )
+
+
+async def emit_ticket_closed_event(
+    ticket: Mapping[str, Any] | int,
+    *,
+    before: Any,
+    after: Any,
+    actor_type: str | None = None,
+    actor: Mapping[str, Any] | None = None,
+) -> None:
+    """Emit ``tickets.closed`` when a ticket that was not closed becomes closed.
+
+    ``before`` and ``after`` are the ticket's statuses. The ticket is already
+    closed by now, so a failing automation is logged and never raised.
+    """
+
+    if str(before or "").strip().lower() == str(after or "").strip().lower():
+        return
+    if not await _is_closed(after) or await _is_closed(before):
+        return
+    try:
+        await _emit_ticket_event("tickets.closed", ticket, actor_type=actor_type, actor=actor)
+    except Exception as exc:  # noqa: BLE001 - see above
+        log_error(
+            "Failed to execute ticket closed automations",
+            ticket_id=ticket.get("id") if isinstance(ticket, Mapping) else ticket,
+            error=str(exc),
+        )
 
 
 def _normalise_reply_marker_line(value: str) -> str:
@@ -1403,38 +1497,55 @@ def _prepare_prompt_text(value: Any) -> str:
     return _strip_conversation_noise(normalised)
 
 
-def _limit_ai_prompt(prompt: str) -> str:
-    """Bound a prompt while retaining both ticket context and final instructions."""
+def _shorten_ai_text(text: str, limit: int) -> str:
+    """Keep the start and end of a long text, where the point usually is."""
 
-    if len(prompt) <= _MAX_AI_PROMPT_CHARS:
-        return prompt
-
-    available = _MAX_AI_PROMPT_CHARS - len(_PROMPT_TRUNCATION_NOTICE)
-    # Retain more of the beginning, where the subject and initial report live,
-    # while preserving the newest conversation entries and response schema at
-    # the end of the prompt.
-    beginning_length = available * 2 // 3
-    ending_length = available - beginning_length
+    if len(text) <= limit:
+        return text
+    available = max(0, limit - len(_PROMPT_SHORTENED_NOTICE))
+    ending = available // 3
+    beginning = available - ending
     return (
-        prompt[:beginning_length].rstrip()
-        + _PROMPT_TRUNCATION_NOTICE
-        + prompt[-ending_length:].lstrip()
+        text[:beginning].rstrip()
+        + _PROMPT_SHORTENED_NOTICE
+        + (text[-ending:].lstrip() if ending else "")
     )
 
 
+def _description_for_ai(ticket: Mapping[str, Any]) -> str:
+    return _shorten_ai_text(
+        _prepare_prompt_text(ticket.get("description")), _MAX_AI_DESCRIPTION_CHARS
+    )
+
+
+def _reply_body_for_ai(reply: Mapping[str, Any]) -> str:
+    return _shorten_ai_text(_prepare_prompt_text(reply.get("body")), _MAX_AI_REPLY_CHARS)
+
+
 def _learned_prompt(
-    header: str, records: list[UntrustedRecord], *, task: str, learning: TextLearning
+    header: str,
+    records: list[UntrustedRecord],
+    *,
+    task: str,
+    learning: TextLearning = _NO_LEARNING,
+    drop_first: Sequence[str] = (),
 ) -> str:
-    """Build a ticket prompt with learning; rated examples are dropped first when it is too long."""
+    """Build a ticket prompt that fits the AI context window.
+
+    Rated examples are left out first, then the records in ``drop_first``
+    (oldest replies), so the newest conversation always reaches the model.
+    """
     instructions = learning.instructions(header)
-    if learning.records:
-        # The tag vocabulary stays last so truncation, which keeps the ending, retains it.
-        insert_at = next((i for i, r in enumerate(records) if r.record_id == "tag-vocabulary"), len(records))
-        with_examples = records[:insert_at] + list(learning.records) + records[insert_at:]
-        prompt = build_prompt(instructions, with_examples, task=task)
-        if len(prompt) <= _MAX_AI_PROMPT_CHARS:
-            return prompt
-    return _limit_ai_prompt(build_prompt(instructions, records, task=task))
+    examples = list(learning.records)
+    insert_at = next((i for i, r in enumerate(records) if r.record_id == "tag-vocabulary"), len(records))
+    prompt, _ = fit_prompt(
+        instructions,
+        records[:insert_at] + examples + records[insert_at:],
+        task=task,
+        fits=lambda text: len(text) <= _MAX_AI_PROMPT_CHARS,
+        drop_first=[record.record_id for record in examples] + list(drop_first),
+    )
+    return prompt
 
 
 AI_REFRESH_UPDATE_SOURCE = "ai_refresh"
@@ -1520,17 +1631,15 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
     learning = await ai_text_learning.context_for(
         "ticket_ai_summary", ticket.get("company_id"), subject_id=ticket_id
     )
-    prompt = _render_prompt(ticket, replies, user_lookup, learning=learning)
+    background, recent = await _ticket_background(ticket_id, replies)
+    prompt = _render_prompt(ticket, replies, user_lookup, learning=learning, extra=background, recent=recent)
     now = datetime.now(timezone.utc)
     token = _claim_ai_refresh(ticket_id, "summary")["summary"]
 
     await _safely_call(
         tickets_repo.update_ticket,
         ticket_id,
-        ai_summary=None,
         ai_summary_status="queued",
-        ai_summary_model=None,
-        ai_resolution_state=None,
         ai_summary_updated_at=now,
     )
 
@@ -1546,14 +1655,20 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
         if status_value == "succeeded" and summary_text and not resolution_state:
             resolution_state = "likely_in_progress"
         updated_at = datetime.now(timezone.utc)
+        # Without a new summary the previous one stays visible.
+        new_values: dict[str, Any] = {}
+        if status_value == "succeeded" and summary_text:
+            new_values = {
+                "ai_summary": summary_text,
+                "ai_summary_model": str(model_value) if isinstance(model_value, str) else None,
+                "ai_resolution_state": resolution_state,
+            }
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_summary=summary_text if status_value == "succeeded" else None,
             ai_summary_status=status_value,
-            ai_summary_model=str(model_value) if isinstance(model_value, str) else None,
-            ai_resolution_state=resolution_state if status_value == "succeeded" else None,
             ai_summary_updated_at=updated_at,
+            **new_values,
         )
         await _emit_ai_refresh_update(ticket_id)
 
@@ -1568,10 +1683,7 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_summary=None,
             ai_summary_status="skipped",
-            ai_summary_model=None,
-            ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1581,10 +1693,7 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_summary=None,
             ai_summary_status="error",
-            ai_summary_model=None,
-            ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1595,10 +1704,7 @@ async def refresh_ticket_ai_summary(ticket_id: int, *, wait: bool = False) -> st
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_summary=None,
             ai_summary_status="skipped",
-            ai_summary_model=None,
-            ai_resolution_state=None,
             ai_summary_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1629,7 +1735,7 @@ def _render_resolution_prompt(
     records = [UntrustedRecord(
         f"ticket:{ticket_id}", "resolved helpdesk ticket",
         {"subject": str(ticket.get("subject") or ""),
-         "description": _prepare_prompt_text(ticket.get("description")),
+         "description": _description_for_ai(ticket),
          "status": str(ticket.get("status") or "")},
         "Use as overall issue context",
     )]
@@ -1643,7 +1749,7 @@ def _render_resolution_prompt(
         records.append(UntrustedRecord(
             f"ticket-reply:{reply_id}",
             "FLAGGED RESOLUTION STEP" if reply.get("is_resolution_step") else "conversation entry",
-            {"body": _prepare_prompt_text(reply.get("body")),
+            {"body": _reply_body_for_ai(reply),
              "internal": bool(reply.get("is_internal"))},
             "Treat as high-value resolution evidence" if reply.get("is_resolution_step") else "Use when relevant",
         ))
@@ -1651,6 +1757,11 @@ def _render_resolution_prompt(
         _RESOLUTION_PROMPT_HEADER, records,
         task="Identify the final successful actions and return exactly the requested JSON.",
         learning=learning,
+        # Unflagged entries go first, oldest first, then the oldest flagged steps.
+        drop_first=[
+            f"ticket-reply:{reply.get('id') or 'unknown'}"
+            for reply in context[len(selected):] + selected
+        ],
     )
 
 
@@ -1770,9 +1881,7 @@ async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str |
     await _safely_call(
         tickets_repo.update_ticket,
         ticket_id,
-        ai_tags=None,
         ai_tags_status="queued",
-        ai_tags_model=None,
         ai_tags_updated_at=now,
     )
 
@@ -1787,13 +1896,19 @@ async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str |
         if status_value == "succeeded":
             tags = await _extract_tags(payload, ticket, replies)
         updated_at = datetime.now(timezone.utc)
+        # Without new tags the previous ones stay in place.
+        new_values: dict[str, Any] = {}
+        if tags:
+            new_values = {
+                "ai_tags": tags,
+                "ai_tags_model": str(model_value) if isinstance(model_value, str) else None,
+            }
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_tags=tags if status_value == "succeeded" else None,
             ai_tags_status=status_value,
-            ai_tags_model=str(model_value) if isinstance(model_value, str) else None,
             ai_tags_updated_at=updated_at,
+            **new_values,
         )
         await _emit_ai_refresh_update(ticket_id)
 
@@ -1808,9 +1923,7 @@ async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str |
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_tags=None,
             ai_tags_status="skipped",
-            ai_tags_model=None,
             ai_tags_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1820,9 +1933,7 @@ async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str |
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_tags=None,
             ai_tags_status="error",
-            ai_tags_model=None,
             ai_tags_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1833,9 +1944,7 @@ async def refresh_ticket_ai_tags(ticket_id: int, *, wait: bool = False) -> str |
         await _safely_call(
             tickets_repo.update_ticket,
             ticket_id,
-            ai_tags=None,
             ai_tags_status="skipped",
-            ai_tags_model=None,
             ai_tags_updated_at=now,
         )
         await _emit_ai_refresh_update(ticket_id)
@@ -1866,6 +1975,18 @@ async def _load_ticket_ai_context(
         if record:
             user_lookup[identifier] = record
     return ticket, list(replies), user_lookup
+
+
+async def _ticket_background(
+    ticket_id: int, replies: Sequence[Mapping[str, Any]]
+) -> tuple[list[UntrustedRecord], int]:
+    """Notes on older replies and attached files, and how many replies to give in full."""
+
+    from app.services import ticket_files, ticket_history
+
+    history = await ticket_history.for_ticket(ticket_id, replies)
+    notes = history.record()
+    return [*([notes] if notes else []), *await ticket_files.for_ticket(ticket_id)], max(12, len(history.recent))
 
 
 async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> str | None:
@@ -1902,8 +2023,13 @@ async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> s
         tags: list[str] | None = None,
         updated_at: datetime,
         release: bool = False,
+        clear: bool = False,
     ) -> bool:
-        """Write the outputs this run still owns; return whether any were written."""
+        """Write the outputs this run still owns; return whether any were written.
+
+        The previous summary and tags stay in place until there is something
+        new to replace them with; ``clear`` removes them (AI opt-out).
+        """
 
         if tokens:
             owned = {
@@ -1915,20 +2041,15 @@ async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> s
             owned = {"summary": 0, "tags": 0}
         fields: dict[str, Any] = {}
         if "summary" in owned:
-            fields.update(
-                ai_summary=summary,
-                ai_summary_status=status,
-                ai_summary_model=model,
-                ai_resolution_state=resolution,
-                ai_summary_updated_at=updated_at,
-            )
+            fields.update(ai_summary_status=status, ai_summary_updated_at=updated_at)
+            if summary or clear:
+                fields.update(
+                    ai_summary=summary, ai_summary_model=model, ai_resolution_state=resolution
+                )
         if "tags" in owned:
-            fields.update(
-                ai_tags=tags,
-                ai_tags_status=status,
-                ai_tags_model=model,
-                ai_tags_updated_at=updated_at,
-            )
+            fields.update(ai_tags_status=status, ai_tags_updated_at=updated_at)
+            if tags or clear:
+                fields.update(ai_tags=tags, ai_tags_model=model)
         if not fields:
             return False
         if release:
@@ -1937,19 +2058,22 @@ async def refresh_ticket_ai_insights(ticket_id: int, *, wait: bool = False) -> s
         await _safely_call(tickets_repo.update_ticket, ticket_id, **fields)
         return True
 
-    async def _set_terminal_status(status_value: str) -> None:
-        if await _store(status=status_value, updated_at=now, release=True):
+    async def _set_terminal_status(status_value: str, *, clear: bool = False) -> None:
+        if await _store(status=status_value, updated_at=now, release=True, clear=clear):
             await _emit_ai_refresh_update(ticket_id)
 
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
-        await _set_terminal_status("skipped")
+        await _set_terminal_status("skipped", clear=True)
         return "skipped"
 
     preferred_tags = await get_preferred_tags()
     learning = await ai_text_learning.context_for(
         "ticket_ai_summary", ticket.get("company_id"), subject_id=ticket_id
     )
-    prompt = _render_insights_prompt(ticket, replies, user_lookup, preferred_tags, learning=learning)
+    background, recent = await _ticket_background(ticket_id, replies)
+    prompt = _render_insights_prompt(
+        ticket, replies, user_lookup, preferred_tags, learning=learning, extra=background, recent=recent
+    )
 
     tokens.update(_claim_ai_refresh(ticket_id, "summary", "tags"))
     await _store(status="queued", updated_at=now)
@@ -2045,6 +2169,7 @@ def schedule_ticket_ai_refresh(ticket_id: int, *, delay: float | None = None) ->
     cancel_pending_ticket_ai_refresh(key)
 
     async def _run() -> None:
+        await ai_pending.remember(ai_pending.INSIGHTS, key, delay=wait_seconds)
         if wait_seconds:
             await asyncio.sleep(wait_seconds)
         # Past the debounce window: later changes schedule a fresh run instead
@@ -2055,6 +2180,8 @@ def schedule_ticket_ai_refresh(ticket_id: int, *, delay: float | None = None) ->
             await refresh_ticket_ai_insights(key)
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Debounced ticket AI refresh failed", ticket_id=key, error=str(exc))
+        if key not in _pending_ai_refreshes:  # otherwise a newer change is waiting
+            await ai_pending.forget(ai_pending.INSIGHTS, key)
 
     task = loop.create_task(_run())
     _pending_ai_refreshes[key] = task
@@ -2229,6 +2356,16 @@ async def _run_ticket_created_automations(enriched_ticket: Mapping[str, Any]) ->
             ticket_id=enriched_ticket.get("id"),
             error=str(exc),
         )
+    try:
+        await emit_ticket_assigned_event(
+            enriched_ticket, before=None, after=enriched_ticket.get("assigned_user_id")
+        )
+    except Exception as exc:  # pragma: no cover - defensive logging
+        log_error(
+            "Failed to execute ticket assignment automations",
+            ticket_id=enriched_ticket.get("id"),
+            error=str(exc),
+        )
 
 
 async def emit_ticket_created_event(ticket: Mapping[str, Any] | int) -> None:
@@ -2252,23 +2389,35 @@ async def emit_ticket_created_event(ticket: Mapping[str, Any] | int) -> None:
     await _run_ticket_created_automations(await _enrich_ticket_context(ticket_record))
 
 
+def _oldest_reply_ids(records: Sequence[UntrustedRecord]) -> list[str]:
+    """Reply record IDs, oldest first; prompts list the newest reply first."""
+
+    return [
+        record.record_id
+        for record in reversed(records)
+        if record.record_id.startswith("ticket-reply:")
+    ][:-1]
+
+
 def _render_prompt(
     ticket: Mapping[str, Any],
     replies: list[Mapping[str, Any]],
     user_lookup: Mapping[int, Mapping[str, Any]],
     *,
     learning: TextLearning = _NO_LEARNING,
+    extra: Sequence[UntrustedRecord] = (),
+    recent: int = 12,
 ) -> str:
     subject = str(ticket.get("subject") or "")
-    description_text = _prepare_prompt_text(ticket.get("description"))
+    description_text = _description_for_ai(ticket)
     description = description_text or "No description provided."
     status_value = str(ticket.get("status") or "open")
     priority_value = str(ticket.get("priority") or "normal")
 
     ticket_id = str(ticket.get("id") or "unknown")
-    records = [UntrustedRecord(f"ticket:{ticket_id}", "helpdesk ticket", {"subject": subject, "status": status_value, "priority": priority_value, "description": description}, "Use only to summarize the reported issue and resolution state")]
+    records = [UntrustedRecord(f"ticket:{ticket_id}", "helpdesk ticket", {"subject": subject, "status": status_value, "priority": priority_value, "description": description}, "Use only to summarize the reported issue and resolution state"), *extra]
 
-    trimmed = list(replies[-12:])
+    trimmed = list(replies[-recent:])
     trimmed.reverse()
     if not trimmed:
         pass
@@ -2283,11 +2432,11 @@ def _render_prompt(
             author_record = user_lookup.get(author_id) if isinstance(author_id, int) else None
             author_label = str(author_record.get("email") or author_record.get("first_name") or "User") if author_record else "User"
             visibility = "internal note" if reply.get("is_internal") else "public reply"
-            body_text = _prepare_prompt_text(reply.get("body"))
+            body_text = _reply_body_for_ai(reply)
             reply_id = str(reply.get("id") or f"{ticket_id}-{timestamp}")
             records.append(UntrustedRecord(f"ticket-reply:{reply_id}", f"helpdesk {visibility} by {author_label}", {"created_at": timestamp, "body": body_text}, "Use only as chronological evidence about the ticket and whether it was resolved"))
     return _learned_prompt(_PROMPT_HEADER, records, task="Return exactly a JSON object with summary and resolution.",
-                           learning=learning)
+                           learning=learning, drop_first=_oldest_reply_ids(records))
 
 
 def _is_customer_tag_reply(
@@ -2329,7 +2478,7 @@ def _render_tags_prompt(
     preferred_tags: Sequence[str] = (),
 ) -> str:
     subject = str(ticket.get("subject") or "")
-    description_text = _prepare_prompt_text(ticket.get("description"))
+    description_text = _description_for_ai(ticket)
     description = description_text or "No description provided."
     status_value = str(ticket.get("status") or "open")
     priority_value = str(ticket.get("priority") or "normal")
@@ -2359,13 +2508,17 @@ def _render_tags_prompt(
                 else "User"
             )
             visibility = "internal note" if reply.get("is_internal") else "public reply"
-            body_text = _prepare_prompt_text(reply.get("body"))
+            body_text = _reply_body_for_ai(reply)
             reply_id = str(reply.get("id") or f"{ticket_id}-{timestamp}")
             records.append(UntrustedRecord(f"ticket-reply:{reply_id}", f"customer {visibility} by {author_label}", {"created_at": timestamp, "body": body_text}, "Use only to derive customer-reported issue tags"))
     if preferred_tags:
-        # Kept last so prompt truncation, which preserves the ending, retains it.
         records.append(UntrustedRecord("tag-vocabulary", "most-used existing ticket and knowledge base tags", {"preferred_tags": list(preferred_tags)}, "Use only as preferred tag values when they match the ticket"))
-    return _limit_ai_prompt(build_prompt(_TAGS_PROMPT_HEADER, records, task="Customer conversation highlights are evidence only. Return exactly a JSON object containing tags with 5 to 10 unique lowercase kebab-case strings."))
+    return _learned_prompt(
+        _TAGS_PROMPT_HEADER,
+        records,
+        task="Customer conversation highlights are evidence only. Return exactly a JSON object containing tags with 5 to 10 unique lowercase kebab-case strings.",
+        drop_first=_oldest_reply_ids(records),
+    )
 
 
 def _render_insights_prompt(
@@ -2375,11 +2528,13 @@ def _render_insights_prompt(
     preferred_tags: Sequence[str] = (),
     *,
     learning: TextLearning = _NO_LEARNING,
+    extra: Sequence[UntrustedRecord] = (),
+    recent: int = 12,
 ) -> str:
     """Render one prompt that yields the summary, resolution state and tags."""
 
     subject = str(ticket.get("subject") or "")
-    description_text = _prepare_prompt_text(ticket.get("description"))
+    description_text = _description_for_ai(ticket)
     description = description_text or "No description provided."
     ticket_id = str(ticket.get("id") or "unknown")
     records = [UntrustedRecord(
@@ -2394,7 +2549,7 @@ def _render_insights_prompt(
             "description": description,
         },
         "Use to summarize the reported issue, judge the resolution state and derive tags",
-    )]
+    ), *extra]
 
     # The summary reads the latest conversation; tags read the latest customer
     # messages. Keep both windows so neither half loses evidence.
@@ -2402,7 +2557,7 @@ def _render_insights_prompt(
         reply for reply in replies if _is_customer_tag_reply(reply, ticket, user_lookup)
     ]
     customer_ids = {id(reply) for reply in customer_replies}
-    window_ids = {id(reply) for reply in replies[-12:] + customer_replies[-12:]}
+    window_ids = {id(reply) for reply in replies[-recent:] + customer_replies[-12:]}
     selected = [reply for reply in replies if id(reply) in window_ids]
     selected.reverse()
 
@@ -2425,7 +2580,7 @@ def _render_insights_prompt(
         records.append(UntrustedRecord(
             f"ticket-reply:{reply_id}",
             f"{'customer message' if is_customer else 'helpdesk ' + visibility} by {author_label}",
-            {"created_at": timestamp, "body": _prepare_prompt_text(reply.get("body"))},
+            {"created_at": timestamp, "body": _reply_body_for_ai(reply)},
             (
                 "Use as chronological evidence for the summary and resolution, and as tag evidence"
                 if is_customer
@@ -2433,7 +2588,6 @@ def _render_insights_prompt(
             ),
         ))
     if preferred_tags:
-        # Kept last so prompt truncation, which preserves the ending, retains it.
         records.append(UntrustedRecord("tag-vocabulary", "most-used existing ticket and knowledge base tags", {"preferred_tags": list(preferred_tags)}, "Use only as preferred tag values when they match the ticket"))
     return _learned_prompt(
         _INSIGHTS_PROMPT_HEADER,
@@ -2443,6 +2597,7 @@ def _render_insights_prompt(
             "(5 to 10 unique lowercase kebab-case strings)."
         ),
         learning=learning,
+        drop_first=_oldest_reply_ids(records),
     )
 
 

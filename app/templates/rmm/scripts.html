@@ -10,6 +10,7 @@
   {% if can_run and script_groups %}{% set _ = actions.append({"label": "Run a script", "type": "button", "variant": "primary", "attrs": {"data-rmm-run-open": "", "aria-haspopup": "dialog", "aria-controls": "rmm-run-modal"}}) %}{% endif %}
   {% if gitea_url %}{% set _ = actions.append({"label": "Open Gitea", "type": "link", "href": gitea_url, "target": "_blank"}) %}{% endif %}
   {% if can_sync %}{% set _ = actions.append({"label": "Sync from Gitea", "type": "form", "action": "/rmm/scripts/sync"}) %}{% endif %}
+  {% if can_run %}{% set _ = actions.append({"label": "Draft a script with AI", "type": "button", "attrs": {"data-rmm-draft-open": "", "aria-haspopup": "dialog", "aria-controls": "rmm-draft-modal"}}) %}{% endif %}
   {% set _ = actions.append({"label": "Schedules and onboarding", "type": "link", "href": "/rmm/automation"}) %}
   {% set _ = actions.append({"label": "Script result rules", "type": "link", "href": "/rmm/scripts/result-rules"}) %}
   {% set _ = actions.append({"label": "Event logs", "type": "link", "href": "/rmm/event-logs"}) %}
@@ -157,8 +158,10 @@
   </div>
 </section>
 {% include "rmm/_run_modal.html" %}
+{% if can_run %}{% include "rmm/_draft_modal.html" %}{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ static_url('/static/js/rmm_scripts.js') }}" defer></script>
 <script src="{{ static_url('/static/js/rmm_library.js') }}" defer></script>
+{% if can_run %}<script src="{{ static_url('/static/js/rmm_script_draft.js') }}" defer></script>{% endif %}
 {% endblock %}

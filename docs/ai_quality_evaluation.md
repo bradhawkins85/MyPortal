@@ -1,5 +1,23 @@
 # AI quality evaluation
 
+There are two checks. Both run in CI and neither needs a database.
+
+## Search: does the app find the right records?
+
+`python scripts/evaluate_ai_search.py` builds the search index from a small fixed set of articles and tickets (`evals/ai_quality/search_v1.json`), using MyPortal's own indexing, permission and ranking code, then asks it questions as different people. It reports:
+
+| Figure | Meaning |
+|---|---|
+| `found_in_top_3` | Share of expected records in the first three results. Must stay at 0.95 or more |
+| `mean_reciprocal_rank` | 1.0 when the right record always comes first |
+| `found_by_meaning` | The same for questions that share few words with the answer. Expect this to rise with an embedding model |
+| `leaks` | Questions that returned another company's records, an internal note, a company-only section or an unpublished article. Must be 0 |
+| `false_matches` | Questions with no answer that returned something anyway. Must be 0 |
+
+It uses the `RAG_*` settings in the environment, so run it before and after changing the embedding model, the weights or the reranker, and compare the reports. Add `--minimum-meaning 0.9` to require a level of search by meaning. When search gets something wrong in real use, add a made-up question of the same kind to the file; never copy customer text.
+
+## Saved answers: are citations and refusals right?
+
 Run `python scripts/evaluate_ai_quality.py`. The versioned, content-free fixture records expected evidence identifiers, citations, permission/no-answer outcomes, and representative ticket, KB, order, asset and chat intents. CI fails if retrieval recall, citation validity, grounded-answer rate, or no-answer precision falls below 0.95.
 
 Runtime analytics retain a SHA-256 query identifier, a short redacted diagnostic query, evidence identifiers, source types, model/provider, pipeline version, latency, confidence and outcome—never evidence bodies or full prompts. Only the response owner may submit feedback. Only super administrators may read or export de-identified aggregates through `/api/agent/quality/summary` and `/api/agent/quality/export.csv`.

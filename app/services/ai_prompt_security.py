@@ -59,6 +59,45 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
+def fit_prompt(
+    trusted_instructions: str,
+    records: Sequence[UntrustedRecord],
+    *,
+    fits: Callable[[str], bool],
+    drop_first: Sequence[str],
+    task: str = "",
+) -> tuple[str, list[UntrustedRecord]]:
+    """Build a prompt that fits by leaving out whole records, never part of one.
+
+    ``drop_first`` lists the IDs of optional records in the order they may be
+    left out. Cutting the finished text instead would break the JSON envelope
+    and the end marker that separates evidence from instructions. Returns the
+    prompt and the records it contains; when even the required records are too
+    large the caller gets that prompt and must shorten their content.
+    """
+    kept = list(records)
+    prompt = build_prompt(trusted_instructions, kept, task=task)
+    optional = [record_id for record_id in drop_first if any(r.record_id == record_id for r in kept)]
+    if fits(prompt) or not optional:
+        return prompt, kept
+
+    def _without(count: int) -> tuple[str, list[UntrustedRecord]]:
+        dropped = set(optional[:count])
+        remaining = [record for record in records if record.record_id not in dropped]
+        return build_prompt(trusted_instructions, remaining, task=task), remaining
+
+    # Dropping more records only makes the prompt shorter, so search for the
+    # smallest number that fits.
+    low, high = 1, len(optional)
+    while low < high:
+        middle = (low + high) // 2
+        if fits(_without(middle)[0]):
+            high = middle
+        else:
+            low = middle + 1
+    return _without(low)
+
+
 def build_messages(
     trusted_instructions: str,
     records: Sequence[UntrustedRecord],

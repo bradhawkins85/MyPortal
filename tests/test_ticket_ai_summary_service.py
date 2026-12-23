@@ -161,8 +161,9 @@ async def test_refresh_ticket_ai_summary_handles_missing_module(monkeypatch):
 
     assert updates
     assert updates[-1]["ai_summary_status"] == "skipped"
-    assert updates[-1]["ai_summary"] is None
-    assert updates[-1]["ai_resolution_state"] is None
+    # The previous summary is kept, not blanked.
+    assert "ai_summary" not in updates[-1]
+    assert "ai_resolution_state" not in updates[-1]
 
 
 @pytest.mark.anyio
@@ -195,8 +196,9 @@ async def test_refresh_ticket_ai_summary_handles_errors(monkeypatch):
 
     assert updates
     assert updates[-1]["ai_summary_status"] == "error"
-    assert updates[-1]["ai_summary"] is None
-    assert updates[-1]["ai_resolution_state"] is None
+    # The previous summary is kept, not blanked.
+    assert "ai_summary" not in updates[-1]
+    assert "ai_resolution_state" not in updates[-1]
 
 
 def test_extract_summary_fields_from_markdown_block():

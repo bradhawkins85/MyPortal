@@ -13,7 +13,7 @@ from app.core.features import FeaturePack
 
 PACK = FeaturePack(
     slug="chatgpt_mcp",
-    version="1.0.0",
+    version="1.1.0",
     routers=(chatgpt_router,),
 )
 

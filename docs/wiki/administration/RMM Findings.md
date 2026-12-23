@@ -31,7 +31,8 @@ analyses compare with the previous one.
 With `FINDINGS_AI_ENABLED=true` the signals above are summarised and sent to the language model in
 `FINDINGS_LLM_BASE_URL` / `FINDINGS_LLM_MODEL` / `FINDINGS_LLM_API_KEY` (any OpenAI-compatible
 `/v1/chat/completions` endpoint, including Ollama). With none of them set the
-AI troubleshooter's `TROUBLESHOOT_LLM_*` settings are used.
+AI troubleshooter's `TROUBLESHOOT_LLM_*` settings are used, or the shared AI module
+(`OLLAMA_*`) when those are empty too.
 The model is asked for findings the rules cannot see, such as links between signals, with a
 confidence score.
 

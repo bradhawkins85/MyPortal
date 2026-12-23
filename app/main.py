@@ -117,6 +117,7 @@ from app.api.routes import (
     system,
     chat as chat_api,
     features as features_api,
+    portal_search as portal_search_api,
     defender as defender_api,
 )
 from app.api.dependencies.auth import is_user_active, require_super_admin
@@ -182,7 +183,7 @@ from app.security.menu_permissions import (
     menu_has_access,
 )
 from app.repositories import site_settings as site_settings_repo
-from app.schemas.llm_usage import LLMFeatureTierUpdate
+from app.schemas.llm_usage import LLMCostsUpdate, LLMFeatureTierUpdate, LLMModelPrice
 from app.security.cache_control import CacheControlMiddleware
 from app.security.client_ip import get_client_ip
 from app.security.csrf import CSRFMiddleware
@@ -1781,6 +1782,7 @@ app.include_router(tray_deployment_api.router)
 app.include_router(wol_api.router)
 app.include_router(defender_api.router)
 app.include_router(features_api.router)
+app.include_router(portal_search_api.router)
 app.include_router(plugins_api.router)
 
 # Initialise the feature pack registry.  Packs are loaded lazily on
@@ -3972,6 +3974,20 @@ async def _extract_switch_company_payload(request: Request) -> dict[str, Any]:
     return data
 
 
+async def _agent_page_context(request: Request, user: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The record the search page was opened from, when the person may see it."""
+
+    from app.schemas.agent import ABOUT_PATTERN
+    from app.services import agent_page_context
+
+    about = str(request.query_params.get("about") or "")
+    if not re.fullmatch(ABOUT_PATTERN, about):
+        return None
+    return await agent_page_context.resolve(
+        about, user, memberships=getattr(request.state, "available_companies", None) or []
+    )
+
+
 @app.get("/search", response_class=HTMLResponse)
 async def ai_search_page(request: Request):
     user, redirect = await _require_authenticated_user(request)
@@ -3986,7 +4002,11 @@ async def ai_search_page(request: Request):
         "search.html",
         request,
         user,
-        extra={"title": "Search", "agent_sources": AGENT_SOURCE_REGISTRY},
+        extra={
+            "title": "Search",
+            "agent_sources": AGENT_SOURCE_REGISTRY,
+            "about": await _agent_page_context(request, user),
+        },
     )
 
 
@@ -5721,9 +5741,9 @@ async def m365_diagnostics_page(request: Request):
     for resource in (required_access or {}).get("resources", []):
         for permission in resource.get("permissions", []):
             permission_status_counts["total"] += 1
-            status = permission.get("status")
-            if status in permission_status_counts:
-                permission_status_counts[status] += 1
+            permission_status = permission.get("status")
+            if permission_status in permission_status_counts:
+                permission_status_counts[permission_status] += 1
 
     extra = {
         "title": "Office 365 Diagnostics",
@@ -7434,6 +7454,8 @@ async def forms_view_page(request: Request, slug: str):
         form["id"], user_id, is_super_admin=bool(user.get("is_super_admin"))
     ):
         raise HTTPException(status_code=403, detail="You do not have access to this form")
+    from app.services import form_fill, ticket_form_help
+
     fields = await forms_repo.list_fields(form["id"])
     return await _render_template(
         "forms/submit.html",
@@ -7444,6 +7466,8 @@ async def forms_view_page(request: Request, slug: str):
             "form": form,
             "fields": fields,
             "max_file_attachments": custom_forms.MAX_FILE_ATTACHMENTS,
+            "form_fill_available": any(field["field_type"] in form_fill.FILLABLE for field in fields)
+            and await ticket_form_help.is_available(user),
         },
     )
 
@@ -7701,7 +7725,10 @@ async def admin_profile_page(request: Request):
     from app.repositories import user_sso_identities as sso_identity_repo
     from app.services import sso_admin
 
+    from app.services.mcp import access as mcp_access
+
     sso_identity = await sso_identity_repo.get_for_user(int(user["id"]))
+    mcp_enabled = await _mcp_available()
 
     context = await _build_base_context(
         request,
@@ -7722,6 +7749,9 @@ async def admin_profile_page(request: Request):
             ),
             "profile_sso_must_stay_linked": bool(sso_identity)
             and await sso_admin.must_stay_linked(user),
+            "profile_mcp_enabled": mcp_enabled,
+            "profile_mcp_tokens": await mcp_access.list_for_user(int(user["id"])) if mcp_enabled else [],
+            "profile_new_mcp_token": getattr(request.state, "profile_new_mcp_token", None),
             "profile_sales_opt_out": await _profile_sales_opt_out_status(user),
             "profile_anonymisation_request": await _profile_anonymisation_request(user),
             "profile_booking_native": await booking_links_service.native_enabled(),
@@ -7776,6 +7806,70 @@ async def _profile_anonymisation_request(user: Mapping[str, Any]) -> dict[str, A
         return await anonymisation_repo.get_request_for_user(int(user["id"]))
     except Exception:  # pragma: no cover - defensive: profile still renders
         return None
+
+
+async def _mcp_available() -> bool:
+    """Whether an MCP server that accepts personal tokens is switched on."""
+
+    for slug in ("chatgpt-mcp", "ollama-mcp"):
+        if (await modules_service.get_module(slug) or {}).get("enabled"):
+            return True
+    return False
+
+
+@app.post("/admin/profile/mcp-tokens", response_class=HTMLResponse)
+async def profile_mcp_token_create(request: Request):
+    """Create a personal token for an AI assistant and show it once."""
+
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    from app.services.mcp import access as mcp_access
+
+    def refuse(message: str) -> RedirectResponse:
+        return flash_redirect("/admin/profile#security", message, "error")
+
+    session = getattr(request.state, "session", None)
+    if getattr(session, "impersonator_user_id", None) is not None:
+        return refuse("You can't create a token while acting as someone else.")
+    if not await _mcp_available():
+        return refuse("Connecting AI assistants is turned off.")
+    form = await request.form()
+    try:
+        days = int(str(form.get("days") or ""))
+    except ValueError:
+        return refuse("Choose how long the token should last.")
+    can_write = str(form.get("access") or "") == "write"
+    try:
+        token, record = await mcp_access.issue(
+            int(user["id"]), str(form.get("name") or ""), can_write=can_write, days=days
+        )
+    except ValueError as exc:
+        return refuse(str(exc))
+    await audit_service.log_action(
+        action="mcp_token.create", user_id=int(user["id"]), entity_type="mcp_access_token",
+        entity_id=int(record["id"]), new_value={"name": record["name"], "can_write": can_write, "days": days},
+        request=request,
+    )
+    # Rendered in this response, never put in a URL, because it can't be shown again.
+    request.state.profile_new_mcp_token = token
+    return await admin_profile_page(request)
+
+
+@app.post("/admin/profile/mcp-tokens/{token_id}/delete")
+async def profile_mcp_token_delete(request: Request, token_id: int):
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    from app.services.mcp import access as mcp_access
+
+    if not await mcp_access.revoke(int(user["id"]), token_id):
+        return flash_redirect("/admin/profile#security", "That token no longer exists.", "error")
+    await audit_service.log_action(
+        action="mcp_token.delete", user_id=int(user["id"]), entity_type="mcp_access_token",
+        entity_id=token_id, request=request,
+    )
+    return flash_redirect("/admin/profile#security", "Token removed. The assistant using it no longer has access.", "success")
 
 
 @app.post("/admin/profile/marketing-opt-out")
@@ -8293,7 +8387,7 @@ async def admin_ai_quality_page(request: Request):
     if redirect:
         return redirect
     from app.repositories import ai_quality as quality_repo
-    from app.services import llm_usage
+    from app.services import ai_outcomes, llm_usage
 
     now = datetime.now(timezone.utc)
     trends = await quality_repo.helpful_trend_by_feature(now=now)
@@ -8316,6 +8410,7 @@ async def admin_ai_quality_page(request: Request):
     return await _render_template(
         "admin/ai_quality.html", request, current_user,
         extra={"title": "AI Quality", "feature_groups": feature_groups, "overview": overview,
+               "outcomes": await ai_outcomes.summary(days=30),
                "learned_links": learned_links, "learned_lessons": learned_lessons},
     )
 
@@ -8425,7 +8520,7 @@ async def admin_llm_usage_page(
         {"label": label, "start": (today - timedelta(days=days - 1)).isoformat(), "end": today.isoformat()}
         for label, days in (("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90))
     ]
-    from app.services import llm_routing
+    from app.services import llm_costs, llm_routing
 
     report = await llm_usage.build_report(start_date, end_date)
     ai_settings = await modules_service.ollama_runtime_settings()
@@ -8444,9 +8539,121 @@ async def admin_llm_usage_page(
             "tier_options": [
                 {"value": tier, "label": llm_routing.TIER_LABELS[tier]} for tier in llm_routing.TIERS
             ],
-            "return_query": request.url.query,
+            "return_query": urlencode([
+                (key, value) for key, value in request.query_params.multi_items() if key in {"start", "end"}
+            ]),
+            "budget": await llm_costs.budget_status(),
+            "prices": await llm_costs.prices(),
+            "edit_costs": request.query_params.get("edit") == "costs",
         },
     )
+
+
+def _llm_usage_destination(return_query: str, anchor: str) -> str:
+    """The LLM Usage page with the date range it was left on."""
+
+    destination = "/admin/llm-usage"
+    if return_query and len(return_query) <= 200 and all(
+        char.isalnum() or char in "=&-_" for char in return_query
+    ):
+        destination += "?" + return_query
+    return f"{destination}#{anchor}"
+
+
+async def _save_llm_costs(request: Request, current_user: Mapping[str, Any], costs: LLMCostsUpdate) -> str | None:
+    """Store the AI budget and model prices together; return an error message on failure."""
+
+    from app.services import llm_costs
+
+    user_id = int(current_user["id"])
+    try:
+        for price in costs.prices:
+            llm_costs.check_price(price.model, price.input_per_million, price.output_per_million)
+        await llm_costs.save_budget(
+            monthly_limit=costs.monthly_limit, currency=costs.currency, alert_percent=costs.alert_percent,
+            pause_background=costs.pause_background, user_id=user_id,
+        )
+        for price in costs.prices:
+            await llm_costs.set_price(
+                price.model, price.input_per_million, price.output_per_million, user_id=user_id
+            )
+    except ValueError as exc:
+        return str(exc)
+    await audit_service.record(
+        action="llm_usage.costs.update",
+        request=request,
+        user_id=user_id,
+        entity_type="llm_budget",
+        entity_id=None,
+        after=costs.model_dump(),
+    )
+    return None
+
+
+@app.post("/admin/llm-usage/costs", response_class=HTMLResponse)
+async def admin_llm_usage_set_costs(request: Request):
+    """Save the monthly AI budget and the price of each model."""
+
+    current_user, redirect = await _require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    destination = _llm_usage_destination(str(form.get("return_query") or "").strip(), "llmu-costs-heading")
+
+    def _amount(value: Any) -> float | None:
+        text = str(value or "").strip().replace(",", "")
+        return float(text) if text else None
+
+    try:
+        costs = LLMCostsUpdate(
+            monthly_limit=_amount(form.get("monthly_limit")),
+            currency=str(form.get("currency") or "USD").strip(),
+            alert_percent=int(str(form.get("alert_percent") or "80").strip()),
+            pause_background=bool(form.get("pause_background")),
+            prices=[
+                LLMModelPrice(
+                    model=str(model).strip(), input_per_million=_amount(input_price),
+                    output_per_million=_amount(output_price),
+                )
+                for model, input_price, output_price in zip(
+                    form.getlist("price_model"), form.getlist("price_input"), form.getlist("price_output")
+                )
+                if str(model).strip()
+            ],
+        )
+    except ValueError:
+        return flash_redirect(destination, "Enter the budget and prices as numbers. Nothing was saved.", "error")
+    error = await _save_llm_costs(request, current_user, costs)
+    if error:
+        return flash_redirect(destination, error, "error")
+    return flash_redirect(destination, "AI budget and prices saved.", "success")
+
+
+@app.get("/api/admin/llm-usage/costs", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_costs(_: dict = Depends(require_super_admin)):
+    """Return the monthly AI budget, this month's spending and the price of each model."""
+
+    from app.services import llm_costs
+
+    return JSONResponse(jsonable_encoder({
+        "budget": await llm_costs.budget_status(),
+        "prices": [
+            {"model": model, "input_per_million": price[0], "output_per_million": price[1]}
+            for model, price in (await llm_costs.prices()).items()
+        ],
+    }))
+
+
+@app.put("/api/admin/llm-usage/costs", response_class=JSONResponse, tags=["LLM Usage"])
+async def api_llm_usage_set_costs(
+    body: LLMCostsUpdate, request: Request, current_user: dict = Depends(require_super_admin)
+):
+    """Set the monthly AI budget and model prices. Models that are not listed keep their price."""
+
+    error = await _save_llm_costs(request, current_user, body)
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
+    return await api_llm_usage_costs(current_user)
 
 
 async def _apply_llm_tier(
@@ -8485,13 +8692,7 @@ async def admin_llm_usage_set_tier(request: Request):
     form = await request.form()
     feature = str(form.get("feature") or "").strip()
     tier = str(form.get("tier") or "").strip().lower()
-    return_query = str(form.get("return_query") or "").strip()
-    destination = "/admin/llm-usage"
-    if return_query and len(return_query) <= 200 and all(
-        char.isalnum() or char in "=&-_" for char in return_query
-    ):
-        destination += "?" + return_query
-    destination += "#llmu-features-heading"
+    destination = _llm_usage_destination(str(form.get("return_query") or "").strip(), "llmu-features-heading")
     error = await _apply_llm_tier(request, current_user, feature, tier)
     if error:
         return flash_redirect(destination, error, "error")
@@ -11583,6 +11784,7 @@ async def _render_portal_tickets_page(
         status_filter_value = _encode_status_value(selected_status_slugs)
 
     from app.services import ticket_custom_fields as ticket_custom_fields_service
+    from app.services import ticket_form_help
 
     ticket_custom_columns = await ticket_custom_fields_service.list_columns(
         is_super_admin=bool(user.get("is_super_admin")),
@@ -11605,6 +11807,7 @@ async def _render_portal_tickets_page(
         "success_message": success_message,
         "error_message": error_message,
         "form_values": form_values or {},
+        "request_help_available": await ticket_form_help.is_available(user),
     }
     response = await _render_template("tickets/index.html", request, user, extra=extra)
     response.status_code = status_code
@@ -13178,9 +13381,16 @@ async def _render_ticket_detail(
         except Exception as exc:
             log_error("Failed to load linked chat room for ticket", ticket_id=ticket_id, error=str(exc))
 
-    from app.services import ai_consent
+    from app.services import ai_consent, ticket_reply_suggestions, ticket_writing
 
     ticket_ai_opted_out = not await ai_consent.is_ai_allowed_for_ticket(ticket)
+    ticket_mood = None
+    try:
+        from app.services import ticket_risk
+
+        ticket_mood = await ticket_risk.current_mood(ticket, replies)
+    except Exception as exc:  # the page opens without it
+        log_error("Failed to load the customer's mood", ticket_id=ticket_id, error=str(exc))
     ticket_triage_view = None
     if not ticket_ai_opted_out:
         try:
@@ -13215,13 +13425,13 @@ async def _render_ticket_detail(
         "ticket_expense_total": ticket_expense_total,
         "ticket_related_auto_scan": False,
         "ticket_related_items": ticket_related_items,
-        "ticket_suggest_reply_available": not ticket_ai_opted_out and any(
-            item.get("available")
-            and item.get("relationship_type") in {"DIRECT_MATCH", "KNOWN_ISSUE"}
-            and item.get("type") in {"knowledge_base", "tickets"}
-            for item in ticket_related_items
-        ),
+        "ticket_suggest_reply_available": not ticket_ai_opted_out,
+        "ticket_reply_kinds": ticket_reply_suggestions.REPLY_KINDS,
+        "ticket_reply_tones": ticket_reply_suggestions.TONES,
+        "ticket_text_changes": ticket_writing.CHANGES,
+        "ticket_text_languages": ticket_writing.LANGUAGES,
         "ticket_triage": ticket_triage_view,
+        "ticket_mood": ticket_mood,
         "ticket_labour_types": labour_types,
         "ticket_billable_minutes": total_billable_minutes,
         "ticket_non_billable_minutes": total_non_billable_minutes,

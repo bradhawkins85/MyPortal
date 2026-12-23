@@ -1,0 +1,7 @@
+{
+  "guid": "e02fd905-23f8-436d-8063-6e85d0c350f0",
+  "occurred_at": "2026-12-22T17:57Z",
+  "change_type": "Fix",
+  "summary": "Every company allowed to buy a product can now find it with the AI Agent.",
+  "content_hash": "0d83e2236cacd05bef989acd01ef9df7069bf2cae7a89fcfb4094d98671f7f88"
+}
