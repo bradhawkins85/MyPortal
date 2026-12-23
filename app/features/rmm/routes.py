@@ -73,6 +73,7 @@ from app.services import rmm_script_files
 from app.services import rmm_scripts
 from app.services import rmm_rustdesk_conversion
 from app.services import rmm_tray_repair
+from app.services import rmm_vulnerability_patching
 from app.services import tray as tray_service
 
 router = APIRouter(tags=["RMM scripts"])
@@ -1476,4 +1477,5 @@ async def agent_run_result(run_id: int, payload: AgentResult, agent: dict = Depe
     await rmm_automation.run_finished(run_id)
     await rmm_checks.run_finished(run_id)
     await rmm_agent_uninstall.run_finished(run_id)
+    await rmm_vulnerability_patching.run_finished(run_id)
     return result

@@ -107,6 +107,7 @@ async def _follow_up_server_finished_run(run_id: int) -> None:
         )
     await rmm_automation.run_finished(run_id)
     await rmm_checks.run_finished(run_id)
+    await rmm_vulnerability_patching.run_finished(run_id)
 
 
 rmm_scripts.register_server_finish_hook(_follow_up_server_finished_run)
@@ -149,7 +150,7 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.57.0",
+    version="1.58.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

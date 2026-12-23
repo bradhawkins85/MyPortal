@@ -45,8 +45,11 @@ card. **Accept risk** for a single CVE is beside that CVE inside the card.
 - **Accept risk** on one CVE, or **Accept risk for all its CVEs**, records why (for example, the app
   only runs on an isolated kiosk) and an optional review date. Accepted CVEs stay listed as
   accepted, not open, and reopen when the exception is removed or expires.
-- Updating the app (for example from **Patch management**) resolves its findings when the device
-  next reports its software.
+- Updating the app resolves its findings when the device next reports its software. After
+  **Update now** or a patch policy runs on a device with known vulnerabilities, MyPortal asks the
+  device to report straight away (a **Check in now** job in its Scripts run history), so an updated
+  app normally leaves the list within minutes. If the app is still listed, the installed version is
+  still vulnerable. Devices with an RMM agent too old for this report at their next inventory check.
 
 ### Update now on one device
 
@@ -79,7 +82,8 @@ queue a one-off patch job for that app on that device. It needs write access.
 
 **Sync and mappings** (`/rmm/vulnerabilities/settings`) shows when CISA's list and NVD were last
 downloaded and devices last matched, and any errors. Data syncs once a day; **Sync now** starts it
-within a minute in the background. The first download of each product fetches all its CVEs; later
+within a minute in the background. Between syncs, each device is matched against the downloaded
+data whenever it sends its inventory. The first download of each product fetches all its CVEs; later
 ones fetch only CVEs changed since.
 
 Set `NVD_API_KEY` ([request one](https://nvd.nist.gov/developers/request-an-api-key)) to raise
