@@ -67,7 +67,7 @@ async def test_create_field_definition_inserts_record():
     """Test that a new field definition is created."""
     from app.repositories import asset_custom_fields
     
-    with patch.object(asset_custom_fields.db, 'execute', new_callable=AsyncMock) as mock_execute:
+    with patch.object(asset_custom_fields.db, 'execute_returning_lastrowid', new_callable=AsyncMock) as mock_execute:
         mock_execute.return_value = 123
         
         result = await asset_custom_fields.create_field_definition(
