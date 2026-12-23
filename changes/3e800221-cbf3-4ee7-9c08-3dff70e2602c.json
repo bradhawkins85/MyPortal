@@ -1,0 +1,7 @@
+{
+  "guid": "3e800221-cbf3-4ee7-9c08-3dff70e2602c",
+  "occurred_at": "2026-12-23T00:03Z",
+  "change_type": "Fix",
+  "summary": "Links are readable when your browser is in light mode, top menu items that don't fit move into a More menu instead of overlapping the buttons on the right, and the Schedule and other wide pages now fit a phone screen.",
+  "content_hash": "b9e2b1cf6b146c3202693ba96ee0b147f6b796504f8dba88494776752ae50792"
+}

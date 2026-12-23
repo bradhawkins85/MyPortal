@@ -521,13 +521,16 @@
     return rows;
   };
 
-  const syncTopMenuLabels = (compactTopMenu) => {
-    if (!sidebarMenuRoot) return;
+  const topMenuItems = () => (
+    Array.from(sidebarMenuRoot?.children || []).filter((item) => item.getClientRects().length)
+  );
+
+  const syncTopMenuLabels = (compactTopMenu, items = sidebarMenuRoot?.children || []) => {
     // In the compact top menu the labels are hidden by CSS, so each
     // top-level item needs a hover tooltip and accessible name.
     // Any unread badge moves out of the hidden
     // label to stay visible next to the icon.
-    sidebarMenuRoot.querySelectorAll(':scope > .menu__item, :scope > .menu__item--expandable').forEach((item) => {
+    Array.from(items).forEach((item) => {
       const target = item.querySelector(':scope > a, :scope > [data-menu-toggle]');
       const labelElement = target?.querySelector(':scope > .menu__label');
       if (!target || !labelElement) {
@@ -554,12 +557,87 @@
     });
   };
 
+  // Top-level items that do not fit the row live in a "More" drop-down.
+  let topMenuOverflow = null;
+  const topMenuOverflowPanel = () => topMenuOverflow?.querySelector(':scope > .menu__submenu');
+  const buildTopMenuOverflow = () => {
+    const item = document.createElement('li');
+    item.className = 'menu__item menu__item--expandable menu__item--more';
+    item.dataset.menuLabel = 'More';
+    item.innerHTML = '<button class="menu__toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="top-menu-more"><span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg></span><span class="menu__label">More</span><span class="menu__group-badge" hidden></span><span class="menu__expand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg></span></button><ul class="menu__submenu" id="top-menu-more"></ul>';
+    return item;
+  };
+
+  // Put every item back in the row, in its original order.
+  const restoreTopMenuOverflow = () => {
+    if (!topMenuOverflow?.isConnected) return [];
+    const items = Array.from(topMenuOverflowPanel().children);
+    topMenuOverflow.before(...items);
+    topMenuOverflow.remove();
+    return items;
+  };
+
+  const setTopMenuOverflowBadge = (items) => {
+    const total = items
+      .flatMap((item) => Array.from(item.querySelectorAll('.menu__badge')))
+      .filter((badge) => !badge.closest('li[hidden]'))
+      .reduce((sum, badge) => sum + (Number.parseInt(badge.textContent, 10) || 0), 0);
+    const badge = topMenuOverflow.querySelector('.menu__group-badge');
+    badge.textContent = String(total);
+    badge.hidden = total === 0;
+  };
+
+  const topMenuMeasurements = (items) => {
+    const style = window.getComputedStyle(sidebarMenuRoot);
+    const gap = parseFloat(style.columnGap) || 0;
+    const widths = items.map((item) => {
+      const itemStyle = window.getComputedStyle(item);
+      return item.getBoundingClientRect().width +
+        (parseFloat(itemStyle.marginLeft) || 0) + (parseFloat(itemStyle.marginRight) || 0);
+    });
+    return {
+      gap,
+      widths,
+      required: widths.reduce((sum, width) => sum + width, gap * Math.max(0, items.length - 1)),
+      available: sidebarMenuRoot.clientWidth -
+        (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0),
+    };
+  };
+
+  const fitTopMenuItems = (compactTopMenu) => {
+    const items = topMenuItems();
+    const { gap, widths, required, available } = topMenuMeasurements(items);
+    if (available <= 0 || required <= available) return [];
+    topMenuOverflow = topMenuOverflow || buildTopMenuOverflow();
+    // Measure the button with every badge counted, its widest possible form.
+    setTopMenuOverflowBadge(items);
+    sidebarMenuRoot.appendChild(topMenuOverflow);
+    syncTopMenuLabels(compactTopMenu, [topMenuOverflow]);
+    let used = topMenuOverflow.getBoundingClientRect().width;
+    const firstOverflowing = widths.findIndex((width) => {
+      used += width + gap;
+      return used > available;
+    });
+    // Hidden items move too, so the original order survives the round trip.
+    const children = Array.from(sidebarMenuRoot.children).slice(0, -1);
+    const moved = children.slice(children.indexOf(items[firstOverflowing]));
+    syncTopMenuLabels(false, moved);
+    topMenuOverflowPanel().append(...moved);
+    setTopMenuOverflowBadge(moved);
+    return moved;
+  };
+
   let navigationFrame = null;
   let navigationMutationObserver = null;
   const syncNavigationPresentation = () => {
     // Mobile always uses the labelled drawer; retain the saved desktop preference.
     const useTopNavigation = !mobileMedia.matches && activeSidebarPreferences.navigation_style === 'top';
     document.body.classList.toggle('navigation--top', useTopNavigation);
+
+    // Moving an item blurs it and resets the panel's scroll position.
+    const focused = document.activeElement;
+    const scrollTop = topMenuOverflowPanel()?.scrollTop || 0;
+    const previouslyMoved = restoreTopMenuOverflow();
 
     // Measure the fully labelled row, even when it was previously compact.
     // Reading only the compact width would make labels alternate on each resize.
@@ -568,20 +646,22 @@
     syncTopMenuLabels(false);
     let compactTopMenu = false;
     if (useTopNavigation && sidebarMenuRoot && activeSidebarPreferences.top_menu_labels === 'fit') {
-      const items = Array.from(sidebarMenuRoot.children).filter((item) => item.getClientRects().length);
-      const style = window.getComputedStyle(sidebarMenuRoot);
-      const gap = parseFloat(style.columnGap) || 0;
-      const requiredWidth = items.reduce((width, item) => {
-        const itemStyle = window.getComputedStyle(item);
-        return width + item.getBoundingClientRect().width +
-          (parseFloat(itemStyle.marginLeft) || 0) + (parseFloat(itemStyle.marginRight) || 0);
-      }, gap * Math.max(0, items.length - 1));
-      const availableWidth = sidebarMenuRoot.clientWidth -
-        (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-      compactTopMenu = requiredWidth > availableWidth;
+      const { required, available } = topMenuMeasurements(topMenuItems());
+      compactTopMenu = required > available;
     }
     document.body.classList.toggle('navigation--top-compact', compactTopMenu);
     syncTopMenuLabels(compactTopMenu);
+    const moved = useTopNavigation && sidebarMenuRoot ? fitTopMenuItems(compactTopMenu) : [];
+    // A drop-down that changed places must not reappear open in the new one.
+    [...previouslyMoved, ...moved]
+      .filter((item) => previouslyMoved.includes(item) !== moved.includes(item))
+      .filter((item) => item.classList.contains('menu__item--expanded'))
+      .forEach((item) => setMenuItemExpanded(item, false));
+    if (moved.length) topMenuOverflowPanel().scrollTop = scrollTop;
+    else if (topMenuOverflow) setMenuItemExpanded(topMenuOverflow, false);
+    if (focused !== document.activeElement && sidebarMenuRoot?.contains(focused)) {
+      focused.focus({ preventScroll: true });
+    }
     // Badge relocation is our own mutation, not a menu-content change.
     navigationMutationObserver?.takeRecords();
     syncTopMenuHeights();
@@ -638,6 +718,7 @@
       roleSwitcherContainer.hidden = roleSwitcherDisplay === 'hidden';
       roleSwitcherContainer.classList.toggle('role-switcher--icon', roleSwitcherDisplay === 'icon');
     }
+    restoreTopMenuOverflow();
     sidebarMenuRoot.querySelectorAll(':scope > .menu__item--custom-group').forEach((group) => group.remove());
     sidebarItemRegistry.forEach((element) => {
       element.classList.remove('menu__custom-group-child');
