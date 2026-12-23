@@ -132,6 +132,7 @@ class AgentProgram(_Loose):
     publisher: str | None = None
     install_date: str | None = None
     source: str | None = None
+    package_family: str | None = None
 
 
 class AgentWindowsActivation(_Loose):

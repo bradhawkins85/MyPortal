@@ -64,7 +64,7 @@ async def list_for_company_assets(company_id: int) -> dict[int, dict[str, Any]]:
 
 async def list_software(agent_id: int) -> list[dict[str, Any]]:
     rows = await db.fetch_all(
-        "SELECT name, version, publisher, install_date, source FROM rmm_device_software "
+        "SELECT name, version, publisher, install_date, source, package_family FROM rmm_device_software "
         "WHERE agent_id = %s ORDER BY name, version",
         (agent_id,),
     )
@@ -77,9 +77,25 @@ async def list_catalog_software_names() -> list[str]:
         "SELECT DISTINCT s.name FROM rmm_device_software s "
         "INNER JOIN rmm_agents a ON a.id = s.agent_id "
         "WHERE a.status = 'active' AND LOWER(a.os) = 'windows' "
+        "AND (s.source IS NULL OR s.source <> 'store') "
         "AND TRIM(s.name) <> '' ORDER BY s.name"
     )
     return [str(row['name']) for row in rows or []]
+
+
+async def list_store_apps(company_id: int | None, limit: int = 1000) -> list[dict[str, Any]]:
+    """Microsoft Store apps on active devices of one company, or of every company."""
+    sql = (
+        "SELECT s.package_family, MIN(s.name) AS name, COUNT(DISTINCT s.agent_id) AS devices "
+        "FROM rmm_device_software s INNER JOIN rmm_agents a ON a.id = s.agent_id "
+        "WHERE a.status = 'active' AND s.source = 'store' AND s.package_family IS NOT NULL"
+    )
+    params: tuple[Any, ...] = ()
+    if company_id is not None:
+        sql += " AND a.company_id = %s"
+        params = (company_id,)
+    rows = await db.fetch_all(sql + " GROUP BY s.package_family ORDER BY name LIMIT %s", (*params, limit))
+    return [dict(row) for row in rows or []]
 
 
 async def list_software_history(agent_id: int) -> list[dict[str, Any]]:
@@ -167,6 +183,10 @@ async def save_snapshot(agent: dict[str, Any], summary: dict[str, Any], details:
     if software_failed:
         # Failed/truncated collection must not be interpreted as an uninstall.
         software = await list_software(agent_id)
+    elif any(str(error).lower().startswith("store_apps:") for error in details.get("errors", [])):
+        # Only the Store list failed: keep the Store apps already known.
+        software = [item for item in software if item.get("source") != "store"] + [
+            item for item in await list_software(agent_id) if item.get("source") == "store"]
     assignments = ", ".join(f"{column} = %s" for column in SUMMARY_COLUMNS)
     # The column names come from SUMMARY_COLUMNS, not from the agent.
     await db.execute(
@@ -184,11 +204,12 @@ async def save_snapshot(agent: dict[str, Any], summary: dict[str, Any], details:
     await db.execute("DELETE FROM rmm_device_software WHERE agent_id = %s", (agent_id,))
     if software:
         await db.execute_many(
-            "INSERT INTO rmm_device_software (agent_id, name, version, publisher, install_date, source) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
+            "INSERT INTO rmm_device_software "
+            "(agent_id, name, version, publisher, install_date, source, package_family) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
             [
                 (agent_id, item["name"], item.get("version"), item.get("publisher"), item.get("install_date"),
-                 item.get("source"))
+                 item.get("source"), item.get("package_family"))
                 for item in software
             ],
         )

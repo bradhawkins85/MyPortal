@@ -111,6 +111,12 @@ type windowsReport struct {
 		InstallDate text `json:"install_date"`
 		Scope       text `json:"scope"`
 	} `json:"software"`
+	Store []*struct {
+		Name          text `json:"name"`
+		Version       text `json:"version"`
+		Publisher     text `json:"publisher"`
+		PackageFamily text `json:"package_family"`
+	} `json:"store"`
 	Errors []text `json:"errors"`
 }
 
@@ -197,6 +203,13 @@ func applyWindows(s *Snapshot, output []byte) error {
 		}
 		s.Software = append(s.Software, Program{Name: string(p.Name), Version: string(p.Version),
 			Publisher: string(p.Publisher), InstallDate: installDate(string(p.InstallDate)), Source: string(p.Scope)})
+	}
+	for _, p := range r.Store {
+		if p == nil {
+			continue
+		}
+		s.Software = append(s.Software, Program{Name: string(p.Name), Version: string(p.Version),
+			Publisher: string(p.Publisher), Source: SourceStore, PackageFamily: string(p.PackageFamily)})
 	}
 	if a := r.Activation; a != nil && a.Status != nil {
 		s.Activation = &WindowsActivation{Status: activationStatus(int(*a.Status)), Channel: trim(string(a.Channel)),

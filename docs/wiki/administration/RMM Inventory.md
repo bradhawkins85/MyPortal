@@ -18,11 +18,12 @@ the `menu.rmm_scripts` permission see the section; those who can run scripts can
 | Network adapters with an address | WMI | Go's network list | Go's network list |
 | Domain and last boot | WMI | last boot | NIS domain and last boot |
 | Windows activation (activated, grace period, not activated, not genuine) and licence channel | WMI (`SoftwareLicensingProduct`) | – | – |
-| Installed software | the registry's uninstall entries, for the machine and each signed-in user | applications outside `/System` | `dpkg`, `rpm` or `pacman` packages |
+| Installed software | the registry's uninstall entries, for the machine and each signed-in user, and Microsoft Store apps | applications outside `/System` | `dpkg`, `rpm` or `pacman` packages |
 
 On Windows, software that hides itself from **Apps & features** (system components and updates) is
 left out; installed and missing Windows updates have their own **Windows updates** section (see
-[RMM Patch Management](RMM%20Patch%20Management.md#device-windows-updates)). A part that cannot be read (for example a broken WMI class) is skipped; the rest is still
+[RMM Patch Management](RMM%20Patch%20Management.md#device-windows-updates)). Apps from the Microsoft Store are marked **(Microsoft Store)**; they need an RMM agent release that
+reports them, and are left out of new-software findings and Chocolatey upgrades. A part that cannot be read (for example a broken WMI class) is skipped; the rest is still
 sent and the section lists what failed under **Some details could not be read**. At most 5000
 programs are kept per device.
 

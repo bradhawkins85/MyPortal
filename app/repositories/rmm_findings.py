@@ -284,7 +284,9 @@ async def list_software(agent_ids: Sequence[int]) -> dict[int, list[dict[str, An
         return {}
     rows = await db.fetch_all(
         "SELECT agent_id, name, version, install_date FROM rmm_device_software "  # nosec B608 - placeholders only
-        "WHERE agent_id IN (" + _placeholders(len(agent_ids)) + ")",
+        "WHERE agent_id IN (" + _placeholders(len(agent_ids)) + ") "
+        # Windows adds and updates its Store apps itself, so they are not findings.
+        "AND (source IS NULL OR source <> 'store')",
         tuple(int(agent_id) for agent_id in agent_ids),
     )
     software: dict[int, list[dict[str, Any]]] = {}

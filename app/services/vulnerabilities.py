@@ -595,6 +595,18 @@ def _device_label(finding: Mapping[str, Any]) -> str:
     return str(finding.get("asset_name") or finding.get("hostname") or f"Device {finding.get('agent_id')}")
 
 
+def update_sources(finding: Mapping[str, Any]) -> set[str]:
+    """How a patch policy can update the vulnerable install: ``chocolatey`` for
+    a desktop app, ``store`` for a Microsoft Store app, both when the device has
+    both, and nothing for a device that is not Windows."""
+
+    if str(finding.get("os") or "windows").lower() != "windows":
+        return set()
+    if finding.get("store_package") is None:
+        return {"chocolatey"}
+    return {"store", "chocolatey"} if finding.get("desktop_installs") else {"store"}
+
+
 def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tuple[str, str], list[dict[str, Any]]]
                       ) -> list[dict[str, Any]]:
     """Findings as the list shows them: one card per product, worst first."""
@@ -604,7 +616,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         key = (finding["vendor"], finding["product"])
         group = groups.setdefault(key, {
             "vendor": key[0], "product": key[1], "names": set(), "versions": set(), "devices": {},
-            "companies": set(), "cves": {}, "windows": False, "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
+            "companies": set(), "cves": {}, "sources": set(), "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
         })
         group["names"].add(finding["software_name"])
         if finding.get("software_version"):
@@ -612,6 +624,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         group["devices"][finding.get("asset_id") or f"agent-{finding['agent_id']}"] = {
             "asset_id": finding.get("asset_id"), "label": _device_label(finding),
             "version": finding.get("software_version"),
+            "store": finding.get("store_package") is not None,
             "company_id": finding.get("company_id"), "company_name": finding.get("company_name"),
         }
         if finding.get("company_name"):
@@ -626,7 +639,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         cve["devices"].add(_device_label(finding))
         if finding["status"] == "open":
             cve["status"] = "open"
-            group["windows"] = group["windows"] or str(finding.get("os") or "windows").lower() == "windows"
+            group["sources"] |= update_sources(finding)
     result = []
     for key, group in groups.items():
         cves = sorted(group["cves"].values(), key=lambda item: (not item["kev"], -(item["score"] or 0), item["cve_id"]))
@@ -649,8 +662,8 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
             "counts": counts,
             "worst": next((severity for severity in SEVERITIES if counts[severity]), "none"),
             "fix": fix_hint(matched_ranges),
-            # Patch policies reach Windows devices only.
-            "can_patch": group["windows"],
+            # Where patch policies can update the app from (Windows devices only).
+            "patch_sources": sorted(group["sources"]),
         })
     result.sort(key=lambda item: (item["open_count"] == 0, -item["kev_count"], -item["max_score"], item["name"].casefold()))
     return result

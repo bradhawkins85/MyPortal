@@ -1,4 +1,4 @@
-"""Scoped, inventory-targeted Windows/Chocolatey patching through built-in RMM jobs."""
+"""Scoped, inventory-targeted Windows, Chocolatey and Microsoft Store patching through built-in RMM jobs."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +15,9 @@ from app.services import rmm_automation as automation, rmm_device_targeting as t
 from app.repositories import rmm_targeting as targeting_repo
 from app.services.rmm_scripts import RunRequestError
 from app.services import chocolatey_sources
+from app.services.rmm_inventory import PACKAGE_FAMILY
+
+POLICY_KINDS = {"windows": "Windows Update", "chocolatey": "Chocolatey", "store": "Microsoft Store"}
 
 # How a policy's installed application name is compared with device inventory.
 DISPLAY_NAME_MATCHES = {"is": "Is exactly", "starts_with": "Starts with", "contains": "Contains"}
@@ -90,10 +93,18 @@ def validate(payload: Mapping[str, Any], company_id: int, super_admin: bool) -> 
     if scope not in {"company", "global"} or (scope == "global" and not super_admin):
         errors["scope"] = "Only super admins can manage policies for every company."
     kind = payload.get("kind", "windows")
-    if kind not in {"windows", "chocolatey"}:
-        errors["kind"] = "Choose Windows Update or Chocolatey."
+    if kind not in POLICY_KINDS:
+        errors["kind"] = "Choose Windows Update, Chocolatey or Microsoft Store."
     package = str(payload.get("package_id") or "").strip().lower() if kind == "chocolatey" else ""
     display_name = str(payload.get("display_name") or "").strip()
+    if kind == "store":
+        # The editor posts both application sections, so Store fields have their own names.
+        package = str(payload.get("store_package_id", payload.get("package_id")) or "").strip()
+        display_name = str(payload.get("store_display_name", payload.get("display_name")) or "").strip()
+        if not PACKAGE_FAMILY.fullmatch(package):
+            errors["package_id"] = "Choose a Microsoft Store app, or enter its package family name, such as Microsoft.PowerShell_8wekyb3d8bbwe."
+        if len(display_name) > 255:
+            errors["display_name"] = "Enter an application name up to 255 characters."
     if kind == "chocolatey" and not PACKAGE.fullmatch(package):
         errors["package_id"] = "Enter an exact Chocolatey package ID, such as googlechrome."
     if kind == "chocolatey" and len(display_name) > 255:
@@ -136,6 +147,8 @@ def validate(payload: Mapping[str, Any], company_id: int, super_admin: bool) -> 
         if settings.get("active_start") == settings.get("active_end"):
             errors["active_end"] = "Active hours must have different start and end hours."
         settings["reboot_mode"] = mode
+    elif kind == "store":
+        settings = {"display_name": display_name}
     else:
         settings = {"display_name": display_name, "install_missing": flag(payload.get("install_missing"))}
         # Stored only when not an exact match, so earlier policies stay valid.
@@ -223,10 +236,13 @@ def stamp(policy: Mapping[str, Any]) -> dict[str, int]:
 def plan(policies: list[dict[str, Any]], selected: set[int]) -> dict[str, Any]:
     windows = next((p for p in policies if p["kind"] == "windows"), None)
     windows_settings = windows["settings"] if windows and int(windows["id"]) in selected else None
+    store_apps = [{"package_id": p["package_id"], "display_name": p["settings"].get("display_name", "")}
+                  for p in policies if p["kind"] == "store" and int(p["id"]) in selected]
     config = {
         "windows": windows_settings,
         "apps": [{"package_id": p["package_id"], **p["settings"]} for p in policies
                  if p["kind"] == "chocolatey" and int(p["id"]) in selected],
+        **({"store_apps": store_apps} if store_apps else {}),
         "reboot": windows["settings"] if windows else {"reboot_mode": "never"},
         "policies": [stamp(p) for p in policies if int(p["id"]) in selected],
         "reboot_policy": stamp(windows) if windows else None,
@@ -240,7 +256,7 @@ def script_content() -> str:
     # Windows Update functions skip blocked updates and report the device's new
     # update status after installing (see app.services.rmm_windows_updates).
     builtin = Path(__file__).parent / "rmm_builtin"
-    files = ("windows_updates.ps1", "windows_feature_upgrade.ps1", "patch.ps1")
+    files = ("windows_updates.ps1", "windows_feature_upgrade.ps1", "store_apps.ps1", "patch.ps1")
     catalog = f"$myPortalFeatureReleases = '{json.dumps(FEATURE_RELEASES)}' | ConvertFrom-Json"
     return "\n".join([chocolatey_sources.script(), catalog] + [
         (builtin / name).read_text(encoding="utf-8") for name in files

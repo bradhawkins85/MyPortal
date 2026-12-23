@@ -309,7 +309,12 @@ _FINDING_SELECT = (
     "f.software_version, f.status, f.first_seen_at, f.last_seen_at, f.resolved_at, "
     "c.cvss_score, c.severity, c.summary, c.published_at, "
     "k.date_added AS kev_added, k.due_date AS kev_due, k.known_ransomware, k.required_action AS kev_action, "
-    "a.name AS asset_name, g.hostname, g.os, co.name AS company_name "
+    "a.name AS asset_name, g.hostname, g.os, co.name AS company_name, "
+    # NULL without a Microsoft Store install, '' when its package is unknown.
+    "(SELECT MAX(COALESCE(s.package_family, '')) FROM rmm_device_software s WHERE s.agent_id = f.agent_id "
+    "AND s.name = f.software_name AND s.source = 'store') AS store_package, "
+    "(SELECT COUNT(*) FROM rmm_device_software s WHERE s.agent_id = f.agent_id "
+    "AND s.name = f.software_name AND (s.source IS NULL OR s.source <> 'store')) AS desktop_installs "
     "FROM vuln_findings f "
     "JOIN vuln_cves c ON c.cve_id = f.cve_id "
     "LEFT JOIN vuln_kev k ON k.cve_id = f.cve_id "

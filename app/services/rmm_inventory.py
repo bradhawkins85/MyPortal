@@ -31,6 +31,10 @@ from app.services import rmm_proxmox, cpu_catalog
 REFRESH_INTERVAL = timedelta(hours=24)
 POLL_SECONDS = 120
 MAX_SOFTWARE = 5000
+# Software the agent found in the Microsoft Store's packages, and the package
+# family name that identifies such an app (Microsoft.PowerShell_8wekyb3d8bbwe).
+STORE_SOURCE = "store"
+PACKAGE_FAMILY = re.compile(r"^[A-Za-z0-9.-]{3,50}_[a-z0-9]{13}$", re.IGNORECASE)
 GIB = 1024 ** 3
 
 FIELDS: dict[str, dict[str, Any]] = {
@@ -260,18 +264,23 @@ def normalise(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any
     if proxmox is not None:
         details["proxmox"] = proxmox
     software = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, bool]] = set()
     for item in payload.get("software") or []:
         if not isinstance(item, Mapping):
             continue
         name = _text(item.get("name"))
         version = _text(item.get("version"), 128)
-        if not name or (name.casefold(), version or "") in seen:
+        source = _text(item.get("source"), 32)
+        # A Store app is updated separately from a desktop install of the same app.
+        store = source == STORE_SOURCE
+        if not name or (name.casefold(), version or "", store) in seen:
             continue
-        seen.add((name.casefold(), version or ""))
+        seen.add((name.casefold(), version or "", store))
+        family = _text(item.get("package_family"), 128) if store else None
         software.append({
             "name": name, "version": version, "publisher": _text(item.get("publisher")),
-            "install_date": _install_date(item.get("install_date")), "source": _text(item.get("source"), 32),
+            "install_date": _install_date(item.get("install_date")), "source": source,
+            "package_family": family if family and PACKAGE_FAMILY.fullmatch(family) else None,
         })
         if len(software) >= MAX_SOFTWARE:
             break
