@@ -33,6 +33,12 @@ card. **Accept risk** for a single CVE is beside that CVE inside the card.
   one for the current company. Check the Chocolatey package ID, installed name and devices: the
   policy is not saved, and nothing is patched, until you select **Save policy**. The action needs
   write access and is not offered for apps found only on macOS or Linux.
+  - Apps installed from the Microsoft Store are labelled **Microsoft Store** and offer **Create
+    patch policy (Microsoft Store)** instead of **(Chocolatey)**. When some installs come from the
+    Store and others don't, both are offered: create one policy for each.
+  - Store installs are only recognised on devices whose RMM agent reports Store apps (see
+    [RMM Inventory](RMM%20Inventory.md)). Until such a device sends its next inventory, its apps
+    are treated as desktop installs.
 - **Raise a ticket** opens a ticket for the company with the app, affected devices (linked to the
   ticket), the fix and the worst CVEs. Priority is high when a CVE is exploited or critical.
 - **Accept risk** on one CVE, or **Accept risk for all its CVEs**, records why (for example, the app

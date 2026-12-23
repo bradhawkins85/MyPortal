@@ -13,7 +13,7 @@
 {% set fleet = fleet or {"devices": [], "updates": [], "counts": {}} %}
 {% set fc = fleet.counts %}
 {% set enabled_policies = policies | selectattr("is_enabled") | list | length %}
-{% set app_policies = policies | selectattr("kind", "equalto", "chocolatey") | list | length %}
+{% set app_policies = policies | rejectattr("kind", "equalto", "windows") | list | length %}
 <div class="settings-workspace rmm-page ce-workspace" data-ae-workspace data-ae-storage-key="myportal:rmm-patching:active-section" data-ae-default="overview"{% if editing %} data-ae-initial="editor" data-ae-form="patch-policy-form"{% endif %}>
   <section class="ce-overview" aria-label="Patching at a glance">
     <div class="ce-overview__identity">
@@ -106,10 +106,10 @@
               </div>
             </div>
           </div>
-          <div class="table-wrapper"><table class="table table--stack-mobile" data-table data-table-id="patch-policies"><caption class="visually-hidden">Patch policies. Select a column heading to sort, or use its filter.</caption><thead><tr><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="policy" data-filter-type="text">Policy<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="type" data-filter-options="multiple" data-filter-values='["Windows Update","Chocolatey"]'>Type<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="scope">Scope<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="schedule">Schedule<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values='["On","Off"]'>Status<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col">Actions</th></tr></thead><tbody>
+          <div class="table-wrapper"><table class="table table--stack-mobile" data-table data-table-id="patch-policies"><caption class="visually-hidden">Patch policies. Select a column heading to sort, or use its filter.</caption><thead><tr><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="policy" data-filter-type="text">Policy<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="type" data-filter-options="multiple" data-filter-values='["Windows Update","Chocolatey","Microsoft Store"]'>Type<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="scope">Scope<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="schedule">Schedule<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col" class="sortable" tabindex="0" data-sort="string" data-column-key="status" data-filter-options="multiple" data-filter-values='["On","Off"]'>Status<span class="sort-indicator" aria-hidden="true"></span></th><th scope="col">Actions</th></tr></thead><tbody>
           {% for p in policies %}<tr>
-            <td data-label="Policy"><span><strong>{{ p.name }}</strong>{% if p.kind == 'windows' %}{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% elif p.package_id %}<br>{{ p.package_id }}{% endif %}</span></td>
-            <td data-label="Type">{{ 'Windows Update' if p.kind == 'windows' else 'Chocolatey' }}</td>
+            <td data-label="Policy"><span><strong>{{ p.name }}</strong>{% if p.kind == 'windows' %}{% if p.settings and p.settings.target_release %}<br>Target Windows 11 {{ p.settings.target_release }}{% endif %}{% elif p.package_id %}<br>{{ (p.settings.display_name if p.kind == 'store' and p.settings) or p.package_id }}{% endif %}</span></td>
+            <td data-label="Type">{{ {'windows': 'Windows Update', 'store': 'Microsoft Store'}.get(p.kind, 'Chocolatey') }}</td>
             <td data-label="Scope"><span>{{ 'Every company' if p.company_id is none else 'This company' }}{% if p.target_rules is not none %}<br>Advanced rules{% endif %}</span></td>
             <td data-label="Schedule"><span><span data-patch-cron>{{ p.cron }}</span><br>{{ p.timezone }}{% if p.deployment_window_label %}<br><span class="text-muted">Devices spread over {{ p.deployment_window_label }}</span>{% endif %}</span></td>
             <td data-label="Status"><span class="status status--{{ 'success' if p.is_enabled else 'neutral' }}">{{ 'On' if p.is_enabled else 'Off' }}</span></td>
@@ -169,17 +169,20 @@
           <input type="hidden" name="target_rules" value="{{ e.target_rules | tojson | forceescape }}">
           {% if errors %}<div class="alert alert--error" role="alert"><p>Check these policy settings:</p><ul>{% for key, error in errors.items() %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
 
-          {% if e.vulnerable_app %}<div class="alert alert--info" role="status">This policy isn't saved yet, so nothing will be patched until you select <strong>Save policy</strong>.{% if not e.package_id %} No Chocolatey package was found for {{ e.vulnerable_app }}: search for it below or enter its package ID.{% endif %}</div>{% endif %}
+          {% if e.vulnerable_app %}<div class="alert alert--info" role="status">This policy isn't saved yet, so nothing will be patched until you select <strong>Save policy</strong>.{% if not e.package_id %}{% if e.kind == 'store' %} The Microsoft Store package for {{ e.vulnerable_app }} isn't known: choose it below.{% else %} No Chocolatey package was found for {{ e.vulnerable_app }}: search for it below or enter its package ID.{% endif %}{% endif %}</div>{% endif %}
 
           <div class="ce-subsection" aria-labelledby="patch-step-policy">
             <h3 id="patch-step-policy">Policy</h3>
             <div class="ce-form-grid">
               <div class="form-field"><label class="form-label" for="patch-name">Policy name</label><input class="form-input" id="patch-name" name="name" value="{{ e.name }}" required maxlength="255"></div>
               <div class="form-field"><label class="form-label" for="patch-scope">Applies to</label><select class="form-input" id="patch-scope" name="scope"><option value="company" {% if e.scope == 'company' %}selected{% endif %}>This company</option>{% if is_super_admin %}<option value="global" {% if e.scope == 'global' %}selected{% endif %}>Every company</option>{% endif %}</select></div>
-              <div class="form-field"><label class="form-label" for="patch-kind">Patch type</label><select class="form-input" id="patch-kind" name="kind"><option value="windows" {% if e.kind == 'windows' %}selected{% endif %}>Windows Update</option><option value="chocolatey" {% if e.kind == 'chocolatey' %}selected{% endif %}>Application via Chocolatey</option></select></div>
+              <div class="form-field"><label class="form-label" for="patch-kind">Patch type</label><select class="form-input" id="patch-kind" name="kind"><option value="windows" {% if e.kind == 'windows' %}selected{% endif %}>Windows Update</option><option value="chocolatey" {% if e.kind == 'chocolatey' %}selected{% endif %}>Application via Chocolatey</option><option value="store" {% if e.kind == 'store' %}selected{% endif %}>Application via Microsoft Store</option></select></div>
             </div>
           </div>
 
+          {# Both application sections are posted; a saved or drafted Store policy fills only its own. #}
+          {% set store_posted = e.store_package_id is defined %}
+          {% set choco = e if e.kind != 'store' or store_posted else {"package_id": "", "display_name": ""} %}
           <div class="ce-subsection" data-patch-app aria-labelledby="patch-step-app">
             <h3 id="patch-step-app">Application</h3>
             <div class="form-field">
@@ -190,11 +193,11 @@
               <p class="form-help">Selecting an app fills its package ID and name. Adjust the installed name to match the device inventory.</p>
             </div>
             <div class="ce-form-grid">
-              <div class="form-field"><label class="form-label" for="patch-package">Chocolatey package ID</label><input class="form-input" id="patch-package" name="package_id" value="{{ e.package_id }}" maxlength="128" placeholder="googlechrome"></div>
+              <div class="form-field"><label class="form-label" for="patch-package">Chocolatey package ID</label><input class="form-input" id="patch-package" name="package_id" value="{{ choco.package_id }}" maxlength="128" placeholder="googlechrome"></div>
               <div class="form-field"><label class="form-label" for="patch-display">Installed application name <span class="text-muted">optional</span></label>
                 <div class="form-field__group">
                   <select class="form-input" id="patch-display-match" name="display_name_match" aria-label="How to match the installed application name">{% for key, label in display_name_matches.items() %}<option value="{{ key }}" {% if (e.display_name_match or 'is') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-                  <input class="form-input" id="patch-display" name="display_name" value="{{ e.display_name }}" maxlength="255" placeholder="Google Chrome">
+                  <input class="form-input" id="patch-display" name="display_name" value="{{ choco.display_name }}" maxlength="255" placeholder="Google Chrome">
                 </div>
                 <p class="form-help">Leave blank to only upgrade copies already installed through Chocolatey; other installs are never brought under Chocolatey. To also take over installs from another source, enter the name from the device's installed software. Choose <em>Starts with</em> or <em>Contains</em> when the name includes a version or build number that changes, such as “Zoom Workplace”. If more than one installed app matches, the device is skipped with an error. Older Chocolatey installations are upgraded; older installations from another source receive a forced install.</p></div>
             </div>
@@ -204,6 +207,19 @@
             <label class="checkbox"><input type="checkbox" name="ignore_checksums" value="1" aria-describedby="patch-ignore-checksums-help" {% if e.ignore_checksums %}checked{% endif %}><span>Ignore checksums</span></label>
             <p class="form-help" id="patch-ignore-checksums-help">Install or upgrade even when the downloaded installer does not match the package's checksum, such as after a vendor updates a file in place. Only use this for packages you trust.</p>
             <p class="form-help">Chocolatey must already be installed. Lists stable versions from the Chocolatey community repository, refreshed by the "Update Chocolatey app list" scheduled task. Agents use the sources enabled for their company. Per-user applications are outside the service's inventory.</p>
+          </div>
+
+          <div class="ce-subsection" data-patch-store aria-labelledby="patch-step-store">
+            <h3 id="patch-step-store">Microsoft Store app</h3>
+            <div class="ce-form-grid">
+              <div class="form-field"><label class="form-label" for="patch-store-package">Store package</label>
+                <input class="form-input" id="patch-store-package" name="store_package_id" value="{{ e.store_package_id if store_posted else (e.package_id if e.kind == 'store' else '') }}" maxlength="128" list="patch-store-apps" autocomplete="off" placeholder="Microsoft.PowerShell_8wekyb3d8bbwe" aria-describedby="patch-store-help" data-store-package>
+                <datalist id="patch-store-apps">{% for app in store_apps or [] %}<option value="{{ app.package_family }}" label="{{ app.name }} ({{ app.devices }} device{{ 's' if app.devices != 1 }})" data-name="{{ app.name }}"></option>{% endfor %}</datalist>
+                <p class="form-help" id="patch-store-help">Start typing an app's name to choose from the Store apps found on your devices.</p></div>
+              <div class="form-field"><label class="form-label" for="patch-store-name">Application name <span class="text-muted">optional</span></label><input class="form-input" id="patch-store-name" name="store_display_name" value="{{ e.store_display_name if store_posted else (e.display_name if e.kind == 'store' else '') }}" maxlength="255" placeholder="PowerShell" data-store-name>
+                <p class="form-help">Shown in the policy list and run history.</p></div>
+            </div>
+            <p class="form-help">Devices that don't have this Store app are skipped. Windows is asked to check the Microsoft Store, which also updates the device's other Store apps, and MyPortal waits up to 20 minutes to confirm the new version. Store apps update even when a restart is pending.</p>
           </div>
 
           <div class="ce-subsection" data-patch-windows aria-labelledby="patch-step-windows">

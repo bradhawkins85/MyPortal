@@ -438,7 +438,7 @@ async def test_inventory_selection_and_catalog_replacement_sql(monkeypatch):
     connection.row_factory = sqlite3.Row
     connection.executescript('''
         CREATE TABLE rmm_agents (id INTEGER PRIMARY KEY, status TEXT, os TEXT);
-        CREATE TABLE rmm_device_software (agent_id INTEGER, name TEXT, version TEXT);
+        CREATE TABLE rmm_device_software (agent_id INTEGER, name TEXT, version TEXT, source TEXT);
         CREATE TABLE rmm_chocolatey_packages (package_id TEXT PRIMARY KEY, title TEXT,
             version TEXT, download_count INTEGER, updated_at TEXT);
         CREATE TABLE rmm_chocolatey_software_matches (name TEXT PRIMARY KEY, package_id TEXT);
@@ -446,7 +446,8 @@ async def test_inventory_selection_and_catalog_replacement_sql(monkeypatch):
         INSERT INTO rmm_chocolatey_lookups VALUES ('Removed App', '2026-10-01 00:00:00');
         INSERT INTO rmm_agents VALUES (1, 'active', 'windows'), (2, 'revoked', 'windows'),
             (3, 'active', 'linux'), (4, 'active', 'Windows');
-        INSERT INTO rmm_device_software VALUES (1, 'Alpha', '1'), (1, 'Alpha', '2'),
+        INSERT INTO rmm_device_software (agent_id, name, version, source) VALUES (1, 'Store app', '1', 'store');
+        INSERT INTO rmm_device_software (agent_id, name, version) VALUES (1, 'Alpha', '1'), (1, 'Alpha', '2'),
             (2, 'Revoked App', '1'), (3, 'Linux App', '1'), (4, 'Alpha', '3'), (1, ' ', '1');
         INSERT INTO rmm_chocolatey_packages VALUES ('uninstalled', 'Uninstalled', '1', 0, NULL);
     ''')

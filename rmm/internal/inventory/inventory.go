@@ -75,7 +75,12 @@ type Program struct {
 	Publisher   string `json:"publisher,omitempty"`
 	InstallDate string `json:"install_date,omitempty"`
 	Source      string `json:"source,omitempty"`
+	// PackageFamily identifies a Microsoft Store app (Windows only).
+	PackageFamily string `json:"package_family,omitempty"`
 }
+
+// SourceStore marks programs installed from the Microsoft Store.
+const SourceStore = "store"
 
 // Snapshot is everything sent to MyPortal.
 type Snapshot struct {
@@ -136,6 +141,9 @@ func Normalise(s Snapshot) Snapshot {
 	for _, p := range s.Software {
 		p.Name, p.Version, p.Publisher = trim(p.Name), trim(p.Version), trim(p.Publisher)
 		key := strings.ToLower(p.Name + "\x00" + p.Version)
+		if p.Source == SourceStore {
+			key += "\x00" + p.Source // updated separately from a desktop install of the same app
+		}
 		if p.Name == "" || seen[key] {
 			continue
 		}

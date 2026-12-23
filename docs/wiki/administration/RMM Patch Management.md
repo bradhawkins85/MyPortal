@@ -228,6 +228,24 @@ Installer exit codes 1641 and 3010 indicate a required reboot; other nonzero
 installation codes fail. Review packages before deployment: package scripts and
 vendor installers can have their own restart behavior.
 
+## Microsoft Store applications
+
+Chocolatey can't update an app installed from the Microsoft Store. For those, choose the patch type
+**Application via Microsoft Store** and pick the app from the Store apps found on your devices, or
+enter its package family name (for example `Microsoft.PowerShell_8wekyb3d8bbwe`).
+
+- Devices without the Store version of the app are skipped; the policy never installs it.
+- Windows itself is asked to scan the Store, through the `UpdateScanMethod` of its
+  `MDM_EnterpriseModernAppManagement_AppManagement01` management class. Windows can't be asked for
+  one app only, so other Store apps on the device are updated too.
+- The update happens in the background. The run waits up to 20 minutes for a newer version and
+  records it. An app still at its old version is reported, not failed: it may already be the latest,
+  be in use, or still be downloading.
+- Chocolatey sources aren't used, and a pending restart doesn't hold Store apps back (a staged
+  Windows feature update does).
+- Windows Server and devices where the Store is blocked by policy may not support this. The run
+  fails when Windows doesn't offer the management class.
+
 ## Managing packages without a script
 
 Technicians with write access to `menu.rmm_scripts` can push Chocolatey packages

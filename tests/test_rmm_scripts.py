@@ -404,7 +404,7 @@ async def sqlite_db(monkeypatch):
                  "496_rmm_chocolatey_catalog.sql", "498_rmm_windows_updates.sql",
                  "499_rmm_windows_update_blocks.sql", "500_rmm_check_auto_close.sql",
                  "504_chocolatey_software_matches.sql", "505_chocolatey_catalog_lookups.sql", "510_rmm_script_policy.sql", "511_rmm_offline_wait_timeout.sql",
-                 "572_rmm_windows_activation.sql"):
+                 "572_rmm_windows_activation.sql", "676_rmm_software_package_family.sql"):
         await conn.executescript(adapter._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text()))
     # Mirrors migrations 506 (Chocolatey onboarding steps) and 573 (every-company
     # onboarding steps), whose MODIFY SQLite cannot run.

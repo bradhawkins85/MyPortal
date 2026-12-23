@@ -36,7 +36,7 @@
       <caption class="visually-hidden">Software and installation history on this device</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Version</th><th scope="col">Publisher</th><th scope="col">Install date</th><th scope="col">Status</th><th scope="col">History</th><th scope="col">Chocolatey version</th><th scope="col">Actions</th></tr></thead>
       <tbody>{% for program in hw.software_apps %}<tr data-rmm-software-row data-installed="{{ 'true' if program.installed else 'false' }}"{% if not program.installed %} hidden{% endif %}>
-        <td data-label="Name">{{ program.name }}{% if program.source == 'user' %} <span class="text-muted">(user)</span>{% endif %}</td>
+        <td data-label="Name">{{ program.name }}{% if program.source == 'user' %} <span class="text-muted">(user)</span>{% elif program.source == 'store' %} <span class="text-muted">(Microsoft Store)</span>{% endif %}</td>
         <td data-label="Version">{{ program.version or '—' }}</td>
         <td data-label="Publisher">{{ program.publisher or '—' }}</td>
         <td data-label="Install date">{{ program.install_date or 'Unknown' }}</td>
@@ -54,8 +54,8 @@
       </tr>{% endfor %}</tbody>
           </table></div>
         </details></td>
-              <td data-label="Chocolatey version" data-choco-version>{% if program.installed and program.source != 'user' %}Not checked{% else %}—{% endif %}</td>
-        <td data-label="Actions">{% if program.installed and program.source != 'user' %}
+              <td data-label="Chocolatey version" data-choco-version>{% if program.installed and program.source not in ('user', 'store') %}Not checked{% else %}—{% endif %}</td>
+        <td data-label="Actions">{% if program.installed and program.source not in ('user', 'store') %}
           <form method="post" action="/rmm/assets/{{ asset.id }}/software/upgrade" data-choco-upgrade data-asset-id="{{ asset.id }}" data-name="{{ program.name }}" data-confirm="Upgrade this application using the company's enabled Chocolatey sources?">
             {% include "partials/csrf.html" %}<input type="hidden" name="name" value="{{ program.name }}">
             <button type="submit" class="button button--secondary button--small" hidden data-choco-upgrade-button>Upgrade</button>

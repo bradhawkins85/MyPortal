@@ -1,0 +1,7 @@
+{
+  "guid": "0b7d1baa-b803-4aa7-9c38-f28f0023fb7e",
+  "occurred_at": "2026-12-23T02:19Z",
+  "change_type": "Feature",
+  "summary": "Vulnerable apps installed from the Microsoft Store are now recognised and offer a Microsoft Store patch policy instead of Chocolatey. Needs the updated RMM agent on devices.",
+  "content_hash": "885d29fa1db0375151a99322843990a83d675300208c0286dc30767815b0f88e"
+}

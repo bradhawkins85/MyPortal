@@ -99,5 +99,30 @@ $result.software = @(Part 'software' {
     }
 })
 
+# Microsoft Store apps are not in the registry. Only packages the Store signed
+# and some user has installed count; frameworks and resources are parts of apps.
+$result.store = @(Part 'store_apps' {
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        Get-AppxPackage -AllUsers | Where-Object {
+            [string]$_.SignatureKind -eq 'Store' -and -not $_.IsFramework -and -not $_.IsResourcePackage -and
+            @($_.PackageUserInformation | Where-Object { [string]$_.InstallState -eq 'Installed' }).Count -gt 0
+        } | ForEach-Object {
+            $package = $_
+            $properties = $null
+            try {
+                [xml]$manifest = Get-Content -LiteralPath (Join-Path $package.InstallLocation 'AppxManifest.xml') -Raw -Encoding UTF8
+                $properties = $manifest.Package.Properties
+            } catch { }
+            # Localised names are only references here, so use the package's own.
+            $name = [string]$properties.DisplayName
+            if (-not $name -or $name -like 'ms-resource:*') { $name = [string]$package.Name }
+            $publisher = [string]$properties.PublisherDisplayName
+            if ($publisher -like 'ms-resource:*') { $publisher = '' }
+            [ordered]@{ name = $name; version = [string]$package.Version; publisher = $publisher
+                        package_family = [string]$package.PackageFamilyName }
+        }
+    }
+})
+
 $result.errors = @($errors)
 [Console]::Out.Write(($result | ConvertTo-Json -Depth 5 -Compress))
