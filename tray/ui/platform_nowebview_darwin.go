@@ -23,8 +23,7 @@ func showTextWindow(title, text string) {
 }
 
 func showOSNotification(title, body string) {
-	script := `display notification "` + body + `" with title "` + title + `"`
-	if err := exec.Command("osascript", "-e", script).Start(); err != nil {
+	if err := exec.Command("osascript", notificationScriptArgs(title, body)...).Start(); err != nil {
 		logger.Debug("showOSNotification: osascript failed: %v", err)
 	}
 }

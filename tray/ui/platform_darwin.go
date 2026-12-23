@@ -22,6 +22,5 @@ func showTextWindow(title, text string) {
 }
 
 func showOSNotification(title, body string) {
-	script := `display notification "` + body + `" with title "` + title + `"`
-	_ = exec.Command("osascript", "-e", script).Start()
+	_ = exec.Command("osascript", notificationScriptArgs(title, body)...).Start()
 }
