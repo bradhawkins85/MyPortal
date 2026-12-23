@@ -3170,7 +3170,7 @@
     // Helper function to add watcher to list
     function addWatcherToList(userId, displayText, watcherEmail) {
       const listItem = document.createElement('li');
-      listItem.className = 'list__item';
+      listItem.className = 'scf-tag ticket-watchers__pill';
       listItem.setAttribute('data-watcher-item', '');
       if (userId) {
         listItem.setAttribute('data-user-id', userId);
@@ -3179,37 +3179,16 @@
         listItem.setAttribute('data-watcher-email', watcherEmail);
       }
 
-      const now = new Date();
-      const formattedDate = now.toLocaleString('en-CA', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).replace(',', '');
+      listItem.title = `${displayText} – watching since ${new Date().toLocaleString()}`;
 
       // Create elements safely without using innerHTML
-      const itemContainer = document.createElement('div');
-      itemContainer.style.display = 'flex';
-      itemContainer.style.alignItems = 'center';
-      itemContainer.style.justifyContent = 'space-between';
-
-      const infoContainer = document.createElement('div');
-      
-      const emailStrong = document.createElement('strong');
-      emailStrong.textContent = displayText;
-      
-      const metaDiv = document.createElement('div');
-      metaDiv.className = 'list__meta';
-      metaDiv.textContent = `Watching since ${formattedDate}`;
-      
-      infoContainer.appendChild(emailStrong);
-      infoContainer.appendChild(metaDiv);
+      const label = document.createElement('span');
+      label.className = 'scf-tag__text';
+      label.textContent = displayText;
 
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
-      removeButton.className = 'button button--small button--ghost';
+      removeButton.className = 'scf-tag__remove';
       removeButton.setAttribute('data-remove-watcher', '');
       if (userId) {
         removeButton.setAttribute('data-user-id', userId);
@@ -3218,20 +3197,19 @@
         removeButton.setAttribute('data-watcher-email', watcherEmail);
       }
       removeButton.setAttribute('data-user-display', displayText);
+      removeButton.setAttribute('aria-label', `Remove watcher ${displayText}`);
       removeButton.setAttribute('title', 'Remove watcher');
-      removeButton.textContent = 'Remove';
+      removeButton.textContent = '×';
 
-      itemContainer.appendChild(infoContainer);
-      itemContainer.appendChild(removeButton);
-      listItem.appendChild(itemContainer);
+      listItem.append(label, removeButton);
 
       watchersList.appendChild(listItem);
 
       // Show list, hide empty message
       if (emptyMessage) {
-        emptyMessage.style.display = 'none';
+        emptyMessage.hidden = true;
       }
-      watchersList.style.display = '';
+      watchersList.hidden = false;
 
       // Attach remove handler to the new button
       attachRemoveHandler(removeButton);
@@ -3300,9 +3278,9 @@
           // Show empty message if no watchers
           const remainingWatchers = watchersList.querySelectorAll('[data-watcher-item]');
           if (remainingWatchers.length === 0) {
-            watchersList.style.display = 'none';
+            watchersList.hidden = true;
             if (emptyMessage) {
-              emptyMessage.style.display = '';
+              emptyMessage.hidden = false;
             }
           }
         } catch (error) {
