@@ -109,6 +109,20 @@ async def list_installations() -> list[dict[str, Any]]:
     ))
 
 
+async def get_installation(agent_id: int) -> dict[str, Any] | None:
+    """One active agent's RustDesk install and conversion state; None when it has no RustDesk."""
+
+    return await db.fetch_one(
+        "SELECT a.id AS agent_id, a.hostname, a.os, c.status AS conversion_status, c.outcome, c.last_error "
+        "FROM rmm_agents a "
+        "LEFT JOIN rmm_rustdesk_conversions c ON c.agent_id = a.id "
+        "WHERE a.id = %s AND a.status = 'active' AND ("
+        "EXISTS (SELECT 1 FROM rmm_device_software sw WHERE sw.agent_id = a.id AND LOWER(sw.name) LIKE 'rustdesk%%') "
+        "OR (c.agent_id IS NOT NULL AND COALESCE(c.outcome, '') <> 'absent'))",
+        (int(agent_id),),
+    )
+
+
 async def request_now(agent_ids: list[int], now: datetime | None = None) -> None:
     """Make each agent's conversion due now, starting it afresh unless a run is under way."""
 

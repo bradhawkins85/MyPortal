@@ -220,6 +220,15 @@ async def list_installations() -> dict[str, Any]:
     }
 
 
+async def can_convert(agent: Mapping[str, Any] | None) -> bool:
+    """Whether the device has a RustDesk install that can be moved to Chocolatey now."""
+
+    if not agent or str(agent.get("os") or "").lower() != "windows" or conversion_blocked_reason():
+        return False
+    row = await repo.get_installation(int(agent["id"]))
+    return bool(row and _describe(row)["can_convert"])
+
+
 async def convert_now(agent_ids: list[int], now: datetime | None = None) -> dict[str, list[int]]:
     """Queue the conversion straight away on each active Windows agent; report what was skipped."""
 
