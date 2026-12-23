@@ -21,7 +21,7 @@ The MyPortal agent provides a permission-aware assistant that searches knowledge
 
 ## Using the agent
 
-- The left menu includes **Search**, which opens the AI Search workspace at `/search`. Enter a question such as _"How do I reset the VPN appliance?"_ to search for matching knowledge base articles, your own accessible tickets, and relevant product recommendations.
+- The Agent has no page of its own. People search with [Find anything](../getting-started/Find%20Anything.md); the Agent answers questions sent to its [API](#api-endpoint).
 - Results show a structured answer (rendered in Markdown-style text) followed by cited sources. Source identifiers use `[KB:slug]`, `[Ticket:#id]`, or `[Product:SKU]` markers.
 - The agent only operates on data available to the current user:
   - Knowledge base visibility is enforced through the existing permission scopes.
@@ -44,8 +44,8 @@ the person's own access:
 - Tickets whose requester opted out of AI are counted but never described.
 
 The lookup is one extra request to the fast model and appears on LLM Usage as
-*Agent live figures*. Your next message continues the conversation; **Start a
-new question** clears it.
+*Agent live figures*. Send the same `conversation_id`
+with the next request to continue a conversation.
 
 ## API endpoint
 

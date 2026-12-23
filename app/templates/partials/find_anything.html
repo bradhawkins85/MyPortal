@@ -9,8 +9,5 @@
     </div>
     <p class="text-muted find-box__status" role="status" aria-live="polite" data-find-status>Type at least two characters.</p>
     <div class="find-box__results" id="find-anything-results" role="listbox" aria-label="Results" data-find-results></div>
-    {% if llm_search_available and (is_super_admin or (has_admin_technician_access | default(false))) %}
-    <p class="find-box__ask"><a href="/search" data-find-ask>Ask a question instead</a></p>
-    {% endif %}
   </div>
 </div>

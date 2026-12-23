@@ -1,46 +1,30 @@
 from pathlib import Path
 
+from app.api.routes import agent, portal_search
+from app.main import app
 
-SEARCH_TEMPLATE = Path("app/templates/search.html")
-AGENT_SCRIPT = Path("app/static/js/agent.js")
 BASE_TEMPLATE = Path("app/templates/base.html")
+FIND_ANYTHING = Path("app/templates/partials/find_anything.html")
 
 
-def test_search_page_uses_friendly_copy_without_header_actions():
-    template = SEARCH_TEMPLATE.read_text()
+def test_the_search_page_is_gone_and_nothing_links_to_it():
+    paths = {getattr(route, "path", None) for route in app.routes}
 
-    assert "{% block title %}Search{% endblock %}" in template
-    assert '<span class="header__title-text">Search</span>' in template
-    assert "How can we assist you" in template
-    assert "The assistant searches the selected portal sources" in template
-
-
-def test_agent_filter_ui_offers_all_canonical_source_groups():
-    template = SEARCH_TEMPLATE.read_text(encoding="utf-8")
-    assert "{% for source_type, source in agent_sources.items() %}" in template
-    assert 'value="{{ source_type }}" data-agent-filter' in template
-    assert "Possibly Useful Results" in template
-    assert "data-agent-filter" in template
-    assert "data-agent-stages" in template
-    assert "data-agent-save-search" in template
-    assert "Curated Evidence" in template
-    assert "AI Search" not in template
-    assert "Search permitted portal content using natural language." not in template
-    assert "Results are generated through the configured Ollama" not in template
-    assert "{% block header_actions %}" not in template
+    assert "/search" not in paths
+    assert not Path("app/templates/search.html").exists()
+    for template in (BASE_TEMPLATE, FIND_ANYTHING):
+        assert 'href="/search' not in template.read_text(encoding="utf-8")
 
 
-def test_search_results_open_linked_records_in_new_tabs():
-    script = AGENT_SCRIPT.read_text()
+def test_the_phone_number_lookup_and_background_apis_stay():
+    paths = {getattr(route, "path", None) for route in app.routes}
 
-    assert "link.href = sourceUrl(sourceType, item);" in script
-    assert "link.target = '_blank';" in script
-    assert "link.rel = 'noopener noreferrer';" in script
-    assert "entry.appendChild(link);" in script
-    assert "source_filters: selectedSourceFilters()" in script
+    assert "/search/" in paths
+    assert "/api/search/quick" in {route.path for route in portal_search.router.routes}
+    assert "/api/agent/query" in {route.path for route in agent.router.routes}
 
 
 def test_dashboard_link_is_available_to_every_authenticated_user():
-    template = BASE_TEMPLATE.read_text()
+    template = BASE_TEMPLATE.read_text(encoding="utf-8")
 
     assert "{% set can_access_dashboard = has_authenticated_user %}" in template

@@ -54,7 +54,7 @@ def test_default_layout_groups_menu_logically():
 
     assert defaults["version"] == SIDEBAR_LAYOUT_VERSION
     assert defaults["navigation_style"] == "sidebar"
-    assert defaults["order"][:3] == ["/", "/search", "/notifications"]
+    assert defaults["order"][:3] == ["/", "/notifications", "label:find anything"]
     assert "/m365" in defaults["order"]
     assert "/tickets" in groups["__group__:default-support"]["items"]
     assert "/admin/users" in groups["__group__:default-admin"]["items"]

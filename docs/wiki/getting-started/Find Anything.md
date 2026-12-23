@@ -15,8 +15,8 @@ You only see records you are allowed to open. Customers see the tickets they ask
 articles shared with them and devices they can manage. Technicians see every ticket. Super admins
 search everything in the AI search index.
 
-No AI writes these results, so there is no wait for an answer and no token cost. To ask a question
-instead, technicians can choose *Ask a question instead* in the same box.
+No AI writes these results, so there is no wait for an answer and no token cost. Find
+anything replaces the older *Search* page, which has been removed.
 
 If AI is off, or you have opted out of AI, the box still finds pages and tickets by their words.
 The same search is available to scripts with `GET /api/search/quick?q=…`.

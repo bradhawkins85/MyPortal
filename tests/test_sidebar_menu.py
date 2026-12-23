@@ -142,10 +142,9 @@ def test_company_admin_sees_authorised_menu_items(company_admin_context):
         (False, True, {}, True, False, False),
     ],
 )
-@pytest.mark.parametrize("llm_search_available", [False, True])
-def test_downloads_and_search_menus_are_reserved_for_technician_admins(
+def test_downloads_menu_is_reserved_for_technician_admins(
     is_super_admin, has_admin_technician_access, membership,
-    is_helpdesk_technician, rmm_enabled, visible, llm_search_available,
+    is_helpdesk_technician, rmm_enabled, visible,
 ):
     from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -157,7 +156,6 @@ def test_downloads_and_search_menus_are_reserved_for_technician_admins(
         active_membership=membership,
         has_admin_technician_access=has_admin_technician_access,
         is_helpdesk_technician=is_helpdesk_technician,
-        llm_search_available=llm_search_available,
         module_enabled={},
         menu_access=membership.get("menu_permissions", {}),
         available_companies=[],
@@ -168,9 +166,8 @@ def test_downloads_and_search_menus_are_reserved_for_technician_admins(
     )
 
     assert ('href="/downloads"' in html) is visible
-    assert ('href="/search"' in html) is (
-        llm_search_available and (is_super_admin or has_admin_technician_access)
-    )
+    assert 'href="/search' not in html
+    assert "data-find-open" in html
 
 
 def test_m365_menu_item_has_data_menu_key(monkeypatch):

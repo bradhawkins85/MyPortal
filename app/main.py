@@ -176,7 +176,6 @@ from app.services import product_images
 from app.services import system_update_history
 from app.services import system_updates as system_updates_service
 from app.services import worker_readiness
-from app.services.agent_sources import SOURCE_REGISTRY as AGENT_SOURCE_REGISTRY
 from app.security.commerce_permissions import COMMERCE_PERMISSION_FIELDS, commerce_scope
 from app.security.menu_permissions import (
     build_menu_access_map,
@@ -2990,9 +2989,6 @@ async def _build_base_context(
             if bool(module.get("enabled"))
         ),
         "syncro_module_enabled": bool((module_lookup or {}).get("syncro", {}).get("enabled")),
-        "llm_search_available": modules_service.llm_module_ready(
-            (module_lookup or {}).get("ollama")
-        ),
         "enable_auto_refresh": bool(settings.enable_auto_refresh),
         "matrix_chat_enabled": settings.matrix_enabled,
         "is_impersonating": is_impersonating,
@@ -3112,7 +3108,6 @@ async def _build_public_context(
         "integration_modules": {},
         "module_enabled": {},
         "enabled_module_slugs": frozenset(),
-        "llm_search_available": False,
         "trusted_network": is_trusted_network(request),
     }
     if extra:
@@ -4015,42 +4010,6 @@ async def _extract_switch_company_payload(request: Request) -> dict[str, Any]:
         return payload
 
     return data
-
-
-async def _agent_page_context(request: Request, user: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """The record the search page was opened from, when the person may see it."""
-
-    from app.schemas.agent import ABOUT_PATTERN
-    from app.services import agent_page_context
-
-    about = str(request.query_params.get("about") or "")
-    if not re.fullmatch(ABOUT_PATTERN, about):
-        return None
-    return await agent_page_context.resolve(
-        about, user, memberships=getattr(request.state, "available_companies", None) or []
-    )
-
-
-@app.get("/search", response_class=HTMLResponse)
-async def ai_search_page(request: Request):
-    user, redirect = await _require_authenticated_user(request)
-    if redirect:
-        return redirect
-    if not await modules_service.llm_available():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Search requires the LLM module to be enabled and configured",
-        )
-    return await _render_template(
-        "search.html",
-        request,
-        user,
-        extra={
-            "title": "Search",
-            "agent_sources": AGENT_SOURCE_REGISTRY,
-            "about": await _agent_page_context(request, user),
-        },
-    )
 
 
 @app.get("/documentation-search", response_class=HTMLResponse)

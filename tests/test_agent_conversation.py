@@ -1,7 +1,6 @@
 """Page context, follow-ups, live figures and action plans in one Agent answer."""
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -140,12 +139,3 @@ async def test_page_evidence_reaches_the_answer(answering):
         page_evidence=[{"source_type": "assets", "source_id": "4", "title": "PC-1", "score": 1.0,
                         "excerpt": "Operating system: Windows 11"}])
     assert "Operating system: Windows 11" in answering[0]["prompt"]
-
-
-def test_search_page_offers_follow_ups_and_one_approval():
-    page = Path("app/templates/search.html").read_text(encoding="utf-8")
-    script = Path("app/static/js/agent.js").read_text(encoding="utf-8")
-    for hook in ("data-agent-confirm-all", "data-agent-new-conversation", "data-agent-about"):
-        assert hook in page and hook in script
-    nav = Path("app/templates/base.html").read_text(encoding="utf-8")
-    assert "?about=ticket:" in nav and "?about=asset:" in nav
