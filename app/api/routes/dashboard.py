@@ -74,7 +74,7 @@ async def _can_manage_library(user: dict, request: Request | None = None) -> boo
         return False
     try:
         return bool(
-            await membership_repo.user_has_permission(
+            await membership_repo.user_has_permission_in_any_company(
                 int(user["id"]), "helpdesk.technician"
             )
         )

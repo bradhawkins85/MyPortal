@@ -150,9 +150,9 @@ async def test_role_permission_checks_follow_title_changes(access_db, monkeypatc
     monkeypatch.setattr(user_permissions, 'list_permissions_by_company', AsyncMock(return_value={}))
     await rules.save_rule(company_id=1, job_title='Production Supervisor', role_id=2, staff_permission=3)
     await rules.save_rule(company_id=1, job_title='Manager', role_id=3, staff_permission=1)
-    assert await memberships.user_has_permission(10, 'staff.manage')
+    assert await memberships.user_has_permission_in_any_company(10, 'staff.manage')
     access_db.execute("UPDATE staff SET job_title = 'Manager'")
-    assert not await memberships.user_has_permission(10, 'staff.manage')
+    assert not await memberships.user_has_permission_in_any_company(10, 'staff.manage')
     assert await memberships.user_has_role_permission(10, 'assets.manage')
 
 

@@ -390,7 +390,7 @@ async def list_company_members(
         except (TypeError, ValueError):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied") from None
 
-        has_helpdesk_access = await membership_repo.user_has_permission(user_id, "helpdesk.technician")
+        has_helpdesk_access = await membership_repo.user_has_permission_in_any_company(user_id, "helpdesk.technician")
         membership = await membership_repo.get_membership_by_company_user(company_id, user_id)
         is_company_member = bool(membership and membership.get("status") == "active")
         if not has_helpdesk_access and not is_company_member:

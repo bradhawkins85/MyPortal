@@ -27,7 +27,7 @@ def license_env(monkeypatch):
     monkeypatch.setattr(licenses_routes.license_repo, "get_license_by_id", AsyncMock(return_value=dict(LICENSE)))
     monkeypatch.setattr(licenses_routes.license_repo, "list_staff_for_license", AsyncMock(return_value=[]))
     monkeypatch.setattr(licenses_routes.license_repo, "get_usage_history", AsyncMock(return_value=[{"count": 10}]))
-    monkeypatch.setattr(licenses_routes.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(licenses_routes.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
 
 
 def test_other_company_user_cannot_read_license(monkeypatch, license_env):
@@ -65,6 +65,6 @@ def test_member_with_license_permission_can_read(monkeypatch, license_env):
 
 def test_super_admin_and_technician_can_read(monkeypatch, license_env):
     assert asyncio.run(licenses_routes.list_license_staff(5, None, {"id": 1, "is_super_admin": True})) == []
-    monkeypatch.setattr(licenses_routes.membership_repo, "user_has_permission", AsyncMock(return_value=True))
+    monkeypatch.setattr(licenses_routes.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True))
     response = asyncio.run(licenses_routes.get_license_usage_history(5, None, {"id": 2}))
     assert response.status_code == 200

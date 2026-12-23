@@ -181,7 +181,7 @@ def test_add_watcher_success(monkeypatch, active_session):
     monkeypatch.setattr(
         ticket_routes.attachments_repo, "list_attachments", mock_list_attachments
     )
-    monkeypatch.setattr(membership_repo, "user_has_permission", mock_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", mock_has_permission)
     monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", mock_emit_event)
     monkeypatch.setattr(ticket_routes.audit_service, "record", mock_record_audit)
 
@@ -280,7 +280,7 @@ def test_add_watcher_by_email_uses_email_route(monkeypatch, active_session):
     monkeypatch.setattr(
         ticket_routes.attachments_repo, "list_attachments", mock_list_attachments
     )
-    monkeypatch.setattr(membership_repo, "user_has_permission", mock_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", mock_has_permission)
     monkeypatch.setattr(tickets_service, "emit_ticket_updated_event", AsyncMock())
     monkeypatch.setattr(ticket_routes.audit_service, "record", AsyncMock())
 

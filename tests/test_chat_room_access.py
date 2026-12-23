@@ -24,7 +24,7 @@ def chat_env(monkeypatch):
     monkeypatch.setattr(chat_routes.chat_repo, "get_room", AsyncMock(return_value=dict(ROOM)))
     monkeypatch.setattr(chat_routes.chat_repo, "get_messages", AsyncMock(return_value=[]))
     monkeypatch.setattr(chat_routes.chat_repo, "get_participants", AsyncMock(return_value=[]))
-    monkeypatch.setattr(chat_access.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(chat_access.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
 
 
 @pytest.mark.asyncio
@@ -65,7 +65,7 @@ async def test_participant_can_read_room(monkeypatch, chat_env):
 async def test_creator_and_technician_can_read_room(monkeypatch, chat_env):
     monkeypatch.setattr(chat_access.chat_repo, "get_participant", AsyncMock(return_value=None))
     assert (await chat_routes.get_room(42, request=None, current_user={"id": 5})).status_code == 200
-    monkeypatch.setattr(chat_access.membership_repo, "user_has_permission", AsyncMock(return_value=True))
+    monkeypatch.setattr(chat_access.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True))
     assert (await chat_routes.get_room(42, request=None, current_user={"id": 77})).status_code == 200
 
 

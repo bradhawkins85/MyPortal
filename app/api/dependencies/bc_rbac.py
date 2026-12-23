@@ -11,8 +11,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request, status
 
 from app.api.dependencies.auth import get_current_session, get_current_user
-from app.repositories import company_memberships as membership_repo
-from app.repositories import user_permissions as user_permissions_repo
+from app.repositories.company_memberships import user_has_company_permission
 from app.schemas.bc5_models import BCUserRole
 from app.security.session import SessionData
 
@@ -22,43 +21,6 @@ BC_VIEWER_PERMISSION = "bc.viewer"
 BC_EDITOR_PERMISSION = "bc.editor"
 BC_APPROVER_PERMISSION = "bc.approver"
 BC_ADMIN_PERMISSION = "bc.admin"
-
-
-async def user_has_company_permission(
-    user_id: int,
-    company_id: int | None,
-    permission: str,
-) -> bool:
-    """Return whether the user holds ``permission`` in ``company_id`` specifically.
-
-    Unlike :func:`membership_repo.user_has_permission`, which grants access when
-    *any* of the user's memberships carries the permission, this evaluates only
-    the active membership for the given company (role permissions plus per-user
-    grants for that company). Super admins keep full access, and a Super Admin
-    role simulation stays authoritative.
-    """
-    from app.repositories import users as user_repo
-    from app.services.role_switching import effective_role_has_permission
-
-    simulated_decision = effective_role_has_permission(permission)
-    if simulated_decision is not None:
-        return simulated_decision
-
-    user_record = await user_repo.get_user_by_id(user_id)
-    if user_record and bool(user_record.get("is_super_admin")):
-        return True
-
-    if company_id is None:
-        return False
-
-    membership = await membership_repo.get_membership_by_company_user(company_id, user_id)
-    if not membership or membership.get("status") != "active":
-        return False
-    if permission in (membership.get("legacy_permissions") or []):
-        return True
-
-    user_permissions = await user_permissions_repo.list_user_permissions(user_id, company_id)
-    return membership_repo._permission_matches(user_permissions, permission)
 
 
 async def get_active_company_id(

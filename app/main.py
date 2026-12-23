@@ -1961,11 +1961,11 @@ async def _is_helpdesk_technician(user: Mapping[str, Any], request: Request | No
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, HELPDESK_PERMISSION_KEY
             )
             if not result:
-                result = await membership_repo.user_has_permission(
+                result = await membership_repo.user_has_permission_in_any_company(
                     user_id_int, "helpdesk.technician"
                 )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2000,7 +2000,7 @@ async def _has_admin_technician_access(user: Mapping[str, Any], request: Request
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, "company.switch_all"
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2027,7 +2027,7 @@ async def _has_issue_tracker_access(user: Mapping[str, Any], request: Request | 
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, ISSUE_TRACKER_PERMISSION_KEY
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2064,7 +2064,7 @@ async def _has_marketing_access(user: Mapping[str, Any], request: Request | None
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, MARKETING_PERMISSION_KEY
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2073,6 +2073,20 @@ async def _has_marketing_access(user: Mapping[str, Any], request: Request | None
     if request is not None:
         request.state.has_marketing_access = bool(result)
     return bool(result)
+
+
+async def _can_edit_bcp(user: Mapping[str, Any], company_id: int | None) -> bool:
+    """Return whether the user may edit this company's continuity plans."""
+    if user.get("is_super_admin"):
+        return True
+    user_id = user.get("id")
+    if not user_id or company_id is None:
+        return False
+    try:
+        return await membership_repo.user_has_company_permission(int(user_id), int(company_id), "bcp:edit")
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        log_error("Failed to check BCP edit permissions", error=str(exc))
+        return False
 
 
 async def _require_helpdesk_page(request: Request) -> tuple[dict[str, Any] | None, RedirectResponse | None]:
@@ -2941,16 +2955,7 @@ async def _build_base_context(
     
     # Check BCP permissions - use new continuity.access permission system
     can_view_bcp = is_super_admin or _has_permission("can_view_bcp")
-    can_edit_bcp = is_super_admin
-    if not is_super_admin and active_company_id is not None:
-        user_id = user.get("id")
-        if user_id:
-            try:
-                # Also check legacy bcp:edit permission for backward compatibility
-                can_edit_bcp = await membership_repo.user_has_permission(int(user_id), "bcp:edit")
-            except Exception as exc:  # pragma: no cover - defensive fallback
-                log_error("Failed to check BCP edit permissions", error=str(exc))
-                can_edit_bcp = False
+    can_edit_bcp = await _can_edit_bcp(user, active_company_id)
 
     permission_flags = {
         "can_access_shop": _menu_can(menu_access, "menu.shop"),

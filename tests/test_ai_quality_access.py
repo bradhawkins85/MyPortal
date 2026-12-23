@@ -67,7 +67,7 @@ async def test_is_technician_uses_helpdesk_permission(monkeypatch):
     async def has_permission(user_id, key):
         return user_id == 5 and key == access.HELPDESK_PERMISSION_KEY
 
-    monkeypatch.setattr(access.membership_repo, "user_has_permission", has_permission)
+    monkeypatch.setattr(access.membership_repo, "user_has_permission_in_any_company", has_permission)
     assert await access.is_technician({"id": 5})
     assert not await access.is_technician({"id": 6})
     assert not await access.is_technician({"id": "not-a-number"})

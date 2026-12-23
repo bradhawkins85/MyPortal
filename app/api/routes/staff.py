@@ -235,7 +235,7 @@ async def list_staff(
             user_id = (current_user or {}).get("id")
             try:
                 user_id_int = int(user_id)
-                has_helpdesk = await membership_repo.user_has_permission(
+                has_helpdesk = await membership_repo.user_has_permission_in_any_company(
                     user_id_int, "helpdesk.technician"
                 )
                 if not has_helpdesk:
@@ -1750,7 +1750,7 @@ async def _require_staff_phone_reader(current_user: dict | None, api_key_record:
             user_id_int = int(current_user.get("id"))
         except (TypeError, ValueError):
             user_id_int = None
-        if user_id_int is None or not await membership_repo.user_has_permission(
+        if user_id_int is None or not await membership_repo.user_has_permission_in_any_company(
             user_id_int, "helpdesk.technician"
         ):
             raise HTTPException(
@@ -1870,7 +1870,7 @@ async def get_staff(
             user_id_int = int(current_user.get("id"))
         except (TypeError, ValueError):
             user_id_int = None
-        if user_id_int is None or not await membership_repo.user_has_permission(
+        if user_id_int is None or not await membership_repo.user_has_permission_in_any_company(
             user_id_int, "helpdesk.technician"
         ):
             raise HTTPException(

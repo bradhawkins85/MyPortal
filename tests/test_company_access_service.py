@@ -255,7 +255,7 @@ async def test_technician_access_returns_all_companies_with_role_permissions(mon
     monkeypatch.setattr(company_access_service, "db", mock_db)
     monkeypatch.setattr(
         company_access_service.membership_repo,
-        "user_has_permission",
+        "user_has_permission_in_any_company",
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(

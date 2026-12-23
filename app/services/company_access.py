@@ -29,7 +29,7 @@ async def list_accessible_companies(user: Mapping[str, Any]) -> list[dict[str, A
             return []
         if not db.is_connected():
             return await user_company_repo.list_companies_for_user(user_id)
-        if not await membership_repo.user_has_permission(user_id, TECHNICIAN_SWITCH_ALL_PERMISSION):
+        if not await membership_repo.user_has_permission_in_any_company(user_id, TECHNICIAN_SWITCH_ALL_PERMISSION):
             return await user_company_repo.list_companies_for_user(user_id)
 
         technician_membership = await membership_repo.get_first_membership_with_permission(

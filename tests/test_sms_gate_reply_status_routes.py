@@ -171,7 +171,7 @@ def _permissions(monkeypatch, granted: set[str]):
     async def has_permission(user_id: int, permission: str) -> bool:
         return permission in granted
 
-    monkeypatch.setattr(main.membership_repo, "user_has_permission", has_permission)
+    monkeypatch.setattr(main.membership_repo, "user_has_permission_in_any_company", has_permission)
 
 
 def _auth_client(monkeypatch, user: dict, granted: set[str]) -> TestClient:

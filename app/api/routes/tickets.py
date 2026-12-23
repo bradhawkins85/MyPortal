@@ -1109,7 +1109,7 @@ async def update_ticket(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Helpdesk technician privileges required",
                 ) from None
-            has_permission = await membership_repo.user_has_permission(
+            has_permission = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, tickets_service.HELPDESK_PERMISSION_KEY
             )
             if not has_permission:

@@ -61,7 +61,7 @@ async def _require_marketing_access(
         user_id = int(user.get("id"))
     except (TypeError, ValueError):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied") from None
-    has_access = await membership_repo.user_has_permission(user_id, _MARKETING_PERMISSION)
+    has_access = await membership_repo.user_has_permission_in_any_company(user_id, _MARKETING_PERMISSION)
     if not has_access:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Marketing access required")
     return user, None

@@ -56,7 +56,7 @@ class TestCompanyScopingAndPermissions:
         )
         
         with patch('app.repositories.users.get_user_by_id', new_callable=AsyncMock) as mock_user:
-            with patch('app.repositories.company_memberships.user_has_permission', new_callable=AsyncMock) as mock_perm:
+            with patch('app.repositories.company_memberships.user_has_permission_in_any_company', new_callable=AsyncMock) as mock_perm:
                 mock_user.return_value = {"id": 2, "is_super_admin": False}
                 mock_perm.return_value = True
                 
@@ -97,7 +97,7 @@ class TestCompanyScopingAndPermissions:
         )
         
         with patch('app.repositories.users.get_user_by_id', new_callable=AsyncMock) as mock_user:
-            with patch('app.repositories.company_memberships.user_has_permission', new_callable=AsyncMock) as mock_perm:
+            with patch('app.repositories.company_memberships.user_has_permission_in_any_company', new_callable=AsyncMock) as mock_perm:
                 mock_user.return_value = {"id": 2, "is_super_admin": False}
                 mock_perm.return_value = True
                 

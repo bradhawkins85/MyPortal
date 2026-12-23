@@ -16,7 +16,7 @@ def _no_library(monkeypatch):
     """These tests cover personal and per-company layouts, not the library."""
     monkeypatch.setattr(
         dashboard_routes.membership_repo,
-        "user_has_permission",
+        "user_has_permission_in_any_company",
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(
@@ -52,7 +52,7 @@ def test_only_technicians_can_edit_dashboards(monkeypatch):
 
     is_technician = AsyncMock(return_value=True)
     monkeypatch.setattr(
-        dashboard_routes.membership_repo, "user_has_permission", is_technician
+        dashboard_routes.membership_repo, "user_has_permission_in_any_company", is_technician
     )
     assert (
         asyncio.run(dashboard_routes._editable(user, dashboard_request("none")))
@@ -169,7 +169,7 @@ def test_customer_with_legacy_personal_layout_gets_company_layout(monkeypatch):
 def test_technician_can_still_use_personal_layout(monkeypatch):
     monkeypatch.setattr(
         dashboard_routes.membership_repo,
-        "user_has_permission",
+        "user_has_permission_in_any_company",
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(
@@ -702,7 +702,7 @@ def test_viewers_see_tiles_packed_up_and_left():
 def _locked_request(monkeypatch, technician=True):
     monkeypatch.setattr(
         dashboard_routes.membership_repo,
-        "user_has_permission",
+        "user_has_permission_in_any_company",
         AsyncMock(return_value=technician),
     )
     monkeypatch.setattr(

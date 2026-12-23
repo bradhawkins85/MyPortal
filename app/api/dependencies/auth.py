@@ -84,7 +84,7 @@ async def require_helpdesk_technician(current_user: dict = Depends(get_current_u
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Helpdesk technician privileges required",
         ) from None
-    has_permission = await membership_repo.user_has_permission(user_id_int, "helpdesk.technician")
+    has_permission = await membership_repo.user_has_permission_in_any_company(user_id_int, "helpdesk.technician")
     if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -104,7 +104,7 @@ async def require_issue_tracker_access(current_user: dict = Depends(get_current_
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Issue tracker access required",
         ) from None
-    has_permission = await membership_repo.user_has_permission(
+    has_permission = await membership_repo.user_has_permission_in_any_company(
         user_id_int, issues_service.ISSUE_TRACKER_PERMISSION_KEY
     )
     if not has_permission:

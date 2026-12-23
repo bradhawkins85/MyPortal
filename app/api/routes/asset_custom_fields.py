@@ -33,7 +33,7 @@ async def _has_helpdesk_permission(current_user: dict) -> bool:
     except (TypeError, ValueError):
         return False
     try:
-        return await membership_repo.user_has_permission(
+        return await membership_repo.user_has_permission_in_any_company(
             user_id, tickets_service.HELPDESK_PERMISSION_KEY
         )
     except RuntimeError:

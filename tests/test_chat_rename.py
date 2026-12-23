@@ -80,7 +80,7 @@ def test_technician_permission_without_flag_passes_staff_checks(monkeypatch):
             return None
 
         monkeypatch.setattr(
-            chat_routes.chat_access.membership_repo, "user_has_permission", fake_has_permission
+            chat_routes.chat_access.membership_repo, "user_has_permission_in_any_company", fake_has_permission
         )
         monkeypatch.setattr(chat_routes.chat_repo, "get_room", fake_get_room)
 

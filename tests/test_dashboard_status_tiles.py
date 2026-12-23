@@ -243,7 +243,7 @@ def test_editors_keep_role_limited_panels(monkeypatch):
 @pytest.fixture
 def _shared_layout(monkeypatch):
     monkeypatch.setattr(
-        dashboard_routes.membership_repo, "user_has_permission", AsyncMock(return_value=False)
+        dashboard_routes.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False)
     )
     monkeypatch.setattr(
         dashboard_routes.layouts_repo, "get_company_assignment", AsyncMock(return_value=None)

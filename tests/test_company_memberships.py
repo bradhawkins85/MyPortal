@@ -793,7 +793,7 @@ async def test_user_has_permission_allows_super_admin(monkeypatch):
     user_mock = AsyncMock(return_value={"id": 3, "is_super_admin": 1})
     monkeypatch.setattr(membership_repo.user_repo, "get_user_by_id", user_mock)
 
-    result = await membership_repo.user_has_permission(3, "helpdesk.technician")
+    result = await membership_repo.user_has_permission_in_any_company(3, "helpdesk.technician")
 
     assert result is True
     list_mock.assert_awaited_once_with(3, status="active")

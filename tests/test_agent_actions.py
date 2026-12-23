@@ -43,7 +43,7 @@ def env(monkeypatch):
         calls["status"].append((ticket_id, value))
 
     monkeypatch.setattr(modules_service, "trigger_module", trigger)
-    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission", AsyncMock(return_value=True))
+    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True))
     monkeypatch.setattr(agent_actions.membership_repo, "user_has_role_permission", AsyncMock(return_value=True))
     monkeypatch.setattr(agent_actions.tickets_repo, "get_ticket", AsyncMock(return_value=dict(TICKET)))
     monkeypatch.setattr(agent_actions.tickets_repo, "create_reply", create_reply)
@@ -84,7 +84,7 @@ async def test_questions_and_non_technicians_get_no_proposals(env, monkeypatch):
     calls, _ = env
     assert await agent_actions.propose("what is wrong with #1234?", TECH, ticket_ids=[1234]) == []
     assert await agent_actions.propose("add a note to the ticket", TECH, ticket_ids=[]) == []
-    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     assert await agent_actions.propose("set #1234 to urgent", TECH, ticket_ids=[1234]) == []
     assert calls["trigger"] == []
 
@@ -150,7 +150,7 @@ async def test_tampered_or_invalid_actions_are_refused(env):
 async def test_permission_is_checked_again_when_confirming(env, monkeypatch):
     calls, _ = env
     token = agent_actions.sign({"type": "assign_to_me", "ticket_id": 1234}, 8)
-    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(agent_actions.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     with pytest.raises(agent_actions.ActionError, match="permission"):
         await agent_actions.execute(token, TECH)
     assert calls["updates"] == []

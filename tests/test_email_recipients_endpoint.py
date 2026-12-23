@@ -152,7 +152,7 @@ def test_endpoint_enforces_ticket_access(monkeypatch):
     monkeypatch.setattr(tickets_repo, "is_ticket_watcher", fake_is_watcher)
 
     from app.repositories import company_memberships as membership_repo
-    monkeypatch.setattr(membership_repo, "user_has_permission", fake_has_perm)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", fake_has_perm)
 
     try:
         with TestClient(app) as client:

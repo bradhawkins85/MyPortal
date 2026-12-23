@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 
 from app.api.dependencies import bc_rbac
 from app.api.routes import bcp
+from app.repositories import company_memberships as membership_repo
 from app.services import role_switching
 
 COMPANY_A = 10
@@ -33,13 +34,13 @@ def _memberships(monkeypatch, per_company: dict[int, list[str]]):
         return {"company_id": company_id, "user_id": user_id, "status": "active",
                 "legacy_permissions": sorted(perms)}
 
-    monkeypatch.setattr(bc_rbac.membership_repo, "get_membership_by_company_user", get_membership)
+    monkeypatch.setattr(membership_repo, "get_membership_by_company_user", get_membership)
     monkeypatch.setattr(
-        bc_rbac.user_permissions_repo, "list_user_permissions", AsyncMock(return_value=[])
+        membership_repo.user_permissions_repo, "list_user_permissions", AsyncMock(return_value=[])
     )
     # Guard against the legacy any-membership check being used again.
     monkeypatch.setattr(
-        bc_rbac.membership_repo, "user_has_permission", AsyncMock(return_value=True)
+        membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True)
     )
     from app.repositories import users as user_repo
 
@@ -69,7 +70,7 @@ async def test_inactive_membership_grants_nothing(monkeypatch):
     async def suspended(company_id, user_id):
         return {"status": "suspended", "legacy_permissions": ["bcp:edit"]}
 
-    monkeypatch.setattr(bc_rbac.membership_repo, "get_membership_by_company_user", suspended)
+    monkeypatch.setattr(membership_repo, "get_membership_by_company_user", suspended)
     assert await bc_rbac.user_has_company_permission(USER_ID, COMPANY_A, "bcp:edit") is False
 
 
