@@ -8723,7 +8723,7 @@ async def api_llm_usage_set_tier(
     request: Request,
     current_user: dict = Depends(require_super_admin),
 ):
-    """Choose the model tier (fast, standard or reasoning) one MyPortal AI function runs on."""
+    """Choose the model tier (fast, standard, reasoning or image) one MyPortal AI function runs on."""
 
     from app.services import llm_routing
 

@@ -69,10 +69,11 @@ from app.services.component_availability import (
 
 REQUEST_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 DEFAULT_OLLAMA_REQUEST_TIMEOUT_SECONDS = 120.0
-_AI_TIMEOUT_SECONDS = {"fast": 60.0, "reasoning": 300.0}
+_AI_TIMEOUT_SECONDS = {"fast": 60.0, "reasoning": 300.0, "image": 300.0}
 _AI_TIMEOUT_ENV = {
     "fast": "OLLAMA_FAST_TIMEOUT_SECONDS",
     "reasoning": "OLLAMA_REASONING_TIMEOUT_SECONDS",
+    "image": "OLLAMA_IMAGE_TIMEOUT_SECONDS",
 }
 
 
@@ -82,8 +83,8 @@ def ollama_request_timeout(tier: str = "standard") -> httpx.Timeout:
     Local models (Ollama, llama.cpp) often take well over the generic 15
     seconds to answer a non-streamed request, especially when the server is
     busy with another request, so model calls get their own longer limit.
-    ``OLLAMA_FAST_TIMEOUT_SECONDS`` and ``OLLAMA_REASONING_TIMEOUT_SECONDS``
-    set one tier; ``OLLAMA_REQUEST_TIMEOUT_SECONDS`` sets the rest.
+    ``OLLAMA_FAST_TIMEOUT_SECONDS``, ``OLLAMA_REASONING_TIMEOUT_SECONDS`` and
+    ``OLLAMA_IMAGE_TIMEOUT_SECONDS`` set one tier; ``OLLAMA_REQUEST_TIMEOUT_SECONDS`` sets the rest.
     """
 
     for name in (_AI_TIMEOUT_ENV.get(tier), "OLLAMA_REQUEST_TIMEOUT_SECONDS"):
@@ -1071,6 +1072,7 @@ DEFAULT_MODULES: list[dict[str, Any]] = [
             "api_key": "",
             "fast_model": "",
             "reasoning_model": "",
+            "image_model": "",
             "fallback_provider": "",
             "fallback_base_url": "",
             "fallback_model": "",
@@ -1628,6 +1630,7 @@ _ENV_BACKED_MODULE_FIELDS: dict[str, tuple[str, ...]] = {
         "api_key",
         "fast_model",
         "reasoning_model",
+        "image_model",
         "fallback_provider",
         "fallback_base_url",
         "fallback_model",
@@ -1841,6 +1844,7 @@ def _coerce_settings(
         for field in (
             "fast_model",
             "reasoning_model",
+            "image_model",
             "fallback_base_url",
             "fallback_model",
             "fallback_api_key",
@@ -1853,6 +1857,7 @@ def _coerce_settings(
         for field, env_name in (
             ("fast_model", "OLLAMA_FAST_MODEL"),
             ("reasoning_model", "OLLAMA_REASONING_MODEL"),
+            ("image_model", "OLLAMA_IMAGE_MODEL"),
             ("fallback_base_url", "OLLAMA_FALLBACK_BASE_URL"),
             ("fallback_model", "OLLAMA_FALLBACK_MODEL"),
             ("fallback_api_key", "OLLAMA_FALLBACK_API_KEY"),
@@ -3956,8 +3961,9 @@ async def _invoke_ollama(
 ) -> dict[str, Any]:
     """Send one model request, routed by tier, with an optional fallback.
 
-    The calling feature's tier (:mod:`app.services.llm_routing`) chooses the
-    model unless the payload names one. When the request fails and a fallback
+    The calling feature's tier (:mod:`app.services.llm_routing`), or the image
+    tier when the request carries images, chooses the model unless the payload
+    names one. When the request fails and a fallback
     provider is configured it is tried once, unless a streamed answer had
     already started reaching the user.
     """
@@ -3965,9 +3971,12 @@ async def _invoke_ollama(
     from app.services import ai_instructions, ai_trials, llm_routing
 
     request_payload = dict(payload)
-    request_payload["tier"] = await llm_routing.tier_for(llm_usage.current_feature())
+    tier = await llm_routing.tier_for_request(
+        llm_usage.current_feature(), has_images=bool(payload.get("images"))
+    )
+    request_payload["tier"] = tier
     if not str(request_payload.get("model") or "").strip():
-        tier_model = await llm_routing.model_for(llm_usage.current_feature(), settings)
+        tier_model = llm_routing.model_for_tier(tier, settings)
         if tier_model:
             request_payload["model"] = tier_model
 

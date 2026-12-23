@@ -17,7 +17,11 @@ from app.core.logging import log_warning
 _CONTEXT_STEPS = (8192, 16384, 32768, 65536, 131072)
 _DEFAULT_CONTEXT_MAX = 32768
 _DEFAULT_ANSWER_TOKENS = 1024
-_TIER_CONTEXT_ENV = {"fast": "OLLAMA_FAST_NUM_CTX", "reasoning": "OLLAMA_REASONING_NUM_CTX"}
+_TIER_CONTEXT_ENV = {
+    "fast": "OLLAMA_FAST_NUM_CTX",
+    "reasoning": "OLLAMA_REASONING_NUM_CTX",
+    "image": "OLLAMA_IMAGE_NUM_CTX",
+}
 _SERVER_DEFAULT = {"0", "server"}
 
 

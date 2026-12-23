@@ -544,6 +544,9 @@ def test_llm_usage_page_shows_model_routing_and_tier_choices(page_client):
     assert "<code>qwen-small</code>" in body
     assert "Uses the standard model" in body  # reasoning tier has no model of its own
     assert 'action="/admin/llm-usage/tiers"' in body
+    for name in ("OLLAMA_MODEL", "OLLAMA_FAST_MODEL", "OLLAMA_REASONING_MODEL", "OLLAMA_IMAGE_MODEL", "OLLAMA_FALLBACK_MODEL"):
+        assert f"<code>{name}</code>" in body
+    assert '<option value="image"' in body
     assert '<input type="hidden" name="feature" value="agent">' in body
     assert '<input type="hidden" name="return_query" value="start=2026-10-01&amp;end=2026-10-02">' in body
     assert '<option value="reasoning" selected>Reasoning</option>' in body

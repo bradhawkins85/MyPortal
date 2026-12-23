@@ -24,9 +24,9 @@ admins only) shows how much MyPortal uses its LLM providers.
   queue state and history-window controls can further narrow the results.
 - **Usage by model** – the same totals per provider and model.
 
-- **Model routing** – the model each tier runs on and the fallback provider,
-  if one is set. See *Model tiers and fallback* below.
-- **Model tier** column – choose *Fast*, *Standard* or *Reasoning* for each
+- **Model routing** – the model each tier and the fallback provider runs on,
+  beside the environment variables that change it and their current values. See *Model tiers and fallback* below.
+- **Model tier** column – choose *Fast*, *Standard*, *Reasoning* or *Image* for each
   function and click **Save**. The default tier is marked *(default)*.
 
 ## Model tiers and fallback
@@ -39,6 +39,17 @@ Ollama) runs on a tier:
 | Fast | Short structured jobs: ticket and article tags, classification, renaming, link checks | `OLLAMA_FAST_MODEL` |
 | Standard | Everyday writing: summaries, replies, insights, the Agent | `OLLAMA_MODEL` |
 | Reasoning | Longer analysis: report queries | `OLLAMA_REASONING_MODEL` |
+| Image | Any request that includes a screenshot or photo, such as *Files on tickets* and custom prompts with image attachments | `OLLAMA_IMAGE_MODEL` |
+
+Requests that include images use the image tier whichever tier their function is
+on, because many fast and reasoning models cannot read images. The same
+function's text-only requests stay on its own tier. Set `OLLAMA_IMAGE_MODEL` to
+a vision model, and restart MyPortal after changing any of these variables. The
+one exception is *Files on tickets*, which only sends images: moving it to
+another tier in the table sends its images there. PDF, Word and text files are
+converted to text by MyPortal first, so they do not need the image model. A
+failed image request also goes to the fallback model, so choose one that can
+read images.
 
 A tier with no model of its own uses `OLLAMA_MODEL`, so nothing changes until a
 tier model is set. A model named by the caller (for example
@@ -87,7 +98,7 @@ sends the request again without it and leaves it out until the next restart.
 | `LLM_MAX_CONCURRENT` | Requests each MyPortal process sends at once (default 4, `0` for no limit). People waiting for an answer go before background work, which always leaves one place free |
 | `OLLAMA_KEEP_ALIVE` | How long Ollama keeps the model loaded (default `30m`). A shorter time frees graphics memory sooner |
 | `OLLAMA_REQUEST_TIMEOUT_SECONDS` | Longest wait for an answer (default 120) |
-| `OLLAMA_FAST_TIMEOUT_SECONDS`, `OLLAMA_REASONING_TIMEOUT_SECONDS` | The same for one tier (defaults 60 and 300) |
+| `OLLAMA_FAST_TIMEOUT_SECONDS`, `OLLAMA_REASONING_TIMEOUT_SECONDS`, `OLLAMA_IMAGE_TIMEOUT_SECONDS` | The same for one tier (defaults 60, 300 and 300) |
 
 ### Context size (Ollama)
 
@@ -99,7 +110,7 @@ still not fit is written to the application log.
 | Setting | Effect |
 |---|---|
 | `OLLAMA_NUM_CTX` | Fixed size for every request; `0` leaves it to the Ollama server |
-| `OLLAMA_FAST_NUM_CTX`, `OLLAMA_REASONING_NUM_CTX` | Fixed size for one tier |
+| `OLLAMA_FAST_NUM_CTX`, `OLLAMA_REASONING_NUM_CTX`, `OLLAMA_IMAGE_NUM_CTX` | Fixed size for one tier |
 | `OLLAMA_NUM_CTX_MAX` | Largest size chosen automatically (default 32768) |
 
 A larger window uses more graphics memory. If the model fails to load or slows

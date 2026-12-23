@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class LLMFeatureTierUpdate(BaseModel):
-    tier: str = Field(description="Model tier: fast, standard or reasoning", max_length=16)
+    tier: str = Field(description="Model tier: fast, standard, reasoning or image", max_length=16)
 
 
 class LLMModelPrice(BaseModel):

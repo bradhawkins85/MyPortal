@@ -127,7 +127,7 @@ def test_newer_openai_models_get_the_options_they_accept(provider, model):
     assert body["max_completion_tokens"] == 4096
 
 
-@pytest.mark.parametrize(("tier", "seconds"), [("fast", 60), ("standard", 120), ("reasoning", 300)])
+@pytest.mark.parametrize(("tier", "seconds"), [("fast", 60), ("standard", 120), ("reasoning", 300), ("image", 300)])
 def test_each_tier_has_its_own_time_limit(tier, seconds):
     assert modules_service.ollama_request_timeout(tier).read == seconds
 

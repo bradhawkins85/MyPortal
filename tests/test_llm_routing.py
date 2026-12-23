@@ -35,7 +35,12 @@ SETTINGS = {
     "model": "main-model",
     "fast_model": "small-model",
     "reasoning_model": "big-model",
+    "image_model": "vision-model",
 }
+
+
+async def _model_for(feature, settings):
+    return llm_routing.model_for_tier(await llm_routing.tier_for(feature), settings)
 
 
 @pytest.mark.anyio
@@ -43,21 +48,21 @@ async def test_defaults_route_short_jobs_fast_and_investigations_to_reasoning():
     assert await llm_routing.tier_for("ticket_ai_tags") == "fast"
     assert await llm_routing.tier_for("reporting_ai_query") == "reasoning"
     assert await llm_routing.tier_for("ticket_ai_summary") == "standard"
-    assert await llm_routing.model_for("ticket_ai_tags", SETTINGS) == "small-model"
-    assert await llm_routing.model_for("reporting_ai_query", SETTINGS) == "big-model"
-    assert await llm_routing.model_for("ticket_ai_summary", SETTINGS) is None
+    assert await _model_for("ticket_ai_tags", SETTINGS) == "small-model"
+    assert await _model_for("reporting_ai_query", SETTINGS) == "big-model"
+    assert await _model_for("ticket_ai_summary", SETTINGS) is None
 
 
 @pytest.mark.anyio
 async def test_blank_tier_model_keeps_main_model():
-    assert await llm_routing.model_for("ticket_ai_tags", {"model": "main-model"}) is None
+    assert await _model_for("ticket_ai_tags", {"model": "main-model"}) is None
 
 
 @pytest.mark.anyio
 async def test_admin_override_wins_and_choosing_the_default_clears_it(overrides):
     await llm_routing.set_tier("ticket_ai_summary", "reasoning", user_id=1)
     assert overrides == {"ticket_ai_summary": "reasoning"}
-    assert await llm_routing.model_for("ticket_ai_summary", SETTINGS) == "big-model"
+    assert await _model_for("ticket_ai_summary", SETTINGS) == "big-model"
 
     await llm_routing.set_tier("ticket_ai_summary", "standard", user_id=1)
     assert overrides == {}
@@ -107,8 +112,24 @@ def test_fallback_settings_only_when_configured():
 def test_routing_summary_describes_tiers_and_fallback():
     summary = llm_routing.routing_summary({"model": "main-model", "fallback_base_url": "http://backup"})
     fast = summary["models"][0]
-    assert fast == {"tier": "fast", "label": "Fast", "model": "main-model", "uses_main": True}
+    assert {key: fast[key] for key in ("tier", "label", "model", "uses_main")} == {
+        "tier": "fast", "label": "Fast", "model": "main-model", "uses_main": True,
+    }
     assert summary["fallback"] == {"provider": "ollama", "model": "main-model"}
+
+
+def test_routing_summary_names_the_variables_for_each_route_without_secrets():
+    summary = llm_routing.routing_summary({
+        **SETTINGS, "base_url": "http://user:hunter2@ollama.test:11434", "fallback_model": "backup",
+        "fallback_api_key": "secret-key",
+    })
+    variables = {item["tier"]: item["variables"] for item in summary["models"]}
+    assert variables["fast"] == [{"name": "OLLAMA_FAST_MODEL", "value": "small-model"}]
+    assert variables["reasoning"] == [{"name": "OLLAMA_REASONING_MODEL", "value": "big-model"}]
+    assert variables["image"] == [{"name": "OLLAMA_IMAGE_MODEL", "value": "vision-model"}]
+    assert {"name": "OLLAMA_BASE_URL", "value": "http://ollama.test:11434"} in variables["standard"]
+    assert {"name": "OLLAMA_FALLBACK_API_KEY", "value": "Set"} in summary["fallback_variables"]
+    assert "secret-key" not in str(summary) and "hunter2" not in str(summary)
 
 
 def _capture_once(monkeypatch, results):
@@ -131,6 +152,32 @@ async def test_invoke_uses_tier_model_for_calling_feature(monkeypatch):
     finally:
         llm_usage.reset_current_feature(token)
     assert calls[0]["payload"]["model"] == "small-model"
+
+
+IMAGES = [{"mime_type": "image/png", "data": "aGk="}]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("feature", "override", "settings", "images", "model", "tier"), [
+    ("ticket_files", None, SETTINGS, IMAGES, "vision-model", "image"),
+    ("ticket_files", "reasoning", SETTINGS, IMAGES, "big-model", "reasoning"),
+    ("ai_custom_prompt", "fast", SETTINGS, IMAGES, "vision-model", "image"),
+    ("ai_custom_prompt", "fast", SETTINGS, [], "small-model", "fast"),
+    ("ai_custom_prompt", "fast", {**SETTINGS, "image_model": ""}, IMAGES, None, "image"),
+])
+async def test_requests_with_images_use_the_image_model(
+    monkeypatch, overrides, feature, override, settings, images, model, tier
+):
+    if override:
+        overrides[feature] = override
+    calls = _capture_once(monkeypatch, [{"status": "succeeded"}])
+    token = llm_usage.set_current_feature(feature)
+    try:
+        await modules_service._invoke_ollama(settings, {"prompt": "hi", "images": images})
+    finally:
+        llm_usage.reset_current_feature(token)
+    assert calls[0]["payload"].get("model") == model
+    assert calls[0]["payload"]["tier"] == tier
 
 
 @pytest.mark.anyio
@@ -207,11 +254,13 @@ async def test_dedicated_settings_pin_their_model_and_skip_fallback(monkeypatch)
 def test_ollama_module_settings_read_tier_and_fallback_env(monkeypatch):
     monkeypatch.setenv("OLLAMA_FAST_MODEL", "small-model")
     monkeypatch.setenv("OLLAMA_REASONING_MODEL", "big-model")
+    monkeypatch.setenv("OLLAMA_IMAGE_MODEL", "vision-model")
     monkeypatch.setenv("OLLAMA_FALLBACK_PROVIDER", "OpenAI")
     monkeypatch.setenv("OLLAMA_FALLBACK_MODEL", "gpt-4.1-mini")
     settings = modules_service._coerce_settings("ollama", {}, None)
     assert settings["fast_model"] == "small-model"
     assert settings["reasoning_model"] == "big-model"
+    assert settings["image_model"] == "vision-model"
     assert settings["fallback_provider"] == "openai"
     assert settings["fallback_model"] == "gpt-4.1-mini"
 

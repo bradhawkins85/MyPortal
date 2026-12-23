@@ -1,0 +1,7 @@
+{
+  "guid": "290667bf-4110-4e08-8bfa-986d7e39cecb",
+  "occurred_at": "2026-12-23T01:28Z",
+  "change_type": "Feature",
+  "summary": "Screenshots and photos sent to the AI can now use their own model, and the LLM Usage page shows which environment variable changes each model route.",
+  "content_hash": "4298a583d0e971e30b0eb6cc569bfd01355f89370d2342da751c64e647a06e1e"
+}
