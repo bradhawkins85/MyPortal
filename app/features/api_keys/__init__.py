@@ -18,7 +18,7 @@ from .routes import router as api_keys_router
 
 PACK = FeaturePack(
     slug="api_keys",
-    version="1.0.0",
+    version="1.0.1",
     routers=(api_keys_router,),
 )
 

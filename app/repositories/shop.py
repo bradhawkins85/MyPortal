@@ -1281,7 +1281,7 @@ async def dismiss_pending_optional_accessory(accessory_id: int) -> bool:
 
     Returns ``True`` if a row was updated.
     """
-    result = await db.execute(
+    result = await db.execute_rowcount(
         "UPDATE shop_optional_accessories SET dismissed = 1, dismissed_at = UTC_TIMESTAMP() WHERE id = %s AND dismissed = 0",
         (accessory_id,),
     )
@@ -1297,11 +1297,11 @@ async def bulk_dismiss_pending_optional_accessories(ids: list[int]) -> int:
         return 0
     placeholders = ",".join(["%s"] * len(ids))
     # The IN placeholders are derived only from the supplied accessory id count; values remain bound.
-    result = await db.execute(
+    result = await db.execute_rowcount(
         f"UPDATE shop_optional_accessories SET dismissed = 1, dismissed_at = UTC_TIMESTAMP() WHERE id IN ({placeholders}) AND dismissed = 0",  # nosec B608
         tuple(ids),
     )
-    return int(result) if result else 0
+    return result
 
 
 async def restore_dismissed_optional_accessory(accessory_id: int) -> bool:
@@ -1309,7 +1309,7 @@ async def restore_dismissed_optional_accessory(accessory_id: int) -> bool:
 
     Returns ``True`` if a row was updated.
     """
-    result = await db.execute(
+    result = await db.execute_rowcount(
         "UPDATE shop_optional_accessories SET dismissed = 0, dismissed_at = NULL WHERE id = %s AND dismissed = 1",
         (accessory_id,),
     )

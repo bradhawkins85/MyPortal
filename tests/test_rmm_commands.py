@@ -73,6 +73,7 @@ async def test_command_validation_and_device_problems(sqlite_db):
 async def test_command_api_needs_the_devices_agent_and_is_audited(sqlite_db, monkeypatch):
     agent = await _agent(sqlite_db)
     monkeypatch.setattr(routes, "_context", AsyncMock(return_value=({"id": None}, {}, 1, True)))
+    monkeypatch.setattr(routes, "require_confirmation", AsyncMock())
     audit = AsyncMock()
     monkeypatch.setattr(routes.audit_service, "record", audit)
     payload = routes.CommandRequest(language="powershell", command="Get-Date", run_as="user")

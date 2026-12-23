@@ -118,6 +118,26 @@ All security scanning results are aggregated in the Security tab:
    - **Dependabot alerts** - Vulnerable dependencies
    - **Secret scanning alerts** - Exposed secrets
 
+## Blocking Merges
+
+The rule in `.github/rulesets/security-scans.json` stops a pull request being
+merged into `main` until:
+
+- CodeQL has finished and found no new high or critical security problem
+- **Bandit Security Scan**, **Gitleaks** and **Review Dependencies** have passed
+
+GitHub does not read this file by itself. A repository administrator turns the
+rule on once, and again after changing the file:
+
+1. Go to **Settings → Rules → Rulesets**.
+2. Choose **New ruleset → Import a ruleset** and pick the file.
+3. Check the settings and choose **Create**.
+
+Administrators can still merge a blocked pull request in an emergency, and
+GitHub records it. **Dependency Vulnerability Scan** (pip-audit) is left out
+because it also fails when a problem is published in a package that a pull
+request does not touch, or that has no fix yet.
+
 ## Viewing Scan Results
 
 ### In Pull Requests

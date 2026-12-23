@@ -235,7 +235,7 @@ async def list_staff(
             user_id = (current_user or {}).get("id")
             try:
                 user_id_int = int(user_id)
-                has_helpdesk = await membership_repo.user_has_permission(
+                has_helpdesk = await membership_repo.user_has_permission_in_any_company(
                     user_id_int, "helpdesk.technician"
                 )
                 if not has_helpdesk:
@@ -368,10 +368,15 @@ async def create_staff(
     acting_user_id = int(current_user["id"]) if current_user and current_user.get("id") is not None else None
     payload_data = payload.model_dump(by_alias=False)
     custom_fields = payload_data.pop("custom_fields", None) or {}
-    payload_data.setdefault("onboarding_status", "approved")
-    payload_data.setdefault("onboarding_complete", False)
-    payload_data.setdefault("onboarding_completed_at", None)
-    payload_data.setdefault("approval_status", "approved")
+    # The model fills in fields the caller left out with None, which these
+    # columns do not accept.
+    for field, default in (
+        ("onboarding_status", "approved"),
+        ("onboarding_complete", False),
+        ("approval_status", "approved"),
+    ):
+        if payload_data[field] is None:
+            payload_data[field] = default
     payload_data.setdefault("approved_by_user_id", acting_user_id)
     payload_data.setdefault("approved_at", datetime.now(tz=timezone.utc))
     created = await staff_repo.create_staff(**payload_data)
@@ -1745,7 +1750,7 @@ async def _require_staff_phone_reader(current_user: dict | None, api_key_record:
             user_id_int = int(current_user.get("id"))
         except (TypeError, ValueError):
             user_id_int = None
-        if user_id_int is None or not await membership_repo.user_has_permission(
+        if user_id_int is None or not await membership_repo.user_has_permission_in_any_company(
             user_id_int, "helpdesk.technician"
         ):
             raise HTTPException(
@@ -1865,7 +1870,7 @@ async def get_staff(
             user_id_int = int(current_user.get("id"))
         except (TypeError, ValueError):
             user_id_int = None
-        if user_id_int is None or not await membership_repo.user_has_permission(
+        if user_id_int is None or not await membership_repo.user_has_permission_in_any_company(
             user_id_int, "helpdesk.technician"
         ):
             raise HTTPException(

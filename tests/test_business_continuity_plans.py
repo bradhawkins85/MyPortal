@@ -43,7 +43,7 @@ async def test_create_plan(monkeypatch):
     async def mock_fetch_one(query: str, params: tuple) -> dict[str, Any]:
         return plan_data
     
-    monkeypatch.setattr("app.repositories.business_continuity_plans.db.execute", mock_execute)
+    monkeypatch.setattr("app.repositories.business_continuity_plans.db.execute_returning_lastrowid", mock_execute)
     monkeypatch.setattr("app.repositories.business_continuity_plans.db.fetch_one", mock_fetch_one)
     
     result = await bc_plans_repo.create_plan(
@@ -178,7 +178,7 @@ async def test_add_plan_permission(monkeypatch):
     async def mock_fetch_one(query: str, params: tuple) -> dict[str, Any]:
         return permission_data
     
-    monkeypatch.setattr("app.repositories.business_continuity_plans.db.execute", mock_execute)
+    monkeypatch.setattr("app.repositories.business_continuity_plans.db.execute_returning_lastrowid", mock_execute)
     monkeypatch.setattr("app.repositories.business_continuity_plans.db.fetch_one", mock_fetch_one)
     
     result = await bc_plans_repo.add_plan_permission(

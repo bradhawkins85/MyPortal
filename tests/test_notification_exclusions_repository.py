@@ -116,7 +116,7 @@ def test_delete_exclusion(monkeypatch):
         assert params == (42, 7)
         return 1
 
-    monkeypatch.setattr(exclusions_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(exclusions_repo.db, "execute_rowcount", fake_execute)
 
     result = asyncio.run(exclusions_repo.delete_exclusion(7, 42))
 
@@ -127,7 +127,7 @@ def test_delete_exclusion_not_found(monkeypatch):
     async def fake_execute(sql, params):
         return 0
 
-    monkeypatch.setattr(exclusions_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(exclusions_repo.db, "execute_rowcount", fake_execute)
 
     result = asyncio.run(exclusions_repo.delete_exclusion(7, 99))
 

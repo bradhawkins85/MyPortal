@@ -311,6 +311,10 @@ POST /api/bc/plans/{plan_id}/acknowledge
 
 Records that the current user has read and acknowledged the plan.
 
+The people expected to acknowledge a plan are the active members of the plan's
+own company who can read its plans (`bc.viewer` or higher). Super admins and
+disabled accounts are not asked, and are not counted in the summary.
+
 ---
 
 ### Sections

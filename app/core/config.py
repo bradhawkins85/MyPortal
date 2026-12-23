@@ -370,6 +370,50 @@ class Settings(BaseSettings):
             "this cap."
         ),
     )
+    super_admin_session_idle_minutes: int = Field(
+        default=120,
+        ge=5,
+        le=720,
+        validation_alias="SUPER_ADMIN_SESSION_IDLE_MINUTES",
+        description="Minutes a super admin can be inactive before they are signed out.",
+    )
+    super_admin_session_max_hours: int = Field(
+        default=12,
+        ge=1,
+        le=168,
+        validation_alias="SUPER_ADMIN_SESSION_MAX_HOURS",
+        description=(
+            "Longest a super admin stays signed in, in hours from when they "
+            "signed in. Activity does not extend it."
+        ),
+    )
+    super_admin_require_passkey: bool = Field(
+        default=False,
+        validation_alias="SUPER_ADMIN_REQUIRE_PASSKEY",
+        description=(
+            "Require super admins to sign in with a passkey (or Microsoft). A "
+            "super admin without one must add it the next time they sign in."
+        ),
+    )
+    rmm_require_confirmation: bool = Field(
+        default=True,
+        validation_alias="RMM_REQUIRE_CONFIRMATION",
+        description=(
+            "Ask people to confirm it's them, with a passkey or authenticator "
+            "code, before ad hoc commands, live tools and changes to several "
+            "devices at once. A confirmation lasts 15 minutes."
+        ),
+    )
+    rmm_volume_alert_devices: int = Field(
+        default=50,
+        ge=0,
+        le=100000,
+        validation_alias="RMM_VOLUME_ALERT_DEVICES",
+        description=(
+            "Alert super admins when one person runs scripts or commands on at "
+            "least this many devices within an hour. 0 turns the alert off."
+        ),
+    )
     impersonation_max_minutes: int = Field(
         default=60,
         ge=1,

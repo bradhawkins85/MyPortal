@@ -904,7 +904,7 @@ async def test_admin_ticket_access_requires_technician_admin_permission(monkeypa
 
     monkeypatch.setattr(
         main_module.membership_repo,
-        "user_has_permission",
+        "user_has_permission_in_any_company",
         fake_user_has_permission,
     )
 

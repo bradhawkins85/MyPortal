@@ -1,0 +1,7 @@
+{
+  "guid": "b16c6af5-dab6-4c54-9294-1a9430183ba3",
+  "occurred_at": "2026-12-23T01:59Z",
+  "change_type": "Security",
+  "summary": "Permission checks for one company's data now always look at that company. A role that can edit continuity plans in one company no longer shows edit controls in another.",
+  "content_hash": "66f6a447bf0b9c9b5af5853af5a175e31ae85a0c5cec519871d5861498f5b2ff"
+}

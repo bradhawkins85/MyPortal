@@ -34,6 +34,8 @@ as soon as its agent is free:
 * **macOS** uses Homebrew as the user who owns it, since Homebrew will not run as root. Homebrew
   must already be installed.
 
+When you tick more than one device, you may need to [confirm it's you](../compliance/Security%20Configuration.md#confirming-risky-device-actions) first.
+
 **Recent deployments** lists the last 20 deployments with how each device got on (Waiting,
 Running, Done, Failed with its exit code, Timed out, Skipped with the reason). Each run also shows in
 the device's run history as **Software deployment**, with the full output.

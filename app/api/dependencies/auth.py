@@ -8,6 +8,7 @@ from app.repositories import tray as tray_repo
 from app.repositories import auth as auth_repo
 from app.repositories import user_companies as user_company_repo
 from app.repositories import users as user_repo
+from app.security import admin_sign_in
 from app.security.account_status import is_user_active
 from app.security.session import SessionData, session_manager
 from app.services import issues as issues_service
@@ -64,6 +65,12 @@ async def get_current_user(
                     detail="Two-factor authentication enrolment is required before continuing",
                     headers={"X-MyPortal-2FA-Enrolment-Required": "true"},
                 )
+        if not admin_sign_in.is_exempt_path(request.url.path) and await admin_sign_in.must_add_passkey(user, session):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Add a passkey before continuing",
+                headers={admin_sign_in.PASSKEY_REQUIRED_HEADER: "true"},
+            )
     return await apply_selected_role(request, user, session)
 
 
@@ -84,7 +91,7 @@ async def require_helpdesk_technician(current_user: dict = Depends(get_current_u
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Helpdesk technician privileges required",
         ) from None
-    has_permission = await membership_repo.user_has_permission(user_id_int, "helpdesk.technician")
+    has_permission = await membership_repo.user_has_permission_in_any_company(user_id_int, "helpdesk.technician")
     if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -104,7 +111,7 @@ async def require_issue_tracker_access(current_user: dict = Depends(get_current_
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Issue tracker access required",
         ) from None
-    has_permission = await membership_repo.user_has_permission(
+    has_permission = await membership_repo.user_has_permission_in_any_company(
         user_id_int, issues_service.ISSUE_TRACKER_PERMISSION_KEY
     )
     if not has_permission:
@@ -140,6 +147,8 @@ async def get_optional_user(request: Request) -> dict | None:
         if not _is_totp_enrollment_exempt_path(request.url.path):
             if not await auth_repo.user_has_totp_authenticator(user_id):
                 return None
+        if not admin_sign_in.is_exempt_path(request.url.path) and await admin_sign_in.must_add_passkey(user, session):
+            return None
     user = await apply_selected_role(request, user, session)
     request.state.active_company_id = session.active_company_id
     if session.active_company_id is not None:

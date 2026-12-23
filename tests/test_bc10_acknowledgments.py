@@ -4,9 +4,41 @@ Tests for BC10 Business Continuity Acknowledgment Flow.
 Tests acknowledgment API endpoints, pending user queries, notification triggers,
 and acknowledgment summary statistics.
 """
-import pytest
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch, MagicMock
+
+import pytest
+
+COMPANY = 7
+
+
+def person(user_id: int, first_name: str | None = "User", last_name: str | None = None) -> dict:
+    return {
+        "id": user_id, "email": f"user{user_id}@example.com", "first_name": first_name, "last_name": last_name,
+        "org_id": COMPANY,
+    }
+
+
+@contextmanager
+def plan_rows(members: dict[int, list[str]], acknowledged: list[int]) -> Iterator[None]:
+    """Company members with their permissions, and who has acknowledged the plan."""
+
+    async def fetch_all(query: str, params: tuple) -> list[dict]:
+        if "FROM bc_ack" in query:
+            return [{"user_id": user_id} for user_id in acknowledged]
+        assert "cm.company_id = p.org_id" in query
+        return [person(user_id) for user_id in members]
+
+    async def memberships(company_id: int) -> list[dict]:
+        assert company_id == COMPANY
+        return [{"user_id": user_id, "combined_permissions": names} for user_id, names in members.items()]
+
+    with patch("app.repositories.bc3.db.fetch_all", side_effect=fetch_all), \
+         patch("app.repositories.bc3.membership_repo.list_company_memberships", side_effect=memberships):
+        yield
 
 
 class TestBC10Schemas:
@@ -91,81 +123,62 @@ class TestBC10RepositoryFunctions:
     
     @pytest.mark.asyncio
     async def test_get_users_pending_acknowledgment(self):
-        """Test getting users pending acknowledgment."""
+        """Only people who may read the company's plans are asked."""
         from app.repositories import bc3 as bc_repo
-        
-        # Mock database response
-        mock_users = [
-            {"id": 1, "email": "user1@example.com", "name": "User One"},
-            {"id": 2, "email": "user2@example.com", "name": "User Two"},
-        ]
-        
-        with patch("app.repositories.bc3.db.fetch_all", return_value=mock_users):
+
+        with plan_rows({1: ["bc.viewer"], 2: ["bc.admin", "assets.view"], 3: ["assets.view"], 4: []}, acknowledged=[]):
             result = await bc_repo.get_users_pending_acknowledgment(plan_id=1, version_number=2)
-            
-            assert len(result) == 2
-            assert result[0]["id"] == 1
-            assert result[1]["email"] == "user2@example.com"
-    
+
+        assert result == [
+            {"id": 1, "email": "user1@example.com", "name": "User"},
+            {"id": 2, "email": "user2@example.com", "name": "User"},
+        ]
+
     @pytest.mark.asyncio
     async def test_get_acknowledgment_summary(self):
         """Test getting acknowledgment summary."""
         from app.repositories import bc3 as bc_repo
-        
-        # Mock database responses
-        total_result = {"total_users": 10}
-        ack_result = {"acknowledged_users": 7}
-        
-        async def mock_fetch_one(query, params=None):
-            if "COUNT(DISTINCT u.id)" in query:
-                return total_result
-            elif "COUNT(DISTINCT ba.user_id)" in query:
-                return ack_result
-            return None
-        
-        with patch("app.repositories.bc3.db.fetch_one", side_effect=mock_fetch_one):
+
+        members = {user_id: ["bc.viewer"] for user_id in range(1, 11)}
+        with plan_rows(members, acknowledged=list(range(1, 8))):
             result = await bc_repo.get_acknowledgment_summary(plan_id=1, version_number=2)
-            
-            assert result["total_users"] == 10
-            assert result["acknowledged_users"] == 7
-            assert result["pending_users"] == 3
-            assert result["version_number"] == 2
-    
+
+        assert result == {"total_users": 10, "acknowledged_users": 7, "pending_users": 3, "version_number": 2}
+
+    @pytest.mark.asyncio
+    async def test_summary_leaves_out_people_who_lost_access(self):
+        """An acknowledgment from a super admin or a former member never makes a total negative."""
+        from app.repositories import bc3 as bc_repo
+
+        with plan_rows({1: ["bc.viewer"]}, acknowledged=[50, 51, 52]):
+            result = await bc_repo.get_acknowledgment_summary(plan_id=1, version_number=2)
+
+        assert result == {"total_users": 1, "acknowledged_users": 0, "pending_users": 1, "version_number": 2}
+
     @pytest.mark.asyncio
     async def test_get_acknowledgment_summary_no_users(self):
         """Test acknowledgment summary with no users."""
         from app.repositories import bc3 as bc_repo
-        
-        # Mock database responses with no users
-        with patch("app.repositories.bc3.db.fetch_one", return_value=None):
+
+        with plan_rows({}, acknowledged=[]):
             result = await bc_repo.get_acknowledgment_summary(plan_id=1, version_number=1)
-            
-            assert result["total_users"] == 0
-            assert result["acknowledged_users"] == 0
-            assert result["pending_users"] == 0
-    
+
+        assert result["total_users"] == 0
+        assert result["acknowledged_users"] == 0
+        assert result["pending_users"] == 0
+
     @pytest.mark.asyncio
     async def test_get_acknowledgment_summary_all_acknowledged(self):
         """Test acknowledgment summary when all users have acknowledged."""
         from app.repositories import bc3 as bc_repo
-        
-        # Mock database responses where all users acknowledged
-        total_result = {"total_users": 5}
-        ack_result = {"acknowledged_users": 5}
-        
-        async def mock_fetch_one(query, params=None):
-            if "COUNT(DISTINCT u.id)" in query:
-                return total_result
-            elif "COUNT(DISTINCT ba.user_id)" in query:
-                return ack_result
-            return None
-        
-        with patch("app.repositories.bc3.db.fetch_one", side_effect=mock_fetch_one):
+
+        members = {user_id: ["bc.viewer"] for user_id in range(1, 6)}
+        with plan_rows(members, acknowledged=list(members)):
             result = await bc_repo.get_acknowledgment_summary(plan_id=1, version_number=2)
-            
-            assert result["total_users"] == 5
-            assert result["acknowledged_users"] == 5
-            assert result["pending_users"] == 0
+
+        assert result["total_users"] == 5
+        assert result["acknowledged_users"] == 5
+        assert result["pending_users"] == 0
 
 
 class TestBC10AcknowledgmentFlow:
@@ -204,18 +217,7 @@ class TestBC10AcknowledgmentFlow:
     async def test_acknowledge_removes_from_pending_list(self):
         """Test that acknowledging removes user from pending list."""
         from app.repositories import bc3 as bc_repo
-        
-        # Initial state: 2 users pending
-        initial_pending = [
-            {"id": 1, "email": "user1@example.com", "name": "User One"},
-            {"id": 2, "email": "user2@example.com", "name": "User Two"},
-        ]
-        
-        # After user 1 acknowledges: only user 2 pending
-        after_ack_pending = [
-            {"id": 2, "email": "user2@example.com", "name": "User Two"},
-        ]
-        
+
         ack_data = {
             "id": 1,
             "plan_id": 1,
@@ -223,23 +225,19 @@ class TestBC10AcknowledgmentFlow:
             "ack_at_utc": datetime.now(timezone.utc),
             "ack_version_number": 2,
         }
-        
-        with patch("app.repositories.bc3.db.execute", return_value=1), \
-             patch("app.repositories.bc3.db.fetch_one", return_value=ack_data), \
-             patch("app.repositories.bc3.db.fetch_all", side_effect=[initial_pending, after_ack_pending]):
-            
-            # Before acknowledgment
-            pending_before = await bc_repo.get_users_pending_acknowledgment(1, 2)
-            assert len(pending_before) == 2
-            
-            # User acknowledges
+        members = {1: ["bc.viewer"], 2: ["bc.viewer"]}
+
+        with plan_rows(members, acknowledged=[]):
+            assert [user["id"] for user in await bc_repo.get_users_pending_acknowledgment(1, 2)] == [1, 2]
+
+        with patch("app.repositories.bc3.db.execute_returning_lastrowid", return_value=1) as save, \
+             patch("app.repositories.bc3.db.fetch_one", return_value=ack_data):
             ack = await bc_repo.create_acknowledgment(plan_id=1, user_id=1, ack_version_number=2)
-            assert ack["user_id"] == 1
-            
-            # After acknowledgment
-            pending_after = await bc_repo.get_users_pending_acknowledgment(1, 2)
-            assert len(pending_after) == 1
-            assert pending_after[0]["id"] == 2
+        assert ack["user_id"] == 1
+        assert save.call_args.args[1] == (1, 1, 2)
+
+        with plan_rows(members, acknowledged=[1]):
+            assert [user["id"] for user in await bc_repo.get_users_pending_acknowledgment(1, 2)] == [2]
 
 
 class TestBC10NotificationFlow:
@@ -262,11 +260,11 @@ class TestBC10NotificationFlow:
             "plan_id": 1,
             "action": "acknowledgment_notification_sent",
             "actor_user_id": 5,
-            "details_json": {"user_ids": [1, 2, 3]},
+            "details_json": json.dumps({"user_ids": [1, 2, 3]}),
             "at_utc": datetime.now(timezone.utc),
         }
         
-        with patch("app.repositories.bc3.db.execute", return_value=1), \
+        with patch("app.repositories.bc3.db.execute_returning_lastrowid", return_value=1), \
              patch("app.repositories.bc3.db.fetch_one", return_value=audit_data):
             
             result = await bc_repo.create_audit_entry(
@@ -285,61 +283,36 @@ class TestBC10EdgeCases:
     
     @pytest.mark.asyncio
     async def test_pending_users_excludes_super_admins(self):
-        """Test that super admins are excluded from pending users list."""
+        """Super admins, disabled accounts and former members are never asked."""
         from app.repositories import bc3 as bc_repo
-        
-        # Only regular users should be in pending list, not super admins
-        mock_users = [
-            {"id": 2, "email": "user@example.com", "name": "Regular User"},
-        ]
-        
-        with patch("app.repositories.bc3.db.fetch_all", return_value=mock_users):
-            result = await bc_repo.get_users_pending_acknowledgment(plan_id=1, version_number=1)
-            
-            # Verify no super admin in results
-            assert len(result) == 1
-            assert result[0]["id"] == 2
-    
+
+        with patch("app.repositories.bc3.db.fetch_all", return_value=[]) as fetch_all:
+            assert await bc_repo.get_users_pending_acknowledgment(plan_id=1, version_number=1) == []
+
+        query = fetch_all.call_args.args[0]
+        assert "u.is_super_admin = 0" in query
+        assert "u.is_active = 1" in query
+        assert "cm.status = 'active'" in query
+
     @pytest.mark.asyncio
     async def test_acknowledging_higher_version_covers_lower_versions(self):
-        """Test that acknowledging v2 also covers v1."""
+        """Test that acknowledging v3 also covers v2."""
         from app.repositories import bc3 as bc_repo
-        
-        # User acknowledges version 3
-        ack_data = {
-            "id": 1,
-            "plan_id": 1,
-            "user_id": 1,
-            "ack_at_utc": datetime.now(timezone.utc),
-            "ack_version_number": 3,
-        }
-        
-        # Query checks for version 2 - should exclude this user
-        # because they acknowledged v3 which is >= v2
-        pending_v2 = []  # User should not appear in v2 pending list
-        
-        with patch("app.repositories.bc3.db.execute", return_value=1), \
-             patch("app.repositories.bc3.db.fetch_one", return_value=ack_data), \
-             patch("app.repositories.bc3.db.fetch_all", return_value=pending_v2):
-            
-            # User acknowledges v3
-            ack = await bc_repo.create_acknowledgment(plan_id=1, user_id=1, ack_version_number=3)
-            assert ack["ack_version_number"] == 3
-            
-            # Check pending for v2 - should be empty
-            pending = await bc_repo.get_users_pending_acknowledgment(1, 2)
-            assert len(pending) == 0
-    
+
+        with patch("app.repositories.bc3.db.fetch_all", return_value=[{"user_id": 1}]) as fetch_all:
+            assert await bc_repo._list_acknowledged_user_ids(1, 2) == {1}
+
+        assert "ack_version_number >= %s" in fetch_all.call_args.args[0]
+        assert fetch_all.call_args.args[1] == (1, 2)
+
     @pytest.mark.asyncio
     async def test_plan_without_active_version_handles_gracefully(self):
         """Test that plans without active versions handle acknowledgment queries gracefully."""
         from app.repositories import bc3 as bc_repo
-        
-        with patch("app.repositories.bc3.db.fetch_one", return_value=None):
-            # Query for acknowledgment summary when no version exists
-            # Should return zeros, not crash
+
+        with patch("app.repositories.bc3.db.fetch_all", return_value=[]):
             result = await bc_repo.get_acknowledgment_summary(plan_id=999, version_number=1)
-            
-            assert result["total_users"] == 0
-            assert result["acknowledged_users"] == 0
-            assert result["pending_users"] == 0
+
+        assert result["total_users"] == 0
+        assert result["acknowledged_users"] == 0
+        assert result["pending_users"] == 0

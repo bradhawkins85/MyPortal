@@ -67,6 +67,9 @@ require a listed company, such as staff onboarding and offboarding requests.
 Every change made with an API key is recorded in the audit log with the key's ID and prefix, so you can
 see which integration made it and which key to revoke.
 
+Super admins are alerted when a key is created, and when a key limited to some companies keeps asking for
+records it may not see.
+
 ## Admin console workflow
 
 The create and rotate forms in the API credentials dashboard accept one entry per line in the

@@ -817,6 +817,10 @@ manages schedules and onboarding steps for the company. Only super admins sync f
 manage every-company schedules. Generating an AI summary needs write access. Every sync, run,
 cancel, abort, AI summary and change to a schedule or onboarding step is recorded in the audit trail.
 
+Running a command, a script on more than one device, or a schedule asks you to
+[confirm it's you](../compliance/Security%20Configuration.md#confirming-risky-device-actions) with a passkey or an
+authenticator code. The same applies when you change onboarding scripts.
+
 ## The RMM agent
 
 The RMM agent (`myportal-rmm`) is a separate program from the tray app, built for Windows,

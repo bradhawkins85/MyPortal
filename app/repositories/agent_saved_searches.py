@@ -91,7 +91,7 @@ async def create_or_update(
         )
         item_id = int(existing["id"])
     else:
-        item_id = await db.execute_insert(
+        item_id = await db.execute_returning_lastrowid(
             """
             INSERT INTO agent_saved_searches (user_id, name, query_text, source_filters, is_shared)
             VALUES (?, ?, ?, ?, ?)
@@ -122,7 +122,7 @@ async def create_or_update(
 
 async def delete_for_user(*, saved_search_id: int, user_id: int, allow_shared: bool) -> bool:
     if allow_shared:
-        deleted = await db.execute(
+        deleted = await db.execute_rowcount(
             """
             DELETE FROM agent_saved_searches
             WHERE id = ? AND (user_id = ? OR is_shared = 1)
@@ -130,14 +130,11 @@ async def delete_for_user(*, saved_search_id: int, user_id: int, allow_shared: b
             (saved_search_id, user_id),
         )
     else:
-        deleted = await db.execute(
+        deleted = await db.execute_rowcount(
             """
             DELETE FROM agent_saved_searches
             WHERE id = ? AND user_id = ?
             """,
             (saved_search_id, user_id),
         )
-    try:
-        return int(deleted or 0) > 0
-    except (TypeError, ValueError):
-        return bool(deleted)
+    return deleted > 0

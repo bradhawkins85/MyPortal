@@ -72,7 +72,7 @@ async def test_shop_page_without_cart_permission(monkeypatch):
     monkeypatch.setattr(main.company_access, "list_accessible_companies", AsyncMock(return_value=[{"company_id": 5, "company_name": "Test Company"}]))
     monkeypatch.setattr(main.cart_repo, "summarise_cart", AsyncMock(return_value={"item_count": 0, "total_quantity": 0, "subtotal": Decimal("0")}))
     monkeypatch.setattr(main.notifications_repo, "count_notifications", AsyncMock(return_value=0))
-    monkeypatch.setattr(main.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(main.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     monkeypatch.setattr(main.modules_service, "list_modules", AsyncMock(return_value=[]))
 
     # Mock _render_template to capture context
@@ -120,7 +120,7 @@ async def test_shop_page_with_cart_permission(monkeypatch):
     monkeypatch.setattr(main.company_access, "list_accessible_companies", AsyncMock(return_value=[{"company_id": 5, "company_name": "Test Company"}]))
     monkeypatch.setattr(main.cart_repo, "summarise_cart", AsyncMock(return_value={"item_count": 0, "total_quantity": 0, "subtotal": Decimal("0")}))
     monkeypatch.setattr(main.notifications_repo, "count_notifications", AsyncMock(return_value=0))
-    monkeypatch.setattr(main.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(main.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     monkeypatch.setattr(main.modules_service, "list_modules", AsyncMock(return_value=[]))
 
     # Mock _render_template to capture context
@@ -162,7 +162,7 @@ async def test_shop_packages_page_without_cart_permission(monkeypatch):
     monkeypatch.setattr(main.company_access, "list_accessible_companies", AsyncMock(return_value=[{"company_id": 5, "company_name": "Test Company"}]))
     monkeypatch.setattr(main.cart_repo, "summarise_cart", AsyncMock(return_value={"item_count": 0, "total_quantity": 0, "subtotal": Decimal("0")}))
     monkeypatch.setattr(main.notifications_repo, "count_notifications", AsyncMock(return_value=0))
-    monkeypatch.setattr(main.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(main.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     monkeypatch.setattr(main.modules_service, "list_modules", AsyncMock(return_value=[]))
 
     # Mock _render_template to capture context

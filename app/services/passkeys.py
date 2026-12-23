@@ -163,18 +163,6 @@ def registration_options(
 ) -> dict[str, Any]:
     active_settings = settings or get_settings()
     challenge_id, challenge, expires_at = generate_challenge_pair()
-    exclude_credentials = [
-        PublicKeyCredentialDescriptor(
-            id=base64url_to_bytes(str(record["credential_id"])),
-            transports=[
-                AuthenticatorTransport(transport)
-                for transport in parse_transports(record.get("transports"))
-            ]
-            or None,
-        )
-        for record in existing_credentials
-        if record.get("credential_id")
-    ]
     options = generate_registration_options(
         rp_id=relying_party_id_for_origin(origin, active_settings) if origin else relying_party_id(active_settings),
         rp_name=relying_party_name(active_settings),
@@ -187,7 +175,7 @@ def registration_options(
             require_resident_key=True,
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
-        exclude_credentials=exclude_credentials,
+        exclude_credentials=_descriptors(existing_credentials),
     )
     return {
         "challenge_id": challenge_id,
@@ -197,13 +185,34 @@ def registration_options(
     }
 
 
-def authentication_options(*, settings: Settings | None = None, origin: str | None = None) -> dict[str, Any]:
+def _descriptors(records: list[dict[str, Any]]) -> list[PublicKeyCredentialDescriptor]:
+    return [
+        PublicKeyCredentialDescriptor(
+            id=base64url_to_bytes(str(record["credential_id"])),
+            transports=[
+                AuthenticatorTransport(transport)
+                for transport in parse_transports(record.get("transports"))
+            ]
+            or None,
+        )
+        for record in records
+        if record.get("credential_id")
+    ]
+
+
+def authentication_options(
+    *,
+    settings: Settings | None = None,
+    origin: str | None = None,
+    credentials: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Options for checking a passkey: any passkey, or only the given *credentials*."""
     active_settings = settings or get_settings()
     challenge_id, challenge, expires_at = generate_challenge_pair()
     options = generate_authentication_options(
         rp_id=relying_party_id_for_origin(origin, active_settings) if origin else relying_party_id(active_settings),
         challenge=base64url_to_bytes(challenge),
-        allow_credentials=None,
+        allow_credentials=_descriptors(credentials) if credentials else None,
         user_verification=UserVerificationRequirement.REQUIRED,
     )
     return {

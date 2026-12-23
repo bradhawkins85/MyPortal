@@ -1,0 +1,7 @@
+{
+  "guid": "b0d0c8f3-caf2-47b6-8de9-4c7744f3dbb7",
+  "occurred_at": "2026-12-23T05:57Z",
+  "change_type": "Fix",
+  "summary": "Fixed errors when creating business continuity plans, opening their details and asking people to acknowledge them; only people in the plan's own company who can read it are asked. Compliance check updates, evidence and history, the tray admin lists, and saving or deleting an AI search also work again.",
+  "content_hash": "cf0b65a29c895483ef7ea7da5a7ef439c1f734e4c0bb722282080639461fbba8"
+}

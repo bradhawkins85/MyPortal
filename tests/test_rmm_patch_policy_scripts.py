@@ -149,10 +149,13 @@ async def test_saving_the_form_audits_without_values_and_renders_the_editor(libr
     audit = AsyncMock()
     monkeypatch.setattr(patch_routes, "_context", AsyncMock(return_value=({"id": 9}, {}, 1, True)))
     monkeypatch.setattr(patch_routes.audit, "record", audit)
+    confirmation = AsyncMock()
+    monkeypatch.setattr(patch_routes, "require_confirmation", confirmation)
     form = payload(**_form(library))
     form = FormData([(k, v) for k, v in form.items() if k != "categories"] + [("categories", "Security Updates")])
     response = await patch_routes.create(SimpleNamespace(form=AsyncMock(return_value=form)))
     assert response.status_code == 303
+    confirmation.assert_awaited_once()
     metadata = json.dumps(audit.await_args.kwargs["metadata"], default=str)
     assert "Backup" in metadata and "entries_encrypted" not in metadata
     policy, = await repo.list_policies(1)

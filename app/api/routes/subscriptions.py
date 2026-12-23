@@ -214,7 +214,7 @@ async def _ensure_subscription_access(user: dict, customer_id: int) -> None:
 @router.get("", response_model=list[SubscriptionResponse])
 async def list_subscriptions(
     customer_id: int | None = Query(default=None, alias="customerId"),
-    status: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
     category_id: int | None = Query(default=None, alias="categoryId"),
     end_before: date | None = Query(default=None, alias="endBefore"),
     end_after: date | None = Query(default=None, alias="endAfter"),
@@ -241,7 +241,7 @@ async def list_subscriptions(
     
     subscriptions = await subscriptions_repo.list_subscriptions(
         customer_id=customer_id,
-        status=status,
+        status=status_filter,
         category_id=category_id,
         end_before=end_before,
         end_after=end_after,

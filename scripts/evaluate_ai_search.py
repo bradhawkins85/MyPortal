@@ -86,7 +86,7 @@ async def evaluate(dataset: dict[str, Any]) -> dict[str, Any]:
         (rag_permissions.kb_repo, "get_article_by_id", AsyncMock(side_effect=articles.get)),
         (rag_retrieval.rag_vector_index, "prefilter_ready", AsyncMock(return_value=False)),
         (rag_retrieval.synonyms_repo, "list_groups", AsyncMock(return_value=[])),
-        (rag_retrieval.membership_repo, "user_has_permission", AsyncMock(return_value=False)),
+        (rag_retrieval.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False)),
         (rag_retrieval.ai_learning, "lessons_or_empty", AsyncMock(return_value={})),
         (rag_outbox.ai_consent, "prepare_rag_source", AsyncMock(side_effect=lambda _type, item: item)),
     ]

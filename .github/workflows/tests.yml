@@ -61,3 +61,60 @@ jobs:
           -p no:cacheprovider
           -q
           -rfE
+
+  cross-company:
+    # Sends every route requests for another company's data, as each role and
+    # as an API key limited to one company. See
+    # tests/test_cross_company_access.py. Also uses features that only fail on
+    # a real MariaDB server, in tests/test_features_on_mariadb.py.
+    name: Cross-company access
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: cross-company-tests
+        ports:
+          - 3306:3306
+        # In memory: the tests create and fill a new database for each run.
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            pyproject.toml
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmagic1 libpango-1.0-0 libpangoft2-1.0-0
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --requirement requirements.lock --editable '.[dev]'
+
+      - name: Run cross-company tests
+        env:
+          CROSS_COMPANY_DB_HOST: 127.0.0.1
+          CROSS_COMPANY_DB_USER: root
+          CROSS_COMPANY_DB_PASSWORD: cross-company-tests
+        run: >-
+          pytest tests/test_cross_company_access.py tests/test_features_on_mariadb.py
+          -n 3
+          -p no:cacheprovider
+          -q
+          -rfE

@@ -20,7 +20,7 @@ async def create_plan(
         (title, plan_type, content, version, status, created_by)
         VALUES (%s, %s, %s, %s, %s, %s)
     """
-    plan_id = await db.execute(query, (title, plan_type, content, version, status, created_by))
+    plan_id = await db.execute_returning_lastrowid(query, (title, plan_type, content, version, status, created_by))
     return await get_plan_by_id(plan_id)
 
 
@@ -140,7 +140,7 @@ async def add_plan_permission(
         (plan_id, user_id, company_id, permission_level)
         VALUES (%s, %s, %s, %s)
     """
-    perm_id = await db.execute(query, (plan_id, user_id, company_id, permission_level))
+    perm_id = await db.execute_returning_lastrowid(query, (plan_id, user_id, company_id, permission_level))
     return await get_plan_permission_by_id(perm_id)
 
 

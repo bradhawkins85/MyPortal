@@ -110,6 +110,7 @@ from app.api.routes import (
     tickets as tickets_api,
     tray as tray_api,
     tray_deployment as tray_deployment_api,
+    identity_confirmation,
     unifi_talk as unifi_talk_api,
     unifi_talk_contacts as unifi_talk_contacts_routes,
     users,
@@ -177,6 +178,7 @@ from app.services import system_update_history
 from app.services import system_updates as system_updates_service
 from app.services import worker_readiness
 from app.security.commerce_permissions import COMMERCE_PERMISSION_FIELDS, commerce_scope
+from app.security import action_confirmation, admin_sign_in
 from app.security.menu_permissions import (
     build_menu_access_map,
     catalogue_for_api,
@@ -260,6 +262,7 @@ from app.services import integration_operations as integration_operations_servic
 from app.services import m365_jobs as m365_jobs_service
 from app.services import m365_group_cleanup as m365_group_cleanup_service
 from app.services import issues as issues_service
+from app.services import security_alerts
 from app.services import service_status as service_status_service
 from app.services import system_state as system_state_service
 from app.services import impersonation as impersonation_service
@@ -876,6 +879,9 @@ endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/verify", "POST", limit=10, window_seconds=300)
+endpoint_limiter.add_limit("/auth/confirm/code", "POST", limit=20, window_seconds=300)
+endpoint_limiter.add_limit("/auth/confirm/passkey/options", "POST", limit=20, window_seconds=300)
+endpoint_limiter.add_limit("/auth/confirm/passkey/verify", "POST", limit=20, window_seconds=300)
 
 # Password reset: 3 requests per hour per client IP
 def _password_reset_key(request: Request) -> str:
@@ -1773,6 +1779,7 @@ async def credential_share_page(request: Request):
 
 
 app.include_router(auth.router)
+app.include_router(identity_confirmation.router)
 app.include_router(dashboard_api.router)
 app.include_router(agent.router)
 app.include_router(ai_quality_routes.router)
@@ -1925,6 +1932,14 @@ async def _require_authenticated_user(request: Request) -> tuple[dict[str, Any] 
         and await _user_requires_totp_enrollment(user)
     ):
         return None, RedirectResponse(url=TOTP_ENROLLMENT_PAGE_PATH, status_code=status.HTTP_303_SEE_OTHER)
+    if (
+        request.url.path not in TOTP_ENROLLMENT_ALLOWED_PAGE_PATHS
+        and not admin_sign_in.is_exempt_path(request.url.path)
+        and await admin_sign_in.must_add_passkey(user, session)
+    ):
+        return None, RedirectResponse(
+            url=admin_sign_in.PASSKEY_PAGE_PATH, status_code=status.HTTP_303_SEE_OTHER
+        )
     active_company_id = session.active_company_id
     if active_company_id is None:
         active_company_id = await _resolve_initial_company_id(user)
@@ -1961,11 +1976,11 @@ async def _is_helpdesk_technician(user: Mapping[str, Any], request: Request | No
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, HELPDESK_PERMISSION_KEY
             )
             if not result:
-                result = await membership_repo.user_has_permission(
+                result = await membership_repo.user_has_permission_in_any_company(
                     user_id_int, "helpdesk.technician"
                 )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2000,7 +2015,7 @@ async def _has_admin_technician_access(user: Mapping[str, Any], request: Request
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, "company.switch_all"
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2027,7 +2042,7 @@ async def _has_issue_tracker_access(user: Mapping[str, Any], request: Request | 
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, ISSUE_TRACKER_PERMISSION_KEY
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2064,7 +2079,7 @@ async def _has_marketing_access(user: Mapping[str, Any], request: Request | None
         result = False
     else:
         try:
-            result = await membership_repo.user_has_permission(
+            result = await membership_repo.user_has_permission_in_any_company(
                 user_id_int, MARKETING_PERMISSION_KEY
             )
         except Exception as exc:  # pragma: no cover - defensive fallback for tests without DB
@@ -2073,6 +2088,20 @@ async def _has_marketing_access(user: Mapping[str, Any], request: Request | None
     if request is not None:
         request.state.has_marketing_access = bool(result)
     return bool(result)
+
+
+async def _can_edit_bcp(user: Mapping[str, Any], company_id: int | None) -> bool:
+    """Return whether the user may edit this company's continuity plans."""
+    if user.get("is_super_admin"):
+        return True
+    user_id = user.get("id")
+    if not user_id or company_id is None:
+        return False
+    try:
+        return await membership_repo.user_has_company_permission(int(user_id), int(company_id), "bcp:edit")
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        log_error("Failed to check BCP edit permissions", error=str(exc))
+        return False
 
 
 async def _require_helpdesk_page(request: Request) -> tuple[dict[str, Any] | None, RedirectResponse | None]:
@@ -2667,6 +2696,7 @@ async def handle_routing_exception(request: Request, exc: StarletteHTTPException
 @app.exception_handler(HTTPException)
 async def handle_http_exception(request: Request, exc: StarletteHTTPException):
     request_id = _get_request_id(request)
+    security_alerts.note_refusal(request, exc.status_code, company_id=getattr(exc, "company_id", None))
     error_reference = _generate_error_reference()
     if _request_prefers_json(request) or not _request_accepts_html(request):
         if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
@@ -2714,6 +2744,22 @@ async def handle_http_exception(request: Request, exc: StarletteHTTPException):
         for header, value in exc.headers.items():
             response.headers[header] = value
     return _apply_request_id_header(response, request_id)
+
+
+@app.exception_handler(action_confirmation.ConfirmationRequired)
+async def handle_confirmation_required(request: Request, exc: action_confirmation.ConfirmationRequired):
+    """Send a form posted without JavaScript to the page that asks for a code."""
+    if not _is_browser_page_request(request):
+        return await handle_http_exception(request, exc)
+    came_from = urlsplit(request.headers.get("referer") or "")
+    next_path = "/"
+    if came_from.netloc == request.url.netloc:
+        next_path = _safe_next_path(came_from.path + (f"?{came_from.query}" if came_from.query else "")) or "/"
+    return RedirectResponse(
+        url=f"{action_confirmation.CONFIRMATION_PAGE_PATH}?next={quote(next_path, safe='')}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers=exc.headers,
+    )
 
 
 @app.exception_handler(DatabaseTimeoutError)
@@ -2941,16 +2987,7 @@ async def _build_base_context(
     
     # Check BCP permissions - use new continuity.access permission system
     can_view_bcp = is_super_admin or _has_permission("can_view_bcp")
-    can_edit_bcp = is_super_admin
-    if not is_super_admin and active_company_id is not None:
-        user_id = user.get("id")
-        if user_id:
-            try:
-                # Also check legacy bcp:edit permission for backward compatibility
-                can_edit_bcp = await membership_repo.user_has_permission(int(user_id), "bcp:edit")
-            except Exception as exc:  # pragma: no cover - defensive fallback
-                log_error("Failed to check BCP edit permissions", error=str(exc))
-                can_edit_bcp = False
+    can_edit_bcp = await _can_edit_bcp(user, active_company_id)
 
     permission_flags = {
         "can_access_shop": _menu_can(menu_access, "menu.shop"),
@@ -3059,6 +3096,12 @@ async def _build_base_context(
 
     if extra:
         context.update(extra)
+
+    if "suggest_passkey" not in context:
+        try:
+            context["suggest_passkey"] = await admin_sign_in.suggest_passkey(user, session)
+        except Exception as exc:  # pragma: no cover - a reminder must never break a page
+            log_error("Failed to check for a passkey", error=str(exc))
 
     cart_summary = {"item_count": 0, "total_quantity": 0, "subtotal": Decimal("0")}
     if session:
@@ -3189,7 +3232,7 @@ async def _get_optional_user(
     if not is_user_active(user):
         await session_manager.revoke_session(session)
         return None, None
-    if await _user_requires_totp_enrollment(user):
+    if await _user_requires_totp_enrollment(user) or await admin_sign_in.must_add_passkey(user, session):
         return None, None
     user = await role_switching.apply_selected_role(request, user, session)
     request.state.active_company_id = session.active_company_id
@@ -4309,6 +4352,8 @@ async def switch_company(
         await session_manager.set_active_company(session, company_id)
         user["company_id"] = company_id
         request.state.active_company_id = company_id
+    else:
+        security_alerts.note_refusal(request, status.HTTP_403_FORBIDDEN, company_id=company_id)
 
     destination = _sanitize_local_redirect_target(return_url, fallback="/")
 
@@ -13768,6 +13813,50 @@ async def totp_enrollment_page(request: Request):
         },
     )
     return templates.TemplateResponse(context["request"], "auth/totp_enrol.html", context)
+
+
+@app.get(admin_sign_in.PASSKEY_PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def passkey_enrollment_page(request: Request):
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    assert user is not None
+    real_user = await user_repo.get_user_by_id(int(user["id"]))
+    if not real_user or not await admin_sign_in.must_add_passkey(real_user, request.state.session):
+        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    context = await _build_base_context(request, user, extra={"title": "Add a passkey", "suggest_passkey": False})
+    return templates.TemplateResponse(context["request"], "auth/passkey_enrol.html", context)
+
+
+@app.get(action_confirmation.CONFIRMATION_PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def confirm_identity_page(request: Request):
+    user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    return await _render_template(
+        "auth/confirm_identity.html",
+        request,
+        user,
+        extra={"title": "Confirm it's you", "next_path": _safe_next_path(request.query_params.get("next")) or "/"},
+    )
+
+
+@app.post(action_confirmation.CONFIRMATION_PAGE_PATH, response_class=HTMLResponse, include_in_schema=False)
+async def confirm_identity_submit(request: Request):
+    _user, redirect = await _require_authenticated_user(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    next_path = _safe_next_path(str(form.get("next") or "")) or "/"
+    try:
+        await identity_confirmation.confirm_with_code(request, request.state.session, str(form.get("code") or ""))
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            return flash_redirect("/login", str(exc.detail), "error")
+        return flash_redirect(
+            f"{action_confirmation.CONFIRMATION_PAGE_PATH}?next={quote(next_path, safe='')}", str(exc.detail), "error"
+        )
+    return flash_redirect(next_path, "Confirmed. You can carry on for the next 15 minutes.", "success")
 
 
 @app.get("/login", response_class=HTMLResponse)

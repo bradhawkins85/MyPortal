@@ -30,8 +30,9 @@ from app.services import (audit, rmm_patching as patching, rmm_automation, rmm_p
 from app.repositories import rmm_targeting as targeting_repo
 from .check_routes import TargetingPreviewRequest
 from app.services.rmm_scripts import RunRequestError
+from app.security.action_confirmation import require_confirmation
 from app.security.flash import flash_redirect
-from .routes import PERMISSION, _context, _assets_routes, get_current_rmm_agent
+from .routes import PERMISSION, _context, _assets_routes, confirm_if_many, get_current_rmm_agent
 
 router = APIRouter(tags=["RMM patching"])
 PATH = "/rmm/patching"
@@ -236,6 +237,8 @@ async def save(request, policy_id):
     existing = await editable(policy_id, company_id, user) if policy_id else {}
     form = await request.form()
     payload = {**dict(form), "categories": form.getlist("categories")}
+    if patching.flag(payload.get("is_enabled")):
+        await require_confirmation(request)
     try:
         values = await validated(payload, company_id, bool(user.get("is_super_admin")), existing.get("scripts"))
         saved_id = await repo.save(policy_id, {**values, "updated_by_user_id": user.get("id")})
@@ -285,6 +288,7 @@ async def run(policy_id: int, request: Request):
         return context
     user, _, company_id, _ = context
     policy = await editable(policy_id, company_id, user)
+    await require_confirmation(request)
     policies = await repo.list_policies(policy.get("company_id"))
     agents = await agents_repo.list_active_agents(company_id=policy.get("company_id"))
     applied_by_agent = await patching.effective_for_agents(policies, agents)
@@ -351,6 +355,7 @@ async def _bulk_scan(request, scope: Scope, user, agent_ids, every):
 async def _bulk_install(request, scope: Scope, user, keys, agent_ids, every, reboot_mode, reboot_delay):
     keys = rmm_patch_overview.update_keys(keys)
     chosen = await _target_agents(scope, agent_ids, every)
+    await confirm_if_many(request, len(chosen))
     result = await rmm_patch_overview.queue_installs(chosen, keys, reboot_mode=reboot_mode,
                                                      reboot_delay_minutes=reboot_delay, user_id=user.get("id"))
     await audit.record(action="rmm.windows_updates.bulk_install", request=request, user_id=user.get("id"),
@@ -592,6 +597,7 @@ async def push_apps(request: Request, payload: AppPushRequest):
     if not agents:
         return JSONResponse({'detail': 'Choose at least one Windows device.',
                              'errors': {'agent_ids': 'Choose at least one Windows device.'}}, status_code=400)
+    await confirm_if_many(request, len(agents))
     run_ids, not_needed, problems = [], 0, []
     for agent in agents:
         try:

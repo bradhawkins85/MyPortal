@@ -190,6 +190,23 @@ async def erasure_ledger_command(args: argparse.Namespace) -> int:
     return 1 if result.failed or result.needs_review or result.problems else 0
 
 
+async def reset_passkeys(args: argparse.Namespace) -> None:
+    """Remove an account's passkeys, for someone who has lost all of theirs."""
+    from app.security import admin_sign_in
+
+    await db.connect()
+    try:
+        removed = await admin_sign_in.reset_passkeys(args.email)
+    except LookupError as exc:
+        raise SystemExit(str(exc)) from exc
+    finally:
+        await db.disconnect()
+    print(
+        f"Removed {removed} passkey(s) and signed the account out. "
+        "They can now sign in with their password and authenticator code."
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="manage.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -241,6 +258,10 @@ def main() -> None:
     ledger_sub.add_parser("export", help="print the ledger, to keep a copy off the server")
     import_parser = ledger_sub.add_parser("import", help="merge a saved copy into the ledger")
     import_parser.add_argument("file")
+    passkeys_parser = sub.add_parser(
+        "reset-passkeys", help="remove an account's passkeys when its owner has lost them all"
+    )
+    passkeys_parser.add_argument("--email", required=True, help="the account's email address")
     sub.add_parser("setup-code", help="print the code needed to create the first administrator")
     args = parser.parse_args()
     if args.command == "migrate":
@@ -261,6 +282,8 @@ def main() -> None:
         asyncio.run(export_related_feedback(args))
     elif args.command == "erasure-ledger":
         sys.exit(asyncio.run(erasure_ledger_command(args)))
+    elif args.command == "reset-passkeys":
+        asyncio.run(reset_passkeys(args))
     elif args.command == "setup-code":
         from app.security.setup_code import get_setup_code
 

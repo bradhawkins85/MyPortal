@@ -181,7 +181,7 @@ async def test_base_context_cart_permission_matches_shop_role(monkeypatch, level
     }))
     for name in ('_is_helpdesk_technician', '_has_admin_technician_access', '_has_issue_tracker_access', '_has_marketing_access'):
         monkeypatch.setattr(main, name, AsyncMock(return_value=False))
-    monkeypatch.setattr(main.membership_repo, 'user_has_permission', AsyncMock(return_value=False))
+    monkeypatch.setattr(main.membership_repo, 'user_has_permission_in_any_company', AsyncMock(return_value=False))
     monkeypatch.setattr(main.modules_service, 'list_modules', AsyncMock(return_value=[]))
     monkeypatch.setattr(main.notifications_repo, 'count_notifications', AsyncMock(return_value=0))
     monkeypatch.setattr(main.cart_repo, 'summarise_cart', AsyncMock(return_value={'total_quantity': 0}))

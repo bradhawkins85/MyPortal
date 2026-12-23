@@ -55,7 +55,7 @@ async def _require_license_access(license_id: int, user: dict[str, Any]) -> dict
         company_id = int(record.get("company_id"))
     except (TypeError, ValueError):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="License not found") from None
-    if await membership_repo.user_has_permission(user_id, "helpdesk.technician"):
+    if await membership_repo.user_has_permission_in_any_company(user_id, "helpdesk.technician"):
         return record
     membership = await user_company_repo.get_user_company(user_id, company_id)
     if membership:

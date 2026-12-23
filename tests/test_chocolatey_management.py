@@ -625,6 +625,7 @@ async def test_push_api_targets_only_this_companys_windows_devices(monkeypatch):
         return None if agent['id'] == 4 else 100 + agent['id']
     monkeypatch.setattr(updates, 'queue_apps', queue_apps)
     monkeypatch.setattr(patch_routes.audit, 'record', AsyncMock())
+    monkeypatch.setattr(patch_routes, 'confirm_if_many', AsyncMock())
     result = await patch_routes.push_apps(SimpleNamespace(), patch_routes.AppPushRequest(
         package_ids=['7zip'], mode='upgrade', all_devices=True))
     listed.assert_awaited_once_with(company_id=1)

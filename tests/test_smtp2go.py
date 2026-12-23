@@ -627,6 +627,7 @@ async def test_process_webhook_event_delivered(monkeypatch):
     from app.core import database
     monkeypatch.setattr(database.db, "fetch_one", mock_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
     
     # Test processing delivery event
     event_data = {
@@ -666,6 +667,7 @@ async def test_process_webhook_event_opened(monkeypatch):
     from app.core import database
     monkeypatch.setattr(database.db, "fetch_one", mock_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
     
     # Test processing open event
     event_data = {
@@ -707,6 +709,7 @@ async def test_process_webhook_event_clicked(monkeypatch):
     from app.core import database
     monkeypatch.setattr(database.db, "fetch_one", mock_fetch_one)
     monkeypatch.setattr(database.db, "execute", mock_execute)
+    monkeypatch.setattr(database.db, "execute_returning_lastrowid", mock_execute)
     
     # Test processing click event
     event_data = {

@@ -193,7 +193,7 @@
 
 {% set d = deploying or {} %}
 <div class="modal scf-modal mw-modal" id="sw-deploy" role="dialog" aria-modal="true" aria-labelledby="sw-deploy-title" {% if not deploying %}hidden{% endif %} data-sw-deploy-modal {% if deploying %}data-sw-open-on-load{% endif %}>
-  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/rmm/software/{{ d.id or 0 }}/deploy" data-sw-deploy-form>
+  <form class="modal__panel modal__panel--wide scf-editor" method="post" action="/rmm/software/{{ d.id or 0 }}/deploy" data-confirm-identity="asset_ids" data-sw-deploy-form>
     {% include "partials/csrf.html" %}
     <header class="modal__header scf-editor__header">
       <div>

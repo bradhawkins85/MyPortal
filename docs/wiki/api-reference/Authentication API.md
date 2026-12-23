@@ -215,6 +215,22 @@ Sessions use secure, HTTP-only cookies with the following features:
 
 Session secrets are configured via the `SESSION_SECRET` environment variable.
 
+Super admins have [shorter sessions](../compliance/Security%20Configuration.md#super-admin-sign-in).
+When passkeys are required and a super admin has none, other endpoints answer `401` with the header
+`X-MyPortal-Passkey-Required` until they add one.
+
+## Confirming it's you
+
+Some [RMM actions](../compliance/Security%20Configuration.md#confirming-risky-device-actions) answer `403`
+with the header `X-MyPortal-Confirmation-Required` until the person confirms who they are. Confirm with one
+of these, then send the original request again:
+
+- `POST /auth/confirm/code` with a code from their authenticator app
+- `POST /auth/confirm/passkey/options`, then `POST /auth/confirm/passkey/verify`
+
+`GET /auth/confirm` returns which of the two the person can use. A confirmation lasts 15 minutes for that
+session.
+
 ## Rate Limiting
 
 Authentication endpoints are protected by rate limiting to prevent brute force attacks:

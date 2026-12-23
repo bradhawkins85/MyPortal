@@ -205,7 +205,7 @@ async def create_company_compliance(
         "target_compliance_date": target_compliance_date,
     }
     
-    record_id = await db.execute(query, params)
+    record_id = await db.execute_returning_lastrowid(query, params)
     
     # Return the created record
     result = await get_company_compliance(company_id, control_id)
@@ -372,7 +372,7 @@ async def create_compliance_audit(
         "notes": notes,
     }
     
-    return await db.execute(query, params)
+    return await db.execute_returning_lastrowid(query, params)
 
 
 async def list_compliance_audit(
@@ -683,7 +683,7 @@ async def create_company_requirement_compliance(
         "last_overdue_alert_at": _normalise_optional_datetime(last_overdue_alert_at),
     }
     
-    record_id = await db.execute(query, params)
+    record_id = await db.execute_returning_lastrowid(query, params)
     
     # Return the created record
     result = await get_company_requirement_compliance(company_id, requirement_id)

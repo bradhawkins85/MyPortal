@@ -75,7 +75,7 @@
         {"key": "updated", "label": "Last checked", "sort_type": "date", "default_visible": false},
         {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "mobile_priority": "essential"},
       ] %}
-      <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" id="rdi-bulk-form" data-rdi-bulk-form
+      <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" id="rdi-bulk-form" data-confirm-identity="agent_id" data-rdi-bulk-form
             data-confirm="Convert or recheck RustDesk on the selected devices? Healthy Chocolatey installs are left as they are.">
         {% include "partials/csrf.html" %}
       </form>

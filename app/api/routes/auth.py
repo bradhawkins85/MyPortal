@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from html import escape
 from io import BytesIO
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 import aiomysql
@@ -65,7 +65,7 @@ from app.schemas.auth import (
     TOTPVerifyRequest,
 )
 from app.schemas.users import UserResponse
-from app.security import known_devices
+from app.security import admin_sign_in, known_devices
 from app.security.flash import _safe_redirect_target, flash_redirect
 from app.security.oauth_state import oauth_state_serializer
 from app.security.passwords import get_dummy_password_hash, verify_password
@@ -496,12 +496,33 @@ async def require_password_reauthentication(
     if within_limit and stored_hash and verify_password(current_password, stored_hash):
         await auth_repo.clear_login_attempts(identifier)
         return
+    await refuse_reauthentication(
+        request,
+        current_user,
+        identifier,
+        wrong="Current password is incorrect",
+        too_many="Too many incorrect passwords. You have been signed out. Please sign in again.",
+        reason="too_many_wrong_passwords",
+    )
 
+
+async def refuse_reauthentication(
+    request: Request,
+    current_user: dict[str, Any],
+    identifier: str,
+    *,
+    wrong: str,
+    too_many: str,
+    reason: str,
+) -> NoReturn:
+    """Refuse a wrong password or code, ending the session after too many."""
+    session = getattr(request.state, "session", None)
+    session_id = getattr(session, "id", None)
     attempts = await auth_repo.get_login_attempt_count(
         identifier, window_seconds=REAUTHENTICATION_WINDOW
     )
     if attempts < REAUTHENTICATION_ATTEMPTS:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=wrong)
     if session_id is not None:
         await session_manager.revoke_session(session)
     await audit_service.record(
@@ -510,11 +531,11 @@ async def require_password_reauthentication(
         user_id=int(current_user["id"]),
         entity_type="user",
         entity_id=int(current_user["id"]),
-        metadata={"outcome": "failure", "reason": "too_many_wrong_passwords"},
+        metadata={"outcome": "failure", "reason": reason},
     )
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Too many incorrect passwords. You have been signed out. Please sign in again.",
+        detail=too_many,
     )
 
 
@@ -549,7 +570,7 @@ async def _complete_login_response(
     user = await user_repo.record_login(user["id"], login_timestamp)
     active_company_id = await _determine_active_company_id(user)
     session = await session_manager.create_session(
-        user["id"], request, active_company_id=active_company_id
+        user["id"], request, active_company_id=active_company_id, auth_method=auth_method
     )
     if active_company_id is not None:
         user["company_id"] = active_company_id
@@ -787,7 +808,7 @@ async def _register_first_user(payload: RegistrationRequest, request: Request) -
 
     active_company_id = await _determine_active_company_id(created)
     session = await session_manager.create_session(
-        created["id"], request, active_company_id=active_company_id
+        created["id"], request, active_company_id=active_company_id, auth_method="password"
     )
     if active_company_id is not None:
         created["company_id"] = active_company_id
@@ -1049,6 +1070,17 @@ async def login(
     if not await sso_policy.password_login_allowed(user):
         return await _refuse_sso_required(
             request, user, payload.email, authentication_method="password"
+        )
+    if await admin_sign_in.password_sign_in_refused(user):
+        _log_login_failure(request, payload.email, "passkey_required")
+        await audit_service.record(
+            action="auth.login.fail", request=request, user_id=int(user["id"]),
+            entity_type="user", entity_id=int(user["id"]),
+            metadata={"authentication_method": "password_totp", "outcome": "failure", "reason": "passkey_required"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super admins must sign in with a passkey. Choose the passkey option to continue.",
         )
     return await _complete_login_response(
         request=request,
@@ -1646,6 +1678,11 @@ async def delete_passkey(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found")
     await require_password_reauthentication(request, current_user, payload.current_password)
     if await auth_repo.count_passkeys(int(current_user["id"])) <= 1:
+        if admin_sign_in.passkey_policy_applies(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Super admins must have a passkey. Add another one before removing this one.",
+            )
         has_fallback = bool(current_user.get("password_hash")) and bool(current_user.get("email"))
         if not has_fallback:
             raise HTTPException(

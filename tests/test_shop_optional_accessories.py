@@ -172,7 +172,7 @@ async def test_dismiss_pending_optional_accessory_soft_deletes(monkeypatch):
         captured.append((sql, params))
         return 1
 
-    monkeypatch.setattr(shop_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(shop_repo.db, "execute_rowcount", fake_execute)
 
     result = await shop_repo.dismiss_pending_optional_accessory(42)
 
@@ -193,7 +193,7 @@ async def test_bulk_dismiss_pending_optional_accessories_updates_all(monkeypatch
         captured.append((sql, params))
         return 3
 
-    monkeypatch.setattr(shop_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(shop_repo.db, "execute_rowcount", fake_execute)
 
     result = await shop_repo.bulk_dismiss_pending_optional_accessories([1, 2, 3])
 
@@ -210,7 +210,7 @@ async def test_bulk_dismiss_pending_optional_accessories_updates_all(monkeypatch
 async def test_bulk_dismiss_empty_list_returns_zero(monkeypatch):
     """bulk_dismiss_pending_optional_accessories returns 0 for empty input."""
     execute_mock = AsyncMock(return_value=0)
-    monkeypatch.setattr(shop_repo.db, "execute", execute_mock)
+    monkeypatch.setattr(shop_repo.db, "execute_rowcount", execute_mock)
 
     result = await shop_repo.bulk_dismiss_pending_optional_accessories([])
 
@@ -227,7 +227,7 @@ async def test_restore_dismissed_optional_accessory(monkeypatch):
         captured.append((sql, params))
         return 1
 
-    monkeypatch.setattr(shop_repo.db, "execute", fake_execute)
+    monkeypatch.setattr(shop_repo.db, "execute_rowcount", fake_execute)
 
     result = await shop_repo.restore_dismissed_optional_accessory(7)
 

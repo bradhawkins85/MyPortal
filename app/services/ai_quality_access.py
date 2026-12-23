@@ -30,7 +30,7 @@ async def is_technician(user: Mapping[str, Any]) -> bool:
     if user_id is None:
         return False
     try:
-        return bool(await membership_repo.user_has_permission(user_id, HELPDESK_PERMISSION_KEY))
+        return bool(await membership_repo.user_has_permission_in_any_company(user_id, HELPDESK_PERMISSION_KEY))
     except RuntimeError:
         return False
 

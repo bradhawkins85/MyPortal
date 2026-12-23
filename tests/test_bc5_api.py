@@ -182,7 +182,7 @@ class TestBC5RBAC:
         """Test that BC viewer requirement rejects users without BC access."""
         from app.api.dependencies.bc_rbac import require_bc_viewer
         
-        with patch("app.api.dependencies.bc_rbac.membership_repo.user_has_permission", return_value=False):
+        with patch("app.api.dependencies.bc_rbac.user_has_company_permission", return_value=False):
             regular_user = {"id": 2, "is_super_admin": False}
             
             with pytest.raises(HTTPException) as exc_info:
@@ -196,11 +196,11 @@ class TestBC5RBAC:
         """Test that BC editor requirement rejects viewers."""
         from app.api.dependencies.bc_rbac import require_bc_editor
         
-        async def mock_permission_check(user_id, permission_key):
+        async def mock_permission_check(user_id, company_id, permission_key):
             # Mock: user has viewer permission only
             return permission_key == "bc.viewer"
         
-        with patch("app.api.dependencies.bc_rbac.membership_repo.user_has_permission", side_effect=mock_permission_check):
+        with patch("app.api.dependencies.bc_rbac.user_has_company_permission", side_effect=mock_permission_check):
             viewer_user = {"id": 3, "is_super_admin": False}
             
             with pytest.raises(HTTPException) as exc_info:
@@ -214,11 +214,11 @@ class TestBC5RBAC:
         """Test that BC approver requirement rejects editors."""
         from app.api.dependencies.bc_rbac import require_bc_approver
         
-        async def mock_permission_check(user_id, permission_key):
+        async def mock_permission_check(user_id, company_id, permission_key):
             # Mock: user has editor permission only
             return permission_key in ("bc.viewer", "bc.editor")
         
-        with patch("app.api.dependencies.bc_rbac.membership_repo.user_has_permission", side_effect=mock_permission_check):
+        with patch("app.api.dependencies.bc_rbac.user_has_company_permission", side_effect=mock_permission_check):
             editor_user = {"id": 4, "is_super_admin": False}
             
             with pytest.raises(HTTPException) as exc_info:
@@ -232,11 +232,11 @@ class TestBC5RBAC:
         """Test that BC admin requirement rejects approvers."""
         from app.api.dependencies.bc_rbac import require_bc_admin
         
-        async def mock_permission_check(user_id, permission_key):
+        async def mock_permission_check(user_id, company_id, permission_key):
             # Mock: user has approver permission only
             return permission_key in ("bc.viewer", "bc.editor", "bc.approver")
         
-        with patch("app.api.dependencies.bc_rbac.membership_repo.user_has_permission", side_effect=mock_permission_check):
+        with patch("app.api.dependencies.bc_rbac.user_has_company_permission", side_effect=mock_permission_check):
             approver_user = {"id": 5, "is_super_admin": False}
             
             with pytest.raises(HTTPException) as exc_info:

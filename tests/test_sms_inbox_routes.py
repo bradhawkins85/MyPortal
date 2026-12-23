@@ -61,7 +61,7 @@ def env(monkeypatch):
         return e.user, None
 
     monkeypatch.setattr(main, "_require_authenticated_user", auth)
-    monkeypatch.setattr(main.membership_repo, "user_has_permission", has_permission)
+    monkeypatch.setattr(main.membership_repo, "user_has_permission_in_any_company", has_permission)
     e.render = AsyncMock(return_value=HTMLResponse("ok"))
     monkeypatch.setattr(main, "_render_template", e.render)
     e.list = AsyncMock(return_value=_page())

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.repositories import rmm as rmm_repo
@@ -151,6 +153,7 @@ async def test_routes_scope_bulk_actions_and_audit(sqlite_db, monkeypatch):
         audits.append(kwargs)
 
     monkeypatch.setattr(routes, "_context", context)
+    monkeypatch.setattr(routes, "confirm_if_many", AsyncMock())
     monkeypatch.setattr(routes, "rmm_companies", companies)
     monkeypatch.setattr(routes.audit, "record", audit)
 

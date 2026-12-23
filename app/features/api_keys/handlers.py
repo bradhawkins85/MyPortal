@@ -12,6 +12,7 @@ from fastapi import Request
 from app.repositories import api_keys as api_key_repo
 from app.schemas.api_keys import ALLOWED_API_KEY_HTTP_METHODS
 from app.security.api_keys import mask_api_key
+from app.services import security_alerts
 
 
 def _main():
@@ -542,6 +543,7 @@ async def admin_create_api_key_page(request: Request):
         },
         request=request,
     )
+    security_alerts.api_key_created(actor_id=current_user.get("id"), key=row)
     display_permissions, permissions_text_value, endpoint_summary = _format_api_key_permissions(
         row.get("permissions")
     )
@@ -801,6 +803,7 @@ async def admin_rotate_api_key_page(request: Request):
         metadata=metadata,
         request=request,
     )
+    security_alerts.api_key_created(actor_id=current_user.get("id"), key=row, replaced=True)
     if retire_previous:
         retirement_date = date.today()
         await api_key_repo.update_api_key_expiry(api_key_id, retirement_date)

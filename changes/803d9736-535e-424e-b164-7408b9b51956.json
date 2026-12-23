@@ -1,0 +1,7 @@
+{
+  "guid": "803d9736-535e-424e-b164-7408b9b51956",
+  "occurred_at": "2026-12-23T02:12Z",
+  "change_type": "Security",
+  "summary": "Running a command, opening live tools or changing several devices at once now asks you to confirm it's you with a passkey or authenticator code. Set RMM_REQUIRE_CONFIRMATION=false to turn this off.",
+  "content_hash": "57cef879ccee24609a94ea135f9a31b01fb1a937f0fdbcbc0baa9cf23895dc39"
+}

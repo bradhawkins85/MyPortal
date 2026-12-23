@@ -164,7 +164,7 @@ async def test_user_has_permission_with_user_permission(monkeypatch):
     )
     
     # Check for a permission that's only in user-specific permissions
-    result = await membership_repo.user_has_permission(5, "licenses.manage")
+    result = await membership_repo.user_has_permission_in_any_company(5, "licenses.manage")
     
     assert result is True
     user_perms_mock.assert_awaited_once_with(5)
@@ -198,7 +198,7 @@ async def test_user_has_permission_cumulative(monkeypatch):
     )
     
     # Check for role permission
-    result_role = await membership_repo.user_has_permission(5, "forms.access")
+    result_role = await membership_repo.user_has_permission_in_any_company(5, "forms.access")
     assert result_role is True
     
     # Reset mocks for next call
@@ -206,7 +206,7 @@ async def test_user_has_permission_cumulative(monkeypatch):
     user_perms_mock.reset_mock()
     
     # Check for user-specific permission
-    result_user = await membership_repo.user_has_permission(5, "licenses.manage")
+    result_user = await membership_repo.user_has_permission_in_any_company(5, "licenses.manage")
     assert result_user is True
 
 
@@ -226,7 +226,7 @@ async def test_direct_permission_needs_an_active_membership_in_that_company(monk
     direct = AsyncMock(return_value={11: ["licenses.manage"]})
     monkeypatch.setattr(membership_repo.user_permissions_repo, "list_permissions_by_company", direct)
 
-    assert await membership_repo.user_has_permission(5, "licenses.manage") is False
+    assert await membership_repo.user_has_permission_in_any_company(5, "licenses.manage") is False
     direct.assert_awaited_once()
 
 
@@ -245,5 +245,5 @@ async def test_permission_check_uses_one_query_however_many_companies(monkeypatc
     fetch_all = AsyncMock(return_value=[{"company_id": 20, "permission": "licenses.manage"}])
     monkeypatch.setattr(user_permissions_repo.db, "fetch_all", fetch_all)
 
-    assert await membership_repo.user_has_permission(5, "licenses.manage") is True
+    assert await membership_repo.user_has_permission_in_any_company(5, "licenses.manage") is True
     fetch_all.assert_awaited_once()

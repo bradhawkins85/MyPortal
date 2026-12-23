@@ -178,7 +178,7 @@ async def get_first_membership_with_permission(user_id: int, permission: str) ->
 
     Role permissions may be stored as legacy string lists or as the newer
     tri-state menu permission map, so this uses the same permission matching
-    logic as :func:`user_has_permission`.
+    logic as :func:`user_has_permission_in_any_company`.
     """
 
     memberships = await list_memberships_for_user(user_id, status="active")
@@ -188,7 +188,46 @@ async def get_first_membership_with_permission(user_id: int, permission: str) ->
     return None
 
 
-async def user_has_permission(user_id: int, permission: str) -> bool:
+async def user_has_company_permission(user_id: int, company_id: int | None, permission: str) -> bool:
+    """Return whether the user holds ``permission`` in ``company_id``.
+
+    This is the check for anything that belongs to a company. It looks only at
+    the active membership of that company: its role, plus permissions given to
+    the user there directly. Super admins hold every permission, and a role a
+    super admin is previewing decides on its own.
+    """
+    from app.services.role_switching import effective_role_has_permission
+
+    simulated_decision = effective_role_has_permission(permission)
+    if simulated_decision is not None:
+        return simulated_decision
+
+    user_record = await user_repo.get_user_by_id(user_id)
+    if user_record and bool(user_record.get("is_super_admin")):
+        return True
+
+    if company_id is None:
+        return False
+
+    membership = await get_membership_by_company_user(company_id, user_id)
+    if not membership or membership.get("status") != "active":
+        return False
+    if permission in (membership.get("legacy_permissions") or []):
+        return True
+
+    direct = await user_permissions_repo.list_user_permissions(user_id, company_id)
+    return _permission_matches(direct, permission)
+
+
+async def user_has_permission_in_any_company(user_id: int, permission: str) -> bool:
+    """Return whether the user holds ``permission`` in at least one company.
+
+    The answer says nothing about any particular company, so never use it to
+    decide access to one company's data: use :func:`user_has_company_permission`.
+    It is for permissions that cover every company by design, such as
+    ``helpdesk.technician``. ``tests/test_company_permission_checks.py`` lists
+    the code allowed to call it.
+    """
     # A selected Super Admin simulation role is authoritative for this request:
     # do not fall through to the account's real Super Admin bypass or direct
     # user grants.
@@ -225,7 +264,7 @@ async def user_has_permission(user_id: int, permission: str) -> bool:
 async def user_has_role_permission(user_id: int, permission: str) -> bool:
     """Return whether a user is a Super Admin or an active role grants a permission.
 
-    Unlike :func:`user_has_permission`, this deliberately excludes per-user
+    Unlike :func:`user_has_permission_in_any_company`, this deliberately excludes per-user
     grants.  It is intended for eligibility rules, such as ticket assignment,
     that explicitly require membership of a qualifying role.
     """
@@ -310,7 +349,7 @@ async def list_users_with_permission(permission: str) -> List[dict[str, Any]]:
 async def list_user_ids_with_direct_permission(permission: str) -> set[int]:
     """Return users granted ``permission`` personally, not through a role.
 
-    As in :func:`user_has_permission`, a personal grant counts only for a
+    As in :func:`user_has_permission_in_any_company`, a personal grant counts only for a
     company where the user is an active member.
     """
     rows = await db.fetch_all(

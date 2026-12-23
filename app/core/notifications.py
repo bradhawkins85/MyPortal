@@ -172,6 +172,81 @@ DEFAULT_NOTIFICATION_EVENTS: dict[str, dict[str, object]] = {
         "is_user_visible": True,
         "module_actions": [],
     },
+    "security.super_admin_added": {
+        "display_name": "Security: new super admin",
+        "description": (
+            "Sent to super admins when someone is given super admin access."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
+    "security.impersonation_started": {
+        "display_name": "Security: someone signed in as another user",
+        "description": (
+            "Sent to super admins when a super admin starts impersonating another user."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
+    "security.api_key_created": {
+        "display_name": "Security: new API key",
+        "description": (
+            "Sent to super admins when an API key is created or replaced."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
+    "security.access_refused": {
+        "display_name": "Security: many records refused",
+        "description": (
+            "Sent to super admins when a person or API key is refused many different records in a short time, which can mean they are trying to open another company's data."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
+    "security.rmm_volume": {
+        "display_name": "Security: unusual RMM activity",
+        "description": (
+            "Sent to super admins when one person runs scripts or commands on many devices within an hour."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
 }
 
 DEFAULT_NOTIFICATION_EVENT_TYPES: list[str] = list(DEFAULT_NOTIFICATION_EVENTS.keys())

@@ -144,7 +144,7 @@ async def is_technician(user: Mapping[str, Any]) -> bool:
         user_id = int(user.get("id"))
     except (TypeError, ValueError):
         return False
-    return await membership_repo.user_has_permission(user_id, "helpdesk.technician")
+    return await membership_repo.user_has_permission_in_any_company(user_id, "helpdesk.technician")
 
 
 def looks_like_action(query: str) -> bool:

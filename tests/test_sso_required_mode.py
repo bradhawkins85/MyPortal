@@ -100,7 +100,7 @@ class _Sessions:
     def __init__(self) -> None:
         self.created = 0
 
-    async def create_session(self, user_id, request, *, active_company_id=None):
+    async def create_session(self, user_id, request, *, active_company_id=None, auth_method=None):
         self.created += 1
         now = datetime(2026, 1, 1)
         return SessionData(

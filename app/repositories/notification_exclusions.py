@@ -111,14 +111,13 @@ async def exclude_event_type(user_id: int, event_type: str) -> dict[str, Any]:
 
 async def delete_exclusion(user_id: int, exclusion_id: int) -> bool:
     """Remove a specific exclusion rule by its primary key. Returns True if a row was deleted."""
-    result = await db.execute(
+    deleted = await db.execute_rowcount(
         """
         DELETE FROM notification_exclusions
         WHERE id = %s AND user_id = %s
         """,
         (exclusion_id, user_id),
     )
-    deleted = int(result or 0)
     return deleted > 0
 
 

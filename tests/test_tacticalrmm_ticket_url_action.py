@@ -121,7 +121,7 @@ async def test_url_action_refuses_users_without_technician_access(monkeypatch):
 
     from app.api.dependencies import auth as auth_dependencies
 
-    monkeypatch.setattr(auth_dependencies.membership_repo, "user_has_permission", user_has_permission)
+    monkeypatch.setattr(auth_dependencies.membership_repo, "user_has_permission_in_any_company", user_has_permission)
     monkeypatch.setattr(tray.tray_repo, "get_device_by_uid", get_device_by_uid)
 
     with pytest.raises(HTTPException) as excinfo:

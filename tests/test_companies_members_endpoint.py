@@ -107,7 +107,7 @@ def test_list_company_members_returns_members_list(monkeypatch, active_session):
 
     monkeypatch.setattr(company_repo, "get_company_by_id", fake_get_company)
     monkeypatch.setattr(membership_repo, "get_membership_by_company_user", fake_get_membership_by_company_user)
-    monkeypatch.setattr(membership_repo, "user_has_permission", fake_user_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", fake_user_has_permission)
     monkeypatch.setattr(membership_repo, "list_company_memberships", fake_list_company_memberships)
 
     app.dependency_overrides[database_dependencies.require_database] = lambda: None
@@ -168,7 +168,7 @@ def test_list_company_members_returns_403_without_access(monkeypatch, active_ses
 
     monkeypatch.setattr(company_repo, "get_company_by_id", fake_get_company)
     monkeypatch.setattr(membership_repo, "get_membership_by_company_user", fake_get_membership_by_company_user)
-    monkeypatch.setattr(membership_repo, "user_has_permission", fake_user_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", fake_user_has_permission)
 
     app.dependency_overrides[database_dependencies.require_database] = lambda: None
     app.dependency_overrides[auth_dependencies.get_current_user] = lambda: {
@@ -197,7 +197,7 @@ def test_list_company_assets_denies_cross_tenant_access(monkeypatch, active_sess
         return None
 
     monkeypatch.setattr(company_repo, "get_company_by_id", fake_get_company)
-    monkeypatch.setattr(membership_repo, "user_has_permission", fake_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", fake_has_permission)
     monkeypatch.setattr(membership_repo, "get_membership_by_company_user", fake_membership)
 
     app.dependency_overrides[database_dependencies.require_database] = lambda: None
@@ -228,7 +228,7 @@ def test_list_company_assets_allows_active_company_membership(monkeypatch, activ
     from app.repositories import assets as assets_repo
 
     monkeypatch.setattr(company_repo, "get_company_by_id", fake_get_company)
-    monkeypatch.setattr(membership_repo, "user_has_permission", fake_has_permission)
+    monkeypatch.setattr(membership_repo, "user_has_permission_in_any_company", fake_has_permission)
     monkeypatch.setattr(membership_repo, "get_membership_by_company_user", fake_membership)
     monkeypatch.setattr(assets_repo, "list_company_assets", fake_list_assets)
 

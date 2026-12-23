@@ -1,0 +1,7 @@
+{
+  "guid": "428c2f84-f059-4a0f-ac9a-1ecd3ec70bf0",
+  "occurred_at": "2026-12-23T02:12Z",
+  "change_type": "Feature",
+  "summary": "Super admins are alerted about new super admins, impersonation, new API keys, repeated refused access and unusually large RMM activity.",
+  "content_hash": "828c7a07a8536417d5da7041d910a03f9a87c695fc77f96f32b4e85ab7ca6b2f"
+}

@@ -1,0 +1,7 @@
+{
+  "guid": "67dfb009-16cc-4c72-b82a-194849fe67de",
+  "occurred_at": "2026-12-23T01:49Z",
+  "change_type": "Fix",
+  "summary": "Listing subscriptions through the API without a company now returns a clear message instead of a server error.",
+  "content_hash": "c650dfff824dfe367843ea8847718c50735224f6830f8642f13ab891ea33f87c"
+}

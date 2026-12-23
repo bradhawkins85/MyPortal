@@ -1,0 +1,7 @@
+{
+  "guid": "2a481672-1f47-49be-a205-e79ece684fe1",
+  "occurred_at": "2026-12-23T02:12Z",
+  "change_type": "Security",
+  "summary": "Super admins are signed out after 2 hours without activity or 12 hours in total, and can be required to sign in with a passkey (SUPER_ADMIN_REQUIRE_PASSKEY, off by default).",
+  "content_hash": "c9abfd50e59bf57ea46e88f02edf15a90ab89d9b4bed694b45679d4e3b49a2c2"
+}

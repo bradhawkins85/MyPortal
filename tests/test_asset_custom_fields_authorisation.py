@@ -52,7 +52,7 @@ def asset_in_company_4(monkeypatch):
         AsyncMock(return_value={"id": 12, "company_id": 4, "name": "Laptop"}),
     )
     monkeypatch.setattr(
-        route.membership_repo, "user_has_permission", AsyncMock(return_value=False)
+        route.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False)
     )
     monkeypatch.setattr(
         route.column_restrictions_repo, "list_restricted_keys", AsyncMock(return_value=set())
@@ -106,7 +106,7 @@ async def test_member_with_asset_management_can_read_values(monkeypatch, asset_i
 @pytest.mark.asyncio
 async def test_helpdesk_technician_can_delete_value(monkeypatch, asset_in_company_4):
     monkeypatch.setattr(
-        route.membership_repo, "user_has_permission", AsyncMock(return_value=True)
+        route.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True)
     )
     deleter = AsyncMock()
     monkeypatch.setattr(route.custom_fields_repo, "delete_asset_field_value", deleter)
@@ -165,7 +165,7 @@ async def test_end_users_cannot_change_hidden_field_values(monkeypatch, asset_in
 
 @pytest.mark.asyncio
 async def test_helpdesk_staff_receive_hidden_field_values(monkeypatch, asset_in_company_4):
-    monkeypatch.setattr(route.membership_repo, "user_has_permission", AsyncMock(return_value=True))
+    monkeypatch.setattr(route.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=True))
     monkeypatch.setattr(route.custom_fields_repo, "get_asset_field_values",
                         AsyncMock(return_value=[_value_row(1, "CC-42"), _value_row(2, "secret")]))
     restricted = AsyncMock(return_value={"cf_2"})

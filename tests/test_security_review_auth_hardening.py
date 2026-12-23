@@ -106,7 +106,7 @@ async def test_get_staff_requires_helpdesk_permission(monkeypatch):
     async def fail_lookup(staff_id):  # pragma: no cover - must not be reached
         raise AssertionError("staff record should not be loaded")
 
-    monkeypatch.setattr(staff_routes.membership_repo, "user_has_permission", fake_has_permission)
+    monkeypatch.setattr(staff_routes.membership_repo, "user_has_permission_in_any_company", fake_has_permission)
     monkeypatch.setattr(staff_routes.staff_repo, "get_staff_by_id", fail_lookup)
 
     with pytest.raises(HTTPException) as exc:

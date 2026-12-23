@@ -169,7 +169,7 @@ def _request() -> Request:
 
 
 def _stub_viewer(monkeypatch, *, assigned=None, company=None, default=None):
-    monkeypatch.setattr(dashboard_routes.membership_repo, "user_has_permission", AsyncMock(return_value=False))
+    monkeypatch.setattr(dashboard_routes.membership_repo, "user_has_permission_in_any_company", AsyncMock(return_value=False))
     monkeypatch.setattr(dashboard_routes.layouts_repo, "get_personal", AsyncMock(return_value=None))
     monkeypatch.setattr(dashboard_routes.layouts_repo, "get_company_assignment", AsyncMock(return_value=assigned))
     monkeypatch.setattr(dashboard_routes.layouts_repo, "get_company", AsyncMock(return_value=company))

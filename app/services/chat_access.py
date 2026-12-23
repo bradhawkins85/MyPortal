@@ -31,7 +31,7 @@ async def is_chat_staff(user: dict[str, Any]) -> bool:
     if user_id is None:
         return False
     try:
-        return await membership_repo.user_has_permission(user_id, HELPDESK_PERMISSION_KEY)
+        return await membership_repo.user_has_permission_in_any_company(user_id, HELPDESK_PERMISSION_KEY)
     except RuntimeError:
         return False
 

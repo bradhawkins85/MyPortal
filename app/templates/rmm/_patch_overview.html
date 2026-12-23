@@ -104,7 +104,7 @@
   </header>
   <div class="ce-section__body">
     {% if fleet.updates %}
-    <form method="post" action="/rmm/patching/install" id="patch-install-form" data-patch-install-form data-max="{{ max_update_keys }}">
+    <form method="post" action="/rmm/patching/install" id="patch-install-form" data-confirm-identity="agent_ids" data-patch-install-form data-max="{{ max_update_keys }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="view" value="{{ view }}">
       <div class="table-toolbar" data-table-toolbar data-table-toolbar-for="patch-updates">

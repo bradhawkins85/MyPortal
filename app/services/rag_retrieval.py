@@ -584,7 +584,7 @@ async def is_staff(user: Mapping[str, Any]) -> bool:
     if user.get("is_super_admin"):
         return True
     try:
-        return await membership_repo.user_has_permission(
+        return await membership_repo.user_has_permission_in_any_company(
             int(user.get("id") or 0), "helpdesk.technician"
         )
     except Exception as exc:  # noqa: BLE001 - fail closed
