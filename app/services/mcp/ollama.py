@@ -314,7 +314,6 @@ def _tool_definitions(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "ticket_id": {"type": "integer"},
                     "body": {"type": "string"},
                     "is_internal": {"type": "boolean"},
-                    "author_id": {"type": "integer"},
                 },
             },
         },
@@ -628,12 +627,11 @@ async def _create_reply(
             "Reply body cannot be empty",
             rpc_code=ERR_INVALID_PARAMS,
         )
-    author_override = arguments.get("author_id")
+    # The caller cannot choose the author, or the shared secret could be used
+    # to write replies in anyone's name.
     author_id: int | None = None
     if principal:
         author_id = principal.user_id
-    elif author_override not in (None, ""):
-        author_id = _coerce_optional_int(author_override, "author_id")
     elif settings.get("system_user_id") not in (None, ""):
         try:
             author_id = int(settings["system_user_id"])
@@ -642,7 +640,7 @@ async def _create_reply(
     if author_id is None:
         raise OllamaMCPError(
             status.HTTP_400_BAD_REQUEST,
-            "A system_user_id must be configured or author_id provided",
+            "Choose a system user for the Ollama MCP module before posting replies",
             rpc_code=ERR_INVALID_PARAMS,
         )
     ticket, reply = await access.create_reply(

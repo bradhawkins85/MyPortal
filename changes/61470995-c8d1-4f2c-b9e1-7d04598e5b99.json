@@ -1,0 +1,7 @@
+{
+  "guid": "61470995-c8d1-4f2c-b9e1-7d04598e5b99",
+  "occurred_at": "2026-12-23T00:44Z",
+  "change_type": "Security",
+  "summary": "ChatGPT must now send its token in the Authorization header, and AI assistants using a shared secret can only reply as the system user you chose, not as anyone they name.",
+  "content_hash": "6953afdc1dd91afddf5adff1f4f1a3e624155bb566500e6126fe886aa92cbdc3"
+}

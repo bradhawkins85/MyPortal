@@ -21,7 +21,7 @@ from app.core.features import FeaturePack
 
 PACK = FeaturePack(
     slug="ollama",
-    version="1.0.0",
+    version="1.1.0",
     routers=(ollama_router, copilot_router),
 )
 

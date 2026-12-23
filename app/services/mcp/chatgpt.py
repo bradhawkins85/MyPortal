@@ -86,16 +86,20 @@ def _serialise_watcher(record: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _resolve_token(body: Mapping[str, Any], authorization_header: str | None) -> str:
+def _resolve_token(authorization_header: str | None) -> str:
+    """Return the bearer token from the header.
+
+    A token in the request body is refused, because bodies are more likely to
+    end up in logs and error reports.
+    """
     if authorization_header:
         parts = authorization_header.strip().split()
         if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1]:
             return parts[1]
-    for key in ("accessToken", "token", "apiKey"):
-        candidate = body.get(key)
-        if isinstance(candidate, str) and candidate.strip():
-            return candidate.strip()
-    raise ChatGPTMCPError(status.HTTP_401_UNAUTHORIZED, "ChatGPT MCP token is required")
+    raise ChatGPTMCPError(
+        status.HTTP_401_UNAUTHORIZED,
+        "Send the ChatGPT MCP token in the Authorization header as 'Bearer <token>'",
+    )
 
 
 async def _load_settings() -> dict[str, Any]:
@@ -163,7 +167,6 @@ def _build_tools(settings: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "ticket_id": {"type": "integer"},
                     "body": {"type": "string"},
                     "is_internal": {"type": "boolean"},
-                    "author_id": {"type": "integer"},
                 },
             },
         },
@@ -245,21 +248,16 @@ async def _create_reply(
     body = str(arguments.get("body") or "").strip()
     if not body:
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "Reply body cannot be empty")
-    author_override = arguments.get("author_id")
-    author_id = None
+    # The caller cannot choose the author, or the shared secret could be used
+    # to write replies in anyone's name.
     if principal:
         author_id = principal.user_id
-    elif author_override not in (None, ""):
-        try:
-            author_id = int(author_override)
-        except (TypeError, ValueError):
-            raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "author_id must be an integer")
     elif settings.get("system_user_id") not in (None, ""):
         author_id = int(settings["system_user_id"])
     else:
         raise ChatGPTMCPError(
             status.HTTP_400_BAD_REQUEST,
-            "A system_user_id must be configured for automated replies or author_id provided",
+            "Choose a system user for the ChatGPT MCP module before posting replies",
         )
     ticket, reply = await access.create_reply(
         principal,
@@ -354,7 +352,7 @@ async def _execute_tool(
 async def handle_rpc_request(body: Mapping[str, Any], authorization_header: str | None) -> dict[str, Any]:
     if not isinstance(body, Mapping):
         raise ChatGPTMCPError(status.HTTP_400_BAD_REQUEST, "Request body must be a JSON object")
-    token = _resolve_token(body, authorization_header)
+    token = _resolve_token(authorization_header)
     settings = await _load_settings()
     try:
         principal = await access.sign_in(token, settings["secret_hash"])
