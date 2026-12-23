@@ -19,6 +19,7 @@ from app.schemas.service_status import (
     ServiceStatusUpdateStatusRequest,
 )
 from app.security.session import session_manager
+from app.services import audit as audit_service
 from app.services import company_access
 from app.services import service_status as service_status_service
 
@@ -203,6 +204,7 @@ async def delete_service(
 async def update_service_status(
     service_id: int,
     payload: ServiceStatusUpdateStatusRequest,
+    request: Request,
     actor: dict[str, Any] = Depends(_get_status_update_actor),
 ) -> ServiceStatusResponse:
     updated_by = None
@@ -247,6 +249,17 @@ async def update_service_status(
         ) from exc
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found")
+    await audit_service.record(
+        action="service_status.status.update",
+        request=request,
+        user_id=updated_by,
+        entity_type="service_status",
+        entity_id=service_id,
+        metadata={
+            "status": updated.get("status"),
+            "status_message": updated.get("status_message"),
+        },
+    )
     return _serialize_service(updated)
 
 

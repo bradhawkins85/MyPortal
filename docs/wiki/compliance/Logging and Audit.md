@@ -148,6 +148,11 @@ What the helper does for you:
   impersonated user and `impersonator_user_id` is the administrator. It is
   written to the database row and the disk audit line, returned by
   `GET /audit-logs`, and can be filtered with `?impersonator_user_id=`.
+- **API keys** — when an API key made the request, its ID is stored as
+  `api_key_id` in the metadata and its prefix in `api_key`. Pass `request` and
+  the helper adds both; do not add `api_key_id` to `metadata` yourself, because
+  redaction masks it. Every endpoint that lets an API key change something must
+  record an audit entry.
 - **Failure isolation** — if the database write fails the user request is
   not affected; the failure is logged to disk for investigation.
 
@@ -161,6 +166,8 @@ following are in use today; please reuse them when adding new audit calls:
 | Users | `user.create`, `user.update`, `user.delete` |
 | Companies | `company.create`, `company.update`, `company.delete`, `company.archive`, `company.unarchive` |
 | Tickets | `ticket.create`, `ticket.update`, `ticket.status_change`, `ticket.assign`, `ticket.reply`, `ticket.delete`, `ticket.watcher.add`, `ticket.watcher.remove` |
+| Staff | `staff.create`, `staff.update`, `staff.delete`, `staff.phone_number.create`, `staff.phone_number.update`, `staff.phone_number.delete` |
+| API key integrations | `sms.receive`, `tray.trmm.link`, `tray.build.claim`, `tray.build.upload`, `tray.build.complete`, `tray.build.fail`, `service_status.status.update`, `bcp.incident.start` |
 | Billing | `invoice.create`, `invoice.update`, `invoice.delete` |
 | Knowledge base | `knowledge_base.article.create`, `knowledge_base.article.update`, `knowledge_base.article.delete` |
 | Automations | `automation.create`, `automation.update`, `automation.enable`, `automation.disable`, `automation.delete` |

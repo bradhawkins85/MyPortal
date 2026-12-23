@@ -3341,6 +3341,13 @@ async def webhook_start_incident(request: Request):
         author_id=None,
         initials="SYS",
     )
+    await audit.record(
+        action="bcp.incident.start",
+        request=request,
+        entity_type="bcp_incident",
+        entity_id=int(incident["id"]),
+        metadata={"company_id": company_id, "plan_id": plan["id"], "origin": str(source)[:100]},
+    )
     
     # TODO: Send portal alert to distribution list
     # This would require implementing a notification/alert system

@@ -91,6 +91,7 @@ def test_trmm_sync_endpoint_links_enrolled_device(monkeypatch):
         )
         sync = AsyncMock(return_value=42)
         monkeypatch.setattr(tray_routes.asset_importer, "sync_tactical_agent", sync)
+        monkeypatch.setattr(tray_routes.audit_service, "record", AsyncMock())
 
         response = await tray_routes.sync_trmm_agent(
             TrayTRMMSyncRequest(
@@ -98,6 +99,7 @@ def test_trmm_sync_endpoint_links_enrolled_device(monkeypatch):
                 tray_agent_id=" tray-1 ",
                 create_asset_if_missing=True,
             ),
+            None,
             {"id": 3},
         )
 

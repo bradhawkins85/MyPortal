@@ -105,6 +105,17 @@ def _resolve_impersonator(request: Request | None, user_id: int | None) -> int |
     return impersonation[0]
 
 
+def _resolve_api_key(request: Request | None) -> tuple[int | None, str | None]:
+    """Return the ID and label of the API key that signed ``request``, if any."""
+
+    state = getattr(request, "state", None)
+    key_id = getattr(state, "api_key_id", None)
+    if not isinstance(key_id, int):
+        return None, None
+    label = getattr(state, "api_key_label", None)
+    return key_id, str(label) if label else f"#{key_id}"
+
+
 async def log_action(
     *,
     action: str,
@@ -121,6 +132,12 @@ async def log_action(
     ip_address = _extract_ip(request)
     resolved_request_id = request_id or _extract_request_id(request)
     impersonator_user_id = _resolve_impersonator(request, user_id)
+    # Added here, after callers have redacted their metadata, because the
+    # redaction rules mask any field whose name contains "api_key".
+    api_key_id, api_key_label = _resolve_api_key(request)
+    if api_key_id is not None:
+        metadata = {**(metadata or {}), "api_key_id": api_key_id}
+        api_key = api_key or api_key_label
 
     # Log to database. Audit writes must never break the user request, so any
     # repository-level error is logged and swallowed here.
@@ -226,7 +243,9 @@ async def record(
     # identical user, integration, and unattended operations. Infer the common
     # cases, while requiring unattended callers to identify themselves.
     resolved_source: AuditSource = source or (
-        "api_key" if api_key else "ui" if request is not None else "background"
+        "api_key"
+        if api_key or _resolve_api_key(request)[0] is not None
+        else "ui" if request is not None else "background"
     )
     safe_metadata["source"] = resolved_source
     if actor:

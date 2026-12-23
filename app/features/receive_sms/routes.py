@@ -19,6 +19,7 @@ from app.repositories import sms_messages
 from app.repositories import tickets as tickets_repo
 from app.security import sms_crypto
 from app.security.sms_crypto import redact_number
+from app.services import audit as audit_service
 from app.services import ticket_attachments
 from app.services import ticket_sms
 from app.services import tickets as tickets_service
@@ -384,6 +385,14 @@ async def receive_sms(payload: ReceiveSMSPayload, request: Request, api_key_reco
         )
     )
     await _log_tasker_message(payload, message_text, sms_at, filed)
+    # Neither the message nor the sender's number belongs in the audit log.
+    await audit_service.record(
+        action="sms.receive",
+        request=request,
+        entity_type="ticket",
+        entity_id=filed.ticket_id,
+        metadata={"outcome": filed.action, "reply_id": filed.reply_id},
+    )
     return {"status": filed.action, "ticket_id": filed.ticket_id, "sms_date": filed.sms_day.isoformat()}
 
 

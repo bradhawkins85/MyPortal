@@ -1,0 +1,7 @@
+{
+  "guid": "cbf3dae5-0db5-46b0-8101-15732a2577ae",
+  "occurred_at": "2026-12-23T00:37Z",
+  "change_type": "Security",
+  "summary": "Every change made with an API key is now recorded in the audit log with the key's ID, including staff, phone number, service status and installer build changes.",
+  "content_hash": "098f38695cb64fb7d6ce3be079f34d4729d709b838c91ea7f51ec317ec6168f8"
+}

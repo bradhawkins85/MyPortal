@@ -327,7 +327,7 @@ async def test_complete_route_maps_state_errors(monkeypatch):
         builds, "complete_build", AsyncMock(side_effect=builds.BuildStateError("nope"))
     )
     with pytest.raises(HTTPException) as excinfo:
-        await deploy_routes.build_agent_complete(5, _api_key={})
+        await deploy_routes.build_agent_complete(5, None, _api_key={})
     assert excinfo.value.status_code == 409
 
 
@@ -425,7 +425,7 @@ async def test_artifact_part_beyond_stated_size_is_rejected(sqlite_db):
 
 
 @pytest.mark.anyio
-async def test_upload_route_accepts_parts(sqlite_db):
+async def test_upload_route_accepts_parts(sqlite_db, monkeypatch):
     build_id = await builds.queue_build(7)
     await builds.claim_next_build(PORTAL)
     request = SimpleNamespace(stream=lambda: _chunks(b"ab"))
@@ -435,8 +435,11 @@ async def test_upload_route_accepts_parts(sqlite_db):
     result = await deploy_routes.build_agent_upload(build_id, "msi", request, offset=0, total=4, _api_key={})
     assert result == {"status": "partial"}
     request = SimpleNamespace(stream=lambda: _chunks(b"cd"))
+    audit = AsyncMock()
+    monkeypatch.setattr(deploy_routes, "_audit_build_agent", audit)
     result = await deploy_routes.build_agent_upload(build_id, "msi", request, offset=2, total=4, _api_key={})
     assert result == {"status": "uploaded", "sha256": hashlib.sha256(b"abcd").hexdigest()}
+    audit.assert_awaited_once()  # once per file, not per part
 
 
 async def _add_active_link(conn, link_id: int) -> None:

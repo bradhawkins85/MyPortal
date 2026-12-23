@@ -408,6 +408,7 @@ async def enrol_device(
 )
 async def sync_trmm_agent(
     payload: TrayTRMMSyncRequest,
+    request: Request,
     api_key: dict = Depends(require_api_key),
 ) -> TrayTRMMSyncResponse:
     """Synchronise one agent without waiting for the scheduled TRMM import.
@@ -449,6 +450,13 @@ async def sync_trmm_agent(
         device_id=device.get("id"),
         asset_id=asset_id,
         trmm_agent_id=agent_id,
+    )
+    await audit_service.record(
+        action="tray.trmm.link",
+        request=request,
+        entity_type="tray_device",
+        entity_id=int(device["id"]),
+        metadata={"company_id": int(company_id), "asset_id": asset_id, "agent_id": agent_id},
     )
     return TrayTRMMSyncResponse(
         status="linked",
