@@ -604,7 +604,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         key = (finding["vendor"], finding["product"])
         group = groups.setdefault(key, {
             "vendor": key[0], "product": key[1], "names": set(), "versions": set(), "devices": {},
-            "companies": set(), "cves": {}, "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
+            "companies": set(), "cves": {}, "windows": False, "open": 0, "accepted": 0, "kev": 0, "max_score": 0.0,
         })
         group["names"].add(finding["software_name"])
         if finding.get("software_version"):
@@ -626,6 +626,7 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
         cve["devices"].add(_device_label(finding))
         if finding["status"] == "open":
             cve["status"] = "open"
+            group["windows"] = group["windows"] or str(finding.get("os") or "windows").lower() == "windows"
     result = []
     for key, group in groups.items():
         cves = sorted(group["cves"].values(), key=lambda item: (not item["kev"], -(item["score"] or 0), item["cve_id"]))
@@ -648,6 +649,8 @@ def group_by_software(findings: Sequence[Mapping[str, Any]], ranges: Mapping[tup
             "counts": counts,
             "worst": next((severity for severity in SEVERITIES if counts[severity]), "none"),
             "fix": fix_hint(matched_ranges),
+            # Patch policies reach Windows devices only.
+            "can_patch": group["windows"],
         })
     result.sort(key=lambda item: (item["open_count"] == 0, -item["kev_count"], -item["max_score"], item["name"].casefold()))
     return result

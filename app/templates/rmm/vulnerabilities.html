@@ -39,7 +39,7 @@
 
   {% if every_company %}
   <div class="alert alert--info admin-grid__full" role="status">
-    Showing vulnerable software across every company. To accept a risk or raise a ticket, <a href="/rmm/vulnerabilities">switch to one company</a>.
+    Showing vulnerable software across every company. You can create patch policies here. To accept a risk or raise a ticket, <a href="/rmm/vulnerabilities">switch to one company</a>.
   </div>
   {% endif %}
 
@@ -55,7 +55,7 @@
       <p class="card__subtitle">Third-party apps on {{ "every company's" if every_company else "this company's" }} devices with known CVEs, worst first. Updating the app fixes every CVE listed for it. Windows and Office are covered by Windows updates; Linux distribution packages are left out because distributions patch them without changing the version.</p>
     </div></div>
     {% if report.groups %}
-      <ul class="vuln-list" data-vuln-list>{% for group in report.groups %}{{ vuln_ui.software_card(group, severity_labels, can_edit=can_edit, csrf_token=csrf_token, show_companies=every_company) }}{% endfor %}</ul>
+      <ul class="vuln-list" data-vuln-list>{% for group in report.groups %}{{ vuln_ui.software_card(group, severity_labels, can_edit=can_edit, can_patch=can_patch, csrf_token=csrf_token, show_companies=every_company) }}{% endfor %}</ul>
       <p class="empty-state" data-vuln-no-results hidden>Nothing matches. Try another name or filter.</p>
     {% else %}
       <p class="empty-state">No known vulnerabilities in {{ "any company's" if every_company else "this company's" }} mapped software.{% if report.state.nvd_synced_at %} Last checked <span data-utc="{{ report.state.nvd_synced_at.isoformat() if report.state.nvd_synced_at.isoformat is defined else report.state.nvd_synced_at }}Z">{{ report.state.nvd_synced_at }}</span>.{% endif %}</p>

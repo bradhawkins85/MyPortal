@@ -1,0 +1,7 @@
+{
+  "guid": "d237901b-b188-49b2-a7a9-640dd2832cfd",
+  "occurred_at": "2026-12-23T01:48Z",
+  "change_type": "Feature",
+  "summary": "The Vulnerabilities page can open a ready-filled patch policy for each vulnerable app, which only takes effect once you save it.",
+  "content_hash": "3e62fea8412ec6ab9a9358d5f85a13a554d2c87edf2d8a51639d30c63e59e498"
+}
