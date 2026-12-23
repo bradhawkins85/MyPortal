@@ -845,17 +845,20 @@ class RewriteRequest(BaseModel):
 
 
 class TranslateRequest(BaseModel):
+    source: str = Field(default=ticket_writing.AUTO_DETECT, max_length=8)
     language: str = Field(default="en", max_length=8)
 
 
-async def _rewritten(ticket: Mapping[str, Any], text: str, change: str, language: str) -> JSONResponse:
+async def _rewritten(
+    ticket: Mapping[str, Any], text: str, change: str, language: str, source: str = ""
+) -> JSONResponse:
     try:
-        result = await ticket_writing.rewrite(ticket, text, change, language=language)
+        result = await ticket_writing.rewrite(ticket, text, change, language=language, source=source)
     except ticket_writing.WritingError as exc:
         return JSONResponse(
             {"detail": ticket_writing.MESSAGES[exc.code]}, status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
         )
-    return JSONResponse({"text": result["text"]})
+    return JSONResponse({"text": result["text"], "detected_language": result["detected_language"]})
 
 
 async def _ticket_for_technician(ticket_id: int, request: Request) -> Mapping[str, Any]:
@@ -879,13 +882,17 @@ async def admin_rewrite_ticket_text(ticket_id: int, request: Request, payload: R
 async def admin_translate_ticket_reply(
     ticket_id: int, reply_id: int, request: Request, payload: TranslateRequest
 ):
-    """Translate one message on the ticket; the ticket is not changed."""
+    """Translate one message on the ticket; the ticket is not changed.
+
+    ``source`` is a language code, or ``auto`` to have the language detected and
+    returned as ``detected_language``.
+    """
     ticket = await _ticket_for_technician(ticket_id, request)
     reply = await tickets_repo.get_reply_by_id(reply_id)
     if not reply or int(reply.get("ticket_id") or 0) != ticket_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
     text = modules_service._ai_prompt_ticket_text(reply.get("body"), limit=ticket_writing.MAX_TEXT)
-    return await _rewritten(ticket, text, "translate", payload.language)
+    return await _rewritten(ticket, text, "translate", payload.language, payload.source)
 
 
 @router.post("/admin/tickets/{ticket_id:int}/suggest-reply", response_class=JSONResponse)

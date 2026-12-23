@@ -1,9 +1,11 @@
 {#- Actions menu for one conversation entry.
     Expects: ticket, reply, history_view ('admin' or 'portal'),
-    show_time_actions (Edit entry and billable toggles), show_resolution_actions. -#}
+    show_time_actions (Edit entry and billable toggles), show_resolution_actions,
+    show_translate (optional; the page must include tickets/_translate_modal.html). -#}
 {%- set _show_billable = show_time_actions and not reply.is_split_hidden and not ticket.xero_invoice_number -%}
 {%- set _show_edit = show_time_actions and not reply.is_split_hidden -%}
-{%- if _show_edit or _show_billable or show_resolution_actions or is_super_admin -%}
+{%- set _show_translate = show_translate | default(false) -%}
+{%- if _show_edit or _show_billable or _show_translate or show_resolution_actions or is_super_admin -%}
 <details class="timeline-menu" data-floating-menu data-history-menu>
   <summary class="button button--ghost button--icon timeline-menu__toggle" aria-label="Actions for this entry" title="Actions">
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
@@ -20,6 +22,16 @@
         aria-controls="reply-time-modal"
         aria-haspopup="dialog"
       >Edit entry</button>
+    {% endif %}
+    {% if _show_translate %}
+      <button
+        type="button"
+        class="dropdown__item"
+        role="menuitem"
+        data-reply-translate
+        aria-controls="ticket-translate-modal"
+        aria-haspopup="dialog"
+      >Translate…</button>
     {% endif %}
     {% if _show_billable %}
       <form action="/admin/tickets/{{ ticket.id }}/replies/{{ reply.id }}/billable" method="post" class="timeline-menu__form">
