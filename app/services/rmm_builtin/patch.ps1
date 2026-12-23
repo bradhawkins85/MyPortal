@@ -200,14 +200,16 @@ try {
     # Scheduled application policies may opt out of the gate individually; Windows
     # updates and other apps in the same run still wait for the restart. A staged
     # feature update always holds every change until its restart completes.
+    # Microsoft Store apps never need a restart, so only a feature update holds them.
+    $storeApps = @($plan.store_apps | Where-Object { $_ })
     $gateClosed = $pendingReboot -and -not $ignorePendingReboots
     $appsPastGate = $gateClosed -and -not $pendingFeature -and -not $plan.manual_apps -and
-        @($plan.apps | Where-Object { $_.ignore_pending_reboots -eq $true }).Count -gt 0
+        (@($plan.apps | Where-Object { $_.ignore_pending_reboots -eq $true }).Count -gt 0 -or $storeApps.Count -gt 0)
     if ($gateClosed -and -not $appsPastGate) {
         if ($pendingFeature) { Write-Output "Installation deferred while the staged feature update awaits a restart: $($pendingFeature.title)" }
         else { Write-Output 'Installation deferred: a restart is already pending.' }
     } else {
-        if ($gateClosed) { Write-Output 'A restart is already pending: only applications set to ignore pending reboots will be patched.' }
+        if ($gateClosed) { Write-Output 'A restart is already pending: only Microsoft Store apps and applications set to ignore pending reboots will be patched.' }
         elseif ($pendingReboot) { Write-Output 'Proceeding despite a pending restart as requested.' }
         if ($plan.windows -and -not $gateClosed) {
             try {
@@ -390,6 +392,13 @@ try {
                     Run-ChocolateyPackage $chocoArgs
                 } catch { $failed = $true; Write-Output "Application patch error: $_" }
             }
+        }
+        if ($storeApps.Count -gt 0) {
+            try {
+                $storeDeadline = (Get-Date).AddMinutes(20)
+                if ($storeDeadline -gt $idleDeadline) { $storeDeadline = $idleDeadline }
+                Update-MyPortalStoreApps $storeApps $storeDeadline
+            } catch { $failed = $true; Write-Output "Microsoft Store update error: $_" }
         }
         if ($featureStep) {
             try {

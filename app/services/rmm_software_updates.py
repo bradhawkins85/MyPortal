@@ -27,7 +27,7 @@ async def upgrade_for(agent: dict, name: str) -> dict | None:
     if not _windows(agent):
         return None
     installed = [item for item in await inventory_repo.list_software(int(agent['id']))
-                 if item['name'] == name and item.get('source') != 'user']
+                 if item['name'] == name and item.get('source') not in {'user', 'store'}]
     if len(installed) != 1:
         return None
     package = await catalog.match(name)
@@ -111,7 +111,7 @@ async def plan_apps(agent: dict, ids: list[str], mode: str) -> list[dict]:
     an upgrade or uninstall applies.
     """
     installed = [item['name'] for item in await inventory_repo.list_software(int(agent['id']))
-                 if item.get('source') != 'user']
+                 if item.get('source') not in {'user', 'store'}]
     apps = []
     for package_id in ids:
         stored = await catalog_repo.get_package(package_id)

@@ -36,7 +36,7 @@ def wire(monkeypatch):
 
         queued = []
 
-        async def queue(agent):
+        async def queue(agent, *, expires_at):
             queued.append(agent["id"])
             return 900
 
@@ -207,7 +207,7 @@ async def test_convert_now_restarts_the_conversion_and_queues_it(sqlite_db, monk
     await real_repo.mark_retry(agent_id, next_attempt_at=NOW + timedelta(hours=8), error="failed", count_attempt=True)
     queued = []
 
-    async def queue(row):
+    async def queue(row, *, expires_at):
         queued.append(row["id"])
         return 4242
 
@@ -270,3 +270,115 @@ def test_installations_page_renders_rows_and_actions():
 def test_remote_control_page_links_to_installations():
     template = (ROOT / "app/templates/rmm/remote_control.html").read_text()
     assert "/rmm/remote-control/rustdesk-installs" in template
+
+
+# --- Convert to Chocolatey on the asset page --------------------------------
+
+
+async def _asset_page(sqlite_db, monkeypatch, *, software="RustDesk", os_name="windows"):
+    from unittest.mock import AsyncMock
+
+    from app.core.config import get_settings
+    from app.features.rmm import remote_control_routes, routes
+
+    await _conversion_table(sqlite_db, monkeypatch)
+    monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "")
+    agent, _ = await _enrol(None, tray_id=5, asset_id=10, uid="agent-uid-0001", os_name=os_name)
+    await sqlite_db.execute("INSERT INTO rmm_device_software (agent_id, name) VALUES (%s, %s)", (agent["agent_id"], software))
+    context = AsyncMock(return_value=({"id": None}, {}, 1, True))
+    monkeypatch.setattr(remote_control_routes, "_context", context)
+    audit = AsyncMock()
+    monkeypatch.setattr(remote_control_routes.audit_service, "record", audit)
+    monkeypatch.setattr(routes.rmm_remote_control, "enabled_providers",
+                        AsyncMock(return_value=[{"provider": "rustdesk", "label": "RustDesk"}]))
+    return agent["agent_id"], remote_control_routes, routes, context, audit
+
+
+@pytest.mark.anyio
+async def test_asset_page_offers_conversion_until_rustdesk_comes_from_chocolatey(sqlite_db, monkeypatch):
+    agent_id, _api, routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
+    assert (await routes.asset_rmm_context(1, 10, can_run=True))["rustdesk_convert"] is True
+    assert (await routes.asset_rmm_context(1, 10, can_run=False))["rustdesk_convert"] is False
+    await real_repo.request_now([agent_id], NOW)
+    await real_repo.mark_done(agent_id, "converted")
+    assert (await routes.asset_rmm_context(1, 10, can_run=True))["rustdesk_convert"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("software,os_name", [("Notepad++", "windows"), ("RustDesk", "macos")])
+async def test_asset_without_a_windows_rustdesk_install_cannot_be_converted(sqlite_db, monkeypatch, software, os_name):
+    _id, api, routes, _context, audit = await _asset_page(sqlite_db, monkeypatch, software=software, os_name=os_name)
+    assert (await routes.asset_rmm_context(1, 10, can_run=True))["rustdesk_convert"] is False
+    assert (await api.convert_asset_rustdesk(10, None)).status_code == 400
+    audit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_conversion_is_not_offered_while_the_legacy_installer_is_configured(sqlite_db, monkeypatch):
+    from app.core.config import get_settings
+
+    _id, api, routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
+    monkeypatch.setattr(get_settings(), "rustdesk_installer_url", "https://downloads.example.com/rustdesk.exe")
+    assert (await routes.asset_rmm_context(1, 10, can_run=True))["rustdesk_convert"] is False
+    response = await api.convert_asset_rustdesk(10, None)
+    assert response.status_code == 400 and b"RUSTDESK_INSTALLER_URL" in response.body
+
+
+@pytest.mark.anyio
+async def test_convert_api_runs_the_built_in_script_once_and_is_audited(sqlite_db, monkeypatch):
+    agent_id, api, _routes, context, audit = await _asset_page(sqlite_db, monkeypatch)
+    result = await api.convert_asset_rustdesk(10, None)
+    run = await conversion.rmm_repo.get_run(result["run_id"])
+    assert (run["agent_id"], run["run_source"]) == (agent_id, conversion.RUN_SOURCE)
+    assert context.await_args.kwargs == {"write": True, "api": True, "asset_id": 10}
+    recorded = audit.await_args.kwargs
+    assert (recorded["action"], recorded["entity_type"], recorded["entity_id"]) == ("rmm.remote_control.rustdesk_convert", "asset", 10)
+    # Already converting: nothing more is queued.
+    assert (await api.convert_asset_rustdesk(10, None)).status_code == 400
+    assert audit.await_count == 1
+
+
+@pytest.mark.anyio
+async def test_convert_api_queues_behind_other_scripts_like_any_run(sqlite_db, monkeypatch):
+    from app.services import rmm_tray_repair
+
+    agent_id, api, _routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
+    agent = await conversion.rmm_repo.get_agent(agent_id)
+    first = await rmm_tray_repair.queue_repair(agent=agent, requested_by_user_id=None)
+    result = await api.convert_asset_rustdesk(10, None)
+    run = await conversion.rmm_repo.get_run(result["run_id"])
+    # It waits its turn, however long the scripts before it take.
+    assert run["status"] == "queued" and run["expires_at"] is None
+    assert [job["id"] for job in await conversion.rmm_scripts.claim_jobs(agent)] == [first]
+
+
+@pytest.mark.anyio
+async def test_convert_api_waits_for_an_open_rustdesk_session(sqlite_db, monkeypatch):
+    _id, api, _routes, _context, _audit = await _asset_page(sqlite_db, monkeypatch)
+
+    async def live(asset_id, now=None): return True
+
+    monkeypatch.setattr(real_repo, "asset_has_live_session", live)
+    result = await api.convert_asset_rustdesk(10, None)
+    assert result["run_id"] is None and "RustDesk session" in result["message"]
+
+
+@pytest.mark.anyio
+async def test_convert_api_needs_an_agent_in_the_assets_company(sqlite_db, monkeypatch):
+    from fastapi import HTTPException
+
+    _id, api, _routes, context, _audit = await _asset_page(sqlite_db, monkeypatch)
+    with pytest.raises(HTTPException) as exc:
+        await api.convert_asset_rustdesk(99, None)
+    assert exc.value.status_code == 404
+    context.return_value = ({"id": None}, {}, 2, True)
+    with pytest.raises(HTTPException) as exc:
+        await api.convert_asset_rustdesk(10, None)
+    assert exc.value.status_code == 404
+
+
+def test_asset_page_loads_the_conversion_script():
+    source = (ROOT / "app/templates/assets/detail.html").read_text()
+    assert "{% if rmm.rustdesk_convert %}<script src=\"{{ static_url('/static/js/rmm_rustdesk_convert.js') }}\"" in source
+    script = (ROOT / "app/static/js/rmm_rustdesk_convert.js").read_text()
+    assert "/rustdesk-convert" in script and "data-rmm-rustdesk-convert" in script

@@ -95,6 +95,8 @@
     Staff workflow
   {%- elif run.run_source == 'tray_repair' -%}
     Tray agent repair{% if run.requested_by_email %} <span class="text-muted">({{ run.requested_by_email }})</span>{% endif %}
+  {%- elif run.run_source == 'rustdesk_choco' -%}
+    RustDesk to Chocolatey
   {%- elif run.run_source == 'agent_uninstall' -%}
     Agent uninstall{% if run.requested_by_email %} <span class="text-muted">({{ run.requested_by_email }})</span>{% endif %}
   {%- elif run.run_source == 'offboarding' -%}

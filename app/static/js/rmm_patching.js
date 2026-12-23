@@ -84,6 +84,12 @@
     form.querySelector('[name="package_id"]').value = app.package_id;
     form.querySelector('[name="display_name"]').value = app.display_name || app.title;
   });
+  // Choosing a Store app found on devices also fills in its name.
+  const storePackage = form.querySelector('[data-store-package]');
+  storePackage.addEventListener('change', () => {
+    const chosen = Array.from(storePackage.list ? storePackage.list.options : []).find((option) => option.value === storePackage.value);
+    if (chosen) form.querySelector('[data-store-name]').value = chosen.dataset.name;
+  });
   const mode = form.querySelector('[name="target_mode"]');
   const input = form.querySelector('[name="target_rules"]');
   const field = form.querySelector('[data-rmm-rules-field]');
@@ -127,6 +133,7 @@
   const kind = form.querySelector('[name="kind"]');
   function updateKind() {
     form.querySelector('[data-patch-app]').hidden = kind.value !== 'chocolatey';
+    form.querySelector('[data-patch-store]').hidden = kind.value !== 'store';
     form.querySelector('[data-patch-windows]').hidden = kind.value !== 'windows';
   }
   let catalogLoaded = false;

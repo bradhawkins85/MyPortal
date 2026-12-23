@@ -1,0 +1,7 @@
+{
+  "guid": "2697fa57-cb88-41d4-9905-9b17296ddbf5",
+  "occurred_at": "2026-12-23T02:34Z",
+  "change_type": "Feature",
+  "summary": "Technicians can now move a device's RustDesk install to Chocolatey from the RustDesk menu on its asset page.",
+  "content_hash": "9abb2ad2347d88a8005443464b87dabd943fd3904a7418a6db801b4c26c8ae4b"
+}

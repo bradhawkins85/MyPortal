@@ -130,3 +130,15 @@ def test_each_remote_tool_gets_its_own_submenu(header):
     assert toggles == ["RustDesk", "MeshCentral"]
     ids = re.findall(r'id="(asset-detail-actions-sub-\d+)"', menu)
     assert len(ids) == len(set(ids)) == 2
+
+
+def test_rustdesk_submenu_offers_chocolatey_conversion_only_for_legacy_installs(header):
+    providers = [{"provider": "meshcentral", "label": "MeshCentral"}, {"provider": "rustdesk", "label": "RustDesk"}]
+    menu = header.render(**_values(remote_control=providers, rustdesk_convert=True)).split('id="asset-detail-actions"', 1)[1]
+    mesh, rustdesk = (part.split("</div>", 1)[0] for part in menu.split("data-header-submenu-panel")[1:])
+    assert 'data-rmm-rustdesk-convert="10"' in rustdesk and "<span>Convert to Chocolatey</span>" in rustdesk
+    assert "data-rmm-rustdesk-convert" not in mesh
+
+    for values in (_values(rustdesk_convert=False), _values(), _values(agent=None, rustdesk_convert=True),
+                   {**_values(rustdesk_convert=True), "customer_safe": True}):
+        assert "data-rmm-rustdesk-convert" not in header.render(**values)

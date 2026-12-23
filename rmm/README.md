@@ -152,7 +152,8 @@ restart or stop the service. See `internal/checks` and
 Every platform also sends a hardware and software inventory: once shortly after
 the service starts, then whenever `GET /api/rmm/agent/inventory/config` says one
 is due (daily, or when a technician presses **Refresh now** on the asset page).
-See `internal/inventory` and `docs/wiki/administration/RMM Inventory.md`.
+See `internal/inventory` and `docs/wiki/administration/RMM Inventory.md`. On Windows,
+Microsoft Store apps are sent with the source `store` and their `package_family`.
 
 ## Disk health and certificates
 

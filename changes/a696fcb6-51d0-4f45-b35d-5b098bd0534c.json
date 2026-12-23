@@ -1,0 +1,7 @@
+{
+  "guid": "a696fcb6-51d0-4f45-b35d-5b098bd0534c",
+  "occurred_at": "2026-12-23T03:02Z",
+  "change_type": "Fix",
+  "summary": "Convert to Chocolatey now joins a device's script queue when other scripts are already waiting, instead of being put off until later.",
+  "content_hash": "90fcbf5a66cfbf7077a1591ae4a507bfe4525da85d2790f29c7722015a36eca3"
+}

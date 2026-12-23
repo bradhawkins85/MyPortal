@@ -24,6 +24,8 @@ const windowsOutput = `{"manufacturer":"Dell Inc.","model":"Latitude 7440","doma
             {"name":"Zoom Workplace","version":"6.2","publisher":"Zoom","install_date":"","scope":"user"},
             {"name":"Google Chrome","version":"129.0.6668.90","publisher":"Google LLC","install_date":"","scope":"machine"},
             {"name":"  ","version":"1","publisher":null,"install_date":null,"scope":"machine"}],
+"store":[{"name":"PowerShell","version":"7.4.1.0","publisher":"Microsoft Corporation","package_family":"Microsoft.PowerShell_8wekyb3d8bbwe"},
+         {"name":"Google Chrome","version":"129.0.6668.90","publisher":"","package_family":"Example.Chrome_8wekyb3d8bbwe"},null],
 "errors":["gpus: Access denied"]}`
 
 func TestApplyWindows(t *testing.T) {
@@ -56,8 +58,19 @@ func TestApplyWindows(t *testing.T) {
 	if len(s.GPUs) != 1 || len(s.Network) != 1 || s.Network[0].MAC != "aa:bb:cc:dd:ee:ff" || len(s.Network[0].Addresses) != 1 {
 		t.Fatalf("gpus/network: %+v %+v", s.GPUs, s.Network)
 	}
-	if len(s.Software) != 2 || s.Software[0].Name != "Google Chrome" || s.Software[0].InstallDate != "2024-10-01" || s.Software[1].Source != "user" {
-		t.Fatalf("software: %+v", s.Software)
+	var programs, store []Program
+	for _, p := range s.Software {
+		if p.Source == SourceStore {
+			store = append(store, p)
+		} else {
+			programs = append(programs, p)
+		}
+	}
+	if len(programs) != 2 || programs[0].Name != "Google Chrome" || programs[0].InstallDate != "2024-10-01" || programs[1].Source != "user" {
+		t.Fatalf("software: %+v", programs)
+	}
+	if len(store) != 2 || store[1].Name != "PowerShell" || store[1].PackageFamily != "Microsoft.PowerShell_8wekyb3d8bbwe" {
+		t.Fatalf("store apps: %+v", store)
 	}
 	if len(s.Errors) != 1 {
 		t.Fatalf("errors: %v", s.Errors)

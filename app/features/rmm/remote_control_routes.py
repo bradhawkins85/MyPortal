@@ -11,6 +11,8 @@
   MeshCentral, ``open_url`` is where MeshCentral opens while the script runs
 * ``GET /api/rmm/remote-sessions/{id}`` the session's progress and, once the
   script has reported back, its launch link (the technician who started it)
+* ``POST /api/rmm/assets/{id}/rustdesk-convert`` move one device to Chocolatey
+  now, from the RustDesk menu on its asset page
 
 Agent side (``Authorization: Bearer`` token):
 
@@ -31,6 +33,7 @@ from pydantic import BaseModel, Field
 from app.repositories import assets as assets_repo
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_remote_control as remote_repo
+from app.repositories import rmm_rustdesk_conversions as conversions_repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
 from app.services import rmm_remote_control as remote_control
@@ -124,7 +127,7 @@ async def convert_installs(request: Request):
     queued, skipped = len(result["queued"]), len(result["skipped"])
     if not queued:
         return flash_redirect(INSTALLS_PATH, "No device could be converted: only active Windows devices that are not already converting can be.", "error")
-    message = f"Moving {queued} device{'' if queued == 1 else 's'} to Chocolatey. Devices that are offline or in use are tried again later."
+    message = f"Moving {queued} device{'' if queued == 1 else 's'} to Chocolatey. Each waits behind the scripts already queued on it; devices with a RustDesk session open are tried again later."
     if skipped:
         message += f" {skipped} skipped: not an active Windows device or already converting."
     return flash_redirect(INSTALLS_PATH, message, "success")
@@ -212,6 +215,43 @@ async def start_session(asset_id: int, payload: StartRequest, request: Request):
         metadata={"provider": payload.provider, "mode": payload.mode, "session_id": session["id"], "run_id": session.get("run_id")},
     )
     return {"session": session}
+
+
+@router.post("/api/rmm/assets/{asset_id:int}/rustdesk-convert", summary="Move a device's RustDesk install to Chocolatey")
+async def convert_asset_rustdesk(asset_id: int, request: Request):
+    """Run the built-in RustDesk to Chocolatey script on a device.
+
+    The run waits behind the device's other scripts. ``run_id`` is null when it
+    could not be queued, such as while a RustDesk session is open; ``message``
+    then says why, and the conversion is tried again later.
+    """
+
+    user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
+    agent = await rmm_repo.get_asset_agent(asset_id)
+    if not agent or int(agent.get("company_id") or 0) != int(company_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No RMM agent is installed on this device.")
+    blocked = rustdesk_conversion.conversion_blocked_reason()
+    if blocked:
+        return JSONResponse({"detail": blocked}, status_code=400)
+    agent_id = int(agent["id"])
+    queued = await rustdesk_conversion.can_convert(agent) and (await rustdesk_conversion.convert_now([agent_id]))["queued"]
+    if not queued:
+        return JSONResponse(
+            {"detail": "RustDesk on this device is already converting, already comes from Chocolatey, or is not installed."},
+            status_code=400,
+        )
+    state = await conversions_repo.get(agent_id) or {}
+    run_id = int(state["last_run_id"]) if state.get("status") == "running" and state.get("last_run_id") else None
+    await audit_service.record(
+        action="rmm.remote_control.rustdesk_convert",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="asset",
+        entity_id=asset_id,
+        metadata={"company_id": company_id, "run_id": run_id},
+    )
+    message = None if run_id else (state.get("last_error") or "The conversion could not start yet; it is tried again later.")
+    return {"run_id": run_id, "message": message}
 
 
 @router.get("/api/rmm/remote-sessions/{session_id:int}", summary="Check a remote control session")

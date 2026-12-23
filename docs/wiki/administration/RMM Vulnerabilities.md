@@ -18,11 +18,27 @@ from the US National Vulnerability Database (NVD) and CISA's *Known Exploited Vu
 - Each asset page has a **Vulnerabilities** section for that device.
 - Super admins can choose **Actions ▾ > Every company** (`/rmm/vulnerabilities?scope=all`) to list
   vulnerable software across every company. Each card then names the companies affected and each
-  device's company, and a **Companies affected** counter is added. This view is read only: switch
-  back with **This company only** to accept a risk or raise a ticket.
+  device's company, and a **Companies affected** counter is added. You can create patch
+  policies here; switch back with **This company only** to accept a risk or raise a ticket.
 
 ## Acting on it
 
+Each app's **⋯** menu, at the top right of its card, holds its actions; you don't need to open the
+card. **Accept risk** for a single CVE is beside that CVE inside the card.
+
+- **Create patch policy** opens the patch policy editor with a draft
+  application policy for that app. It runs daily at 13:30 over a 3 hour deployment window, ignores
+  pending reboots and checksums, and targets Windows devices that have the app installed with open
+  vulnerabilities. Super admins start with a policy for **Every company**; other technicians with
+  one for the current company. Check the Chocolatey package ID, installed name and devices: the
+  policy is not saved, and nothing is patched, until you select **Save policy**. The action needs
+  write access and is not offered for apps found only on macOS or Linux.
+  - Apps installed from the Microsoft Store are labelled **Microsoft Store** and offer **Create
+    patch policy (Microsoft Store)** instead of **(Chocolatey)**. When some installs come from the
+    Store and others don't, both are offered: create one policy for each.
+  - Store installs are only recognised on devices whose RMM agent reports Store apps (see
+    [RMM Inventory](RMM%20Inventory.md)). Until such a device sends its next inventory, its apps
+    are treated as desktop installs.
 - **Raise a ticket** opens a ticket for the company with the app, affected devices (linked to the
   ticket), the fix and the worst CVEs. Priority is high when a CVE is exploited or critical.
 - **Accept risk** on one CVE, or **Accept risk for all its CVEs**, records why (for example, the app

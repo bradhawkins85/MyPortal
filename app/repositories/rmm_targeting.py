@@ -324,7 +324,7 @@ async def contexts_for_agents(agents: list[dict[str, Any]]) -> dict[int, dict[st
             system_installs: dict[int, dict[str, list[str]]] = {agent_id: {} for agent_id in known_ids}
             for row in rows or []:
                 agent_id, name = int(row["agent_id"]), str(row["name"])
-                if row.get("source") != "user":
+                if row.get("source") not in {"user", "store"}:
                     system_installs[agent_id].setdefault(name, []).append(str(row.get("version") or ""))
                 if name not in software[agent_id]:
                     software[agent_id].append(name)

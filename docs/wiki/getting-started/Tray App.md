@@ -111,6 +111,12 @@ use WebSocket wakeups instead of a 15-second REST poll; a 1–2 hour fallback
 poll recovers missed wakeups. Startup, explicit configuration changes, and manual
 refreshes can update the tray sooner than its automatic six-hour interval.
 
+After a computer restarts, the tray service can start before Windows Defender.
+For the first 10 minutes it re-checks any antivirus, real-time or tamper
+protection that reads as off once a minute, and reports it as off only if it
+stays off. A genuine problem is therefore reported up to about 10 minutes after
+a restart. Update the tray agent to receive this change.
+
 Technicians with permission to run RMM scripts can choose **Check in now** in
 the asset editor. It queues an audited task that performs device facts, thermal
 status, hardware/software inventory, configured checks, and Windows event logs

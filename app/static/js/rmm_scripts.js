@@ -1099,6 +1099,8 @@
       source = ' · command' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'tray_repair') {
       source = ' · tray agent repair' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
+    } else if (run.run_source === 'rustdesk_choco') {
+      source = ' · RustDesk to Chocolatey';
     } else if (run.run_source === 'agent_uninstall') {
       source = ' · agent uninstall' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'offboarding') {

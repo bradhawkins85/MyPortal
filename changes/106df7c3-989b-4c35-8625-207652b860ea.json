@@ -1,0 +1,7 @@
+{
+  "guid": "106df7c3-989b-4c35-8625-207652b860ea",
+  "occurred_at": "2026-12-23T02:09Z",
+  "change_type": "Improvement",
+  "summary": "Actions for each app on the Vulnerabilities page are now in a menu at the top of its entry, so you no longer scroll to the bottom to use them.",
+  "content_hash": "a1f127d2a763c184441ad4fda0dcd135a1ee52f94c4814aceeb8409734645c3b"
+}
