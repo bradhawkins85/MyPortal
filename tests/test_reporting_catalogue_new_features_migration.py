@@ -6,10 +6,10 @@ from pathlib import Path
 
 from app.core.database import Database
 from app.services.reporting import (
-    _SENSITIVE_COLUMN_PATTERN,
     uses_company_context,
     validate_select_query,
 )
+from app.services.reporting_secrets import SENSITIVE_COLUMN_PATTERN
 
 
 MIGRATION = (
@@ -76,7 +76,7 @@ def test_catalogue_queries_never_alias_columns_that_reporting_redacts():
     for slug, *_rest in _entries():
         query = _rest[2]
         for alias in re.findall(r"\bAS (\w+)", query):
-            assert not _SENSITIVE_COLUMN_PATTERN.search(alias), (slug, alias)
+            assert not SENSITIVE_COLUMN_PATTERN.search(alias), (slug, alias)
 
 
 def test_company_report_sections_and_widgets_are_scoped_to_the_current_company():

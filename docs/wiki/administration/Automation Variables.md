@@ -182,7 +182,7 @@ Managed endpoints:
 {{ report.managed-endpoints.list }}
 ```
 
-Security notes: report SQL is still validated as a single read-only `SELECT`/`WITH` query, dangerous SQL keywords are rejected, result rows are capped for `.list`, and sensitive column names such as password, token, secret, API key, credential, or encrypted values are redacted.
+Security notes: report SQL is still validated as a single read-only `SELECT`/`WITH` query, dangerous SQL keywords are rejected, result rows are capped for `.list`, and sensitive column names such as password, token, secret, API key, credential, or encrypted values are redacted. A report that renames, compares or sorts by such a column is refused, and its variable is left empty (`0` for `.count`).
 
 ### Conditional logic
 

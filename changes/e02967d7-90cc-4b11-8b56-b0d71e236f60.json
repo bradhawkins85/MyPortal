@@ -1,0 +1,7 @@
+{
+  "guid": "e02967d7-90cc-4b11-8b56-b0d71e236f60",
+  "occurred_at": "2026-12-23T00:51Z",
+  "change_type": "Security",
+  "summary": "Reports can no longer reveal a password hash, token or other stored secret by renaming the column. Such reports show a message explaining what to change.",
+  "content_hash": "bd019dd0411042e9b079ff4cd93c382b29008af22e4dbeba83fe46f697102e90"
+}
