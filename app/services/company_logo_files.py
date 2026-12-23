@@ -27,6 +27,9 @@ MAX_BYTES = 5 * 1024 * 1024
 _MAX_PIXELS = 40_000_000
 _MIN_EDGE = 16
 _FORMATS = ("PNG", "JPEG", "WEBP")
+# Websites also use these for their icons.
+_WEBSITE_FORMATS = (*_FORMATS, "ICO", "GIF")
+_MAX_ICO_EDGE = 1024
 _TALK_PICTURE_SIZE = (300, 300)
 _UNSUPPORTED = "Unsupported or invalid image. Use a PNG, JPEG or WebP file."
 
@@ -50,7 +53,9 @@ def _refuse_cut_off(data: bytes) -> None:
     WeasyPrint tells Pillow, for the whole process, to accept images whose end
     is missing, so decoding alone does not notice.
     """
-    with Image.open(BytesIO(data), formats=_FORMATS) as source:
+    with Image.open(BytesIO(data), formats=_WEBSITE_FORMATS) as source:
+        if source.format in ("ICO", "GIF"):
+            return
         is_png = source.format == "PNG"
         is_webp = source.format == "WEBP"
         source.verify()  # reads a PNG to its last chunk; does little for the others
@@ -64,9 +69,30 @@ def _refuse_cut_off(data: bytes) -> None:
         raise ValueError("The image is incomplete")
 
 
-def _decode(data: bytes) -> Image.Image:
+def _refuse_oversized_ico(data: bytes) -> None:
+    """Raise when an ``.ico`` holds a huge image: Pillow unpacks it on opening."""
+    if data[:4] != b"\x00\x00\x01\x00":
+        return
+    for index in range(int.from_bytes(data[4:6], "little")):
+        entry = data[6 + index * 16 : 22 + index * 16]
+        start = int.from_bytes(entry[12:16], "little")
+        image = data[start : start + 24]
+        if image.startswith(b"\x89PNG"):
+            edges = (int.from_bytes(image[16:20], "big"), int.from_bytes(image[20:24], "big"))
+        else:  # a bitmap, whose height covers the picture and its mask
+            edges = (
+                abs(int.from_bytes(image[4:8], "little", signed=True)),
+                abs(int.from_bytes(image[8:12], "little", signed=True)) // 2,
+            )
+        if max(edges) > _MAX_ICO_EDGE:
+            raise ValueError("The icon file holds an image that is too large")
+
+
+def _decode(data: bytes, formats: tuple[str, ...] = _FORMATS) -> Image.Image:
     try:
-        with Image.open(BytesIO(data), formats=_FORMATS) as source:
+        if "ICO" in formats:
+            _refuse_oversized_ico(data)
+        with Image.open(BytesIO(data), formats=formats) as source:
             width, height = source.size
             if width * height > _MAX_PIXELS:
                 raise HTTPException(status_code=413, detail="The image's dimensions are too large.")
@@ -85,8 +111,27 @@ def _decode(data: bytes) -> Image.Image:
         raise HTTPException(status_code=415, detail=_UNSUPPORTED) from exc
 
 
-def store(data: bytes, company_id: int, kind: str) -> dict[str, Any]:
-    image = _decode(data)
+def website_icon_edge(data: bytes) -> int | None:
+    """The shorter edge of an icon from a website, or ``None`` if it won't do.
+
+    Wide images are not icons, and one that is invisible on white (such as a
+    white logo without a background) would show as an empty picture.
+    """
+    try:
+        image = _decode(data, _WEBSITE_FORMATS)
+    except HTTPException:
+        return None
+    if max(image.size) > min(image.size) * 1.5:
+        return None
+    flat = Image.new("RGB", image.size, (255, 255, 255))
+    flat.paste(image, mask=image.getchannel("A"))
+    if all(high - low < 24 for low, high in flat.getextrema()):
+        return None
+    return min(image.size)
+
+
+def store(data: bytes, company_id: int, kind: str, *, from_website: bool = False) -> dict[str, Any]:
+    image = _decode(data, _WEBSITE_FORMATS if from_website else _FORMATS)
     image.thumbnail(KINDS[kind])
     if kind == "icon" and image.width != image.height:
         side = max(image.size)

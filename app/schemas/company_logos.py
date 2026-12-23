@@ -12,4 +12,7 @@ class CompanyLogoResponse(BaseModel):
     height: int
     size_bytes: int
     content_hash: str = Field(description="Changes whenever the image does")
+    source_host: str | None = Field(
+        default=None, description="The website MyPortal found this icon on; empty when it was uploaded"
+    )
     updated_at: datetime

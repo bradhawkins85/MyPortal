@@ -43,11 +43,15 @@ def store(monkeypatch, tmp_path):
     async def delete(company_id, kind):
         rows.pop((company_id, kind), None)
 
-    for name, fn in {"get": get, "save": save, "delete": delete}.items():
+    async def mark_icon_removed(company_id):
+        removed.append(company_id)
+
+    removed: list[int] = []
+    for name, fn in {"get": get, "save": save, "delete": delete, "mark_icon_removed": mark_icon_removed}.items():
         monkeypatch.setattr(logos_repo, name, fn)
     monkeypatch.setattr(company_logo_files, "ROOT", tmp_path)
     monkeypatch.setattr(unifi_talk_contact_sync, "request_sync", lambda: syncs.append(True))
-    return {"rows": rows, "syncs": syncs, "root": tmp_path}
+    return {"rows": rows, "syncs": syncs, "root": tmp_path, "removed": removed}
 
 
 @pytest.mark.asyncio
@@ -78,6 +82,7 @@ async def test_replacing_and_removing_delete_the_old_file(store):
     assert await company_logos.remove_logo(7, "icon") is True
     assert not list(store["root"].rglob("*.png"))
     assert await company_logos.remove_logo(7, "icon") is False
+    assert store["removed"] == [7]
     assert store["syncs"] == [True, True, True]
 
 
@@ -180,6 +185,8 @@ def test_routes_are_registered():
     assert {
         ("/admin/companies/{company_id}/logos/{kind}", "POST"),
         ("/admin/companies/{company_id}/logos/{kind}/delete", "POST"),
+        ("/admin/companies/{company_id}/logos/icon/find", "POST"),
+        ("/api/companies/{company_id}/logos/icon/find", "POST"),
         ("/api/companies/{company_id}/logos", "GET"),
         ("/api/companies/{company_id}/logos/{kind}", "GET"),
         ("/api/companies/{company_id}/logos/{kind}", "PUT"),

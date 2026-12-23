@@ -320,6 +320,18 @@
             <button class="button" type="submit">{{ 'Replace' if logo else 'Upload' }} {{ label | lower }}</button>
           </form>
           <p class="form-error" id="ce-logo-{{ kind }}-error" role="alert" data-ce-logo-error hidden></p>
+          {% if kind == 'icon' and (not logo or logo.source_host) %}
+          <p class="form-help">
+            {% if logo %}Found on <strong>{{ logo.source_host }}</strong>. Upload an icon to use that instead.
+            {% elif company_icon_search and company_icon_search.removed %}The icon was removed, so MyPortal won't look for another by itself.
+            {% elif company_icon_search and company_icon_search.searched_at %}No suitable icon was found on this company's website. MyPortal checks again every 30 days.
+            {% else %}MyPortal looks each night for an icon on the website of this company's email domains.{% endif %}
+          </p>
+          <form action="/admin/companies/{{ company.id }}/logos/icon/find" method="post">
+            {% include "partials/csrf.html" %}
+            <button class="button button--ghost button--small" type="submit">Find icon from website</button>
+          </form>
+          {% endif %}
           {% if logo %}
           <form action="/admin/companies/{{ company.id }}/logos/{{ kind }}/delete" method="post" data-confirm="Remove the {{ label | lower }} for {{ company_display_name }}?">
             {% include "partials/csrf.html" %}
