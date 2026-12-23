@@ -241,6 +241,7 @@ def main() -> None:
     ledger_sub.add_parser("export", help="print the ledger, to keep a copy off the server")
     import_parser = ledger_sub.add_parser("import", help="merge a saved copy into the ledger")
     import_parser.add_argument("file")
+    sub.add_parser("setup-code", help="print the code needed to create the first administrator")
     args = parser.parse_args()
     if args.command == "migrate":
         asyncio.run(migrate(args))
@@ -260,6 +261,10 @@ def main() -> None:
         asyncio.run(export_related_feedback(args))
     elif args.command == "erasure-ledger":
         sys.exit(asyncio.run(erasure_ledger_command(args)))
+    elif args.command == "setup-code":
+        from app.security.setup_code import get_setup_code
+
+        print(get_setup_code())
 
 
 if __name__ == "__main__":

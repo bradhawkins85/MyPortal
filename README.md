@@ -84,7 +84,8 @@ The menu runs across the top of the page by default. Each user can move it to a 
 **My Profile → Menu position**.
 
 There are no default credentials. On first visit you are sent to registration, and the first account created becomes
-the super administrator.
+the super administrator. It needs the setup code that the installer prints, or that `python manage.py setup-code` shows on
+the server.
 
 ## Who uses it
 

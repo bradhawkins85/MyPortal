@@ -332,11 +332,13 @@ def test_register_page_variants():
     assert 'name="confirm_password"' in html
     assert "data-password-rules" in html
     assert 'name="company_id"' not in html
+    assert 'name="setup_code"' not in html
     assert "Already have an account?" in html
 
     first = env.get_template("auth/register.html").render(is_first_user=True, **common)
     assert "Create the first account" in first
     assert "First-time setup" in first
+    assert 'name="setup_code"' in first and "manage.py setup-code" in first
     assert '<details class="auth-advanced">' in first and 'name="company_id"' in first
     assert "Already have an account?" not in first
 

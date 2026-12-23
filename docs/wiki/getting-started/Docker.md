@@ -43,8 +43,9 @@ Optionally run `sudo myportal-docker setup` to choose which features are
 enabled and configure their settings (see [Onboarding Wizard](Onboarding%20Wizard.md)),
 then `sudo myportal-docker restart`.
 
-Then open `http://<host>/` and register. The first account becomes the super
-administrator.
+Then open `http://<host>/` and register with the setup code that the installer
+printed. The first account becomes the super administrator. To see the code
+again, run `sudo myportal-docker setup-code`.
 
 Options: `--port 8080` (the default is 80), `--bind 127.0.0.1` (publish only
 on localhost, for example behind your own reverse proxy), and

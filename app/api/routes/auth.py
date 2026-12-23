@@ -70,6 +70,7 @@ from app.security.flash import _safe_redirect_target, flash_redirect
 from app.security.oauth_state import oauth_state_serializer
 from app.security.passwords import get_dummy_password_hash, verify_password
 from app.security.session import SessionData, ensure_datetime, session_manager
+from app.security.setup_code import is_setup_code
 from app.services import company_access
 from app.services import audit as audit_service
 from app.services import impersonation as impersonation_service
@@ -738,6 +739,26 @@ def _registration_pending_response(background_tasks: BackgroundTasks) -> JSONRes
     )
 
 
+async def _require_setup_code(payload: RegistrationRequest, request: Request) -> None:
+    """Raise 403 unless the first account's request carries the setup code."""
+    if is_setup_code(payload.setup_code):
+        return
+    await audit_service.record(
+        action="auth.register.setup_code_failed",
+        request=request,
+        user_id=None,
+        entity_type="user",
+        metadata={"supplied": bool(payload.setup_code.strip())},
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            "Enter the setup code for this portal. To see it, run "
+            "'python manage.py setup-code' on the server."
+        ),
+    )
+
+
 async def _register_first_user(payload: RegistrationRequest, request: Request) -> Response:
     first_user_company_id = await _resolve_first_user_company_id(payload.company_id)
     created = await user_repo.create_user(
@@ -791,7 +812,8 @@ async def _register_first_user(payload: RegistrationRequest, request: Request) -
     summary="Register a new account",
     description=(
         "Creates the first super administrator when no users exist and issues a "
-        "session cookie. For subsequent sign-ups the account is created pending "
+        "session cookie; this needs the ``setup_code`` shown by "
+        "``python manage.py setup-code`` on the server. For subsequent sign-ups the account is created pending "
         "email verification. The caller must set ``accept_policies`` to ``true`` "
         "to confirm agreement with the portal's Terms and Conditions, Acceptable "
         "Use Policy, and Privacy Policy; registration is rejected with HTTP 400 "
@@ -807,6 +829,12 @@ async def _register_first_user(payload: RegistrationRequest, request: Request) -
         },
         status.HTTP_400_BAD_REQUEST: {
             "description": "Policy agreement not accepted.",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "description": (
+                "The setup code for the first account is missing or wrong, or the "
+                "address does not belong to an approved company."
+            ),
         },
     },
 )
@@ -831,6 +859,7 @@ async def register(
     if await user_repo.count_users() == 0:
         async with auth_repo.first_user_registration_lock():
             if await user_repo.count_users() == 0:
+                await _require_setup_code(payload, request)
                 return await _register_first_user(payload, request)
 
     matched_company_id, matched_staff = await _match_registration_company(payload.email)

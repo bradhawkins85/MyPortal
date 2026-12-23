@@ -19,6 +19,14 @@ class RegistrationRequest(BaseModel):
     last_name: Optional[str] = None
     mobile_phone: Optional[str] = None
     company_id: Optional[int] = None
+    setup_code: str = Field(
+        default="",
+        max_length=64,
+        description=(
+            "Needed only for the first account. Run ``python manage.py setup-code`` "
+            "on the server to see it."
+        ),
+    )
     #: The user must tick the policy-agreement checkbox before an account can
     #: be created.  Defaults to ``False`` so a missing field is treated as
     #: "not accepted" and the route returns a 400.

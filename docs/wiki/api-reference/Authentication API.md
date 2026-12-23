@@ -17,8 +17,9 @@ MyPortal provides comprehensive authentication features including session-based 
 When no users exist in the system:
 1. Visit the application at http://localhost:8000
 2. You'll be automatically redirected to the registration page
-3. The first registered user becomes the super administrator
-4. Session is automatically established after registration
+3. Enter the setup code printed by the installer, or by `python manage.py setup-code` on the server
+4. The first registered user becomes the super administrator
+5. Session is automatically established after registration
 
 ### Standard Login
 
@@ -51,8 +52,9 @@ available through the profile.
 **POST /auth/register**
 
 Creates the first super administrator when no users exist and issues a session
-cookie. For subsequent sign-ups the account is created pending email
-verification.
+cookie. This needs `setup_code` in the request body; without the right code the
+request is refused with HTTP 403. For subsequent sign-ups the account is created
+pending email verification.
 
 The request body must include ``accept_policies`` set to ``true`` to confirm
 agreement with the portal's Terms and Conditions, Acceptable Use Policy, and

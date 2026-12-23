@@ -107,6 +107,7 @@ Commands:
   logs [ARGS...]       Follow the application logs (docker compose logs ARGS).
   backup               Back up the database and uploaded files.
   restore-db FILE      Restore a database backup (.sql.gz) made by this script.
+  setup-code           Show the code needed to create the first administrator
   restart              Restart MyPortal without downtime (applies changes to
                        myportal.env).
   refresh [--yes]      Recreate all running containers on the installed
@@ -2000,15 +2001,19 @@ cmd_install() {
   local gitea_note
   gitea_note=$(gitea_install_note)
   [[ -z "$gitea_note" ]] || gitea_note+=$'\n\n'
+  local setup_code
+  setup_code=$(app_exec python manage.py setup-code </dev/null 2>/dev/null | tail -n 1) || setup_code=""
+  [[ -n "$setup_code" ]] || setup_code="run 'sudo myportal-docker setup-code' to see it"
   cat <<EOF
 
 MyPortal ${version} is running.
   Portal:        http://${host}$([[ "$port" == 80 ]] || printf ':%s' "$port")/
   Configuration: ${APP_ENV}
   Management:    myportal-docker help
+  Setup code:    ${setup_code}
 
-${gitea_note}Open the portal and register: the first account becomes the super
-administrator. Upgrade from the portal's System updates page, with
+${gitea_note}Open the portal and register with the setup code above: the first account
+becomes the super administrator. Upgrade from the portal's System updates page, with
 'sudo myportal-docker upgrade', or enable daily automatic upgrades with
 'sudo myportal-docker auto-upgrade on'.
 
@@ -2326,6 +2331,13 @@ cmd_restore_db() {
   wait_for_release "$(get_setting "$PROJECT_ENV" MYPORTAL_VERSION)" || die "MyPortal did not become ready after the restore."
   restore_erasure_ledger
   info "Database restored. Recorded account anonymisations have been re-applied."
+}
+
+cmd_setup_code() {
+  require_root
+  require_installed
+  app_exec python manage.py setup-code </dev/null || \
+    die "the portal is not running; start it with 'myportal-docker restart'"
 }
 
 cmd_restart() {
@@ -2864,6 +2876,7 @@ main() {
       ;;
     backup) cmd_backup ;;
     restore-db) cmd_restore_db "$@" ;;
+    setup-code) cmd_setup_code ;;
     restart) cmd_restart ;;
     refresh) cmd_refresh "$@" ;;
     setup|onboard) cmd_setup "$@" ;;

@@ -4,7 +4,7 @@
 
 MyPortal is a Python-first customer portal built with FastAPI, async MySQL access, and Jinja-powered views. The application provides a modern Python architecture that is easy to extend, test, and deploy.
 
-There are no default login credentials; the first visit will prompt you to register the initial super administrator. If no user records exist the login flow transparently redirects to the registration screen.
+There are no default login credentials; the first visit will prompt you to register the initial super administrator, using the setup code printed by the installer or by `python manage.py setup-code`. If no user records exist the login flow transparently redirects to the registration screen.
 
 ## Features
 
@@ -322,7 +322,7 @@ Set the optional `FAIL2BAN_LOG_PATH` variable in your `.env` file to mirror auth
 
 All authentication routes are documented in the interactive Swagger UI and summarised below:
 
-- `POST /auth/register` – Creates the first super administrator when no users exist and issues a session cookie.
+- `POST /auth/register` – Creates the first super administrator when no users exist (needs the `setup_code`) and issues a session cookie.
 - `POST /auth/login` – Authenticates credentials (and optional TOTP code) to establish a session and CSRF token.
 - `POST /auth/logout` – Revokes the active session and clears authentication cookies.
 - `GET /auth/session` – Returns the current session metadata and user profile.
