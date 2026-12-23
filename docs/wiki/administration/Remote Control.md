@@ -97,7 +97,9 @@ The conversion uses the Chocolatey sources already configured on the device.
 
 To convert one device straight away, open its asset page and choose **Actions → RustDesk → Convert to
 Chocolatey**. The option needs permission to run scripts and appears only while the device's RustDesk
-did not come from Chocolatey. A busy device is converted once it is free.
+did not come from Chocolatey. The conversion joins the
+device's script queue and runs after the scripts already waiting. While someone has a RustDesk
+session open it is held back and tried again later.
 
 ### macOS permissions
 

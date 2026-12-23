@@ -318,7 +318,9 @@ type daemon struct {
 	// because Start-MpScan blocks until a (possibly hours-long) scan finishes.
 	defenderScanMu   sync.Mutex
 	defenderStatusMu sync.Mutex
-	manualCheckinMu  sync.Mutex
+	// defenderReadyBy ends the startup grace period for Defender status.
+	defenderReadyBy time.Time
+	manualCheckinMu sync.Mutex
 	// healthCheckMu lets one health check run at a time.
 	healthCheckMu      sync.Mutex
 	configMu           sync.RWMutex
@@ -348,6 +350,7 @@ func newDaemon(cfg *config.Config) *daemon {
 		cfg:                cfg,
 		client:             api.New(cfg.PortalURL),
 		stopCh:             make(chan struct{}),
+		defenderReadyBy:    time.Now().Add(defenderStartupGrace),
 		defenderCommands:   make(chan struct{}, 1),
 		defenderDetections: make(chan struct{}, 1),
 	}
@@ -560,6 +563,22 @@ func (d *daemon) reportDefenderStatus() {
 	}
 	if !policy.Enabled {
 		return
+	}
+	if time.Now().Before(d.defenderReadyBy) {
+		if !waitForDefenderStartup(d.stopCh, d.defenderReadyBy, defender.Collect) {
+			return
+		}
+		// The device may have been excluded or reconfigured during the wait.
+		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+		policy, err = d.client.GetDefenderPolicy(ctx)
+		cancel()
+		if err != nil {
+			logger.Warn("Defender policy: %v", err)
+			return
+		}
+		if !policy.Enabled {
+			return
+		}
 	}
 	// Reconcile the portal policy first so the status report carries the
 	// outcome. The defender package skips any change that Tamper Protection

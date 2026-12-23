@@ -126,7 +126,7 @@ async def convert_installs(request: Request):
     queued, skipped = len(result["queued"]), len(result["skipped"])
     if not queued:
         return flash_redirect(INSTALLS_PATH, "No device could be converted: only active Windows devices that are not already converting can be.", "error")
-    message = f"Moving {queued} device{'' if queued == 1 else 's'} to Chocolatey. Devices that are offline or in use are tried again later."
+    message = f"Moving {queued} device{'' if queued == 1 else 's'} to Chocolatey. Each waits behind the scripts already queued on it; devices with a RustDesk session open are tried again later."
     if skipped:
         message += f" {skipped} skipped: not an active Windows device or already converting."
     return flash_redirect(INSTALLS_PATH, message, "success")
@@ -220,8 +220,9 @@ async def start_session(asset_id: int, payload: StartRequest, request: Request):
 async def convert_asset_rustdesk(asset_id: int, request: Request):
     """Run the built-in RustDesk to Chocolatey script on a device.
 
-    ``run_id`` is null when the device is busy; ``message`` then says why, and
-    the conversion is tried again later.
+    The run waits behind the device's other scripts. ``run_id`` is null when it
+    could not be queued, such as while a RustDesk session is open; ``message``
+    then says why, and the conversion is tried again later.
     """
 
     user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
