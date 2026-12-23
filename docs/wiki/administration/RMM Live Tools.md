@@ -91,6 +91,7 @@ and uptime, updated once a second while the Overview is open.
 
 ## Security and privacy
 
+- Before opening a tool you may need to [confirm it's you](../compliance/Security%20Configuration.md#confirming-risky-device-actions).
 - Live tools use the device's authenticated, company-scoped RMM agent. Access
   follows the same roles and permissions as running scripts.
 - The browser connects with a one-time token issued when the session starts,

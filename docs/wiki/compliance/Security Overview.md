@@ -293,6 +293,15 @@ MyPortal records email open and click events locally for tracked messages.
 - Data minimization principle applied
 - User consent requirements vary by jurisdiction
 
+## High-risk Accounts and Actions
+**Status:** ✅ Implemented
+
+- Super admins have shorter sessions, and can be required to use a passkey
+- Commands, live tools and changes to several devices ask people to confirm it's them
+- Super admins are alerted to new super admins, impersonation, new API keys, repeated refused access and unusual device activity
+
+Settings: [Security Configuration](Security%20Configuration.md#super-admin-sign-in).
+
 ## Security Testing
 
 ### Automated Tests
@@ -306,6 +315,20 @@ Test suites cover:
 - ✅ SQL injection prevention (16 tests)
 
 **Total Security Tests:** 67
+
+### Company Separation Tests
+**Status:** ✅ Implemented
+
+The *Cross-company access* job runs on every pull request. It fills a new
+database with two companies, then sends every route requests for company B's
+records as each built-in role, a role with every company permission, a person
+with none, and an API key limited to company A. It fails when a response holds
+anything of company B's or when one of B's rows changes. Tables and routes are
+found automatically, so new ones are covered without extra work.
+
+Technicians and super admins are not tested this way, because both work across
+every company. To run it yourself, see the top of
+`tests/test_cross_company_access.py`.
 
 ### Manual Security Testing
 **Status:** ⚠️ Recommended

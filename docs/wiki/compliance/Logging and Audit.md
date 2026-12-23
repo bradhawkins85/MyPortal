@@ -168,6 +168,7 @@ following are in use today; please reuse them when adding new audit calls:
 | Tickets | `ticket.create`, `ticket.update`, `ticket.status_change`, `ticket.assign`, `ticket.reply`, `ticket.delete`, `ticket.watcher.add`, `ticket.watcher.remove` |
 | Staff | `staff.create`, `staff.update`, `staff.delete`, `staff.phone_number.create`, `staff.phone_number.update`, `staff.phone_number.delete` |
 | API key integrations | `sms.receive`, `tray.trmm.link`, `tray.build.claim`, `tray.build.upload`, `tray.build.complete`, `tray.build.fail`, `service_status.status.update`, `bcp.incident.start` |
+| Signing in | `auth.identity.confirm`, `auth.passkey.reset`, `auth.reauthentication.lock` |
 | Plugins | `plugin.install`, `plugin.enable`, `plugin.disable` |
 | Billing | `invoice.create`, `invoice.update`, `invoice.delete` |
 | Knowledge base | `knowledge_base.article.create`, `knowledge_base.article.update`, `knowledge_base.article.delete` |

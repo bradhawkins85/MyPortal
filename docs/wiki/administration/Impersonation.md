@@ -21,6 +21,8 @@ X-CSRF-Token: <csrf-token>
 
 Successful responses contain an updated `LoginResponse` payload including the impersonated session metadata.
 
+Every super admin is alerted when an impersonation starts.
+
 ## Ending impersonation
 
 While impersonating, a red **Exit Impersonation** button appears at the top of the left navigation. Submitting the button (or

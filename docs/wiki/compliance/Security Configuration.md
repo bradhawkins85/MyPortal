@@ -172,6 +172,81 @@ network* page (HTTP 403); API clients get a JSON 403. Refusals are logged as
 reverse proxy, set `TRUSTED_PROXIES` so the real client address is checked
 rather than the proxy's.
 
+## Super Admin Sign-in
+
+A super admin can reach every company and every managed device, so their
+sessions are shorter than other people's.
+
+```bash
+# Signed out after this many minutes without activity (5-720)
+SUPER_ADMIN_SESSION_IDLE_MINUTES=120
+
+# Signed out this many hours after signing in, however active (1-168)
+SUPER_ADMIN_SESSION_MAX_HOURS=12
+
+# Make super admins sign in with a passkey (off by default)
+SUPER_ADMIN_REQUIRE_PASSKEY=false
+```
+
+### Requiring passkeys
+
+1. Ask every super admin to add a passkey under **Profile**, and to sign in
+   with it once. MyPortal shows a reminder to those who have none.
+2. Set `SUPER_ADMIN_REQUIRE_PASSKEY=true` and restart MyPortal.
+
+A super admin who still has no passkey can sign in as before, but must add one
+before they can open anything else. Once they have one, their password no
+longer signs them in. Signing in with Microsoft keeps working.
+
+If someone loses all their passkeys, run this on the server. It removes their
+passkeys and is recorded in the audit log. They can then sign in with their
+password and add a new one:
+
+```bash
+python manage.py reset-passkeys --email person@example.com
+```
+
+## Confirming Risky Device Actions
+
+Someone who takes over a signed-in browser could otherwise run a command on
+every managed device. MyPortal therefore asks people to confirm it's them, with
+a passkey or a code from their authenticator app, before they:
+
+- run a command or open live tools on a device
+- run a script, change software, install Windows updates or update the agent on
+  more than one device
+- turn on or run a schedule, unless it targets one chosen device
+- change onboarding scripts, or save or run a patch policy that is on
+
+A passkey is offered first when the person has one. One confirmation lasts 15
+minutes, for that browser only. Check-ins, scans, single-device software changes
+and remote control sessions do not ask.
+
+```bash
+# Set to false to stop asking
+RMM_REQUIRE_CONFIRMATION=true
+```
+
+## Security Alerts
+
+Super admins are told in the portal and by email when:
+
+| Alert | When |
+| --- | --- |
+| New super admin | Someone is made a super admin |
+| Impersonation started | A super admin signs in as someone else |
+| API key created | A new API key is made |
+| Refused access | One person or API key is refused 10 different records within 10 minutes. At most one alert an hour each |
+| Unusual device activity | One person runs scripts or commands on many devices within an hour |
+
+Each super admin can turn an alert off, or choose how it reaches them, in their
+notification settings.
+
+```bash
+# Devices within an hour that trigger the last alert (0 turns it off)
+RMM_VOLUME_ALERT_DEVICES=50
+```
+
 ## Example Configurations
 
 ### Development Environment

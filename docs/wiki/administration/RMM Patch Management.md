@@ -46,7 +46,8 @@ then select **Install**. Each device gets one patch job with the chosen updates
 it is missing. Devices cannot be chosen when the updates are blocked for them,
 need someone at the device, or a patch job is already waiting. Restarts happen
 as soon as the installs finish, after the warning you choose. Results appear in
-**Scripts → Run history**, and each device scans again when it finishes.
+**Scripts → Run history**, and each device scans again when it finishes. For
+more than one device you may need to [confirm it's you](../compliance/Security%20Configuration.md#confirming-risky-device-actions) first.
 
 The same actions are available to API clients at `GET /api/rmm/patching/overview`,
 `POST /api/rmm/patching/scan` and `POST /api/rmm/patching/install` (add
