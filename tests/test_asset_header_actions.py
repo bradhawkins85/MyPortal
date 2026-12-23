@@ -142,3 +142,12 @@ def test_rustdesk_submenu_offers_chocolatey_conversion_only_for_legacy_installs(
     for values in (_values(rustdesk_convert=False), _values(), _values(agent=None, rustdesk_convert=True),
                    {**_values(rustdesk_convert=True), "customer_safe": True}):
         assert "data-rmm-rustdesk-convert" not in header.render(**values)
+
+
+def test_rustdesk_submenu_offers_recheck_for_chocolatey_installs(header):
+    menu = header.render(**_values(rustdesk_recheck=True)).split('id="asset-detail-actions"', 1)[1]
+    sub = menu.split("data-header-submenu-panel", 1)[1].split("</div>", 1)[0]
+    assert "<span>Recheck Chocolatey install</span>" in sub and "Convert to Chocolatey" not in sub
+    assert 'data-rmm-rustdesk-convert="10"' in sub and "data-rmm-rustdesk-recheck" in sub
+    assert "data-rmm-rustdesk-recheck" not in header.render(**_values(rustdesk_convert=True))
+    assert "data-rmm-rustdesk-recheck" not in header.render(**{**_values(rustdesk_recheck=True), "customer_safe": True})

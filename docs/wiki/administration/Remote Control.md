@@ -105,6 +105,12 @@ did not come from Chocolatey. The conversion joins the
 device's script queue and runs after the scripts already waiting. While someone has a RustDesk
 session open it is held back and tried again later.
 
+A device can be marked as Chocolatey by mistake, for example from an old Chocolatey record. To check it
+again, choose **Actions → RustDesk → Recheck Chocolatey install** on its asset page. To check many,
+open **RMM → Remote control → RustDesk installations**, filter the list, choose **Select all shown**
+and then **Bulk actions → Convert or recheck selected**. A healthy Chocolatey install is left as it
+is; any other is converted. The device shows as **Legacy** until the check reports back.
+
 ### macOS permissions
 
 macOS only lets RustDesk see and control the screen once **Screen Recording** and

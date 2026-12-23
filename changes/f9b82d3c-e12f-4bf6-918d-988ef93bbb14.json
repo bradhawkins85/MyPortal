@@ -1,0 +1,7 @@
+{
+  "guid": "f9b82d3c-e12f-4bf6-918d-988ef93bbb14",
+  "occurred_at": "2026-12-23T06:07Z",
+  "change_type": "Feature",
+  "summary": "RustDesk installs marked as Chocolatey can now be rechecked, from a device's RustDesk menu or in bulk on the RustDesk installations page; any marked by mistake are converted.",
+  "content_hash": "5e44282eda0f29659ade9a609f18e0f74d19c27b162563da1ab3c3f5e4380d73"
+}
