@@ -1,0 +1,80 @@
+{#- Popup that drafts a reply, or improves the one being written, for the
+    technician to accept or decline. Expects: ticket, ticket_reply_kinds,
+    ticket_reply_tones, ticket_text_changes, ticket_text_languages.
+    Driven by ticket_detail.js. The panel is not a form: the rating inside it is. -#}
+{% from "macros/ai_rating.html" import ai_rating %}
+<div
+  class="modal"
+  id="ticket-ai-writer-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="ticket-ai-writer-title"
+  aria-describedby="ticket-ai-writer-help"
+  hidden
+  data-ticket-ai-writer-modal
+  data-ticket-id="{{ ticket.id }}"
+>
+  <div class="modal__panel ticket-ai-writer">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="ticket-ai-writer-title">Write with AI</h2>
+        <p class="form-help" id="ticket-ai-writer-help">Nothing goes in your reply until you accept it, and nothing is sent until you post the reply.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close Write with AI">&times;</button>
+    </header>
+    <div class="modal__body ticket-ai-writer__body">
+      <div class="ticket-ai-writer__options">
+        <div class="form-field">
+          <label class="form-label" for="ticket-ai-writer-task">What should the AI do?</label>
+          <select class="form-input" id="ticket-ai-writer-task" data-ticket-ai-task>
+            <optgroup label="Draft a reply">
+              {% for key, kind in (ticket_reply_kinds or {}).items() %}
+                <option value="{{ key }}" data-task-type="draft">{{ kind[0] }}</option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="Improve my text">
+              {% for key, change in (ticket_text_changes or {}).items() %}
+                <option value="{{ key }}" data-task-type="improve">{{ change[0] }}</option>
+              {% endfor %}
+            </optgroup>
+          </select>
+        </div>
+        <div class="form-field" data-ticket-ai-tone-field>
+          <label class="form-label" for="ticket-ai-writer-tone">Tone</label>
+          <select class="form-input" id="ticket-ai-writer-tone" data-ticket-reply-tone>
+            {% for key, tone in (ticket_reply_tones or {}).items() %}
+              <option value="{{ key }}">{{ tone[0] }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field" data-ticket-ai-language-field hidden>
+          <label class="form-label" for="ticket-ai-writer-language">Translate into</label>
+          <select class="form-input" id="ticket-ai-writer-language" data-ticket-rewrite-language>
+            {% for key, language in (ticket_text_languages or {}).items() %}
+              <option value="{{ key }}">{{ language }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="button" class="button button--secondary" data-ticket-ai-generate>Draft reply</button>
+      </div>
+      <p class="form-help" role="status" aria-live="polite" data-ticket-ai-status></p>
+      <p class="form-help form-help--error" role="alert" data-ticket-ai-error hidden></p>
+      <div class="form-field">
+        <label class="form-label" for="ticket-ai-writer-output">Suggested text</label>
+        <textarea class="form-input ticket-ai-writer__output" id="ticket-ai-writer-output" dir="auto" rows="10" disabled placeholder="The suggestion appears here. You can edit it before accepting." data-ticket-ai-output></textarea>
+      </div>
+      <div data-ticket-suggest-reply-sources hidden>
+        <p class="form-help">Based on:</p>
+        <ul class="ticket-ai-writer__sources" data-ticket-suggest-reply-source-list></ul>
+      </div>
+      <div data-ticket-suggest-reply-rating hidden>
+        {{ ai_rating("pending", label="Suggested reply", csrf_token=csrf_token) }}
+      </div>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <span class="scf-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close data-ticket-ai-decline>Cancel</button>
+      <button type="button" class="button button--primary" data-ticket-ai-accept disabled>Accept</button>
+    </footer>
+  </div>
+</div>

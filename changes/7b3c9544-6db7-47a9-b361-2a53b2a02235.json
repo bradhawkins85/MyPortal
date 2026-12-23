@@ -1,0 +1,7 @@
+{
+  "guid": "7b3c9544-6db7-47a9-b361-2a53b2a02235",
+  "occurred_at": "2026-12-23T00:43Z",
+  "change_type": "Improvement",
+  "summary": "Translate any ticket conversation entry from its Actions menu: a popup lets you choose the From and To languages, detects the original language for you, and lets you copy the translation or add it to your reply.",
+  "content_hash": "6027f4b83e2d59e79b50977b051ced23250c2f19451c15662396c4de6e3a4bb5"
+}

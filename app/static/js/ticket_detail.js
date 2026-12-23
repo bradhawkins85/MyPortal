@@ -26,7 +26,7 @@
     const panel = menu.querySelector('[data-floating-menu-panel]');
     if (panel) {
       panel.addEventListener('click', (event) => {
-        if (event.target.closest('[data-reply-edit], [data-recording-edit]')) menu.open = false;
+        if (event.target.closest('[data-reply-edit], [data-recording-edit], [data-reply-translate]')) menu.open = false;
       });
     }
   });
@@ -4284,17 +4284,116 @@
   }
 
 
-  function initialiseSuggestedReply() {
-    const button = document.querySelector('[data-ticket-suggest-reply]');
-    const panel = document.querySelector('[data-ticket-suggest-reply-panel]');
-    if (!(button instanceof HTMLButtonElement) || !(panel instanceof HTMLElement)) {
+  async function postForRewrite(url, body) {
+    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!response.ok) {
+      throw new Error(await getApiErrorMessage(response, 'The AI model could not rewrite the text.'));
+    }
+    return response.json();
+  }
+
+  function plainTextToHtml(text) {
+    return String(text)
+      .replace(/\r\n?/g, '\n')
+      .trim()
+      .split(/\n{2,}/)
+      .map((paragraph) => `<p>${paragraph.split('\n').map((line) => escapeHtml(line)).join('<br>')}</p>`)
+      .join('');
+  }
+
+  // Show, hide and keep keyboard focus inside a popup.
+  function createPopup(modal, onClose) {
+    let returnFocusTo = null;
+
+    function handleKeydown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+        return;
+      }
+      if (event.key !== 'Tab') {
+        return;
+      }
+      const focusable = Array.from(modal.querySelectorAll('a[href], button, input, select, summary, textarea'))
+        .filter((item) => !item.disabled && item.getClientRects().length > 0);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    function open(trigger, initialFocus) {
+      returnFocusTo = trigger;
+      modal.hidden = false;
+      modal.classList.add('is-visible');
+      document.addEventListener('keydown', handleKeydown);
+      initialFocus.focus();
+    }
+
+    function close({ restoreFocus = true } = {}) {
+      modal.hidden = true;
+      modal.classList.remove('is-visible');
+      document.removeEventListener('keydown', handleKeydown);
+      onClose();
+      if (restoreFocus && returnFocusTo instanceof HTMLElement) {
+        returnFocusTo.focus();
+      }
+      returnFocusTo = null;
+    }
+
+    modal.querySelectorAll('[data-modal-close]').forEach((button) => {
+      button.addEventListener('click', () => close());
+    });
+    return { open, close };
+  }
+
+  function openReplyComposer() {
+    const composer = document.querySelector('.ticket-reply-composer');
+    if (composer instanceof HTMLDetailsElement) {
+      composer.open = true;
+    }
+  }
+
+  // "Write with AI" drafts a reply, or improves the one being written, in a
+  // popup. The reply only changes when the technician accepts the suggestion.
+  function initialiseAiWriter() {
+    const modal = document.querySelector('[data-ticket-ai-writer-modal]');
+    const trigger = document.querySelector('[data-ticket-ai-writer-open]');
+    if (!(modal instanceof HTMLElement) || !(trigger instanceof HTMLElement)) {
       return;
     }
-    const ticketId = button.getAttribute('data-ticket-id') || '';
-    const statusEl = panel.querySelector('[data-ticket-suggest-reply-status]');
-    const sourcesEl = panel.querySelector('[data-ticket-suggest-reply-sources]');
-    const sourceList = panel.querySelector('[data-ticket-suggest-reply-source-list]');
-    const ratingEl = document.querySelector('[data-ticket-suggest-reply-rating]');
+    const editor = document.querySelector('#ticket-reply-form [data-rich-text-content]');
+    const task = modal.querySelector('[data-ticket-ai-task]');
+    const tone = modal.querySelector('[data-ticket-reply-tone]');
+    const toneField = modal.querySelector('[data-ticket-ai-tone-field]');
+    const language = modal.querySelector('[data-ticket-rewrite-language]');
+    const languageField = modal.querySelector('[data-ticket-ai-language-field]');
+    const generate = modal.querySelector('[data-ticket-ai-generate]');
+    const output = modal.querySelector('[data-ticket-ai-output]');
+    const statusText = modal.querySelector('[data-ticket-ai-status]');
+    const errorText = modal.querySelector('[data-ticket-ai-error]');
+    const accept = modal.querySelector('[data-ticket-ai-accept]');
+    const decline = modal.querySelector('[data-ticket-ai-decline]');
+    const sourcesEl = modal.querySelector('[data-ticket-suggest-reply-sources]');
+    const sourceList = modal.querySelector('[data-ticket-suggest-reply-source-list]');
+    const ratingEl = modal.querySelector('[data-ticket-suggest-reply-rating]');
+    const ticketUrl = `/admin/tickets/${encodeURIComponent(modal.dataset.ticketId || '')}`;
+    // Raised to drop the answer to a request the technician has moved on from.
+    let requestSerial = 0;
+
+    function isImproving() {
+      return task.selectedOptions[0]?.dataset.taskType === 'improve';
+    }
 
     function showSuggestionRating(responseId) {
       if (!(ratingEl instanceof HTMLElement)) {
@@ -4327,50 +4426,7 @@
         window.MyPortalAiRating.init(ratingEl);
       }
     }
-    const editor = document.querySelector('#ticket-reply-form [data-rich-text-content]');
-    const fallback = document.querySelector('#ticket-reply-form [data-rich-text-value]');
-
-    function setStatus(message) {
-      if (statusEl instanceof HTMLElement) {
-        statusEl.textContent = message || '';
-        statusEl.hidden = !message;
-      }
-    }
-
-    function draftToHtml(text) {
-      return String(text)
-        .replace(/\r\n?/g, '\n')
-        .trim()
-        .split(/\n{2,}/)
-        .map((paragraph) => paragraph.split('\n').map((line) => escapeHtml(line)).join('<br>'))
-        .map((paragraph) => `<p>${paragraph || '<br>'}</p>`)
-        .join('');
-    }
-
-    // Sources are listed under the button; the customer should not see markers.
-    function withoutCitations(text) {
-      return String(text).replace(/[ \t]*\[(?:KB|Ticket):[^\]\n]+\]/g, '');
-    }
-
-    function insertDraft(text) {
-      if (editor instanceof HTMLElement) {
-        const current = editor.innerHTML.trim();
-        const html = draftToHtml(text);
-        editor.innerHTML = current ? `${current}${html}` : html;
-        editor.dispatchEvent(new Event('input', { bubbles: true }));
-        editor.focus();
-        return;
-      }
-      if (fallback instanceof HTMLTextAreaElement) {
-        fallback.value = fallback.value.trim() ? `${fallback.value}\n\n${text}` : text;
-        fallback.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-    }
-
     function renderSources(sources) {
-      if (!(sourceList instanceof HTMLElement) || !(sourcesEl instanceof HTMLElement)) {
-        return;
-      }
       sourceList.replaceChildren();
       sources.forEach((source) => {
         const item = document.createElement('li');
@@ -4393,176 +4449,227 @@
       sourcesEl.hidden = sources.length === 0;
     }
 
-    button.addEventListener('click', async () => {
-      if (!ticketId || button.disabled) {
-        return;
-      }
-      button.disabled = true;
-      button.classList.add('is-loading');
-      panel.hidden = false;
+    // Sources are listed under the text; the customer should not see markers.
+    function withoutCitations(text) {
+      return String(text).replace(/[ \t]*\[(?:KB|Ticket):[^\]\n]+\]/g, '');
+    }
+
+    function setError(message) {
+      errorText.hidden = !message;
+      errorText.textContent = message || '';
+    }
+
+    function clearOutput() {
+      requestSerial += 1;
+      output.value = '';
+      output.disabled = true;
+      accept.disabled = true;
+      generate.disabled = false;
+      decline.textContent = 'Cancel';
+      statusText.textContent = '';
+      setError('');
       renderSources([]);
-      setStatus('Drafting a reply from the conversation…');
-      try {
-        const headers = { Accept: 'application/json' };
-        const csrfToken = getCsrfToken();
-        if (csrfToken) {
-          headers['X-CSRF-Token'] = csrfToken;
-        }
-        headers['Content-Type'] = 'application/json';
-        const kind = document.querySelector('[data-ticket-reply-kind]');
-        const tone = document.querySelector('[data-ticket-reply-tone]');
-        const response = await fetch(`/admin/tickets/${encodeURIComponent(ticketId)}/suggest-reply`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ kind: kind ? kind.value : 'answer', tone: tone ? tone.value : 'friendly' }),
-        });
-        if (!response.ok) {
-          throw new Error(await getApiErrorMessage(response, 'Unable to draft a reply.'));
-        }
-        const payload = await response.json();
-        insertDraft(withoutCitations(payload.draft || ''));
-        setStatus(payload.sources && payload.sources.length ? '' : 'AI draft inserted below. Check it before sending.');
-        renderSources(Array.isArray(payload.sources) ? payload.sources : []);
-        showSuggestionRating(payload.quality_response_id);
-      } catch (error) {
-        setStatus(error instanceof Error ? error.message : 'Unable to draft a reply.');
-      } finally {
-        button.disabled = false;
-        button.classList.remove('is-loading');
+      showSuggestionRating(null);
+    }
+
+    function showOptions() {
+      const improving = isImproving();
+      toneField.hidden = improving;
+      languageField.hidden = task.value !== 'translate';
+      generate.textContent = improving ? 'Improve my text' : 'Draft reply';
+      accept.textContent = improving ? 'Accept and replace my text' : 'Accept and add to reply';
+    }
+
+    async function requestSuggestion() {
+      if (!isImproving()) {
+        const draft = await postForRewrite(`${ticketUrl}/suggest-reply`, { kind: task.value, tone: tone.value });
+        return {
+          text: withoutCitations(draft.draft || '').trim(),
+          sources: Array.isArray(draft.sources) ? draft.sources : [],
+          responseId: draft.quality_response_id,
+        };
       }
+      const text = editor instanceof HTMLElement ? editor.innerText.trim() : '';
+      if (!text) {
+        throw new Error('Write your reply first, then improve it.');
+      }
+      if (editor.querySelector('img, table')) {
+        throw new Error('This reply has pictures or a table, which rewriting would remove. Take them out first.');
+      }
+      const rewritten = await postForRewrite(`${ticketUrl}/rewrite`, {
+        text,
+        change: task.value,
+        language: task.value === 'translate' ? language.value : '',
+      });
+      return { text: String(rewritten.text || ''), sources: [], responseId: null };
+    }
+
+    const popup = createPopup(modal, clearOutput);
+
+    trigger.addEventListener('click', () => {
+      clearOutput();
+      showOptions();
+      popup.open(trigger, task);
+    });
+    [task, tone, language].forEach((select) => select.addEventListener('change', () => {
+      clearOutput();
+      showOptions();
+    }));
+
+    generate.addEventListener('click', async () => {
+      clearOutput();
+      const serial = requestSerial;
+      generate.disabled = true;
+      statusText.textContent = isImproving() ? 'Improving your text…' : 'Drafting a reply from the conversation…';
+      try {
+        const suggestion = await requestSuggestion();
+        if (serial !== requestSerial) {
+          return;
+        }
+        output.value = suggestion.text;
+        output.disabled = false;
+        output.scrollTop = 0;
+        accept.disabled = !suggestion.text;
+        decline.textContent = 'Decline';
+        statusText.textContent = 'Check the suggestion, and edit it if you need to, before accepting.';
+        renderSources(suggestion.sources);
+        showSuggestionRating(suggestion.responseId);
+      } catch (error) {
+        if (serial !== requestSerial) {
+          return;
+        }
+        statusText.textContent = '';
+        setError(error instanceof Error ? error.message : 'The AI model could not write the text.');
+      } finally {
+        if (serial === requestSerial) {
+          generate.disabled = false;
+        }
+      }
+    });
+
+    output.addEventListener('input', () => {
+      accept.disabled = !output.value.trim();
+    });
+
+    accept.addEventListener('click', () => {
+      const text = output.value.trim();
+      const replace = isImproving();
+      popup.close({ restoreFocus: false });
+      openReplyComposer();
+      if (replace) {
+        editor.innerHTML = '';
+      }
+      appendToReplyEditor(plainTextToHtml(text), text);
     });
   }
 
-  async function postForText(url, body) {
-    const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
-    const csrfToken = getCsrfToken();
-    if (csrfToken) {
-      headers['X-CSRF-Token'] = csrfToken;
-    }
-    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
-    if (!response.ok) {
-      throw new Error(await getApiErrorMessage(response, 'The AI model could not rewrite the text.'));
-    }
-    return String((await response.json()).text || '');
-  }
-
-  function plainTextToHtml(text) {
-    return String(text)
-      .replace(/\r\n?/g, '\n')
-      .trim()
-      .split(/\n{2,}/)
-      .map((paragraph) => `<p>${paragraph.split('\n').map((line) => escapeHtml(line)).join('<br>')}</p>`)
-      .join('');
-  }
-
-  // Rewrite what is in the reply editor; Undo puts the original back.
-  function initialiseReplyRewriting() {
-    const writer = document.querySelector('[data-ticket-ai-writer]');
-    const editor = document.querySelector('#ticket-reply-form [data-rich-text-content]');
-    const panel = document.querySelector('[data-ticket-suggest-reply-panel]');
-    const statusEl = document.querySelector('[data-ticket-suggest-reply-status]');
-    if (!(writer instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+  // "Translate…" in an entry's menu opens a popup; the ticket is not changed.
+  function initialiseReplyTranslation() {
+    const modal = document.querySelector('[data-ticket-translate-modal]');
+    if (!(modal instanceof HTMLElement)) {
       return;
     }
-    const undo = writer.querySelector('[data-ticket-rewrite-undo]');
-    const language = writer.querySelector('[data-ticket-rewrite-language]');
-    let original = null;
+    const form = modal.querySelector('[data-ticket-translate-form]');
+    const from = modal.querySelector('[data-ticket-translate-from]');
+    const to = modal.querySelector('[data-ticket-translate-to]');
+    const original = modal.querySelector('[data-ticket-translate-original]');
+    const result = modal.querySelector('[data-ticket-translate-result]');
+    const statusText = modal.querySelector('[data-ticket-translate-status]');
+    const errorText = modal.querySelector('[data-ticket-translate-error]');
+    const submit = modal.querySelector('[data-ticket-translate-submit]');
+    const copy = modal.querySelector('[data-ticket-translate-copy]');
+    const insert = modal.querySelector('[data-ticket-translate-insert]');
+    let replyId = '';
+    // Raised to drop the answer to a request the technician has moved on from.
+    let requestSerial = 0;
 
-    function say(message) {
-      if (panel instanceof HTMLElement && statusEl instanceof HTMLElement) {
-        panel.hidden = false;
-        statusEl.hidden = false;
-        statusEl.textContent = message;
+    function setError(message) {
+      errorText.hidden = !message;
+      errorText.textContent = message || '';
+    }
+
+    function clearResult() {
+      requestSerial += 1;
+      result.value = '';
+      statusText.textContent = '';
+      setError('');
+      copy.disabled = true;
+      insert.disabled = true;
+      submit.disabled = false;
+    }
+
+    const popup = createPopup(modal, clearResult);
+
+    document.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest('[data-reply-translate]') : null;
+      const reply = button ? button.closest('[data-ticket-reply]') : null;
+      if (!reply) {
+        return;
       }
-    }
+      const content = reply.querySelector('[data-timeline-message-content]');
+      replyId = reply.dataset.replyId || '';
+      clearResult();
+      from.value = 'auto';
+      original.value = content instanceof HTMLElement ? content.innerText.trim() : '';
+      popup.open(button.closest('[data-history-menu]')?.querySelector('summary') || button, submit);
+      original.scrollTop = 0;
+    });
+    [from, to].forEach((select) => select.addEventListener('change', clearResult));
 
-    function replaceEditor(html) {
-      editor.innerHTML = html;
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-
-    writer.querySelectorAll('[data-ticket-rewrite]').forEach((button) => {
-      button.addEventListener('click', async () => {
-        const menu = button.closest('details');
-        if (menu) {
-          menu.open = false;
-        }
-        const text = editor.innerText.trim();
-        if (!text) {
-          say('Write your reply first, then improve it.');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      clearResult();
+      if (from.value === to.value) {
+        setError('Choose two different languages.');
+        return;
+      }
+      const serial = requestSerial;
+      submit.disabled = true;
+      statusText.textContent = 'Translating…';
+      try {
+        const answer = await postForRewrite(
+          `/admin/tickets/${encodeURIComponent(modal.dataset.ticketId || '')}/replies/${encodeURIComponent(replyId)}/translate`,
+          { source: from.value, language: to.value },
+        );
+        if (serial !== requestSerial) {
           return;
         }
-        if (editor.querySelector('img, table')) {
-          say('This reply has pictures or a table, which rewriting would remove. Take them out first.');
+        result.value = String(answer.text || '');
+        result.scrollTop = 0;
+        copy.disabled = false;
+        insert.disabled = false;
+        statusText.textContent = answer.detected_language
+          ? `Detected language: ${answer.detected_language}. Check the translation before you rely on it.`
+          : 'Translated. Check the translation before you rely on it.';
+      } catch (error) {
+        if (serial !== requestSerial) {
           return;
         }
-        const before = editor.innerHTML;
-        writer.querySelectorAll('button').forEach((item) => { item.disabled = true; });
-        say('Rewriting your text…');
-        try {
-          const rewritten = await postForText(
-            `/admin/tickets/${encodeURIComponent(writer.dataset.ticketId || '')}/rewrite`,
-            {
-              text,
-              change: button.dataset.ticketRewrite,
-              language: button.dataset.ticketRewrite === 'translate' && language ? language.value : '',
-            },
-          );
-          if (editor.innerHTML !== before) {
-            say('You changed the text while it was being rewritten, so your version was kept.');
-            return;
-          }
-          original = before;
-          replaceEditor(plainTextToHtml(rewritten));
-          say('Text replaced. Check it before sending.');
-          if (undo) {
-            undo.hidden = false;
-          }
-        } catch (error) {
-          say(error instanceof Error ? error.message : 'The AI model could not rewrite the text.');
-        } finally {
-          writer.querySelectorAll('button').forEach((item) => { item.disabled = false; });
+        statusText.textContent = '';
+        setError(error instanceof Error ? error.message : 'The entry could not be translated.');
+      } finally {
+        if (serial === requestSerial) {
+          submit.disabled = false;
         }
-      });
+      }
     });
 
-    if (undo) {
-      undo.addEventListener('click', () => {
-        if (original !== null) {
-          replaceEditor(original);
-          original = null;
-          say('Your original text is back.');
-        }
-        undo.hidden = true;
-      });
-    }
-  }
-
-  function initialiseReplyTranslation() {
-    document.addEventListener('click', async (event) => {
-      const button = event.target instanceof Element ? event.target.closest('[data-reply-translate]') : null;
-      if (!(button instanceof HTMLButtonElement)) {
-        return;
-      }
-      const reply = button.closest('[data-ticket-reply]');
-      const timeline = button.closest('[data-ticket-timeline]');
-      const output = reply ? reply.querySelector('[data-reply-translation]') : null;
-      if (!reply || !timeline || !output) {
-        return;
-      }
-      button.disabled = true;
-      output.hidden = false;
-      output.textContent = 'Translating…';
+    copy.addEventListener('click', async () => {
       try {
-        output.textContent = await postForText(
-          `/admin/tickets/${encodeURIComponent(timeline.dataset.ticketId || '')}/replies/${encodeURIComponent(reply.dataset.replyId || '')}/translate`,
-          { language: 'en' },
-        );
-        button.hidden = true;
+        await navigator.clipboard.writeText(result.value);
+        statusText.textContent = 'Translation copied.';
       } catch (error) {
-        output.textContent = error instanceof Error ? error.message : 'The message could not be translated.';
-        button.disabled = false;
+        result.focus();
+        result.select();
+        statusText.textContent = 'Press Ctrl+C or Command+C to copy the selected translation.';
       }
+    });
+
+    insert.addEventListener('click', () => {
+      const text = result.value;
+      popup.close({ restoreFocus: false });
+      openReplyComposer();
+      appendToReplyEditor(plainTextToHtml(text), text);
     });
   }
 
@@ -4976,8 +5083,7 @@
     initialiseWatcherManagement();
     initialiseTicketMentions();
     initialiseCannedResponses();
-    initialiseSuggestedReply();
-    initialiseReplyRewriting();
+    initialiseAiWriter();
     initialiseReplyTranslation();
     initialiseTriageQuestions();
     initialiseTimeEntryDraft();
