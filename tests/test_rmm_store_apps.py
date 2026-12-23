@@ -72,7 +72,7 @@ async def test_findings_report_how_the_app_was_installed(inventory_db, monkeypat
 
     async def sources(*software):
         await inventory.ingest(agent, _snapshot(errors=[], software=_software(*software)))
-        finding, = await vuln_repo.list_findings(vendor="microsoft", product="powershell")
+        finding, = await vuln_repo.list_findings(vendor="microsoft", product="powershell", statuses=())
         return vulns.update_sources({**finding, "os": "windows"}), finding["store_package"]
 
     assert await sources(STORE_APP) == ({"store"}, FAMILY)

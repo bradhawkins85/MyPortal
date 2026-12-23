@@ -26,7 +26,10 @@ How it works:
    then show as accepted.
 
 The work runs on the RMM automation tick (:func:`tick`) once a day, or when a
-super admin asks for it, in the background and on one instance at a time.
+super admin asks for it, in the background and on one instance at a time. One
+device is also matched on its own, against the CVEs already downloaded, each
+time it sends its inventory (:func:`app.services.rmm_inventory.ingest`), so an
+update shows as soon as the device reports it.
 """
 
 from __future__ import annotations
@@ -420,13 +423,14 @@ async def refresh_kev(client: httpx.AsyncClient) -> int:
 # --------------------------------------------------------------------------- #
 
 
-async def installed_products(mappings: Sequence[Mapping_]) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
-    """Installed programs with their mapping, and the products in use."""
+async def installed_products(mappings: Sequence[Mapping_], agent_id: int | None = None
+                             ) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
+    """Installed programs (on every device, or one) with their mapping, and the products in use."""
 
     rows = []
     products: set[tuple[str, str]] = set()
     cache: dict[str, Mapping_ | None] = {}
-    for row in await repo.list_installed_software(DISTRO_SOURCES):
+    for row in await repo.list_installed_software(DISTRO_SOURCES, agent_id):
         name = str(row.get("name") or "")
         if name not in cache:
             cache[name] = map_software(name, mappings)
@@ -450,12 +454,14 @@ def _exception_covers(exception: Mapping[str, Any], *, company_id: Any, vendor: 
     return expires is None or expires > now
 
 
-async def match_findings(now: datetime | None = None) -> dict[str, int]:
-    """Compare installed versions with stored CVE ranges and update findings."""
+async def match_findings(now: datetime | None = None, *, agent_id: int | None = None) -> dict[str, int]:
+    """Compare installed versions with stored CVE ranges and update findings.
+
+    With ``agent_id``, only that device's software and findings are touched."""
 
     now = now or _utcnow()
     mappings = await all_mappings()
-    software, products = await installed_products(mappings)
+    software, products = await installed_products(mappings, agent_id)
     ranges = await repo.list_product_ranges(products)
     by_product: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
     for key, items in ranges.items():
@@ -464,7 +470,7 @@ async def match_findings(now: datetime | None = None) -> dict[str, int]:
             grouped[item["cve_id"]].append(item)
         by_product[key] = grouped
     exceptions = await repo.list_exceptions()
-    existing = await repo.list_finding_keys()
+    existing = await repo.list_finding_keys(agent_id)
     seen: set[int] = set()
     queued: set[tuple[int, str, str]] = set()
     inserts: list[tuple[Any, ...]] = []
@@ -492,7 +498,8 @@ async def match_findings(now: datetime | None = None) -> dict[str, int]:
     await repo.insert_findings(inserts)
     await repo.refresh_findings(refreshes)
     await repo.resolve_findings(resolved, now)
-    await repo.update_state(matched_at=now)
+    if agent_id is None:
+        await repo.update_state(matched_at=now)
     return {"new": len(inserts), "still_open": len(refreshes), "resolved": len(resolved)}
 
 

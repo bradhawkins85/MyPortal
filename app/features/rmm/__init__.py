@@ -107,6 +107,7 @@ async def _follow_up_server_finished_run(run_id: int) -> None:
         )
     await rmm_automation.run_finished(run_id)
     await rmm_checks.run_finished(run_id)
+    await rmm_vulnerability_patching.run_finished(run_id)
 
 
 rmm_scripts.register_server_finish_hook(_follow_up_server_finished_run)
