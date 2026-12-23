@@ -40,7 +40,8 @@ def results(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
 
 def test_nothing_fails(answers: dict[str, Any]) -> None:
-    refused = {"bc_notify_other_company": 400, "search_delete_again": 404}
+    refused = {"bc_notify_other_company": 400, "search_delete_again": 404, "bc_first_section_missing": 404,
+               "vault_unknown_action": 404}
     wrong = {
         name: f"{answer['status']} {answer['crash'] or str(answer['body'])[:200]}"
         for name, answer in answers.items()
@@ -146,3 +147,24 @@ def test_smtp2go_events_with_other_names_are_kept_with_their_email(results: dict
         {"tracking_id": "mail-4", "event_type": "open", "kept": 1},
     ]
     assert results["reply_recipients"] == 0
+
+
+def test_a_plan_made_from_a_template_has_sections_that_can_be_edited(answers: dict[str, Any]) -> None:
+    assert answers["bc_first_sections"]["body"] == [
+        {"key": "scope", "title": "Scope", "order_index": 1, "content": {"summary": None}},
+    ]
+    assert answers["bc_first_section_update"]["body"]["content"] == {"summary": "One site"}
+    assert answers["bc_first_versions"]["status"] == 200
+
+
+def test_fixed_addresses_are_not_caught_by_a_general_one(answers: dict[str, Any]) -> None:
+    assert isinstance(answers["labour_types"]["body"]["labour_types"], list)
+    assert [item["email"] for item in answers["blocklist"]["body"]["items"]] == ["blocked@example.com"]
+    grant, standing = answers["vault_grant"]["body"], answers["vault_standing_grant"]["body"]
+    assert grant["recipient_user_id"] == 820001
+    assert [item["id"] for item in answers["vault_standing_grants"]["body"]] == [standing["id"]]
+    assert answers["vault_shared_secret"]["body"] == "s3cret"
+
+
+def test_opt_outs_of_chosen_companies_are_listed(results: dict[str, Any]) -> None:
+    assert [item["email"] for item in results["opt_outs"]] == ["ours@example.com"]

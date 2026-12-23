@@ -397,37 +397,6 @@ async def update_credential(
     return row
 
 
-@router.post(
-    "/companies/{company_id}/credentials/{credential_id}/{action}",
-    response_model=CredentialMetadata,
-)
-async def credential_lifecycle(
-    company_id: int,
-    credential_id: int,
-    action: str,
-    request: Request,
-    _: None = Depends(require_database),
-    user: dict = Depends(get_current_user),
-):
-    if action not in {"archive", "revoke"}:
-        raise HTTPException(404, "Unknown credential action")
-    await _authorize(user, company_id, write=True)
-    _deny_impersonation(request)
-    await _limit(request, user)
-    row = await repo.set_lifecycle(company_id, credential_id, action)
-    if row is None:
-        raise HTTPException(404, "Credential not found")
-    await audit.record(
-        action=f"vault.credential.{action}",
-        request=request,
-        user_id=user.get("id"),
-        entity_type="credential",
-        entity_id=credential_id,
-        after={"company_id": company_id},
-    )
-    return row
-
-
 def _grant_audit_metadata(row: dict) -> dict:
     return {
         "company_id": row["company_id"],
@@ -974,3 +943,35 @@ async def review_standing_grants(
         raise HTTPException(404, "Credential not found")
     _no_store(response)
     return await standing_grant_repo.list_for_credential(company_id, credential_id)
+
+
+# Last, so that {action} doesn't catch the grants addresses above.
+@router.post(
+    "/companies/{company_id}/credentials/{credential_id}/{action}",
+    response_model=CredentialMetadata,
+)
+async def credential_lifecycle(
+    company_id: int,
+    credential_id: int,
+    action: str,
+    request: Request,
+    _: None = Depends(require_database),
+    user: dict = Depends(get_current_user),
+):
+    if action not in {"archive", "revoke"}:
+        raise HTTPException(404, "Unknown credential action")
+    await _authorize(user, company_id, write=True)
+    _deny_impersonation(request)
+    await _limit(request, user)
+    row = await repo.set_lifecycle(company_id, credential_id, action)
+    if row is None:
+        raise HTTPException(404, "Credential not found")
+    await audit.record(
+        action=f"vault.credential.{action}",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="credential",
+        entity_id=credential_id,
+        after={"company_id": company_id},
+    )
+    return row

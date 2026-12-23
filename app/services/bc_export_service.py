@@ -22,6 +22,7 @@ from app.repositories import bc3 as bc_repo
 from app.repositories import audit_logs as audit_log_repo
 from app.repositories import bcp as bcp_repo
 from app.repositories import users as user_repo
+from app.services.bc_services import content_by_section
 
 
 async def _write_pdf(html: str) -> bytes:
@@ -140,7 +141,7 @@ async def export_to_docx(
     _add_docx_revision_metadata(doc, metadata, version)
     
     # Add plan content sections
-    await _add_docx_content(doc, content_json, template, plan_id)
+    await _add_docx_content(doc, content_by_section(content_json), template, plan_id)
     
     # Save to BytesIO
     buffer = io.BytesIO()
@@ -412,7 +413,7 @@ async def export_to_pdf(
         plan=plan,
         version=version,
         metadata=metadata,
-        content_json=content_json,
+        content_json=content_by_section(content_json),
         template=template,
         risks=risks,
     )

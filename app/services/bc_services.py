@@ -160,6 +160,82 @@ def _merge_content_with_schema(
 
 
 # ============================================================================
+# Sections
+# ============================================================================
+#
+# Plan content comes in two formats. Plans made from a template hold
+# ``{section key: {field: value}}``. Versions saved through the API can hold
+# ``{"sections": [{"key", "title", "content"}]}`` instead.
+
+def _saved_sections(content: dict[str, Any]) -> Optional[list[dict[str, Any]]]:
+    sections = content.get("sections")
+    return sections if isinstance(sections, list) else None
+
+
+def content_by_section(content: dict[str, Any]) -> dict[str, Any]:
+    """Return plan content as ``{section key: {field: value}}``, whichever format it was saved in."""
+    sections = _saved_sections(content)
+    if sections is None:
+        return content
+    return {section["key"]: section.get("content") or {} for section in sections if section.get("key")}
+
+
+def list_sections(content: dict[str, Any], schema: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+    """Return a plan's sections in order, titled as its template titles them."""
+    sections = _saved_sections(content)
+    if sections is not None:
+        return [
+            {
+                "key": section["key"],
+                "title": section.get("title") or section["key"],
+                "order_index": section.get("order_index", position),
+                "content": section.get("content"),
+            }
+            for position, section in enumerate(sections, start=1)
+            if section.get("key")
+        ]
+
+    listed: dict[str, dict[str, Any]] = {}
+    for position, section in enumerate((schema or {}).get("sections", []), start=1):
+        key = section.get("section_id") or section.get("key")
+        if key:
+            listed[key] = {
+                "key": key,
+                "title": section.get("title") or key,
+                "order_index": section.get("order", position),
+                "content": content.get(key) or {},
+            }
+    for key, values in content.items():
+        if key not in listed and isinstance(values, dict):
+            listed[key] = {
+                "key": key,
+                "title": key.replace("_", " ").title(),
+                "order_index": len(listed) + 1,
+                "content": values,
+            }
+    return sorted(listed.values(), key=lambda section: section["order_index"])
+
+
+def update_section(
+    content: dict[str, Any],
+    section_key: str,
+    changes: dict[str, Any],
+    schema: Optional[dict[str, Any]] = None,
+) -> Optional[dict[str, Any]]:
+    """Merge changes into one section of the content, or return None if the plan has no such section."""
+    section = next((item for item in list_sections(content, schema) if item["key"] == section_key), None)
+    if section is None:
+        return None
+    values = {**(section["content"] or {}), **changes}
+    sections = _saved_sections(content)
+    if sections is None:
+        content[section_key] = values
+    else:
+        next(item for item in sections if item.get("key") == section_key)["content"] = values
+    return {**section, "content": values}
+
+
+# ============================================================================
 # Version Management
 # ============================================================================
 

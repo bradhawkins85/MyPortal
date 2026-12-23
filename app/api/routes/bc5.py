@@ -27,6 +27,7 @@ from app.repositories import bc3 as bc_repo
 from app.repositories import users as user_repo
 from app.services import bc_export_service
 from app.services import bc_file_validation
+from app.services.bc_services import list_sections, update_section
 from app.schemas.bc5_models import (
     BCAcknowledge,
     BCAcknowledgeResponse,
@@ -1106,6 +1107,13 @@ async def notify_pending_acknowledgments(
 # Content/Sections Endpoints
 # ============================================================================
 
+async def _plan_template_schema(plan: dict) -> dict | None:
+    if not plan.get("template_id"):
+        return None
+    template = await bc_repo.get_template_by_id(plan["template_id"])
+    return (template or {}).get("schema_json")
+
+
 @router.get("/plans/{plan_id}/sections", response_model=list[BCSectionListItem])
 async def list_plan_sections(
     plan_id: int,
@@ -1127,11 +1135,8 @@ async def list_plan_sections(
     if not version or not version.get("content_json"):
         return []
     
-    # Extract sections from content_json
-    content = version.get("content_json", {})
-    sections = content.get("sections", [])
-    
-    return [BCSectionListItem(**section) for section in sections]
+    schema = await _plan_template_schema(plan)
+    return [BCSectionListItem(**section) for section in list_sections(version["content_json"], schema)]
 
 
 @router.patch("/plans/{plan_id}/sections/{section_key}", response_model=BCSectionListItem)
@@ -1158,27 +1163,12 @@ async def update_plan_section(
     if not version:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active version found")
     
-    # Update section content
     content = version.get("content_json") or {}
-    sections = content.get("sections", [])
-    
-    section_found = False
-    updated_section = None
-    for section in sections:
-        if section.get("key") == section_key:
-            # Merge updates
-            section_content = section.get("content") or {}
-            section_content.update(section_data.content_json)
-            section["content"] = section_content
-            updated_section = section
-            section_found = True
-            break
-    
-    if not section_found:
+    schema = await _plan_template_schema(plan)
+    updated_section = update_section(content, section_key, section_data.content_json, schema)
+    if updated_section is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
     
-    # Save updated content
-    content["sections"] = sections
     await bc_repo.update_version_content(version["id"], content)
     
     # Create audit entry
