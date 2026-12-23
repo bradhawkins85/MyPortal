@@ -15,7 +15,11 @@ On Windows, a native subscription to Defender detection/remediation events
 triggers immediate detection uploads through `/api/tray/defender/detections`.
 Successful fingerprints are persisted so unchanged history is not uploaded
 again; failed uploads retry after one minute. Routine protection status uses
-its separate slower schedule. Excluded devices are not queried by PowerShell.
+its separate slower schedule. For the first 10 minutes after the service starts,
+antivirus, real-time or tamper protection that reads as off is re-checked every
+minute before the status is reported, because Defender can start after the tray
+service on a reboot. Protection still off after that is reported as usual.
+Excluded devices are not queried by PowerShell.
 Defender commands wake the service over its existing WebSocket; queued wakeups
 are retained for cross-worker delivery and reconnects. WebSocket keepalives,
 chat, remote commands, and the RMM agent's 25-second job long poll remain active.

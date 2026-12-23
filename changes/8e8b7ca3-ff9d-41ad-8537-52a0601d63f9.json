@@ -1,0 +1,7 @@
+{
+  "guid": "8e8b7ca3-ff9d-41ad-8537-52a0601d63f9",
+  "occurred_at": "2026-12-23T05:28Z",
+  "change_type": "Fix",
+  "summary": "Restarting a computer no longer raises false Windows Defender alerts: the tray agent waits up to 10 minutes for Defender to finish starting before reporting protection as off.",
+  "content_hash": "e4382e1c7bcf711b71ea11fff3fddb9073e8bfac5489db559787a25cec58c6ee"
+}
