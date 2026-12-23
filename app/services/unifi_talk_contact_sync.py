@@ -9,6 +9,10 @@ staff member sharing the contact's number takes it over. The link (Talk uuid and
 deleted, so contacts made directly in Talk are left alone unless they match a
 staff member's number or email, in which case they are linked rather than
 duplicated.
+
+Each contact also shows its company's icon. Talk keeps a separate copy, under a
+name of its own, for every contact; the link remembers that name so a picture
+someone set by hand in Talk (any other name) is never replaced or removed.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from app.core.database import db
 from app.core.phone_utils import normalize_to_e164
 from app.repositories import staff_phone_numbers as staff_phone_numbers_repo
 from app.repositories import unifi_talk_contact_links as links_repo
-from app.services import unifi_talk_api
+from app.services import company_logo_files, unifi_talk_api
 
 MODULE_SLUG = "unifi-talk"
 _MATCH_DIGITS = 9
@@ -144,6 +148,26 @@ def _staff_label(staff: Mapping[str, Any]) -> str:
     return f"{name} ({company})" if company else name
 
 
+def picture_change(
+    staff: Mapping[str, Any], link: Mapping[str, Any] | None, talk_contact: Mapping[str, Any]
+) -> str | None:
+    """``"send"`` the company icon, ``"remove"`` the one sent before, or ``None``.
+
+    ``link`` is the link the Talk contact has now, whoever it belongs to.
+    """
+    icon = staff.get("company_icon_hash")
+    current = talk_contact.get("avatar_filename")
+    sent = (link or {}).get("avatar_hash")
+    known_name = (link or {}).get("avatar_filename")
+    if not current:
+        return "send" if icon else None
+    if not sent or (known_name and known_name != current):
+        return None  # set by hand in Talk
+    if not icon:
+        return "remove"
+    return None if sent == icon else "send"
+
+
 def plan_sync(
     staff_rows: list[dict[str, Any]],
     links: list[dict[str, Any]],
@@ -153,6 +177,7 @@ def plan_sync(
 
     by_uuid = {str(c.get("uuid")): c for c in talk_contacts if c.get("uuid")}
     link_by_staff = {int(link["staff_id"]): link for link in links}
+    link_by_uuid = {str(link["talk_uuid"]): link for link in links}
     claimed = {
         str(link["talk_uuid"]) for link in links if str(link["talk_uuid"]) in by_uuid
     }
@@ -198,10 +223,18 @@ def plan_sync(
             continue
         desired_staff.add(staff_id)
         digest = contact_hash(contact)
-        base = {"staff_id": staff_id, "staff": _staff_label(staff), "contact": contact, "hash": digest}
+        base = {
+            "staff_id": staff_id, "staff": _staff_label(staff), "contact": contact, "hash": digest,
+            "details": True, "company_id": staff.get("company_id"),
+            "icon_hash": staff.get("company_icon_hash"), "icon_name": staff.get("company_icon_name"),
+        }
         if talk_contact is not None:
-            if link.get("content_hash") != digest:
-                actions.append({**base, "action": "update", "talk": talk_contact})
+            details = link.get("content_hash") != digest
+            picture = picture_change(staff, link, talk_contact)
+            if details or picture:
+                actions.append({
+                    **base, "action": "update", "talk": talk_contact, "details": details, "picture": picture,
+                })
             continue
         candidates = [c for uuid, c in by_uuid.items() if uuid not in claimed]
         match = _find_match(contact, candidates)
@@ -209,9 +242,10 @@ def plan_sync(
             claimed.add(str(match["uuid"]))
             if str(match["uuid"]) in kept_for_ex_staff:
                 taken_over.add(str(match["uuid"]))
-            actions.append({**base, "action": "link", "talk": match})
+            picture = picture_change(staff, link_by_uuid.get(str(match["uuid"])), match)
+            actions.append({**base, "action": "link", "talk": match, "picture": picture})
         else:
-            actions.append({**base, "action": "create"})
+            actions.append({**base, "action": "create", "picture": picture_change(staff, None, {})})
 
     for staff_id, link in link_by_staff.items():
         if staff_id in desired_staff:
@@ -235,6 +269,7 @@ def _summarise(actions: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any
         "counts": counts,
         "actions": [
             {key: item[key] for key in ("action", "staff_id", "staff") if key in item}
+            | ({"picture": item["picture"]} if item.get("picture") else {})
             | ({"error": item["error"]} if item.get("error") else {})
             for item in actions
         ],
@@ -257,11 +292,59 @@ async def _find_created(
     return _find_match(contact, fresh) or (fresh[0] if len(fresh) == 1 else None)
 
 
+async def _change_picture(
+    session: unifi_talk_api.TalkSession, item: dict[str, Any], talk_id: int, icons: dict[str, bytes]
+) -> None:
+    """Send or remove a contact's company icon. Talk has no request for the
+    picture alone, so the contact's details go with it."""
+    picture: bytes | None = None
+    if item["picture"] == "send":
+        icon_hash = str(item["icon_hash"])
+        if icon_hash not in icons:
+            icons[icon_hash] = await company_logo_files.talk_picture(int(item["company_id"]), str(item["icon_name"]))
+        picture = icons[icon_hash]
+    await session.update_contact(
+        talk_id, item["contact"], picture=picture,
+        avatar_filename=item["picture_before"] if picture is not None else None,
+    )
+
+
+async def _confirm_pictures(session: unifi_talk_api.TalkSession, items: list[dict[str, Any]]) -> None:
+    """Read back the names Talk gave the pictures just changed, and record them."""
+    if not items:
+        return
+    names: dict[str, Any] | None = None
+    try:
+        names = {str(c.get("uuid")): c.get("avatar_filename") for c in await session.list_contacts()}
+    except unifi_talk_api.UnifiTalkAPIError as exc:
+        logger.warning("Unifi Talk contact pictures could not be read back", error=str(exc))
+    for item in items:
+        sent = item["picture"] == "send"
+        if names is None:
+            if sent and not item.get("error"):
+                await links_repo.set_avatar(item["staff_id"], icon_hash=item["icon_hash"], filename=None)
+            continue
+        name = names.get(item["picture_uuid"])
+        if item.get("error"):
+            # It may have arrived although the console's answer did not.
+            if sent and name and name != item["picture_before"]:
+                await links_repo.set_avatar(item["staff_id"], icon_hash=item["icon_hash"], filename=name)
+        elif sent and name:
+            await links_repo.set_avatar(item["staff_id"], icon_hash=item["icon_hash"], filename=name)
+        elif not sent and not name:
+            await links_repo.set_avatar(item["staff_id"], icon_hash=None, filename=None)
+        else:
+            item["error"] = f"Talk did not {'keep' if sent else 'remove'} the company icon"
+            await links_repo.set_link_error(item["staff_id"], item["error"])
+
+
 async def _apply(
     session: unifi_talk_api.TalkSession,
     actions: list[dict[str, Any]],
     known_uuids: set[str],
 ) -> None:
+    icons: dict[str, bytes] = {}
+    pictures: list[dict[str, Any]] = []
     for item in actions:
         action = item["action"]
         if action not in {"create", "update", "link"}:
@@ -280,15 +363,17 @@ async def _apply(
             else:
                 talk = item["talk"]
                 talk_id, talk_uuid = talk.get("id"), str(talk["uuid"])
-                await session.update_contact(
-                    int(talk_id), item["contact"], avatar_filename=talk.get("avatar_filename")
+                if item["details"]:
+                    await session.update_contact(
+                        int(talk_id), item["contact"], avatar_filename=talk.get("avatar_filename")
+                    )
+            if item["details"]:
+                await links_repo.save_link(
+                    staff_id=item["staff_id"],
+                    talk_id=int(talk_id) if talk_id is not None else None,
+                    talk_uuid=talk_uuid,
+                    content_hash=item["hash"],
                 )
-            await links_repo.save_link(
-                staff_id=item["staff_id"],
-                talk_id=int(talk_id) if talk_id is not None else None,
-                talk_uuid=talk_uuid,
-                content_hash=item["hash"],
-            )
         except Exception as exc:  # one bad contact must not stop the rest
             item["error"] = str(exc)
             logger.warning(
@@ -297,6 +382,21 @@ async def _apply(
             )
             if action != "create":
                 await links_repo.set_link_error(item["staff_id"], str(exc))
+            continue
+        if not item.get("picture") or talk_id is None:
+            continue
+        item["picture_uuid"] = talk_uuid
+        item["picture_before"] = (item.get("talk") or {}).get("avatar_filename")
+        pictures.append(item)
+        try:
+            await _change_picture(session, item, int(talk_id), icons)
+        except Exception as exc:  # the details above are saved either way
+            item["error"] = f"Company icon: {exc}"
+            logger.warning(
+                "Unifi Talk contact picture failed", staff_id=item["staff_id"], error=str(exc)
+            )
+            await links_repo.set_link_error(item["staff_id"], item["error"])
+    await _confirm_pictures(session, pictures)
 
     removals = [item for item in actions if item["action"] in {"delete", "unlink"}]
     uuids = [item["talk_uuid"] for item in removals if item["action"] == "delete"]
@@ -309,6 +409,17 @@ async def _apply(
         logger.warning("Unifi Talk contact delete failed", count=len(uuids), error=str(exc))
         removals = [item for item in removals if item["action"] == "unlink"]
     await links_repo.delete_links([item["staff_id"] for item in removals])
+
+
+async def _record_unconfirmed_pictures(
+    links: list[dict[str, Any]], talk_contacts: list[dict[str, Any]]
+) -> None:
+    """Record the names of icons sent by a run that could not read Talk afterwards."""
+    names = {str(c.get("uuid")): c.get("avatar_filename") for c in talk_contacts}
+    for link in links:
+        name = names.get(str(link["talk_uuid"]))
+        if link.get("avatar_hash") and not link.get("avatar_filename") and name:
+            await links_repo.set_avatar(int(link["staff_id"]), icon_hash=link["avatar_hash"], filename=name)
 
 
 async def sync_contacts(
@@ -331,6 +442,7 @@ async def sync_contacts(
         actions = plan_sync(staff_rows, links, talk_contacts)
         if not dry_run:
             known = {str(c["uuid"]) for c in talk_contacts if c.get("uuid")}
+            await _record_unconfirmed_pictures(links, talk_contacts)
             await _apply(session, actions, known)
     summary = _summarise(actions, dry_run=dry_run)
     logger.info(

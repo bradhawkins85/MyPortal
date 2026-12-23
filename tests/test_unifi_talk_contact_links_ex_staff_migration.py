@@ -23,6 +23,9 @@ class _FakeDb:
         self.executed = []
 
     async def fetch_one(self, sql, params):
+        if "avatar_hash" in sql:
+            assert "WHERE talk_uuid = %s" in sql and params == ("u",)
+            return None
         assert "WHERE staff_id = %s" in sql and params == (5,)
         return self.existing
 

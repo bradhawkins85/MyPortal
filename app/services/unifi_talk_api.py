@@ -464,9 +464,23 @@ class TalkSession:
         return next((item for item in created if item.get("uuid")), None)
 
     async def update_contact(
-        self, talk_id: int, contact: Mapping[str, Any], *, avatar_filename: Any = None
+        self,
+        talk_id: int,
+        contact: Mapping[str, Any],
+        *,
+        avatar_filename: Any = None,
+        picture: bytes | None = None,
     ) -> None:
+        """Replace a contact's details, and its picture when ``picture`` (a PNG) is given.
+
+        Talk stores a new picture under a name of its own choosing and answers
+        with no body; read the contacts again to learn the name. Without
+        ``picture``, ``avatar_filename`` keeps the current one and ``None``
+        leaves the contact with none.
+        """
         body = {"id": talk_id, "avatar_filename": avatar_filename, **contact}
+        if picture is not None:
+            body["temporary_avatar"] = base64.b64encode(picture).decode("ascii")
         await self._request("PUT", f"contact/{int(talk_id)}", body)
 
     async def delete_contacts(self, uuids: list[str]) -> None:

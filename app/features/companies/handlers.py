@@ -420,6 +420,7 @@ async def _render_company_edit_page(
     from app.repositories import billing_contacts as billing_contacts_repo
     from app.repositories import company_variables as company_variables_repo
     from app.repositories import company_addresses as company_addresses_repo
+    from app.repositories import company_logos as company_logos_repo
     from app.repositories import company_phone_numbers as company_phone_numbers_repo
     from app.repositories import companies as company_repo
     from app.repositories import pending_staff_access as pending_staff_access_repo
@@ -450,6 +451,7 @@ async def _render_company_edit_page(
     company_variables = await company_variables_repo.list_for_company(company_id)
     company_addresses = await company_addresses_repo.list_for_company(company_id)
     company_phone_numbers = await company_phone_numbers_repo.list_for_company(company_id)
+    company_logos = {row["kind"]: row for row in await company_logos_repo.list_for_company(company_id)}
 
     is_super_admin, managed_companies, _ = await _get_company_management_scope(
         request, user
@@ -1136,6 +1138,7 @@ async def _render_company_edit_page(
         "company_variables": company_variables,
         "company_addresses": company_addresses,
         "company_phone_numbers": company_phone_numbers,
+        "company_logos": company_logos,
         "company_sla": await __import__("app.repositories.slas", fromlist=["slas"]).get_for_company(company_id),
         "sla_templates": await __import__("app.repositories.slas", fromlist=["slas"]).list_templates(),
     }
@@ -1577,6 +1580,50 @@ async def admin_delete_company_phone_number(company_id: int, phone_id: int, requ
     if not await phone_numbers_repo.delete(company_id, phone_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Phone number not found")
     return _main()._company_edit_redirect(company_id=company_id, success="Phone number removed.")
+
+
+_LOGO_LABELS = {"banner": "Banner", "icon": "Icon"}
+
+
+async def _audit_company_logo(action: str, company_id: int, kind: str, request: Request, user: Mapping[str, Any]) -> None:
+    from app.services import audit as audit_service
+
+    await audit_service.record(
+        action=action, request=request, user_id=int(user["id"]),
+        entity_type="company", entity_id=company_id, metadata={"kind": kind},
+    )
+
+
+async def admin_upload_company_logo(company_id: int, kind: str, request: Request):
+    from app.repositories import companies as company_repo
+    from app.services import company_logos as company_logos_service
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    if kind not in _LOGO_LABELS or not await company_repo.get_company_by_id(company_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
+    image = (await request.form()).get("image")
+    if not getattr(image, "filename", None):
+        return _main()._company_edit_redirect(company_id=company_id, error="Choose an image to upload.")
+    try:
+        await company_logos_service.save_logo(company_id, kind, image, user_id=int(current_user["id"]))
+    except HTTPException as exc:
+        return _main()._company_edit_redirect(company_id=company_id, error=str(exc.detail))
+    await _audit_company_logo("company.logo.upload", company_id, kind, request, current_user)
+    return _main()._company_edit_redirect(company_id=company_id, success=f"{_LOGO_LABELS[kind]} saved.")
+
+
+async def admin_delete_company_logo(company_id: int, kind: str, request: Request):
+    from app.services import company_logos as company_logos_service
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    if not await company_logos_service.remove_logo(company_id, kind):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    await _audit_company_logo("company.logo.delete", company_id, kind, request, current_user)
+    return _main()._company_edit_redirect(company_id=company_id, success=f"{_LOGO_LABELS[kind]} removed.")
 
 
 async def admin_create_company_variable(company_id: int, request: Request):

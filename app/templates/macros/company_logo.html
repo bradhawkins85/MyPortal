@@ -1,0 +1,10 @@
+{# A company's icon, or its initials when it has none.
+   `logo` is the company's icon row (company_logos), or none. #}
+{% macro company_logo_url(company_id, logo) %}/api/companies/{{ company_id }}/logos/{{ logo.kind or 'icon' }}?v={{ logo.content_hash }}{% endmacro %}
+{% macro company_icon(company, logo=none, class="") %}
+<span class="company-icon {{ class }}" aria-hidden="true">
+  {%- if logo %}<img src="{{ company_logo_url(company.id, logo) }}" alt="" />
+  {%- else %}{% for word in (company.name or '?').split()[:2] %}{{ word[:1] | upper }}{% endfor %}
+  {%- endif -%}
+</span>
+{% endmacro %}

@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
 from app.api.dependencies.auth import get_current_user, require_helpdesk_technician, require_super_admin
@@ -12,14 +13,17 @@ from app.core.logging import log_error
 from app.repositories import assets as assets_repo
 from app.repositories import companies as company_repo
 from app.repositories import company_addresses as company_addresses_repo
+from app.repositories import company_logos as company_logos_repo
 from app.repositories import company_memberships as membership_repo
 from app.repositories import company_phone_numbers as company_phone_numbers_repo
 from app.repositories import company_recurring_invoice_items as recurring_items_repo
 from app.repositories import staff as staff_repo
 from app.repositories import tray as tray_repo
+from app.repositories import user_companies as user_company_repo
 from app.schemas.assets import AssetResponse
 from app.schemas.companies import CompanyCreate, CompanyResponse, CompanyUpdate
 from app.schemas.company_addresses import CompanyAddressInput, CompanyAddressResponse
+from app.schemas.company_logos import CompanyLogoResponse
 from app.schemas.company_phone_numbers import CompanyPhoneNumberInput, CompanyPhoneNumberResponse
 from app.schemas.company_recurring_invoice_items import (
     RecurringItemConversionPreview,
@@ -32,6 +36,8 @@ from app.schemas.company_recurring_invoice_items import (
 from app.schemas.users import StaffRequesterOption
 from app.services import audit as audit_service
 from app.services import company_id_lookup
+from app.services import company_logo_files
+from app.services import company_logos as company_logos_service
 from app.services import m365 as m365_service
 from app.services import recurring_item_conversion
 
@@ -219,6 +225,81 @@ async def delete_company_phone_number(
     return None
 
 
+@router.get("/{company_id}/logos", response_model=list[CompanyLogoResponse])
+async def list_company_logos(
+    company_id: int,
+    _: None = Depends(require_database),
+    __: dict = Depends(require_super_admin),
+):
+    """List the images (banner and icon) a company has."""
+    await _require_company(company_id)
+    return await company_logos_repo.list_for_company(company_id)
+
+
+@router.get(
+    "/{company_id}/logos/{kind}",
+    response_class=FileResponse,
+    responses={200: {"content": {"image/png": {}}}},
+)
+async def get_company_logo(
+    company_id: int,
+    kind: str,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(get_current_user),
+):
+    """A company's `banner` or `icon` image, for anyone with access to the company."""
+    not_found = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    if not current_user.get("is_super_admin"):
+        if not await user_company_repo.get_user_company(int(current_user["id"]), company_id):
+            raise not_found
+    logo = await company_logos_repo.get(company_id, kind)
+    path = company_logo_files.logo_path(logo) if logo else None
+    if path is None or not path.is_file():
+        raise not_found
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.put("/{company_id}/logos/{kind}", response_model=CompanyLogoResponse)
+async def upload_company_logo(
+    company_id: int,
+    kind: str,
+    request: Request,
+    image: UploadFile = File(description="PNG, JPEG or WebP, up to 5 MB"),
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Add or replace a company's `banner` or `icon`. Icons are padded to a square."""
+    await _require_company(company_id)
+    saved = await company_logos_service.save_logo(company_id, kind, image, user_id=int(current_user["id"]))
+    await audit_service.record(
+        action="company.logo.upload", request=request, user_id=int(current_user["id"]),
+        entity_type="company", entity_id=company_id, metadata={"kind": kind},
+    )
+    return saved
+
+
+@router.delete("/{company_id}/logos/{kind}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_company_logo(
+    company_id: int,
+    kind: str,
+    request: Request,
+    _: None = Depends(require_database),
+    current_user: dict = Depends(require_super_admin),
+):
+    """Remove a company's `banner` or `icon`."""
+    if not await company_logos_service.remove_logo(company_id, kind):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Logo not found")
+    await audit_service.record(
+        action="company.logo.delete", request=request, user_id=int(current_user["id"]),
+        entity_type="company", entity_id=company_id, metadata={"kind": kind},
+    )
+    return None
+
+
 @router.patch("/{company_id}", response_model=CompanyResponse)
 async def update_company(
     company_id: int,
@@ -281,6 +362,7 @@ async def delete_company(
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
     await company_repo.delete_company(company_id)
+    company_logo_files.remove_files(company_id)
     await audit_service.record(
         action="company.delete",
         request=request,
