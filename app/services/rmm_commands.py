@@ -24,6 +24,7 @@ MAX_COMMAND_LENGTH = 65535
 DEFAULT_TIMEOUT_SECONDS = 300
 # Run history shows this much of the command; the device receives all of it.
 SHOWN_COMMAND_LENGTH = 2000
+CHECKIN_PATH = "agent/checkin"
 
 
 async def _queue_agent_task(agent: Mapping[str, Any], requested_by_user_id: int | None, *, name: str,
@@ -53,7 +54,7 @@ async def _queue_agent_task(agent: Mapping[str, Any], requested_by_user_id: int 
 async def queue_checkin(agent: Mapping[str, Any], requested_by_user_id: int | None) -> int:
     """Queue a one-off full check-in: device facts, inventory, checks and event logs."""
 
-    return await _queue_agent_task(agent, requested_by_user_id, name="Check in now", path="agent/checkin",
+    return await _queue_agent_task(agent, requested_by_user_id, name="Check in now", path=CHECKIN_PATH,
                                    timeout_seconds=900)
 
 

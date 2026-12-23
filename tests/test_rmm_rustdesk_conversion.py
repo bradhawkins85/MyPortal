@@ -228,7 +228,10 @@ def test_conversion_labels():
     base = {"agent_id": 1, "os": "windows", "hostname": "PC"}
     assert describe({**base, "conversion_status": None})["conversion_label"] == "Not checked yet"
     assert describe({**base, "conversion_status": "pending", "last_error": "x"})["conversion_label"] == "Retrying"
-    assert describe({**base, "conversion_status": "done", "outcome": "managed"})["installation"] == "chocolatey"
+    managed = describe({**base, "conversion_status": "done", "outcome": "managed"})
+    assert managed["installation"] == "chocolatey" and managed["can_recheck"] and not managed["can_convert"]
+    assert not describe({**base, "conversion_status": "pending"})["can_recheck"]
+    assert not describe({**base, "os": "linux", "conversion_status": "done", "outcome": "managed"})["can_recheck"]
     kept = describe({**base, "conversion_status": "done", "outcome": "unmanaged-by-choice"})
     assert kept["installation"] == "legacy" and kept["can_convert"]
     assert not describe({**base, "os": "linux"})["can_convert"]
@@ -259,12 +262,15 @@ def test_installations_page_renders_rows_and_actions():
     html = env.get_template("rmm/rustdesk_installs.html").render(report=report, blocked_reason=None, csrf_token="t")
     assert 'action="/rmm/remote-control/rustdesk-installs/convert"' in html
     assert 'name="agent_id" value="3" form="rdi-bulk-form"' in html
-    assert 'value="4" form="rdi-bulk-form"' not in html
-    assert "Convert selected to Chocolatey" in html and "Convert to Chocolatey" in html
+    # Devices already marked as Chocolatey can be selected and rechecked.
+    assert 'name="agent_id" value="4" form="rdi-bulk-form"' in html
+    assert "Convert or recheck selected" in html and "Convert to Chocolatey" in html
+    assert html.count("Recheck Chocolatey install<") == 1 and "data-rdi-select-shown" in html
     assert 'data-rdi-version="1.4.9"' in html
 
     blocked = env.get_template("rmm/rustdesk_installs.html").render(report=report, blocked_reason="Blocked by env", csrf_token="t")
     assert "Blocked by env" in blocked and "Convert to Chocolatey<" not in blocked
+    assert "Recheck Chocolatey install<" not in blocked
 
 
 def test_remote_control_page_links_to_installations():
@@ -301,7 +307,23 @@ async def test_asset_page_offers_conversion_until_rustdesk_comes_from_chocolatey
     assert (await routes.asset_rmm_context(1, 10, can_run=False))["rustdesk_convert"] is False
     await real_repo.request_now([agent_id], NOW)
     await real_repo.mark_done(agent_id, "converted")
-    assert (await routes.asset_rmm_context(1, 10, can_run=True))["rustdesk_convert"] is False
+    context = await routes.asset_rmm_context(1, 10, can_run=True)
+    assert context["rustdesk_convert"] is False and context["rustdesk_recheck"] is True
+    assert (await routes.asset_rmm_context(1, 10, can_run=False))["rustdesk_recheck"] is False
+
+
+@pytest.mark.anyio
+async def test_device_marked_as_chocolatey_can_be_rechecked(sqlite_db, monkeypatch):
+    agent_id, api, routes, _context, audit = await _asset_page(sqlite_db, monkeypatch)
+    await real_repo.request_now([agent_id], NOW)
+    await real_repo.mark_done(agent_id, "managed")
+    result = await api.convert_asset_rustdesk(10, None)
+    assert (await conversion.rmm_repo.get_run(result["run_id"]))["run_source"] == conversion.RUN_SOURCE
+    assert (await real_repo.get(agent_id))["status"] == "running"
+    assert audit.await_args.kwargs["metadata"]["recheck"] is True
+    # Nothing is offered again until the recheck reports back.
+    context = await routes.asset_rmm_context(1, 10, can_run=True)
+    assert (context["rustdesk_convert"], context["rustdesk_recheck"]) == (False, False)
 
 
 @pytest.mark.anyio
@@ -379,6 +401,6 @@ async def test_convert_api_needs_an_agent_in_the_assets_company(sqlite_db, monke
 
 def test_asset_page_loads_the_conversion_script():
     source = (ROOT / "app/templates/assets/detail.html").read_text()
-    assert "{% if rmm.rustdesk_convert %}<script src=\"{{ static_url('/static/js/rmm_rustdesk_convert.js') }}\"" in source
+    assert "{% if rmm.rustdesk_convert or rmm.rustdesk_recheck %}<script src=\"{{ static_url('/static/js/rmm_rustdesk_convert.js') }}\"" in source
     script = (ROOT / "app/static/js/rmm_rustdesk_convert.js").read_text()
     assert "/rustdesk-convert" in script and "data-rmm-rustdesk-convert" in script

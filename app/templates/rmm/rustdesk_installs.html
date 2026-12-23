@@ -61,7 +61,7 @@
   <section class="card card--panel" aria-labelledby="rdi-devices-heading">
     <header class="card__header card__header--stacked"><div>
       <h2 class="card__title" id="rdi-devices-heading">Devices</h2>
-      <p class="card__subtitle"><strong>Legacy</strong> installs came from the RustDesk installer MyPortal used to download from GitHub and are not yet confirmed to be under Chocolatey. <strong>Chocolatey</strong> installs are kept up to date with the device's other packages. Converting backs up the current install and its settings, installs RustDesk with Chocolatey and puts the old install back if that fails. Offline or in-use devices are tried again later.</p>
+      <p class="card__subtitle"><strong>Legacy</strong> installs came from the RustDesk installer MyPortal used to download from GitHub and are not yet confirmed to be under Chocolatey. <strong>Chocolatey</strong> installs are kept up to date with the device's other packages. Converting backs up the current install and its settings, installs RustDesk with Chocolatey and puts the old install back if that fails. Offline or in-use devices are tried again later. If a device looks wrongly marked as Chocolatey, recheck it: a healthy install is left as it is, and any other is converted.</p>
     </div></header>
     <div class="card__body">
       {% if report.devices %}
@@ -76,7 +76,7 @@
         {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "mobile_priority": "essential"},
       ] %}
       <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" id="rdi-bulk-form" data-confirm-identity="agent_id" data-rdi-bulk-form
-            data-confirm="Convert the selected devices' RustDesk installs to Chocolatey?">
+            data-confirm="Convert or recheck RustDesk on the selected devices? Healthy Chocolatey installs are left as they are.">
         {% include "partials/csrf.html" %}
       </form>
       <div class="rdi-toolbar">
@@ -88,16 +88,19 @@
             <svg class="header-menu__chevron" aria-hidden="true" viewBox="0 0 20 20" width="14" height="14"><path fill="currentColor" d="M5.5 7.5 10 12l4.5-4.5z" /></svg>
           </button>
           <div id="bulk-actions-menu-rmm-rustdesk-installs" class="header-menu__panel" role="menu" data-header-menu-panel hidden>
-            <button type="submit" class="header-menu__item" role="menuitem" form="rdi-bulk-form" data-rdi-bulk-convert{% if blocked_reason %} disabled{% endif %}>Convert selected to Chocolatey</button>
+            <button type="submit" class="header-menu__item" role="menuitem" form="rdi-bulk-form" data-rdi-bulk-convert{% if blocked_reason %} disabled{% endif %}>Convert or recheck selected</button>
           </div>
         </div>
       </div>
-      <p class="form-help" role="status" aria-live="polite" data-rdi-selection>No devices selected.</p>
+      <div class="rdi-selection">
+        <p class="form-help" role="status" aria-live="polite" data-rdi-selection>No devices selected.</p>
+        <button type="button" class="button button--ghost button--small" data-rdi-select-shown hidden>Select all shown</button>
+      </div>
       {% call data_table(columns, table_id="rmm-rustdesk-installs", columns=columns, aria_label="RustDesk installations", caption="RustDesk installations by device") %}
         {% for item in report.devices %}
         <tr data-rdi-row data-rdi-version-value="{{ item.version_label }}">
           <td data-column-key="select">
-            {% if item.can_convert %}
+            {% if item.can_convert or item.can_recheck %}
             <label class="visually-hidden" for="rdi-select-{{ item.agent_id }}">Select {{ item.name }}</label>
             <input type="checkbox" id="rdi-select-{{ item.agent_id }}" name="agent_id" value="{{ item.agent_id }}" form="rdi-bulk-form" data-rdi-select>
             {% endif %}
@@ -112,15 +115,15 @@
           </td>
           <td data-column-key="updated" data-value="{{ item.conversion_updated_at or '' }}">{{ utc(item.conversion_updated_at) }}</td>
           <td data-column-key="actions">
-            {% if item.can_convert and not blocked_reason %}
+            {% if (item.can_convert or item.can_recheck) and not blocked_reason %}
             <details class="rmm-menu rmm-menu--end" data-rmm-menu data-floating-menu>
               <summary class="button button--ghost button--small rmm-menu__toggle" aria-label="Actions for {{ item.name }}">Actions <span aria-hidden="true">▾</span></summary>
               <div class="dropdown__menu rmm-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ item.name }}">
                 <form method="post" action="/rmm/remote-control/rustdesk-installs/convert" class="rmm-menu__form"
-                      data-confirm="Convert RustDesk on {{ item.name }} to Chocolatey?">
+                      data-confirm="{% if item.can_recheck %}Recheck RustDesk on {{ item.name }}? If it does not really come from Chocolatey it is converted.{% else %}Convert RustDesk on {{ item.name }} to Chocolatey?{% endif %}">
                   {% include "partials/csrf.html" %}
                   <input type="hidden" name="agent_id" value="{{ item.agent_id }}">
-                  <button class="dropdown__item" role="menuitem" type="submit">Convert to Chocolatey</button>
+                  <button class="dropdown__item" role="menuitem" type="submit">{{ "Recheck Chocolatey install" if item.can_recheck else "Convert to Chocolatey" }}</button>
                 </form>
                 {% if item.asset_id %}<a class="dropdown__item" role="menuitem" href="/assets/{{ item.asset_id }}">Open asset</a>{% endif %}
               </div>

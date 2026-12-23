@@ -134,6 +134,9 @@ async def test_process_webhook_event_triggers_open_automation(monkeypatch):
             return None
 
         async def execute(self, query, params):
+            return None
+
+        async def execute_returning_lastrowid(self, query, params):
             return 99
 
     from app.services import email_recipients
@@ -167,6 +170,9 @@ async def test_process_webhook_event_schedules_not_engaged_follow_up(monkeypatch
             return None
 
         async def execute(self, query, params):
+            return None
+
+        async def execute_returning_lastrowid(self, query, params):
             return 100
 
     from app.services import email_recipients

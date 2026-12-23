@@ -808,6 +808,16 @@ async def has_active_source_run(agent_id: int, *, run_source: str) -> bool:
     return bool(row)
 
 
+async def has_queued_path(agent_id: int, script_path: str) -> bool:
+    """True while a run of ``script_path`` waits for ``agent_id`` to collect it."""
+
+    row = await db.fetch_one(
+        "SELECT id FROM rmm_script_runs WHERE agent_id = %s AND script_path = %s AND status = 'queued' LIMIT 1",
+        (agent_id, script_path),
+    )
+    return bool(row)
+
+
 async def next_jobs_for_agent(agent_id: int, *, limit: int = 5) -> list[dict[str, Any]]:
     rows = await db.fetch_all(
         "SELECT id, script_name, script_path, language, script_content, content_sha256, payload_encrypted, "

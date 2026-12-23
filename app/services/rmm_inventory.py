@@ -26,7 +26,7 @@ from typing import Any, Iterable, Mapping
 from app.core.logging import log_info, log_warning
 from app.repositories import rmm_inventory as repo
 from app.repositories import network_map as network_map_repo
-from app.services import rmm_proxmox, cpu_catalog
+from app.services import rmm_proxmox, cpu_catalog, vulnerabilities
 
 REFRESH_INTERVAL = timedelta(hours=24)
 POLL_SECONDS = 120
@@ -298,6 +298,11 @@ async def ingest(agent: Mapping[str, Any], payload: Mapping[str, Any]) -> dict[s
             int(agent["company_id"]), int(agent["asset_id"]), details["network_adapters"],
         )
     log_info("RMM inventory received", agent_id=agent.get("id"), software=len(software))
+    # An app updated or removed since the last snapshot leaves the vulnerable apps list now.
+    try:
+        await vulnerabilities.match_findings(agent_id=int(agent["id"]))
+    except Exception as exc:  # noqa: BLE001 - the daily match covers this device too
+        log_warning("RMM vulnerabilities could not be matched after inventory", agent_id=agent["id"], error=str(exc))
     # Resume only after hardware, software and network interfaces have been saved.
     # The periodic reconciler retries if onboarding cannot advance right now.
     from app.services import rmm_automation

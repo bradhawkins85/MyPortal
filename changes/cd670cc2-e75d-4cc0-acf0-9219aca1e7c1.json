@@ -1,0 +1,7 @@
+{
+  "guid": "cd670cc2-e75d-4cc0-acf0-9219aca1e7c1",
+  "occurred_at": "2026-12-23T06:12Z",
+  "change_type": "Improvement",
+  "summary": "Vulnerable apps are rechecked as soon as Update now or a patch policy finishes on a device, so an updated app leaves the vulnerable apps list within minutes instead of after the next daily refresh.",
+  "content_hash": "3fafc98facbb046cd378755bffab38399f368d0fdb653ea49519ed6f44248f3c"
+}

@@ -85,7 +85,11 @@ function Restart-RustDeskService {
 function Test-RustDeskChocolatey([string]$Package = 'rustdesk.install') {
     # Windows PowerShell turns redirected native stderr into a terminating error under 'Stop'.
     $ErrorActionPreference = 'Continue'
-    $rows = @(& $script:choco list --local-only --limit-output $Package 2>&1)
+    $listArgs = @('list', '--limit-output', $Package)
+    # Chocolatey 2 lists local packages only, and rejects the switch older versions need.
+    $version = "$(@(& $script:choco --version 2>&1) | Select-Object -Last 1)"
+    if (-not ($version -match '^(\d+)\.' -and [int]$Matches[1] -ge 2)) { $listArgs += '--local-only' }
+    $rows = @(& $script:choco @listArgs 2>&1)
     if ($LASTEXITCODE -ne 0) { return $false }
     return [bool]@($rows | Where-Object { "$_" -match "^$([regex]::Escape($Package))\|" })
 }

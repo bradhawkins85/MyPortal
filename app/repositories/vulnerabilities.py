@@ -18,8 +18,10 @@ def _placeholders(count: int) -> str:
 # --------------------------------------------------------------------------- #
 
 
-async def list_installed_software(excluded_sources: Sequence[str]) -> list[dict[str, Any]]:
-    """Every program on an active agent, with the agent's company and asset.
+async def list_installed_software(excluded_sources: Sequence[str], agent_id: int | None = None
+                                  ) -> list[dict[str, Any]]:
+    """Every program on an active agent (or only on ``agent_id``), with the
+    agent's company and asset.
 
     Software from the excluded sources (Linux distribution package managers,
     whose security fixes are backported without changing the upstream version)
@@ -34,6 +36,9 @@ async def list_installed_software(excluded_sources: Sequence[str]) -> list[dict[
     if excluded_sources:
         sql += " AND (s.source IS NULL OR s.source NOT IN (" + _placeholders(len(excluded_sources)) + "))"
         params.extend(excluded_sources)
+    if agent_id is not None:
+        sql += " AND s.agent_id = %s"
+        params.append(agent_id)
     rows = await db.fetch_all(sql, tuple(params))
     return [dict(row) for row in rows or []]
 
@@ -271,15 +276,32 @@ async def list_current_findings() -> list[dict[str, Any]]:
     return [dict(row) for row in rows or []]
 
 
-async def list_finding_keys() -> dict[tuple[int, str, str], dict[str, Any]]:
-    rows = await db.fetch_all("SELECT id, agent_id, cve_id, software_name, status FROM vuln_findings")
+async def has_current_findings(agent_id: int) -> bool:
+    row = await db.fetch_one(
+        "SELECT id FROM vuln_findings WHERE agent_id = %s AND status IN ('open', 'accepted') LIMIT 1", (agent_id,)
+    )
+    return bool(row)
+
+
+async def list_finding_keys(agent_id: int | None = None) -> dict[tuple[int, str, str], dict[str, Any]]:
+    """Every finding, or one agent's, by agent, CVE and software name."""
+
+    if agent_id is None:
+        rows = await db.fetch_all("SELECT id, agent_id, cve_id, software_name, status FROM vuln_findings")
+    else:
+        rows = await db.fetch_all(
+            "SELECT id, agent_id, cve_id, software_name, status FROM vuln_findings WHERE agent_id = %s", (agent_id,)
+        )
     return {(int(row["agent_id"]), row["cve_id"], row["software_name"]): dict(row) for row in rows or []}
 
 
 async def insert_findings(rows: Sequence[tuple[Any, ...]]) -> None:
+    """Add findings, skipping any added meanwhile: one device's match can overlap the daily one."""
+
     if rows:
+        verb = "INSERT OR IGNORE" if db.is_sqlite() else "INSERT IGNORE"
         await db.execute_many(
-            "INSERT INTO vuln_findings (agent_id, asset_id, company_id, cve_id, vendor, product, software_name, "
+            verb + " INTO vuln_findings (agent_id, asset_id, company_id, cve_id, vendor, product, software_name, "  # nosec B608 - fixed verb
             "software_version, status, first_seen_at, last_seen_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             rows,
         )

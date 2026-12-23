@@ -74,6 +74,7 @@ from app.services import rmm_script_files
 from app.services import rmm_scripts
 from app.services import rmm_rustdesk_conversion
 from app.services import rmm_tray_repair
+from app.services import rmm_vulnerability_patching
 from app.services import tray as tray_service
 
 router = APIRouter(tags=["RMM scripts"])
@@ -222,6 +223,10 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
     remote_control = await rmm_remote_control.enabled_providers(company_id) if can_run and agent else []
     if remote_control:
         await _attach_remote_sessions(runs, {item["provider"] for item in remote_control})
+    # Shown in the RustDesk submenu, so only looked up when that is offered.
+    rustdesk_action = None
+    if any(item["provider"] == "rustdesk" for item in remote_control):
+        rustdesk_action = await rmm_rustdesk_conversion.available_action(agent)
     return {
         "agent": _serialise({key: agent.get(key) for key in _AGENT_PUBLIC_FIELDS}) if agent else None,
         "deploy": deploy,
@@ -236,9 +241,8 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
         # RustDesk and MeshCentral are switched on through the agent, so they need one.
         "remote_control": remote_control,
         "command_languages": rmm_commands.languages_for(agent) if can_run and agent else [],
-        # Shown in the RustDesk submenu, so only looked up when that is offered.
-        "rustdesk_convert": any(item["provider"] == "rustdesk" for item in remote_control)
-        and await rmm_rustdesk_conversion.can_convert(agent),
+        "rustdesk_convert": rustdesk_action == "convert",
+        "rustdesk_recheck": rustdesk_action == "recheck",
         "tray_repair": bool(can_run and rmm_tray_repair.supported(agent)),
         "uninstall": bool(can_run and rmm_agent_uninstall.supported(agent)),
         # Live tools need a connected agent that advertises support.
@@ -1486,4 +1490,5 @@ async def agent_run_result(run_id: int, payload: AgentResult, agent: dict = Depe
     await rmm_automation.run_finished(run_id)
     await rmm_checks.run_finished(run_id)
     await rmm_agent_uninstall.run_finished(run_id)
+    await rmm_vulnerability_patching.run_finished(run_id)
     return result

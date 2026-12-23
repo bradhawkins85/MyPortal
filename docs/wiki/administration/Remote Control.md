@@ -88,7 +88,10 @@ automatically, because Chocolatey's installer cannot install over them (it fails
 - backs up the current install, removes it, installs the Chocolatey `rustdesk` package, restores
   the device's RustDesk ID and keys, and re-applies `RUSTDESK_CFG` and `RUSTDESK_OPTIONS`. If the
   Chocolatey install fails, the previous install is put back so remote access keeps working;
-- stops without changing anything while a restart is pending, and tries again later.
+- clears what would block the install: a record Chocolatey still holds for an old RustDesk that is no
+  longer installed (even when Chocolatey cannot uninstall it), and any leftover RustDesk service,
+  files or Windows registration;
+- carries on when a Windows restart is pending.
 
 A device that fails is retried after 15 minutes, then 30 minutes, 1 hour and so on up to once a day,
 until it succeeds. Offline devices and busy devices are retried without increasing the delay. The
@@ -101,6 +104,12 @@ Chocolatey**. The option needs permission to run scripts and appears only while 
 did not come from Chocolatey. The conversion joins the
 device's script queue and runs after the scripts already waiting. While someone has a RustDesk
 session open it is held back and tried again later.
+
+A device can be marked as Chocolatey by mistake, for example from an old Chocolatey record. To check it
+again, choose **Actions → RustDesk → Recheck Chocolatey install** on its asset page. To check many,
+open **RMM → Remote control → RustDesk installations**, filter the list, choose **Select all shown**
+and then **Bulk actions → Convert or recheck selected**. A healthy Chocolatey install is left as it
+is; any other is converted. The device shows as **Legacy** until the check reports back.
 
 ### macOS permissions
 
