@@ -305,11 +305,12 @@
         <div class="ce-logo" data-ce-logo>
           <h3 class="scf-panel__title" id="ce-logo-{{ kind }}-title">{{ label }}</h3>
           <div class="ce-logo__preview ce-logo__preview--{{ kind }}">
-            {% if logo %}<img src="{{ company_logo_url(company.id, logo) }}" alt="{{ label }} for {{ company_display_name }}" data-ce-logo-image />
-            {% else %}
-              <img alt="Preview of the new {{ label | lower }}" data-ce-logo-image hidden />
-              <span data-ce-logo-placeholder>{% if kind == 'icon' %}{{ company_icon({'id': company.id, 'name': company_display_name}, class='company-icon--large') }}{% else %}<span class="text-muted">No banner yet</span>{% endif %}</span>
-            {% endif %}
+            <span data-ce-logo-current>
+              {% if logo %}<img src="{{ company_logo_url(company.id, logo) }}" alt="{{ label }} for {{ company_display_name }}" />
+              {% elif kind == 'icon' %}{{ company_icon({'id': company.id, 'name': company_display_name}, class='company-icon--large') }}
+              {% else %}<span class="text-muted">No banner yet</span>{% endif %}
+            </span>
+            <canvas role="img" aria-label="Preview of the new {{ label | lower }}" data-ce-logo-preview hidden></canvas>
           </div>
           <p class="form-help" id="ce-logo-{{ kind }}-help">{{ help }} PNG, JPEG or WebP, up to 5 MB.</p>
           <form action="/admin/companies/{{ company.id }}/logos/{{ kind }}" method="post" enctype="multipart/form-data" class="ce-logo__form">
