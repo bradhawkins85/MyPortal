@@ -3,6 +3,7 @@
 {% set totals = report.totals %}
 {% macro money(value) %}{% if value is none or value is undefined %}<span class="llmu-muted">No price</span>{% else %}{{ "{:,.2f}".format(value) }}{% endif %}{% endmacro %}
 {% macro speed(row) %}{% if row.average_ms %}<span title="Slowest: {{ '%.1f'|format(row.slowest_ms / 1000) }} s">{{ "%.1f"|format(row.average_ms / 1000) }} s</span>{% else %}<span class="llmu-muted">–</span>{% endif %}{% endmacro %}
+{% macro route_variables(variables) %}<ul class="llmu-variables">{% for variable in variables %}<li><code>{{ variable.name }}</code> <span class="llmu-muted">{{ variable.value or 'Not set' }}</span></li>{% endfor %}</ul>{% endmacro %}
 {% block header_title %}
 <div class="page-header-bar">
   <span class="header__title-text">LLM Usage</span>
@@ -163,22 +164,27 @@
   <header class="llmu-card__header">
     <h2 id="llmu-routing-heading" class="card__title">Model routing</h2>
   </header>
-  <p class="llmu-routing__intro">Each function below runs on a model tier: <strong>Fast</strong> for short structured jobs such as tags, <strong>Standard</strong> for everyday writing, and <strong>Reasoning</strong> for long investigations. Change a function's tier in the table.</p>
-  <dl class="llmu-routing">
-    {% for item in routing.models %}
-    <div class="llmu-routing__item">
-      <dt>{{ item.label }}</dt>
-      <dd>{% if item.model %}<code>{{ item.model }}</code>{% else %}<span class="llmu-muted">No model set</span>{% endif %}{% if item.uses_main %} <span class="status status--neutral">Uses the standard model</span>{% endif %}</dd>
-    </div>
-    {% endfor %}
-    <div class="llmu-routing__item">
-      <dt>Fallback</dt>
-      <dd>{% if routing.fallback %}<code>{{ routing.fallback.model }}</code> on {{ routing.fallback.provider }} <span class="status status--success">Tried once if a request fails</span>{% else %}<span class="status status--neutral">None</span>{% endif %}</dd>
-    </div>
-  </dl>
-  {% if routing.models[0].uses_main or routing.models[2].uses_main or not routing.fallback %}
-  <p class="llmu-note" role="note">Name a smaller model with <code>OLLAMA_FAST_MODEL</code>, a stronger one with <code>OLLAMA_REASONING_MODEL</code>, and a backup provider with <code>OLLAMA_FALLBACK_PROVIDER</code>, <code>OLLAMA_FALLBACK_BASE_URL</code>, <code>OLLAMA_FALLBACK_MODEL</code> and <code>OLLAMA_FALLBACK_API_KEY</code> in the environment file.</p>
-  {% endif %}
+  <p class="llmu-routing__intro">Each function runs on one of these routes; choose which in the <a href="#llmu-features-heading">function table</a> below. To change a route's model, set the variable shown beside it in the environment file (<code>.env</code>), then restart MyPortal.</p>
+  <div class="table-wrapper">
+    <table class="data-table llmu-routing">
+      <caption class="visually-hidden">The model each route uses and the environment variables that change it</caption>
+      <thead><tr><th scope="col">Route</th><th scope="col">Model in use</th><th scope="col">Environment variables</th></tr></thead>
+      <tbody>
+        {% for item in routing.models %}
+        <tr>
+          <td><span class="llmu-feature__name">{{ item.label }}</span><span class="llmu-feature__desc">{{ item.used_for }}</span></td>
+          <td>{% if item.model %}<code>{{ item.model }}</code>{% else %}<span class="llmu-muted">No model set</span>{% endif %}{% if item.uses_main %} <span class="status status--neutral">Uses the standard model</span>{% endif %}</td>
+          <td>{{ route_variables(item.variables) }}</td>
+        </tr>
+        {% endfor %}
+        <tr>
+          <td><span class="llmu-feature__name">Fallback</span><span class="llmu-feature__desc">A backup provider, tried once if a request fails. Choose a model that can read images if you use the image route.</span></td>
+          <td>{% if routing.fallback %}<code>{{ routing.fallback.model }}</code> on {{ routing.fallback.provider }}{% else %}<span class="status status--neutral">None</span>{% endif %}</td>
+          <td>{{ route_variables(routing.fallback_variables) }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="card card--panel llmu-card" aria-labelledby="llmu-features-heading">

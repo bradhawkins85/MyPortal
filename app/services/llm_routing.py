@@ -1,17 +1,20 @@
 """Which model each MyPortal AI function runs on.
 
 Every AI function (an :mod:`app.services.llm_usage` feature) runs on one of
-three tiers:
+four tiers:
 
 * ``fast`` – short, structured jobs such as tags and classification;
 * ``standard`` – everyday writing such as summaries and replies;
-* ``reasoning`` – longer analysis such as building report queries.
+* ``reasoning`` – longer analysis such as building report queries;
+* ``image`` – reading screenshots and photos, which needs a vision model.
 
-The AI module's ``fast_model`` and ``reasoning_model`` settings
-(``OLLAMA_FAST_MODEL`` / ``OLLAMA_REASONING_MODEL``) name the model for those
-tiers; when a tier has no model the module's main model is used, so nothing
+The AI module's ``fast_model``, ``reasoning_model`` and ``image_model`` settings
+(``OLLAMA_FAST_MODEL`` / ``OLLAMA_REASONING_MODEL`` / ``OLLAMA_IMAGE_MODEL``)
+name the model for those tiers; when a tier has no model the module's main model is used, so nothing
 changes until an admin configures one. Built-in defaults below pick a tier per
-function and a super admin can override them on the LLM Usage page.
+function and a super admin can override them on the LLM Usage page. A request
+that carries images uses the image tier whichever tier its function is on,
+because a text-only model rejects or ignores them.
 
 The module can also name a fallback provider (``OLLAMA_FALLBACK_*``) that is
 tried once when the main provider fails.
@@ -22,6 +25,7 @@ from __future__ import annotations
 import time
 from importlib import import_module
 from typing import Any, Mapping
+from urllib.parse import urlsplit
 
 from loguru import logger
 
@@ -31,8 +35,21 @@ from app.services.llm_request import PROVIDERS
 FAST = "fast"
 STANDARD = "standard"
 REASONING = "reasoning"
-TIERS: tuple[str, ...] = (FAST, STANDARD, REASONING)
-TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning"}
+IMAGE = "image"
+TIERS: tuple[str, ...] = (FAST, STANDARD, REASONING, IMAGE)
+TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning", IMAGE: "Image"}
+TIER_USES = {
+    FAST: "Short structured jobs such as tags.",
+    STANDARD: "Everyday writing such as summaries and replies.",
+    REASONING: "Long investigations and report queries.",
+    IMAGE: "Any request that includes a screenshot or photo. Needs a model that can read images.",
+}
+# Module setting and environment variable naming each tier's own model.
+_TIER_SETTINGS = {
+    FAST: ("fast_model", "OLLAMA_FAST_MODEL"),
+    REASONING: ("reasoning_model", "OLLAMA_REASONING_MODEL"),
+    IMAGE: ("image_model", "OLLAMA_IMAGE_MODEL"),
+}
 
 # Functions that never use a chat model, so they have no tier.
 NON_CHAT_FEATURES = frozenset({"rag_embeddings", "rag_rerank", "speech_transcription"})
@@ -88,6 +105,7 @@ DEFAULT_TIERS: dict[str, str] = {
     "shipment_tracking": FAST,
     "rag_relationships": FAST,
     "reporting_ai_query": REASONING,
+    "ticket_files": IMAGE,
 }
 
 _CACHE_SECONDS = 60.0
@@ -154,6 +172,18 @@ async def tier_for(feature: str | None) -> str:
     return (await _overrides()).get(str(feature)) or default_tier(str(feature))
 
 
+async def tier_for_request(feature: str | None, *, has_images: bool) -> str:
+    """The tier one request runs on: images need the image tier.
+
+    A function that is on the image tier by default always sends images, so an
+    admin who moved it to another tier chose that tier for its images.
+    """
+
+    if has_images and default_tier(str(feature)) != IMAGE:
+        return IMAGE
+    return await tier_for(feature)
+
+
 async def tier_assignments(features: list[str]) -> dict[str, dict[str, Any]]:
     """Tier, default tier and whether it was overridden, per feature."""
 
@@ -170,7 +200,7 @@ async def tier_assignments(features: list[str]) -> dict[str, dict[str, Any]]:
 
 async def set_tier(feature: str, tier: str, *, user_id: int | None) -> None:
     if tier not in TIERS:
-        raise ValueError("Choose fast, standard or reasoning.")
+        raise ValueError("Choose fast, standard, reasoning or image.")
     if not is_routable(feature):
         raise ValueError("This function does not use a chat model.")
     if tier == default_tier(feature):
@@ -188,17 +218,16 @@ def tier_models(settings: Mapping[str, Any]) -> dict[str, str]:
         FAST: str(settings.get("fast_model") or "").strip() or main,
         STANDARD: main,
         REASONING: str(settings.get("reasoning_model") or "").strip() or main,
+        IMAGE: str(settings.get("image_model") or "").strip() or main,
     }
 
 
-async def model_for(feature: str | None, settings: Mapping[str, Any]) -> str | None:
-    """The tier model for ``feature``, or ``None`` to use the main model."""
+def model_for_tier(tier: str, settings: Mapping[str, Any]) -> str | None:
+    """The tier's own model, or ``None`` to use the main model."""
 
-    tier = await tier_for(feature)
-    if tier == STANDARD:
+    if tier not in _TIER_SETTINGS:
         return None
-    key = "fast_model" if tier == FAST else "reasoning_model"
-    return str(settings.get(key) or "").strip() or None
+    return str(settings.get(_TIER_SETTINGS[tier][0]) or "").strip() or None
 
 
 def fallback_settings(settings: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -220,6 +249,39 @@ def fallback_settings(settings: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _address(value: Any) -> str:
+    """A server address without any user name or password in it."""
+
+    try:
+        parts = urlsplit(str(value or "").strip())
+    except ValueError:
+        return "Set"
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
+
+
+def _tier_variables(tier: str, settings: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The environment variables that change a tier, with their current values."""
+
+    if tier in _TIER_SETTINGS:
+        key, name = _TIER_SETTINGS[tier]
+        return [{"name": name, "value": str(settings.get(key) or "").strip()}]
+    return [
+        {"name": "OLLAMA_MODEL", "value": str(settings.get("model") or "").strip()},
+        {"name": "OLLAMA_PROVIDER", "value": str(settings.get("provider") or "ollama")},
+        {"name": "OLLAMA_BASE_URL", "value": _address(settings.get("base_url"))},
+    ]
+
+
+def _fallback_variables(settings: Mapping[str, Any]) -> list[dict[str, str]]:
+    return [
+        {"name": "OLLAMA_FALLBACK_MODEL", "value": str(settings.get("fallback_model") or "").strip()},
+        {"name": "OLLAMA_FALLBACK_PROVIDER", "value": str(settings.get("fallback_provider") or "").strip()},
+        {"name": "OLLAMA_FALLBACK_BASE_URL", "value": _address(settings.get("fallback_base_url"))},
+        # The key itself is never shown.
+        {"name": "OLLAMA_FALLBACK_API_KEY", "value": "Set" if str(settings.get("fallback_api_key") or "").strip() else ""},
+    ]
+
+
 def routing_summary(settings: Mapping[str, Any]) -> dict[str, Any]:
     """Plain-language description of the configured tiers and fallback."""
 
@@ -233,10 +295,13 @@ def routing_summary(settings: Mapping[str, Any]) -> dict[str, Any]:
                 "label": TIER_LABELS[tier],
                 "model": models[tier],
                 "uses_main": tier != STANDARD and models[tier] == models[STANDARD],
+                "used_for": TIER_USES[tier],
+                "variables": _tier_variables(tier, settings),
             }
             for tier in TIERS
         ],
         "fallback": (
             {"provider": fallback["provider"], "model": fallback["model"]} if fallback else None
         ),
+        "fallback_variables": _fallback_variables(settings),
     }

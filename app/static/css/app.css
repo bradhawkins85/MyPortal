@@ -24475,23 +24475,16 @@ a.sch-item__company:focus-visible {
   color: var(--color-text-muted);
 }
 
-.llmu-routing {
+.llmu-routing td {
+  vertical-align: top;
+}
+
+.llmu-variables {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: var(--space-gap-base);
-  margin: 0;
-}
-
-.llmu-routing__item dt {
-  font-weight: 600;
-}
-
-.llmu-routing__item dd {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .llmu-tier {
