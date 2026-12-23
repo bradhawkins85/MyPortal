@@ -55,21 +55,21 @@ async def test_recording_failure_still_returns_the_draft(route, monkeypatch):
     assert body["quality_response_id"] is None
 
 
-def test_rating_form_sits_outside_the_reply_form():
-    template = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
-    start = template.index("data-ticket-suggest-reply-rating")
-    assert 'ai_rating("pending", label="Suggested reply", csrf_token=csrf_token)' in template[start:start + 400]
-    # The reply form is the last <form ...> opened before the suggestion panel; it must be closed first.
-    panel = template.index("data-ticket-suggest-reply-panel")
-    reply_form_start = template.rindex("<form", 0, panel)
-    reply_form_end = template.index("</form>", reply_form_start)
-    assert reply_form_end < start
+def test_rating_form_sits_in_the_popup_outside_any_other_form():
+    page = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    popup = Path("app/templates/tickets/_ai_writer_modal.html").read_text(encoding="utf-8")
+    start = popup.index("data-ticket-suggest-reply-rating")
+    assert 'ai_rating("pending", label="Suggested reply", csrf_token=csrf_token)' in popup[start:start + 400]
+    assert "<form" not in popup
+    # Forms can't nest: every form on the page is closed before the popup is included.
+    before = page[:page.index("tickets/_ai_writer_modal.html")]
+    assert before.count("<form") == before.count("</form>")
 
 
 def test_script_reveals_the_rating_with_the_returned_id():
     script = Path("app/static/js/ticket_detail.js").read_text(encoding="utf-8")
     assert "[data-ticket-suggest-reply-rating]" in script
-    assert "payload.quality_response_id" in script
+    assert "draft.quality_response_id" in script
     assert "window.MyPortalAiRating" in script
 
 

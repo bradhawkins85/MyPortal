@@ -115,6 +115,27 @@ def test_menu_renders_nothing_without_any_action():
     assert _render(show_time_actions=False, show_resolution_actions=False, is_super_admin=False).strip() == ""
 
 
+def test_menu_offers_translate_only_when_asked():
+    assert "data-reply-translate" not in _render()
+    rendered = _render(show_translate=True)
+    assert "data-reply-translate" in rendered and "Translate…" in rendered
+    assert 'aria-controls="ticket-translate-modal"' in rendered
+
+
+def test_translate_popup_has_from_and_to_with_detection():
+    env = Environment(loader=FileSystemLoader("app/templates"), autoescape=True)
+    rendered = env.get_template("tickets/_translate_modal.html").render(
+        ticket={"id": 7}, ticket_text_languages={"en": "English", "fr": "French"}
+    )
+    source, target = rendered.split("data-ticket-translate-to", 1)
+    assert '<option value="auto" selected>Detect language</option>' in source
+    assert '<option value="en" selected>English</option>' in target
+    assert "auto" not in target.split("</select>", 1)[0]
+    admin = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    assert admin.count("tickets/_translate_modal.html") == 1
+    assert "Translate to English" not in admin
+
+
 def test_ticket_pages_use_the_menu():
     admin = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
     portal = Path("app/templates/tickets/detail.html").read_text(encoding="utf-8")
