@@ -1,0 +1,7 @@
+{
+  "guid": "5c2475e6-f1ba-492f-bbac-2b4f5bcf27dd",
+  "occurred_at": "2026-12-23T05:32Z",
+  "change_type": "Fix",
+  "summary": "Converting RustDesk to Chocolatey no longer fails when Chocolatey is stuck on an old RustDesk version that is no longer installed; the old record and any leftover service or files are cleared first.",
+  "content_hash": "1ccc256eacc6adc3946f088d099230b9ab4f7f95e65aab72a8a704b283feecfd"
+}

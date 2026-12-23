@@ -83,7 +83,11 @@ function Restart-RustDeskService {
 # The Chocolatey "rustdesk" package (which pulls in rustdesk.install, the MSI) is
 # what lets patch policies keep RustDesk up to date.
 function Test-RustDeskChocolatey {
-    $rows = @(& $script:choco list --local-only --limit-output rustdesk.install 2>&1)
+    $listArgs = @('list', '--limit-output', 'rustdesk.install')
+    # Chocolatey 2 lists local packages only, and rejects the switch older versions need.
+    $version = "$(@(& $script:choco --version 2>&1) | Select-Object -Last 1)"
+    if (-not ($version -match '^(\d+)\.' -and [int]$Matches[1] -ge 2)) { $listArgs += '--local-only' }
+    $rows = @(& $script:choco @listArgs 2>&1)
     if ($LASTEXITCODE -ne 0) { return $false }
     return [bool]@($rows | Where-Object { "$_" -match '^rustdesk\.install\|' })
 }
