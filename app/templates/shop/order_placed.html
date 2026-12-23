@@ -64,7 +64,7 @@
 
 {% block scripts %}
   {{ super() }}
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       var target = {{ redirect_url | tojson }};
       var delayMs = {{ redirect_delay_ms }};

@@ -15,8 +15,8 @@
       <a href="/bcp/insurance-claims" class="btn btn-secondary">Insurance Claims</a>
       {% if can_edit %}
       <div class="btn-group">
-        <button type="button" class="btn btn-primary" onclick="showAddContactModal('Internal')">Add Internal Contact</button>
-        <button type="button" class="btn btn-primary" onclick="showAddContactModal('External')">Add External Contact</button>
+        <button type="button" class="btn btn-primary" data-action="showAddContactModal" data-action-args='["Internal"]'>Add Internal Contact</button>
+        <button type="button" class="btn btn-primary" data-action="showAddContactModal" data-action-args='["External"]'>Add External Contact</button>
       </div>
       {% endif %}
     </div>
@@ -118,7 +118,7 @@
     <div class="card-header">
       <h2 class="card-title">Internal Contacts</h2>
       {% if can_edit %}
-      <button class="btn btn-primary btn-sm" onclick="showAddContactModal('Internal')">
+      <button class="btn btn-primary btn-sm" data-action="showAddContactModal" data-action-args='["Internal"]'>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -141,7 +141,7 @@
                 </svg>
               </button>
               <form action="/bcp/contacts/{{ contact.id }}/delete" method="post" style="display: inline;">
-                <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Delete this contact?')" title="Delete">
+                <button type="submit" class="btn-icon btn-danger" data-confirm-click="Delete this contact?" title="Delete">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                     <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                   </svg>
@@ -184,7 +184,7 @@
     <div class="card-header">
       <h2 class="card-title">External Contacts</h2>
       {% if can_edit %}
-      <button class="btn btn-primary btn-sm" onclick="showAddContactModal('External')">
+      <button class="btn btn-primary btn-sm" data-action="showAddContactModal" data-action-args='["External"]'>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -207,7 +207,7 @@
                 </svg>
               </button>
               <form action="/bcp/contacts/{{ contact.id }}/delete" method="post" style="display: inline;">
-                <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Delete this contact?')" title="Delete">
+                <button type="submit" class="btn-icon btn-danger" data-confirm-click="Delete this contact?" title="Delete">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                     <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                   </svg>
@@ -265,7 +265,7 @@
                 </svg>
               </button>
               <form action="/bcp/contacts/{{ contact.id }}/delete" method="post" style="display: inline;">
-                <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Delete this contact?')" title="Delete">
+                <button type="submit" class="btn-icon btn-danger" data-confirm-click="Delete this contact?" title="Delete">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                     <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                   </svg>
@@ -390,7 +390,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 id="contactModalTitle">Add Contact</h2>
-      <button class="modal-close" onclick="closeContactModal()">&times;</button>
+      <button class="modal-close" data-action="closeContactModal">&times;</button>
     </div>
     <form id="contactForm" method="post" action="/bcp/contacts">
       <div class="modal-body">
@@ -420,7 +420,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeContactModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeContactModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Save Contact</button>
       </div>
     </form>
@@ -428,7 +428,7 @@
 </div>
 {% endif %}
 {% if can_edit %}
-<script>
+<script nonce="{{ csp_nonce }}">
 function showAddContactModal(kind) {
   const modal = document.getElementById('contactModal');
   const form = document.getElementById('contactForm');
@@ -471,6 +471,11 @@ window.addEventListener('click', (event) => {
   if (event.target === modal) {
     closeContactModal();
   }
+});
+
+pageActions.register({
+  closeContactModal,
+  showAddContactModal,
 });
 </script>
 {% endif %}

@@ -7,7 +7,7 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="filter-change-type">Change type</label>
-        <select class="form-input page-header-toolbar__select" id="filter-change-type" name="change_type" onchange="this.form.submit()">
+        <select class="form-input page-header-toolbar__select" id="filter-change-type" name="change_type" data-submit-on-change>
           <option value="" {% if not filters.selected_change_type %}selected{% endif %}>All changes</option>
           {% for change_type in change_types %}
             <option

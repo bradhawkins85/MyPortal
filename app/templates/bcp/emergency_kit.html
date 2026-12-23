@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp/incident" class="btn btn-secondary">Back to Incident Console</a>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createItemModal').showModal()">
+      <button type="button" class="btn btn-primary" data-dialog-open="createItemModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -108,7 +108,7 @@
                       <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
                     </svg>
                   </button>
-                  <form action="/bcp/emergency-kit/{{ item.id }}/delete" method="post" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this item?')">
+                  <form action="/bcp/emergency-kit/{{ item.id }}/delete" method="post" style="display: inline;" data-confirm="Are you sure you want to delete this item?">
                     <button type="submit" class="btn btn-sm btn-danger" title="Delete">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -179,7 +179,7 @@
                       <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
                     </svg>
                   </button>
-                  <form action="/bcp/emergency-kit/{{ item.id }}/delete" method="post" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this item?')">
+                  <form action="/bcp/emergency-kit/{{ item.id }}/delete" method="post" style="display: inline;" data-confirm="Are you sure you want to delete this item?">
                     <button type="submit" class="btn btn-sm btn-danger" title="Delete">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -238,7 +238,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Add Emergency Kit Item</h2>
-      <button type="button" class="modal-close" onclick="document.getElementById('createItemModal').close()">
+      <button type="button" class="modal-close" data-dialog-close="createItemModal">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
           <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
         </svg>
@@ -264,7 +264,7 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createItemModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createItemModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Add Item</button>
       </div>
     </form>
@@ -276,7 +276,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Edit Emergency Kit Item</h2>
-      <button type="button" class="modal-close" onclick="document.getElementById('editItemModal').close()">
+      <button type="button" class="modal-close" data-dialog-close="editItemModal">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
           <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
         </svg>
@@ -302,14 +302,14 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editItemModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editItemModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Save Changes</button>
       </div>
     </form>
   </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function openEditModal(itemId, category, name, notes) {
   const form = document.getElementById('editItemForm');
   form.action = `/bcp/emergency-kit/${itemId}/update`;

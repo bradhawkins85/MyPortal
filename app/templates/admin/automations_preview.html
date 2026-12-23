@@ -56,7 +56,7 @@
         </div>
 
         {% if is_simulation and preview.tickets %}
-          <form method="post" action="/admin/automations/{{ automation.id }}/simulate/process" class="management__toolbar" onsubmit="return confirm('Process this automation against the matched tickets?');">
+          <form method="post" action="/admin/automations/{{ automation.id }}/simulate/process" class="management__toolbar" data-confirm="Process this automation against the matched tickets?">
             {% include "partials/csrf.html" %}
             <input type="hidden" name="limit" value="{{ limit }}" />
             {% for ticket in preview.tickets %}

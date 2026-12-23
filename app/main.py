@@ -213,6 +213,7 @@ from app.security.rate_limiter import (
 from app.security.session import ensure_datetime
 from app.security.request_logger import RequestLoggingMiddleware
 from app.security.addin_cors import OutlookAddinCORSMiddleware
+from app.security.csp_nonce import TemplateNonce, get_nonce
 from app.security.security_headers import SecurityHeadersMiddleware
 from app.security.session import session_manager
 from app.services.scheduler import scheduler_service, COMMANDS_BY_MODULE
@@ -1016,6 +1017,7 @@ templates.env.globals["ai_agent_name"] = get_agent_name
 templates.env.globals["honeypot_link_path"] = (
     HIDDEN_LINK_TRAP_PATH if settings.honeypot_enabled else None
 )
+templates.env.globals["csp_nonce"] = TemplateNonce()
 register_local_time_helpers(templates.env)
 
 
@@ -1715,7 +1717,7 @@ async def authenticated_swagger_ui(request: Request) -> Response:
     if not await _is_helpdesk_technician(user, request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="API documentation access denied")
 
-    return get_swagger_ui_html(
+    page = get_swagger_ui_html(
         openapi_url=PROTECTED_OPENAPI_PATH,
         title=f"{settings.app_name} API Docs",
         oauth2_redirect_url=None,
@@ -1723,6 +1725,10 @@ async def authenticated_swagger_ui(request: Request) -> Response:
         swagger_css_url="/static/css/swagger-ui.css",
         swagger_favicon_url="/static/favicon.svg",
     )
+    # FastAPI writes this page itself, so its inline script is marked here.
+    html = page.body.decode("utf-8").replace("<script>", f'<script nonce="{get_nonce()}">')
+    return HTMLResponse(html)
+
 
 @app.get("/credential-share", response_class=HTMLResponse, include_in_schema=False)
 async def credential_share_page(request: Request):

@@ -142,7 +142,7 @@
 {% block scripts %}
   {% if builder_schema is defined %}<script src="/static/js/report-query-sql.js" defer></script><script src="/static/js/report-query-builder.js" defer></script>{% endif %}
   {% if not report.id %}
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (() => {
         const nameInput = document.getElementById('report-name');
         const slugInput = document.getElementById('report-slug');

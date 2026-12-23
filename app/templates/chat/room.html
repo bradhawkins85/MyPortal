@@ -274,7 +274,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const roomId = {{ room.id }};
   const currentUserId = {{ current_user_id | default(0) }};

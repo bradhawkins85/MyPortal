@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createContactModal').showModal()">
+      <button type="button" class="btn btn-primary" data-dialog-open="createContactModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -83,7 +83,7 @@
                     </svg>
                     Edit
                   </button>
-                  <form method="post" action="/bcp/recovery-contacts/{{ contact.id }}/delete" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this contact?');">
+                  <form method="post" action="/bcp/recovery-contacts/{{ contact.id }}/delete" style="display: inline;" data-confirm="Are you sure you want to delete this contact?">
                     <button type="submit" class="btn btn-sm btn-danger">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -106,7 +106,7 @@
         </svg>
         <p>No recovery contacts defined yet.</p>
         {% if can_edit %}
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('createContactModal').showModal()">
+        <button type="button" class="btn btn-primary" data-dialog-open="createContactModal">
           Add First Contact
         </button>
         {% endif %}
@@ -122,7 +122,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Add Recovery Contact</h2>
-      <button type="button" class="btn-close" onclick="document.getElementById('createContactModal').close()">&times;</button>
+      <button type="button" class="btn-close" data-dialog-close="createContactModal">&times;</button>
     </div>
     <form method="post" action="/bcp/recovery-contacts">
       <div class="modal-body">
@@ -144,7 +144,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createContactModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createContactModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Create Contact</button>
       </div>
     </form>
@@ -156,7 +156,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Edit Recovery Contact</h2>
-      <button type="button" class="btn-close" onclick="document.getElementById('editContactModal').close()">&times;</button>
+      <button type="button" class="btn-close" data-dialog-close="editContactModal">&times;</button>
     </div>
     <form method="post" id="editContactForm">
       <div class="modal-body">
@@ -178,14 +178,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editContactModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editContactModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update Contact</button>
       </div>
     </form>
   </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function editContact(id, orgName, contactName, title, phone) {
   document.getElementById('edit_org_name').value = orgName;
   document.getElementById('edit_contact_name').value = contactName;

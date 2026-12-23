@@ -35,7 +35,7 @@
                     <td data-label="Content hash"><code title="{{ entry.sha256_hash }}">{{ entry.sha256_hash[:12] }}…</code></td>
                     <td data-label="Blocked">{% if entry.created_iso %}<span data-utc="{{ entry.created_iso }}"></span>{% else %}—{% endif %}</td>
                     <td data-label="Actions">
-                      <form method="post" action="/admin/tickets/attachment-blocklist/{{ entry.id }}/delete" onsubmit="return confirm('Allow future files matching this content?');">
+                      <form method="post" action="/admin/tickets/attachment-blocklist/{{ entry.id }}/delete" data-confirm="Allow future files matching this content?">
                         {% include "partials/csrf.html" %}
                         <button type="submit" class="button button--ghost button--compact">Remove</button>
                       </form>

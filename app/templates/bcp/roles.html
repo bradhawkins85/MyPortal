@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
       {% if can_edit %}
-        <button class="btn btn-primary" onclick="showAddRoleModal()">
+        <button class="btn btn-primary" data-action="showAddRoleModal">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
             <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
           </svg>
@@ -55,7 +55,7 @@
             Assign User
           </button>
           <form action="/bcp/roles/{{ role.id }}/delete" method="post" style="display: inline;">
-            <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this role? All assignments will also be deleted.')">
+            <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this role? All assignments will also be deleted.">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
                 <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
               </svg>
@@ -118,7 +118,7 @@
                     </svg>
                   </button>
                   <form action="/bcp/roles/assignments/{{ assignment.id }}/delete" method="post" style="display: inline;">
-                    <button type="submit" class="btn-icon btn-danger" onclick="return confirm('Remove this assignment?')" title="Remove">
+                    <button type="submit" class="btn-icon btn-danger" data-confirm-click="Remove this assignment?" title="Remove">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                       </svg>
@@ -183,7 +183,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2>Add Role</h2>
-      <button class="modal-close" onclick="closeAddRoleModal()">&times;</button>
+      <button class="modal-close" data-action="closeAddRoleModal">&times;</button>
     </div>
     <form action="/bcp/roles" method="post">
       <div class="modal-body">
@@ -199,7 +199,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeAddRoleModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeAddRoleModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Add Role</button>
       </div>
     </form>
@@ -211,7 +211,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2>Edit Role</h2>
-      <button class="modal-close" onclick="closeEditRoleModal()">&times;</button>
+      <button class="modal-close" data-action="closeEditRoleModal">&times;</button>
     </div>
     <form id="editRoleForm" method="post">
       <div class="modal-body">
@@ -226,7 +226,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeEditRoleModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeEditRoleModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update Role</button>
       </div>
     </form>
@@ -238,7 +238,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 id="assignUserModalTitle">Assign User</h2>
-      <button class="modal-close" onclick="closeAssignUserModal()">&times;</button>
+      <button class="modal-close" data-action="closeAssignUserModal">&times;</button>
     </div>
     <form id="assignUserForm" method="post">
       <div class="modal-body">
@@ -281,7 +281,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeAssignUserModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeAssignUserModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Assign User</button>
       </div>
     </form>
@@ -293,7 +293,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2>Edit Assignment</h2>
-      <button class="modal-close" onclick="closeEditAssignmentModal()">&times;</button>
+      <button class="modal-close" data-action="closeEditAssignmentModal">&times;</button>
     </div>
     <form id="editAssignmentForm" method="post">
       <div class="modal-body">
@@ -334,13 +334,13 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeEditAssignmentModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeEditAssignmentModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update Assignment</button>
       </div>
     </form>
   </div>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 function showAddRoleModal() {
   document.getElementById('addRoleModal').style.display = 'flex';
 }
@@ -405,5 +405,13 @@ window.onclick = function(event) {
     }
   });
 }
+
+pageActions.register({
+  closeAddRoleModal,
+  closeAssignUserModal,
+  closeEditAssignmentModal,
+  closeEditRoleModal,
+  showAddRoleModal,
+});
 </script>
 {% endblock %}

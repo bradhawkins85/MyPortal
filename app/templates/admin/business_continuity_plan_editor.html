@@ -175,7 +175,7 @@
 
 {% block scripts %}
   {{ super() }}
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function() {
       const form = document.getElementById('bc-plan-form');
       const planId = document.getElementById('plan_id').value;

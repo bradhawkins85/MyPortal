@@ -1,0 +1,7 @@
+{
+  "guid": "702e19d1-ecbe-409c-bac9-2f92d9eee1ea",
+  "occurred_at": "2026-12-23T01:09Z",
+  "change_type": "Security",
+  "summary": "Pages now run only the portal's own scripts. Injected HTML can no longer run code, because the content security policy no longer allows inline scripts without a one-time nonce.",
+  "content_hash": "85d455dc9cd44f65506c3c9a6ed962c295c5003d4e8446414fdc8c5e7075a46e"
+}

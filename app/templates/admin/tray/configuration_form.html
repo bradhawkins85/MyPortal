@@ -205,7 +205,7 @@
   {{ super() }}
   <script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
   <script src="{{ static_url('/static/js/rmm_targeting.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       const builder = document.querySelector('[data-menu-node-builder]');
       if (!builder) return;

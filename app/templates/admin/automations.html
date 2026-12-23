@@ -7,13 +7,13 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="automation-filter-status">Status</label>
-        <select id="automation-filter-status" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="automation-filter-status" name="status" class="form-input page-header-toolbar__select" data-submit-on-change>
           <option value="">All statuses</option>
           <option value="active" {% if automation_filters.status == 'active' %}selected{% endif %}>Active</option>
           <option value="inactive" {% if automation_filters.status == 'inactive' %}selected{% endif %}>Inactive</option>
         </select>
         <label class="visually-hidden" for="automation-filter-kind">Kind</label>
-        <select id="automation-filter-kind" name="kind" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="automation-filter-kind" name="kind" class="form-input page-header-toolbar__select" data-submit-on-change>
           <option value="">All kinds</option>
           <option value="scheduled" {% if automation_filters.kind == 'scheduled' %}selected{% endif %}>Scheduled</option>
           <option value="event" {% if automation_filters.kind == 'event' %}selected{% endif %}>Event</option>
@@ -274,7 +274,7 @@
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/action-payload-editor.js') }}" defer></script>
   <script src="{{ static_url('/static/js/automation.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // Allow row-level action dropdowns to overflow the table wrapper.
     document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('#automations-table [data-header-menu]').forEach(function (menu) {

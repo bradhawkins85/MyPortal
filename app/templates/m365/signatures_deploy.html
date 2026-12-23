@@ -132,7 +132,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('/static/js/m365_signatures.js') }}" defer></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const maxMailboxes = {{ max_mailboxes|tojson }};
   document.getElementById('deploy-filter')?.addEventListener('input', event => {

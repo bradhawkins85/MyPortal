@@ -80,7 +80,7 @@
 
   <details class="card card--panel"><summary class="card__header"><span class="card__title">Advanced credential and support details</span></summary><div class="card__body"><p>Tenant ID: <code>{{ connection_health.tenant_id or 'Not confirmed' }}</code></p>{% if purview_preflight and purview_preflight.correlation_id %}<p>Latest Microsoft correlation ID: <code>{{ purview_preflight.correlation_id }}</code></p>{% endif %}<p class="text-muted">Secrets and tokens are never displayed.</p></div></details>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const input = document.querySelector('[data-permission-filter]');
   const table = document.querySelector('#m365-permission-table');

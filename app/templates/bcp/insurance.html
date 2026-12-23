@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createPolicyModal').showModal()">
+      <button type="button" class="btn btn-primary" data-dialog-open="createPolicyModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -107,7 +107,7 @@
                   </button>
                   <form method="post" action="/bcp/insurance/{{ policy.id }}/delete" class="inline">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this insurance policy?')">
+                    <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this insurance policy?">
                       Delete
                     </button>
                   </form>
@@ -132,7 +132,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3>Add Insurance Policy</h3>
-      <button type="button" onclick="document.getElementById('createPolicyModal').close()">×</button>
+      <button type="button" data-dialog-close="createPolicyModal">×</button>
     </div>
     <form method="post" action="/bcp/insurance">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -173,7 +173,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createPolicyModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createPolicyModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Add Policy</button>
       </div>
     </form>
@@ -185,7 +185,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3>Edit Insurance Policy</h3>
-      <button type="button" onclick="document.getElementById('editPolicyModal').close()">×</button>
+      <button type="button" data-dialog-close="editPolicyModal">×</button>
     </div>
     <form method="post" id="editPolicyForm">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -226,14 +226,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editPolicyModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editPolicyModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Save Changes</button>
       </div>
     </form>
   </div>
 </dialog>
 {% endif %}
-<script>
+<script nonce="{{ csp_nonce }}">
 function openEditModal(id, type, coverage, exclusions, insurer, contact, lastReviewDate, paymentTerms) {
   document.getElementById('editPolicyForm').action = '/bcp/insurance/' + encodeURIComponent(String(id)) + '/update';
   document.getElementById('edit_policy_type').value = type;

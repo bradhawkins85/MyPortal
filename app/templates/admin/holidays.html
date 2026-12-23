@@ -37,7 +37,7 @@
                 aria-haspopup="dialog" aria-controls="hol-modal">Duplicate</button>
         <form method="post" action="/admin/holidays/{{ item.id }}/delete" class="hol-menu__form"
               data-confirm="Delete {{ item.name }}? Message templates stop treating these days as a holiday."
-              onsubmit="return window.confirm(this.dataset.confirm);">
+              >
           {% include "partials/csrf.html" %}
           <button type="submit" class="hol-menu__item hol-menu__item--danger" role="menuitem">Delete</button>
         </form>

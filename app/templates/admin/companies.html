@@ -20,7 +20,7 @@
             id="show-archived"
             type="checkbox"
             {% if show_archived %}checked{% endif %}
-            onchange="window.location.href = this.checked ? '/admin/companies?show_archived=true' : '/admin/companies';"
+            data-change-action="showArchivedCompanies"
           />
           <span>Show archived</span>
         </label>
@@ -360,7 +360,12 @@
   {{ super() }}
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
   <script src="{{ static_url('/static/js/admin.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
+    pageActions.register({
+      showArchivedCompanies(checkbox) {
+        window.location.href = checkbox.checked ? '/admin/companies?show_archived=true' : '/admin/companies';
+      },
+    });
     // Allow row-level action dropdowns to overflow the table wrapper.
     document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('#companies-table [data-header-menu]').forEach(function (menu) {

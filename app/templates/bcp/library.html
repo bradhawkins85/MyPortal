@@ -24,7 +24,7 @@
 
   {% for kind, items in [('risk', global_risks), ('bia', global_bias)] %}
   <section class="card"><div class="card-header"><h2 class="card-title">Global {{ 'Risks' if kind == 'risk' else 'BIA Assessments' }}</h2></div><div class="card-body"><div class="table-responsive"><table class="table"><thead><tr><th>Name / description</th><th>Assign customers</th><th>Actions</th></tr></thead><tbody>
-  {% for item in items %}<tr><td><strong>{{ item.description if kind == 'risk' else item.name }}</strong></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/assign"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><select name="company_ids" multiple required>{% for company in companies %}<option value="{{ company.id }}">{{ company.name }}</option>{% endfor %}</select> <button class="btn btn-sm btn-primary">Assign selected</button></form></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/delete"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-sm btn-danger" onclick="return confirm('Delete this global assessment? Existing customer copies will remain.')">Delete</button></form></td></tr>{% else %}<tr><td colspan="3">No global assessments yet.</td></tr>{% endfor %}
+  {% for item in items %}<tr><td><strong>{{ item.description if kind == 'risk' else item.name }}</strong></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/assign"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><select name="company_ids" multiple required>{% for company in companies %}<option value="{{ company.id }}">{{ company.name }}</option>{% endfor %}</select> <button class="btn btn-sm btn-primary">Assign selected</button></form></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/delete"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-sm btn-danger" data-confirm-click="Delete this global assessment? Existing customer copies will remain.">Delete</button></form></td></tr>{% else %}<tr><td colspan="3">No global assessments yet.</td></tr>{% endfor %}
   </tbody></table></div></div></section>{% endfor %}
 </div>
 {% endblock %}
@@ -153,7 +153,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 document.addEventListener('DOMContentLoaded', () => {
   const riskModal = document.getElementById('create-risk-modal');
   const biaModal  = document.getElementById('create-bia-modal');

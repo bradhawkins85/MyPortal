@@ -112,6 +112,16 @@ Background jobs are cancelled on unload/reload.
 - Do not install untrusted plugins.
 - Hot reload does not replace full deploy flows for framework, dependency, or destructive schema changes.
 
+### Scripts in plugin pages
+
+The content security policy blocks inline scripts that have no nonce, and attributes such as `onclick`. In a plugin
+page:
+
+- put scripts in a file under `/static`, or mark inline ones with `<script nonce="{{ csp_nonce }}">` in templates, or
+  with `app.security.csp_nonce.get_nonce()` in HTML built in Python
+- replace `onclick`, `onchange` and `onsubmit` with the data attributes described at the top of
+  `app/static/js/page_actions.js`, or with `addEventListener`
+
 ## Testing plugins
 
 Copy patterns from:

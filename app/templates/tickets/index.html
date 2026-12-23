@@ -287,7 +287,7 @@
   <script src="{{ static_url('/static/js/purify.min.js') }}" defer></script>
   <script src="{{ static_url('/static/js/rich_text_editor.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_suggestions.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // Initialize modal for ticket creation
     (function() {
       function bindModal({ modalId, triggerSelector }) {

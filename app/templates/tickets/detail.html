@@ -553,7 +553,7 @@
                           </summary>
                           <div class="ticket-reply-submit__menu" data-floating-menu-panel role="menu" aria-label="Post reply and set status">
                             {% for status_definition in ticket_status_definitions %}
-                              <button type="submit" value="{{ status_definition.tech_status }}" class="ticket-reply-submit__menu-item" role="menuitem" onclick="this.form.querySelector('[data-ticket-reply-status-input]').value = this.value;">
+                              <button type="submit" value="{{ status_definition.tech_status }}" class="ticket-reply-submit__menu-item" role="menuitem" data-set-fields="{{ {'replyStatus': status_definition.tech_status} | tojson | forceescape }}">
                                 {{ status_definition.tech_label }}
                               </button>
                             {% endfor %}
@@ -655,7 +655,7 @@
   <script src="{{ static_url('/static/js/ticket_detail.js') }}" defer></script>
   <script src="{{ static_url('/static/js/email_recipients.js') }}" defer></script>
   {% if matrix_chat_enabled and not ticket_chat_room and is_requester %}
-  <script>
+  <script nonce="{{ csp_nonce }}">
     document.querySelectorAll('[data-start-chat-button]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         const ticketId = btn.dataset.ticketId;

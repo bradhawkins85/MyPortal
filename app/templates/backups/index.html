@@ -125,7 +125,7 @@
                 <td class="table__actions" data-column-key="actions">
                   <a class="button button--ghost button--small" href="{{ row.edit_url }}">{{ 'Edit details' if row.kind == 'tracked' else 'Edit' }}</a>
                   {% if row.delete_url %}
-                    <form action="{{ row.delete_url }}" method="post" class="inline-form" data-confirm="Delete this backup entry?" onsubmit="return window.confirm(this.dataset.confirm);">
+                    <form action="{{ row.delete_url }}" method="post" class="inline-form" data-confirm="Delete this backup entry?">
                       {% include "partials/csrf.html" %}
                       <button type="submit" class="button button--danger button--small">Delete</button>
                     </form>

@@ -38,7 +38,7 @@
     <div class="card-header">
       <h2 class="card-title">Training Schedule</h2>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('createTrainingModal').showModal()">
+      <button type="button" class="btn btn-primary btn-sm" data-dialog-open="createTrainingModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -95,7 +95,7 @@
                       <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
                     </svg>
                   </button>
-                  <form method="POST" action="/bcp/training/{{ item.id }}/delete" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this training record?');">
+                  <form method="POST" action="/bcp/training/{{ item.id }}/delete" style="display: inline;" data-confirm="Are you sure you want to delete this training record?">
                     <button type="submit" class="btn-icon btn-icon-danger" title="Delete">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -114,7 +114,7 @@
       <div class="empty-state">
         <p class="text-muted">No training sessions scheduled yet.</p>
         {% if can_edit %}
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('createTrainingModal').showModal()">Schedule Training</button>
+        <button type="button" class="btn btn-primary" data-dialog-open="createTrainingModal">Schedule Training</button>
         {% endif %}
       </div>
       {% endif %}
@@ -126,7 +126,7 @@
     <div class="card-header">
       <h2 class="card-title">Review Schedule</h2>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('createReviewModal').showModal()">
+      <button type="button" class="btn btn-primary btn-sm" data-dialog-open="createReviewModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -176,7 +176,7 @@
                       <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
                     </svg>
                   </button>
-                  <form method="POST" action="/bcp/review/{{ item.id }}/delete" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this review record?');">
+                  <form method="POST" action="/bcp/review/{{ item.id }}/delete" style="display: inline;" data-confirm="Are you sure you want to delete this review record?">
                     <button type="submit" class="btn-icon btn-icon-danger" title="Delete">
                       <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -195,7 +195,7 @@
       <div class="empty-state">
         <p class="text-muted">No reviews scheduled yet.</p>
         {% if can_edit %}
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('createReviewModal').showModal()">Schedule Review</button>
+        <button type="button" class="btn btn-primary" data-dialog-open="createReviewModal">Schedule Review</button>
         {% endif %}
       </div>
       {% endif %}
@@ -209,7 +209,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3 class="modal-title">Schedule Training</h3>
-      <button type="button" class="modal-close" onclick="document.getElementById('createTrainingModal').close()">×</button>
+      <button type="button" class="modal-close" data-dialog-close="createTrainingModal">×</button>
     </div>
     <form method="POST" action="/bcp/training">
       <div class="modal-body">
@@ -253,7 +253,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createTrainingModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createTrainingModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Create</button>
       </div>
     </form>
@@ -265,7 +265,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3 class="modal-title">Edit Training</h3>
-      <button type="button" class="modal-close" onclick="document.getElementById('editTrainingModal').close()">×</button>
+      <button type="button" class="modal-close" data-dialog-close="editTrainingModal">×</button>
     </div>
     <form method="POST" id="editTrainingForm">
       <div class="modal-body">
@@ -309,7 +309,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editTrainingModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editTrainingModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update</button>
       </div>
     </form>
@@ -321,7 +321,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3 class="modal-title">Schedule Review</h3>
-      <button type="button" class="modal-close" onclick="document.getElementById('createReviewModal').close()">×</button>
+      <button type="button" class="modal-close" data-dialog-close="createReviewModal">×</button>
     </div>
     <form method="POST" action="/bcp/review">
       <div class="modal-body">
@@ -378,7 +378,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createReviewModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createReviewModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Create</button>
       </div>
     </form>
@@ -390,7 +390,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3 class="modal-title">Edit Review</h3>
-      <button type="button" class="modal-close" onclick="document.getElementById('editReviewModal').close()">×</button>
+      <button type="button" class="modal-close" data-dialog-close="editReviewModal">×</button>
     </div>
     <form method="POST" id="editReviewForm">
       <div class="modal-body">
@@ -447,14 +447,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editReviewModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editReviewModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update</button>
       </div>
     </form>
   </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function editTraining(id, date, type, status, participantsCount, scorePercent, comments, lessonsLearned, followUpActions) {
   document.getElementById('edit_training_date').value = date;
   document.getElementById('edit_training_type').value = type;

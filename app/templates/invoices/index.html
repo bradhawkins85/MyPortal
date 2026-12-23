@@ -173,7 +173,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
-<script>
+<script nonce="{{ csp_nonce }}">
   (function () {
     function updateSummary() {
       const totalEl = document.querySelector('[data-invoice-total]');

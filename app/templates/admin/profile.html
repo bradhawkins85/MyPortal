@@ -121,7 +121,7 @@
               <p class="form-help">Your organisation requires Microsoft sign-in, so this account must stay linked.</p>
             {% else %}
               <form method="post" action="/admin/profile/microsoft-sign-in/unlink" class="form-actions profile-form__actions"
-                    onsubmit="return confirm('Unlink your Microsoft account? You will sign in with your MyPortal password instead.');">
+                    data-confirm="Unlink your Microsoft account? You will sign in with your MyPortal password instead.">
                 {% include "partials/csrf.html" %}
                 <button type="submit" class="button button--ghost">Unlink</button>
               </form>

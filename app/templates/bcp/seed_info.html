@@ -9,7 +9,7 @@
       <h2 class="card-title">BCP Seed Data & Defaults</h2>
       <div class="button-group">
         {% if can_edit %}
-        <button type="button" class="btn btn-primary" onclick="showReseedModal()">
+        <button type="button" class="btn btn-primary" data-action="showReseedModal">
           <i class="fas fa-sync"></i> Re-seed Defaults
         </button>
         {% endif %}
@@ -143,7 +143,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3>Re-seed BCP Defaults</h3>
-      <button type="button" class="close" onclick="closeReseedModal()">&times;</button>
+      <button type="button" class="close" data-action="closeReseedModal">&times;</button>
     </div>
     <form method="POST" action="/bcp/admin/reseed">
       <div class="modal-body">
@@ -173,7 +173,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeReseedModal()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-action="closeReseedModal">Cancel</button>
         <button type="submit" class="btn btn-primary">
           <i class="fas fa-sync"></i> Re-seed Selected
         </button>
@@ -182,7 +182,7 @@
   </div>
 </div>
 {% endif %}
-<script>
+<script nonce="{{ csp_nonce }}">
 function showReseedModal() {
   document.getElementById('reseedModal').classList.add('show');
 }
@@ -196,6 +196,11 @@ document.getElementById('reseedModal')?.addEventListener('click', function(e) {
   if (e.target === this) {
     closeReseedModal();
   }
+});
+
+pageActions.register({
+  closeReseedModal,
+  showReseedModal,
 });
 </script>
 {% endblock %}

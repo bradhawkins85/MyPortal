@@ -5,7 +5,7 @@
     <span class="header__title-text" title="Manage customer subscriptions and renewals">Subscriptions admin</span>
     <form method="get" action="/admin/subscriptions" class="page-header-toolbar">
         <label class="visually-hidden" for="subscriptions-filter-status">Status</label>
-        <select id="subscriptions-filter-status" name="status" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="subscriptions-filter-status" name="status" class="form-input page-header-toolbar__select" data-submit-on-change>
             <option value="">All statuses</option>
             <option value="active" {% if filters.status == 'active' %}selected{% endif %}>Active</option>
             <option value="pending_renewal" {% if filters.status == 'pending_renewal' %}selected{% endif %}>Pending Renewal</option>
@@ -13,7 +13,7 @@
             <option value="canceled" {% if filters.status == 'canceled' %}selected{% endif %}>Canceled</option>
         </select>
         <label class="visually-hidden" for="subscriptions-filter-category">Category</label>
-        <select id="subscriptions-filter-category" name="category" class="form-input page-header-toolbar__select" onchange="this.form.submit()">
+        <select id="subscriptions-filter-category" name="category" class="form-input page-header-toolbar__select" data-submit-on-change>
             <option value="">All Categories</option>
             {% for category in categories %}
             <option value="{{ category.id }}" {% if filters.category == category.id|string %}selected{% endif %}>
@@ -109,7 +109,7 @@
                                             type="button"
                                             class="header-title-menu__link"
                                             role="menuitem"
-                                            onclick="editSubscription({{ sub.id | tojson | forceescape }}, {{ sub.status | tojson | forceescape }}, {{ sub.auto_renew | tojson | forceescape }})"
+                                            data-action="editSubscription" data-action-args="{{ [sub.id, sub.status, sub.auto_renew] | tojson | forceescape }}"
                                         >Edit</button>
                                     </li>
                                     <li class="header-title-menu__item" role="none">
@@ -117,7 +117,7 @@
                                             type="button"
                                             class="header-title-menu__link header-title-menu__link--danger"
                                             role="menuitem"
-                                            onclick="deleteSubscription({{ sub.id | tojson | forceescape }})"
+                                            data-action="deleteSubscription" data-action-args="{{ [sub.id] | tojson | forceescape }}"
                                         >Delete</button>
                                     </li>
                                 </ul>
@@ -161,7 +161,7 @@
     <div class="modal-content">
         <div class="modal-header">
             <h2>Edit Subscription</h2>
-            <span class="close" onclick="closeEditModal()">&times;</span>
+            <span class="close" data-action="closeEditModal">&times;</span>
         </div>
         <div class="modal-body">
             <form id="editForm">
@@ -183,7 +183,7 @@
                     </select>
                 </div>
                 <div class="form-actions">
-                    <button type="button" onclick="closeEditModal()">Cancel</button>
+                    <button type="button" data-action="closeEditModal">Cancel</button>
                     <button type="submit">Save</button>
                 </div>
             </form>
@@ -540,7 +540,7 @@ code {
 }
 </style>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 // Allow row-level action dropdowns to overflow the table wrapper.
 document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.subscriptions-table [data-header-menu]').forEach(function (menu) {
@@ -633,5 +633,11 @@ window.onclick = function(event) {
         closeEditModal();
     }
 }
+
+pageActions.register({
+  closeEditModal,
+  deleteSubscription,
+  editSubscription,
+});
 </script>
 {% endblock %}

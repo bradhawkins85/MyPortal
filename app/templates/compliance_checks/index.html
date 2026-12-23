@@ -224,7 +224,7 @@
 </dialog>
 {% endif %}
 
-<script>
+<script nonce="{{ csp_nonce }}">
 document.addEventListener('DOMContentLoaded', () => {
   const companyId = {{ (company.id if company else None) | tojson }};
   const csrfToken = getCsrfToken();

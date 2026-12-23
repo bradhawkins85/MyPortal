@@ -2,7 +2,7 @@
 {% block header_title %}
   <div class="page-header-bar">
     <span class="header__title-text">{{ title | default('Cron Calendar') }}</span>
-    <form class="page-header-toolbar" data-calendar-filters onsubmit="return false">
+    <form class="page-header-toolbar" data-calendar-filters>
       <div class="page-header-toolbar__group">
         <label class="visually-hidden" for="cron-calendar-search">Find a task</label>
         <input id="cron-calendar-search" class="form-input page-header-toolbar__search" type="search" placeholder="Find a task" title="Name, command, company, or cron" data-calendar-search />

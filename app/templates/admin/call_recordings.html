@@ -256,7 +256,7 @@
     </div>
   </div>
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     function showGlobalToast(message, variant = 'info', options = {}) {
       if (window.__portalToast && typeof window.__portalToast.show === 'function') {
         window.__portalToast.show(message, { variant, ...options });
@@ -468,14 +468,14 @@
                          role="menu"
                          data-header-menu-panel
                          hidden>
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="viewTranscript(${rec.id})">View Transcript</button>` : ''}
-                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="createTicket(${rec.id})">Create Ticket</button>` : ''}
-                      ${!rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="linkToTicket(${rec.id})">Link to Ticket</button>` : ''}
-                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="assessTicketNeed(${rec.id})">Check if ticket needed</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="identifyParticipants(${rec.id})">Find names in call</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="draftArticle(${rec.id})">Draft knowledge base article</button>` : ''}
-                      ${rec.transcription_status !== 'completed' ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, false)">Transcribe</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, true)">Re-transcribe</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-action="viewTranscript" data-action-args='[${rec.id}]'>View Transcript</button>` : ''}
+                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" data-action="createTicket" data-action-args='[${rec.id}]'>Create Ticket</button>` : ''}
+                      ${!rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" data-action="linkToTicket" data-action-args='[${rec.id}]'>Link to Ticket</button>` : ''}
+                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" data-action="assessTicketNeed" data-action-args='[${rec.id}]'>Check if ticket needed</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-action="identifyParticipants" data-action-args='[${rec.id}]'>Find names in call</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-action="draftArticle" data-action-args='[${rec.id}]'>Draft knowledge base article</button>` : ''}
+                      ${rec.transcription_status !== 'completed' ? `<button type="button" class="header-menu__item" role="menuitem" data-action="transcribe" data-action-args='[${rec.id}, false]'>Transcribe</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-action="transcribe" data-action-args='[${rec.id}, true]'>Re-transcribe</button>` : ''}
                     </div>
                   </div>
                 </td>
@@ -1028,6 +1028,16 @@
 
     // Initial load
     loadRecordings();
+
+    pageActions.register({
+      assessTicketNeed,
+      createTicket,
+      draftArticle,
+      identifyParticipants,
+      linkToTicket,
+      transcribe,
+      viewTranscript,
+    });
   </script>
 
   <style>

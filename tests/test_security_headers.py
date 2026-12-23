@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from unittest.mock import patch
 
 import pytest
@@ -159,9 +160,10 @@ def test_csp_header_configuration(test_app):
     assert "base-uri 'self'" in csp
     assert "form-action 'self'" in csp
     # Core portal JavaScript is self-hosted; only integration sources remain.
-    assert (
-        "script-src 'self' 'unsafe-inline' https://cal.com https://app.cal.com https://static.cloudflareinsights.com"
-        in csp
+    assert re.search(
+        r"script-src 'self' 'nonce-[\w-]{22,}' https://cal\.com https://app\.cal\.com "
+        r"https://static\.cloudflareinsights\.com",
+        csp,
     )
     assert "https://unpkg.com" not in csp
     # unsafe-eval must not be present (removed to harden CSP)

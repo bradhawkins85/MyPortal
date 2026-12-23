@@ -296,7 +296,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
   (function () {
     const csrfToken = {{ csrf_token | tojson }};
     const filterInput = document.getElementById('subscription-filter');

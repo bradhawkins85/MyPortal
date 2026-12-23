@@ -208,7 +208,7 @@
 {% block scripts %}
   {{ super() }}
   <script src="{{ static_url('/static/js/shop_admin.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       const modal = document.getElementById('accessory-image-modal');
       const modalTitle = document.getElementById('accessory-image-modal-title');

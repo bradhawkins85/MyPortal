@@ -33,7 +33,7 @@
         {# ── Scope ─────────────────────────────────────────────────────── #}
         <div class="form-field">
           <label class="form-label" for="q-scope">Scope</label>
-          <select class="form-select" id="q-scope" name="scope" onchange="toggleCompanyField()">
+          <select class="form-select" id="q-scope" name="scope" data-change-action="toggleCompanyField">
             <option value="global" {% if not question or question.scope == 'global' %}selected{% endif %}>Global (all companies)</option>
             <option value="company" {% if question and question.scope == 'company' %}selected{% endif %}>Company-specific</option>
           </select>
@@ -68,7 +68,7 @@
         {# ── Field type ───────────────────────────────────────────────── #}
         <div class="form-field">
           <label class="form-label" for="q-type">Field type</label>
-          <select class="form-select" id="q-type" name="field_type" onchange="toggleOptionsField()">
+          <select class="form-select" id="q-type" name="field_type" data-change-action="toggleOptionsField">
             <option value="text" {% if not question or question.field_type == 'text' %}selected{% endif %}>Text (free-form)</option>
             <option value="select" {% if question and question.field_type == 'select' %}selected{% endif %}>Select (dropdown)</option>
             <option value="boolean" {% if question and question.field_type == 'boolean' %}selected{% endif %}>Boolean (Yes / No)</option>
@@ -140,13 +140,13 @@
                          value="{{ cond.expected_value }}" />
                 </div>
                 <div class="form-field form-field--actions">
-                  <button type="button" class="button button--small button--danger" onclick="removeCondition(this)">Remove</button>
+                  <button type="button" class="button button--small button--danger" data-action="removeCondition">Remove</button>
                 </div>
               </div>
             {% endfor %}
           </div>
 
-          <button type="button" class="button button--small" onclick="addCondition()">+ Add condition</button>
+          <button type="button" class="button button--small" data-action="addCondition">+ Add condition</button>
         </fieldset>
 
         <div class="form-actions">
@@ -184,12 +184,12 @@
       <input class="form-input" name="cond_expected[]" maxlength="255" />
     </div>
     <div class="form-field form-field--actions">
-      <button type="button" class="button button--small button--danger" onclick="removeCondition(this)">Remove</button>
+      <button type="button" class="button button--small button--danger" data-action="removeCondition">Remove</button>
     </div>
   </div>
 </template>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function toggleCompanyField() {
   const scope = document.getElementById('q-scope').value;
   document.getElementById('company-field').style.display = scope === 'company' ? '' : 'none';
@@ -206,5 +206,12 @@ function addCondition() {
 function removeCondition(btn) {
   btn.closest('.conditions-row').remove();
 }
+
+pageActions.register({
+  addCondition,
+  removeCondition,
+  toggleCompanyField,
+  toggleOptionsField,
+});
 </script>
 {% endblock %}

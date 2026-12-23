@@ -55,7 +55,7 @@
               <td data-label="Actions" class="table__actions">
                 <div class="table__action-buttons">
                   <a class="button button--ghost button--small" href="/admin/sessions/{{ session.id }}">Drill down</a>
-                  <form method="post" action="/admin/sessions/{{ session.id }}/revoke" class="inline-form" onsubmit="return confirm('Revoke this session?');">
+                  <form method="post" action="/admin/sessions/{{ session.id }}/revoke" class="inline-form" data-confirm="Revoke this session?">
                     {% include "partials/csrf.html" %}
                     <button type="submit" class="button button--ghost button--small button--danger">Revoke</button>
                   </form>

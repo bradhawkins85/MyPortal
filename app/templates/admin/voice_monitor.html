@@ -64,7 +64,7 @@
 </div>
 
 {% if (subscriptions_page or voice_monitor_subscriptions) and voice_monitor_products %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const form = document.getElementById('voice-monitor-endpoint-form');
   const status = document.getElementById('voice-monitor-form-status');

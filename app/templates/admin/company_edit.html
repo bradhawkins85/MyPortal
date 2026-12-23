@@ -82,11 +82,11 @@
         </div>
         {% endif %}
         <div class="form-actions">
-          <form action="/admin/companies/{{ company.id }}/approve" method="post" data-confirm="Approve {{ company.name }}? It becomes active and its contacts are enabled. Save any changes first." onsubmit="return window.confirm(this.dataset.confirm);">
+          <form action="/admin/companies/{{ company.id }}/approve" method="post" data-confirm="Approve {{ company.name }}? It becomes active and its contacts are enabled. Save any changes first.">
             {% include "partials/csrf.html" %}
             <button class="button button--secondary" type="submit">Approve company</button>
           </form>
-          <form action="/admin/companies/{{ company.id }}/decline" method="post" data-confirm="Decline {{ company.name }}? The company will be archived and its contacts will remain disabled. Submitted details will be retained." onsubmit="return window.confirm(this.dataset.confirm);">
+          <form action="/admin/companies/{{ company.id }}/decline" method="post" data-confirm="Decline {{ company.name }}? The company will be archived and its contacts will remain disabled. Submitted details will be retained.">
             {% include "partials/csrf.html" %}
             <button class="button button--danger" type="submit">Decline company</button>
           </form>
@@ -770,7 +770,7 @@
         </noscript>
       </div>
     </section>
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (function () {
         var btn = document.getElementById('trello-register-webhook-btn');
         if (!btn) return;
@@ -3224,7 +3224,7 @@
     <script src="{{ static_url('/static/js/tray_ticket_questions_admin.js') }}" defer></script>
     <script src="{{ static_url('/static/js/staff_custom_fields_admin.js') }}" defer></script>
     <script src="{{ static_url('/static/js/staff_intake_fields_admin.js') }}" defer></script>
-    <script>
+    <script nonce="{{ csp_nonce }}">
       function escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;

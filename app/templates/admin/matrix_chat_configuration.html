@@ -69,7 +69,7 @@
               <tr>
                 <td data-label="ID" data-column-key="id">{{ group.id }}</td>
                 <td data-label="Terms" data-column-key="terms">
-                  <form action="/admin/chat/ai-tag-synonyms/{{ group.id }}" method="post" class="inline-form chat-synonym-form">
+                  <form id="chat-synonym-{{ group.id }}" action="/admin/chat/ai-tag-synonyms/{{ group.id }}" method="post" class="inline-form chat-synonym-form">
                     {% if csrf_token %}
                       <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                     {% endif %}
@@ -85,8 +85,8 @@
                   </form>
                 </td>
                 <td class="table__actions" data-column-key="actions">
-                  <button type="button" class="button button--sm" onclick="this.closest('tr').querySelector('.chat-synonym-form').requestSubmit();">Save</button>
-                  <form action="/admin/chat/ai-tag-synonyms/{{ group.id }}/delete" method="post" class="inline-form" onsubmit="return confirm('Delete this synonym group?');">
+                  <button type="submit" form="chat-synonym-{{ group.id }}" class="button button--sm">Save</button>
+                  <form action="/admin/chat/ai-tag-synonyms/{{ group.id }}/delete" method="post" class="inline-form" data-confirm="Delete this synonym group?">
                     {% if csrf_token %}
                       <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                     {% endif %}

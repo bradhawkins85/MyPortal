@@ -454,7 +454,7 @@
                 </div>
                 <div class="form-actions">
                   <button type="submit" class="button button--primary">Update response</button>
-                  <button type="submit" class="button button--danger" formaction="/admin/tickets/canned-responses/{{ response.id }}/delete" formnovalidate onclick="return window.confirm('Delete this canned response?')">Delete response</button>
+                  <button type="submit" class="button button--danger" formaction="/admin/tickets/canned-responses/{{ response.id }}/delete" formnovalidate data-confirm-click="Delete this canned response?">Delete response</button>
                 </div>
               </form>
             </details>
@@ -1320,7 +1320,7 @@
   <script src="{{ static_url('/static/js/ticket_stats.js') }}" defer></script>
   <script src="{{ static_url('/static/js/admin.js') }}" defer></script>
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     document.addEventListener('DOMContentLoaded', () => {
       const button = document.querySelector('[data-next-ticket-number-open]');
       const form = document.querySelector('[data-next-ticket-number-form]');

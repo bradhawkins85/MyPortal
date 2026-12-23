@@ -454,7 +454,7 @@
   {{ super() }}
   <script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
   <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // Allow row-level action dropdowns to overflow the table wrapper.
     document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('#modules-table [data-header-menu]').forEach(function (menu) {

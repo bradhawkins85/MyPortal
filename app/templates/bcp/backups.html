@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createBackupModal').showModal()">
+      <button type="button" class="btn btn-primary" data-dialog-open="createBackupModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -102,7 +102,7 @@
                   {% if not backup.backup_job_id %}
                   <form method="post" action="/bcp/backups/{{ backup.id }}/delete" class="inline">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this backup item?')">
+                    <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this backup item?">
                       Delete
                     </button>
                   </form>
@@ -128,7 +128,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3>Add Backup Item</h3>
-      <button type="button" onclick="document.getElementById('createBackupModal').close()">×</button>
+      <button type="button" data-dialog-close="createBackupModal">×</button>
     </div>
     <form method="post" action="/bcp/backups">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -159,7 +159,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createBackupModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createBackupModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Add Backup Item</button>
       </div>
     </form>
@@ -171,7 +171,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h3>Edit Backup Item</h3>
-      <button type="button" onclick="document.getElementById('editBackupModal').close()">×</button>
+      <button type="button" data-dialog-close="editBackupModal">×</button>
     </div>
     <form method="post" id="editBackupForm">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -205,14 +205,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editBackupModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editBackupModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Save Changes</button>
       </div>
     </form>
   </div>
 </dialog>
 {% endif %}
-<script>
+<script nonce="{{ csp_nonce }}">
 function openEditModal(id, dataScope, frequency, medium, owner, steps, isJobLinked) {
   document.getElementById('editBackupForm').action = '/bcp/backups/' + encodeURIComponent(String(id)) + '/update';
   document.getElementById('edit_data_scope').value = dataScope;

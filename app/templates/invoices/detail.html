@@ -154,7 +154,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
-<script>
+<script nonce="{{ csp_nonce }}">
   (function () {
     document.addEventListener('DOMContentLoaded', () => {
       const deleteBtn = document.querySelector('[data-invoice-delete]');

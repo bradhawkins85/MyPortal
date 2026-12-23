@@ -107,20 +107,20 @@
         </div>
         <div class="form-field form-field--checkbox">
           <label class="checkbox">
-            <input type="radio" name="postImportAction" value="mark_read" onchange="this.form.markAsRead.value='1'; this.form.deleteAfterImport.value='0'" {% if not is_editing or editing_account.mark_as_read %}checked{% endif %} />
+            <input type="radio" name="postImportAction" value="mark_read" data-set-fields='{"markAsRead": "1", "deleteAfterImport": "0"}' {% if not is_editing or editing_account.mark_as_read %}checked{% endif %} />
             <span>Mark messages as read after processing</span>
           </label>
         </div>
         <div class="form-field form-field--checkbox">
           <label class="checkbox">
-            <input type="radio" name="postImportAction" value="delete" onchange="this.form.markAsRead.value='0'; this.form.deleteAfterImport.value='1'" {% if is_editing and editing_account.delete_after_import %}checked{% endif %} />
+            <input type="radio" name="postImportAction" value="delete" data-set-fields='{"markAsRead": "0", "deleteAfterImport": "1"}' {% if is_editing and editing_account.delete_after_import %}checked{% endif %} />
             <span>Delete messages after processing</span>
           </label>
           <span class="form-help">Successfully imported messages are moved to the mailbox's Deleted Items folder. Failed imports remain available for retry.</span>
         </div>
         <div class="form-field form-field--checkbox">
           <label class="checkbox">
-            <input type="radio" name="postImportAction" value="none" onchange="this.form.markAsRead.value='0'; this.form.deleteAfterImport.value='0'" {% if is_editing and not editing_account.mark_as_read and not editing_account.delete_after_import %}checked{% endif %} />
+            <input type="radio" name="postImportAction" value="none" data-set-fields='{"markAsRead": "0", "deleteAfterImport": "0"}' {% if is_editing and not editing_account.mark_as_read and not editing_account.delete_after_import %}checked{% endif %} />
             <span>Leave messages unchanged after processing</span>
           </label>
           <input type="hidden" name="markAsRead" value="{{ '1' if not is_editing or editing_account.mark_as_read else '0' }}" />
@@ -327,7 +327,7 @@
                     <td class="table__actions" data-column-key="actions">
                       <div class="button-group">
                         {% if account.auth_status == 'signed_in' %}
-                          <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/disconnect" method="post" class="inline-form" onsubmit="return confirm({{ ('Disconnect user sign-in for ' ~ account.name ~ '? The mailbox will fall back to company credentials.') | tojson | forceescape }});">
+                          <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/disconnect" method="post" class="inline-form" data-confirm="{{ 'Disconnect user sign-in for ' ~ account.name ~ '? The mailbox will fall back to company credentials.' }}">
                             {% if csrf_token %}
                               <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                             {% endif %}
@@ -350,7 +350,7 @@
                           {% endif %}
                           <button type="submit" class="button button--small">Sync now</button>
                         </form>
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/sync" method="post" class="inline-form" onsubmit="return confirm('Import this mailbox for recovery without sending ticket notifications?');">
+                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/sync" method="post" class="inline-form" data-confirm="Import this mailbox for recovery without sending ticket notifications?">
                           {% if csrf_token %}
                             <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                           {% endif %}
@@ -359,7 +359,7 @@
                           <input id="recovery-folder-{{ account.id }}" class="form-input form-input--small" type="text" name="recoveryFolder" placeholder="All configured folder" maxlength="255" aria-label="Optional recovery folder" />
                           <button type="submit" class="button button--small button--ghost">Recovery import</button>
                         </form>
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/delete" method="post" class="inline-form" onsubmit="return confirm({{ ('Delete mailbox ' ~ account.name ~ '?') | tojson | forceescape }});">
+                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/delete" method="post" class="inline-form" data-confirm="{{ 'Delete mailbox ' ~ account.name ~ '?' }}">
                           {% if csrf_token %}
                             <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                           {% endif %}
@@ -454,7 +454,7 @@
                       </td>
                       <td>
                         {% if action.reason == 'already_imported' and action.message_id %}
-                          <form action="/admin/modules/m365-mail/accounts/{{ sync_account.id }}/messages/force-import" method="post" class="inline-form" onsubmit="return confirm('Force import this email again during the next sync cycle?');">
+                          <form action="/admin/modules/m365-mail/accounts/{{ sync_account.id }}/messages/force-import" method="post" class="inline-form" data-confirm="Force import this email again during the next sync cycle?">
                             {% if csrf_token %}
                               <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
                             {% endif %}
@@ -484,7 +484,7 @@
         </div>
       </div>
     </div>
-    <script>
+    <script nonce="{{ csp_nonce }}">
       document.addEventListener('click', function (event) {
         if (event.target.closest('[data-modal-close]')) {
           document.getElementById('m365-mail-sync-details-modal')?.setAttribute('hidden', '');
@@ -493,7 +493,7 @@
     </script>
   {% endif %}
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       const purpose = document.querySelector('[data-import-purpose]');
       const company = document.querySelector('[data-company-select]');

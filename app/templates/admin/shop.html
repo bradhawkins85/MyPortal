@@ -268,7 +268,7 @@
                       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
                       <button type="submit" class="header-menu__item" role="menuitem">{{ 'Unarchive' if product.archived else 'Archive' }}</button>
                     </form>
-                    <form action="/shop/admin/product/{{ product.id }}/delete" method="post" class="header-menu__form" data-confirm="Delete this product?" onsubmit="return confirm('Delete this product?');">
+                    <form action="/shop/admin/product/{{ product.id }}/delete" method="post" class="header-menu__form" data-confirm="Delete this product?" data-confirm="Delete this product?">
                       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
                       <button type="submit" class="header-menu__item header-menu__item--danger" role="menuitem">Delete</button>
                     </form>

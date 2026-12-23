@@ -861,6 +861,10 @@ Rules:
 - ❌ Don't use hard-coded colours (`#38bdf8`, `rgba(…)`) in new component CSS;
   reference the token instead.
 - ❌ Don't add a new `box-shadow` depth value that isn't in the Elevation table.
+- ❌ Don't use `onclick`, `onchange`, `onsubmit` or `javascript:` links; the
+  content security policy blocks them. Use `data-confirm` on forms and the data
+  attributes in `app/static/js/page_actions.js`. An inline `<script>` needs
+  `nonce="{{ csp_nonce }}"`.
 - ❌ Don't add per-table column-persistence scripts; use the generic
   `table_columns.js` with `data-table-id`.
 - ❌ Don't use `strftime` / Python date formatting in Jinja templates for dates

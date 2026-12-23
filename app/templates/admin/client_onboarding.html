@@ -123,7 +123,7 @@
                   {% if item.ticket_id %}<li class="header-title-menu__item" role="none"><a class="header-title-menu__link" role="menuitem" href="/admin/tickets/{{ item.ticket_id }}">Open New Client ticket</a></li>{% endif %}
                   {% if item.status == "submitted" and item.company_id %}
                   <li class="header-title-menu__item" role="none">
-                    <form action="/admin/companies/{{ item.company_id }}/decline" method="post" data-confirm="Decline {{ client }}? The company will be archived and its contacts will remain disabled. Submitted details will be retained." onsubmit="return window.confirm(this.dataset.confirm);">
+                    <form action="/admin/companies/{{ item.company_id }}/decline" method="post" data-confirm="Decline {{ client }}? The company will be archived and its contacts will remain disabled. Submitted details will be retained.">
                       {% include "partials/csrf.html" %}
                       <button type="submit" class="header-title-menu__link header-title-menu__link--danger" role="menuitem">Decline company</button>
                     </form>
@@ -139,7 +139,7 @@
                     </form>
                   </li>
                   <li class="header-title-menu__item" role="none">
-                    <form action="/admin/client-onboarding/{{ item.id }}/revoke" method="post" data-confirm="Revoke the onboarding link for {{ client }}? It will stop working immediately." onsubmit="return window.confirm(this.dataset.confirm);">
+                    <form action="/admin/client-onboarding/{{ item.id }}/revoke" method="post" data-confirm="Revoke the onboarding link for {{ client }}? It will stop working immediately.">
                       {% include "partials/csrf.html" %}
                       <button type="submit" class="header-title-menu__link header-title-menu__link--danger" role="menuitem">Revoke link</button>
                     </form>

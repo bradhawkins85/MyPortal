@@ -14,7 +14,7 @@
     <div class="page-actions">
       <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
       {% if can_edit %}
-      <button type="button" class="btn btn-primary" onclick="document.getElementById('createClaimModal').showModal()">
+      <button type="button" class="btn btn-primary" data-dialog-open="createClaimModal">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
@@ -90,7 +90,7 @@
                     </svg>
                     Edit
                   </button>
-                  <form method="post" action="/bcp/insurance-claims/{{ claim.id }}/delete" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this claim?');">
+                  <form method="post" action="/bcp/insurance-claims/{{ claim.id }}/delete" style="display: inline;" data-confirm="Are you sure you want to delete this claim?">
                     <button type="submit" class="btn btn-sm btn-danger">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
                         <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -113,7 +113,7 @@
         </svg>
         <p>No insurance claims recorded yet.</p>
         {% if can_edit %}
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('createClaimModal').showModal()">
+        <button type="button" class="btn btn-primary" data-dialog-open="createClaimModal">
           Add First Claim
         </button>
         {% endif %}
@@ -129,7 +129,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Add Insurance Claim</h2>
-      <button type="button" class="btn-close" onclick="document.getElementById('createClaimModal').close()">&times;</button>
+      <button type="button" class="btn-close" data-dialog-close="createClaimModal">&times;</button>
     </div>
     <form method="post" action="/bcp/insurance-claims">
       <div class="modal-body">
@@ -151,7 +151,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('createClaimModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="createClaimModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Create Claim</button>
       </div>
     </form>
@@ -163,7 +163,7 @@
   <div class="modal-content">
     <div class="modal-header">
       <h2 class="modal-title">Edit Insurance Claim</h2>
-      <button type="button" class="btn-close" onclick="document.getElementById('editClaimModal').close()">&times;</button>
+      <button type="button" class="btn-close" data-dialog-close="editClaimModal">&times;</button>
     </div>
     <form method="post" id="editClaimForm">
       <div class="modal-body">
@@ -185,14 +185,14 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('editClaimModal').close()">Cancel</button>
+        <button type="button" class="btn btn-secondary" data-dialog-close="editClaimModal">Cancel</button>
         <button type="submit" class="btn btn-primary">Update Claim</button>
       </div>
     </form>
   </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 function editClaim(id, insurer, claimDate, details, followUpActions) {
   document.getElementById('edit_insurer').value = insurer;
   document.getElementById('edit_claim_date').value = claimDate;

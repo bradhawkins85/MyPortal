@@ -97,7 +97,7 @@
   {%- elif kind == 'form' -%}
     <form method="{{ action.get('method', 'post') }}" action="{{ action.get('action', '#') }}"
           class="header-menu__form"
-          {%- if action.get('confirm') %} data-confirm="{{ action.confirm }}" onsubmit="return window.confirm(this.dataset.confirm);"{% endif -%}>
+          {%- if action.get('confirm') %} data-confirm="{{ action.confirm }}" {% endif -%}>
       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
       <button type="submit" class="{{ classes }}"{{ _render_attrs(action.get('attrs')) }}>
         {%- if action.get('icon') %}<span class="header-menu__icon" aria-hidden="true">{{ action.icon | safe }}</span>{% endif -%}

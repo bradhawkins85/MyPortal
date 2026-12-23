@@ -107,7 +107,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const diagnostic = document.querySelector('[data-rag-diagnostics]');
   const root = document.querySelector('[data-rag-dashboard]');

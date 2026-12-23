@@ -218,7 +218,7 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', path='js/chat_columns.js') }}" defer></script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const openBtn = document.querySelector('[data-create-chat-modal-open]');
   const modal = document.getElementById('create-chat-modal');

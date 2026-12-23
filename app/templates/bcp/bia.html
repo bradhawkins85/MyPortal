@@ -62,14 +62,14 @@
   <!-- Sort Controls -->
   <section class="card">
     <div class="card-body">
-      <div class="sort-controls">
+      <form class="sort-controls" method="get" action="/bcp/bia">
         <label for="sort_by">Sort by:</label>
-        <select id="sort_by" onchange="window.location.href='/bcp/bia?sort_by=' + encodeURIComponent(this.value)">
+        <select id="sort_by" name="sort_by" data-submit-on-change>
           <option value="importance" {% if sort_by == 'importance' %}selected{% endif %}>Importance (1=Most Important)</option>
           <option value="priority" {% if sort_by == 'priority' %}selected{% endif %}>Priority (High to Low)</option>
           <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Activity Name</option>
         </select>
-      </div>
+      </form>
     </div>
   </section>
 
@@ -160,7 +160,7 @@
                   </a>
                   <form method="post" action="/bcp/bia/{{ activity.id }}/delete" class="inline">
                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this critical activity and all its impact data?')">
+                    <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this critical activity and all its impact data?">
                       Delete
                     </button>
                   </form>
@@ -252,7 +252,7 @@
               <td>
                 <form method="post" action="/bcp/dependencies/{{ dependency.id }}/delete">
                   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this dependency mapping?')">Delete</button>
+                  <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this dependency mapping?">Delete</button>
                 </form>
               </td>
               {% endif %}
