@@ -1,0 +1,7 @@
+{
+  "guid": "d69adaa5-407c-4ceb-ab1f-3f283ef27ca9",
+  "occurred_at": "2026-12-23T05:30Z",
+  "change_type": "Fix",
+  "summary": "Switching on RustDesk remote control for a Windows device no longer fails with \"RustDesk did not finish installing\" when RustDesk was removed from the device but Chocolatey still lists it; it is now reinstalled.",
+  "content_hash": "3f7d69c26ebfaa7c244713449b4950e82a58dd2e0bf95240626d3bdbe5006063"
+}
