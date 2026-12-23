@@ -71,6 +71,7 @@ from app.services import rmm_script_summary
 from app.services import rmm_script_usage
 from app.services import rmm_script_files
 from app.services import rmm_scripts
+from app.services import rmm_rustdesk_conversion
 from app.services import rmm_tray_repair
 from app.services import tray as tray_service
 
@@ -228,6 +229,9 @@ async def asset_rmm_context(company_id: int, asset_id: int, *, can_run: bool) ->
         # RustDesk and MeshCentral are switched on through the agent, so they need one.
         "remote_control": remote_control,
         "command_languages": rmm_commands.languages_for(agent) if can_run and agent else [],
+        # Shown in the RustDesk submenu, so only looked up when that is offered.
+        "rustdesk_convert": any(item["provider"] == "rustdesk" for item in remote_control)
+        and await rmm_rustdesk_conversion.can_convert(agent),
         "tray_repair": bool(can_run and rmm_tray_repair.supported(agent)),
         "uninstall": bool(can_run and rmm_agent_uninstall.supported(agent)),
         # Live tools need a connected agent that advertises support.

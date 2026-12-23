@@ -95,6 +95,10 @@ last error is kept per device in `rmm_rustdesk_conversions`. Devices that do not
 finished without changes. Setting `RUSTDESK_INSTALLER_URL` leaves existing installs as they are.
 The conversion uses the Chocolatey sources already configured on the device.
 
+To convert one device straight away, open its asset page and choose **Actions → RustDesk → Convert to
+Chocolatey**. The option needs permission to run scripts and appears only while the device's RustDesk
+did not come from Chocolatey. A busy device is converted once it is free.
+
 ### macOS permissions
 
 macOS only lets RustDesk see and control the screen once **Screen Recording** and
