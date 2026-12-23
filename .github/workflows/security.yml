@@ -40,7 +40,9 @@ jobs:
 
       - name: Run bandit security scan
         run: |
-          bandit -r app -f sarif -o bandit-results.sarif --exit-zero --severity-level medium
+          # Fails the job on any medium or high finding. For a reviewed false
+          # positive, add "# nosec <test id>" with a reason on that line.
+          bandit -r app -f sarif -o bandit-results.sarif --severity-level medium
 
       - name: Upload bandit results to GitHub Security
         uses: github/codeql-action/upload-sarif@v4

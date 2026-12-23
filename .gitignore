@@ -54,3 +54,7 @@ tray/*.exe
 /stock-feed.xml
 /StartupProfileData-*
 app/static/uploads/tickets/*
+
+# Editor and operating system leftovers
+.DS_Store
+*.py.backup
