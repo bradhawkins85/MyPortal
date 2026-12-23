@@ -1,0 +1,7 @@
+{
+  "guid": "589c4567-6431-4c16-a136-5d3da526703b",
+  "occurred_at": "2026-12-23T01:49Z",
+  "change_type": "Fix",
+  "summary": "Creating a staff member through the API without a status no longer fails. They are approved, as intended.",
+  "content_hash": "9249d07a2deb230880ff5a0146483b3232565b77918db65cfe6e1c6ec70968ed"
+}

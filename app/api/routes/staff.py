@@ -368,10 +368,15 @@ async def create_staff(
     acting_user_id = int(current_user["id"]) if current_user and current_user.get("id") is not None else None
     payload_data = payload.model_dump(by_alias=False)
     custom_fields = payload_data.pop("custom_fields", None) or {}
-    payload_data.setdefault("onboarding_status", "approved")
-    payload_data.setdefault("onboarding_complete", False)
-    payload_data.setdefault("onboarding_completed_at", None)
-    payload_data.setdefault("approval_status", "approved")
+    # The model fills in fields the caller left out with None, which these
+    # columns do not accept.
+    for field, default in (
+        ("onboarding_status", "approved"),
+        ("onboarding_complete", False),
+        ("approval_status", "approved"),
+    ):
+        if payload_data[field] is None:
+            payload_data[field] = default
     payload_data.setdefault("approved_by_user_id", acting_user_id)
     payload_data.setdefault("approved_at", datetime.now(tz=timezone.utc))
     created = await staff_repo.create_staff(**payload_data)
