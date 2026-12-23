@@ -136,7 +136,7 @@ try {
 
     Install-RustDeskChocolatey
     $newExe = Wait-RustDeskInstalled
-    if (-not $newExe) { throw 'RustDesk did not finish installing.' }
+    if (-not $newExe) { Write-RustDeskInstallOutput; throw 'RustDesk did not finish installing.' }
     if (-not (Test-RustDeskChocolatey)) { throw 'Chocolatey did not register RustDesk.' }
 } catch {
     $reason = $_
