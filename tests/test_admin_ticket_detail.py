@@ -7,6 +7,7 @@ import io
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from jinja2 import Environment
 import pytest
 from fastapi import status
 from fastapi.responses import HTMLResponse
@@ -14,6 +15,7 @@ from starlette.requests import Request
 from starlette.datastructures import FormData, UploadFile
 
 from app import main
+from app.core.local_time import register as register_local_time
 from app.features.tickets import admin_routes
 from app.services.tickets import TicketStatusDefinition
 
@@ -952,3 +954,27 @@ def test_call_recording_entry_opens_transcription_modal_and_is_internal() -> Non
     # The transcript is rendered as text nodes, never as HTML.
     body = script[script.index("function renderCallTranscriptLines"):script.index("function initialiseCallTranscripts")]
     assert "innerHTML" not in body
+
+
+def test_ticket_watchers_render_as_removable_pills() -> None:
+    source = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    start = source.index('<div class="ticket-watchers" data-watchers-container>')
+    end = source.index('<div class="ticket-watchers__add">', start)
+    environment = Environment(autoescape=True)
+    register_local_time(environment)
+    template = environment.from_string(source[start:end])
+
+    html = template.render(ticket_watchers=[
+        {"user_id": 7, "email": None, "user": {"email": "staff@example.com"},
+         "created_at": datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc)},
+        {"user_id": None, "email": "a&b@example.com", "user": None, "created_at": None},
+    ])
+    assert html.count('class="scf-tag ticket-watchers__pill"') == 2
+    assert 'aria-label="Remove watcher staff@example.com"' in html
+    assert 'data-utc-title="2026-01-02T03:04:00Z"' in html
+    assert "a&amp;b@example.com" in html
+    assert "data-watchers-empty hidden" in html
+
+    empty = template.render(ticket_watchers=[])
+    assert "data-watchers-empty >" in empty
+    assert 'aria-label="Watchers" hidden' in empty

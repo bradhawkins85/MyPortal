@@ -14808,6 +14808,71 @@ a.service-card__ai-icon:hover {
   margin: 0;
 }
 
+/* Additional details: labels sit above values, which use the full card width. */
+.management__body--ticket-detail .definition-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-roomy);
+  margin: 0;
+}
+
+.management__body--ticket-detail .definition-list__item {
+  min-width: 0;
+}
+
+.management__body--ticket-detail .definition-list dt {
+  margin-bottom: var(--space-gap-tight);
+  color: var(--hf-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.management__body--ticket-detail .definition-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ticket-watchers,
+.ticket-watchers__add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-tight);
+}
+
+.ticket-watchers__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ticket-watchers [hidden] {
+  display: none;
+}
+
+.ticket-watchers__pill {
+  box-sizing: border-box;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+
+.ticket-watchers__pill .scf-tag__text {
+  min-width: 0;
+}
+
+.ticket-watchers__pill .scf-tag__remove {
+  flex-shrink: 0;
+}
+
+.ticket-watchers__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
 /* Ticket details form */
 .ticket-details-form {
   gap: 0.7rem;
