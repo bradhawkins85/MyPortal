@@ -1,0 +1,7 @@
+{
+  "guid": "b7d5dfb6-d0e0-46d2-a00a-324010828b76",
+  "occurred_at": "2026-12-22T23:25Z",
+  "change_type": "Improvement",
+  "summary": "Subscriptions, tags, SLA templates, calls, voice monitoring and mailbox pages now show a clear list first, with add and edit forms in a pop-up and other actions in a row menu.",
+  "content_hash": "ff0ff9a2f1fae180d623f06126b928b5d97240ad4832391edf3ee54a98fd1d64"
+}

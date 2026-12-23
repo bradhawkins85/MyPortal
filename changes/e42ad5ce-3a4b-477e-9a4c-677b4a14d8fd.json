@@ -1,0 +1,7 @@
+{
+  "guid": "e42ad5ce-3a4b-477e-9a4c-677b4a14d8fd",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Improvement",
+  "summary": "Scheduled Tasks has a new calendar view that shows each day's runs, groups tasks that repeat all day and points out free gaps. It replaces the separate Schedule page, and old links still work.",
+  "content_hash": "04a85c4321a983c4b6c0310d23a5f71f36ab03632e061ad1adbb882ad728cc90"
+}

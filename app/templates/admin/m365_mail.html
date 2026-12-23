@@ -1,526 +1,349 @@
 {% extends "base.html" %}
 {% from "macros/mail_filter.html" import mail_filter_field %}
+{% from "macros/forms.html" import cron_field %}
+{% from "macros/tables.html" import empty_state, table_column_picker, table_pager, row_actions_menu %}
+{% from "macros/counters.html" import counter_strip %}
 
+{% set is_editing = editing_account is not none %}
+{% set base_url = "/admin/modules/m365-mail" %}
+{% set schedule_choices = [
+  ("*/5 * * * *", "Every 5 minutes"),
+  ("*/15 * * * *", "Every 15 minutes"),
+  ("*/30 * * * *", "Every 30 minutes"),
+  ("0 * * * *", "Every hour"),
+  ("0 0 * * *", "Once a day, at midnight"),
+] %}
+{% set mailbox_columns = [
+  {"key": "name", "label": "Name"},
+  {"key": "mailbox", "label": "Mailbox"},
+  {"key": "folder", "label": "Folder"},
+  {"key": "schedule", "label": "How often"},
+  {"key": "company", "label": "Company"},
+  {"key": "auth", "label": "Sign-in"},
+  {"key": "last_synced", "label": "Last checked"},
+  {"key": "status", "label": "Status"},
+  {"key": "priority", "label": "Order", "default_visible": false},
+] %}
+
+{% set outcome_labels = {
+  'created_new_ticket': ('New ticket', 'success'),
+  'attached_to_existing_ticket': ('Added to a ticket', 'info'),
+  'ignored': ('Skipped', 'neutral'),
+  'error': ('Failed', 'danger'),
+} %}
+
+{% block title %}Microsoft 365 mailboxes{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
-    <span class="header__title-text">M365 mail</span>
+    <span class="header__title-text">Microsoft 365 mailboxes</span>
     <div class="page-header-toolbar">
-      <label class="visually-hidden" for="m365-mail-accounts-table-filter">Filter mailboxes</label>
-      <input id="m365-mail-accounts-table-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Filter mailboxes" data-table-filter="m365-mail-accounts-table" />
+      <label class="visually-hidden" for="m365-mail-accounts-table-filter">Search mailboxes</label>
+      <input id="m365-mail-accounts-table-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Search mailboxes" data-table-filter="m365-mail-accounts-table" />
+      {{ table_column_picker("m365-mail-accounts", mailbox_columns) }}
     </div>
   </div>
 {% endblock %}
 
-{% block content %}
-  {% set is_editing = editing_account is not none %}
-  {% set form_action = '/admin/modules/m365-mail/accounts' %}
+{% block header_actions %}
   {% if is_editing %}
-    {% set form_action = '/admin/modules/m365-mail/accounts/' ~ editing_account.id %}
+  <a class="button button--primary" href="{{ base_url }}">+ Add mailbox</a>
+  {% else %}
+  <button type="button" class="button button--primary" data-modal-open="mailbox-modal" aria-haspopup="dialog" aria-controls="mailbox-modal">+ Add mailbox</button>
   {% endif %}
+{% endblock %}
 
-  <div class="management" data-layout>
-    <aside class="management__sidebar">
-      <h2 class="management__heading">{{ 'Update mailbox' if is_editing else 'Create mailbox' }}</h2>
-      <p class="management__intro">
-        Import emails from an Office 365 mailbox into tickets or the DMARC reporting workspace using Microsoft Graph API.
-        Use the <strong>Sign in</strong> button to authenticate as a user with access to each mailbox.
-      </p>
-      <form action="{{ form_action }}" method="post" class="form management__form">
-        {% if csrf_token %}
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-        {% endif %}
-        <div class="form-grid">
-          <label class="form-field">
-            <span class="form-label">Display name</span>
-            <input type="text" name="name" class="form-input" value="{{ editing_account.name if is_editing else '' }}" maxlength="255" required />
-          </label>
-          <label class="form-field">
-            <span class="form-label">Priority</span>
-            <input type="number" name="priority" class="form-input" value="{{ editing_account.priority if is_editing else 100 }}" min="0" step="1" required />
-            <span class="form-help">Lower numbers run first when multiple mailboxes are scheduled.</span>
-          </label>
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-label="Mailboxes">
+    <p class="card__subtitle">MyPortal checks these mailboxes and turns new emails into tickets, or files DMARC reports. Sign in to each one so MyPortal can read it.</p>
+    {% if accounts %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="m365-mail-accounts-table" data-table data-page-size="50" data-table-id="m365-mail-accounts">
+        <caption class="visually-hidden">Mailboxes MyPortal checks for new email</caption>
+        <thead>
+          <tr>
+            <th scope="col" data-sort="string" data-column-key="name">Name</th>
+            <th scope="col" data-sort="string" data-column-key="mailbox">Mailbox</th>
+            <th scope="col" data-sort="string" data-column-key="folder">Folder</th>
+            <th scope="col" data-sort="string" data-column-key="schedule">How often</th>
+            <th scope="col" data-sort="string" data-column-key="company">Company</th>
+            <th scope="col" data-sort="string" data-column-key="auth">Sign-in</th>
+            <th scope="col" data-sort="date" data-column-key="last_synced">Last checked</th>
+            <th scope="col" data-sort="string" data-column-key="status">Status</th>
+            <th scope="col" data-sort="number" data-column-key="priority">Order</th>
+            <th scope="col" class="table__actions" data-column-key="actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for account in accounts %}
+          {% set company = companies | selectattr('id', 'equalto', account.company_id) | first %}
+          <tr>
+            <td data-mobile-title data-label="Name" data-column-key="name" data-value="{{ account.name|lower }}">
+              <strong>{{ account.name }}</strong>
+              {% if account.filter_query %}<div class="table__meta">Only imports matching emails</div>{% endif %}
+            </td>
+            <td data-label="Mailbox" data-column-key="mailbox">
+              {{ account.user_principal_name }}
+              <div class="table__meta">{{ 'Shared mailbox' if account.mailbox_type == 'shared' else 'User mailbox' }}, {{ 'DMARC reports' if account.import_purpose == 'dmarc' else 'support tickets' }}</div>
+            </td>
+            <td data-label="Folder" data-column-key="folder">{{ account.folder }}</td>
+            <td data-label="How often" data-column-key="schedule"><span data-cron-text="{{ account.schedule_cron }}">{{ account.schedule_cron }}</span></td>
+            <td data-label="Company" data-column-key="company">{{ company.name if company else ('From the report' if account.import_purpose == 'dmarc' else 'From the sender') }}</td>
+            <td data-label="Sign-in" data-column-key="auth">
+              {% if account.auth_status == 'signed_in' %}<span class="status status--success">Signed in</span>
+              {% elif account.auth_status == 'company_credentials' %}<span class="status status--info">Company sign-in</span>
+              {% else %}<a class="button button--small" href="{{ base_url }}/accounts/{{ account.id }}/authorize">Sign in<span class="visually-hidden"> to {{ account.name }}</span></a>{% endif %}
+            </td>
+            <td data-label="Last checked" data-column-key="last_synced" data-value="{{ utc_iso(account.last_synced_at) if account.last_synced_at else '' }}">{{ local_time(account.last_synced_at) if account.last_synced_at else 'Never' }}</td>
+            <td data-label="Status" data-column-key="status"><span class="status status--{{ 'success' if account.active else 'neutral' }}">{{ 'On' if account.active else 'Paused' }}</span></td>
+            <td data-label="Order" data-column-key="priority" data-value="{{ account.priority }}">{{ account.priority }}</td>
+            <td class="table__actions" data-column-key="actions">
+              {% call row_actions_menu(account.name) %}
+                <a class="sch-more__item" role="menuitem" href="{{ base_url }}?accountId={{ account.id }}">Edit</a>
+                <a class="sch-more__item" role="menuitem" href="/admin/modules/m365-mail/accounts/{{ account.id }}/history">History</a>
+                <form action="{{ base_url }}/accounts/{{ account.id }}/sync" method="post">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item" role="menuitem">Check now</button>
+                </form>
+                <button type="button" class="sch-more__item" role="menuitem" data-modal-open="mailbox-recovery-modal" aria-haspopup="dialog" aria-controls="mailbox-recovery-modal"
+                        data-modal-action="{{ base_url }}/accounts/{{ account.id }}/sync"
+                        data-modal-values="{{ {'mailbox': account.name} | tojson | forceescape }}">Recover missed emails…</button>
+                <form action="{{ base_url }}/accounts/{{ account.id }}/clone" method="post">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item" role="menuitem">Duplicate</button>
+                </form>
+                {% if account.auth_status == 'signed_in' %}
+                <form action="{{ base_url }}/accounts/{{ account.id }}/disconnect" method="post" data-confirm="Sign out of {{ account.name }}? MyPortal uses the company sign-in instead.">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item" role="menuitem">Sign out</button>
+                </form>
+                {% else %}
+                <a class="sch-more__item" role="menuitem" href="{{ base_url }}/accounts/{{ account.id }}/authorize">Sign in</a>
+                {% endif %}
+                <form action="{{ base_url }}/accounts/{{ account.id }}/delete" method="post" data-confirm="Delete the mailbox {{ account.name }}? MyPortal stops checking it. Tickets already created stay.">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+                </form>
+              {% endcall %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ table_pager("m365-mail-accounts-table") }}
+    {% else %}
+      {{ empty_state("No mailboxes yet", "Add your support mailbox, sign in to it, and MyPortal will turn its emails into tickets.") }}
+    {% endif %}
+  </section>
+</div>
+
+<div class="modal" id="mailbox-modal" role="dialog" aria-modal="true" aria-labelledby="mailbox-modal-title" {% if is_editing %}data-modal-autoopen data-modal-close-url="{{ base_url }}"{% else %}hidden{% endif %}>
+  <form action="{{ base_url }}/accounts{% if is_editing %}/{{ editing_account.id }}{% endif %}" method="post" class="modal__panel" autocomplete="off">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="mailbox-modal-title">{{ 'Edit mailbox' if is_editing else 'Add mailbox' }}</h2>
+        <p class="text-muted">After saving, sign in to the mailbox so MyPortal can read it.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close mailbox editor"></button>
+    </header>
+    <div class="modal__body">
+      <fieldset class="form-fieldset">
+        <legend class="form-label">What to do with its emails</legend>
+        <div class="scf-choice-list">
+          <label class="scf-choice"><input type="radio" name="importPurpose" value="support_ticket" data-import-purpose {% if not is_editing or editing_account.import_purpose != 'dmarc' %}checked{% endif %}><span><strong>Create tickets</strong><span class="text-muted">New emails become tickets or replies.</span></span></label>
+          <label class="scf-choice"><input type="radio" name="importPurpose" value="dmarc" data-import-purpose {% if is_editing and editing_account.import_purpose == 'dmarc' %}checked{% endif %}><span><strong>File DMARC reports</strong><span class="text-muted">Report attachments go to the company that owns the domain. No tickets are created.</span></span></label>
         </div>
-        <label class="form-field">
-          <span class="form-label">Import purpose</span>
-          <select name="importPurpose" class="form-input" data-import-purpose>
-            <option value="support_ticket" {% if not is_editing or editing_account.import_purpose == 'support_ticket' %}selected{% endif %}>Support tickets</option>
-            <option value="dmarc" {% if is_editing and editing_account.import_purpose == 'dmarc' %}selected{% endif %}>DMARC aggregate and forensic reports</option>
+      </fieldset>
+      <div class="form-grid">
+        <div class="form-field">
+          <label class="form-label" for="mailbox-name">Name</label>
+          <input class="form-input" id="mailbox-name" name="name" value="{{ editing_account.name if is_editing else '' }}" maxlength="255" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-address">Email address</label>
+          <input class="form-input" id="mailbox-address" name="userPrincipalName" value="{{ editing_account.user_principal_name if is_editing else '' }}" maxlength="255" required placeholder="support@example.com">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-type">Mailbox type</label>
+          <select class="form-input" id="mailbox-type" name="mailboxType">
+            <option value="user" {% if is_editing and editing_account.mailbox_type == 'user' %}selected{% endif %}>User mailbox</option>
+            <option value="shared" {% if is_editing and editing_account.mailbox_type == 'shared' %}selected{% endif %}>Shared mailbox</option>
           </select>
-          <span class="form-help">A DMARC mailbox imports RUA and RUF attachments and routes each report to the matching company email domain. DMARC mailboxes never create support tickets.</span>
-        </label>
-        <label class="form-field">
-          <span class="form-label">Ticket destination company</span>
-          <select name="companyId" class="form-input" data-company-select>
-            <option value="">— None —</option>
-            {% for company in companies %}
-              <option value="{{ company.id }}" {% if is_editing and company.id == editing_account.company_id %}selected{% endif %}>{{ company.name }}</option>
-            {% endfor %}
-          </select>
-          <span class="form-help" data-company-help>Optional for support tickets. DMARC mailboxes ignore company selection and route by DMARC policy domain.</span>
-        </label>
-        {% if is_editing %}
-          <div class="form-field">
-            <span class="form-label">Authentication tenant</span>
-            <div class="form-input" aria-readonly="true">
-              {{ editing_account.auth_tenant_id or editing_account.tenant_id or 'Not verified' }}
-            </div>
-            <span class="form-help">Authentication is bound independently of ticket routing. Reauthorize this mailbox to verify a missing or incorrect tenant.</span>
-          </div>
-          <div class="form-field form-field--checkbox">
-            <label class="checkbox">
-              <input type="checkbox" name="appFallbackEnabled" value="1" {% if editing_account.app_fallback_enabled and editing_account.mailbox_app_authorized %}checked{% endif %} {% if not editing_account.auth_connection_id %}disabled{% endif %} />
-              <span>Authorize application fallback for this exact mailbox</span>
-            </label>
-            <span class="form-help">Allows app-only access after a delegated denial only through this mailbox's active, verified tenant connection.</span>
-          </div>
-        {% endif %}
-        <label class="form-field">
-          <span class="form-label">User principal name (email)</span>
-          <input type="text" name="userPrincipalName" class="form-input" value="{{ editing_account.user_principal_name if is_editing else '' }}" maxlength="255" required placeholder="user@contoso.com or shared@contoso.com" />
-          <span class="form-help">The email address of the user or shared mailbox to import from.</span>
-        </label>
-        <div class="form-grid">
-          <label class="form-field">
-            <span class="form-label">Mailbox type</span>
-            <select name="mailboxType" class="form-input">
-              <option value="user" {% if is_editing and editing_account.mailbox_type == 'user' %}selected{% endif %}>User mailbox</option>
-              <option value="shared" {% if is_editing and editing_account.mailbox_type == 'shared' %}selected{% endif %}>Shared mailbox</option>
-            </select>
-          </label>
-          <label class="form-field">
-            <span class="form-label">Folder</span>
-            <input type="text" name="folder" class="form-input" value="{{ editing_account.folder if is_editing else 'Inbox' }}" maxlength="255" required aria-describedby="folder-help" />
-            <span class="form-help" id="folder-help">Use slash notation (e.g., <code>Inbox/Subfolder</code>) for nested folders. Folder names are case-sensitive.</span>
-          </label>
         </div>
-        <label class="form-field">
-          <span class="form-label">Schedule (cron)</span>
-          <input type="text" name="scheduleCron" class="form-input" value="{{ editing_account.schedule_cron if is_editing else '*/15 * * * *' }}" maxlength="100" required />
-          <span class="form-help">Cron expression evaluated in the configured timezone.</span>
-        </label>
-        {{ mail_filter_field(editing_account.filter_query if is_editing else none) }}
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="checkbox" name="processUnreadOnly" value="1" {% if not is_editing or editing_account.process_unread_only %}checked{% endif %} />
-            <span>Only process unread messages</span>
-          </label>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-folder">Folder</label>
+          <input class="form-input" id="mailbox-folder" name="folder" value="{{ editing_account.folder if is_editing else 'Inbox' }}" aria-describedby="mailbox-folder-help" maxlength="255" required>
+          <p class="form-help" id="mailbox-folder-help">For a folder inside another, write <code>Inbox/Subfolder</code>. Capitals matter.</p>
         </div>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="radio" name="postImportAction" value="mark_read" onchange="this.form.markAsRead.value='1'; this.form.deleteAfterImport.value='0'" {% if not is_editing or editing_account.mark_as_read %}checked{% endif %} />
-            <span>Mark messages as read after processing</span>
-          </label>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="radio" name="postImportAction" value="delete" onchange="this.form.markAsRead.value='0'; this.form.deleteAfterImport.value='1'" {% if is_editing and editing_account.delete_after_import %}checked{% endif %} />
-            <span>Delete messages after processing</span>
-          </label>
-          <span class="form-help">Successfully imported messages are moved to the mailbox's Deleted Items folder. Failed imports remain available for retry.</span>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="radio" name="postImportAction" value="none" onchange="this.form.markAsRead.value='0'; this.form.deleteAfterImport.value='0'" {% if is_editing and not editing_account.mark_as_read and not editing_account.delete_after_import %}checked{% endif %} />
-            <span>Leave messages unchanged after processing</span>
-          </label>
-          <input type="hidden" name="markAsRead" value="{{ '1' if not is_editing or editing_account.mark_as_read else '0' }}" />
-          <input type="hidden" name="deleteAfterImport" value="{{ '1' if is_editing and editing_account.delete_after_import else '0' }}" />
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="checkbox" name="syncKnownOnly" value="1" {% if is_editing and editing_account.sync_known_only %}checked{% endif %} />
-            <span>Only process emails from known senders</span>
-          </label>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="toggle">
-            <input type="checkbox" name="active" value="1" {% if not is_editing or editing_account.active %}checked{% endif %} />
-            <span>Account active</span>
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="button">{{ 'Update mailbox' if is_editing else 'Create mailbox' }}</button>
-          {% if is_editing %}
-            <a class="button button--ghost" href="/admin/modules/m365-mail">Cancel editing</a>
-          {% endif %}
-        </div>
-      </form>
-    </aside>
-
-    <section class="management__content">
-      <p class="management__subtitle">Manage inbound Office 365 email connectors that automatically create or update tickets on the defined schedule.</p>
-
-      <div class="management__body">
-
-        {% if sync_result %}
-          {% set sync_actions = sync_result.message_actions or [] %}
-          <section class="panel" aria-labelledby="m365-sync-results-heading">
-            <div class="panel__header">
-              <div>
-                <h2 class="panel__title" id="m365-sync-results-heading">Latest Office 365 mailbox sync details</h2>
-                <p class="panel__subtitle">
-                  Status: <strong>{{ sync_result.status or 'unknown' }}</strong> ·
-                  Imported: <strong>{{ sync_result.processed or 0 }}</strong> ·
-                  Decisions shown: <strong>{{ sync_actions|length }}</strong>
-                </p>
-              </div>
-            </div>
-            {% if sync_result.errors %}
-              <div class="alert alert--error" role="alert">
-                <strong>Sync issues</strong>
-                <ul>
-                  {% for item in sync_result.errors %}
-                    <li>{{ item.error or item }}</li>
-                  {% endfor %}
-                </ul>
-              </div>
-            {% endif %}
-            {% if sync_actions %}
-              <div class="table-wrapper">
-                <table class="table" id="m365-mail-sync-results-table" data-table data-table-id="m365-mail-sync-results">
-                  <thead>
-                    <tr>
-                      <th scope="col" data-sort="string" data-column-key="outcome">Outcome</th>
-                      <th scope="col" data-sort="string" data-column-key="reason">Reason / reply</th>
-                      <th scope="col" data-sort="string" data-column-key="message">Mailbox message</th>
-                      <th scope="col" data-sort="string" data-column-key="sender">Sender</th>
-                      <th scope="col" data-sort="string" data-column-key="ticket">Ticket</th>
-                      <th scope="col" data-sort="string" data-column-key="matching">Matching details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {% for action in sync_actions %}
-                      <tr>
-                        <td data-column-key="outcome">
-                          <span class="badge {% if action.outcome == 'created_new_ticket' %}badge--success{% elif action.outcome == 'attached_to_existing_ticket' %}badge--info{% elif action.outcome == 'ignored' %}badge--muted{% elif action.outcome == 'error' %}badge--danger{% else %}badge--warning{% endif %}">
-                            {{ (action.outcome or 'unknown')|replace('_', ' ')|title }}
-                          </span>
-                        </td>
-                        <td data-column-key="reason">
-                          {{ (action.reason or action.reply_outcome or '—')|replace('_', ' ') }}
-                          {% if action.error %}
-                            <div class="table__meta">{{ action.error }}</div>
-                          {% endif %}
-                        </td>
-                        <td data-column-key="message">
-                          <strong>{{ action.subject or 'No subject' }}</strong>
-                          <div class="table__meta">Graph: <code>{{ action.message_id or '—' }}</code></div>
-                          <div class="table__meta">Internet: <code>{{ action.internet_message_id or '—' }}</code></div>
-                          {% if action.received_at %}
-                            <div class="table__meta">Received: {{ local_time(action.received_at) }}</div>
-                          {% endif %}
-                        </td>
-                        <td data-column-key="sender">
-                          {{ action.from_address or '—' }}
-                          {% if action.mailbox %}
-                            <div class="table__meta">Mailbox: {{ action.mailbox }}</div>
-                          {% endif %}
-                        </td>
-                        <td data-column-key="ticket">
-                          {% if action.ticket_id %}
-                            <a href="/admin/tickets/{{ action.ticket_id }}">#{{ action.ticket_number or action.ticket_id }}</a>
-                            {% if action.ticket_subject %}
-                              <div class="table__meta">{{ action.ticket_subject }}</div>
-                            {% endif %}
-                            {% if action.reply_added is not none %}
-                              <div class="table__meta">Reply added: {{ 'yes' if action.reply_added else 'no' }}</div>
-                            {% endif %}
-                          {% else %}
-                            —
-                          {% endif %}
-                        </td>
-                        <td data-column-key="matching">
-                          {% if action.matched_by_related_message_ids %}
-                            Related message IDs matched
-                          {% elif action.message_deleted %}
-                            Already imported; message deleted
-                          {% elif action.read_state_repaired %}
-                            Already imported; read state repaired
-                          {% elif action.has_attachments %}
-                            Attachments present
-                          {% else %}
-                            —
-                          {% endif %}
-                          {% if action.related_message_ids %}
-                            <details>
-                              <summary>Related IDs</summary>
-                              <ul>
-                                {% for related_id in action.related_message_ids %}
-                                  <li><code>{{ related_id }}</code></li>
-                                {% endfor %}
-                              </ul>
-                            </details>
-                          {% endif %}
-                        </td>
-                      </tr>
-                    {% endfor %}
-                  </tbody>
-                </table>
-              </div>
-            {% else %}
-              <p class="empty-state">No mailbox messages were evaluated during this sync.</p>
-            {% endif %}
-          </section>
-        {% endif %}
-
-        <div class="table-wrapper">
-          <table class="table" id="m365-mail-accounts-table" data-table data-table-id="m365-mail-accounts">
-            <thead>
-              <tr>
-                <th scope="col" data-sort="number" data-column-key="priority">Priority</th>
-                <th scope="col" data-sort="string" data-column-key="name">Name</th>
-                <th scope="col" data-sort="string" data-column-key="mailbox">Mailbox</th>
-                <th scope="col" data-sort="string" data-column-key="folder">Folder</th>
-                <th scope="col" data-sort="string" data-column-key="schedule">Schedule</th>
-                <th scope="col" data-sort="string" data-column-key="company">Company</th>
-                <th scope="col" data-sort="string" data-column-key="auth">Auth</th>
-                <th scope="col" data-sort="string" data-column-key="last_synced">Last synced</th>
-                <th scope="col" data-sort="string" data-column-key="status">Status</th>
-                <th scope="col" class="table__actions" data-column-key="actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% if accounts %}
-                {% for account in accounts %}
-                  <tr>
-                    <td data-value="{{ account.priority }}" data-column-key="priority">
-                      <code>{{ account.priority }}</code>
-                    </td>
-                    <td data-value="{{ account.name|lower }}" data-column-key="name">
-                      <strong>{{ account.name }}</strong>
-                      {% if account.filter_query %}
-                        <div class="table__meta">Filter active</div>
-                      {% endif %}
-                    </td>
-                    <td data-column-key="mailbox">
-                      {{ account.user_principal_name }}
-                      <div class="table__meta">{{ account.mailbox_type }}</div>
-                      <div class="table__meta">{{ 'DMARC reports' if account.import_purpose == 'dmarc' else 'Support tickets' }}</div>
-                    </td>
-                    <td data-column-key="folder">{{ account.folder }}</td>
-                    <td data-column-key="schedule"><code>{{ account.schedule_cron }}</code></td>
-                    <td data-column-key="company">
-                      {% set company = companies | selectattr('id', 'equalto', account.company_id) | first %}
-                      {{ company.name if company else '—' }}
-                    </td>
-                    <td data-column-key="auth">
-                      {% if account.auth_status == 'signed_in' %}
-                        <span class="badge badge--success">Signed in</span>
-                      {% elif account.auth_status == 'company_credentials' %}
-                        <span class="badge badge--muted">Company</span>
-                      {% else %}
-                        <span class="badge badge--warning">Not configured</span>
-                      {% endif %}
-                    </td>
-                    <td data-column-key="last_synced">
-                      {% if account.last_synced_at %}
-                        {{ account.last_synced_at.isoformat() }}
-                      {% else %}
-                        Never
-                      {% endif %}
-                    </td>
-                    <td data-column-key="status">
-                      <span class="badge {{ 'badge--success' if account.active else 'badge--muted' }}">
-                        {{ 'Active' if account.active else 'Paused' }}
-                      </span>
-                    </td>
-                    <td class="table__actions" data-column-key="actions">
-                      <div class="button-group">
-                        {% if account.auth_status == 'signed_in' %}
-                          <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/disconnect" method="post" class="inline-form" onsubmit="return confirm({{ ('Disconnect user sign-in for ' ~ account.name ~ '? The mailbox will fall back to company credentials.') | tojson | forceescape }});">
-                            {% if csrf_token %}
-                              <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                            {% endif %}
-                            <button type="submit" class="button button--small button--ghost">Disconnect</button>
-                          </form>
-                        {% else %}
-                          <a class="button button--small" href="/admin/modules/m365-mail/accounts/{{ account.id }}/authorize">Sign in</a>
-                        {% endif %}
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/clone" method="post" class="inline-form">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small button--ghost">Clone</button>
-                        </form>
-                        <a class="button button--small button--ghost" href="/admin/modules/m365-mail?accountId={{ account.id }}">Edit</a>
-                        <a class="button button--small button--ghost" href="/admin/modules/m365-mail/accounts/{{ account.id }}/history">History</a>
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/sync" method="post" class="inline-form">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small">Sync now</button>
-                        </form>
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/sync" method="post" class="inline-form" onsubmit="return confirm('Import this mailbox for recovery without sending ticket notifications?');">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <input type="hidden" name="recovery" value="1" />
-                          <label class="sr-only" for="recovery-folder-{{ account.id }}">Recovery folder for {{ account.name }}</label>
-                          <input id="recovery-folder-{{ account.id }}" class="form-input form-input--small" type="text" name="recoveryFolder" placeholder="All configured folder" maxlength="255" aria-label="Optional recovery folder" />
-                          <button type="submit" class="button button--small button--ghost">Recovery import</button>
-                        </form>
-                        <form action="/admin/modules/m365-mail/accounts/{{ account.id }}/delete" method="post" class="inline-form" onsubmit="return confirm({{ ('Delete mailbox ' ~ account.name ~ '?') | tojson | forceescape }});">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small button--danger">Delete</button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                {% endfor %}
-              {% else %}
-                <tr>
-                  <td colspan="10" class="table__empty">No Office 365 mailboxes configured yet.</td>
-                </tr>
-              {% endif %}
-            </tbody>
-          </table>
+        {{ cron_field("mailbox-schedule", "scheduleCron", editing_account.schedule_cron if is_editing else "*/15 * * * *", schedule_choices, "How often to check") }}
+        <div class="form-field">
+          <label class="form-label" for="mailbox-priority">Order</label>
+          <input class="form-input" id="mailbox-priority" name="priority" value="{{ editing_account.priority if is_editing else 100 }}" aria-describedby="mailbox-priority-help" type="number" min="0" step="1" required>
+          <p class="form-help" id="mailbox-priority-help">Mailboxes with lower numbers are checked first.</p>
         </div>
       </div>
-    </section>
-  </div>
-  {% if sync_result %}
-    {% set sync_account = sync_result.account or {} %}
-    {% set sync_actions = sync_result.message_actions or [] %}
-    <div class="modal" id="m365-mail-sync-details-modal" role="dialog" aria-modal="true" aria-labelledby="m365-mail-sync-details-title">
-      <div class="modal__dialog modal__dialog--wide">
-        <button type="button" class="modal__close" data-modal-close aria-label="Close sync details">
-          <span aria-hidden="true">&times;</span>
-          <span class="visually-hidden">Close sync details</span>
-        </button>
-        <h2 class="modal__title" id="m365-mail-sync-details-title">Office 365 mailbox sync details</h2>
-        <div class="modal__body stack-sm">
-          <p class="text-muted">
-            {{ sync_result.message }}
-            {% if sync_account.name or sync_account.user_principal_name %}
-              Mailbox: <strong>{{ sync_account.name or sync_account.user_principal_name }}</strong>.
-            {% endif %}
-          </p>
-          <div class="stats-grid stats-grid--compact">
-            <div class="stat-card"><span class="stat-card__label">Created</span><strong>{{ sync_result.created_count or 0 }}</strong></div>
-            <div class="stat-card"><span class="stat-card__label">Appended</span><strong>{{ sync_result.attached_count or 0 }}</strong></div>
-            <div class="stat-card"><span class="stat-card__label">Ignored</span><strong>{{ sync_result.ignored_count or 0 }}</strong></div>
-            <div class="stat-card"><span class="stat-card__label">Errors</span><strong>{{ (sync_result.errors or [])|length }}</strong></div>
-          </div>
-          {% if sync_actions %}
-            <div class="table-wrapper">
-              <table class="table">
-                <thead>
-                  <tr>
-                    <th scope="col">Received</th>
-                    <th scope="col">Subject</th>
-                    <th scope="col">From</th>
-                    <th scope="col">Result</th>
-                    <th scope="col">Ticket / reason</th>
-                    <th scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for action in sync_actions %}
-                    <tr>
-                      <td>{{ local_time(action.received_at) }}</td>
-                      <td>{{ action.subject or '(no subject)' }}</td>
-                      <td>{{ action.from_address or '—' }}</td>
-                      <td>
-                        {% if action.outcome == 'created_new_ticket' %}
-                          <span class="badge badge--success">New ticket</span>
-                        {% elif action.outcome == 'attached_to_existing_ticket' %}
-                          <span class="badge badge--info">Appended</span>
-                        {% elif action.outcome == 'ignored' %}
-                          <span class="badge badge--secondary">Ignored</span>
-                        {% else %}
-                          <span class="badge badge--warning">{{ action.outcome|replace('_', ' ')|title }}</span>
-                        {% endif %}
-                      </td>
-                      <td>
-                        {% if action.ticket_id %}
-                          <a href="/admin/tickets/{{ action.ticket_id }}">#{{ action.ticket_number or action.ticket_id }}</a>
-                          {% if action.ticket_subject %}<div class="table__meta">{{ action.ticket_subject }}</div>{% endif %}
-                          {% if action.reply_outcome %}<div class="table__meta">{{ action.reply_outcome|replace('_', ' ') }}</div>{% endif %}
-                          {% if action.reason_detail %}<div class="table__meta">{{ action.reason_detail }}</div>{% endif %}
-                          {% if action.read_state_repaired %}<div class="table__meta">Mailbox read state was repaired.</div>{% endif %}
-                          {% if action.corrected_stale_import_marker %}
-                            <div class="table__meta">Corrected a stale import record previously linked to ticket #{{ action.previous_ticket_number or 'unknown' }}.</div>
-                          {% endif %}
-                        {% elif action.reason %}
-                          {{ action.reason|replace('_', ' ') }}
-                          {% if action.reason_detail %}<div class="table__meta">{{ action.reason_detail }}</div>{% endif %}
-                        {% elif action.error %}
-                          <span class="text-danger">{{ action.error }}</span>
-                        {% else %}
-                          —
-                        {% endif %}
-                      </td>
-                      <td>
-                        {% if action.reason == 'already_imported' and action.message_id %}
-                          <form action="/admin/modules/m365-mail/accounts/{{ sync_account.id }}/messages/force-import" method="post" class="inline-form" onsubmit="return confirm('Force import this email again during the next sync cycle?');">
-                            {% if csrf_token %}
-                              <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                            {% endif %}
-                            <input type="hidden" name="messageUid" value="{{ action.message_id }}" />
-                            <button type="submit" class="button button--small button--ghost">Force import next sync</button>
-                          </form>
-                        {% else %}
-                          —
-                        {% endif %}
-                      </td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          {% else %}
-            <p class="text-muted">No mailbox messages were returned for this sync run.</p>
-          {% endif %}
-          {% if sync_result.errors %}
-            <h3 class="card__subtitle">Sync errors</h3>
-            <ul>
-              {% for err in sync_result.errors %}
-                <li class="text-danger">{{ err.error or err }}</li>
-              {% endfor %}
-            </ul>
-          {% endif %}
+      <div class="form-field">
+        <label class="form-label" for="mailbox-company">Company for new tickets <span class="text-muted">optional</span></label>
+        <select class="form-input" id="mailbox-company" name="companyId" aria-describedby="mailbox-company-help" data-company-select>
+          <option value="">Work it out from the sender</option>
+          {% for company in companies %}<option value="{{ company.id }}" {% if is_editing and company.id == editing_account.company_id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+        </select>
+        <p class="form-help" id="mailbox-company-help" data-company-help>Choose one only if every email in this mailbox belongs to the same company.</p>
+      </div>
+      {{ mail_filter_field(editing_account.filter_query if is_editing else none) }}
+      <label class="form-checkbox"><input type="checkbox" name="processUnreadOnly" value="1" {% if not is_editing or editing_account.process_unread_only %}checked{% endif %}><span>Only import unread emails</span></label>
+      <label class="form-checkbox"><input type="checkbox" name="syncKnownOnly" value="1" {% if is_editing and editing_account.sync_known_only %}checked{% endif %}><span>Only import emails from people MyPortal already knows</span></label>
+      <fieldset class="form-fieldset">
+        <legend class="form-label">Once an email is imported</legend>
+        {% set after_import = 'delete' if is_editing and editing_account.delete_after_import else ('none' if is_editing and not editing_account.mark_as_read else 'mark_read') %}
+        <div class="form-radio-list">
+          <label><input type="radio" name="postImportAction" value="mark_read" {% if after_import == 'mark_read' %}checked{% endif %}> Mark it as read</label>
+          <label><input type="radio" name="postImportAction" value="delete" {% if after_import == 'delete' %}checked{% endif %}> Move it to Deleted Items</label>
+          <label><input type="radio" name="postImportAction" value="none" {% if after_import == 'none' %}checked{% endif %}> Leave it as it is</label>
         </div>
+        <p class="form-help">Emails that fail to import are left alone, so they can be tried again.</p>
+        <input type="hidden" name="markAsRead" value="{{ '1' if after_import == 'mark_read' else '0' }}">
+        <input type="hidden" name="deleteAfterImport" value="{{ '1' if after_import == 'delete' else '0' }}">
+      </fieldset>
+      {% if is_editing %}
+      <label class="form-checkbox">
+        <input type="checkbox" name="appFallbackEnabled" value="1" {% if editing_account.app_fallback_enabled and editing_account.mailbox_app_authorized %}checked{% endif %} {% if not editing_account.auth_connection_id %}disabled{% endif %}>
+        <span>Let MyPortal read this mailbox without a signed-in user</span>
+        <span class="text-muted">Used only if the signed-in user loses access. Microsoft 365 tenant: {{ editing_account.auth_tenant_id or editing_account.tenant_id or 'not checked yet. Sign in again to check it' }}.</span>
+      </label>
+      {% endif %}
+      <label class="form-checkbox"><input type="checkbox" name="active" value="1" {% if not is_editing or editing_account.active %}checked{% endif %}><span>Check this mailbox automatically</span></label>
+    </div>
+    <footer class="modal__footer">
+      {% if is_editing %}<a class="button button--ghost" href="{{ base_url }}">Cancel</a>{% else %}<button type="button" class="button button--ghost" data-modal-close>Cancel</button>{% endif %}
+      <button type="submit" class="button button--primary">{{ 'Save mailbox' if is_editing else 'Add mailbox' }}</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="mailbox-recovery-modal" role="dialog" aria-modal="true" aria-labelledby="mailbox-recovery-title" hidden>
+  <form action="{{ base_url }}" method="post" class="modal__panel ui-ask">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="recovery" value="1">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="mailbox-recovery-title">Recover missed emails</h2>
+        <p class="text-muted">Imports what was missed in <span data-modal-text="mailbox">this mailbox</span>, without notifying anyone about the tickets.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close recovery"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="mailbox-recovery-folder">Folder to import from <span class="text-muted">optional</span></label>
+        <input class="form-input" id="mailbox-recovery-folder" name="recoveryFolder" maxlength="255" aria-describedby="mailbox-recovery-help">
+        <p class="form-help" id="mailbox-recovery-help">Leave blank to use the mailbox's usual folder.</p>
       </div>
     </div>
-    <script>
-      document.addEventListener('click', function (event) {
-        if (event.target.closest('[data-modal-close]')) {
-          document.getElementById('m365-mail-sync-details-modal')?.setAttribute('hidden', '');
-        }
-      });
-    </script>
-  {% endif %}
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Import emails</button>
+    </footer>
+  </form>
+</div>
 
-  <script>
-    (function () {
-      const purpose = document.querySelector('[data-import-purpose]');
-      const company = document.querySelector('[data-company-select]');
-      const help = document.querySelector('[data-company-help]');
-      if (!purpose || !company) return;
-      function updateCompanyRequirement() {
-        const dmarc = purpose.value === 'dmarc';
-        company.required = false;
-        company.setAttribute('aria-required', 'false');
-        company.disabled = dmarc;
-        if (dmarc) {
-          company.value = '';
-        }
-        if (help) {
-          help.textContent = dmarc
-            ? 'Disabled for DMARC. Reports are assigned automatically from policy_published/domain and company email domains.'
-            : "Optional. When not set, the ticket company and contact are resolved from the sender's email domain.";
-        }
-      }
-      purpose.addEventListener('change', updateCompanyRequirement);
-      updateCompanyRequirement();
-    }());
-  </script>
-
+{% if sync_result %}
+{% set sync_account = sync_result.account or {} %}
+{% set sync_actions = sync_result.message_actions or [] %}
+<div class="modal" id="m365-mail-sync-details-modal" role="dialog" aria-modal="true" aria-labelledby="m365-mail-sync-details-title" data-modal-autoopen>
+  <div class="modal__panel modal__panel--wide">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="m365-mail-sync-details-title">Mailbox check results</h2>
+        <p class="text-muted">{% if sync_account.name or sync_account.user_principal_name %}{{ sync_account.name or sync_account.user_principal_name }}: {% endif %}{{ sync_result.message }}</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close results"></button>
+    </header>
+    <div class="modal__body">
+      {{ counter_strip([
+        {"label": "New tickets", "value": sync_result.created_count or 0, "variant": "success"},
+        {"label": "Added to tickets", "value": sync_result.attached_count or 0, "variant": "info"},
+        {"label": "Skipped", "value": sync_result.ignored_count or 0},
+        {"label": "Errors", "value": (sync_result.errors or []) | length, "variant": "danger"},
+      ]) }}
+      {% if sync_result.errors %}
+      <div class="alert alert--danger" role="alert">
+        <ul>{% for item in sync_result.errors %}<li>{{ item.error or item }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+      {% if sync_actions %}
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="m365-mail-sync-results-table" data-table data-table-id="m365-mail-sync-results">
+          <caption class="visually-hidden">What happened to each email</caption>
+          <thead>
+            <tr>
+              <th scope="col" data-sort="date" data-column-key="received">Received</th>
+              <th scope="col" data-sort="string" data-column-key="message">Email</th>
+              <th scope="col" data-sort="string" data-column-key="outcome">Result</th>
+              <th scope="col" data-sort="string" data-column-key="ticket">Ticket or reason</th>
+              <th scope="col" class="table__actions" data-column-key="actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for action in sync_actions %}
+            {% set outcome = outcome_labels.get(action.outcome, ((action.outcome or 'unknown') | replace('_', ' ') | capitalize, 'warning')) %}
+            <tr>
+              <td data-label="Received" data-column-key="received" data-value="{{ utc_iso(action.received_at) if action.received_at else '' }}">{{ local_time(action.received_at) if action.received_at else '—' }}</td>
+              <td data-label="Email" data-column-key="message">
+                <strong>{{ action.subject or '(no subject)' }}</strong>
+                <div class="table__meta">{{ action.from_address or 'Unknown sender' }}</div>
+                {% if action.message_id or action.internet_message_id %}
+                <details class="table__meta">
+                  <summary>Message IDs</summary>
+                  <div>Microsoft: <code>{{ action.message_id or '—' }}</code></div>
+                  <div>Email: <code>{{ action.internet_message_id or '—' }}</code></div>
+                  {% for related_id in action.related_message_ids or [] %}<div>Related: <code>{{ related_id }}</code></div>{% endfor %}
+                </details>
+                {% endif %}
+              </td>
+              <td data-label="Result" data-column-key="outcome"><span class="status status--{{ outcome[1] }}">{{ outcome[0] }}</span></td>
+              <td data-label="Ticket or reason" data-column-key="ticket">
+                {% if action.ticket_id %}<a href="/admin/tickets/{{ action.ticket_id }}">#{{ action.ticket_number or action.ticket_id }}{% if action.ticket_subject %} {{ action.ticket_subject }}{% endif %}</a>
+                {% elif action.reason %}{{ action.reason | replace('_', ' ') | capitalize }}
+                {% elif not action.error %}—{% endif %}
+                {% if action.reply_outcome %}<div class="table__meta">{{ action.reply_outcome | replace('_', ' ') | capitalize }}</div>{% endif %}
+                {% if action.reason_detail %}<div class="table__meta">{{ action.reason_detail }}</div>{% endif %}
+                {% if action.error %}<div class="text-danger">{{ action.error }}</div>{% endif %}
+                {% if action.matched_by_related_message_ids %}<div class="table__meta">Matched to the ticket by an earlier email in the thread.</div>{% endif %}
+                {% if action.message_deleted %}<div class="table__meta">Already imported, so the email was deleted.</div>{% endif %}
+                {% if action.read_state_repaired %}<div class="table__meta">Already imported, so the email was marked as read.</div>{% endif %}
+                {% if action.has_attachments %}<div class="table__meta">Has attachments.</div>{% endif %}
+                {% if action.corrected_stale_import_marker %}<div class="table__meta">Corrected a stale import record previously linked to ticket #{{ action.previous_ticket_number or 'unknown' }}.</div>{% endif %}
+              </td>
+              <td class="table__actions" data-column-key="actions">
+                {% if action.reason == 'already_imported' and action.message_id %}
+                <form action="/admin/modules/m365-mail/accounts/{{ sync_account.id }}/messages/force-import" method="post" data-confirm="Import this email again at the next check?">
+                  {% include "partials/csrf.html" %}
+                  <input type="hidden" name="messageUid" value="{{ action.message_id }}">
+                  <button type="submit" class="button button--small button--ghost">Import again</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        {{ empty_state("No emails to import", "The mailbox had nothing new this time.") }}
+      {% endif %}
+    </div>
+    <footer class="modal__footer"><button type="button" class="button button--primary" data-modal-close>Done</button></footer>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
   {{ super() }}
   <script src="{{ static_url('/static/js/mail_filter_builder.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/scheduled_tasks.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/cron_field.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/m365_mail_admin.js') }}" defer></script>
 {% endblock %}

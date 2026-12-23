@@ -1,0 +1,127 @@
+/* Call recordings: ticket links in the list and the transcript modal. */
+.cr-ticket-link,
+.cr-ticket-link:visited {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-compact) var(--space-gap-tight);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.cr-ticket-link:hover,
+.cr-ticket-link:focus-visible {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.cr-participants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-compact);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cr-participants__item {
+  white-space: nowrap;
+}
+
+.cr-ticket-badge,
+.cr-ticket-badge:visited {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cr-ticket-badge:hover,
+.cr-ticket-badge:focus-visible {
+  text-decoration: underline;
+  filter: brightness(1.15);
+}
+
+.transcript-info {
+  margin-bottom: var(--space-gap-base);
+  padding: var(--space-gap-base);
+  background: var(--hf-bg-sunken);
+  border-radius: var(--hf-radius-sm);
+  flex-shrink: 0;
+}
+
+.transcript-content {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Full-height layout for the transcript modal */
+.modal__content--transcript {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Flex from the natural size (not 0): the modal is auto-height, so a
+   zero basis collapses the body and hides the whole transcript. */
+.modal__body--transcript {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-base);
+  overflow: hidden;
+}
+
+/* Alternating caller / callee line highlights */
+.transcript-line {
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--hf-radius-sm);
+}
+
+.transcript-line--caller {
+  background-color: color-mix(in srgb, var(--hf-accent) 12%, transparent);
+}
+
+.transcript-line--callee {
+  background-color: color-mix(in srgb, var(--hf-success) 10%, transparent);
+}
+
+.divider {
+  text-align: center;
+  margin: var(--space-gap-base) 0;
+  color: var(--color-text-muted);
+  position: relative;
+}
+
+.divider::before,
+.divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 45%;
+  height: 1px;
+  background-color: var(--color-border);
+}
+
+.divider::before {
+  left: 0;
+}
+
+.divider::after {
+  right: 0;
+}
+
+.tickets-list {
+  max-height: 300px;
+  overflow-y: auto;
+}

@@ -1,9 +1,71 @@
 {% extends "base.html" %}
+{% from "macros/tables.html" import empty_state, table_pager %}
+
+{% set outcomes = {
+  'passed': ('Answered', 'success'), 'answered': ('Answered', 'success'),
+  'failed': ('Failed', 'danger'), 'timed_out': ('No answer', 'danger'), 'exhausted': ('Failed after retries', 'danger'),
+  'queued': ('Waiting to call', 'neutral'), 'retry_wait': ('Will try again', 'warning'),
+  'dialing': ('Calling now', 'info'), 'interrupted': ('Interrupted', 'warning'), 'cancelled': ('Cancelled', 'neutral'),
+} %}
+
+{% block title %}Voice Monitor{% endblock %}
 {% block header_title %}<span class="header__title-text">Voice Monitor</span>{% endblock %}
+
 {% block content %}
-<section class="card"><p>Subscribed numbers and their latest monitoring status.</p>
-<table><thead><tr><th>Number</th><th>Name</th><th>Enabled</th></tr></thead><tbody>
-{% for endpoint in endpoints %}<tr><td>{{ endpoint.destination_e164 }}</td><td>{{ endpoint.display_label }}</td><td>{{ 'Yes' if endpoint.enabled else 'No' }}</td></tr>{% else %}<tr><td colspan="3">No monitored subscriptions.</td></tr>{% endfor %}
-</tbody></table></section>
-<section class="card"><h2>Recent status</h2><ul>{% for attempt in attempts %}<li>{{ local_time(attempt.queued_at) }} — {{ attempt.outcome_status }}</li>{% else %}<li>No recent attempts.</li>{% endfor %}</ul></section>
+<div class="admin-grid">
+  <section class="card card--panel" aria-labelledby="vm-numbers-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="vm-numbers-title">Monitored numbers</h2>
+      <p class="card__subtitle">MyPortal calls these numbers on a schedule to check that they still answer.</p>
+    </div></header>
+    {% if endpoints %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="vm-numbers-table" data-table data-table-id="vm-numbers">
+        <caption class="visually-hidden">Monitored phone numbers</caption>
+        <thead><tr><th scope="col" data-sort="string">Name</th><th scope="col" data-sort="string">Number</th><th scope="col" data-sort="string">Monitoring</th></tr></thead>
+        <tbody>
+        {% for endpoint in endpoints %}
+          <tr>
+            <td data-label="Name">{{ endpoint.display_label }}</td>
+            <td data-label="Number">{{ endpoint.destination_e164 }}</td>
+            <td data-label="Monitoring"><span class="status status--{{ 'success' if endpoint.enabled else 'neutral' }}">{{ 'On' if endpoint.enabled else 'Off' }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      {{ empty_state("No numbers are being monitored", "Contact your support team to have a number checked regularly.") }}
+    {% endif %}
+  </section>
+
+  <section class="card card--panel" aria-labelledby="vm-calls-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="vm-calls-title">Recent checks</h2>
+      <p class="card__subtitle">The last 25 test calls.</p>
+    </div></header>
+    {% if attempts %}
+    {% set labels = {} %}
+    {% for endpoint in endpoints %}{% set _ = labels.update({endpoint.id: endpoint.display_label}) %}{% endfor %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="vm-calls-table" data-table data-table-id="vm-calls">
+        <caption class="visually-hidden">Recent monitoring calls and their results</caption>
+        <thead><tr><th scope="col" data-sort="date">When</th><th scope="col" data-sort="string">Number</th><th scope="col" data-sort="string">Result</th></tr></thead>
+        <tbody>
+        {% for attempt in attempts %}
+          {% set outcome = outcomes.get(attempt.outcome_status, (attempt.outcome_status | default('Unknown', true) | replace('_', ' ') | capitalize, 'neutral')) %}
+          <tr>
+            <td data-label="When" data-value="{{ utc_iso(attempt.queued_at) }}">{{ local_time(attempt.queued_at) }}</td>
+            <td data-label="Number">{{ labels.get(attempt.endpoint_id, '—') }}</td>
+            <td data-label="Result"><span class="status status--{{ outcome[1] }}">{{ outcome[0] }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      {{ empty_state("No checks yet", "Results appear here after the first scheduled call.") }}
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

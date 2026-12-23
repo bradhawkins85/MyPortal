@@ -91,7 +91,7 @@
   filters?.addEventListener('submit', (event) => {
     event.preventDefault();
     if (noTypes(filters)) {
-      window.alert('Choose at least one device type.');
+      window.MyPortalUI.notify('Choose at least one device type.');
       return;
     }
     const params = optionParams(filters);

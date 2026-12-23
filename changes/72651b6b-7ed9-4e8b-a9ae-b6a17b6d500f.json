@@ -1,0 +1,7 @@
+{
+  "guid": "72651b6b-7ed9-4e8b-a9ae-b6a17b6d500f",
+  "occurred_at": "2026-12-22T23:25Z",
+  "change_type": "Improvement",
+  "summary": "Network devices, expirations, DMARC reports, Microsoft 365 best practices and diagnostics, and call recordings are simpler to read, use plainer words and fit on a phone screen.",
+  "content_hash": "1641c5281a22e92ca1e6de443fc8955695c4bee4810571f1eeca4c4758826c68"
+}

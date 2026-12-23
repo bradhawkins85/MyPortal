@@ -280,7 +280,7 @@
   const SIDEBAR_GROUP_KEY_PREFIX = '__group__:';
   const enabledModules = layoutData.enabledModules || {};
   const sidebarItemRegistry = new Map();
-  let activeSidebarPreferences = { navigation_style: 'top', role_switcher_display: 'full', top_menu_labels: 'always', order: [], hidden: [], groups: [] };
+  let activeSidebarPreferences = { navigation_style: 'sidebar', role_switcher_display: 'full', top_menu_labels: 'always', order: [], hidden: [], groups: [] };
   const sidebarDefaultPreferences = layoutData.sidebarDefaultPreferences || { order: [], hidden: [], groups: [] };
 
   // Shared with the profile page editor so both render the same glyphs.
@@ -298,6 +298,8 @@
     history: '<path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8z"/>',
     grid: '<path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/>',
     star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1z"/>',
+    calendar: '<path d="M7 2h2v2h6V2h2v2h3a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3zM5 9v10h14V9zm2 2h3v3H7zm5 0h3v3h-3z"/>',
+    monitor: '<path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v10h16V5zm2 6h3l2-4 2 6 1.5-2H18v1.6h-2.7L12.6 15 11 9.8 10 12.6H6z"/>',
     users: '<path d="M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8-1a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1 20v-2a6 6 0 0 1 12 0v2zm13 0v-2a7.9 7.9 0 0 0-1.1-4 5 5 0 0 1 8.1 4v2z"/>',
   };
 
@@ -420,11 +422,19 @@
   const syncTopMenuHeights = () => {
     const topNavigation = document.body.classList.contains('navigation--top');
     sidebarMenuRoot?.querySelectorAll('.menu__submenu--expanded').forEach((submenu) => {
+      submenu.classList.remove('menu__submenu--align-end');
       if (!topNavigation) {
         submenu.style.removeProperty('--menu-available-height');
         return;
       }
       if (!submenu.getClientRects().length) return;
+      // Open towards the left when the panel would run off the right edge. The
+      // More panel already does, and its groups open in place.
+      submenu.classList.toggle(
+        'menu__submenu--align-end',
+        !submenu.closest('.menu__item--more') &&
+          submenu.getBoundingClientRect().right > document.documentElement.clientWidth,
+      );
       const availableHeight = Math.max(0, window.innerHeight - submenu.getBoundingClientRect().top - 8);
       submenu.style.setProperty('--menu-available-height', `${availableHeight}px`);
     });
@@ -697,7 +707,7 @@
       return;
     }
     activeSidebarPreferences = {
-      navigation_style: preferences?.navigation_style === 'sidebar' ? 'sidebar' : 'top',
+      navigation_style: preferences?.navigation_style === 'top' ? 'top' : 'sidebar',
       role_switcher_display: ['full', 'icon', 'hidden'].includes(preferences?.role_switcher_display)
         ? preferences.role_switcher_display
         : 'full',

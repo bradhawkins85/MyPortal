@@ -58,7 +58,7 @@
         } catch (error) {
           button.textContent = originalText;
           button.disabled = false;
-          window.alert(error.message || 'Unable to remove exclusion');
+          window.MyPortalUI.notify(error.message || 'Unable to remove exclusion');
         }
       });
     });

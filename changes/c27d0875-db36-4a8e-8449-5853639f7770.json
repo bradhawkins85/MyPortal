@@ -1,0 +1,7 @@
+{
+  "guid": "c27d0875-db36-4a8e-8449-5853639f7770",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "The assets list opens with a shorter set of columns that fits the screen; the rest are one click away under Columns.",
+  "content_hash": "5b1cf2c8f0973e062440c51465db1a7ab1fc9c7ed8740f936b85c68f66cdc697"
+}

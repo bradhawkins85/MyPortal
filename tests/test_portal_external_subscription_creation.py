@@ -23,7 +23,7 @@ def test_portal_exposes_external_subscription_creation_fields():
         encoding="utf-8"
     )
 
-    assert 'href="/subscriptions/create"' in index
+    assert '"href": "/subscriptions/create"' in index
     assert "Externally billed / third-party" in template
     for field in (
         "vendor",

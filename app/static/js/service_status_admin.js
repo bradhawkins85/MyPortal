@@ -153,9 +153,9 @@
           window.setTimeout(() => { label.textContent = 'Copy'; }, 1600);
         };
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(url).then(done, () => window.prompt('Copy this link', url));
+          navigator.clipboard.writeText(url).then(done, () => window.MyPortalUI.ask({ title: 'Copy this link', label: 'Press Ctrl+C or ⌘C to copy', value: url, readOnly: true, confirmLabel: 'Done' }));
         } else {
-          window.prompt('Copy this link', url);
+          window.MyPortalUI.ask({ title: 'Copy this link', label: 'Press Ctrl+C or ⌘C to copy', value: url, readOnly: true, confirmLabel: 'Done' });
         }
       });
     });

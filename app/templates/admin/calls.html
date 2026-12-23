@@ -1,83 +1,107 @@
 {% extends "base.html" %}
+{% from "macros/tables.html" import empty_state, table_column_picker, table_pager %}
 
-{% block header_title %}<span class="header__title-text">Calls</span>{% endblock %}
+{% set call_columns = [
+  {"key": "received", "label": "Received"},
+  {"key": "event", "label": "Event"},
+  {"key": "remote", "label": "Other party"},
+  {"key": "local", "label": "Our number"},
+  {"key": "direction", "label": "Direction"},
+  {"key": "duration", "label": "Length"},
+  {"key": "call_id", "label": "Call ID", "default_visible": false},
+  {"key": "details", "label": "Everything the phone sent", "default_visible": false},
+] %}
+
+{% block title %}Calls{% endblock %}
+{% block header_title %}
+<div class="page-header-bar">
+  <span class="header__title-text">Calls</span>
+  <div class="page-header-toolbar">
+    <label class="visually-hidden" for="calls-search">Search calls</label>
+    <input type="search" id="calls-search" class="form-input page-header-toolbar__search" placeholder="Search numbers or events" data-table-filter="calls-table" />
+    {{ table_column_picker("admin_calls", call_columns) }}
+  </div>
+</div>
+{% endblock %}
+
+{% block header_actions %}
+  <button type="button" class="button button--ghost" data-modal-open="phone-setup-modal" aria-haspopup="dialog" aria-controls="phone-setup-modal">Set up phones</button>
+{% endblock %}
 
 {% block content %}
-<p class="text-muted">Central log of phone ActionURL webhook events received by MyPortal.</p>
-
-<section class="card stack gap-md">
-  <div>
-    <h2>Phone webhook endpoint</h2>
-    <p>
-      Configure phones to send an HTTP GET request to this MyPortal instance's unique webhook endpoint
-      with supported query parameters.
-    </p>
-    <dl class="definition-list">
-      <dt>Webhook URL</dt>
-      <dd><code>{{ webhook_url }}</code></dd>
-      <dt>Webhook path</dt>
-      <dd><code>{{ webhook_path }}</code></dd>
-      <dt>Example</dt>
-      <dd><code>{{ webhook_example_path }}</code></dd>
-    </dl>
-  </div>
-  <details>
-    <summary>Supported events and dynamic variables</summary>
-    <div class="grid grid--two gap-md mt-md">
-      <div>
-        <h3>Events</h3>
-        <ul class="tag-list">
-          {% for event in supported_events %}
-            <li><code>{{ event }}</code></li>
+<div class="admin-grid">
+  <section class="card card--panel" aria-label="Calls">
+    {% if call_events %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="calls-table" data-table data-page-size="50" data-table-id="admin_calls">
+        <caption class="visually-hidden">Calls reported by your phones, newest first</caption>
+        <thead>
+          <tr>
+            <th scope="col" data-sort="date" data-column-key="received">Received</th>
+            <th scope="col" data-sort="string" data-column-key="event">Event</th>
+            <th scope="col" data-sort="string" data-column-key="remote">Other party</th>
+            <th scope="col" data-sort="string" data-column-key="local">Our number</th>
+            <th scope="col" data-sort="string" data-column-key="direction">Direction</th>
+            <th scope="col" data-sort="number" data-column-key="duration">Length</th>
+            <th scope="col" data-sort="string" data-column-key="call_id">Call ID</th>
+            <th scope="col" data-column-key="details">Everything the phone sent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for event in call_events %}
+          {% set seconds = event.duration_seconds %}
+          <tr>
+            <td data-label="Received" data-column-key="received" data-value="{{ utc_iso(event.received_at) }}">{{ local_time(event.received_at) }}</td>
+            <td data-label="Event" data-column-key="event">{{ (event.event_name or 'Not given') | replace('_', ' ') | replace('-', ' ') | capitalize }}</td>
+            <td data-label="Other party" data-column-key="remote">{{ event.remote_number or '—' }}</td>
+            <td data-label="Our number" data-column-key="local">{{ event.local_number or '—' }}</td>
+            <td data-label="Direction" data-column-key="direction">{{ (event.direction or '—') | capitalize }}</td>
+            <td data-label="Length" data-column-key="duration" data-value="{{ seconds if seconds is not none else '' }}">{% if seconds is none %}—{% elif seconds >= 60 %}{{ seconds // 60 }} min {{ seconds % 60 }} s{% else %}{{ seconds }} s{% endif %}</td>
+            <td data-label="Call ID" data-column-key="call_id"><code>{{ event.call_id or '—' }}</code></td>
+            <td data-label="Everything the phone sent" data-column-key="details">{% for key, value in (event.supported_params or {}).items() %}<div><span class="text-muted">{{ key }}:</span> {{ value }}</div>{% else %}—{% endfor %}</td>
+          </tr>
           {% endfor %}
-        </ul>
-      </div>
-      <div>
-        <h3>Dynamic variables recorded</h3>
-        <ul class="tag-list">
-          {% for variable in supported_variables %}
-            <li><code>{{ variable }}</code></li>
-          {% endfor %}
-        </ul>
-      </div>
+        </tbody>
+      </table>
     </div>
-  </details>
-</section>
+    {{ table_pager("calls-table") }}
+    {% else %}
+      {{ empty_state("No calls yet", "Calls appear here once your phones are set up to report them to MyPortal. Choose Set up phones to get the address to use.") }}
+    {% endif %}
+  </section>
+</div>
 
-<section class="card mt-lg">
-  <div class="table-wrapper">
-    <table class="table" data-table data-table-id="admin_calls">
-      <thead>
-        <tr>
-          <th>Received</th>
-          <th>Event</th>
-          <th>Remote</th>
-          <th>Local</th>
-          <th>Direction</th>
-          <th>Duration</th>
-          <th>Call ID</th>
-          <th>Supported data</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for event in call_events %}
-          <tr>
-            <td>{{ event.received_at|datetime if event.received_at else '—' }}</td>
-            <td>{{ event.event_name or 'Unspecified' }}</td>
-            <td>{{ event.remote_number or '—' }}</td>
-            <td>{{ event.local_number or '—' }}</td>
-            <td>{{ event.direction or '—' }}</td>
-            <td>{% if event.duration_seconds is not none %}{{ event.duration_seconds }}s{% else %}—{% endif %}</td>
-            <td><code>{{ event.call_id or '—' }}</code></td>
-            <td><code>{{ event.supported_params|tojson }}</code></td>
-          </tr>
-        {% else %}
-          <tr>
-            <td colspan="8" class="muted">No call webhook events have been logged yet.</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<div class="modal" id="phone-setup-modal" role="dialog" aria-modal="true" aria-labelledby="phone-setup-title" hidden>
+  <div class="modal__content modal__content--wide">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="phone-setup-title">Set up phones</h2>
+        <p class="text-muted">Enter this address as the action URL on each phone, so it tells MyPortal about its calls.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close phone setup"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="phone-webhook-url">Address for your phones</label>
+        <input class="form-input" id="phone-webhook-url" value="{{ webhook_url }}" readonly onfocus="this.select()" aria-describedby="phone-webhook-help" />
+        <p class="form-help" id="phone-webhook-help">Keep it private: anyone with this address can add calls to the log.</p>
+      </div>
+      <div class="form-field">
+        <span class="form-label">Example with call details</span>
+        <code>{{ webhook_example_path }}</code>
+        <p class="form-help">The phone replaces each word starting with $ with the real value.</p>
+      </div>
+      <details>
+        <summary>Events and values you can use</summary>
+        <h3>Events</h3>
+        <ul class="tag-list">{% for event in supported_events %}<li><code>{{ event }}</code></li>{% endfor %}</ul>
+        <h3>Values</h3>
+        <ul class="tag-list">{% for variable in supported_variables %}<li><code>{{ variable }}</code></li>{% endfor %}</ul>
+      </details>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--primary" data-modal-close>Done</button>
+    </footer>
   </div>
-</section>
+</div>
 {% endblock %}

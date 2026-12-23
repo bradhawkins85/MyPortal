@@ -1,54 +1,37 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import row_actions_menu %}
 
+{% block title %}Business impact analysis{% endblock %}
+{% block header_title %}<span class="header__title-text">Business impact analysis</span>{% endblock %}
 
-{% block header_title %}BCP — Business Impact Analysis{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+] %}
+{% if can_edit %}{% set _ = actions.extend([
+  {"label": "+ Add activity", "type": "link", "href": "/bcp/bia/new", "variant": "primary"},
+  {"label": "Export CSV", "type": "link", "href": "/bcp/bia/export"},
+]) %}{% endif %}
+{% if user.is_super_admin %}{% set _ = actions.append({'label': 'Assessment library', 'type': 'link', 'href': '/bcp/library'}) %}{% endif %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <!-- Success/Error Messages -->
-  <!-- Page Header -->
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">Business Impact Analysis (BIA)</h1>
-      <p class="page-description">Identify critical activities and assess their impact if unavailable</p>
-    </div>
-    <div class="page-actions">
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-      {% if user.is_super_admin %}<a href="/bcp/library" class="btn btn-secondary">Global Library</a>{% endif %}
-      {% if can_edit %}
-      <a href="/bcp/bia/new" class="btn btn-primary">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-          <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
-        </svg>
-        Add Critical Activity
-      </a>
-      <a href="/bcp/bia/export" class="btn btn-secondary">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-          <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
-        </svg>
-        Export CSV
-      </a>
-      {% endif %}
-    </div>
-  </div>
-
-  <!-- Help Text -->
-  <section class="card help-card" role="region" aria-label="Business Impact Analysis Help">
-    <div class="card-body">
-      <h3 class="help-title">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">
-          <path d="M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z"/>
-        </svg>
-        About Business Impact Analysis
-      </h3>
-      <p class="help-text">
+<div class="bcp-page">
+  <p class="bcp-intro">List the work your business can't do without, and what happens if it stops.</p>
+  <details class="card card--panel bcp-help">
+    <summary>About business impact analysis</summary>
+    <div class="card__body">
+      <p class="bcp-help__text">
         The Business Impact Analysis (BIA) identifies your organization's critical activities and 
         documents what happens if they become unavailable. For each activity, capture the financial, 
         operational, and reputational impacts, along with the maximum acceptable downtime 
         (Recovery Time Objective or RTO). This analysis helps prioritize recovery efforts and 
         allocate resources effectively.
       </p>
-      <div class="help-text">
-        <p><strong>Understanding RTO (Recovery Time Objective):</strong></p>
+      <div class="bcp-help__text">
+        <p><strong>Understanding RTO (recovery time objective):</strong></p>
         <ul>
           <li><strong>Definition:</strong> The maximum acceptable time that a critical activity can be unavailable before causing unacceptable harm to the organization.</li>
           <li><strong>How it's used:</strong> RTOs guide recovery priorities. Activities with shorter RTOs must be restored first during an incident.</li>
@@ -57,73 +40,84 @@
         </ul>
       </div>
     </div>
-  </section>
+  </details>
 
-  <!-- Sort Controls -->
-  <section class="card">
-    <div class="card-body">
-      <div class="sort-controls">
-        <label for="sort_by">Sort by:</label>
-        <select id="sort_by" onchange="window.location.href='/bcp/bia?sort_by=' + encodeURIComponent(this.value)">
-          <option value="importance" {% if sort_by == 'importance' %}selected{% endif %}>Importance (1=Most Important)</option>
-          <option value="priority" {% if sort_by == 'priority' %}selected{% endif %}>Priority (High to Low)</option>
-          <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Activity Name</option>
-        </select>
+  {% if can_edit and available_global_bias %}
+  <section class="card card--panel">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title">Ready-made assessments</h2>
+        <p class="card__subtitle">Written once in the assessment library. Adding one makes a copy you can change.</p>
       </div>
     </div>
+    <div class="card__body">
+      <ul class="bcp-pick">
+        {% for item in available_global_bias %}
+        <li>
+          <strong>{{ item.name }}</strong>
+          <form method="post" action="/bcp/available/bia/{{ item.id }}/add">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="button button--ghost button--small">Add to this plan</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
   </section>
-
-  {% if can_edit %}
-  <section class="card"><div class="card-header"><h2 class="card-title">Available Global BIA Assessments</h2></div><div class="card-body"><p class="text-muted">Select a centrally managed assessment to add a customer-specific copy to this plan.</p>
-    {% if available_global_bias %}<div class="table-responsive"><table class="table"><thead><tr><th>Assessment</th><th>Action</th></tr></thead><tbody>{% for item in available_global_bias %}<tr><td><strong>{{ item.description if 'bia' == 'risk' else item.name }}</strong></td><td><form method="post" action="/bcp/available/bia/{{ item.id }}/add"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-sm btn-primary">Add to this customer</button></form></td></tr>{% endfor %}</tbody></table></div>{% else %}<p>All available global assessments have already been added.</p>{% endif %}
-  </div></section>
   {% endif %}
 
-  <!-- BIA Summary Table -->
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Critical Activities Summary</h2>
+  <section class="card card--panel">
+    <div class="card__header">
+      <h2 class="card__title">Critical activities</h2>
+      <form method="get" action="/bcp/bia" class="bcp-sort">
+        <label for="sort_by">Sort by</label>
+        <select id="sort_by" name="sort_by" class="form-input" data-bcp-autosubmit>
+          <option value="importance"{% if sort_by == 'importance' %} selected{% endif %}>Most important first</option>
+          <option value="priority"{% if sort_by == 'priority' %} selected{% endif %}>Highest priority first</option>
+          <option value="name"{% if sort_by == 'name' %} selected{% endif %}>Name</option>
+        </select>
+        <noscript><button type="submit" class="button button--ghost button--small">Sort</button></noscript>
+      </form>
     </div>
-    <div class="card-body">
+    <div class="card__body">
       {% if activities %}
-      <div class="table-responsive">
-        <table class="table">
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="bcp-bia-table-2">
           <thead>
             <tr>
-              <th>Activity</th>
-              <th>Description</th>
-              <th>Priority</th>
-              <th>Importance</th>
-              <th>Impact Summary</th>
-              <th>RTO</th>
-              <th>Dependencies</th>
+              <th scope="col">Activity</th>
+              
+              <th scope="col">Priority</th>
+              <th scope="col">Importance</th>
+              <th scope="col">Impact summary</th>
+              <th scope="col">Must be back within</th>
+              <th scope="col">Depends on</th>
               {% if can_edit %}
-              <th>Actions</th>
+              <th scope="col" class="table__actions"><span class="visually-hidden">Actions</span></th>
               {% endif %}
             </tr>
           </thead>
           <tbody>
             {% for activity in activities %}
             <tr>
-              <td><strong>{{ activity.name }}</strong></td>
-              <td class="text-sm">{{ activity.description or '-' }}</td>
-              <td>
+              <td data-label="Activity" data-mobile-title><strong>{{ activity.name }}</strong>{% if activity.description %}<span class="table__meta">{{ activity.description }}</span>{% endif %}</td>
+              <td data-label="Priority">
                 {% if activity.priority %}
-                  <span class="badge badge-{{ 'high' if activity.priority == 'High' else 'medium' if activity.priority == 'Medium' else 'low' }}">
+                  <span class="status status--{{ {'High': 'danger', 'Medium': 'warning'}.get(activity.priority, 'neutral') }}">
                     {{ activity.priority }}
                   </span>
                 {% else %}
-                  -
+                  —
                 {% endif %}
               </td>
-              <td class="text-center">
+              <td data-label="Importance">
                 {% if activity.importance %}
-                  <span class="importance-badge importance-{{ activity.importance }}">{{ activity.importance }}</span>
+                  {{ activity.importance }}
                 {% else %}
-                  -
+                  —
                 {% endif %}
               </td>
-              <td class="text-sm">
+              <td class="text-sm" data-label="Impact summary">
                 {% if activity.impact %}
                   {% set impacts = [] %}
                   {% if activity.impact.losses_financial %}
@@ -144,27 +138,27 @@
                   <span class="text-muted">No impact assessment</span>
                 {% endif %}
               </td>
-              <td>
+              <td data-label="Must be back within">
                 {% if activity.impact and activity.impact.rto_humanized %}
                   <strong>{{ activity.impact.rto_humanized }}</strong>
                 {% else %}
-                  -
+                  —
                 {% endif %}
               </td>
-              <td>{{ activity.dependency_count or 0 }}</td>
+              <td data-label="Depends on">{{ activity.dependency_count or 0 }}</td>
               {% if can_edit %}
-              <td>
-                <div class="action-buttons">
-                  <a href="/bcp/bia/{{ activity.id }}/edit" class="btn btn-sm btn-secondary">
+              <td class="table__actions">
+                {% call row_actions_menu(activity.name) %}
+                  <a href="/bcp/bia/{{ activity.id }}/edit" class="sch-more__item" role="menuitem">
                     Edit
                   </a>
-                  <form method="post" action="/bcp/bia/{{ activity.id }}/delete" class="inline">
-                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this critical activity and all its impact data?')">
+                  <form method="post" action="/bcp/bia/{{ activity.id }}/delete" class="inline-form" data-confirm="Delete this critical activity and all its impact data?">
+                    {% include "partials/csrf.html" %}
+                    <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">
                       Delete
                     </button>
                   </form>
-                </div>
+                {% endcall %}
               </td>
               {% endif %}
             </tr>
@@ -173,87 +167,52 @@
         </table>
       </div>
       {% else %}
-      <p class="text-muted">No critical activities defined yet. Click "Add Critical Activity" to begin your BIA.</p>
+      <div class="empty-state"><p>No critical activities defined yet. Add the first one to begin.</p></div>
       {% endif %}
     </div>
   </section>
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Vendor & Resource Dependency Map</h2>
-      <p class="text-muted text-sm">Link vendors and internal resources to critical activities for reporting and recovery planning.</p>
-    </div>
-    <div class="card-body">
+  <section class="card card--panel">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title">Suppliers and resources</h2>
+        <p class="card__subtitle">Who and what each activity depends on.</p>
+      </div>
       {% if can_edit %}
-      <form method="post" action="/bcp/dependencies">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="form-row">
-          <div class="form-group">
-            <label for="dependency_activity_id" class="form-label">Critical Activity</label>
-            <select id="dependency_activity_id" name="critical_activity_id" class="form-input">
-              <option value="">Plan-wide dependency</option>
-              {% for activity in activities %}
-              <option value="{{ activity.id }}">{{ activity.name }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="dependency_type" class="form-label required">Dependency Type</label>
-            <select id="dependency_type" name="dependency_type" class="form-input" required>
-              <option value="Vendor">Vendor</option>
-              <option value="Resource">Resource</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="dependency_name" class="form-label required">Dependency Name</label>
-            <input type="text" id="dependency_name" name="dependency_name" class="form-input" required>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="dependency_owner_name" class="form-label">Owner / Contact</label>
-            <input type="text" id="dependency_owner_name" name="owner_name" class="form-input">
-          </div>
-          <div class="form-group">
-            <label for="dependency_rto_hours" class="form-label">Dependency RTO (hours)</label>
-            <input type="number" id="dependency_rto_hours" name="rto_hours" class="form-input" min="0">
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="dependency_notes" class="form-label">Notes</label>
-          <textarea id="dependency_notes" name="notes" class="form-input" rows="2"></textarea>
-        </div>
-        <button type="submit" class="btn btn-primary">Add Dependency</button>
-      </form>
+      <button type="button" class="button button--ghost button--small" data-modal-open="dependency-modal" aria-haspopup="dialog" aria-controls="dependency-modal">+ Add supplier or resource</button>
       {% endif %}
+    </div>
+    <div class="card__body">
       {% if dependencies %}
-      <div class="table-responsive">
-        <table class="table">
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="bcp-bia-table-3">
           <thead>
             <tr>
-              <th>Type</th>
-              <th>Name</th>
-              <th>Linked Activity</th>
-              <th>Owner</th>
-              <th>RTO</th>
-              <th>Notes</th>
-              {% if can_edit %}<th>Actions</th>{% endif %}
+              <th scope="col">Type</th>
+              <th scope="col">Name</th>
+              <th scope="col">Needed by</th>
+              <th scope="col">Owner</th>
+              <th scope="col">Back within</th>
+              <th scope="col">Notes</th>
+              {% if can_edit %}<th scope="col" class="table__actions"><span class="visually-hidden">Actions</span></th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for dependency in dependencies %}
             <tr>
-              <td>{{ dependency.dependency_type }}</td>
-              <td>{{ dependency.dependency_name }}</td>
-              <td>{{ dependency.critical_activity_name or 'Plan-wide' }}</td>
-              <td>{{ dependency.owner_name or '-' }}</td>
-              <td>{{ dependency.rto_hours if dependency.rto_hours is not none else '-' }}</td>
-              <td class="text-sm">{{ dependency.notes or '-' }}</td>
+              <td data-label="Type" data-mobile-title>{{ 'Supplier' if dependency.dependency_type == 'Vendor' else dependency.dependency_type }}</td>
+              <td data-label="Name">{{ dependency.dependency_name }}</td>
+              <td data-label="Needed by">{{ dependency.critical_activity_name or 'The whole business' }}</td>
+              <td data-label="Owner">{{ dependency.owner_name or '—' }}</td>
+              <td data-label="Back within">{% if dependency.rto_hours is not none %}{{ dependency.rto_hours }} hours{% else %}—{% endif %}</td>
+              <td class="text-sm" data-label="Notes">{{ dependency.notes or '—' }}</td>
               {% if can_edit %}
-              <td>
-                <form method="post" action="/bcp/dependencies/{{ dependency.id }}/delete">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete this dependency mapping?')">Delete</button>
+              <td class="table__actions">
+                {% call row_actions_menu(dependency.dependency_name) %}
+                <form method="post" action="/bcp/dependencies/{{ dependency.id }}/delete" class="inline-form" data-confirm="Delete {{ dependency.dependency_name }} from this list?">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
                 </form>
+                {% endcall %}
               </td>
               {% endif %}
             </tr>
@@ -261,10 +220,64 @@
           </tbody>
         </table>
       </div>
-      {% elif not can_edit %}
-      <p class="text-muted">No dependency mappings recorded yet.</p>
+      {% else %}
+      <div class="empty-state"><p>No suppliers or resources recorded yet.</p></div>
       {% endif %}
     </div>
   </section>
 </div>
+
+{% if can_edit %}
+<div class="modal" id="dependency-modal" role="dialog" aria-modal="true" aria-labelledby="dependency-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/bcp/dependencies">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="dependency-modal-title">Add a supplier or resource</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-row">
+        <div class="form-field">
+          <label for="dependency_activity_id" class="form-label">Needed by</label>
+          <select id="dependency_activity_id" name="critical_activity_id" class="form-input">
+            <option value="">The whole business</option>
+            {% for activity in activities %}
+            <option value="{{ activity.id }}">{{ activity.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="dependency_type" class="form-label">Type</label>
+          <select id="dependency_type" name="dependency_type" class="form-input" required>
+            <option value="Vendor">Supplier</option>
+            <option value="Resource">Resource</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="dependency_name" class="form-label">Name</label>
+          <input type="text" id="dependency_name" name="dependency_name" class="form-input" required>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label for="dependency_owner_name" class="form-label">Who looks after it</label>
+          <input type="text" id="dependency_owner_name" name="owner_name" class="form-input">
+        </div>
+        <div class="form-field">
+          <label for="dependency_rto_hours" class="form-label">Must be back within (hours)</label>
+          <input type="number" id="dependency_rto_hours" name="rto_hours" class="form-input" min="0">
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="dependency_notes" class="form-label">Notes</label>
+        <textarea id="dependency_notes" name="notes" class="form-input" rows="2"></textarea>
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

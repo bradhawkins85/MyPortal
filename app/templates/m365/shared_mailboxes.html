@@ -26,86 +26,88 @@
       {% elif not mailboxes %}
       <p class="text-muted">No shared mailbox data found. Click <strong>Sync mailboxes</strong> to fetch the latest data from Microsoft 365.</p>
       {% else %}
-      <table class="table" data-table data-table-id="m365-shared-mailboxes">
-        <thead>
-          <tr>
-            <th data-sort="string">Display Name</th>
-            <th data-sort="string">Email Address</th>
-            <th data-sort="number" style="text-align:right">Mailbox Size</th>
-            <th data-sort="number" style="text-align:right">Archive Size</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for mb in mailboxes %}
-          <tr>
-            <td>{{ mb.display_name or mb.user_principal_name }}</td>
-            <td><small class="text-muted">{{ mb.user_principal_name }}</small></td>
-            <td data-value="{{ mb.storage_used_bytes if mb.storage_used_bytes is not none else '' }}" style="text-align:right;white-space:nowrap">{% if mb.storage_used_bytes is not none %}{{ mb.storage_used_bytes | filesizeformat }}{% else %}<span class="status status--warning" title="Mailbox size was not available during the latest sync">Unknown</span>{% endif %}</td>
-            <td data-value="{{ mb.archive_storage_used_bytes if mb.archive_storage_used_bytes is not none else '' }}" style="text-align:right;white-space:nowrap">
-              {% if mb.archive_storage_used_bytes is not none %}
-                {{ mb.archive_storage_used_bytes | filesizeformat }}
-              {% elif mb.has_archive %}
-                <span class="status status--warning" title="Exchange archive metrics were not available during the latest sync">Unknown</span>
-              {% else %}
-                <span class="text-muted">–</span>
-              {% endif %}
-            </td>
-            <td class="table__actions">
-              <details class="header-title-menu__dropdown" data-header-menu>
-                <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
-                  Actions
-                  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon">
-                    <path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" />
-                  </svg>
-                  <span class="visually-hidden">Toggle row actions menu</span>
-                </summary>
-                <ul class="header-title-menu__list" role="menu">
-                  <li class="header-title-menu__item" role="none">
-                    <button
-                      type="button"
-                      class="header-title-menu__link"
-                      role="menuitem"
-                      data-perm-btn
-                      data-upn="{{ mb.user_principal_name }}"
-                      data-display-name="{{ mb.display_name or mb.user_principal_name }}"
-                      aria-haspopup="dialog"
-                      aria-controls="mailbox-perm-modal"
-                    >Mailbox Permissions</button>
-                  </li>
-                  {% if mailbox_capabilities.destructive %}
-                  <li class="header-title-menu__item" role="none">
-                    <button
-                      type="button"
-                      class="header-title-menu__link"
-                      role="menuitem"
-                      data-rules-btn
-                      data-upn="{{ mb.user_principal_name }}"
-                      data-display-name="{{ mb.display_name or mb.user_principal_name }}"
-                      aria-haspopup="dialog"
-                      aria-controls="mailbox-rules-modal"
-                    >View Rules</button>
-                  </li>
-                  {% endif %}
-                  {% if mailbox_capabilities.destructive %}
-                  <li class="header-title-menu__item" role="none">
-                    <button
-                      type="button"
-                      class="header-title-menu__link"
-                      role="menuitem"
-                      data-start-managed-folder-assistant-btn
-                      data-upn="{{ mb.user_principal_name }}"
-                      data-display-name="{{ mb.display_name or mb.user_principal_name }}"
-                    >Start Managed Folder Assistant</button>
-                  </li>
-                  {% endif %}
-                </ul>
-              </details>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-wrapper">
+        <table class="table" data-table data-table-id="m365-shared-mailboxes">
+          <thead>
+            <tr>
+              <th data-sort="string">Display Name</th>
+              <th data-sort="string">Email Address</th>
+              <th data-sort="number" style="text-align:right">Mailbox Size</th>
+              <th data-sort="number" style="text-align:right">Archive Size</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for mb in mailboxes %}
+            <tr>
+              <td>{{ mb.display_name or mb.user_principal_name }}</td>
+              <td><small class="text-muted">{{ mb.user_principal_name }}</small></td>
+              <td data-value="{{ mb.storage_used_bytes if mb.storage_used_bytes is not none else '' }}" style="text-align:right;white-space:nowrap">{% if mb.storage_used_bytes is not none %}{{ mb.storage_used_bytes | filesizeformat }}{% else %}<span class="status status--warning" title="Mailbox size was not available during the latest sync">Unknown</span>{% endif %}</td>
+              <td data-value="{{ mb.archive_storage_used_bytes if mb.archive_storage_used_bytes is not none else '' }}" style="text-align:right;white-space:nowrap">
+                {% if mb.archive_storage_used_bytes is not none %}
+                  {{ mb.archive_storage_used_bytes | filesizeformat }}
+                {% elif mb.has_archive %}
+                  <span class="status status--warning" title="Exchange archive metrics were not available during the latest sync">Unknown</span>
+                {% else %}
+                  <span class="text-muted">–</span>
+                {% endif %}
+              </td>
+              <td class="table__actions">
+                <details class="header-title-menu__dropdown" data-header-menu>
+                  <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
+                    Actions
+                    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon">
+                      <path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" />
+                    </svg>
+                    <span class="visually-hidden">Toggle row actions menu</span>
+                  </summary>
+                  <ul class="header-title-menu__list" role="menu">
+                    <li class="header-title-menu__item" role="none">
+                      <button
+                        type="button"
+                        class="header-title-menu__link"
+                        role="menuitem"
+                        data-perm-btn
+                        data-upn="{{ mb.user_principal_name }}"
+                        data-display-name="{{ mb.display_name or mb.user_principal_name }}"
+                        aria-haspopup="dialog"
+                        aria-controls="mailbox-perm-modal"
+                      >Mailbox Permissions</button>
+                    </li>
+                    {% if mailbox_capabilities.destructive %}
+                    <li class="header-title-menu__item" role="none">
+                      <button
+                        type="button"
+                        class="header-title-menu__link"
+                        role="menuitem"
+                        data-rules-btn
+                        data-upn="{{ mb.user_principal_name }}"
+                        data-display-name="{{ mb.display_name or mb.user_principal_name }}"
+                        aria-haspopup="dialog"
+                        aria-controls="mailbox-rules-modal"
+                      >View Rules</button>
+                    </li>
+                    {% endif %}
+                    {% if mailbox_capabilities.destructive %}
+                    <li class="header-title-menu__item" role="none">
+                      <button
+                        type="button"
+                        class="header-title-menu__link"
+                        role="menuitem"
+                        data-start-managed-folder-assistant-btn
+                        data-upn="{{ mb.user_principal_name }}"
+                        data-display-name="{{ mb.display_name or mb.user_principal_name }}"
+                      >Start Managed Folder Assistant</button>
+                    </li>
+                    {% endif %}
+                  </ul>
+                </details>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
       {% endif %}
     </div>
   </section>

@@ -1,0 +1,7 @@
+{
+  "guid": "3a67b92a-8147-456f-833d-00724cd3fab5",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Fix",
+  "summary": "Buttons on the ticket page's collapsible cards moved inside the card so screen readers and keyboards can reach them.",
+  "content_hash": "b34321658e688e22ba7a911441325b2e6a0d4ddce69b89d6a0fd38f4e81c3ffe"
+}

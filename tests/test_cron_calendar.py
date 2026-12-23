@@ -146,3 +146,28 @@ def test_last_day_in_leap_year_includes_february_29():
     )
 
     assert [event["start"] for event in events] == ["2028-02-29T09:00:00+00:00"]
+
+
+def _task(task_id: int, cron: str) -> dict:
+    return {"id": task_id, "name": f"Task {task_id}", "command": "sync_staff", "cron": cron, "active": True}
+
+
+def test_grouped_calendar_events_collapse_tasks_that_repeat_all_day():
+    events = cron_calendar.build_grouped_calendar_events(
+        [_task(1, "*/5 * * * *"), _task(2, "0 9 * * *")],
+        start=datetime(2026, 7, 7, tzinfo=timezone.utc),
+        end=datetime(2026, 7, 9, tzinfo=timezone.utc),
+    )
+
+    repeating = [event for event in events if event["repeating"]]
+    single = [event for event in events if not event["repeating"]]
+    assert {event["title"] for event in repeating} == {"Task 1"}
+    assert len(repeating) < 5
+    assert [event["title"] for event in single] == ["Task 2", "Task 2"]
+
+
+def test_old_calendar_address_redirects_to_scheduled_tasks():
+    source = Path("app/main.py").read_text(encoding="utf-8")
+    route = source[source.index('@app.get("/admin/cron-calendar"'):][:500]
+    assert "/admin/scheduled-tasks/calendar" in route
+    assert "301" in route or "PERMANENTLY" in route

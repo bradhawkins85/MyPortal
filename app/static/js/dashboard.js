@@ -403,8 +403,22 @@
     render();
   });
   assignButton?.addEventListener('click', async () => {
-    const id = prompt('Company ID to receive this layout');
-    if (id) await api(`/api/dashboard/companies/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify(state)});
+    try {
+      const {companies = []} = await api('/api/dashboard/library-companies');
+      const id = await window.MyPortalUI.ask({
+        title: 'Give this layout to a company',
+        label: 'Company',
+        help: 'Everyone there sees it, unless they have saved a layout of their own.',
+        options: companies.map(company => ({value: company.id, label: company.name})),
+        confirmLabel: 'Assign layout'
+      });
+      if (!id) return;
+      await api(`/api/dashboard/companies/${encodeURIComponent(id)}`, {method: 'PUT', body: JSON.stringify(state)});
+      const company = companies.find(entry => String(entry.id) === id);
+      window.MyPortalUI.notify(`${company.name} now has this layout.`, 'success');
+    } catch (error) {
+      window.MyPortalUI.notify(`Unable to assign the layout: ${error.message}`);
+    }
   });
   saveButton?.addEventListener('click', async () => {
     try {
@@ -421,7 +435,7 @@
       }
       setDirty(false);
     } catch (error) {
-      alert(`Unable to save the layout: ${error.message}`);
+      window.MyPortalUI.notify(`Unable to save the layout: ${error.message}`);
     }
   });
   exportButton?.addEventListener('click', () => {
@@ -439,7 +453,7 @@
       setDirty();
       render();
     } catch (error) {
-      alert(`Invalid dashboard JSON: ${error.message}`);
+      window.MyPortalUI.notify(`Invalid dashboard JSON: ${error.message}`);
     }
   });
   document.querySelector('[data-dashboard-add]')?.addEventListener('click', () => openBuilder());
@@ -499,7 +513,7 @@
       setDirty();
       render();
     } catch (error) {
-      alert(`Unable to load panel data: ${error.message}`);
+      window.MyPortalUI.notify(`Unable to load panel data: ${error.message}`);
     }
   });
   grid.addEventListener('dragover', event => { if (editable && dragged) event.preventDefault(); });

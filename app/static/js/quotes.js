@@ -169,7 +169,7 @@
       window.location.reload();
     } catch (error) {
       console.error('Failed to delete quote:', error);
-      alert('Failed to delete quote. Please try again.');
+      window.MyPortalUI.notify('Failed to delete quote. Please try again.');
     }
   }
 
@@ -259,11 +259,11 @@
         }
       );
       const quoteRef = response && response.xero_quote_number ? ` Xero Quote: ${response.xero_quote_number}.` : '';
-      alert(`Quote ${quoteNumber} synced to Xero successfully.${quoteRef}`);
+      window.MyPortalUI.notify(`Quote ${quoteNumber} synced to Xero successfully.${quoteRef}`, 'success', { afterReload: true });
       window.location.reload();
     } catch (error) {
       console.error('Failed to sync quote to Xero:', error);
-      alert(`Failed to sync quote ${quoteNumber} to Xero. ${error.message || 'Please try again.'}`);
+      window.MyPortalUI.notify(`Failed to sync quote ${quoteNumber} to Xero. ${error.message || 'Please try again.'}`);
     }
   }
 

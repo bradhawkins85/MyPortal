@@ -1206,7 +1206,40 @@
     );
   }
 
+  // Stacked phone tables show each cell's column name from data-label. Fill it
+  // in from the header for rows that do not carry it, including rows a page
+  // script adds later.
+  function setupStackedTableLabels() {
+    document.querySelectorAll('table.table--stack-mobile').forEach((table) => {
+      const headerRow = table.tHead && table.tHead.rows[0];
+      if (!headerRow) {
+        return;
+      }
+      const labelRows = () => {
+        const labels = Array.from(headerRow.cells).map((cell) => (
+          cell.dataset.columnLabel || cell.dataset.label || cell.textContent
+        ).replace(/\s+/g, ' ').trim());
+        Array.from(table.tBodies).forEach((body) => Array.from(body.rows).forEach((row) => {
+          if (row.cells.length !== labels.length) {
+            return;
+          }
+          Array.from(row.cells).forEach((cell, index) => {
+            if (!cell.hasAttribute('data-label') && labels[index]
+              && !cell.classList.contains('table__actions') && !cell.classList.contains('table__checkbox')) {
+              cell.setAttribute('data-label', labels[index]);
+            }
+          });
+        }));
+      };
+      labelRows();
+      if (typeof MutationObserver !== 'undefined') {
+        Array.from(table.tBodies).forEach((body) => new MutationObserver(labelRows).observe(body, { childList: true }));
+      }
+    });
+  }
+
   function initialise() {
+    setupStackedTableLabels();
     getPortalToastApi();
     setupAutoRefresh();
     setupPullToRefresh();

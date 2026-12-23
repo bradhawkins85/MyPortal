@@ -684,7 +684,7 @@
           window.location.href = '/chat/' + room.id;
         } catch (error) {
           console.error('Error starting chat:', error);
-          alert(error.message || 'Failed to start chat. Please try again.');
+          window.MyPortalUI.notify(error.message || 'Failed to start chat. Please try again.');
           btn.disabled = false;
           btn.textContent = 'Start Chat';
         }

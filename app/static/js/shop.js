@@ -566,7 +566,7 @@
       if (toast && typeof toast.show === 'function') {
         toast.show(message, { variant, persist: false });
       } else {
-        window.alert(message);
+        window.MyPortalUI.notify(message, variant);
       }
     }
 

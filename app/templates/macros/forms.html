@@ -114,3 +114,21 @@
   </div>
 </section>
 {% endmacro %}
+
+{# "How often" picker around a cron expression. cron_field.js shows the picker
+   and hides the raw box unless "Something else…" is chosen; without JavaScript
+   the box is the whole control. Pages using it load scheduled_tasks.js (for the
+   plain-English description) and cron_field.js.
+
+   choices – list of (cron, label) pairs #}
+{% macro cron_field(id, name, value, choices, label="How often", help="") -%}
+<div class="form-field" data-cron-field>
+  <label class="form-label" for="{{ id }}" data-cron-label>{{ label }}</label>
+  <select class="form-input" id="{{ id }}-preset" data-cron-preset hidden>
+    {% for cron, text in choices %}<option value="{{ cron }}">{{ text }}</option>{% endfor %}
+    <option value="custom">Something else…</option>
+  </select>
+  <input class="form-input" type="text" id="{{ id }}" name="{{ name }}" value="{{ value }}" maxlength="100" required spellcheck="false" aria-label="{{ label }}, as a cron expression" aria-describedby="{{ id }}-help" data-cron-input>
+  <p class="form-help" id="{{ id }}-help"><span data-cron-summary role="status"></span>{% if help %} {{ help }}{% endif %}</p>
+</div>
+{%- endmacro %}

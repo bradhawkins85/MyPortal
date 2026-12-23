@@ -39,7 +39,7 @@
       announce('Product key shown.');
     } catch (error) {
       announce(error.message);
-      window.alert(error.message);
+      window.MyPortalUI.notify(error.message);
     } finally {
       reveal.disabled = false;
     }

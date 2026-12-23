@@ -1,0 +1,7 @@
+{
+  "guid": "ee7787eb-6e1d-4d5f-9233-1057b6720bc2",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "The dispatch board says which time zone it uses when that differs from your computer's clock.",
+  "content_hash": "b328d0cccd63d7673957af29331077b8725107bfbfb73fa266cf09c29fe8e751"
+}

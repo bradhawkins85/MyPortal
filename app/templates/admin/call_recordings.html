@@ -1,9 +1,16 @@
 {% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
 {% from "macros/tables.html" import table_column_picker %}
 
+{% block title %}Call recordings{% endblock %}
+
+{% block styles %}
+  <link rel="stylesheet" href="{{ static_url('/static/css/call_recordings.css') }}" />
+{% endblock %}
+
 {% block header_title %}
-  <div class="header-title-menu page-header-bar">
-    <span class="header__title-text">Call Recordings</span>
+  <div class="page-header-bar">
+    <span class="header__title-text">Call recordings</span>
     <div class="page-header-toolbar">
       <label class="visually-hidden" for="recording-search">Search recordings</label>
       <input
@@ -32,113 +39,87 @@
         {"key": "participants", "label": "People on Call"},
         {"key": "duration", "label": "Duration"},
         {"key": "transcription_status", "label": "Transcription Status"},
-        {"key": "transcription_redacted", "label": "Redacted"},
+        {"key": "transcription_redacted", "label": "Redacted", "default_visible": false},
         {"key": "linked_ticket", "label": "Linked Ticket"},
         {"key": "should_create_ticket", "label": "Should Create Ticket"},
-        {"key": "ai_ticket_match", "label": "AI Ticket Match"},
+        {"key": "ai_ticket_match", "label": "AI Ticket Match", "default_visible": false},
         {"key": "actions", "label": "Actions"},
       ]) }}
     </div>
-    <details class="header-title-menu__dropdown" data-header-menu>
-      <summary class="header-title-menu__toggle" data-header-menu-toggle aria-haspopup="true">
-        Settings
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" class="header-title-menu__icon">
-          <path d="M6.2 8.2a1 1 0 0 1 1.4 0L12 12.6l4.4-4.4a1 1 0 0 1 1.4 1.4l-5.1 5.1a1 1 0 0 1-1.4 0L6.2 9.6a1 1 0 0 1 0-1.4z" />
-        </svg>
-        <span class="visually-hidden">Toggle settings menu</span>
-      </summary>
-      <ul class="header-title-menu__list" role="menu">
-        <li class="header-title-menu__item" role="none">
-          <button
-            type="button"
-            class="header-title-menu__link"
-            role="menuitem"
-            id="sync-recordings-menu-btn"
-          >
-            Sync Recordings
-          </button>
-        </li>
-        <li class="header-title-menu__item" role="none">
-          <button
-            type="button"
-            class="header-title-menu__link"
-            role="menuitem"
-            id="force-sync-recordings-btn"
-          >
-            Force Sync Recordings
-          </button>
-        </li>
-        <li class="header-title-menu__item" role="none">
-          <a href="/admin/modules" class="header-title-menu__link" role="menuitem">Transcription configuration</a>
-        </li>
-      </ul>
-    </details>
   </div>
+{% endblock %}
+
+{% block header_actions %}
+  {{ page_header_actions([
+    {"label": "Sync recordings", "type": "button", "variant": "primary", "attrs": {"id": "sync-recordings-menu-btn"}},
+    {"label": "Reload every recording", "type": "button", "attrs": {"id": "force-sync-recordings-btn"}},
+    {"label": "Transcription settings", "type": "link", "href": "/admin/modules"},
+  ]) }}
 {% endblock %}
 
 {% block content %}
   <div class="management management--single" data-layout data-name-detection-seconds="{{ name_detection_seconds|default(60) }}">
     <section class="management__content">
       <div class="management__body">
-        <!-- Transcription Status Summary -->
-        <div class="status-summary" id="status-summary" aria-live="polite">
-          <div class="status-summary__item status-summary__item--total">
-            <span class="status-summary__label">Total Recordings</span>
-            <span class="status-summary__value" data-status="total">—</span>
+        <div class="stat-strip" id="status-summary" role="group" aria-label="Recordings by transcription status" aria-live="polite">
+          <div class="stat-strip__stat stat-strip__stat--total">
+            <span class="stat-strip__stat-label">Total</span>
+            <span class="stat-strip__stat-value" data-status="total">—</span>
           </div>
-          <div class="status-summary__item status-summary__item--completed">
-            <span class="status-summary__label">Completed</span>
-            <span class="status-summary__value" data-status="completed">—</span>
+          <div class="stat-strip__stat stat-strip__stat--success">
+            <span class="stat-strip__stat-label">Transcribed</span>
+            <span class="stat-strip__stat-value" data-status="completed">—</span>
           </div>
-          <div class="status-summary__item status-summary__item--pending">
-            <span class="status-summary__label">Pending</span>
-            <span class="status-summary__value" data-status="pending">—</span>
+          <div class="stat-strip__stat stat-strip__stat--warning">
+            <span class="stat-strip__stat-label">Waiting</span>
+            <span class="stat-strip__stat-value" data-status="pending">—</span>
           </div>
-          <div class="status-summary__item status-summary__item--processing">
-            <span class="status-summary__label">Processing</span>
-            <span class="status-summary__value" data-status="processing">—</span>
+          <div class="stat-strip__stat stat-strip__stat--info">
+            <span class="stat-strip__stat-label">Being transcribed</span>
+            <span class="stat-strip__stat-value" data-status="processing">—</span>
           </div>
-          <div class="status-summary__item status-summary__item--failed">
-            <span class="status-summary__label">Failed</span>
-            <span class="status-summary__value" data-status="failed">—</span>
+          <div class="stat-strip__stat stat-strip__stat--danger">
+            <span class="stat-strip__stat-label">Failed</span>
+            <span class="stat-strip__stat-value" data-status="failed">—</span>
           </div>
-          <div class="status-summary__item status-summary__item--unknown">
-            <span class="status-summary__label">Unknown</span>
-            <span class="status-summary__value" data-status="unknown">—</span>
+          <div class="stat-strip__stat stat-strip__stat--neutral">
+            <span class="stat-strip__stat-label">Unknown</span>
+            <span class="stat-strip__stat-value" data-status="unknown">—</span>
           </div>
         </div>
 
+        <div class="card card--panel">
+          <div class="table-wrapper">
+            <table class="table table--stack-mobile" id="recordings-table" data-table data-table-id="recordings">
+              <thead>
+                <tr>
+                  <th data-sort="date" data-column-key="datetime">Date/Time</th>
+                  <th data-sort="string" data-column-key="phone_number">Phone Number</th>
+                  <th data-sort="string" data-column-key="participants">People on Call</th>
+                  <th data-sort="number" data-column-key="duration">Duration</th>
+                  <th data-sort="string" data-column-key="transcription_status">Transcription Status</th>
+                  <th data-sort="string" data-column-key="transcription_redacted">Redacted</th>
+                  <th data-sort="string" data-column-key="linked_ticket">Linked Ticket</th>
+                  <th data-sort="string" data-column-key="should_create_ticket">Should Create Ticket</th>
+                  <th data-sort="string" data-column-key="ai_ticket_match">AI Ticket Match</th>
+                  <th data-column-key="actions" class="table__actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="recordings-tbody">
+                <tr>
+                  <td colspan="10" class="table__empty">Loading recordings...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-        <!-- Recordings Table -->
-        <div class="data-table-wrapper">
-          <table class="data-table" id="recordings-table" data-table data-table-id="recordings">
-            <thead>
-              <tr>
-                <th data-sort="date" data-column-key="datetime">Date/Time</th>
-                <th data-sort="string" data-column-key="phone_number">Phone Number</th>
-                <th data-sort="string" data-column-key="participants">People on Call</th>
-                <th data-sort="number" data-column-key="duration">Duration</th>
-                <th data-sort="string" data-column-key="transcription_status">Transcription Status</th>
-                <th data-sort="string" data-column-key="transcription_redacted">Redacted</th>
-                <th data-sort="string" data-column-key="linked_ticket">Linked Ticket</th>
-                <th data-sort="string" data-column-key="should_create_ticket">Should Create Ticket</th>
-                <th data-sort="string" data-column-key="ai_ticket_match">AI Ticket Match</th>
-                <th data-column-key="actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody id="recordings-tbody">
-              <tr>
-                <td colspan="10" class="data-table__loading">Loading recordings...</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- Pagination -->
-        <div class="pagination" id="pagination">
-          <button class="button button--ghost" id="prev-page" disabled>Previous</button>
-          <span id="page-info">Page 1</span>
-          <button class="button button--ghost" id="next-page">Next</button>
+          <div class="table-pagination" id="pagination">
+            <div class="table-pagination__group">
+              <button type="button" class="button button--ghost table-pagination__button" id="prev-page" disabled>Previous</button>
+              <button type="button" class="button button--ghost table-pagination__button" id="next-page">Next</button>
+            </div>
+            <p class="table-pagination__status" id="page-info" aria-live="polite">Page 1</p>
+          </div>
         </div>
       </div>
     </section>
@@ -172,11 +153,7 @@
     <div class="modal__content modal__content--transcript">
       <header class="modal__header">
         <h2 class="modal__title" id="transcript-modal-title">Call Transcription</h2>
-        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-          </svg>
-        </button>
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close"></button>
       </header>
       <div class="modal__body modal__body--transcript">
         <div id="transcript-info" class="transcript-info"></div>
@@ -197,16 +174,11 @@
   {% include "partials/transcript_redaction_modal.html" %}
   {% include "admin/_call_redaction_rule_modals.html" %}
 
-  <!-- Link to Ticket Modal -->
   <div id="link-ticket-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="link-ticket-modal-title" hidden>
     <div class="modal__content">
       <header class="modal__header">
         <h2 class="modal__title" id="link-ticket-modal-title">Link to Ticket</h2>
-        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-          </svg>
-        </button>
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close"></button>
       </header>
       <div class="modal__body">
         <div class="form-field">
@@ -230,16 +202,11 @@
     </div>
   </div>
 
-  <!-- Create Ticket Modal -->
   <div id="create-ticket-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="create-ticket-modal-title" hidden>
     <div class="modal__content">
       <header class="modal__header">
         <h2 class="modal__title" id="create-ticket-modal-title">Create Ticket from Recording</h2>
-        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close">
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-          </svg>
-        </button>
+        <button type="button" class="modal__close" data-close-modal data-modal-close aria-label="Close"></button>
       </header>
       <div class="modal__body">
         <div class="form-field">
@@ -255,1134 +222,13 @@
       </footer>
     </div>
   </div>
+{% endblock %}
 
-  <script>
-    function showGlobalToast(message, variant = 'info', options = {}) {
-      if (window.__portalToast && typeof window.__portalToast.show === 'function') {
-        window.__portalToast.show(message, { variant, ...options });
-        return;
-      }
-      window.alert(message);
-    }
-
-    // State
-    let currentPage = 1;
-    const pageSize = 50;
-    let currentRecordingId = null;
-    let currentSearch = '';
-    let currentStatusFilter = '';
-    let currentLinkedFilter = '';
-    let statusSummaryRequestId = 0;
-
-    // "needs_ticket" lists unlinked calls the AI says should have become a
-    // ticket; the status summary counts all unlinked calls for it.
-    function appendLinkedFilter(params, { summary = false } = {}) {
-      if (currentLinkedFilter === 'needs_ticket') {
-        if (summary) {
-          params.append('linkedTicketId', '0');
-        } else {
-          params.append('shouldCreateTicket', 'true');
-        }
-      } else if (currentLinkedFilter) {
-        params.append('linkedTicketId', currentLinkedFilter);
-      }
-    }
-
-    const STATUS_SUMMARY_KEYS = ['total', 'completed', 'pending', 'processing', 'failed', 'unknown'];
-
-    function renderStatusSummary(summary, { loading = false } = {}) {
-      const container = document.getElementById('status-summary');
-      if (!container) return;
-
-      STATUS_SUMMARY_KEYS.forEach((key) => {
-        const el = container.querySelector(`[data-status="${key}"]`);
-        if (!el) return;
-
-        if (loading) {
-          el.textContent = '—';
-          el.setAttribute('aria-busy', 'true');
-          return;
-        }
-
-        const value = summary && typeof summary[key] === 'number' ? summary[key] : null;
-        if (value === null) {
-          el.textContent = '—';
-          el.removeAttribute('aria-busy');
-        } else {
-          el.textContent = value.toLocaleString();
-          el.removeAttribute('aria-busy');
-        }
-      });
-    }
-
-    async function loadStatusSummary() {
-      const container = document.getElementById('status-summary');
-      if (!container) return;
-
-      const requestId = ++statusSummaryRequestId;
-      renderStatusSummary(null, { loading: true });
-
-      try {
-        const params = new URLSearchParams();
-        if (currentSearch) params.append('search', currentSearch);
-        appendLinkedFilter(params, { summary: true });
-
-        const queryString = params.toString();
-        const response = await fetch(queryString ? `/api/call-recordings/status-summary?${queryString}` : '/api/call-recordings/status-summary');
-        if (!response.ok) {
-          throw new Error(`Failed to load status summary: ${response.status}`);
-        }
-
-        const summary = await response.json();
-        if (requestId === statusSummaryRequestId) {
-          renderStatusSummary(summary);
-        }
-      } catch (error) {
-        console.error('Error loading status summary:', error);
-        if (requestId === statusSummaryRequestId) {
-          renderStatusSummary(null);
-        }
-      }
-    }
-
-    // Extract the last [MM:SS] timestamp from a transcription and return
-    // {display: "MM:SS", seconds: N}, or null if none found.
-    function getTranscriptionDuration(transcription) {
-      if (!transcription) return null;
-      const re = /\[(\d{2,}:\d{2})\]/g;
-      let last = null;
-      let m;
-      while ((m = re.exec(transcription)) !== null) {
-        last = m[1];
-      }
-      if (!last) return null;
-      const parts = last.split(':');
-      const seconds = parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
-      return { display: last, seconds };
-    }
-
-    // Format date as yyyy-mm-dd hh:MM (in local timezone)
-    function formatDateTime(dateString) {
-      if (!dateString) return 'N/A';
-      // Append 'Z' if the string has no timezone info so JS treats it as UTC
-      const normalized = /Z|[+-]\d{2}:\d{2}$/.test(dateString) ? dateString : dateString + 'Z';
-      const date = new Date(normalized);
-      if (isNaN(date.getTime())) return 'N/A';
-      
-      const year = date.getFullYear();
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const day = String(date.getDate()).padStart(2, '0');
-      const hours = String(date.getHours()).padStart(2, '0');
-      const minutes = String(date.getMinutes()).padStart(2, '0');
-      
-      return `${year}-${month}-${day} ${hours}:${minutes}`;
-    }
-
-    // Load recordings
-    async function loadRecordings() {
-      const tbody = document.getElementById('recordings-tbody');
-      tbody.innerHTML = '<tr><td colspan="10" class="data-table__loading">Loading...</td></tr>';
-
-      loadStatusSummary();
-
-      try {
-        const params = new URLSearchParams({
-          limit: pageSize,
-          offset: (currentPage - 1) * pageSize,
-        });
-        
-        if (currentSearch) params.append('search', currentSearch);
-        if (currentStatusFilter) params.append('transcriptionStatus', currentStatusFilter);
-        appendLinkedFilter(params);
-
-        const response = await fetch(`/api/call-recordings?${params}`);
-        if (!response.ok) {
-          console.error('API error:', response.status, response.statusText);
-          throw new Error(`Failed to load recordings: ${response.status} ${response.statusText}`);
-        }
-        
-        const recordings = await response.json();
-        console.log('Loaded recordings:', recordings.length);
-        
-        if (recordings.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted">No recordings found</td></tr>';
-          return;
-        }
-
-        tbody.innerHTML = recordings.map(rec => {
-          try {
-            // Display staff name if available, otherwise show phone number
-            let displayName = rec.phone_number_e164 || rec.phone_number || 'Unknown';
-            if (rec.caller_first_name && rec.caller_last_name) {
-              displayName = `${rec.caller_first_name} ${rec.caller_last_name}`;
-              if (rec.phone_number_e164 || rec.phone_number) {
-                displayName += ` (${rec.phone_number_e164 || rec.phone_number})`;
-              }
-            } else if (rec.callee_first_name && rec.callee_last_name) {
-              displayName = `${rec.callee_first_name} ${rec.callee_last_name}`;
-              if (rec.phone_number_e164 || rec.phone_number) {
-                displayName += ` (${rec.phone_number_e164 || rec.phone_number})`;
-              }
-            }
-            
-            const date = formatDateTime(rec.call_date);
-            const dateValue = rec.call_date || '';
-            const transcriptDur = getTranscriptionDuration(rec.transcription);
-            const duration = transcriptDur
-              ? transcriptDur.display
-              : (rec.duration_seconds ? `${Math.floor(rec.duration_seconds / 60)}:${String(rec.duration_seconds % 60).padStart(2, '0')}` : 'N/A');
-            const durationValue = transcriptDur ? transcriptDur.seconds : (rec.duration_seconds || 0);
-            const statusBadge = getStatusBadge(rec.transcription_status);
-            const redacted = getRedactedCell(rec);
-            const linkedTicket = getLinkedTicketCell(rec);
-            const shouldCreate = getShouldCreateTicketCell(rec);
-            const participants = getParticipantsCell(rec);
-            const aiMatch = getAiMatchCell(rec);
-
-            return `
-              <tr>
-                <td data-column-key="datetime" data-value="${escapeHtml(dateValue)}">${date}</td>
-                <td data-column-key="phone_number" data-value="${escapeHtml(displayName)}">${escapeHtml(displayName)}</td>
-                <td data-column-key="participants" data-value="${escapeHtml(participants.value)}">${participants.html}</td>
-                <td data-column-key="duration" data-value="${durationValue}">${duration}</td>
-                <td data-column-key="transcription_status" data-value="${escapeHtml(rec.transcription_status || '')}">${statusBadge}</td>
-                <td data-column-key="transcription_redacted" data-value="${redacted.value}">${redacted.html}</td>
-                <td data-column-key="linked_ticket" data-value="${escapeHtml(linkedTicket.value)}">${linkedTicket.html}</td>
-                <td data-column-key="should_create_ticket" data-value="${escapeHtml(shouldCreate.value)}">${shouldCreate.html}</td>
-                <td data-column-key="ai_ticket_match" data-value="${escapeHtml(aiMatch.value)}">${aiMatch.html}</td>
-                <td data-column-key="actions">
-                  <div class="header-menu" data-header-menu>
-                    <button type="button"
-                            class="button button--ghost button--small header-menu__button"
-                            data-header-menu-toggle
-                            aria-haspopup="menu"
-                            aria-expanded="false"
-                            aria-controls="rec-menu-${rec.id}">
-                      <span>Actions</span>
-                      <svg class="header-menu__chevron" aria-hidden="true" viewBox="0 0 20 20" width="14" height="14">
-                        <path fill="currentColor" d="M5.5 7.5 10 12l4.5-4.5z" />
-                      </svg>
-                    </button>
-                    <div id="rec-menu-${rec.id}"
-                         class="header-menu__panel"
-                         role="menu"
-                         data-header-menu-panel
-                         hidden>
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="viewTranscript(${rec.id})">View Transcript</button>` : ''}
-                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="createTicket(${rec.id})">Create Ticket</button>` : ''}
-                      ${!rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="linkToTicket(${rec.id})">Link to Ticket</button>` : ''}
-                      ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" onclick="assessTicketNeed(${rec.id})">Check if ticket needed</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="identifyParticipants(${rec.id})">Find names in call</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="draftArticle(${rec.id})">Draft knowledge base article</button>` : ''}
-                      ${rec.transcription_status !== 'completed' ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, false)">Transcribe</button>` : ''}
-                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" onclick="transcribe(${rec.id}, true)">Re-transcribe</button>` : ''}
-                    </div>
-                  </div>
-                </td>
-              </tr>
-            `;
-          } catch (err) {
-            console.error('Error rendering recording row:', rec, err);
-            return `<tr><td colspan="10" class="text-center text-danger">Error rendering recording ID ${rec.id || 'unknown'}</td></tr>`;
-          }
-        }).join('');
-        
-        // Update pagination info
-        document.getElementById('page-info').textContent = `Page ${currentPage}`;
-        document.getElementById('prev-page').disabled = currentPage <= 1;
-        document.getElementById('next-page').disabled = recordings.length < pageSize;
-        
-        // Trigger table update event for sorting/filtering to re-attach
-        const table = document.getElementById('recordings-table');
-        if (table) {
-          table.dispatchEvent(new CustomEvent('table:rows-updated'));
-        }
-
-        // Re-initialise row-level header menus injected by the template above.
-        if (window.MyPortalHeaderMenu) {
-          window.MyPortalHeaderMenu.init();
-        }
-      } catch (error) {
-        console.error('Error loading recordings:', error);
-        tbody.innerHTML = '<tr><td colspan="10" class="text-center text-danger">Error loading recordings</td></tr>';
-      }
-    }
-
-    function draftArticle(recordingId) {
-      const form = document.getElementById('call-kb-draft-form');
-      form.action = `/admin/call-recordings/${encodeURIComponent(recordingId)}/kb-draft`;
-      form.submit();
-    }
-
-    function escapeHtml(value) {
-      return String(value ?? '').replace(/[&<>"']/g, ch => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-      }[ch]));
-    }
-
-    // Tickets raised in MyPortal have no separate number, so fall back to the id.
-    function getLinkedTicketCell(rec) {
-      if (!rec.linked_ticket_id) {
-        return { value: '', html: '<span class="text-muted">—</span>' };
-      }
-      const number = rec.linked_ticket_number || rec.linked_ticket_id;
-      return {
-        value: String(number),
-        html: `<a href="/admin/tickets/${encodeURIComponent(rec.linked_ticket_id)}" class="cr-ticket-link">#${escapeHtml(number)}</a>`,
-      };
-    }
-
-    // Names people gave at the start of the call (CALL_NAME_DETECTION_SECONDS).
-    const NAME_DETECTION_SECONDS = Number(globalThis.document?.querySelector('[data-name-detection-seconds]')?.dataset.nameDetectionSeconds) || 60;
-    const NAME_DETECTION_WINDOW = NAME_DETECTION_SECONDS % 60 === 0
-      ? (NAME_DETECTION_SECONDS === 60 ? 'first minute' : `first ${NAME_DETECTION_SECONDS / 60} minutes`)
-      : `first ${NAME_DETECTION_SECONDS} seconds`;
-    const PARTICIPANT_ROLES = { caller: 'caller', callee: 'answered' };
-
-    function getParticipantsCell(rec) {
-      const people = Array.isArray(rec.ai_participant_names) ? rec.ai_participant_names : null;
-      if (rec.ai_participant_names_status === 'skipped') {
-        return { value: '', html: '<span class="text-muted" title="A party to the call opted out of AI processing">AI opted out</span>' };
-      }
-      if (!people) {
-        return { value: '', html: '<span class="text-muted">—</span>' };
-      }
-      if (people.length === 0) {
-        return { value: '', html: `<span class="text-muted" title="Nobody gave a name in the ${NAME_DETECTION_WINDOW}">No names given</span>` };
-      }
-      const items = people.map((person) => {
-        const details = [PARTICIPANT_ROLES[person.role], person.organisation].filter(Boolean);
-        const detailText = details.length ? ` (${details.join(', ')})` : '';
-        return `<li class="cr-participants__item" title="${escapeHtml(person.name + detailText)}">${escapeHtml(person.name)}${person.organisation ? ` <span class="text-muted">${escapeHtml(person.organisation)}</span>` : ''}</li>`;
-      });
-      return {
-        value: people.map((person) => person.name).join(', '),
-        html: `<ul class="cr-participants">${items.join('')}</ul>`,
-      };
-    }
-
-    // AI view of whether a call no ticket covers should have become one.
-    function getShouldCreateTicketCell(rec) {
-      const reason = rec.ai_should_create_ticket_reason
-        ? ` title="${escapeHtml(rec.ai_should_create_ticket_reason)}"`
-        : '';
-      if (rec.linked_ticket_id) {
-        return { value: 'linked', html: '<span class="text-muted" title="Already linked to a ticket">Has ticket</span>' };
-      }
-      if (rec.ai_should_create_ticket === true) {
-        return {
-          value: 'yes',
-          html: `<span class="status status--warning"${reason}>Yes<span class="visually-hidden">, create a ticket${rec.ai_should_create_ticket_reason ? `: ${escapeHtml(rec.ai_should_create_ticket_reason)}` : ''}</span></span>`,
-        };
-      }
-      if (rec.ai_should_create_ticket === false) {
-        return { value: 'no', html: `<span class="status status--neutral"${reason}>No</span>` };
-      }
-      if (rec.ai_should_create_ticket_at) {
-        return { value: 'unknown', html: `<span class="text-muted"${reason}>Not assessed</span>` };
-      }
-      return { value: '', html: '<span class="text-muted">—</span>' };
-    }
-
-    // Outcome of the automatic "file this call into a related open ticket" step.
-    function getAiMatchCell(rec) {
-      const status = rec.ai_match_status || '';
-      const reason = rec.ai_match_reason ? ` title="${escapeHtml(rec.ai_match_reason)}"` : '';
-      if (status === 'matched' || status === 'ticket_created') {
-        // Prefer the ticket the AI filed into; it survives the link being cleared.
-        const label = status === 'matched' ? 'Filed' : 'New ticket';
-        const ticketId = rec.ai_matched_ticket_id || rec.linked_ticket_id;
-        const ticketNumber = (rec.ai_matched_ticket_id ? rec.ai_matched_ticket_number : rec.linked_ticket_number) || ticketId;
-        if (ticketId) {
-          return {
-            value: `${status} ${ticketNumber}`,
-            html: `<a href="/admin/tickets/${encodeURIComponent(ticketId)}" class="badge badge--success cr-ticket-badge"${reason} aria-label="${escapeHtml(label)}: ticket #${escapeHtml(ticketNumber)}">#${escapeHtml(ticketNumber)}</a>`,
-          };
-        }
-        return { value: status, html: `<span class="badge badge--success"${reason}>${label}</span>` };
-      }
-      const labels = {
-        no_match: ['No matching ticket', ''],
-        no_candidates: ['No open tickets', ''],
-        already_linked: ['Already linked', ''],
-        opted_out: ['AI opted out', ''],
-        disabled: ['Off', ''],
-        failed: ['Failed', ' badge--danger'],
-      };
-      if (labels[status]) {
-        const [label, variant] = labels[status];
-        return { value: status, html: `<span class="badge${variant}"${reason}>${label}</span>` };
-      }
-      return { value: '', html: '<span class="text-muted">—</span>' };
-    }
-
-    function getRedactedCell(rec) {
-      if (rec.transcription_redacted) {
-        return {
-          value: 'yes',
-          html: '<span class="status status--info" title="Card, passport, licence or similar numbers were removed from this transcription">Redacted</span>',
-        };
-      }
-      return { value: 'no', html: '<span class="text-muted">No</span>' };
-    }
-
-    function getStatusBadge(status) {
-      const badges = {
-        pending: '<span class="badge badge--warning">Pending</span>',
-        processing: '<span class="badge badge--info">Processing</span>',
-        completed: '<span class="badge badge--success">Completed</span>',
-        failed: '<span class="badge badge--danger">Failed</span>',
-      };
-      return badges[status] || '<span class="badge">Unknown</span>';
-    }
-
-    function renderTranscriptLines(content, recordingId, rawTranscript) {
-      if (!rawTranscript) {
-        content.innerHTML = '<p class="text-muted">No transcription available</p>';
-        return;
-      }
-      const lines = rawTranscript.split('\n');
-      content.innerHTML = lines.map(line => {
-        const isCaller = /\*\*Caller:\*\*/i.test(line);
-        const isCallee = /\*\*Callee:\*\*/i.test(line);
-        const cls = isCaller ? 'transcript-line transcript-line--caller'
-                  : isCallee ? 'transcript-line transcript-line--callee'
-                  : 'transcript-line';
-        // Use placeholder to safely inject <strong> tags after HTML escaping
-        const marked = line.replace(/\*\*(Caller|Callee):\*\*/gi, '\x00BOLD_$1\x00');
-        const escaped = marked
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-        const formatted = escaped.replace(/\x00BOLD_(Caller|Callee)\x00/gi, '<strong>$1:</strong>');
-        return `<div class="${cls}">${formatted}</div>`;
-      }).join('');
-      if (window.MyPortalTranscriptRedaction) {
-        window.MyPortalTranscriptRedaction.attach(content, {
-          recordingId,
-          transcription: rawTranscript,
-          onUpdate: (updated) => {
-            renderTranscriptLines(content, updated.id, updated.transcription || '');
-            loadRecordings();
-            if (window.MyPortalRedactionRules) window.MyPortalRedactionRules.reload();
-          },
-        });
-      }
-    }
-
-    async function viewTranscript(recordingId) {
-      try {
-        const response = await fetch(`/api/call-recordings/${recordingId}`);
-        if (!response.ok) throw new Error('Failed to load recording');
-        
-        const recording = await response.json();
-        
-        const modal = document.getElementById('transcript-modal');
-        const info = document.getElementById('transcript-info');
-        const content = document.getElementById('transcript-content');
-        
-        // Display staff name if available
-        let staffName = 'Unknown';
-        if (recording.caller_first_name && recording.caller_last_name) {
-          staffName = `${recording.caller_first_name} ${recording.caller_last_name}`;
-        } else if (recording.callee_first_name && recording.callee_last_name) {
-          staffName = `${recording.callee_first_name} ${recording.callee_last_name}`;
-        }
-        
-        const date = formatDateTime(recording.call_date);
-        const phoneNumber = recording.phone_number_e164 || recording.phone_number || 'Unknown';
-        const modalTranscriptDur = getTranscriptionDuration(recording.transcription);
-        const modalDuration = modalTranscriptDur
-          ? modalTranscriptDur.display
-          : (recording.duration_seconds ? Math.floor(recording.duration_seconds / 60) + ':' + String(recording.duration_seconds % 60).padStart(2, '0') : 'N/A');
-        
-        info.innerHTML = `
-          <p><strong>Date:</strong> ${date}</p>
-          <p><strong>Phone Number:</strong> ${phoneNumber}</p>
-          <p><strong>Staff:</strong> ${staffName}</p>
-          <p><strong>Duration:</strong> ${modalDuration}</p>
-        `;
-        
-        const rawTranscript = recording.transcription || '';
-        renderTranscriptLines(content, recording.id, rawTranscript);
-        
-        window.MyPortalCallSummary.mount(modal.querySelector('[data-call-summary]'), {
-          recordingId: recording.id,
-          hasTranscription: Boolean(rawTranscript),
-          summary: recording.ai_summary,
-          status: recording.ai_summary_status,
-          canGenerate: true,
-        });
-
-        modal.hidden = false;
-      } catch (error) {
-        console.error('Error viewing transcript:', error);
-        showGlobalToast('Failed to load transcript', 'error');
-      }
-    }
-
-    async function createTicket(recordingId) {
-      currentRecordingId = recordingId;
-      
-      // Load active companies for the dropdown
-      try {
-        const response = await fetch('/api/companies?include_archived=false');
-        if (!response.ok) {
-          throw new Error('Failed to load companies');
-        }
-        
-        const companies = await response.json();
-        const companySelect = document.getElementById('company-select');
-        
-        if (companies.length === 0) {
-          companySelect.innerHTML = '<option value="">No companies available</option>';
-        } else {
-          companySelect.innerHTML = '<option value="">Select a company...</option>' +
-            companies.map(company => 
-              `<option value="${company.id}">${company.name}</option>`
-            ).join('');
-        }
-        
-        // Show the modal
-        const modal = document.getElementById('create-ticket-modal');
-        modal.hidden = false;
-      } catch (error) {
-        console.error('Error loading companies:', error);
-        showGlobalToast('Failed to load companies', 'error');
-      }
-    }
-
-    async function linkToTicket(recordingId) {
-      currentRecordingId = recordingId;
-      
-      // Verify the recording exists before showing the modal
-      try {
-        const response = await fetch(`/api/call-recordings/${recordingId}`);
-        if (!response.ok) {
-          showGlobalToast('Recording not found', 'error');
-          return;
-        }
-        
-        // Load open tickets for the staff member
-        // For now, just show the manual entry option
-        document.getElementById('open-tickets-list').innerHTML = '<p class="text-muted">Enter a ticket number above to link this recording.</p>';
-        
-        // Only show the modal after data is ready
-        const modal = document.getElementById('link-ticket-modal');
-        modal.hidden = false;
-      } catch (error) {
-        console.error('Error loading recording:', error);
-        showGlobalToast('Failed to load recording details', 'error');
-      }
-    }
-
-    async function identifyParticipants(recordingId) {
-      showGlobalToast(`Looking for names in the ${NAME_DETECTION_WINDOW} of the call…`, 'info');
-      try {
-        const response = await fetch(`/api/call-recordings/${recordingId}/identify-participants`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-          body: JSON.stringify({ force: true }),
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error.detail || 'Names could not be read');
-        }
-        const recording = await response.json();
-        const names = (recording.ai_participant_names || []).map((person) => person.name);
-        let message = names.length ? `Names found: ${names.join(', ')}.` : `Nobody gave a name in the ${NAME_DETECTION_WINDOW}.`;
-        if (recording.ai_participant_names_status === 'skipped') {
-          message = 'A party to this call opted out of AI processing.';
-        }
-        showGlobalToast(message, 'success');
-        loadRecordings();
-      } catch (error) {
-        console.error('Error finding names:', error);
-        showGlobalToast(`Could not find names: ${error.message}`, 'error');
-      }
-    }
-
-    async function assessTicketNeed(recordingId) {
-      showGlobalToast('Checking whether this call needs a ticket…', 'info');
-      try {
-        const response = await fetch(`/api/call-recordings/${recordingId}/assess-ticket-need`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-          body: JSON.stringify({ force: true }),
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error.detail || 'The check could not be completed');
-        }
-        const recording = await response.json();
-        let message = 'This call is already linked to a ticket.';
-        if (!recording.linked_ticket_id) {
-          if (recording.ai_should_create_ticket === true) {
-            message = 'A ticket should be created for this call.';
-          } else if (recording.ai_should_create_ticket === false) {
-            message = 'This call does not need a ticket.';
-          } else {
-            message = 'This call could not be assessed.';
-          }
-          if (recording.ai_should_create_ticket_reason) {
-            message += ` ${recording.ai_should_create_ticket_reason}`;
-          }
-        }
-        showGlobalToast(message, recording.ai_should_create_ticket === true ? 'warning' : 'success');
-        loadRecordings();
-      } catch (error) {
-        console.error('Error checking ticket need:', error);
-        showGlobalToast(`Could not check this call: ${error.message}`, 'error');
-      }
-    }
-
-    async function transcribe(recordingId, force = false) {
-      const confirmMsg = force
-        ? 'Re-transcribe this recording? Any existing transcription will be replaced.'
-        : 'Start transcription for this recording?';
-      if (!confirm(confirmMsg)) return;
-      
-      try {
-        const response = await fetch(`/api/call-recordings/${recordingId}/transcribe`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-          body: JSON.stringify({ recordingId, force }),
-        });
-        
-        if (!response.ok) throw new Error('Failed to start transcription');
-        
-        showGlobalToast(force ? 'Re-transcription started.' : 'Transcription started.', 'success');
-        loadRecordings();
-      } catch (error) {
-        console.error('Error starting transcription:', error);
-        showGlobalToast('Failed to start transcription.', 'error');
-      }
-    }
-
-    async function syncRecordings(force = false) {
-      const actionText = force ? 'Force syncing' : 'Syncing';
-      const endpoint = force ? '/api/call-recordings/force-sync' : '/api/call-recordings/sync';
-
-      // Show a "started" notification immediately so the user knows the action was triggered
-      showGlobalToast(`${actionText} recordings… this may take a moment.`, 'info', 8000);
-
-      try {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-        });
-        
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail || `Failed to ${force ? 'force sync' : 'sync'} recordings`);
-        }
-        
-        const result = await response.json();
-        
-        // Show results
-        let message = `${force ? 'Force sync' : 'Sync'} completed!\n\n`;
-        message += `Created: ${result.created || 0}\n`;
-        message += `Updated: ${result.updated || 0}\n`;
-        message += `Skipped: ${result.skipped || 0}\n`;
-        
-        if (result.errors && result.errors.length > 0) {
-          message += `\nErrors (${result.errors.length}):\n`;
-          message += result.errors.slice(0, 5).join('\n');
-          if (result.errors.length > 5) {
-            message += `\n... and ${result.errors.length - 5} more`;
-          }
-        }
-        
-        showGlobalToast(message, 'success');
-        
-        // Reload the recordings list
-        loadRecordings();
-      } catch (error) {
-        console.error(`Error ${force ? 'force syncing' : 'syncing'} recordings:`, error);
-        showGlobalToast(`Failed to ${force ? 'force sync' : 'sync'} recordings: ${error.message}`, 'error');
-      }
-    }
-
-    // Event listeners
-    document.getElementById('sync-recordings-menu-btn').addEventListener('click', () => syncRecordings(false));
-    document.getElementById('force-sync-recordings-btn').addEventListener('click', () => {
-      if (confirm('Force sync will reload all recording details from the filesystem while preserving ticket linkages and transcriptions. Continue?')) {
-        syncRecordings(true);
-      }
-    });
-    document.getElementById('recording-search').addEventListener('input', (e) => {
-      currentSearch = e.target.value;
-      currentPage = 1;
-      loadRecordings();
-    });
-
-    document.getElementById('status-filter').addEventListener('change', (e) => {
-      currentStatusFilter = e.target.value;
-      currentPage = 1;
-      loadRecordings();
-    });
-
-    document.getElementById('linked-filter').addEventListener('change', (e) => {
-      currentLinkedFilter = e.target.value;
-      currentPage = 1;
-      loadRecordings();
-    });
-
-    document.getElementById('prev-page').addEventListener('click', () => {
-      if (currentPage > 1) {
-        currentPage--;
-        loadRecordings();
-      }
-    });
-
-    document.getElementById('next-page').addEventListener('click', () => {
-      currentPage++;
-      loadRecordings();
-    });
-
-    document.getElementById('link-ticket-btn').addEventListener('click', async () => {
-      const ticketNumber = document.getElementById('ticket-number-input').value;
-      if (!ticketNumber) {
-        showGlobalToast('Please enter a ticket number', 'error');
-        return;
-      }
-      
-      try {
-        const response = await fetch(`/api/call-recordings/${currentRecordingId}/link`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-          body: JSON.stringify({ ticketId: parseInt(ticketNumber) }),
-        });
-        
-        if (!response.ok) throw new Error('Failed to link recording');
-        
-        showGlobalToast('Recording linked to ticket successfully!', 'success');
-        document.getElementById('link-ticket-modal').hidden = true;
-        loadRecordings();
-      } catch (error) {
-        console.error('Error linking recording:', error);
-        showGlobalToast('Failed to link recording to ticket', 'error');
-      }
-    });
-
-    document.getElementById('create-ticket-btn').addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      if (button.disabled) return;
-      const companyId = document.getElementById('company-select').value;
-      if (!companyId) {
-        showGlobalToast('Please select a company', 'error');
-        return;
-      }
-
-      const originalLabel = button.textContent;
-      button.disabled = true;
-      button.setAttribute('aria-busy', 'true');
-      button.textContent = 'Creating…';
-      try {
-        const response = await fetch(`/api/call-recordings/${currentRecordingId}/create-ticket?companyId=${companyId}`, {
-          method: 'POST',
-          headers: {
-            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content,
-          },
-        });
-        
-        if (!response.ok) throw new Error('Failed to create ticket');
-        
-        const result = await response.json();
-        const ticketLabel = result.ticket_number || result.ticket_id || '';
-        const note = result.ai_summary_pending ? ' The AI summary will be added shortly.' : '';
-        showGlobalToast(`Ticket #${ticketLabel} created.${note}`, 'success');
-        document.getElementById('create-ticket-modal').hidden = true;
-        loadRecordings();
-      } catch (error) {
-        console.error('Error creating ticket:', error);
-        showGlobalToast('Failed to create ticket', 'error');
-      } finally {
-        button.disabled = false;
-        button.removeAttribute('aria-busy');
-        button.textContent = originalLabel;
-      }
-    });
-
-    // Close modal handlers
-    document.querySelectorAll('[data-close-modal]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const modal = e.currentTarget.closest('.modal');
-        if (modal) modal.hidden = true;
-      });
-    });
-
-    // Initial load
-    loadRecordings();
-  </script>
-
-  <style>
-    .cr-ticket-link,
-    .cr-ticket-link:visited {
-      display: inline-flex;
-      align-items: center;
-      padding: var(--space-compact) var(--space-gap-tight);
-      border: 1px solid var(--color-border);
-      border-radius: 999px;
-      color: var(--color-text);
-      font-size: 0.85rem;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.2;
-      text-decoration: none;
-      white-space: nowrap;
-      transition: color 0.2s ease, border-color 0.2s ease;
-    }
-
-    .cr-ticket-link:hover,
-    .cr-ticket-link:focus-visible {
-      color: var(--color-accent);
-      border-color: var(--color-accent);
-      text-decoration: underline;
-    }
-
-    .cr-participants {
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-compact);
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .cr-participants__item {
-      white-space: nowrap;
-    }
-
-    .cr-ticket-badge,
-    .cr-ticket-badge:visited {
-      text-decoration: none;
-      white-space: nowrap;
-    }
-
-    .cr-ticket-badge:hover,
-    .cr-ticket-badge:focus-visible {
-      text-decoration: underline;
-      filter: brightness(1.15);
-    }
-
-    .status-summary {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      gap: 1rem;
-      margin-bottom: 1.5rem;
-    }
-
-    .status-summary__item {
-      position: relative;
-      padding: 1rem 1.25rem;
-      border-radius: 0.75rem;
-      border: 1px solid var(--color-border);
-      background: rgba(15, 23, 42, 0.65);
-      box-shadow: 0 12px 20px rgba(15, 23, 42, 0.25);
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    .status-summary__item::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      pointer-events: none;
-      opacity: 0.25;
-    }
-
-    .status-summary__item--total::before {
-      background: linear-gradient(135deg, rgba(14, 165, 233, 0.7), rgba(37, 99, 235, 0.6));
-    }
-
-    .status-summary__item--completed::before {
-      background: linear-gradient(135deg, rgba(34, 197, 94, 0.7), rgba(22, 163, 74, 0.6));
-    }
-
-    .status-summary__item--pending::before {
-      background: linear-gradient(135deg, rgba(245, 158, 11, 0.7), rgba(217, 119, 6, 0.6));
-    }
-
-    .status-summary__item--processing::before {
-      background: linear-gradient(135deg, rgba(59, 130, 246, 0.7), rgba(14, 116, 144, 0.6));
-    }
-
-    .status-summary__item--failed::before {
-      background: linear-gradient(135deg, rgba(239, 68, 68, 0.7), rgba(220, 38, 38, 0.6));
-    }
-
-    .status-summary__item--unknown::before {
-      background: linear-gradient(135deg, rgba(148, 163, 184, 0.6), rgba(100, 116, 139, 0.6));
-    }
-
-    .status-summary__item:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 14px 24px rgba(15, 23, 42, 0.3);
-    }
-
-    .status-summary__label {
-      position: relative;
-      display: block;
-      font-size: 0.75rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--color-text-muted);
-      margin-bottom: 0.35rem;
-      z-index: 1;
-    }
-
-    .status-summary__value {
-      position: relative;
-      font-size: 2rem;
-      font-weight: 700;
-      color: #f9fafb;
-      line-height: 1;
-      z-index: 1;
-    }
-
-    .status-summary__value[aria-busy="true"] {
-      opacity: 0.6;
-    }
-
-    .filters-bar {
-      display: flex;
-      gap: 1rem;
-      margin-bottom: 1rem;
-      flex-wrap: wrap;
-    }
-
-    .filters-bar .form-label {
-      margin: 0;
-    }
-
-    .search-box {
-      min-width: 250px;
-    }
-
-    .data-table-wrapper {
-      overflow-x: auto;
-      margin-bottom: 1rem;
-    }
-
-    .data-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-
-    .data-table th,
-    .data-table td {
-      padding: 0.75rem;
-      text-align: left;
-      border-bottom: 1px solid var(--color-border);
-    }
-
-    .data-table th {
-      font-weight: 600;
-      background-color: var(--color-background-secondary);
-    }
-
-    .data-table__loading {
-      text-align: center;
-      color: var(--color-text-muted);
-      padding: 2rem;
-    }
-
-    .pagination {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 1rem;
-      margin-top: 1rem;
-    }
-
-    .transcript-info {
-      margin-bottom: 1rem;
-      padding: 1rem;
-      background-color: var(--color-background-secondary);
-      border-radius: 0.25rem;
-      color: #f9fafb;
-      flex-shrink: 0;
-    }
-
-    .transcript-content {
-      white-space: pre-wrap;
-      line-height: 1.6;
-      overflow-y: auto;
-      color: #f9fafb;
-      flex: 1 1 auto;
-      min-height: 0;
-    }
-
-    /* Full-height layout for the transcript modal */
-    .modal__content--transcript {
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    /* Flex from the natural size (not 0): the modal is auto-height, so a
-       zero basis collapses the body and hides the whole transcript. */
-    .modal__body--transcript {
-      flex: 1 1 auto;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-gap-base);
-      overflow: hidden;
-    }
-
-    /* Alternating caller / callee line highlights */
-    .transcript-line {
-      padding: 0.25rem 0.5rem;
-      border-radius: 0.25rem;
-    }
-
-    .transcript-line--caller {
-      background-color: rgba(59, 130, 246, 0.12);
-    }
-
-    .transcript-line--callee {
-      background-color: rgba(16, 185, 129, 0.10);
-    }
-
-    #transcript-modal,
-    #link-ticket-modal,
-    #create-ticket-modal {
-      color: #f8fafc;
-      color-scheme: dark;
-    }
-
-    /* Ensure modal header elements are white */
-    #transcript-modal .modal__title,
-    #link-ticket-modal .modal__title,
-    #create-ticket-modal .modal__title {
-      color: #ffffff;
-    }
-
-    #transcript-modal .modal__close,
-    #link-ticket-modal .modal__close,
-    #create-ticket-modal .modal__close {
-      color: #ffffff;
-    }
-
-    #transcript-modal .modal__close:hover,
-    #link-ticket-modal .modal__close:hover,
-    #create-ticket-modal .modal__close:hover {
-      color: #e5e7eb;
-      opacity: 0.8;
-    }
-
-    #transcript-modal .modal__close svg,
-    #link-ticket-modal .modal__close svg,
-    #create-ticket-modal .modal__close svg {
-      fill: currentColor;
-    }
-
-    .divider {
-      text-align: center;
-      margin: 1rem 0;
-      color: var(--color-text-muted);
-      position: relative;
-    }
-
-    .divider::before,
-    .divider::after {
-      content: '';
-      position: absolute;
-      top: 50%;
-      width: 45%;
-      height: 1px;
-      background-color: var(--color-border);
-    }
-
-    .divider::before {
-      left: 0;
-    }
-
-    .divider::after {
-      right: 0;
-    }
-
-    .tickets-list {
-      max-height: 300px;
-      overflow-y: auto;
-    }
-
-    .management__header-actions {
-      display: flex;
-      gap: 1rem;
-      align-items: center;
-    }
-
-    @keyframes spin {
-      from {
-        transform: rotate(0deg);
-      }
-      to {
-        transform: rotate(360deg);
-      }
-    }
-
-    /* Mobile responsive styles */
-    @media (max-width: 720px) {
-      .data-table-wrapper {
-        overflow-x: visible;
-      }
-
-      .data-table {
-        min-width: 0;
-        width: 100%;
-        max-width: 100%;
-      }
-
-      .data-table th,
-      .data-table td {
-        white-space: normal;
-        word-break: break-word;
-        padding: 0.5rem;
-        font-size: 0.875rem;
-      }
-
-      .management__header-actions {
-        flex-direction: column;
-        align-items: stretch;
-      }
-
-      .search-box {
-        min-width: 0;
-        width: 100%;
-      }
-    }
-
-    /* Portrait mobile - hide less critical columns */
-    @media (max-width: 720px) and (orientation: portrait) {
-      .data-table th:nth-child(4),
-      .data-table td:nth-child(4),
-      .data-table th:nth-child(5),
-      .data-table td:nth-child(5) {
-        display: none;
-      }
-    }
-  </style>
-
-  <!-- Load tables.js for sorting and filtering functionality -->
+{% block scripts %}
+  {{ super() }}
   <script src="{{ static_url('/static/js/tables.js') }}"></script>
   <script src="{{ static_url('/static/js/call_summary.js') }}"></script>
   <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}"></script>
   <script src="{{ static_url('/static/js/call_redaction_rules.js') }}"></script>
+  <script src="{{ static_url('/static/js/call_recordings.js') }}"></script>
 {% endblock %}

@@ -55,6 +55,13 @@
             {% endfor %}
           </select>
         </div>
+      </div>
+      <div class="form-field" data-ticket-ai-notes-field>
+        <label class="form-label" for="ticket-ai-writer-notes">Your rough notes <span class="text-muted">optional</span></label>
+        <textarea class="form-input ticket-ai-writer__notes" id="ticket-ai-writer-notes" dir="auto" rows="4" maxlength="4000" aria-describedby="ticket-ai-writer-notes-help" placeholder="restarted print spooler&#10;driver was out of date, updated it&#10;test page ok" data-ticket-ai-notes></textarea>
+        <p class="form-help" id="ticket-ai-writer-notes-help">List what you did or found. The AI turns it into a proper reply, along with what is already on the ticket.</p>
+      </div>
+      <div class="ticket-ai-writer__generate">
         <button type="button" class="button button--secondary" data-ticket-ai-generate>Draft reply</button>
       </div>
       <p class="form-help" role="status" aria-live="polite" data-ticket-ai-status></p>

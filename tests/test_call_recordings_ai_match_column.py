@@ -16,7 +16,9 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "templates" / "admin" /
 
 
 def _template() -> str:
-    return TEMPLATE.read_text(encoding="utf-8")
+    return TEMPLATE.read_text(encoding="utf-8") + (
+        TEMPLATE.parents[2] / "static" / "js" / "call_recordings.js"
+    ).read_text(encoding="utf-8")
 
 
 def test_table_has_ai_ticket_match_column_and_consistent_colspans() -> None:

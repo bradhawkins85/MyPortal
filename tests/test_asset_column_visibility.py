@@ -308,3 +308,12 @@ async def test_asset_forms_omit_hidden_custom_fields_for_end_users(monkeypatch):
     fields = await assets_routes._visible_custom_fields({"id": 7}, _request())
 
     assert [field["id"] for field in fields] == [1]
+
+
+def test_default_columns_are_a_short_subset_of_the_table():
+    from app.features.assets import routes as asset_routes
+
+    keys = {column["key"] for column in asset_routes._ASSET_TABLE_COLUMNS} | {"tags", "rmm_agent"}
+    assert asset_routes._DEFAULT_ASSET_COLUMNS <= keys
+    assert "name" in asset_routes._DEFAULT_ASSET_COLUMNS
+    assert len(asset_routes._DEFAULT_ASSET_COLUMNS) <= 10

@@ -1,217 +1,90 @@
 {% extends "base.html" %}
-{% from "macros/header.html" import page_header_actions %}
 
+{% block title %}AI tag synonyms{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
     <span class="header__title-text">AI Tag Synonyms</span>
     <div class="page-header-toolbar">
-      <label class="visually-hidden" for="synonyms-filter">Filter tag synonyms</label>
-      <input id="synonyms-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Filter synonyms" data-table-filter="synonyms-table" />
+      <label class="visually-hidden" for="synonyms-filter">Search tag synonyms</label>
+      <input id="synonyms-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Search synonyms" data-table-filter="synonyms-table" />
     </div>
   </div>
 {% endblock %}
 
 {% block header_actions %}
-  {{ page_header_actions([]) }}
+  <button type="button" class="button button--primary" data-modal-open="synonym-modal" aria-haspopup="dialog" aria-controls="synonym-modal">+ Add synonym</button>
 {% endblock %}
 
 {% block content %}
-  <div class="admin-grid">
-    <section class="card card--panel">
-      <div class="table-wrapper">
-        <table class="table" id="synonyms-table" data-table data-table-id="tag-synonyms">
+  <div class="admin-grid" data-tag-synonyms>
+    <section class="card card--panel" aria-label="Tag synonyms">
+      <p class="card__subtitle">When AI tags a ticket or article, MyPortal swaps each tag on the left for the one on the right, so the same problem always gets the same tag.</p>
+      <div class="table-wrapper" data-tag-rules-table hidden>
+        <table class="table table--stack-mobile" id="synonyms-table" data-table data-table-id="tag-synonyms">
+          <caption class="visually-hidden">Tags that are replaced by another tag</caption>
           <thead>
             <tr>
-              <th scope="col" data-sort="string" data-column-key="variant_slug">Variant</th>
-              <th scope="col" data-sort="string" data-column-key="canonical_slug">Merged into</th>
-              <th scope="col" data-sort="date" data-column-key="created_at">Created At</th>
-              <th scope="col" class="table__actions" data-column-key="actions">Actions</th>
+              <th scope="col" data-sort="string" data-column-key="variant_slug">Replace this tag</th>
+              <th scope="col" data-sort="string" data-column-key="canonical_slug">With this tag</th>
+              <th scope="col" data-sort="date" data-column-key="created_at">Added</th>
+              <th scope="col" class="table__actions" data-column-key="actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>
             </tr>
           </thead>
-          <tbody id="synonyms-tbody">
-            <!-- Populated by JavaScript -->
-          </tbody>
+          <tbody id="synonyms-tbody"></tbody>
         </table>
       </div>
+      <div class="empty-state" data-tag-rules-empty hidden>
+        <h2 class="empty-state__title">No synonyms yet</h2>
+        <p class="empty-state__subtitle">Add one when you notice two tags that mean the same thing, such as outlook-crashing and outlook-crash.</p>
+      </div>
+      <p class="text-muted" data-tag-rules-status role="status">Loading synonyms…</p>
     </section>
 
-    <section class="card card--panel">
+    <section class="card card--panel" aria-labelledby="preferred-tags-title">
       <header class="card__header">
         <div>
-          <h2 class="card__title">Merge a Tag Variant</h2>
-          <p class="card__subtitle">AI-generated ticket and knowledge base tags matching the variant are replaced with the canonical tag. Tags are normalized to kebab-case.</p>
-        </div>
-      </header>
-      <form id="synonym-form" class="form" autocomplete="off">
-        <div class="form-group">
-          <label for="synonym-variant" class="form-label">Variant</label>
-          <input type="text" id="synonym-variant" name="variant" class="form-input" placeholder="e.g., outlook-crashing" required maxlength="80" />
-        </div>
-        <div class="form-group">
-          <label for="synonym-canonical" class="form-label">Canonical tag</label>
-          <input type="text" id="synonym-canonical" name="canonical" class="form-input" placeholder="e.g., outlook-crash" required maxlength="80" list="preferred-tag-options" />
-          <datalist id="preferred-tag-options"></datalist>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="form-checkbox" for="synonym-apply-existing">
-            <input type="checkbox" id="synonym-apply-existing" name="apply_to_existing" checked />
-            <span>Also rewrite the variant on existing tickets and articles</span>
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="button button--primary">Add Synonym</button>
-        </div>
-        <p class="form-help" id="synonym-result" role="status"></p>
-      </form>
-    </section>
-
-    <section class="card card--panel">
-      <header class="card__header">
-        <div>
-          <h2 class="card__title">Preferred Tags</h2>
-          <p class="card__subtitle">The most-used existing tags. These are passed to the AI tagging prompts as preferred values so new tickets and articles reuse them.</p>
+          <h2 class="card__title" id="preferred-tags-title">Preferred tags</h2>
+          <p class="card__subtitle">Your most-used tags. AI is asked to reuse these before it makes up a new one.</p>
         </div>
       </header>
       <div class="tag-list" id="preferred-tags"></div>
     </section>
   </div>
 
-  <script>
-    (function() {
-      const csrfToken = {{ csrf_token | tojson }};
-      const synonymsTable = document.getElementById('synonyms-tbody');
-      const synonymForm = document.getElementById('synonym-form');
-      const variantInput = document.getElementById('synonym-variant');
-      const canonicalInput = document.getElementById('synonym-canonical');
-      const applyExistingInput = document.getElementById('synonym-apply-existing');
-      const resultText = document.getElementById('synonym-result');
-      const preferredContainer = document.getElementById('preferred-tags');
-      const preferredOptions = document.getElementById('preferred-tag-options');
+  <div class="modal" id="synonym-modal" role="dialog" aria-modal="true" aria-labelledby="synonym-modal-title" hidden>
+    <form class="modal__panel ui-ask" id="synonym-form" autocomplete="off" novalidate>
+      <header class="modal__header">
+        <div>
+          <h2 class="modal__title" id="synonym-modal-title">Add synonym</h2>
+          <p class="text-muted">Spaces and capitals are tidied up for you.</p>
+        </div>
+        <button type="button" class="modal__close" data-modal-close aria-label="Close synonym editor"></button>
+      </header>
+      <div class="modal__body">
+        <div class="form-field">
+          <label for="synonym-variant" class="form-label">Replace this tag</label>
+          <input type="text" id="synonym-variant" name="variant" class="form-input" placeholder="outlook-crashing" required maxlength="80" />
+        </div>
+        <div class="form-field">
+          <label for="synonym-canonical" class="form-label">With this tag</label>
+          <input type="text" id="synonym-canonical" name="canonical" class="form-input" placeholder="outlook-crash" required maxlength="80" list="preferred-tag-options" />
+          <datalist id="preferred-tag-options"></datalist>
+        </div>
+        <label class="form-checkbox" for="synonym-apply-existing">
+          <input type="checkbox" id="synonym-apply-existing" name="apply_to_existing" checked />
+          <span>Also change it on existing tickets and articles</span>
+        </label>
+        <p class="form-help form-help--error" data-tag-rules-error role="alert" hidden></p>
+      </div>
+      <footer class="modal__footer">
+        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+        <button type="submit" class="button button--primary">Add synonym</button>
+      </footer>
+    </form>
+  </div>
+{% endblock %}
 
-      function escapeHtml(value) {
-        return String(value ?? '')
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#039;');
-      }
-
-      async function loadSynonyms() {
-        try {
-          const response = await fetch('/api/tag-synonyms');
-          if (!response.ok) {
-            throw new Error('Failed to load synonyms');
-          }
-          const data = await response.json();
-          renderSynonyms(data.synonyms || []);
-          renderPreferred(data.preferred_tags || []);
-        } catch (error) {
-          console.error('Error loading synonyms:', error);
-          synonymsTable.innerHTML = '<tr><td colspan="4" class="table__empty">Failed to load tag synonyms</td></tr>';
-        }
-      }
-
-      function renderPreferred(tags) {
-        preferredOptions.innerHTML = tags.map(tag => `<option value="${escapeHtml(tag)}"></option>`).join('');
-        if (!tags.length) {
-          preferredContainer.innerHTML = '<span class="form-help">No tag is used on more than one ticket or article yet.</span>';
-          return;
-        }
-        preferredContainer.innerHTML = tags.map(tag => `<span class="tag tag--muted">${escapeHtml(tag)}</span>`).join('');
-      }
-
-      function renderSynonyms(synonyms) {
-        if (!synonyms.length) {
-          synonymsTable.innerHTML = '<tr><td colspan="4" class="table__empty">No tag synonyms defined yet.</td></tr>';
-          return;
-        }
-
-        synonymsTable.innerHTML = synonyms.map(item => {
-          const variant = escapeHtml(item.variant_slug);
-          const canonical = escapeHtml(item.canonical_slug);
-          const createdAt = item.created_at ? (window.MyPortalTime.format(item.created_at) || item.created_at) : '—';
-          return `
-          <tr data-variant-slug="${variant}">
-            <td data-label="Variant">${variant}</td>
-            <td data-label="Merged into">${canonical}</td>
-            <td data-label="Created At">${escapeHtml(createdAt)}</td>
-            <td class="table__actions">
-              <div class="table__action-buttons">
-                <button type="button" class="button button--danger" data-delete-variant="${variant}">Delete</button>
-              </div>
-            </td>
-          </tr>
-        `;
-        }).join('');
-
-        document.querySelectorAll('[data-delete-variant]').forEach(button => {
-          button.addEventListener('click', function() {
-            deleteSynonym(this.getAttribute('data-delete-variant'));
-          });
-        });
-
-        const table = document.getElementById('synonyms-table');
-        if (table) {
-          table.dispatchEvent(new CustomEvent('table:rows-updated'));
-        }
-      }
-
-      async function deleteSynonym(variant) {
-        if (!confirm(`Stop merging "${variant}"? Tags that were already rewritten stay as they are.`)) {
-          return;
-        }
-        try {
-          const response = await fetch(`/api/tag-synonyms/${encodeURIComponent(variant)}`, {
-            method: 'DELETE',
-            headers: { 'X-CSRF-Token': csrfToken || '' },
-          });
-          if (!response.ok) {
-            throw new Error('Failed to delete synonym');
-          }
-          await loadSynonyms();
-        } catch (error) {
-          console.error('Error deleting synonym:', error);
-          alert('Failed to delete tag synonym. Please try again.');
-        }
-      }
-
-      synonymForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const variant = variantInput.value.trim();
-        const canonical = canonicalInput.value.trim();
-        if (!variant || !canonical) {
-          return;
-        }
-        resultText.textContent = '';
-        try {
-          const response = await fetch('/api/tag-synonyms', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRF-Token': csrfToken || '',
-            },
-            body: JSON.stringify({
-              variant,
-              canonical,
-              apply_to_existing: applyExistingInput.checked,
-            }),
-          });
-          const data = await response.json();
-          if (!response.ok) {
-            throw new Error(data.detail || 'Failed to create synonym');
-          }
-          variantInput.value = '';
-          canonicalInput.value = '';
-          resultText.textContent = `Merged "${data.variant_slug}" into "${data.canonical_slug}". Updated ${data.tickets_updated} ticket(s) and ${data.articles_updated} article(s).`;
-          await loadSynonyms();
-        } catch (error) {
-          console.error('Error creating synonym:', error);
-          alert(error.message || 'Failed to create tag synonym. Please try again.');
-        }
-      });
-
-      loadSynonyms();
-    })();
-  </script>
+{% block scripts %}
+{{ super() }}
+<script src="{{ static_url('/static/js/tag_rules_admin.js') }}" defer></script>
 {% endblock %}

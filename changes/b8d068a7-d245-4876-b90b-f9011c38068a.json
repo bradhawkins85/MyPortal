@@ -1,0 +1,7 @@
+{
+  "guid": "b8d068a7-d245-4876-b90b-f9011c38068a",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "Long lists such as reports, users, tags, calls and mailboxes show 50 rows at a time with Previous and Next.",
+  "content_hash": "947236497e222158a8e2bdac1eb1fd2378683796e025fb1394895828843fbab7"
+}

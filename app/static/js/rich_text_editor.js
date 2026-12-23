@@ -188,12 +188,35 @@
     }
   }
 
-  function handleCommand(surface, command, value) {
+  // Asking for a value moves focus away, so put the cursor back afterwards.
+  async function askInEditor(surface, options) {
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+    const answer = await window.MyPortalUI.ask(options);
+    surface.focus({ preventScroll: true });
+    if (range && surface.contains(range.commonAncestorContainer)) {
+      const restored = window.getSelection();
+      restored.removeAllRanges();
+      restored.addRange(range);
+    }
+    return answer;
+  }
+
+  async function handleCommand(surface, command, value) {
     surface.focus({ preventScroll: true });
     if (command === 'link') {
       const selection = window.getSelection();
       const existing = selection && selection.rangeCount > 0 ? selection.toString() : '';
-      const url = window.prompt('Enter link URL', existing ? 'https://' : '');
+      const url = await askInEditor(surface, {
+        title: 'Link',
+        label: 'Web address',
+        help: 'Leave it empty to remove a link.',
+        value: existing ? 'https://' : '',
+        required: false,
+      });
+      if (url === null) {
+        return;
+      }
       const sanitised = sanitiseLinkUrl(url);
       if (!sanitised) {
         document.execCommand('unlink');
@@ -204,7 +227,7 @@
       return;
     }
     if (command === 'image') {
-      const url = window.prompt('Enter image URL', 'https://');
+      const url = await askInEditor(surface, { title: 'Insert image', label: 'Image web address', value: 'https://', confirmLabel: 'Insert' });
       const sanitised = sanitiseLinkUrl(url);
       if (!sanitised) {
         return;

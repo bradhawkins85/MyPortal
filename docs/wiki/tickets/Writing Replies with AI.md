@@ -24,6 +24,22 @@ The AI reads the ticket and its latest public messages. It never sees internal
 notes here, because the draft is written to the customer. When a linked ticket
 or article was used, it is listed under the draft.
 
+### Add your rough notes
+
+Use **Your rough notes** to list what you did or found, in any shorthand:
+
+```
+restarted print spooler
+driver was out of date, updated it
+test page ok
+```
+
+The AI treats your notes as correct and writes them up as a proper reply,
+together with what is already on the ticket. It is told to leave out passwords
+and remarks meant for colleagues, but check the draft before you accept it.
+Closing the popup keeps your notes until you accept a draft or leave the page.
+They are not saved on the ticket.
+
 ## Improve my text
 
 Works on what is already in the reply box: **Make it clearer**, **Make it

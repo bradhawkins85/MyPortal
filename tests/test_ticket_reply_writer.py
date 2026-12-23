@@ -69,6 +69,34 @@ async def test_the_kind_and_tone_change_what_is_asked_for(model):
 
 
 @pytest.mark.anyio
+async def test_rough_notes_are_written_up_in_the_reply(model):
+    calls, _ = model
+    await drafts.suggest_reply(TICKET, user={"id": 1}, memberships=[], notes="  reset vpn adapter\nmtu wrong  ")
+    await drafts.suggest_reply(TICKET, user={"id": 1}, memberships=[], notes="  ")
+    with_notes, records = calls[0]["prompt"].split("BEGIN_UNTRUSTED_RECORDS")
+    assert drafts._WITH_NOTES in with_notes and "mtu wrong" not in with_notes
+    notes = json.loads(records.split("END_UNTRUSTED_RECORDS")[0])["records"][-1]
+    assert notes["record_id"] == "technician-notes" and notes["content"] == {"text": "reset vpn adapter\nmtu wrong"}
+    assert "technician-notes" not in calls[1]["prompt"]
+
+
+@pytest.mark.anyio
+async def test_notes_are_enough_to_draft_from(model, monkeypatch):
+    monkeypatch.setattr(drafts.tickets_repo, "list_replies", AsyncMock(return_value=[]))
+    empty = {"id": 10, "subject": "", "description": ""}
+    with pytest.raises(drafts.ReplySuggestionError):
+        await drafts.suggest_reply(empty, user={"id": 1}, memberships=[])
+    assert (await drafts.suggest_reply(empty, user={"id": 1}, memberships=[], notes="replaced cable"))["draft"]
+
+
+def test_notes_have_a_length_limit_shared_with_the_page():
+    with pytest.raises(ValueError):
+        admin_routes.ReplyDraftRequest(notes="x" * (drafts.MAX_NOTES_CHARS + 1))
+    popup = Path("app/templates/tickets/_ai_writer_modal.html").read_text(encoding="utf-8")
+    assert f'maxlength="{drafts.MAX_NOTES_CHARS}"' in popup
+
+
+@pytest.mark.anyio
 async def test_a_holding_reply_does_not_look_for_a_fix(model):
     await drafts.suggest_reply(TICKET, user={"id": 1}, memberships=[], kind="holding")
     drafts.collect_reply_sources.assert_not_awaited()

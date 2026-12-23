@@ -1,0 +1,7 @@
+{
+  "guid": "e0dd0e27-6af1-460b-bb78-7ee5318bed9f",
+  "occurred_at": "2026-12-22T23:44Z",
+  "change_type": "Improvement",
+  "summary": "Each user's actions sit in one Actions menu on the Users page.",
+  "content_hash": "df060d301c3c6e5c8b7dddbf7a73eca03a1581b47249a801b95ae55c39391647"
+}

@@ -55,7 +55,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!result.ok || (result.data && result.data.error)) {
           button.disabled = false;
           button.textContent = originalText;
-          window.alert((result.data && result.data.error) || errorText);
+          window.MyPortalUI.notify((result.data && result.data.error) || errorText);
           return;
         }
         if (typeof onSuccess === 'function') {
@@ -71,7 +71,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .catch(function () {
         button.disabled = false;
         button.textContent = originalText;
-        window.alert(errorText);
+        window.MyPortalUI.notify(errorText);
       });
   }
 

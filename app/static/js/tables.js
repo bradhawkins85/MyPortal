@@ -375,7 +375,11 @@
       const parsedMax = maxPageSizeAttr ? Number.parseInt(maxPageSizeAttr, 10) : NaN;
       this.maxPageSize = Number.isNaN(parsedMax) || parsedMax <= 0 ? null : parsedMax;
       this.rowHeight = 0;
-      this.shouldPaginate = table.hasAttribute('data-table-paginate');
+      // data-page-size="50" pages by a set number of rows instead of by what
+      // fits on the screen.
+      const fixedSize = Number.parseInt(table.getAttribute('data-page-size') || '', 10);
+      this.fixedPageSize = fixedSize > 0 ? fixedSize : null;
+      this.shouldPaginate = table.hasAttribute('data-table-paginate') || this.fixedPageSize !== null;
       this.paginationElement = this.shouldPaginate && table.id
         ? document.querySelector(`[data-pagination="${table.id}"]`)
         : null;
@@ -447,17 +451,19 @@
       if (!headerRow) {
         return [];
       }
+      const stacked = this.table.classList.contains('table--stack-mobile');
       return Array.from(headerRow.children).map((header, index) => {
         const explicit = (header.getAttribute('data-mobile-priority') || '').toLowerCase();
         let priority;
-        if (explicit === 'essential' || explicit === 'supporting') {
+        if (stacked) {
+          // A stacked card has room for every column.
+          priority = 'essential';
+        } else if (explicit === 'essential' || explicit === 'supporting') {
           priority = explicit;
-        } else if (header.classList.contains('table__actions')) {
-          priority = 'essential';
-        } else if (index < 2) {
-          priority = 'essential';
         } else {
-          priority = 'supporting';
+          // A wide table scrolls sideways; only a column the page marks as
+          // supporting is dropped.
+          priority = 'essential';
         }
         header.dataset.mobilePriority = priority;
         return { index, priority };
@@ -1241,6 +1247,10 @@
 
     recalculatePageSize() {
       if (!this.paginationElement) {
+        return;
+      }
+      if (this.fixedPageSize) {
+        this.pageSize = this.fixedPageSize;
         return;
       }
       const availableHeight = this.computeAvailableHeight();

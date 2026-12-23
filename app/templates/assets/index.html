@@ -44,7 +44,7 @@
                   type="checkbox"
                   class="asset-column-toggle"
                   data-column="{{ column.key }}"
-                  {% if column.key == 'name' %}checked disabled{% else %}checked{% endif %}
+                  {% if default_columns is not defined or column.key in default_columns %}checked{% endif %}{% if column.key == 'name' %} disabled{% endif %}
                 />
                 <span>{{ column.label }}</span>
               </label>
@@ -169,7 +169,7 @@
       </div>
     </div>
     <div class="table-wrapper">
-      <table class="table" id="assets-table" data-table data-table-id="assets" data-table-server-side>
+      <table class="table table--stack-mobile" id="assets-table" data-table data-table-id="assets" data-table-server-side>
         <thead>
           <tr>
             {% if can_bulk_actions %}

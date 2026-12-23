@@ -21,6 +21,8 @@ ALLOWED_GROUP_ICONS: set[str] = {
     "automation",
     "phone",
     "history",
+    "calendar",
+    "monitor",
 }
 
 # Bumped whenever the shipped default layout changes shape. Saved preferences
@@ -36,6 +38,8 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
     ("/",),
     ("/search",),
     ("/notifications",),
+    # Opens a dialog rather than a page, so layout.js keys it by its label.
+    ("label:find anything",),
     ("/chat",),
     (
         "__group__:default-support",
@@ -44,13 +48,29 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         (
             "/tickets",
             "/admin/tickets",
+            "/service-catalog",
+            "/admin/service-catalog",
             "/admin/issues",
+            "/admin/sms",
+            "/admin/csat",
             "/service-status",
             "/knowledge-base",
             "/downloads",
             "/documentation-search",
             "/forms",
             "/help",
+        ),
+    ),
+    (
+        "__group__:default-delivery",
+        "Scheduling & Projects",
+        "calendar",
+        (
+            "/admin/schedule",
+            "/admin/on-call",
+            "/admin/projects",
+            "/admin/changes",
+            "/admin/utilisation",
         ),
     ),
     (
@@ -62,7 +82,9 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
             "/quotes",
             "/orders",
             "/invoices",
+            "/prepaid-hours",
             "/subscriptions",
+            "/admin/agreements",
             "/admin/marketing",
         ),
     ),
@@ -84,12 +106,34 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         ),
     ),
     (
+        "__group__:default-monitoring",
+        "Monitoring",
+        "monitor",
+        (
+            "/rmm/findings",
+            "/rmm/wallboard",
+            "/rmm/wallboard/links",
+            "/health-checks",
+            "/health-checks/detections",
+            "/rmm/checks",
+            "/rmm/availability",
+            "/rmm/event-logs",
+            "/rmm/patching",
+            "/rmm/software",
+            "/rmm/vulnerabilities",
+            "/rmm/scripts",
+            "/rmm/remote-control",
+            "/rmm/maintenance",
+        ),
+    ),
+    (
         "__group__:default-company",
         "Company",
         "briefcase",
         (
             "/staff",
             "/processes",
+            "/talk-contacts",
             "/shared-credentials",
             "/voice-monitor",
         ),
@@ -124,11 +168,13 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         "settings",
         (
             "/admin/companies",
+            "/admin/tags",
             "/admin/client-onboarding",
             "/admin/users",
             "/admin/roles",
             "/admin/sessions",
             "/admin/impersonation",
+            "/admin/anonymisation",
             "/admin/approvals",
             "/admin/custom-forms",
             "/admin/api-keys",
@@ -137,7 +183,8 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
             "/admin/system-updates",
             "/admin/fail2ban",
             "/admin/shodan",
-            "/admin/tray/configurations",
+            "/admin/env-checker",
+            "/admin/tray",
         ),
     ),
     (
@@ -146,11 +193,12 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         "automation",
         (
             "/admin/scheduled-tasks",
-            "/admin/cron-calendar",
             "/admin/webhooks",
             "/admin/message-templates",
             "/admin/holidays",
             "/admin/rag",
+            "/admin/ai-insights",
+            "/admin/ai-tuning",
             "/admin/ai-quality",
             "/admin/llm-usage",
             "/admin/chat/ai-tag-synonyms",
@@ -171,6 +219,7 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         "Logs & History",
         "history",
         (
+            "/admin/required-logs",
             "/admin/backup-jobs",
             "/admin/change-log",
             "/admin/audit-logs",
@@ -187,6 +236,9 @@ ROLE_SWITCHER_DISPLAY_MODES = ("full", "icon", "hidden")
 # deliberate choice: it is read as the new default, "always".
 TOP_MENU_LABEL_MODES = ("always", "fit")
 DEFAULT_TOP_MENU_LABELS = "always"
+# The left menu suits every role: the full set of links does not fit across a
+# single row. The top menu stays available as a choice in My Profile.
+DEFAULT_NAVIGATION_STYLE = "sidebar"
 
 
 def build_default_sidebar_preferences() -> dict[str, Any]:
@@ -201,7 +253,7 @@ def build_default_sidebar_preferences() -> dict[str, Any]:
             groups.append({"id": group_id, "label": label, "icon": icon, "items": list(items)})
     return {
         "version": SIDEBAR_LAYOUT_VERSION,
-        "navigation_style": "top",
+        "navigation_style": DEFAULT_NAVIGATION_STYLE,
         "role_switcher_display": "full",
         "top_menu_labels": DEFAULT_TOP_MENU_LABELS,
         "order": order,
@@ -225,7 +277,7 @@ def _coerce_preferences(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {
             "version": SIDEBAR_LAYOUT_VERSION,
-            "navigation_style": "top",
+            "navigation_style": DEFAULT_NAVIGATION_STYLE,
             "role_switcher_display": "full",
             "top_menu_labels": DEFAULT_TOP_MENU_LABELS,
             "order": [],
@@ -233,7 +285,7 @@ def _coerce_preferences(payload: Any) -> dict[str, Any]:
             "groups": [],
         }
 
-    navigation_style = "sidebar" if payload.get("navigation_style") == "sidebar" else "top"
+    navigation_style = "top" if payload.get("navigation_style") == "top" else DEFAULT_NAVIGATION_STYLE
     # Only super admins see the role switcher: a full selector, a compact icon
     # drop-down, or hidden entirely.
     role_switcher_display = payload.get("role_switcher_display")
@@ -342,17 +394,28 @@ def _place_new_default_items(preferences: dict[str, Any]) -> None:
     A key absent from a saved layout's order, hidden list and groups was
     added after the user saved it. When the user still has the default group
     that owns it, it joins that group after its default predecessor instead
-    of falling to the bottom of the menu ungrouped.
+    of falling to the bottom of the menu ungrouped. A whole group added to
+    the default layout is added too, unless the user removed the default
+    groups or already placed one of its links.
     """
 
     known = set(preferences["order"]) | set(preferences["hidden"])
     groups_by_id = {group["id"]: group for group in preferences["groups"]}
     for group in groups_by_id.values():
         known.update(group["items"])
+    previous_group: str | None = None
     for default_group in build_default_sidebar_preferences()["groups"]:
         target = groups_by_id.get(default_group["id"])
         if target is None:
+            if previous_group is not None and known.isdisjoint([default_group["id"], *default_group["items"]]):
+                order = preferences["order"]
+                order.insert(order.index(previous_group) + 1, default_group["id"])
+                preferences["groups"].append(default_group)
+                groups_by_id[default_group["id"]] = default_group
+                known.update([default_group["id"], *default_group["items"]])
+                previous_group = default_group["id"]
             continue
+        previous_group = default_group["id"]
         previous: str | None = None
         for item in default_group["items"]:
             if item not in known:

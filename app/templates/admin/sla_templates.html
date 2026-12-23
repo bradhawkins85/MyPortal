@@ -1,41 +1,123 @@
 {% extends "base.html" %}
+{% from "macros/tables.html" import empty_state %}
+
+{% macro duration(minutes) -%}
+  {%- if minutes >= 1440 and minutes % 1440 == 0 -%}{{ minutes // 1440 }} day{{ '' if minutes == 1440 else 's' }}
+  {%- elif minutes >= 60 and minutes % 60 == 0 -%}{{ minutes // 60 }} hour{{ '' if minutes == 60 else 's' }}
+  {%- else -%}{{ minutes }} minute{{ '' if minutes == 1 else 's' }}{%- endif -%}
+{%- endmacro %}
+
+{% macro target_row(priority='', response='', resolution='') %}
+<tr>
+  <td data-label="Priority"><input class="form-input" name="priority" value="{{ priority }}" maxlength="32" aria-label="Priority" required /></td>
+  <td data-label="First response"><input class="form-input" type="number" min="1" name="responseMinutes" value="{{ response }}" aria-label="First response within, in minutes" required /></td>
+  <td data-label="Resolution"><input class="form-input" type="number" min="1" name="resolutionMinutes" value="{{ resolution }}" aria-label="Resolved within, in minutes" required /></td>
+  <td class="table__actions"><button class="button button--ghost button--small" type="button" data-remove-sla-target aria-label="Remove this priority">Remove</button></td>
+</tr>
+{% endmacro %}
+
+{% macro pause_row(status='') %}
+<li class="sla-pause">
+  <input class="form-input" name="pauseStatus" maxlength="64" value="{{ status }}" aria-label="Status that pauses the clock" placeholder="Ticket status" />
+  <button class="button button--ghost button--small" type="button" data-remove-pause-status aria-label="Remove this status">Remove</button>
+</li>
+{% endmacro %}
+
+{% block title %}SLA templates{% endblock %}
 {% block header_title %}<span class="header__title-text">SLA templates</span>{% endblock %}
+{% block header_actions %}
+  <button type="button" class="button button--primary" data-modal-open="sla-template-modal" aria-haspopup="dialog" aria-controls="sla-template-modal">+ Add template</button>
+{% endblock %}
+
 {% block content %}
-<p class="text-muted">Define reusable targets for any ticket priorities your administrators use, then optionally apply a template to customers.</p>
-{% if request.query_params.get('error') %}<div class="alert alert--danger">Enter a name and at least one unique priority with valid targets. Resolution must not be shorter than first response.</div>{% endif %}
+{% if request.query_params.get('error') %}<div class="alert alert--danger" role="alert">The template wasn't saved. Give it a name and at least one priority, use each priority once, and don't make the resolution time shorter than the first response.</div>{% endif %}
 <div class="admin-grid">
-  <section class="card card--panel"><div class="card__header"><h2 class="card__title">Existing templates</h2></div><div class="card__body">
-    {% if sla_templates %}{% for template in sla_templates %}<article class="card"><div class="card__body"><h3>{{ template.name }}</h3>{% if template.description %}<p>{{ template.description }}</p>{% endif %}<table class="table"><thead><tr><th>Priority</th><th>Response</th><th>Resolution</th></tr></thead><tbody>{% for target in template.targets %}<tr><td>{{ target.priority|replace('_', ' ')|title }}</td><td>{{ target.response_minutes }} min</td><td>{{ target.resolution_minutes }} min</td></tr>{% endfor %}</tbody></table><p><strong>Timer paused while:</strong> {{ template.pause_statuses|map('replace', '_', ' ')|map('title')|join(', ') }}</p><form action="/admin/sla-templates/{{ template.id }}/business-hours" method="post" class="form">{% include "partials/csrf.html" %}<label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" {% if template.business_hours_only %}checked{% endif %} /> Only count time during business hours</label><div class="form-actions"><button class="button button--secondary" type="submit">Save timer setting</button></div></form></div></article>{% endfor %}{% else %}<p class="text-muted">No SLA templates have been created.</p>{% endif %}
-  </div></section>
-  <section class="card card--panel"><div class="card__header"><h2 class="card__title">New template</h2></div><div class="card__body"><form action="/admin/sla-templates" method="post" class="form">{% include "partials/csrf.html" %}
-    <div class="form-field"><label class="form-label required" for="sla-template-name">Name</label><input class="form-input" id="sla-template-name" name="name" required maxlength="150" placeholder="IT Helpdesk & Support" /></div>
-    <div class="form-field"><label class="form-label" for="sla-template-description">Description</label><textarea class="form-input" id="sla-template-description" name="description" rows="2"></textarea></div>
-    <p class="form-help">Priority names are not limited to a built-in list. Add the exact values configured for your tickets, such as Urgent, High, Normal, Low, P1, or Scheduled.</p>
-    <div class="table-wrapper"><table class="table"><thead><tr><th>Priority</th><th>Response (minutes)</th><th>Resolution (minutes)</th><th></th></tr></thead><tbody data-sla-targets>
-    {% for priority, response, resolution in [('urgent',15,240),('high',60,240),('normal',240,1440),('low',480,7200)] %}<tr><td><input class="form-input" name="priority" value="{{ priority }}" maxlength="32" required /></td><td><input class="form-input" type="number" min="1" name="responseMinutes" value="{{ response }}" required /></td><td><input class="form-input" type="number" min="1" name="resolutionMinutes" value="{{ resolution }}" required /></td><td><button class="button button--ghost" type="button" data-remove-sla-target aria-label="Remove priority">Remove</button></td></tr>{% endfor %}
-    </tbody></table></div><button class="button button--secondary" type="button" data-add-sla-target>Add priority</button>
-    <div class="form-field"><label class="form-label">Pause timer while ticket status is</label><p class="form-help">Use the exact configured ticket status values. Resolved and Closed are always included.</p><div data-sla-pause-statuses>{% for status in ['pending', 'waiting_on_client', 'waiting_on_3rd_party'] %}<div class="form-field__group"><input class="form-input" name="pauseStatus" value="{{ status }}" maxlength="64" /><button class="button button--ghost" type="button" data-remove-pause-status>Remove</button></div>{% endfor %}</div><button class="button button--secondary" type="button" data-add-pause-status>Add pause status</button></div>
-    <label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" /> Only count time during business hours</label>
-    <p class="form-help">When enabled, response and resolution timers pause while the customer is closed, using the company's <a href="/admin/business-hours">business hours</a> (or the global hours when the company has none).</p>
-        <label class="form-checkbox"><input type="checkbox" name="enabled" value="1" checked /> Enabled</label><div class="form-actions"><button class="button" type="submit">Create template</button></div>
-  </form></div></section>
+  {% for template in sla_templates %}
+  <section class="card card--panel" aria-labelledby="sla-{{ template.id }}-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="sla-{{ template.id }}-title">{{ template.name }}</h2>
+      {% if template.description %}<p class="card__subtitle">{{ template.description }}</p>{% endif %}
+    </div></header>
+    <div class="table-wrapper">
+      <table class="table">
+        <caption class="visually-hidden">Targets for {{ template.name }}</caption>
+        <thead><tr><th scope="col">Priority</th><th scope="col">First response within</th><th scope="col">Resolved within</th></tr></thead>
+        <tbody>
+          {% for target in template.targets %}
+          <tr><td>{{ target.priority | replace('_', ' ') | capitalize }}</td><td>{{ duration(target.response_minutes) }}</td><td>{{ duration(target.resolution_minutes) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="text-muted">The clock pauses while a ticket is {{ template.pause_statuses | map('replace', '_', ' ') | join(', ') }}.</p>
+    <form action="/admin/sla-templates/{{ template.id }}/business-hours" method="post" class="form form--inline">
+      {% include "partials/csrf.html" %}
+      <label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" {% if template.business_hours_only %}checked{% endif %} onchange="this.form.submit()" /><span>Only count time during business hours</span></label>
+      <noscript><button class="button button--ghost button--small" type="submit">Save</button></noscript>
+    </form>
+  </section>
+  {% else %}
+  <section class="card card--panel">
+    {{ empty_state("No SLA templates yet", "A template sets how quickly tickets of each priority get a reply and a fix. Add one, then apply it to customers from their company page.") }}
+  </section>
+  {% endfor %}
 </div>
-<template id="sla-target-row"><tr><td><input class="form-input" name="priority" maxlength="32" placeholder="Priority name" required /></td><td><input class="form-input" type="number" min="1" name="responseMinutes" required /></td><td><input class="form-input" type="number" min="1" name="resolutionMinutes" required /></td><td><button class="button button--ghost" type="button" data-remove-sla-target aria-label="Remove priority">Remove</button></td></tr></template>
-<template id="sla-pause-status-row"><div class="form-field__group"><input class="form-input" name="pauseStatus" maxlength="64" placeholder="Status value" /><button class="button button--ghost" type="button" data-remove-pause-status>Remove</button></div></template>
-<script nonce="{{ csp_nonce }}">
-document.addEventListener('click', (event) => {
-  const addButton = event.target.closest('[data-add-sla-target]');
-  if (addButton) {
-    const row = document.querySelector('#sla-target-row').content.cloneNode(true);
-    document.querySelector('[data-sla-targets]').appendChild(row);
-  }
-  const removeButton = event.target.closest('[data-remove-sla-target]');
-  if (removeButton && document.querySelectorAll('[data-sla-targets] tr').length > 1) removeButton.closest('tr').remove();
-  if (event.target.closest('[data-add-pause-status]')) {
-    document.querySelector('[data-sla-pause-statuses]').appendChild(document.querySelector('#sla-pause-status-row').content.cloneNode(true));
-  }
-  const removePause = event.target.closest('[data-remove-pause-status]');
-  if (removePause) removePause.closest('.form-field__group').remove();
-});
-</script>
+
+<div class="modal" id="sla-template-modal" role="dialog" aria-modal="true" aria-labelledby="sla-template-title" hidden>
+  <form action="/admin/sla-templates" method="post" class="modal__panel modal__panel--wide">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="sla-template-title">Add SLA template</h2>
+        <p class="text-muted">It takes effect once you apply it to a customer.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close SLA template editor"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="sla-template-name">Name</label>
+        <input class="form-input" id="sla-template-name" name="name" required maxlength="150" placeholder="IT Helpdesk &amp; Support" />
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="sla-template-description">Description <span class="text-muted">optional</span></label>
+        <textarea class="form-input" id="sla-template-description" name="description" rows="2"></textarea>
+      </div>
+      <fieldset class="form-fieldset">
+        <legend class="form-label">Targets, in minutes</legend>
+        <p class="form-help">Use the priority names from your tickets. 60 minutes is an hour and 1440 is a day.</p>
+        <div class="table-wrapper">
+          <table class="table">
+            <caption class="visually-hidden">Response and resolution targets for each priority</caption>
+            <thead><tr><th scope="col">Priority</th><th scope="col">First response</th><th scope="col">Resolution</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <tbody data-sla-targets>
+              {% for priority, response, resolution in [('urgent', 15, 240), ('high', 60, 240), ('normal', 240, 1440), ('low', 480, 7200)] %}{{ target_row(priority, response, resolution) }}{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button class="button button--ghost button--small" type="button" data-add-sla-target>+ Add priority</button>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend class="form-label">Pause the clock when a ticket is</legend>
+        <ul class="sla-pauses" data-sla-pause-statuses>
+          {% for status in ['pending', 'waiting_on_client', 'waiting_on_3rd_party'] %}{{ pause_row(status) }}{% endfor %}
+        </ul>
+        <button class="button button--ghost button--small" type="button" data-add-pause-status>+ Add status</button>
+        <p class="form-help">Use the status values from your tickets. Resolved and closed always stop the clock.</p>
+      </fieldset>
+      <label class="form-checkbox"><input type="checkbox" name="businessHoursOnly" value="1" /><span>Only count time during <a href="/admin/business-hours">business hours</a></span></label>
+      <label class="form-checkbox"><input type="checkbox" name="enabled" checked /><span>Turn the template on</span></label>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add template</button>
+    </footer>
+  </form>
+</div>
+<template id="sla-target-row">{{ target_row() }}</template>
+<template id="sla-pause-status-row">{{ pause_row() }}</template>
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+<script src="{{ static_url('/static/js/sla_templates.js') }}" defer></script>
 {% endblock %}

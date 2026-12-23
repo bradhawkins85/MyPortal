@@ -25,7 +25,7 @@
       window.location.assign('/assets');
     } catch (error) {
       console.error('Failed to delete asset', error);
-      window.alert('Unable to delete asset. Please try again.');
+      window.MyPortalUI.notify('Unable to delete asset. Please try again.');
       button.disabled = false;
     }
   }));

@@ -3,7 +3,7 @@
 
 {% block header_title %}Asset settings{% endblock %}
 
-{% block title %}Asset Custom Fields Settings{% endblock %}
+{% block title %}Asset settings{% endblock %}
 
 {% block header_actions %}
   {{ page_header_actions([
@@ -78,14 +78,14 @@
   <section class="card card--panel admin-grid__full">
     <header class="card__header card__header--stacked">
       <div>
-        <h2 class="card__title">Custom Fields Configuration</h2>
+        <h2 class="card__title">Custom fields</h2>
         <p class="card__subtitle">
           Manage custom fields that will be available for all assets. Fields can be Text, Images, Checkbox, URL, or Date. Insert a field's value into a script or template with the token under its name, for example <code>{{ '{{ asset.variables.FIELD_NAME }}' }}</code>.
         </p>
       </div>
       <div class="card__controls">
         <button type="button" class="button button--primary" data-add-field>
-          Add Custom Field
+          Add custom field
         </button>
       </div>
     </header>
@@ -94,7 +94,7 @@
       <div class="empty-state" data-empty-state>
         <h3 class="empty-state__title">No custom fields yet</h3>
         <p class="empty-state__subtitle">
-          Click "Add Custom Field" to create your first custom field.
+          Click "Add custom field" to create your first custom field.
         </p>
       </div>
       
@@ -119,75 +119,64 @@
 </div>
 
 <!-- Add/Edit Field Modal -->
-<div class="modal" id="field-modal" style="display: none;">
-  <div class="modal__overlay" data-modal-close></div>
-  <div class="modal__content">
+<div class="modal" aria-labelledby="field-modal-title" aria-modal="true" role="dialog" id="field-modal" hidden>
+  <form id="field-form" class="modal__panel" data-field-form>
     <header class="modal__header">
-      <h2 class="modal__title" data-modal-title>Add Custom Field</h2>
-      <button type="button" class="modal__close" data-modal-close aria-label="Close">
-        <svg viewBox="0 0 24 24" width="24" height="24">
-          <path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-        </svg>
-      </button>
+      <h2 id="field-modal-title" class="modal__title" data-modal-title>Add custom field</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
-    <form id="field-form" data-field-form>
-      <div class="modal__body">
-        <div class="form-group">
-          <label for="field-name" class="form-label">Field Name</label>
-          <input
-            type="text"
-            id="field-name"
-            name="name"
-            class="input"
-            required
-            maxlength="255"
-          />
-        </div>
-        
-        <div class="form-group">
-          <label for="field-display-name" class="form-label">Display Name <span class="form-label__hint">(optional — shown in table column header)</span></label>
-          <input
-            type="text"
-            id="field-display-name"
-            name="display_name"
-            class="input"
-            maxlength="255"
-            placeholder="Leave blank to use Field Name"
-          />
-        </div>
-        
-        <div class="form-group">
-          <label for="field-type" class="form-label">Field Type</label>
-          <select id="field-type" name="field_type" class="input" required>
-            <option value="">Select a type</option>
-            <option value="text">Text</option>
-            <option value="textarea">Multi-line text</option>
-            <option value="image">Image (URL)</option>
-            <option value="checkbox">Checkbox</option>
-            <option value="url">URL</option>
-            <option value="date">Date</option>
-          </select>
-        </div>
-        
-        <div class="form-group">
-          <label for="field-order" class="form-label">Display Order</label>
-          <input
-            type="number"
-            id="field-order"
-            name="display_order"
-            class="input"
-            min="0"
-            value="0"
-          />
-        </div>
+    <div class="modal__body">
+      <div class="form-field">
+        <label for="field-name" class="form-label">Name</label>
+        <input
+          type="text"
+          id="field-name"
+          name="name"
+          class="form-input"
+          required
+          maxlength="255"
+        />
       </div>
-      
-      <footer class="modal__footer">
-        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
-        <button type="submit" class="button button--primary">Save Field</button>
-      </footer>
-    </form>
-  </div>
+      <div class="form-field">
+        <label for="field-display-name" class="form-label">Heading <span class="form-label__optional">optional</span></label>
+        <input
+          type="text"
+          id="field-display-name"
+          name="display_name"
+          class="form-input"
+          maxlength="255"
+          placeholder="Shown as the column heading"
+        />
+      </div>
+      <div class="form-field">
+        <label for="field-type" class="form-label">Type</label>
+        <select id="field-type" name="field_type" class="form-input" required>
+          <option value="">Select a type</option>
+          <option value="text">Text</option>
+          <option value="textarea">Multi-line text</option>
+          <option value="image">Image (URL)</option>
+          <option value="checkbox">Checkbox</option>
+          <option value="url">URL</option>
+          <option value="date">Date</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="field-order" class="form-label">Order</label>
+        <input
+          type="number"
+          id="field-order"
+          name="display_order"
+          class="form-input"
+          min="0"
+          value="0"
+        />
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save field</button>
+    </footer>
+  </form>
 </div>
 
 {% include "partials/csrf.html" %}

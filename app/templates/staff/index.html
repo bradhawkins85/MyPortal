@@ -239,7 +239,7 @@
       <p class="card__subtitle">Showing {{ '{:,}'.format(staff_paging.first) }}–{{ '{:,}'.format(staff_paging.last) }} of {{ '{:,}'.format(staff_paging.total) }} staff{% if staff_filters.q %} matching “{{ staff_filters.q }}”{% endif %}.</p>
     {% endif %}
     <div class="table-wrapper">
-      <table class="table" id="staff-table" data-table data-table-id="staff" data-table-server-side>
+      <table class="table table--stack-mobile" id="staff-table" data-table data-table-id="staff" data-table-server-side>
         <thead>
           <tr>
             <th scope="col" data-column="first-name" data-mobile-priority="essential" {{ sort_state("first-name", staff_sort) }}>{{ sort_header("First name", "first-name", staff_sort) }}</th>
@@ -296,13 +296,19 @@
               {% endif %}
               <td data-label="Onboarding Workflow" data-column="onboarding-workflow">
                 {% set workflow = member.workflow_status or {} %}
+                {% set staff_state_variants = {
+                  'completed': 'success', 'complete': 'success', 'approved': 'success',
+                  'failed': 'danger', 'denied': 'danger', 'rejected': 'danger', 'cancelled': 'neutral',
+                  'requested': 'warning', 'pending': 'warning', 'awaiting_approval': 'warning',
+                  'waiting_external': 'warning', 'paused_license_unavailable': 'warning',
+                } %}
                 {% set workflow_state = workflow.get('state') or member.onboarding_status or 'requested' %}
                 {% if workflow.get('direction') %}
-                  <span class="status-pill status-pill--{{ workflow.get('direction')|replace('_', '-') }}">{{ workflow.get('direction')|replace('_', ' ')|title }}</span>
+                  <span class="status status--neutral">{{ workflow.get('direction')|replace('_', ' ')|title }}</span>
                 {% endif %}
-                <span class="status-pill status-pill--{{ workflow_state|replace('_', '-') }}">{{ workflow_state|replace('_', ' ')|title }}</span>
+                <span class="status status--{{ staff_state_variants.get(workflow_state | replace('offboarding_', ''), 'info') }}">{{ workflow_state|replace('_', ' ')|title }}</span>
                 {% if member.approval_status %}
-                  <span class="status-pill status-pill--{{ member.approval_status|replace('_', '-') }}">{{ member.approval_status|replace('_', ' ')|title }}</span>
+                  <span class="status status--{{ staff_state_variants.get(member.approval_status, 'info') }}">{{ member.approval_status|replace('_', ' ')|title }}</span>
                 {% endif %}
                 {% if workflow.get('current_step') %}
                   <div class="text-muted text-small">Step: {{ workflow.get('current_step')|replace('_', ' ')|title }}</div>
@@ -319,7 +325,7 @@
                   {% endif %}
                 {% endif %}
                 {% if member.account_action == 'Offboard Requested' %}
-                  <span class="status-pill status-pill--pending">Offboarding Pending</span>
+                  <span class="status status--warning">Offboarding Pending</span>
                   {% if member.requested_at %}
                     <div class="text-muted text-small">Requested for {{ local_time(member.requested_at) }}</div>
                   {% endif %}
@@ -1053,13 +1059,13 @@
 } | tojson }}</script>
 <script type="application/json" id="active-staff-for-offboarding">{{ active_staff_for_offboarding | tojson }}</script>
 
-<div class="modal" id="m365-password-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="m365-password-modal-title" id="m365-password-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content" role="document">
     <button type="button" class="modal__close" data-modal-close>
       <span class="visually-hidden">Close password modal</span>
       &times;
     </button>
-    <h2 class="modal__title">New O365 Password</h2>
+    <h2 id="m365-password-modal-title" class="modal__title">New O365 Password</h2>
     <p class="form-help">Copy this password and share it securely with the user. It will not be shown again.</p>
     <div class="form-field">
       <label class="form-label" for="m365-new-password">New password</label>

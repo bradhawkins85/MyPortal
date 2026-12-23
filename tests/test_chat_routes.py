@@ -132,7 +132,9 @@ def test_chat_index_template_exposes_close_chat_row_action():
 
     assert 'class="button button--sm button--danger btn-close-chat"' in source
     assert "room.created_by_user_id == current_user_id" in source
-    assert "fetch(`/api/chat/rooms/${roomId}/close`" in source
+    script = __import__('pathlib').Path('app/static/js/chat_list.js').read_text()
+    assert "js/chat_list.js" in source
+    assert "fetch(`/api/chat/rooms/${roomId}/close`" in script
 
 
 def test_chat_room_list_query_includes_device_company_console_user_metadata():

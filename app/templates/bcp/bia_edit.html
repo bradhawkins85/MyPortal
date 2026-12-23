@@ -1,60 +1,42 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
 
+{% block title %}{{ 'Edit' if activity else 'Add' }} critical activity{% endblock %}
+{% block header_title %}<span class="header__title-text">{{ 'Edit' if activity else 'Add' }} critical activity</span>{% endblock %}
 
-{% block header_title %}BCP — Edit BIA{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to impact analysis", "type": "link", "href": "/bcp/bia"},
+] %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <!-- Success/Error Messages -->
-  <!-- Page Header -->
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">{{ 'Edit' if activity else 'Add' }} Critical Activity</h1>
-      <p class="page-description">Document critical business activities and their impact</p>
+<div class="bcp-page">
+  <p class="bcp-intro">Describe the activity and what happens if it stops.</p>
+  <section class="card card--panel">
+    <div class="card__header">
+      <h2 class="card__title">Activity details</h2>
     </div>
-    <div class="page-actions">
-      <a href="/bcp/bia" class="btn btn-secondary">Back to BIA</a>
-    </div>
-  </div>
-
-  <!-- Edit Form -->
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Activity Details</h2>
-    </div>
-    <div class="card-body">
+    <div class="card__body">
       <form method="post" action="{{ '/bcp/bia/' + (activity.id|string) + '/update' if activity else '/bcp/bia' }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% include "partials/csrf.html" %}
         
-        <!-- Basic Information -->
         <div class="form-section">
-          <h3 class="form-section-title">Basic Information</h3>
+          <h3 class="form-section-title">Basic information</h3>
           
-          <div class="form-group">
-            <label for="name" class="form-label required">Activity Name</label>
-            <input
-              type="text"
-              id="name"
-              name="name" 
-              class="form-input" 
-              value="{{ activity.name if activity else '' }}" 
-              placeholder="e.g., Email Services, Payroll Processing" 
-              required
-            >
+          <div class="form-field">
+            <label for="name" class="form-label">Activity name</label>
+            <input type="text" id="name" name="name" class="form-input" value="{{ activity.name if activity else '' }}" placeholder="e.g., Email Services, Payroll Processing" required>
           </div>
 
-          <div class="form-group">
+          <div class="form-field">
             <label for="description" class="form-label">Description</label>
-            <textarea 
-              id="description" 
-              name="description" 
-              class="form-input" 
-              rows="3" 
-              placeholder="Brief description of this critical activity"
-            >{{ activity.description if activity else '' }}</textarea>
+            <textarea id="description" name="description" class="form-input" rows="3" placeholder="Brief description of this critical activity">{{ activity.description if activity else '' }}</textarea>
           </div>
 
           <div class="form-row">
-            <div class="form-group">
+            <div class="form-field">
               <label for="priority" class="form-label">Priority</label>
               <select id="priority" name="priority" class="form-input">
                 <option value="">Select priority...</option>
@@ -64,24 +46,15 @@
               </select>
             </div>
 
-            <div class="form-group">
-              <label for="importance" class="form-label">Importance Rating (1-5)</label>
-              <input 
-                type="number" 
-                id="importance" 
-                name="importance" 
-                class="form-input" 
-                min="1" 
-                max="5" 
-                value="{{ activity.importance if activity and activity.importance else '' }}"
-                placeholder="1 = most important, 5 = least important"
-              >
-              <small class="form-hint">Rate 1-5, where 1 is most important</small>
+            <div class="form-field">
+              <label for="importance" class="form-label">Importance rating (1-5)</label>
+              <input type="number" id="importance" name="importance" class="form-input" min="1" max="5" value="{{ activity.importance if activity and activity.importance else '' }}" placeholder="1 = most important, 5 = least important">
+              <small class="form-help">Rate 1-5, where 1 is most important</small>
             </div>
           </div>
 
-          <div class="form-group">
-            <label for="supplier_dependency" class="form-label">Dependency on Outside Supply</label>
+          <div class="form-field">
+            <label for="supplier_dependency" class="form-label">Dependency on outside supply</label>
             <select id="supplier_dependency" name="supplier_dependency" class="form-input">
               <option value="">Select dependency level...</option>
               <option value="None" {% if activity and activity.supplier_dependency == 'None' %}selected{% endif %}>None</option>
@@ -91,130 +64,66 @@
             </select>
           </div>
 
-          <div class="form-group">
-            <label for="notes" class="form-label">Additional Notes</label>
-            <textarea 
-              id="notes" 
-              name="notes" 
-              class="form-input" 
-              rows="3" 
-              placeholder="Any additional notes about this activity"
-            >{{ activity.notes if activity else '' }}</textarea>
+          <div class="form-field">
+            <label for="notes" class="form-label">Additional notes</label>
+            <textarea id="notes" name="notes" class="form-input" rows="3" placeholder="Any additional notes about this activity">{{ activity.notes if activity else '' }}</textarea>
           </div>
         </div>
 
-        <!-- Impact Assessment -->
         <div class="form-section">
-          <h3 class="form-section-title">Impact Assessment</h3>
+          <h3 class="form-section-title">Impact assessment</h3>
           <p class="form-section-description">Document the potential losses if this activity becomes unavailable</p>
 
-          <div class="form-group">
-            <label for="rto_hours" class="form-label">Recovery Time Objective (RTO)</label>
-            <input 
-              type="number" 
-              id="rto_hours" 
-              name="rto_hours" 
-              class="form-input" 
-              min="0" 
-              value="{{ activity.impact.rto_hours if activity and activity.impact and activity.impact.rto_hours is not none else '' }}"
-              placeholder="Maximum acceptable downtime in hours"
-            >
-            <small class="form-hint">Enter hours (e.g., 24 for 1 day, 168 for 1 week)</small>
+          <div class="form-field">
+            <label for="rto_hours" class="form-label">Recovery time objective (RTO)</label>
+            <input type="number" id="rto_hours" name="rto_hours" class="form-input" min="0" value="{{ activity.impact.rto_hours if activity and activity.impact and activity.impact.rto_hours is not none else '' }}" placeholder="Maximum acceptable downtime in hours">
+            <small class="form-help">Enter hours (e.g., 24 for 1 day, 168 for 1 week)</small>
           </div>
 
-          <div class="form-group">
-            <label for="losses_financial" class="form-label">Financial Impact (Revenue Loss)</label>
-            <textarea 
-              id="losses_financial" 
-              name="losses_financial" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Describe potential revenue loss if this activity is unavailable"
-            >{{ activity.impact.losses_financial if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_financial" class="form-label">Financial impact (revenue loss)</label>
+            <textarea id="losses_financial" name="losses_financial" class="form-input" rows="2" placeholder="Describe potential revenue loss if this activity is unavailable">{{ activity.impact.losses_financial if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="losses_increased_costs" class="form-label">Increased Costs</label>
-            <textarea 
-              id="losses_increased_costs" 
-              name="losses_increased_costs" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Additional costs incurred during disruption"
-            >{{ activity.impact.losses_increased_costs if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_increased_costs" class="form-label">Increased costs</label>
+            <textarea id="losses_increased_costs" name="losses_increased_costs" class="form-input" rows="2" placeholder="Additional costs incurred during disruption">{{ activity.impact.losses_increased_costs if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="losses_staffing" class="form-label">Staffing Impact</label>
-            <textarea 
-              id="losses_staffing" 
-              name="losses_staffing" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Impact on staff productivity, workload, or availability"
-            >{{ activity.impact.losses_staffing if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_staffing" class="form-label">Staffing impact</label>
+            <textarea id="losses_staffing" name="losses_staffing" class="form-input" rows="2" placeholder="Impact on staff productivity, workload, or availability">{{ activity.impact.losses_staffing if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="losses_product_service" class="form-label">Product/Service Delivery Impact</label>
-            <textarea 
-              id="losses_product_service" 
-              name="losses_product_service" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Impact on ability to deliver products or services"
-            >{{ activity.impact.losses_product_service if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_product_service" class="form-label">Product/service delivery impact</label>
+            <textarea id="losses_product_service" name="losses_product_service" class="form-input" rows="2" placeholder="Impact on ability to deliver products or services">{{ activity.impact.losses_product_service if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="losses_reputation" class="form-label">Reputation & Goodwill Impact</label>
-            <textarea 
-              id="losses_reputation" 
-              name="losses_reputation" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Impact on reputation, customer satisfaction, brand value"
-            >{{ activity.impact.losses_reputation if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_reputation" class="form-label">Reputation & goodwill impact</label>
+            <textarea id="losses_reputation" name="losses_reputation" class="form-input" rows="2" placeholder="Impact on reputation, customer satisfaction, brand value">{{ activity.impact.losses_reputation if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="fines" class="form-label">Fines & Penalties</label>
-            <textarea 
-              id="fines" 
-              name="fines" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Potential regulatory fines, contractual penalties"
-            >{{ activity.impact.fines if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="fines" class="form-label">Fines & penalties</label>
+            <textarea id="fines" name="fines" class="form-input" rows="2" placeholder="Potential regulatory fines, contractual penalties">{{ activity.impact.fines if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="legal_liability" class="form-label">Legal Liability / Public Harm</label>
-            <textarea 
-              id="legal_liability" 
-              name="legal_liability" 
-              class="form-input" 
-              rows="2" 
-              placeholder="Potential legal liability or public safety concerns"
-            >{{ activity.impact.legal_liability if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="legal_liability" class="form-label">Legal liability / public harm</label>
+            <textarea id="legal_liability" name="legal_liability" class="form-input" rows="2" placeholder="Potential legal liability or public safety concerns">{{ activity.impact.legal_liability if activity and activity.impact else '' }}</textarea>
           </div>
 
-          <div class="form-group">
-            <label for="losses_comments" class="form-label">Additional Impact Comments</label>
-            <textarea 
-              id="losses_comments" 
-              name="losses_comments" 
-              class="form-input" 
-              rows="3" 
-              placeholder="Any additional comments about impacts"
-            >{{ activity.impact.losses_comments if activity and activity.impact else '' }}</textarea>
+          <div class="form-field">
+            <label for="losses_comments" class="form-label">Additional impact comments</label>
+            <textarea id="losses_comments" name="losses_comments" class="form-input" rows="3" placeholder="Any additional comments about impacts">{{ activity.impact.losses_comments if activity and activity.impact else '' }}</textarea>
           </div>
         </div>
 
-        <!-- Form Actions -->
         <div class="form-actions">
-          <a href="/bcp/bia" class="btn btn-secondary">Cancel</a>
-          <button type="submit" class="btn btn-primary">
+          <a href="/bcp/bia" class="button button--ghost">Cancel</a>
+          <button type="submit" class="button button--primary">
             {{ 'Update Activity' if activity else 'Create Activity' }}
           </button>
         </div>

@@ -14,6 +14,20 @@
     input.addEventListener('change', () => { if (input.form) input.form.requestSubmit(); });
   });
 
+  // Say so when the board's time zone isn't the one this computer uses.
+  document.querySelectorAll('[data-sch-zone]').forEach((note) => {
+    try {
+      const at = new Date(note.dataset.schZoneDay);
+      const clock = (timeZone) => new Intl.DateTimeFormat('en-GB', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(at);
+      const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!local || clock(note.dataset.schZone) === clock(local)) return;
+      note.querySelector('[data-sch-zone-local]').textContent = local.replaceAll('_', ' ');
+      note.hidden = false;
+    } catch (error) {
+      // An unknown time zone name: leave the note hidden.
+    }
+  });
+
   // Copy buttons (the Google redirect URI on the settings card).
   document.querySelectorAll('[data-sch-copy]').forEach((button) => {
     const source = document.getElementById(button.getAttribute('data-sch-copy'));
@@ -235,14 +249,14 @@
       const result = await postMove(block.getAttribute('data-sch-move'), body);
       if (!result.ok) {
         say(errorText(result.data));
-        window.alert(errorText(result.data));
+        window.MyPortalUI.notify(errorText(result.data), 'error', { afterReload: true });
         window.location.reload();
         return;
       }
       say('Moved to ' + (result.data && result.data.when ? result.data.when : body.start_time) + '.');
       window.location.reload();
     } catch (error) {
-      window.alert('The appointment could not be moved. Check your connection and try again.');
+      window.MyPortalUI.notify('The appointment could not be moved. Check your connection and try again.', 'error', { afterReload: true });
       window.location.reload();
     }
   }

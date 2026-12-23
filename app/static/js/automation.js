@@ -1370,11 +1370,11 @@
             JSON.parse(jsonPayload);
             description = jsonPayload;
           } catch (error) {
-            alert('Invalid JSON payload. Please check your JSON syntax.');
+            window.MyPortalUI.notify('Invalid JSON payload. Please check your JSON syntax.');
             return;
           }
         } else {
-          alert('Enter a subject for the ticket this task creates.');
+          window.MyPortalUI.notify('Enter a subject for the ticket this task creates.');
           return;
         }
       }
@@ -1397,25 +1397,25 @@
       } else {
         const parsedCompanyId = Number(companyIdValue);
         if (Number.isNaN(parsedCompanyId)) {
-          alert('Company selection is invalid.');
+          window.MyPortalUI.notify('Company selection is invalid.');
           return;
         }
         payload.companyId = parsedCompanyId;
       }
       if (!payload.name || !payload.command || !payload.cron) {
-        alert('Name, command, and cron schedule are required.');
+        window.MyPortalUI.notify('Name, command, and cron schedule are required.');
         return;
       }
       if (Number.isNaN(payload.maxRetries) || payload.maxRetries < 0) {
-        alert('Max retries must be zero or a positive number.');
+        window.MyPortalUI.notify('Max retries must be zero or a positive number.');
         return;
       }
       if (Number.isNaN(payload.retryBackoffSeconds) || payload.retryBackoffSeconds < 30) {
-        alert('Retry backoff must be at least 30 seconds.');
+        window.MyPortalUI.notify('Retry backoff must be at least 30 seconds.');
         return;
       }
       if (payload.companyId !== null && Number.isNaN(payload.companyId)) {
-        alert('Company ID must be a number.');
+        window.MyPortalUI.notify('Company ID must be a number.');
         return;
       }
       const method = taskId ? 'PUT' : 'POST';
@@ -1425,7 +1425,7 @@
         saveTaskFilter();
         window.location.reload();
       } catch (error) {
-        alert(`Unable to save task: ${error.message}`);
+        window.MyPortalUI.notify(`Unable to save task: ${error.message}`);
       }
     });
 
@@ -1468,7 +1468,7 @@
           deleteButton.disabled = false;
           const details =
             error instanceof Error && error.message ? error.message : 'Unable to delete task.';
-          alert(`Unable to delete task: ${details}`);
+          window.MyPortalUI.notify(`Unable to delete task: ${details}`);
         }
       });
     }
@@ -1589,7 +1589,7 @@
       const selectedCompanies = form.querySelectorAll('input[name="companyIds"]:checked');
       if (selectedCompanies.length < 1) {
         event.preventDefault();
-        window.alert('Select at least one active company.');
+        window.MyPortalUI.notify('Select at least one active company.');
         return;
       }
       if (commandField && commandField.value === 'create_scheduled_ticket' && jsonPayloadInput) {
@@ -1597,7 +1597,7 @@
           JSON.parse(jsonPayloadInput.value || '');
         } catch (error) {
           event.preventDefault();
-          window.alert('Invalid JSON payload. Please check your JSON syntax.');
+          window.MyPortalUI.notify('Invalid JSON payload. Please check your JSON syntax.');
         }
       }
     });
@@ -2314,7 +2314,12 @@
       button.addEventListener('click', async () => {
         const automationId = button.getAttribute('data-automation-id');
         const automationName = button.getAttribute('data-automation-name') || `#${automationId}`;
-        const ticketNumber = window.prompt(`Enter a ticket number to test "${automationName}" against:`);
+        const ticketNumber = await window.MyPortalUI.ask({
+          title: `Test ${automationName}`,
+          label: 'Ticket number',
+          help: 'First we check whether the automation applies. Nothing runs until you agree.',
+          confirmLabel: 'Check ticket',
+        });
         if (!ticketNumber || !ticketNumber.trim()) return;
 
         async function runTest(apply) {
@@ -2335,15 +2340,15 @@
           const evaluation = await runTest(false);
           const ticketLabel = evaluation.ticket?.ticket_number || evaluation.ticket?.id || ticketNumber.trim();
           if (!evaluation.applies) {
-            window.alert(`Automation does not apply to ticket #${ticketLabel}.\n\n${evaluation.reason || 'The filters did not match.'}`);
+            window.MyPortalUI.notify(`This automation doesn't apply to ticket #${ticketLabel}. ${evaluation.reason || 'The filters did not match.'}`, 'info');
             return;
           }
           const shouldApply = window.confirm(`Automation applies to ticket #${ticketLabel}. Run/apply this automation immediately?`);
           if (!shouldApply) return;
           const applied = await runTest(true);
-          window.alert(`Automation test ${applied.status || 'completed'} for ticket #${ticketLabel}.`);
+          window.MyPortalUI.notify(`Automation test ${applied.status || 'completed'} for ticket #${ticketLabel}.`, 'success');
         } catch (error) {
-          window.alert(`Unable to test automation: ${error.message}`);
+          window.MyPortalUI.notify(`Unable to test automation: ${error.message}`);
         }
       });
     });

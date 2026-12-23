@@ -73,4 +73,7 @@ async def test_a_ticket_draft_reads_its_calls_but_not_people_who_opted_out(world
 def test_the_calls_page_offers_it():
     paths = {route.path for router in PACK.routers for route in router.routes}
     assert "/admin/call-recordings/{recording_id:int}/kb-draft" in paths
-    assert "draftArticle(${rec.id})" in open("app/templates/admin/call_recordings.html", encoding="utf-8").read()
+    template = open("app/templates/admin/call_recordings.html", encoding="utf-8").read()
+    assert 'id="call-kb-draft-form"' in template
+    script = open("app/static/js/call_recordings.js", encoding="utf-8").read()
+    assert 'data-rec-action="draftArticle"' in script

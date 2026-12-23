@@ -72,7 +72,7 @@
     {# Assignments table #}
     <div class="card card--panel">
       <div class="table-wrapper">
-        <table class="table compliance-checks-table" id="checks-table">
+        <table class="table compliance-checks-table table--stack-mobile" id="checks-table">
           <thead>
             <tr>
               <th scope="col" style="width:12%">Category</th>
@@ -182,179 +182,46 @@
 
 {# Assign check modal #}
 {% if can_manage %}
-<dialog class="modal" id="assign-modal" aria-labelledby="assign-modal-title">
-  <div class="modal__inner">
+<div class="modal" id="assign-modal" role="dialog" aria-modal="true" aria-labelledby="assign-modal-title" hidden>
+  <form id="assign-form" class="modal__panel">
     <header class="modal__header">
       <h2 class="modal__title" id="assign-modal-title">Assign a compliance check</h2>
-      <button type="button" class="modal__close" aria-label="Close" id="assign-modal-close">&times;</button>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
     <div class="modal__body">
-      <form id="assign-form" class="form">
-        <div class="form-group">
-          <label class="form-label" for="assign-category">Category</label>
-          <select class="form-input" id="assign-category" name="category_id">
-            <option value="">— all categories —</option>
-            {% for cat in categories %}
-            <option value="{{ cat.id }}">{{ cat.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="assign-check">Check</label>
-          <select class="form-input" id="assign-check" name="check_id" required>
-            <option value="">Select a check…</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="assign-notes">Notes (optional)</label>
-          <textarea class="form-input" id="assign-notes" name="notes" rows="3"></textarea>
-        </div>
-        <div class="form__actions">
-          <button type="submit" class="button button--primary">Assign</button>
-          <button type="button" class="button button--ghost" id="assign-cancel">Cancel</button>
-        </div>
-      </form>
+      <div class="form-field">
+        <label class="form-label" for="assign-category">Category</label>
+        <select class="form-input" id="assign-category" name="category_id">
+          <option value="">— all categories —</option>
+          {% for cat in categories %}
+          <option value="{{ cat.id }}">{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="assign-check">Check</label>
+        <select class="form-input" id="assign-check" name="check_id" required>
+          <option value="">Select a check…</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="assign-notes">Notes <span class="form-label__optional">optional</span></label>
+        <textarea class="form-input" id="assign-notes" name="notes" rows="3"></textarea>
+      </div>
       <div id="assign-bulk-section" style="display:none">
-        <hr class="divider"/>
-        <p>Or assign <strong>all active checks</strong> from a category at once:</p>
-        <button type="button" class="button button--secondary" id="bulk-assign-btn">Bulk assign selected category</button>
+      <hr class="divider"/>
+      <p>Or assign <strong>all active checks</strong> from a category at once:</p>
+      <button type="button" class="button button--secondary" id="bulk-assign-btn">Bulk assign selected category</button>
       </div>
     </div>
-  </div>
-</dialog>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Assign</button>
+    </footer>
+  </form>
+</div>
 {% endif %}
 
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-  const companyId = {{ (company.id if company else None) | tojson }};
-  const csrfToken = getCsrfToken();
-
-  // ---- Filtering ----
-  const categoryFilter = document.getElementById('category-filter');
-  const statusFilter = document.getElementById('status-filter');
-  const textFilter = document.getElementById('text-filter');
-
-  function applyFilters() {
-    const cat = categoryFilter?.value.toLowerCase() || '';
-    const st = statusFilter?.value.toLowerCase() || '';
-    const txt = textFilter?.value.toLowerCase() || '';
-    document.querySelectorAll('#checks-table tbody tr[data-status]').forEach(row => {
-      const matchCat = !cat || row.dataset.category?.toLowerCase() === cat;
-      const matchSt = !st || row.dataset.status === st;
-      const matchTxt = !txt || (row.dataset.search || '').includes(txt);
-      row.style.display = matchCat && matchSt && matchTxt ? '' : 'none';
-    });
-  }
-
-  categoryFilter?.addEventListener('change', applyFilters);
-  statusFilter?.addEventListener('change', applyFilters);
-  textFilter?.addEventListener('input', applyFilters);
-
-  // ---- Assign modal ----
-  const modal = document.getElementById('assign-modal');
-  const openBtn = document.getElementById('assign-check-btn');
-  const closeBtn = document.getElementById('assign-modal-close');
-  const cancelBtn = document.getElementById('assign-cancel');
-  const assignCategorySelect = document.getElementById('assign-category');
-  const assignCheckSelect = document.getElementById('assign-check');
-  const bulkSection = document.getElementById('assign-bulk-section');
-  const bulkBtn = document.getElementById('bulk-assign-btn');
-
-  if (openBtn && modal) {
-    openBtn.addEventListener('click', () => modal.showModal());
-  }
-  closeBtn?.addEventListener('click', () => modal?.close());
-  cancelBtn?.addEventListener('click', () => modal?.close());
-
-  // Populate checks when category changes
-  assignCategorySelect?.addEventListener('change', async () => {
-    const catId = assignCategorySelect.value;
-    assignCheckSelect.innerHTML = '<option value="">Loading…</option>';
-    const url = `/api/compliance-checks/checks${catId ? `?category_id=${catId}&is_active=true` : '?is_active=true'}`;
-    try {
-      const resp = await fetch(url);
-      const checks = await resp.json();
-      assignCheckSelect.innerHTML = '<option value="">Select a check…</option>' +
-        checks.map(c => `<option value="${c.id}">${c.code} – ${c.title}</option>`).join('');
-    } catch {
-      assignCheckSelect.innerHTML = '<option value="">Failed to load</option>';
-    }
-    if (bulkSection) bulkSection.style.display = catId ? '' : 'none';
-  });
-
-  // Submit single assignment
-  document.getElementById('assign-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const checkId = parseInt(assignCheckSelect.value);
-    if (!checkId || !companyId) return;
-    try {
-      const resp = await fetch(`/api/compliance-checks/companies/${companyId}/assignments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({
-          check_id: checkId,
-          notes: document.getElementById('assign-notes')?.value || null,
-        }),
-      });
-      if (resp.ok) {
-        window.location.reload();
-      } else {
-        const data = await resp.json();
-        alert(data.detail || 'Failed to assign check');
-      }
-    } catch {
-      alert('Failed to assign check');
-    }
-  });
-
-  // Bulk assign by category
-  bulkBtn?.addEventListener('click', async () => {
-    const catId = parseInt(assignCategorySelect?.value);
-    if (!catId || !companyId) { alert('Select a category first'); return; }
-    try {
-      const resp = await fetch(`/api/compliance-checks/companies/${companyId}/assignments/bulk-by-category`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ category_id: catId }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        alert(`${data.created_count} check(s) assigned.`);
-        window.location.reload();
-      } else {
-        alert('Bulk assignment failed');
-      }
-    } catch {
-      alert('Bulk assignment failed');
-    }
-  });
-
-  // ---- Delete assignment ----
-  document.querySelectorAll('.delete-assignment-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const title = btn.dataset.checkTitle || 'this check';
-      if (!confirm(`Delete assignment for "${title}"? This cannot be undone.`)) return;
-      const assignmentId = btn.dataset.assignmentId;
-      try {
-        const resp = await fetch(`/api/compliance-checks/companies/${companyId}/assignments/${assignmentId}`, {
-          method: 'DELETE',
-          headers: { 'X-CSRF-Token': csrfToken },
-        });
-        if (resp.ok || resp.status === 204) {
-          window.location.reload();
-        } else {
-          const data = await resp.json().catch(() => ({}));
-          alert(data.detail || 'Failed to delete assignment');
-        }
-      } catch {
-        alert('Failed to delete assignment');
-      }
-    });
-  });
-
-  function getCsrfToken() {
-    return document.cookie.split('; ').find(r => r.startsWith('myportal_session_csrf='))?.split('=')[1] || '';
-  }
-});
-</script>
+<script id="compliance-checks-data" type="application/json">{"companyId": {{ (company.id if company else None) | tojson }}}</script>
+<script src="{{ static_url('/static/js/compliance_checks.js') }}"></script>
 {% endblock %}
