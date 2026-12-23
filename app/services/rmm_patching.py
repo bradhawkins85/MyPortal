@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
 from loguru import logger
 from app.repositories import rmm as rmm_repo, rmm_automation as automation_repo, rmm_patching as repo
@@ -387,6 +387,15 @@ async def queue(agent: Mapping[str, Any], policies: list[dict[str, Any]], select
     return run_id
 
 
+# Checks for one-off jobs planned by other modules, by the key that marks their plans.
+_JOB_CHECKS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], Awaitable[bool]]] = {}
+
+
+def register_job_check(key: str, check: Callable[[Mapping[str, Any], Mapping[str, Any]], Awaitable[bool]]) -> None:
+    """Have ``check`` decide at dispatch whether plans holding ``key`` still apply."""
+    _JOB_CHECKS[key] = check
+
+
 async def job_is_current(agent: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
     """Re-evaluate inventory, scopes and revisions immediately before dispatch."""
     try:
@@ -395,6 +404,9 @@ async def job_is_current(agent: Mapping[str, Any], job: Mapping[str, Any]) -> bo
             return chosen_updates_current(agent, config)
         if "manual_apps" in config:
             return manual_apps_current(agent, config)
+        for key, check in _JOB_CHECKS.items():
+            if key in config:
+                return await check(agent, config)
         if "manual_upgrade" in config:
             from app.services import rmm_software_updates
             from app.services.chocolatey_catalog import CatalogUnavailable

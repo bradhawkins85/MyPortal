@@ -15,7 +15,8 @@ from the US National Vulnerability Database (NVD) and CISA's *Known Exploited Vu
   listed. Open a card to see each CVE with its CVSS score, a summary, a link to NVD, and for
   exploited ones CISA's required action. Exploited CVEs and ransomware use are flagged.
 - Search by app or CVE, or show only actively exploited, critical, or high-and-critical apps.
-- Each asset page has a **Vulnerabilities** section for that device.
+- Each asset page has a **Vulnerabilities** section for that device, where each app can be updated
+  straight away (see [Update now](#update-now-on-one-device)).
 - Super admins can choose **Actions ▾ > Every company** (`/rmm/vulnerabilities?scope=all`) to list
   vulnerable software across every company. Each card then names the companies affected and each
   device's company, and a **Companies affected** counter is added. You can create patch
@@ -46,6 +47,22 @@ card. **Accept risk** for a single CVE is beside that CVE inside the card.
   accepted, not open, and reopen when the exception is removed or expires.
 - Updating the app (for example from **Patch management**) resolves its findings when the device
   next reports its software.
+
+### Update now on one device
+
+On an asset's **Vulnerabilities** section, open an app's **⋯** menu and select **Update now** to
+queue a one-off patch job for that app on that device. It needs write access.
+
+- Desktop apps update from the company's enabled Chocolatey sources, including apps Chocolatey did
+  not install. Microsoft Store apps update through the Store.
+- The job waits its turn with the device's other scripts, runs even if a restart is pending, and
+  never restarts the device. Installer checksums are always checked. Follow it in the asset's
+  Scripts run history.
+- The job is cancelled if the app no longer has known vulnerabilities, or has been removed, by the
+  time the device collects it.
+- You are told why if an app can't be updated: no Chocolatey package is known (use **Create patch
+  policy** to choose one), it is installed more than once, or it is installed for one user only.
+  On devices that aren't running Windows, **Update now** is unavailable.
 
 ## What is and isn't covered
 

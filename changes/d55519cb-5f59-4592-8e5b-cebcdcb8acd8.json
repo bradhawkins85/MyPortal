@@ -1,0 +1,7 @@
+{
+  "guid": "d55519cb-5f59-4592-8e5b-cebcdcb8acd8",
+  "occurred_at": "2026-12-23T05:28Z",
+  "change_type": "Feature",
+  "summary": "Each app in an asset's Vulnerabilities section now has a \u22ef menu with Update now, which queues a one-off patch job for that app on the device.",
+  "content_hash": "920c1c1ee0169b15e3e52976b4da34b378db6e941c11bb4605d9d79cf64eaa7b"
+}
