@@ -217,8 +217,17 @@ Session secrets are configured via the `SESSION_SECRET` environment variable.
 
 Authentication endpoints are protected by rate limiting to prevent brute force attacks:
 
-- Failed login attempts are tracked per IP address
-- Excessive failures trigger temporary blocks
+- **Per address:** five sign-in attempts per email and IP address every five minutes.
+- **Per account:** ten wrong passwords or authenticator codes from any addresses lock password sign-in for
+  15 minutes. Each further lockout within a day lasts longer: 30 minutes, then an hour. The response is the
+  same as for a wrong password.
+- **Known browsers:** a browser that has signed in to the account before is counted separately, through the
+  signed `myportal_known_device` cookie (180 days). Someone guessing from elsewhere cannot lock the owner out
+  of it. The cookie never replaces a password or second factor.
+- **Ways back in:** a lockout never affects passkeys or Microsoft sign-in, and resetting the password ends it.
+- **Password checks while signed in:** changing the password and adding or removing authenticators and
+  passkeys ask for the current password. The fifth wrong one ends that session with `401`, recorded as
+  `auth.reauthentication.lock` in the audit log.
 - Can be enhanced with [Fail2ban integration](Fail2ban)
 
 ## Security Best Practices

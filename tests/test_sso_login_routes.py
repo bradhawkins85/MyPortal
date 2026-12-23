@@ -27,6 +27,7 @@ from app.services import m365 as m365_service
 from app.services import m365_oauth_transactions, sso_login, sso_policy
 from tests.conftest import reset_rate_limiters
 
+TOTP_COUNTER = "sso-totp:1"
 EXPIRED = "Your Microsoft sign-in session expired. Please try again."
 MS_FAILED = "Microsoft sign-in was cancelled or failed. Please try again."
 SESSION_COOKIE = session_manager.session_cookie_name
@@ -647,18 +648,27 @@ def test_totp_wrong_code_counts_toward_lockout(client, stubs):
     assert _flash(r) == {
         "message": "Invalid authenticator code. Start Microsoft sign-in again.", "variant": "error"
     }
-    assert stubs.counts.get("account:a@contoso.com") == 1
+    assert stubs.counts.get(TOTP_COUNTER) == 1
+    assert "account:a@contoso.com" not in stubs.counts
     assert stubs.sessions_created == []
     assert stubs.transactions == {}
 
 
 def test_totp_locked_account_refused(client, stubs):
     token = _totp_flow(client, stubs)
-    stubs.counts["account:a@contoso.com"] = auth_routes.ACCOUNT_LOCKOUT_ATTEMPTS
+    stubs.counts[TOTP_COUNTER] = auth_routes.ACCOUNT_LOCKOUT_ATTEMPTS
     code = pyotp.TOTP(stubs.devices[0]["secret"]).now()
     r = client.post("/auth/microsoft/totp", data={"t": token, "code": code}, follow_redirects=False)
     assert r.headers["location"] == "/login"
     assert stubs.sessions_created == []
+
+
+def test_password_lockout_does_not_block_microsoft_sign_in(client, stubs):
+    token = _totp_flow(client, stubs)
+    stubs.counts["account:a@contoso.com"] = auth_routes.ACCOUNT_LOCKOUT_ATTEMPTS
+    code = pyotp.TOTP(stubs.devices[0]["secret"]).now()
+    client.post("/auth/microsoft/totp", data={"t": token, "code": code}, follow_redirects=False)
+    assert len(stubs.sessions_created) == 1
 
 
 def test_totp_requires_pending_cookie(client, stubs):

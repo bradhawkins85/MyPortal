@@ -65,6 +65,7 @@ from app.schemas.auth import (
     TOTPVerifyRequest,
 )
 from app.schemas.users import UserResponse
+from app.security import known_devices
 from app.security.flash import _safe_redirect_target, flash_redirect
 from app.security.oauth_state import oauth_state_serializer
 from app.security.passwords import get_dummy_password_hash, verify_password
@@ -89,7 +90,13 @@ SSO_RATE_LIMIT_ATTEMPTS = 30
 # Per-account failed sign-in limit, independent of the client address.
 ACCOUNT_LOCKOUT_WINDOW = 900  # 15 minutes
 ACCOUNT_LOCKOUT_ATTEMPTS = 10
+ACCOUNT_LOCKOUT_MAX_WINDOW = 3600  # 1 hour
+LOCKOUT_HISTORY_WINDOW = 86400  # 1 day
 _ACCOUNT_LOCKOUT_PREFIX = "account:"
+# Wrong passwords allowed when a signed-in user is asked for theirs again,
+# before that session is ended.
+REAUTHENTICATION_ATTEMPTS = 5
+REAUTHENTICATION_WINDOW = 86400  # 1 day
 # Microsoft 365 single sign-on.
 SSO_BINDING_COOKIE = "myportal_sso_binding"
 SSO_PENDING_COOKIE = "myportal_sso_pending"
@@ -122,14 +129,46 @@ def _account_lockout_identifier(email: str) -> str:
     return f"{_ACCOUNT_LOCKOUT_PREFIX}{str(email or '').strip().lower()}"
 
 
-async def _record_account_login_failure(account_identifier: str) -> None:
-    # register_login_attempt increments the counter; the limit it reports is
-    # enforced by the check at the start of the next sign-in.
-    await auth_repo.register_login_attempt(
-        account_identifier,
-        window_seconds=ACCOUNT_LOCKOUT_WINDOW,
-        max_attempts=ACCOUNT_LOCKOUT_ATTEMPTS,
+def _lockout_history_identifier(identifier: str) -> str:
+    return "lockouts:" + hashlib.sha256(identifier.encode("utf-8")).hexdigest()
+
+
+async def _lockout_window(identifier: str) -> int:
+    """Return how long failures count, and so how long a lockout lasts.
+
+    Each lockout within a day doubles it, so guessing slows down the longer it
+    goes on.
+    """
+    lockouts = await auth_repo.get_login_attempt_count(
+        _lockout_history_identifier(identifier), window_seconds=LOCKOUT_HISTORY_WINDOW
     )
+    return min(ACCOUNT_LOCKOUT_WINDOW * 2 ** max(lockouts - 1, 0), ACCOUNT_LOCKOUT_MAX_WINDOW)
+
+
+async def _is_locked_out(identifier: str) -> bool:
+    failures = await auth_repo.get_login_attempt_count(
+        identifier, window_seconds=await _lockout_window(identifier)
+    )
+    return failures >= ACCOUNT_LOCKOUT_ATTEMPTS
+
+
+async def _record_login_failure(identifier: str) -> None:
+    below_limit = await auth_repo.register_login_attempt(
+        identifier,
+        window_seconds=await _lockout_window(identifier),
+        max_attempts=ACCOUNT_LOCKOUT_ATTEMPTS - 1,
+    )
+    if not below_limit:
+        await auth_repo.register_login_attempt(
+            _lockout_history_identifier(identifier),
+            window_seconds=LOCKOUT_HISTORY_WINDOW,
+            max_attempts=1,
+        )
+
+
+async def _clear_login_failures(identifier: str) -> None:
+    await auth_repo.clear_login_attempts(identifier)
+    await auth_repo.clear_login_attempts(_lockout_history_identifier(identifier))
 
 
 def _totp_qr_code_data_uri(provisioning_uri: str) -> str:
@@ -430,10 +469,52 @@ def _get_passkey_credential_id(credential: dict[str, Any]) -> str:
     return credential_id.strip()
 
 
-def _require_password_reauthentication(current_user: dict[str, Any], current_password: str) -> None:
+async def _require_password_reauthentication(
+    request: Request, current_user: dict[str, Any], current_password: str
+) -> None:
+    """Check the signed-in user's password again before a sensitive change.
+
+    Someone using a borrowed or stolen session could otherwise guess here
+    without limit, so repeated wrong passwords end the session. Counting per
+    session leaves the user's other sessions alone.
+    """
+    session = getattr(request.state, "session", None)
+    session_id = getattr(session, "id", None)
+    identifier = (
+        f"reauth:session:{session_id}"
+        if session_id is not None
+        else f"reauth:user:{current_user['id']}"
+    )
+    # Counted before the password is checked so parallel guesses cannot slip past.
+    within_limit = await auth_repo.register_login_attempt(
+        identifier,
+        window_seconds=REAUTHENTICATION_WINDOW,
+        max_attempts=REAUTHENTICATION_ATTEMPTS,
+    )
     stored_hash = current_user.get("password_hash")
-    if not stored_hash or not verify_password(current_password, stored_hash):
+    if within_limit and stored_hash and verify_password(current_password, stored_hash):
+        await auth_repo.clear_login_attempts(identifier)
+        return
+
+    attempts = await auth_repo.get_login_attempt_count(
+        identifier, window_seconds=REAUTHENTICATION_WINDOW
+    )
+    if attempts < REAUTHENTICATION_ATTEMPTS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    if session_id is not None:
+        await session_manager.revoke_session(session)
+    await audit_service.record(
+        action="auth.reauthentication.lock",
+        request=request,
+        user_id=int(current_user["id"]),
+        entity_type="user",
+        entity_id=int(current_user["id"]),
+        metadata={"outcome": "failure", "reason": "too_many_wrong_passwords"},
+    )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Too many incorrect passwords. You have been signed out. Please sign in again.",
+    )
 
 
 async def _ensure_passkey_user_handle(current_user: dict[str, Any]) -> str:
@@ -485,6 +566,15 @@ async def _complete_login_response(
     else:
         response = JSONResponse(content=response_model.model_dump(mode="json"))
     session_manager.apply_session_cookies(response, session, request)
+    response.set_cookie(
+        known_devices.COOKIE_NAME,
+        known_devices.remember(request, str(user.get("email") or "")),
+        max_age=known_devices.MAX_AGE_SECONDS,
+        path="/auth",
+        httponly=True,
+        secure=_request_is_secure(request),
+        samesite="lax",
+    )
     _log_login_success(request, user, auth_method=auth_method)
     await audit_service.record(
         action="auth.login.succeed",
@@ -851,12 +941,13 @@ async def login(
     # The per-IP limit above does not stop guessing spread across many
     # addresses, so failures are also counted per account (keyed on the
     # email alone, whether or not it is registered). A locked account gets
-    # the same generic error as a wrong password.
-    account_identifier = _account_lockout_identifier(payload.email)
-    failures = await auth_repo.get_login_attempt_count(
-        account_identifier, window_seconds=ACCOUNT_LOCKOUT_WINDOW
-    )
-    if failures >= ACCOUNT_LOCKOUT_ATTEMPTS:
+    # the same generic error as a wrong password. A browser that has signed
+    # in to the account before has its own count, so a stranger's guesses
+    # cannot lock the owner out of it.
+    account_identifier = known_devices.counter_for(
+        request, payload.email
+    ) or _account_lockout_identifier(payload.email)
+    if await _is_locked_out(account_identifier):
         verify_password(payload.password, get_dummy_password_hash())
         _log_login_failure(request, payload.email, "account_locked")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
@@ -867,7 +958,7 @@ async def login(
     stored_hash = (user or {}).get("password_hash") or get_dummy_password_hash()
     password_ok = verify_password(payload.password, stored_hash)
     if not user or not user.get("password_hash") or not password_ok:
-        await _record_account_login_failure(account_identifier)
+        await _record_login_failure(account_identifier)
         _log_login_failure(request, payload.email, "invalid_credentials")
         # Do not create database audit rows for arbitrary unknown identifiers:
         # that would provide an attacker with an unbounded audit-log write
@@ -915,7 +1006,7 @@ async def login(
         if not verified:
             # Count wrong codes toward the account lockout so TOTP guessing
             # with a known password is bounded too.
-            await _record_account_login_failure(account_identifier)
+            await _record_login_failure(account_identifier)
             _log_login_failure(request, payload.email, "invalid_totp")
             await audit_service.record(
                 action="auth.login.fail", request=request, user_id=int(user["id"]),
@@ -924,7 +1015,7 @@ async def login(
             )
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid TOTP code")
 
-    await auth_repo.clear_login_attempts(account_identifier)
+    await _clear_login_failures(account_identifier)
     await auth_repo.clear_login_attempts(identifier)
     if not await sso_policy.password_login_allowed(user):
         return await _refuse_sso_required(
@@ -1185,6 +1276,7 @@ async def password_reset(
     # existing session and retire any other outstanding reset links.
     await auth_repo.invalidate_password_reset_tokens_for_user(int(record["user_id"]))
     await auth_repo.deactivate_sessions_for_user(int(record["user_id"]))
+    await _clear_login_failures(_account_lockout_identifier(str(reset_user.get("email") or "")))
     await audit_service.record(
         action="auth.password.reset",
         request=request,
@@ -1206,9 +1298,7 @@ async def change_password(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> PasswordResetStatus:
-    stored_hash = current_user.get("password_hash")
-    if not stored_hash or not verify_password(payload.current_password, stored_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+    await _require_password_reauthentication(request, current_user, payload.current_password)
 
     if payload.current_password == payload.new_password:
         raise HTTPException(
@@ -1293,7 +1383,7 @@ async def verify_totp(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pending TOTP secret")
 
     if await auth_repo.user_has_totp_authenticator(int(current_user["id"])):
-        _require_password_reauthentication(current_user, payload.current_password or "")
+        await _require_password_reauthentication(request, current_user, payload.current_password or "")
 
     enrolment_step = _matching_totp_step(secret, payload.code, None)
     if enrolment_step is None:
@@ -1336,7 +1426,7 @@ async def delete_totp(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> Response:
-    _require_password_reauthentication(current_user, payload.current_password)
+    await _require_password_reauthentication(request, current_user, payload.current_password)
     if await auth_repo.count_totp_authenticators(current_user["id"]) <= 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1382,7 +1472,7 @@ async def begin_passkey_registration(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_database),
 ) -> PasskeyChallengeResponse:
-    _require_password_reauthentication(current_user, payload.current_password)
+    await _require_password_reauthentication(request, current_user, payload.current_password)
     handle = await _ensure_passkey_user_handle(current_user)
     existing = await auth_repo.list_passkeys_for_user(int(current_user["id"]))
     try:
@@ -1525,7 +1615,7 @@ async def delete_passkey(
     existing = await auth_repo.get_passkey_by_id(int(current_user["id"]), passkey_id)
     if not existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found")
-    _require_password_reauthentication(current_user, payload.current_password)
+    await _require_password_reauthentication(request, current_user, payload.current_password)
     if await auth_repo.count_passkeys(int(current_user["id"])) <= 1:
         has_fallback = bool(current_user.get("password_hash")) and bool(current_user.get("email"))
         if not has_fallback:
@@ -1907,17 +1997,16 @@ async def _handle_sso_totp(request: Request, token: str, code: str) -> Response:
     if not user or int(user.get("is_active", 0)) != 1:
         return _sso_failure(sso_login.GENERIC_FAILURE)
 
-    account_identifier = _account_lockout_identifier(user["email"])
-    failures = await auth_repo.get_login_attempt_count(
-        account_identifier, window_seconds=ACCOUNT_LOCKOUT_WINDOW
-    )
-    if failures >= ACCOUNT_LOCKOUT_ATTEMPTS:
+    # Counted apart from password sign-in: only someone who has already signed
+    # in to Microsoft gets here, so strangers cannot use up these attempts.
+    account_identifier = f"sso-totp:{int(user['id'])}"
+    if await _is_locked_out(account_identifier):
         _log_login_failure(request, user["email"], "account_locked")
         return _sso_failure(SSO_INVALID_TOTP_MESSAGE)
 
     totp_devices = await auth_repo.get_totp_authenticators(user["id"])
     if not totp_devices or not await _verify_and_claim_totp(totp_devices, code):
-        await _record_account_login_failure(account_identifier)
+        await _record_login_failure(account_identifier)
         _log_login_failure(request, user["email"], "invalid_totp")
         await audit_service.record(
             action="auth.login.fail",
@@ -1938,7 +2027,7 @@ async def _handle_sso_totp(request: Request, token: str, code: str) -> Response:
         _log_login_failure(request, user["email"], "sso_identity_changed")
         return _sso_failure(sso_login.GENERIC_FAILURE)
 
-    await auth_repo.clear_login_attempts(account_identifier)
+    await _clear_login_failures(account_identifier)
     return await _finish_sso_login(
         request,
         user=user,

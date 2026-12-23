@@ -1,10 +1,12 @@
 import pytest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import auth as auth_dependencies
 from app.core.database import db
 from app.main import app, scheduler_service
+from app.repositories import auth as auth_repo
 from app.repositories import users as user_repo
 from app.security.passwords import hash_password
 from app.security.session import SessionData, session_manager
@@ -103,6 +105,8 @@ def test_change_password_rejects_invalid_current_password(monkeypatch, active_se
         called['count'] += 1
 
     monkeypatch.setattr(user_repo, 'set_user_password', fake_set_password)
+    monkeypatch.setattr(auth_repo, "register_login_attempt", AsyncMock(return_value=True))
+    monkeypatch.setattr(auth_repo, "get_login_attempt_count", AsyncMock(return_value=1))
 
     app.dependency_overrides[auth_dependencies.get_current_user] = lambda: user
 

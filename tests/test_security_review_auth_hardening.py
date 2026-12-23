@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -154,6 +155,7 @@ async def test_password_reset_revokes_sessions_and_other_tokens(monkeypatch):
     monkeypatch.setattr(auth_routes.auth_repo, "mark_password_reset_token_used", fake_mark_used)
     monkeypatch.setattr(auth_routes.auth_repo, "invalidate_password_reset_tokens_for_user", fake_invalidate)
     monkeypatch.setattr(auth_routes.auth_repo, "deactivate_sessions_for_user", fake_deactivate)
+    monkeypatch.setattr(auth_routes.auth_repo, "clear_login_attempts", AsyncMock())
     monkeypatch.setattr(auth_routes.audit_service, "record", fake_record)
 
     await auth_routes.password_reset(
@@ -172,13 +174,15 @@ async def test_delete_totp_requires_current_password(monkeypatch):
         raise AssertionError("password check must run first")
 
     monkeypatch.setattr(auth_routes.auth_repo, "count_totp_authenticators", fail_count)
+    monkeypatch.setattr(auth_routes.auth_repo, "register_login_attempt", AsyncMock(return_value=True))
+    monkeypatch.setattr(auth_routes.auth_repo, "get_login_attempt_count", AsyncMock(return_value=1))
     user = {"id": 4, "password_hash": hash_password("right-password-123")}
 
     with pytest.raises(HTTPException) as exc:
         await auth_routes.delete_totp(
             authenticator_id=1,
             payload=TOTPDeleteRequest(current_password="wrong-password"),
-            request=None,
+            request=SimpleNamespace(state=SimpleNamespace()),
             current_user=user,
         )
 

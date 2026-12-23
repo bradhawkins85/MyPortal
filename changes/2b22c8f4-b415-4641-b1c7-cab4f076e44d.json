@@ -1,0 +1,7 @@
+{
+  "guid": "2b22c8f4-b415-4641-b1c7-cab4f076e44d",
+  "occurred_at": "2026-12-23T00:43Z",
+  "change_type": "Security",
+  "summary": "Sign-in lockouts now get longer with repeated guessing, but a stranger's guesses no longer lock you out of a browser you have signed in from before. Entering your current password wrongly five times signs you out.",
+  "content_hash": "360709437afe667e28d8398659974e4e7dfbd0fb640a8ec688584e5166f7fd7a"
+}

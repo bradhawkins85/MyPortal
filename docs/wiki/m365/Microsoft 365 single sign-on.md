@@ -84,7 +84,7 @@ Admin rules:
 ## MFA behaviour
 
 - **Microsoft already performed MFA** (the sign-in token reports multi-factor authentication): the MyPortal authenticator code is skipped, and so is forced MyPortal two-factor enrolment.
-- **Microsoft did not perform MFA and the user has a MyPortal authenticator:** MyPortal asks for the six-digit code. Wrong codes count toward the usual account lockout.
+- **Microsoft did not perform MFA and the user has a MyPortal authenticator:** MyPortal asks for the six-digit code. Ten wrong codes pause this step for 15 minutes, and longer if it keeps happening. The count is separate from password sign-in, so someone guessing passwords cannot block Microsoft sign-in.
 - **Microsoft did not perform MFA and the user has no authenticator:** the user is signed in and MyPortal's normal prompt to set up two-factor authentication applies.
 
 ---
@@ -109,7 +109,7 @@ Admin rules:
 | *Your organisation requires Microsoft sign-in.* | The company is in Required mode and the user is linked. They must use **Sign in with Microsoft**. If they cannot, unlink them (they then use their password again) or move the company back to **Optional**. |
 | *Your Microsoft sign-in session expired. Please try again.* | The sign-in took longer than ten minutes, or the link was reused. Start again from the sign-in page. |
 | *Microsoft sign-in was cancelled or failed.* | The user cancelled at Microsoft, or Microsoft returned an error. Details are in the application log. Starting Microsoft sign-in in two tabs at once cancels the first — use one tab. |
-| *Invalid authenticator code. Start Microsoft sign-in again.* | Microsoft did not report MFA and the six-digit MyPortal code was wrong. Each attempt needs a fresh Microsoft sign-in; wrong codes count toward the account lockout. |
+| *Invalid authenticator code. Start Microsoft sign-in again.* | Microsoft did not report MFA and the six-digit MyPortal code was wrong. Each attempt needs a fresh Microsoft sign-in; ten wrong codes pause this step for 15 minutes or more. |
 | *Microsoft sign-in isn't available right now. Use your password or contact your administrator.* | MyPortal has no sign-in app registered with Microsoft yet. A super admin connects Microsoft 365 (which registers the app) or sets `M365_PKCE_CLIENT_ID`; until then people use their password. |
 
 **Returning to sign-in without an explanation.** A callback with missing or invalid state and a sign-in binding cookie returns directly to sign-in with the expiry message and logs `sso_state_rejected`. Check that all web workers use the same `SESSION_SECRET` and that the browser starts sign-in on the hostname used by `PORTAL_URL`, so the binding cookie reaches `/m365/callback`. Token redemption failures log the HTTP status and Microsoft's numeric `AADSTS` codes when provided; use those codes to identify the Microsoft configuration or policy failure. Admin consent alone does not enable a company's Microsoft sign-in mode. Once the company is enabled, eligible users are created or linked automatically.
