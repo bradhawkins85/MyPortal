@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "templates" / "admin" / "call_recordings.html"
+STYLES = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "call_recordings.css"
 
 
 def _rule(css: str, selector: str) -> str:
@@ -20,7 +20,7 @@ def _rule(css: str, selector: str) -> str:
 
 
 def test_transcript_modal_body_and_content_do_not_use_zero_flex_basis() -> None:
-    css = TEMPLATE.read_text(encoding="utf-8")
+    css = STYLES.read_text(encoding="utf-8")
     for selector in (".modal__body--transcript", ".transcript-content"):
         flex = re.search(r"flex:\s*([^;]+);", _rule(css, selector))
         assert flex, f"{selector} should declare flex"

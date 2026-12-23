@@ -1,0 +1,7 @@
+{
+  "guid": "864769db-295a-485f-aab2-53103d00244a",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Improvement",
+  "summary": "Lists such as tickets, assets, staff and orders show as cards on phones with every column visible, and wide admin tables scroll sideways instead of being cut off.",
+  "content_hash": "c0692c53896388f93513768c0bbf9b24016df402b379b78eb0d6b0b12521ebdb"
+}

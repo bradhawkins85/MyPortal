@@ -287,7 +287,7 @@ def test_subscriptions_page_requires_both_permissions(authorized_user_context):
     assert "All subscriptions" in html
     assert "Product A" in html
     # Check for the new button text (we changed from "Request change" to "Add licenses" and "Request decrease")
-    assert ("Add licenses" in html or "Request decrease" in html)
+    assert ("Add licences" in html or "Request fewer licences" in html)
 
 
 def test_subscriptions_page_shows_dollar_sign_for_unit_price(authorized_user_context):
@@ -379,7 +379,7 @@ def test_subscriptions_page_shows_forecast_and_risk_summary(authorized_user_cont
     assert 'class="stat-strip"' in html
     assert html.count('class="stat-strip__stat ') == 4
     assert 'class="stat-cards"' not in html
-    assert "Risk: High" in html
+    assert "High risk" in html
     assert "Pending decrease requests indicate a planned contraction." in html
 
 
@@ -473,7 +473,7 @@ def test_subscriptions_category_subpage_uses_product_category(categorised_subscr
     assert "External Backup" in html
     assert "Microsoft 365 Business" not in html
     assert "Loose Licence" not in html
-    assert "Security subscriptions" in html
+    assert 'id="subscription-list-heading">Security</h2>' in html
     assert 'href="/subscriptions?category=3" aria-current="page"' in html
 
 

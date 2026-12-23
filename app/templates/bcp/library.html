@@ -1,99 +1,143 @@
 {% extends "bcp/layout.html" %}
 {% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import row_actions_menu %}
 
-{% block header_title %}BCP — Global Assessment Library{% endblock %}
+{% block title %}Assessment library{% endblock %}
+{% block header_title %}<span class="header__title-text">Assessment library</span>{% endblock %}
 
 {% block header_actions %}
-  {{ page_header_actions([
-    {"label": "Back to Overview", "type": "link", "href": "/bcp"},
-    {"label": "Create Global Risk", "type": "button",
-     "attrs": {"id": "open-create-risk-btn", "aria-haspopup": "dialog"}},
-    {"label": "Create Global BIA Assessment", "type": "button",
-     "attrs": {"id": "open-create-bia-btn", "aria-haspopup": "dialog"}}
-  ], menu_label="Actions", menu_id="library-actions-menu") }}
+{{ page_header_actions([
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+  {"label": "+ Add risk", "type": "button", "variant": "primary",
+   "attrs": {"data-modal-open": "create-risk-modal", "aria-haspopup": "dialog", "aria-controls": "create-risk-modal"}},
+  {"label": "Add impact assessment", "type": "button",
+   "attrs": {"data-modal-open": "create-bia-modal", "aria-haspopup": "dialog", "aria-controls": "create-bia-modal"}},
+], menu_id="bcp-actions") }}
 {% endblock %}
+
+{% macro customer_choices(legend) %}
+<fieldset class="form-fieldset">
+  <legend class="form-label">{{ legend }}</legend>
+  <div class="bcp-choices">
+    {% for company in companies %}
+    <label class="form-checkbox"><input type="checkbox" name="company_ids" value="{{ company.id }}"><span>{{ company.name }}</span></label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
 
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">Global Assessment Library</h1>
-      <p class="page-description">Create reusable assessments and assign them to one or many customers.</p>
+<div class="bcp-page">
+  <p class="bcp-intro">Write an assessment once, then add a copy to one customer or many.</p>
+
+  {% for kind, items, title, none_yet in [
+    ('risk', global_risks, 'Risks', 'No risks in the library yet.'),
+    ('bia', global_bias, 'Impact assessments', 'No impact assessments in the library yet.'),
+  ] %}
+  <section class="card card--panel" aria-labelledby="bcp-library-{{ kind }}">
+    <div class="card__header">
+      <h2 class="card__title" id="bcp-library-{{ kind }}">{{ title }}</h2>
     </div>
-  </div>
-
-  {% for kind, items in [('risk', global_risks), ('bia', global_bias)] %}
-  <section class="card"><div class="card-header"><h2 class="card-title">Global {{ 'Risks' if kind == 'risk' else 'BIA Assessments' }}</h2></div><div class="card-body"><div class="table-responsive"><table class="table"><thead><tr><th>Name / description</th><th>Assign customers</th><th>Actions</th></tr></thead><tbody>
-  {% for item in items %}<tr><td><strong>{{ item.description if kind == 'risk' else item.name }}</strong></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/assign"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><select name="company_ids" multiple required>{% for company in companies %}<option value="{{ company.id }}">{{ company.name }}</option>{% endfor %}</select> <button class="btn btn-sm btn-primary">Assign selected</button></form></td><td><form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/delete"><input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="btn btn-sm btn-danger" data-confirm-click="Delete this global assessment? Existing customer copies will remain.">Delete</button></form></td></tr>{% else %}<tr><td colspan="3">No global assessments yet.</td></tr>{% endfor %}
-  </tbody></table></div></div></section>{% endfor %}
+    <div class="card__body">
+      {% if items %}
+      <ul class="bcp-pick">
+        {% for item in items %}
+        {% set name = item.description if kind == 'risk' else item.name %}
+        <li>
+          <strong>{{ name }}</strong>
+          {% call row_actions_menu(name | truncate(60)) %}
+            <button type="button" class="sch-more__item" role="menuitem" data-modal-open="assign-modal" aria-haspopup="dialog" aria-controls="assign-modal" data-modal-action="/bcp/library/{{ kind }}/{{ item.id }}/assign" data-modal-values='{{ {"name": name} | tojson | forceescape }}'>Add to customers</button>
+            <form method="post" action="/bcp/library/{{ kind }}/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this from the library? Copies customers already have are kept.">
+              {% include "partials/csrf.html" %}
+              <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+            </form>
+          {% endcall %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="empty-state"><p>{{ none_yet }}</p></div>
+      {% endif %}
+    </div>
+  </section>
+  {% endfor %}
 </div>
-{% endblock %}
 
-{% block modals %}
-{# Create Global Risk modal #}
-<dialog id="create-risk-modal" class="modal" aria-labelledby="create-risk-modal-title">
-  <div class="modal__inner">
+<div class="modal" id="assign-modal" role="dialog" aria-modal="true" aria-labelledby="assign-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/bcp/library">
+    {% include "partials/csrf.html" %}
     <header class="modal__header">
-      <h2 class="modal__title" id="create-risk-modal-title">Create Global Risk</h2>
-      <button type="button" class="modal__close" aria-label="Close" id="create-risk-modal-close">&times;</button>
+      <h2 class="modal__title" id="assign-modal-title">Add to customers</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
     <div class="modal__body">
-      <form method="post" action="/bcp/library/risks" class="form">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="form-group">
-          <label class="form-label" for="risk-description">Description</label>
-          <textarea id="risk-description" name="description" class="form-input" rows="3" required></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="risk-likelihood">Likelihood (1–4)</label>
+      <p class="text-muted" data-modal-text="name"></p>
+      {{ customer_choices("Customers who get a copy") }}
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add to customers</button>
+    </footer>
+  </form>
+</div>
+
+<div class="modal" id="create-risk-modal" role="dialog" aria-modal="true" aria-labelledby="create-risk-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/bcp/library/risks">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="create-risk-modal-title">Add a risk to the library</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="risk-description">Risk</label>
+        <textarea id="risk-description" name="description" class="form-input" rows="3" required></textarea>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label class="form-label" for="risk-likelihood">How likely, from 1 to 4</label>
           <input type="number" id="risk-likelihood" name="likelihood" class="form-input" min="1" max="4" required>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="risk-impact">Impact (1–4)</label>
+        <div class="form-field">
+          <label class="form-label" for="risk-impact">How bad, from 1 to 4</label>
           <input type="number" id="risk-impact" name="impact" class="form-input" min="1" max="4" required>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="risk-preventative">Preventative actions</label>
-          <textarea id="risk-preventative" name="preventative_actions" class="form-input" rows="3"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="risk-contingency">Contingency plans</label>
-          <textarea id="risk-contingency" name="contingency_plans" class="form-input" rows="3"></textarea>
-        </div>
-        <fieldset class="form-group">
-          <legend class="form-label">Optionally assign to customers</legend>
-          {% for company in companies %}
-          <label><input type="checkbox" name="company_ids" value="{{ company.id }}"> {{ company.name }}</label>
-          {% endfor %}
-        </fieldset>
-        <div class="form__actions">
-          <button class="button button--primary" type="submit">Create Global Risk</button>
-          <button type="button" class="button button--ghost" id="create-risk-modal-cancel">Cancel</button>
-        </div>
-      </form>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="risk-preventative">How we prevent it <span class="form-label__optional">optional</span></label>
+        <textarea id="risk-preventative" name="preventative_actions" class="form-input" rows="3"></textarea>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="risk-contingency">What we do if it happens <span class="form-label__optional">optional</span></label>
+        <textarea id="risk-contingency" name="contingency_plans" class="form-input" rows="3"></textarea>
+      </div>
+      {{ customer_choices("Add to these customers now (optional)") }}
     </div>
-  </div>
-</dialog>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add risk</button>
+    </footer>
+  </form>
+</div>
 
-{# Create Global BIA Assessment modal #}
-<dialog id="create-bia-modal" class="modal" aria-labelledby="create-bia-modal-title">
-  <div class="modal__inner">
+<div class="modal" id="create-bia-modal" role="dialog" aria-modal="true" aria-labelledby="create-bia-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/bcp/library/bia">
+    {% include "partials/csrf.html" %}
     <header class="modal__header">
-      <h2 class="modal__title" id="create-bia-modal-title">Create Global BIA Assessment</h2>
-      <button type="button" class="modal__close" aria-label="Close" id="create-bia-modal-close">&times;</button>
+      <h2 class="modal__title" id="create-bia-modal-title">Add an impact assessment to the library</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
     <div class="modal__body">
-      <form method="post" action="/bcp/library/bia" class="form">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <div class="form-group">
-          <label class="form-label" for="bia-name">Activity name</label>
-          <input id="bia-name" name="name" class="form-input" required>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-description">Description</label>
-          <textarea id="bia-description" name="description" class="form-input" rows="3"></textarea>
-        </div>
-        <div class="form-group">
+      <div class="form-field">
+        <label class="form-label" for="bia-name">Activity</label>
+        <input id="bia-name" name="name" class="form-input" required>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="bia-description">Description <span class="form-label__optional">optional</span></label>
+        <textarea id="bia-description" name="description" class="form-input" rows="3"></textarea>
+      </div>
+      <div class="form-row">
+        <div class="form-field">
           <label class="form-label" for="bia-priority">Priority</label>
           <select id="bia-priority" name="priority" class="form-input">
             <option value="">Not set</option>
@@ -102,75 +146,44 @@
             <option>Low</option>
           </select>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-supplier">Supplier dependency</label>
+        <div class="form-field">
+          <label class="form-label" for="bia-supplier">Reliance on suppliers</label>
           <select id="bia-supplier" name="supplier_dependency" class="form-input">
             <option value="">Not set</option>
-            <option>None</option>
-            <option>Sole</option>
-            <option>Major</option>
-            <option>Many</option>
+            <option value="None">None</option>
+            <option value="Sole">One supplier</option>
+            <option value="Major">A few suppliers</option>
+            <option value="Many">Many suppliers</option>
           </select>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-importance">Importance (1–5)</label>
-          <input type="number" id="bia-importance" name="importance" class="form-input" min="1" max="5">
+      </div>
+      <div class="form-row">
+        <div class="form-field">
+          <label class="form-label" for="bia-importance">Importance</label>
+          <input type="number" id="bia-importance" name="importance" class="form-input" min="1" max="5" aria-describedby="bia-importance-help">
+          <p class="form-help" id="bia-importance-help">1 is the most important, 5 the least.</p>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-rto">RTO hours</label>
+        <div class="form-field">
+          <label class="form-label" for="bia-rto">Must be back within (hours)</label>
           <input type="number" id="bia-rto" name="rto_hours" class="form-input" min="0">
         </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-financial">Financial impact</label>
-          <textarea id="bia-financial" name="losses_financial" class="form-input" rows="2"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-staffing">Staffing impact</label>
-          <textarea id="bia-staffing" name="losses_staffing" class="form-input" rows="2"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-reputation">Reputation impact</label>
-          <textarea id="bia-reputation" name="losses_reputation" class="form-input" rows="2"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="bia-notes">Notes</label>
-          <textarea id="bia-notes" name="notes" class="form-input" rows="2"></textarea>
-        </div>
-        <fieldset class="form-group">
-          <legend class="form-label">Optionally assign to customers</legend>
-          {% for company in companies %}
-          <label><input type="checkbox" name="company_ids" value="{{ company.id }}"> {{ company.name }}</label>
-          {% endfor %}
-        </fieldset>
-        <div class="form__actions">
-          <button class="button button--primary" type="submit">Create Global BIA Assessment</button>
-          <button type="button" class="button button--ghost" id="create-bia-modal-cancel">Cancel</button>
-        </div>
-      </form>
+      </div>
+      {% for field, label in [('financial', 'Effect on money'), ('staffing', 'Effect on staff'), ('reputation', 'Effect on reputation')] %}
+      <div class="form-field">
+        <label class="form-label" for="bia-{{ field }}">{{ label }} <span class="form-label__optional">optional</span></label>
+        <textarea id="bia-{{ field }}" name="losses_{{ field }}" class="form-input" rows="2"></textarea>
+      </div>
+      {% endfor %}
+      <div class="form-field">
+        <label class="form-label" for="bia-notes">Notes <span class="form-label__optional">optional</span></label>
+        <textarea id="bia-notes" name="notes" class="form-input" rows="2"></textarea>
+      </div>
+      {{ customer_choices("Add to these customers now (optional)") }}
     </div>
-  </div>
-</dialog>
-{% endblock %}
-
-{% block scripts %}
-<script nonce="{{ csp_nonce }}">
-document.addEventListener('DOMContentLoaded', () => {
-  const riskModal = document.getElementById('create-risk-modal');
-  const biaModal  = document.getElementById('create-bia-modal');
-
-  function resetOnClose(modal) {
-    modal?.addEventListener('close', () => modal.querySelector('form')?.reset());
-  }
-  resetOnClose(riskModal);
-  resetOnClose(biaModal);
-
-  document.getElementById('open-create-risk-btn')?.addEventListener('click', () => riskModal?.showModal());
-  document.getElementById('create-risk-modal-close')?.addEventListener('click', () => riskModal?.close());
-  document.getElementById('create-risk-modal-cancel')?.addEventListener('click', () => riskModal?.close());
-
-  document.getElementById('open-create-bia-btn')?.addEventListener('click', () => biaModal?.showModal());
-  document.getElementById('create-bia-modal-close')?.addEventListener('click', () => biaModal?.close());
-  document.getElementById('create-bia-modal-cancel')?.addEventListener('click', () => biaModal?.close());
-});
-</script>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add assessment</button>
+    </footer>
+  </form>
+</div>
 {% endblock %}

@@ -218,6 +218,6 @@ def get_seeding_documentation() -> dict[str, any]:
                 {"range": "16", "label": "Extreme", "color": "red", "action": "Immediate action required"},
             ],
         },
-        "idempotency": "Re-seeding is idempotent. It will only add defaults that are missing, never duplicating existing items.",
+        "idempotency": "Restoring adds only the items that are missing, so nothing is duplicated.",
         "modification_guidance": "All seeded defaults can be edited, deleted, or customized through the respective admin UI pages. Consider keeping examples for reference while building your own plan.",
     }

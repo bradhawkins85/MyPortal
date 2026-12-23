@@ -1,0 +1,7 @@
+{
+  "guid": "576fae47-1682-45b0-84f4-3f71001e9403",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Fix",
+  "summary": "Automatic database upgrades now use the DB_PORT setting, so installs with MySQL on another port start correctly.",
+  "content_hash": "052b17def7ee9522312fb18097aa82f606e39aaf9119a9ddf7909af44839121a"
+}

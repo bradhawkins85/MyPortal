@@ -321,7 +321,7 @@ def test_super_admins_see_batch_remediation_controls():
         batch_scopes=[{"id": "m365", "label": "Microsoft 365", "pending_count": 1}],
     )
 
-    assert "Batch remediation" in html
+    assert "Fix failed checks together" in html
     assert 'action="/m365/best-practices/remediate-batch"' in html
     assert 'name="scope" value="m365"' in html
 
@@ -438,7 +438,7 @@ def test_settings_table_includes_create_ticket_on_fail_option():
         ]
     )
 
-    assert "Create Ticket" in html
+    assert "Create ticket when it starts failing" in html
     assert 'name="create_ticket_on_fail"' in html
     assert 'id="ticket-bp_test"' in html
 
@@ -500,8 +500,7 @@ def test_secure_score_guidance_panel_renders_ranked_recommendations():
     }
     html = _render_best_practices([], secure_score_guidance=guidance)
 
-    assert "Secure Score — achievable goals for your license" in html
-    assert "100% is always reachable" in html
+    assert "How to raise your Secure Score" in html
     assert "Enable DLP policies" in html
     assert "Data" in html
     assert "53.1%" in html

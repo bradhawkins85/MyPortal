@@ -1358,13 +1358,13 @@
       }
       const data = await requestJson(`/api/staff/${staffId}/m365/export-onedrive`, { method: 'POST' });
       if (data && data.queued) {
-        window.alert(data.message || 'OneDrive export started. You will receive a notification when it completes.');
+        window.MyPortalUI.notify(data.message || 'OneDrive export started. You will receive a notification when it completes.', 'success');
         return;
       }
       const exported = data && data.export ? data.export : {};
       const folderName = exported.destination_folder_name || 'the configured folder';
       const status = exported.copy_status || 'submitted';
-      window.alert(`OneDrive export ${status} for ${folderName}. Submitted ${exported.source_items_submitted || 0} root item(s).`);
+      window.MyPortalUI.notify(`OneDrive export ${status} for ${folderName}. Submitted ${exported.source_items_submitted || 0} root item(s).`, 'success', { afterReload: true });
       window.location.reload();
     }
 
@@ -1408,7 +1408,7 @@
         try {
           await exportM365OneDrive(id);
         } catch (error) {
-          alert(`Failed to export OneDrive: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to export OneDrive: ${error.message}`);
         }
       });
     });
@@ -1545,7 +1545,7 @@
             body: JSON.stringify(payload),
           });
           if (result && result.message && !(flags && flags.isSuperAdmin)) {
-            window.alert(result.message);
+            window.MyPortalUI.notify(result.message, 'info', { afterReload: true });
           }
           window.location.reload();
         } catch (error) {
@@ -1569,10 +1569,10 @@
             codeCell.classList.toggle('text-success', data && data.status === 202);
           }
           if (!data || data.status !== 202) {
-            alert('Verification code dispatched, but upstream delivery may have failed.');
+            window.MyPortalUI.notify('Verification code dispatched, but upstream delivery may have failed.');
           }
         } catch (error) {
-          alert(`Failed to send verification code: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to send verification code: ${error.message}`);
         }
       });
     });
@@ -1586,7 +1586,7 @@
         try {
           await sendInvite(id);
         } catch (error) {
-          alert(`Failed to send invitation: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to send invitation: ${error.message}`);
         }
       });
     });
@@ -1600,7 +1600,7 @@
         try {
           await deleteStaff(id);
         } catch (error) {
-          alert(`Failed to delete staff record: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to delete staff record: ${error.message}`);
         }
       });
     });
@@ -1614,7 +1614,7 @@
         try {
           await approveOnboarding(id);
         } catch (error) {
-          alert(`Failed to approve onboarding request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to approve onboarding request: ${error.message}`);
         }
       });
     });
@@ -1628,7 +1628,7 @@
         try {
           await denyOnboarding(id);
         } catch (error) {
-          alert(`Failed to deny onboarding request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to deny onboarding request: ${error.message}`);
         }
       });
     });
@@ -1642,7 +1642,7 @@
         try {
           await rerunWorkflow(id);
         } catch (error) {
-          alert(`Failed to rerun workflow: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to rerun workflow: ${error.message}`);
         }
       });
     });
@@ -1656,7 +1656,7 @@
         try {
           await retryWorkflow(id);
         } catch (error) {
-          alert(`Failed to retry failed step: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to retry failed step: ${error.message}`);
         }
       });
     });
@@ -1670,7 +1670,7 @@
         try {
           await resumeWorkflow(id);
         } catch (error) {
-          alert(`Failed to resume workflow: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to resume workflow: ${error.message}`);
         }
       });
     });
@@ -1685,7 +1685,7 @@
         try {
           await forceCompleteWorkflow(id, { currentStep });
         } catch (error) {
-          alert(`Failed to force-complete workflow step: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to force-complete workflow step: ${error.message}`);
         }
       });
     });
@@ -1917,7 +1917,17 @@
         if (!id) {
           return;
         }
-        const comment = window.prompt('Approval comment (optional):') ?? '';
+        const comment = await window.MyPortalUI.ask({
+          title: 'Approve request',
+          label: 'Comment',
+          help: 'Optional. It is kept with the request.',
+          multiline: true,
+          required: false,
+          confirmLabel: 'Approve',
+        });
+        if (comment === null) {
+          return;
+        }
         try {
           await approveStaffRequest(id, comment);
           const row = button.closest('tr');
@@ -1932,7 +1942,7 @@
             }
           }
         } catch (error) {
-          alert(`Failed to approve staff request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to approve staff request: ${error.message}`);
         }
       });
     });
@@ -1943,7 +1953,15 @@
         if (!id) {
           return;
         }
-        const reason = window.prompt('Deny reason (required):');
+        const reason = await window.MyPortalUI.ask({
+          title: 'Deny request',
+          label: 'Reason',
+          help: 'It is kept with the request.',
+          multiline: true,
+          requiredMessage: 'Enter a reason.',
+          confirmLabel: 'Deny request',
+          danger: true,
+        });
         if (!reason) {
           return;
         }
@@ -1961,7 +1979,7 @@
             }
           }
         } catch (error) {
-          alert(`Failed to deny staff request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to deny staff request: ${error.message}`);
         }
       });
     });
@@ -1987,12 +2005,22 @@
         if (!id) {
           return;
         }
-        const comment = window.prompt('Approval comment (optional):') ?? '';
+        const comment = await window.MyPortalUI.ask({
+          title: 'Approve request',
+          label: 'Comment',
+          help: 'Optional. It is kept with the request.',
+          multiline: true,
+          required: false,
+          confirmLabel: 'Approve',
+        });
+        if (comment === null) {
+          return;
+        }
         try {
           await approveOffboarding(id, comment);
           removeApprovalRow(button, '#staff-offboarding-requests-table');
         } catch (error) {
-          alert(`Failed to approve offboarding request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to approve offboarding request: ${error.message}`);
         }
       });
     });
@@ -2003,7 +2031,15 @@
         if (!id) {
           return;
         }
-        const reason = window.prompt('Deny reason (required):');
+        const reason = await window.MyPortalUI.ask({
+          title: 'Deny request',
+          label: 'Reason',
+          help: 'It is kept with the request.',
+          multiline: true,
+          requiredMessage: 'Enter a reason.',
+          confirmLabel: 'Deny request',
+          danger: true,
+        });
         if (!reason) {
           return;
         }
@@ -2011,7 +2047,7 @@
           await denyOffboarding(id, reason);
           removeApprovalRow(button, '#staff-offboarding-requests-table');
         } catch (error) {
-          alert(`Failed to deny offboarding request: ${error.message}`);
+          window.MyPortalUI.notify(`Failed to deny offboarding request: ${error.message}`);
         }
       });
     });

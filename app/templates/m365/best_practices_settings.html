@@ -1,362 +1,155 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
 
-{% block header_title %}Best Practices Settings{% endblock %}
-
-{% block title %}Best Practices Settings – M365{% endblock %}
+{% block title %}Best practice settings{% endblock %}
+{% block header_title %}<span class="header__title-text">Best practice settings</span>{% endblock %}
 
 {% block header_actions %}
   {{ page_header_actions([
-    {"label": "Back to Best Practices", "type": "link", "href": "/m365/best-practices"}
+    {"label": "Back to best practices", "type": "link", "href": "/m365/best-practices"}
   ]) }}
 {% endblock %}
 
-{% block styles %}
-<style>
-  .m365-best-practices-settings .m365-settings-table-scroll {
-    max-height: 70vh;
-    max-height: 70dvh;
-    overflow: auto;
-    scroll-padding-top: 4rem;
-  }
+{% macro tick(bp, prefix, name, value, label, attrs="") %}
+<label class="bp-set__tick">
+  <input type="checkbox" id="{{ prefix }}-{{ bp.id }}" name="{{ name }}" value="{{ bp.id }}"{{ attrs }}{% if value %} checked{% endif %}>
+  <span><span class="visually-hidden">{{ bp.name }}: </span>{{ label }}</span>
+</label>
+{% endmacro %}
 
-  .m365-best-practices-settings .table {
-    border-collapse: separate;
-    border-spacing: 0;
-  }
-
-  .m365-policy-choices {
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .m365-policy-choices__title {
-    margin: 0 0 var(--space-2, 0.5rem);
-    font-size: var(--font-size-md, 0.95rem);
-    font-weight: 600;
-  }
-
-  .m365-policy-choices__help {
-    margin: 0 0 var(--space-3, 0.75rem);
-  }
-
-  .m365-policy-choices__list {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-    gap: var(--space-3, 0.75rem);
-  }
-
-  .m365-policy-choices__item {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1, 0.25rem);
-  }
-
-  .m365-best-practices-settings .table thead th {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    background: var(--color-surface-2, var(--color-surface));
-  }
-</style>
-{% endblock %}
+{% macro check_list(checks, key) %}
+{% if checks | length > 10 %}
+<label class="visually-hidden" for="bp-filter-{{ key }}">Find a check</label>
+<input type="search" class="form-input bp-set__filter" id="bp-filter-{{ key }}" placeholder="Find a check…" autocomplete="off" data-bp-set-filter>
+{% endif %}
+<ul class="bp-set" data-bp-set>
+  {% for bp in checks %}
+  <li class="bp-set__item" data-bp-set-item>
+    <div class="bp-set__about">
+      <strong>{{ bp.name }}</strong>
+      {% if bp.is_cis_benchmark or bp.cis_group %}<span class="badge badge--info badge--cis">CIS</span>{% endif %}
+      <p class="bp-set__text">{{ bp.description }}</p>
+      {% if bp.alternative_group %}<p class="bp-set__note">One of several choices: turning this on turns the others off.</p>{% endif %}
+      {% if bp.requires_licenses_display %}<p class="bp-set__note" title="Without one of these licences the check shows as not applicable.">Needs {{ bp.requires_licenses_display }}</p>{% endif %}
+    </div>
+    <div class="bp-set__choices">
+      <div role="group" aria-label="Every company">
+        <span class="bp-set__scope" aria-hidden="true">Every company</span>
+        {{ tick(bp, "bp", "enabled", bp.enabled, "Check it", (' data-policy-group="' ~ bp.alternative_group ~ '"') | safe if bp.alternative_group else "") }}
+        {% if bp.has_remediation %}{{ tick(bp, "ar", "auto_remediate", bp.auto_remediate, "Fix it automatically") }}{% endif %}
+        {{ tick(bp, "ticket", "create_ticket_on_fail", bp.create_ticket_on_fail, "Create ticket when it starts failing") }}
+      </div>
+      <div role="group" aria-label="This company">
+        <span class="bp-set__scope" aria-hidden="true">This company</span>
+        {{ tick(bp, "excl", "excluded", bp.excluded, "Skip it") }}
+      </div>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+<p class="text-muted" role="status" data-bp-set-empty hidden>No checks match your search.</p>
+{% endmacro %}
 
 {% block content %}
-  <section class="panel m365-best-practices-settings">
-    <header class="panel__header">
-      <div>
-        <h2 class="panel__title">Manage Microsoft 365 Best Practices</h2>
-        <p class="panel__subtitle">
-          Best Practice checks are enabled or disabled <strong>globally</strong> across every company in MyPortal.
-          Disabled checks are removed from per-company reports until re-enabled.
-          Auto-Remediation will automatically apply the fix for supported checks immediately after each evaluation.
-          Create Ticket on Fail opens a company ticket only when a check changes from Pass to Fail; initial failures do not create tickets.
-          Use <strong>Exclude for this company</strong> to skip a specific check for this company only; the global Enabled and Auto-Remediate settings remain unchanged for all other companies.
-          Checks marked <span class="badge badge--info badge--cis">CIS</span> are sourced from the CIS Microsoft 365 Foundations Benchmark or CIS Intune Benchmarks.
-        </p>
-      </div>
-    </header>
-    <form method="post" action="/m365/best-practices/settings">
-      {% if csrf_token %}
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-      {% endif %}
-
-      {% if policy_groups %}
-      <section class="panel__body m365-policy-choices" aria-labelledby="m365-policy-choices-title">
-        <h3 id="m365-policy-choices-title" class="m365-policy-choices__title">Policy choices</h3>
-        <p class="text-muted m365-policy-choices__help">
-          Some best practices are alternatives: tick <strong>Enabled</strong> on one of them in the table below to choose it for every company.
-          If this company needs a different choice, pick it here; other companies keep the global choice.
-        </p>
-        <div class="m365-policy-choices__list">
-          {% for group in policy_groups %}
-          <div class="form-field m365-policy-choices__item">
-            <label for="policy-profile-{{ group.group }}">{{ group.label }} <span class="text-muted">for this company</span></label>
-            <select id="policy-profile-{{ group.group }}" name="policy_profile__{{ group.group }}" aria-describedby="policy-profile-{{ group.group }}-help">
-              <option value="" {% if not group.company_profile %}selected{% endif %}>Use the global choice ({{ group.global_label }})</option>
-              {% for option in group.options %}
-              <option value="{{ option.profile }}" {% if group.company_profile == option.profile %}selected{% endif %}>{{ option.label }}</option>
-              {% endfor %}
-            </select>
-            <small id="policy-profile-{{ group.group }}-help" class="text-muted">
-              Global choice: {{ group.global_label }}.
-              {% if group.company_profile %}<span class="status status--info">Overridden for this company</span>{% endif %}
-            </small>
-          </div>
-          {% endfor %}
-        </div>
-      </section>
-      {% endif %}
-
-      {# ---------------------------------------------------------------- #}
-      {# Microsoft 365 Best Practices (non-Intune)                        #}
-      {# ---------------------------------------------------------------- #}
-      {% set m365_catalog = catalog | rejectattr("cis_group", "defined") | list %}
-      {% if m365_catalog %}
-      <div class="panel__body m365-settings-table-scroll" style="padding:0" role="region" aria-label="Microsoft 365 best practice settings" tabindex="0">
-        <table class="table">
-          <thead>
-            <tr>
-              <th style="width:6rem;text-align:center">Enabled</th>
-              <th style="width:9rem;text-align:center">Auto-Remediate</th>
-              <th style="width:9rem;text-align:center">Create Ticket<br>on Fail</th>
-              <th style="width:10rem;text-align:center">Exclude for<br>this company</th>
-              <th>Best Practice</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for bp in m365_catalog %}
-            <tr>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="bp-{{ bp.id }}">Enable {{ bp.name }}</label>
-                <input
-                  type="checkbox"
-                  id="bp-{{ bp.id }}"
-                  name="enabled"
-                  value="{{ bp.id }}"
-                  {% if bp.alternative_group %}data-policy-group="{{ bp.alternative_group }}"{% endif %}
-                  {% if bp.enabled %}checked{% endif %}
-                />
-              </td>
-              <td style="text-align:center">
-                {% if bp.has_remediation %}
-                <label class="visually-hidden" for="ar-{{ bp.id }}">Auto-Remediate {{ bp.name }}</label>
-                <input
-                  type="checkbox"
-                  id="ar-{{ bp.id }}"
-                  name="auto_remediate"
-                  value="{{ bp.id }}"
-                  {% if bp.auto_remediate %}checked{% endif %}
-                  title="Automatically remediate this check after each evaluation if it fails"
-                />
-                {% else %}
-                <span class="text-muted" title="Automated remediation not supported for this check" style="font-size:0.8rem">—</span>
-                {% endif %}
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="ticket-{{ bp.id }}">Create ticket on fail for {{ bp.name }}</label>
-                <input
-                  type="checkbox"
-                  id="ticket-{{ bp.id }}"
-                  name="create_ticket_on_fail"
-                  value="{{ bp.id }}"
-                  {% if bp.create_ticket_on_fail %}checked{% endif %}
-                  title="Create a company ticket only when this check changes from pass to fail"
-                />
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="excl-{{ bp.id }}">Exclude {{ bp.name }} for this company</label>
-                <input
-                  type="checkbox"
-                  id="excl-{{ bp.id }}"
-                  name="excluded"
-                  value="{{ bp.id }}"
-                  {% if bp.excluded %}checked{% endif %}
-                  title="Skip this check for this company only; global settings are unaffected"
-                />
-              </td>
-              <td>
-                <strong>{{ bp.name }}</strong>
-                {% if bp.is_cis_benchmark %}
-                <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
-                {% endif %}
-                <br /><small class="text-muted">{{ bp.id }}</small>
-                {% if bp.alternative_group %}
-                <br /><small class="text-muted">Alternative: enable only one option for this policy</small>
-                {% endif %}
-                {% if bp.requires_licenses_display %}
-                <br /><small class="text-muted" title="Tenants without these licenses will see this check marked Not Applicable">Requires: {{ bp.requires_licenses_display }}</small>
-                {% endif %}
-              </td>
-              <td>{{ bp.description }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-
-      {# ---------------------------------------------------------------- #}
-      {# CIS Intune Windows checks                                         #}
-      {# ---------------------------------------------------------------- #}
-      {% set intune_windows = catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_windows") | list %}
-      {% if intune_windows %}
-      <div style="padding:1rem 1rem 0;border-top:1px solid var(--color-border,#e5e7eb)">
-        <h3 style="margin:0 0 0.5rem;font-size:0.95rem;font-weight:600">CIS Intune Benchmark – Windows</h3>
-      </div>
-      <div class="panel__body m365-settings-table-scroll" style="padding:0" role="region" aria-label="CIS Intune Windows settings" tabindex="0">
-        <table class="table">
-          <thead>
-            <tr>
-              <th style="width:6rem;text-align:center">Enabled</th>
-              <th style="width:9rem;text-align:center">Auto-Remediate</th>
-              <th style="width:9rem;text-align:center">Create Ticket<br>on Fail</th>
-              <th style="width:10rem;text-align:center">Exclude for<br>this company</th>
-              <th>Check</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for bp in intune_windows %}
-            <tr>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="bp-{{ bp.id }}">Enable {{ bp.name }}</label>
-                <input type="checkbox" id="bp-{{ bp.id }}" name="enabled" value="{{ bp.id }}" {% if bp.enabled %}checked{% endif %} />
-              </td>
-              <td style="text-align:center">
-                <span class="text-muted" title="Automated remediation not supported for this check" style="font-size:0.8rem">—</span>
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="ticket-{{ bp.id }}">Create ticket on fail for {{ bp.name }}</label>
-                <input type="checkbox" id="ticket-{{ bp.id }}" name="create_ticket_on_fail" value="{{ bp.id }}" {% if bp.create_ticket_on_fail %}checked{% endif %} title="Create a company ticket only when this check changes from pass to fail" />
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="excl-{{ bp.id }}">Exclude {{ bp.name }} for this company</label>
-                <input type="checkbox" id="excl-{{ bp.id }}" name="excluded" value="{{ bp.id }}" {% if bp.excluded %}checked{% endif %} title="Skip this check for this company only; global settings are unaffected" />
-              </td>
-              <td>
-                <strong>{{ bp.name }}</strong>
-                <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
-                <br /><small class="text-muted">{{ bp.id }}</small>
-              </td>
-              <td>{{ bp.description }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-
-      {# ---------------------------------------------------------------- #}
-      {# CIS Intune iOS/iPadOS checks                                      #}
-      {# ---------------------------------------------------------------- #}
-      {% set intune_ios = catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_ios") | list %}
-      {% if intune_ios %}
-      <div style="padding:1rem 1rem 0;border-top:1px solid var(--color-border,#e5e7eb)">
-        <h3 style="margin:0 0 0.5rem;font-size:0.95rem;font-weight:600">CIS Intune Benchmark – iOS / iPadOS</h3>
-      </div>
-      <div class="panel__body m365-settings-table-scroll" style="padding:0" role="region" aria-label="CIS Intune iOS and iPadOS settings" tabindex="0">
-        <table class="table">
-          <thead>
-            <tr>
-              <th style="width:6rem;text-align:center">Enabled</th>
-              <th style="width:9rem;text-align:center">Auto-Remediate</th>
-              <th style="width:9rem;text-align:center">Create Ticket<br>on Fail</th>
-              <th style="width:10rem;text-align:center">Exclude for<br>this company</th>
-              <th>Check</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for bp in intune_ios %}
-            <tr>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="bp-{{ bp.id }}">Enable {{ bp.name }}</label>
-                <input type="checkbox" id="bp-{{ bp.id }}" name="enabled" value="{{ bp.id }}" {% if bp.enabled %}checked{% endif %} />
-              </td>
-              <td style="text-align:center">
-                <span class="text-muted" title="Automated remediation not supported for this check" style="font-size:0.8rem">—</span>
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="ticket-{{ bp.id }}">Create ticket on fail for {{ bp.name }}</label>
-                <input type="checkbox" id="ticket-{{ bp.id }}" name="create_ticket_on_fail" value="{{ bp.id }}" {% if bp.create_ticket_on_fail %}checked{% endif %} title="Create a company ticket only when this check changes from pass to fail" />
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="excl-{{ bp.id }}">Exclude {{ bp.name }} for this company</label>
-                <input type="checkbox" id="excl-{{ bp.id }}" name="excluded" value="{{ bp.id }}" {% if bp.excluded %}checked{% endif %} title="Skip this check for this company only; global settings are unaffected" />
-              </td>
-              <td>
-                <strong>{{ bp.name }}</strong>
-                <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
-                <br /><small class="text-muted">{{ bp.id }}</small>
-              </td>
-              <td>{{ bp.description }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-
-      {# ---------------------------------------------------------------- #}
-      {# CIS Intune macOS checks                                           #}
-      {# ---------------------------------------------------------------- #}
-      {% set intune_macos = catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_macos") | list %}
-      {% if intune_macos %}
-      <div style="padding:1rem 1rem 0;border-top:1px solid var(--color-border,#e5e7eb)">
-        <h3 style="margin:0 0 0.5rem;font-size:0.95rem;font-weight:600">CIS Intune Benchmark – macOS</h3>
-      </div>
-      <div class="panel__body m365-settings-table-scroll" style="padding:0" role="region" aria-label="CIS Intune macOS settings" tabindex="0">
-        <table class="table">
-          <thead>
-            <tr>
-              <th style="width:6rem;text-align:center">Enabled</th>
-              <th style="width:9rem;text-align:center">Auto-Remediate</th>
-              <th style="width:9rem;text-align:center">Create Ticket<br>on Fail</th>
-              <th style="width:10rem;text-align:center">Exclude for<br>this company</th>
-              <th>Check</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for bp in intune_macos %}
-            <tr>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="bp-{{ bp.id }}">Enable {{ bp.name }}</label>
-                <input type="checkbox" id="bp-{{ bp.id }}" name="enabled" value="{{ bp.id }}" {% if bp.enabled %}checked{% endif %} />
-              </td>
-              <td style="text-align:center">
-                <span class="text-muted" title="Automated remediation not supported for this check" style="font-size:0.8rem">—</span>
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="ticket-{{ bp.id }}">Create ticket on fail for {{ bp.name }}</label>
-                <input type="checkbox" id="ticket-{{ bp.id }}" name="create_ticket_on_fail" value="{{ bp.id }}" {% if bp.create_ticket_on_fail %}checked{% endif %} title="Create a company ticket only when this check changes from pass to fail" />
-              </td>
-              <td style="text-align:center">
-                <label class="visually-hidden" for="excl-{{ bp.id }}">Exclude {{ bp.name }} for this company</label>
-                <input type="checkbox" id="excl-{{ bp.id }}" name="excluded" value="{{ bp.id }}" {% if bp.excluded %}checked{% endif %} title="Skip this check for this company only; global settings are unaffected" />
-              </td>
-              <td>
-                <strong>{{ bp.name }}</strong>
-                <span class="badge badge--info badge--cis" style="margin-left:0.4rem">CIS</span>
-                <br /><small class="text-muted">{{ bp.id }}</small>
-              </td>
-              <td>{{ bp.description }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-
-      <div class="panel__footer" style="display:flex;justify-content:flex-end;gap:0.5rem;padding:1rem">
-        <button type="submit" class="button">Save settings</button>
-      </div>
-    </form>
+{% set groups = [
+  ("m365", "Microsoft 365", "Checks", "Identity, email, Teams and SharePoint checks.", catalog | rejectattr("cis_group", "defined") | list),
+  ("windows", "Windows devices", "Intune checks", "Windows checks from the CIS Intune benchmark.", catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_windows") | list),
+  ("ios", "iPhone and iPad", "Intune checks", "iOS and iPadOS checks from the CIS Intune benchmark.", catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_ios") | list),
+  ("macos", "Mac", "Intune checks", "macOS checks from the CIS Intune benchmark.", catalog | selectattr("cis_group", "defined") | selectattr("cis_group", "equalto", "intune_macos") | list),
+] %}
+<div class="settings-workspace ce-workspace m365-best-practices-settings" data-ae-workspace data-ae-storage-key="myportal:best-practice-settings:active-section" data-ae-default="m365" data-ae-form="bp-settings-form">
+  <section class="ce-overview" aria-label="How these settings work">
+    <p class="ce-overview__text"><strong>Every company</strong> settings apply to all of your customers. <strong>This company</strong> settings only change what is checked for {{ company.name if company else 'the company you have open' }}. Checks marked <span class="badge badge--info badge--cis">CIS</span> come from the CIS benchmarks.</p>
   </section>
+
+  <form method="post" action="/m365/best-practices/settings" id="bp-settings-form">
+    {% include "partials/csrf.html" %}
+    <div class="ce-layout">
+      <nav class="ce-nav" aria-label="Best practice groups" data-ae-nav>
+        <div class="ce-nav__search">
+          <label class="visually-hidden" for="bp-settings-search">Find a setting</label>
+          <input type="search" id="bp-settings-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
+        </div>
+        {% for title, keys in [("Checks", ["m365"]), ("Intune device checks", ["windows", "ios", "macos"])] %}
+        {% if groups | selectattr(0, "in", keys) | selectattr(4) | list %}
+        <div class="ce-nav__group" data-ae-nav-group>
+          <p class="ce-nav__group-title" id="bp-nav-{{ loop.index }}">{{ title }}</p>
+          <ul class="ce-nav__list" aria-labelledby="bp-nav-{{ loop.index }}">
+            {% for key, label, _group, _help, checks in groups if key in keys and checks %}
+            <li><a class="ce-nav__link" href="#bp-{{ key }}" data-ae-link="{{ key }}">
+              <span class="ce-nav__label">{{ label }}</span>
+              <span class="ce-nav__dirty" data-ae-dirty-dot hidden><span class="visually-hidden">Unsaved changes</span></span>
+              <span class="ce-nav__count">{{ checks | length }}</span>
+            </a></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+        {% endfor %}
+        {% if policy_groups %}
+        <div class="ce-nav__group" data-ae-nav-group>
+          <p class="ce-nav__group-title" id="bp-nav-company">This company</p>
+          <ul class="ce-nav__list" aria-labelledby="bp-nav-company">
+            <li><a class="ce-nav__link" href="#bp-policies" data-ae-link="policies">
+              <span class="ce-nav__label">Policy choices</span>
+              <span class="ce-nav__dirty" data-ae-dirty-dot hidden><span class="visually-hidden">Unsaved changes</span></span>
+              <span class="ce-nav__count">{{ policy_groups | length }}</span>
+            </a></li>
+          </ul>
+        </div>
+        {% endif %}
+        <p class="ce-nav__empty" data-ae-search-empty hidden>No settings match your search.</p>
+      </nav>
+
+      <div class="ce-panels">
+        {% for key, label, _group, help, checks in groups if checks %}
+        <section class="card card--panel ce-section" id="bp-{{ key }}" data-ae-section="{{ key }}" aria-labelledby="bp-{{ key }}-title">
+          <header class="ce-section__header"><div class="ce-section__heading">
+            <h2 class="card__title" id="bp-{{ key }}-title">{{ label }}</h2>
+            <p class="card__subtitle">{{ help }}</p>
+          </div></header>
+          <div class="ce-section__body">{{ check_list(checks, key) }}</div>
+        </section>
+        {% endfor %}
+
+        {% if policy_groups %}
+        <section class="card card--panel ce-section" id="bp-policies" data-ae-section="policies" aria-labelledby="bp-policies-title">
+          <header class="ce-section__header"><div class="ce-section__heading">
+            <h2 class="card__title" id="bp-policies-title">Policy choices</h2>
+            <p class="card__subtitle">Some checks offer several acceptable answers. Pick a different one here for this company only.</p>
+          </div></header>
+          <div class="ce-section__body ce-form-grid">
+            {% for group in policy_groups %}
+            <div class="form-field">
+              <label class="form-label" for="policy-profile-{{ group.group }}">{{ group.label }}</label>
+              <select class="form-input" id="policy-profile-{{ group.group }}" name="policy_profile__{{ group.group }}"{% if group.company_profile %} aria-describedby="policy-profile-{{ group.group }}-help"{% endif %}>
+                <option value="" {% if not group.company_profile %}selected{% endif %}>Use the global choice ({{ group.global_label }})</option>
+                {% for option in group.options %}
+                <option value="{{ option.profile }}" {% if group.company_profile == option.profile %}selected{% endif %}>{{ option.label }}</option>
+                {% endfor %}
+              </select>
+              {% if group.company_profile %}<p class="form-help" id="policy-profile-{{ group.group }}-help"><span class="status status--info">Overridden for this company</span></p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+        {% endif %}
+      </div>
+    </div>
+    <noscript><button type="submit" class="button button--primary">Save changes</button></noscript>
+  </form>
+
+  <div class="ce-savebar" data-ae-savebar role="region" aria-label="Unsaved best practice settings" hidden>
+    <p class="ce-savebar__text" aria-live="polite"><strong data-ae-savebar-count>Unsaved changes</strong> <span class="text-muted">in <span data-ae-savebar-sections></span></span></p>
+    <span class="ae-savebar__spacer" aria-hidden="true"></span>
+    <button type="button" class="button button--ghost" data-ae-discard>Discard</button>
+    <button type="submit" class="button button--primary" form="bp-settings-form">Save changes</button>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
   {{ super() }}
   <script src="/static/js/m365_best_practices_settings.js" defer></script>
+  <script src="/static/js/asset_edit_sections.js" defer></script>
 {% endblock %}

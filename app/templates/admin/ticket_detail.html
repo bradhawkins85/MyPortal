@@ -767,7 +767,12 @@
           >
             <summary class="card__header card__header--collapsible ticket-related__summary">
               <h2 class="card__title">Related</h2>
-              <div class="card__collapsible-meta ticket-related__actions">
+              <div class="card__collapsible-meta">
+                <span class="card__toggle-icon" aria-hidden="true"></span>
+              </div>
+            </summary>
+            <div class="card-collapsible__content card__body">
+              <div class="card__content-actions">
                 <button
                   type="button"
                   class="button button--ghost button--small ticket-related__refresh"
@@ -775,10 +780,7 @@
                   title="Re-scan this ticket for related MyPortal content"
                   aria-label="Re-scan related content"
                 >Refresh</button>
-                <span class="card__toggle-icon" aria-hidden="true"></span>
               </div>
-            </summary>
-            <div class="card-collapsible__content card__body">
               <div
                 class="ticket-related__status"
                 data-ticket-related-status
@@ -953,11 +955,16 @@
                   {% endif %}
                 </div>
                 <div class="card__collapsible-meta">
-                  <div class="button-group ticket-ai-summary__actions">
                     {% set resolution_label = resolution_label_map.get(ticket.ai_resolution_state) %}
                     {% if resolution_label %}
                       <span class="badge {{ resolution_badge_map.get(ticket.ai_resolution_state, 'badge--muted') }}" style="align-self: center;">{{ resolution_label }}</span>
                     {% endif %}
+                  <span class="card__toggle-icon" aria-hidden="true"></span>
+                </div>
+              </summary>
+              <div class="card-collapsible__content">
+                <div class="card__content-actions">
+                  <div class="button-group ticket-ai-summary__actions">
                     <button
                       type="button"
                       class="button button--ghost button--small"
@@ -991,10 +998,7 @@
                     </button>
                     {% endif %}
                   </div>
-                  <span class="card__toggle-icon" aria-hidden="true"></span>
                 </div>
-              </summary>
-              <div class="card-collapsible__content">
                 <p
                   class="form-help"
                   role="status"
@@ -1101,6 +1105,12 @@
             <summary class="card__header card__header--collapsible">
               <h2 class="card__title">Tasks <span data-tasks-count-badge hidden></span></h2>
               <div class="card__collapsible-meta">
+                <span class="card__toggle-icon" aria-hidden="true"></span>
+              </div>
+            </summary>
+            <div class="card-collapsible__content">
+              <div class="card__body">
+                <div class="card__content-actions">
                 <div class="button-group">
                   <button
                     type="button"
@@ -1112,11 +1122,7 @@
                     Add task
                   </button>
                 </div>
-                <span class="card__toggle-icon" aria-hidden="true"></span>
-              </div>
-            </summary>
-            <div class="card-collapsible__content">
-              <div class="card__body">
+                </div>
                 <ul class="task-list" data-task-list data-ticket-id="{{ ticket.id }}">
                   <!-- Tasks will be loaded dynamically -->
                 </ul>
@@ -1492,17 +1498,19 @@
             <summary class="card__header card__header--collapsible">
               <div class="card__title-group">
                 <h2 class="card__title">Add a reply</h2>
-                <button type="button" class="button button--secondary button--small" data-canned-responses-open>Use canned response</button>
-                {% if ai_writer %}
-                  <button type="button" class="button button--secondary button--small" data-ticket-ai-writer-open aria-haspopup="dialog" aria-controls="ticket-ai-writer-modal">Write with AI</button>
-                {% endif %}
-                <button type="button" class="button button--secondary button--small" data-ticket-reply-cache-load data-ticket-reply-cache-target="ticket-reply-form" hidden>Load Previous Reply</button>
               </div>
               <div class="card__collapsible-meta">
                 <span class="card__toggle-icon" aria-hidden="true"></span>
               </div>
             </summary>
             <div class="card-collapsible__content">
+            <div class="card__content-actions">
+                <button type="button" class="button button--secondary button--small" data-canned-responses-open>Use canned response</button>
+                {% if ai_writer %}
+                  <button type="button" class="button button--secondary button--small" data-ticket-ai-writer-open aria-haspopup="dialog" aria-controls="ticket-ai-writer-modal">Write with AI</button>
+                {% endif %}
+                <button type="button" class="button button--secondary button--small" data-ticket-reply-cache-load data-ticket-reply-cache-target="ticket-reply-form" hidden>Load Previous Reply</button>
+            </div>
             <form
               id="ticket-reply-form"
               action="/admin/tickets/{{ ticket.id }}/replies"
@@ -2170,13 +2178,13 @@
     </div>
   </div>
 
-  <div class="modal" id="reply-time-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal" aria-labelledby="reply-time-modal-title" id="reply-time-modal" role="dialog" aria-modal="true" hidden>
     <div class="modal__content" role="document">
       <button type="button" class="modal__close" data-modal-close>
         <span class="visually-hidden">Close time entry editor</span>
         &times;
       </button>
-      <h2 class="modal__title">Edit time entry</h2>
+      <h2 id="reply-time-modal-title" class="modal__title">Edit time entry</h2>
       <form class="form-grid" data-reply-time-form novalidate>
         <p class="form-help">Adjust the minutes recorded for this reply and whether the work is billable.</p>
         <div class="form-field">
@@ -2218,13 +2226,13 @@
     </div>
   </div>
   
-  <div class="modal" id="recording-time-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal" aria-labelledby="recording-time-modal-title" id="recording-time-modal" role="dialog" aria-modal="true" hidden>
     <div class="modal__content" role="document">
       <button type="button" class="modal__close" data-modal-close>
         <span class="visually-hidden">Close time entry editor</span>
         &times;
       </button>
-      <h2 class="modal__title">Edit call recording time entry</h2>
+      <h2 id="recording-time-modal-title" class="modal__title">Edit call recording time entry</h2>
       <form class="form-grid" data-recording-time-form novalidate>
         <p class="form-help">Adjust the minutes recorded for this call and whether the work is billable.</p>
         <div class="form-field">
@@ -2502,162 +2510,6 @@
   <script src="{{ static_url('/static/js/call_transcript_redaction.js') }}" defer></script>
   <script src="{{ static_url('/static/js/ticket_detail.js') }}" defer></script>
   <script src="{{ static_url('/static/js/email_recipients.js') }}" defer></script>
-  <script nonce="{{ csp_nonce }}">
-    document.addEventListener('DOMContentLoaded', () => {
-      const descriptionField = document.getElementById('ticket-description-editor');
-      const descriptionForm = document.querySelector('[data-ticket-description-form]');
-
-      if (!descriptionField || typeof SUNEDITOR === 'undefined') {
-        return;
-      }
-
-      const descriptionEditor = SUNEDITOR.create(descriptionField, {
-        width: '100%',
-        height: '240',
-        buttonList: [
-          ['undo', 'redo'],
-          ['bold', 'underline', 'italic', 'strike'],
-          ['fontColor', 'hiliteColor'],
-          ['outdent', 'indent'],
-          ['align', 'horizontalRule', 'list', 'lineHeight'],
-          ['link'],
-          ['removeFormat'],
-          ['codeView'],
-        ],
-      });
-
-      const syncDescriptionField = () => {
-        descriptionField.value = descriptionEditor.getContents();
-      };
-
-      if (descriptionForm) {
-        descriptionForm.addEventListener('submit', () => {
-          syncDescriptionField();
-        });
-      }
-
-      document.addEventListener('ticket:description-updated', (event) => {
-        const html = event && event.detail && typeof event.detail.html === 'string' ? event.detail.html : '';
-        descriptionEditor.setContents(html);
-        syncDescriptionField();
-      });
-    });
-
-    document.addEventListener('DOMContentLoaded', () => {
-      const billNowButton = document.querySelector('[data-ticket-bill-now]');
-      if (!billNowButton) {
-        return;
-      }
-      billNowButton.addEventListener('click', async () => {
-        const ticketId = billNowButton.getAttribute('data-ticket-bill-now');
-        if (!ticketId) {
-          return;
-        }
-        if (!window.confirm('Create a ticket-only invoice for this ticket? The invoice draft needs approval before it is pushed to Xero.')) {
-          return;
-        }
-        billNowButton.disabled = true;
-        try {
-          const response = await fetch('/api/invoices/bill-now', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ticketId: Number(ticketId), approvalRequired: true })
-          });
-          const payload = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error(payload.detail?.reason || payload.detail || 'Unable to create manual invoice draft.');
-          }
-          window.location.href = payload.redirectUrl || `/invoices/${payload.invoice_id}`;
-        } catch (error) {
-          window.alert(error.message || 'Unable to create manual invoice draft.');
-          billNowButton.disabled = false;
-        }
-      });
-    });
-
-    async function removeTag(tagSlug) {
-      if (!confirm(`Remove tag "${tagSlug.replace('-', ' ')}" from this ticket?`)) {
-        return;
-      }
-
-      try {
-        const response = await fetch(`/api/tag-exclusions/tickets/{{ ticket.id }}/remove-tag`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ tag_slug: tagSlug }),
-        });
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail || 'Failed to remove tag');
-        }
-
-        // Remove the tag from the UI
-        const tagElement = document.querySelector(`[data-tag-slug="${tagSlug}"]`);
-        if (tagElement) {
-          tagElement.remove();
-        }
-
-        // Check if there are any tags left
-        const container = document.getElementById('ai-tags-container');
-        if (container && container.children.length === 0) {
-          container.innerHTML = '<span class="card__empty">No AI tags remaining.</span>';
-        }
-      } catch (error) {
-        console.error('Error removing tag:', error);
-        alert(error.message || 'Failed to remove tag. Please try again.');
-      }
-    }
-
-    async function excludeAndRemoveTag(tagSlug) {
-      const displayName = tagSlug.replace(/-/g, ' ');
-      if (!confirm(`Remove tag "${displayName}" from this ticket and exclude it from future AI tag generation?`)) {
-        return;
-      }
-
-      try {
-        const removeResponse = await fetch(`/api/tag-exclusions/tickets/{{ ticket.id }}/remove-tag`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tag_slug: tagSlug }),
-        });
-
-        if (!removeResponse.ok) {
-          const error = await removeResponse.json();
-          throw new Error(error.detail || 'Failed to remove tag from ticket');
-        }
-
-        const excludeResponse = await fetch('/api/tag-exclusions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tag_slug: tagSlug }),
-        });
-
-        if (!excludeResponse.ok && excludeResponse.status !== 409) {
-          const error = await excludeResponse.json();
-          throw new Error(error.detail || 'Failed to add tag exclusion');
-        }
-
-        const tagElement = document.querySelector(`[data-tag-slug="${tagSlug}"]`);
-        if (tagElement) {
-          tagElement.remove();
-        }
-
-        const container = document.getElementById('ai-tags-container');
-        if (container && container.children.length === 0) {
-          container.innerHTML = '<span class="card__empty">No AI tags remaining.</span>';
-        }
-      } catch (error) {
-        console.error('Error excluding tag:', error);
-        alert(error.message || 'Failed to exclude tag. Please try again.');
-      }
-    }
-
-    pageActions.register({
-      removeTag,
-      excludeAndRemoveTag,
-    });
-  </script>
+  <script id="ticket-detail-page-data" type="application/json">{"ticketId": {{ ticket.id }}}</script>
+  <script src="{{ static_url('/static/js/ticket_detail_page.js') }}"></script>
 {% endblock %}

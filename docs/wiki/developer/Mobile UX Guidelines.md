@@ -55,7 +55,15 @@ have this) can opt into a card-stack layout on phones by adding the
 ```
 
 Under 640 px the table reflows into one card per row, with the `data-label` text
-shown to the left of each value. No JS required; desktop is unchanged.
+shown to the left of each value. Desktop is unchanged. `main.js` fills in any
+missing `data-label` from the column heading, so new cells are labelled even
+when the template forgets one. Add `data-mobile-title` to the cell that names
+the record to show it as the heading of its card.
+
+Use stacked cards for the everyday lists people open on a phone (tickets,
+assets, staff, orders). Leave wide administration tables as they are: put them
+in a `.table-wrapper` and they scroll sideways inside their card. Never leave a
+table without one of the two, or it is cut off at the edge of the screen.
 
 If instead you want to hide specific columns on phones (rather than reflow),
 mark headers with `data-mobile-priority="supporting"`. The `tables.js`
@@ -63,8 +71,7 @@ controller will set `data-mobile-hidden="true"` on those cells under 640 px.
 Combine with the global `data-mobile-hidden` CSS to keep them out of view.
 
 > **Pick one or the other.** `table--stack-mobile` already shows every column
-> as a label/value row; combining it with `data-mobile-priority="supporting"`
-> will hide those rows from the card.
+> as a label/value row and ignores `data-mobile-priority="supporting"`.
 
 ## Header actions: collapse to a "More" menu
 

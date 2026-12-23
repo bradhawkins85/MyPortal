@@ -268,7 +268,7 @@
                       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
                       <button type="submit" class="header-menu__item" role="menuitem">{{ 'Unarchive' if product.archived else 'Archive' }}</button>
                     </form>
-                    <form action="/shop/admin/product/{{ product.id }}/delete" method="post" class="header-menu__form" data-confirm="Delete this product?" data-confirm="Delete this product?">
+                    <form action="/shop/admin/product/{{ product.id }}/delete" method="post" class="header-menu__form" data-confirm="Delete this product?">
                       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
                       <button type="submit" class="header-menu__item header-menu__item--danger" role="menuitem">Delete</button>
                     </form>
@@ -532,13 +532,13 @@
   </div>
 </div>
 
-<div class="modal" id="product-featured-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="product-featured-modal-title" id="product-featured-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content" role="document">
     <button type="button" class="modal__close" data-modal-close>
       <span class="visually-hidden">Close featured product modal</span>
       &times;
     </button>
-    <h2 class="modal__title">Feature product</h2>
+    <h2 id="product-featured-modal-title" class="modal__title">Feature product</h2>
     <p class="modal__subtitle">Tick a company to show this item in that company's featured products section when the store section is enabled.</p>
     <p class="form-helper" id="product-featured-loading-status" hidden>Loading featured product settings…</p>
     <form id="product-featured-form" method="post" class="form-grid">
@@ -567,13 +567,13 @@
   {% for mapping in microsoft_sku_mappings %}<option value="{{ mapping.sku }}">{{ mapping.friendly_name }}</option>{% endfor %}
 </datalist>
 
-<div class="modal" id="product-visibility-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="product-visibility-modal-title" id="product-visibility-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content" role="document">
     <button type="button" class="modal__close" data-modal-close>
       <span class="visually-hidden">Close visibility modal</span>
       &times;
     </button>
-    <h2 class="modal__title">Product visibility</h2>
+    <h2 id="product-visibility-modal-title" class="modal__title">Product visibility</h2>
     <p class="modal__subtitle">Items are visible to all companies by default. Tick a company to hide this item from their store.</p>
     <p class="form-helper" id="product-visibility-loading-status" hidden>Loading visibility restrictions…</p>
     <form id="product-visibility-form" method="post" class="form-grid">
@@ -598,13 +598,13 @@
 
 <datalist id="shop-product-sku-suggestions"></datalist>
 
-<div class="modal" id="description-editor-modal" role="dialog" aria-modal="true" hidden>
+<div class="modal" aria-labelledby="description-editor-modal-title" id="description-editor-modal" role="dialog" aria-modal="true" hidden>
   <div class="modal__content modal__content--large" role="document">
     <button type="button" class="modal__close" id="description-editor-close">
       <span class="visually-hidden">Close description editor</span>
       &times;
     </button>
-    <h2 class="modal__title">Edit description</h2>
+    <h2 id="description-editor-modal-title" class="modal__title">Edit description</h2>
     <textarea id="description-editor-field"></textarea>
     <div class="form-actions">
       <button type="button" class="button" id="description-editor-apply">Apply</button>

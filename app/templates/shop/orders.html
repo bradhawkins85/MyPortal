@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state %}
 
 {% block header_title %}
   <div class="page-header-bar">
@@ -8,14 +9,14 @@
     <div class="page-header-toolbar">
       <form method="get" class="page-header-toolbar__group">
         <label class="visually-hidden" for="order-status-filter">Status</label>
-        <select id="order-status-filter" name="status" class="form-input page-header-toolbar__select" data-submit-on-change>
+        <select id="order-status-filter" name="status" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All statuses</option>
           {% for option in status_options %}
             <option value="{{ option.value }}" {% if status_filter and status_filter == option.value %}selected{% endif %}>{{ option.label }}</option>
           {% endfor %}
         </select>
         <label class="visually-hidden" for="order-shipping-filter">Shipping</label>
-        <select id="order-shipping-filter" name="shippingStatus" class="form-input page-header-toolbar__select" data-submit-on-change>
+        <select id="order-shipping-filter" name="shippingStatus" class="form-input page-header-toolbar__select" data-autosubmit>
           <option value="">All shipping statuses</option>
           {% for option in shipping_options %}
             <option value="{{ option.value }}" {% if shipping_filter and shipping_filter == option.value %}selected{% endif %}>{{ option.label }}</option>
@@ -48,7 +49,7 @@
 {% block content %}
   <section class="card card--panel">
     {% if orders_total_all == 0 %}
-      <p class="text-muted">No orders have been placed yet. Once you complete a checkout the details will appear here.</p>
+      {{ empty_state("No orders yet", "When you check out, your order appears here.") }}
     {% else %}
       <div class="orders-summary">
         <div class="orders-summary__panel orders-summary__panel--total">
@@ -90,6 +91,7 @@
     {% endif %}
   </section>
 
+  {% if orders_total_all %}
   <section class="card card--panel">
     <header class="card__header">
       <div>
@@ -97,11 +99,8 @@
         <p class="card__subtitle">Search and filter historical orders, including purchase orders and shipping updates.</p>
       </div>
     </header>
-    {% if filters_active and orders_total == 0 %}
-      <div class="alert alert--info" role="status">No orders match the selected filters. Try adjusting the status or shipping options.</div>
-    {% endif %}
     <div class="table-wrapper">
-      <table class="table" id="orders-table" data-table data-table-id="orders">
+      <table class="table table--stack-mobile" id="orders-table" data-table data-table-id="orders">
         <thead>
           <tr>
             <th scope="col" data-sort="string" data-mobile-priority="essential">Order</th>
@@ -173,16 +172,17 @@
             </tr>
           {% else %}
             <tr>
-              <td colspan="{% if current_user and current_user.is_super_admin %}10{% else %}8{% endif %}" class="table__empty">No orders available.</td>
+              <td colspan="{% if current_user and current_user.is_super_admin %}10{% else %}8{% endif %}" class="table__empty">No orders match the filters you chose.</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   </section>
+  {% endif %}
 
   <!-- Order Details Modal -->
-  <div class="modal" id="order-details-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal" aria-labelledby="modal-order-title" id="order-details-modal" role="dialog" aria-modal="true" hidden>
     <div class="modal__content" role="document">
       <button type="button" class="modal__close" data-modal-close>
         <span aria-hidden="true">&times;</span>

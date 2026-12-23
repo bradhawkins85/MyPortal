@@ -151,8 +151,8 @@
   });
   document.getElementById('signature-deploy-form')?.addEventListener('submit', event => {
     const selected = document.querySelectorAll('input[name="mailboxes"]:checked').length;
-    if (!selected) { event.preventDefault(); window.alert('Select at least one mailbox.'); return; }
-    if (selected > maxMailboxes) { event.preventDefault(); window.alert(`Select at most ${maxMailboxes} mailboxes.`); return; }
+    if (!selected) { event.preventDefault(); window.MyPortalUI.notify('Select at least one mailbox.'); return; }
+    if (selected > maxMailboxes) { event.preventDefault(); window.MyPortalUI.notify(`Select at most ${maxMailboxes} mailboxes.`); return; }
     if (!window.confirm(`Replace the signature in ${selected} mailbox(es)?`)) event.preventDefault();
   });
 })();

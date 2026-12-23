@@ -1,20 +1,24 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "bcp/_macros.html" import plan_date with context %}
 
+{% block title %}Export plan{% endblock %}
+{% block header_title %}<span class="header__title-text">Export plan</span>{% endblock %}
 
-{% block header_title %}BCP — Export{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+] %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <section class="card">
-    <div class="card-header">
-      <div>
-        <h2 class="card-title">Export Business Continuity Plan</h2>
-        <p class="text-muted text-sm">Generate a PDF report that mirrors the official Business Queensland template.</p>
-      </div>
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-    </div>
-    <div class="card-body export-layout">
+<div class="bcp-page">
+  <p class="bcp-intro">Download the whole continuity plan as a PDF.</p>
+  <section class="card card--panel">
+    <div class="card__body export-layout">
       <div class="export-summary">
-        <h3 class="section-heading">Plan Summary</h3>
+        <h2 class="card__title">Plan summary</h2>
         <dl class="summary-grid">
           <div>
             <dt>Plan title</dt>
@@ -26,53 +30,45 @@
           </div>
           <div>
             <dt>Last reviewed</dt>
-            <dd>{{ plan.last_reviewed.strftime('%Y-%m-%d') if plan.last_reviewed else 'Not reviewed yet' }}</dd>
+            <dd>{{ plan_date(plan.last_reviewed, empty='Not reviewed yet') }}</dd>
           </div>
           <div>
             <dt>Next review</dt>
-            <dd>{{ plan.next_review.strftime('%Y-%m-%d') if plan.next_review else 'Not scheduled' }}</dd>
+            <dd>{{ plan_date(plan.next_review, empty='Not scheduled') }}</dd>
           </div>
         </dl>
         <p class="text-muted">
-          The PDF includes plan overview, risk management, BIA, incident response, recovery and rehearse/maintain sections,
-          matching the template order with automated tables, collaborator approval snapshots, dependency maps, after-action reviews, and recent version diffs.
+          The PDF holds the whole plan: overview, risks, impact analysis, incident response, recovery, reviews and recent changes.
         </p>
       </div>
       <form class="export-form" method="get" action="/bcp/export/pdf">
-        <h3 class="section-heading">Download PDF Report</h3>
-        <div class="form-group">
+        <h2 class="card__title">Download PDF report</h2>
+        <div class="form-field">
           <label class="form-label" for="event_log_limit">Event log entries</label>
-          <input
-            class="form-input"
-            type="number"
-            id="event_log_limit"
-            name="event_log_limit"
-            min="1"
-            max="{{ max_event_log_limit }}"
-            value="{{ default_event_log_limit }}"
-            required
-          >
-          <p class="form-hint">Choose how many recent incident log entries to include (maximum {{ max_event_log_limit }}).</p>
+          <input class="form-input" type="number" id="event_log_limit" name="event_log_limit" min="1" max="{{ max_event_log_limit }}" value="{{ default_event_log_limit }}" required>
+          <p class="form-help">Choose how many recent incident log entries to include (maximum {{ max_event_log_limit }}).</p>
         </div>
-        <button type="submit" class="btn btn-primary export-download-button">Download PDF</button>
-        <p class="attribution">Adapted from the Business Queensland Business continuity plan – Template (CC BY 4.0)</p>
+        <button type="submit" class="button button--primary export-download-button">Download PDF</button>
+        <p class="form-help">Adapted from the Business Queensland Business continuity plan – Template (CC BY 4.0)</p>
       </form>
     </div>
   </section>
 
   {% if export_links %}
-  <section class="card">
-    <div class="card-header">
-      <h3 class="card-title">Other export formats</h3>
-      <p class="text-muted text-sm">Supplement the PDF with CSV extracts for deeper analysis.</p>
+  <section class="card card--panel">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title">Other export formats</h2>
+        <p class="card__subtitle">Supplement the PDF with CSV extracts for deeper analysis.</p>
+      </div>
     </div>
-    <div class="card-body">
+    <div class="card__body">
       <div class="export-options-grid">
         {% for option in export_links %}
         <div class="export-option">
-          <h4>{{ option.title }}</h4>
+          <h3>{{ option.title }}</h3>
           <p>{{ option.description }}</p>
-          <a class="btn btn-light" href="{{ option.href }}">Download</a>
+          <a class="button button--ghost" href="{{ option.href }}">Download</a>
         </div>
         {% endfor %}
       </div>

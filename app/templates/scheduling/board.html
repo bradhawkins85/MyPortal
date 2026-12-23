@@ -15,7 +15,7 @@
         <input id="sch-date" type="date" name="date" value="{{ day.isoformat() }}" class="form-input" data-submit-on-change>
         <noscript><button type="submit" class="button button--ghost button--small">Go</button></noscript>
       </form>
-      <strong class="sch-daynav__label">{{ day.strftime("%A %d %B %Y") }}</strong>
+      <strong class="sch-daynav__label"><time datetime="{{ day.isoformat() }}">{{ day.strftime("%A %d %B %Y") }}</time></strong>
     </nav>
   </div>
 {% endblock %}
@@ -45,6 +45,7 @@
     <div class="card__header"><div>
       <h2 class="card__title" id="sch-board-heading">Dispatch board</h2>
       <p class="card__subtitle">Each technician's day from {{ "%02d:00" | format(settings.day_start_hour) }} to {{ "%02d:00" | format(settings.day_end_hour) }} ({{ settings.timezone }}). Click an appointment to change it, or an empty spot on a technician's row to book them then. Drag an appointment to move it to another time or technician.{% if settings.calendar_sync %} Appointments are also written to technicians' Microsoft 365 calendars, and time their calendars show as busy is marked unavailable (without any event details).{% endif %}</p>
+      <p class="card__subtitle sch-zone-note" data-sch-zone="{{ settings.timezone }}" data-sch-zone-day="{{ board.utc_start.isoformat() }}Z" hidden>These times differ from the clock on this computer, which is set to <span data-sch-zone-local></span>.{% if can_manage %} <a href="/admin/schedule/settings">Change the schedule's time zone</a>{% endif %}</p>
     </div></div>
     {% if board.rows %}
     <div class="sch-board" data-sch-board data-start-hour="{{ settings.day_start_hour }}" data-end-hour="{{ settings.day_end_hour }}" data-date="{{ day.isoformat() }}">

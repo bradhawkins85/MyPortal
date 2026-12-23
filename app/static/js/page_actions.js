@@ -7,13 +7,14 @@
  *   data-change-action="name"      run it when the field changes
  *   data-action-args="[1, true]"   arguments for either, as JSON
  *   data-confirm-click="Sure?"     ask before a button does its work
- *   data-submit-on-change          submit the form when the field changes
- *   data-dialog-open="id"          open the dialog with that id
- *   data-dialog-close="id"         close it
+ *   data-autosubmit                submit the form when the field changes
+ *   data-dialog-close="id"         close the <dialog> with that id
+ *   data-select-on-focus           select the whole value when the field gets focus
  *   data-set-fields='{"a": "1"}'   set fields of the same form, on click or change
  *   data-stop-click                keep clicks from reaching what is around it
  *
- * Forms ask for confirmation with data-confirm, handled in layout.js.
+ * Forms ask for confirmation with data-confirm, handled in layout.js. Modals
+ * open with data-modal-open, handled in dialogs.js.
  *
  * Page scripts offer their functions with
  *   pageActions.register({ closeModal, showRole });
@@ -80,10 +81,6 @@
   );
 
   document.addEventListener('click', (event) => {
-    const opener = find(event, 'data-dialog-open');
-    if (opener) {
-      document.getElementById(opener.getAttribute('data-dialog-open'))?.showModal();
-    }
     const closer = find(event, 'data-dialog-close');
     if (closer) {
       document.getElementById(closer.getAttribute('data-dialog-close'))?.close();
@@ -95,10 +92,14 @@
   document.addEventListener('change', (event) => {
     setFields(event);
     runAction(event, 'data-change-action');
-    const field = find(event, 'data-submit-on-change');
+    const field = find(event, 'data-autosubmit');
     if (field && field.form) {
       field.form.submit();
     }
+  });
+
+  document.addEventListener('focusin', (event) => {
+    find(event, 'data-select-on-focus')?.select();
   });
 
   document.addEventListener('DOMContentLoaded', () => {

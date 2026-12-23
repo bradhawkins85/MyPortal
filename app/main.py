@@ -55,6 +55,7 @@ from fastapi.exceptions import RequestValidationError
 from itsdangerous import BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData, MutableHeaders, URL
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from http import HTTPStatus
 
@@ -2486,6 +2487,14 @@ def _request_accepts_html(request: Request) -> bool:
     return "*/*" in accept or accept == "*"
 
 
+def _is_browser_page_request(request: Request) -> bool:
+    """True when a person is waiting for a page, not a script or API client."""
+
+    if _request_prefers_json(request) or request.url.path.startswith(("/api/", "/static/")):
+        return False
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
 def _get_status_phrase(status_code: int) -> str:
     try:
         return HTTPStatus(status_code).phrase
@@ -2615,6 +2624,23 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
             content_type=request.headers.get("content-type"),
             user_agent=request.headers.get("user-agent"),
         )
+    if _is_browser_page_request(request):
+        opening_page = request.method in {"GET", "HEAD"}
+        response = await _render_error_page(
+            request,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="That link doesn't look right" if opening_page else "Some details need another look",
+            message=(
+                "Part of the address is missing or mistyped. Check the link, or use the navigation menu to continue."
+                if opening_page
+                else "We couldn't save that because some details were missing or not in the expected format. "
+                "Go back, check the form and try again."
+            ),
+            detail=_format_error_detail(
+                [{key: error.get(key) for key in ("loc", "msg", "type")} for error in errors]
+            ),
+        )
+        return _apply_request_id_header(response, request_id)
     response = JSONResponse(
         content=jsonable_encoder({"detail": errors}),
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -2622,8 +2648,18 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
     return _apply_request_id_header(response, request_id)
 
 
+@app.exception_handler(StarletteHTTPException)
+async def handle_routing_exception(request: Request, exc: StarletteHTTPException):
+    """Unknown addresses and unsupported methods raised by the router itself."""
+
+    if _is_browser_page_request(request):
+        return await handle_http_exception(request, exc)
+    response = await http_exception_handler(request, exc)
+    return _apply_request_id_header(response, _get_request_id(request))
+
+
 @app.exception_handler(HTTPException)
-async def handle_http_exception(request: Request, exc: HTTPException):
+async def handle_http_exception(request: Request, exc: StarletteHTTPException):
     request_id = _get_request_id(request)
     error_reference = _generate_error_reference()
     if _request_prefers_json(request) or not _request_accepts_html(request):
@@ -9314,12 +9350,20 @@ async def admin_roles(request: Request, company_id: int | None = Query(None), ro
     return await _render_template("admin/roles.html", request, current_user, extra=extra)
 
 
-@app.get("/admin/cron-calendar", response_class=HTMLResponse)
-async def admin_cron_calendar(request: Request):
+@app.get("/admin/cron-calendar", include_in_schema=False)
+async def admin_cron_calendar_redirect():
+    """The calendar is a view of the scheduled tasks page; keep old links working."""
+    return RedirectResponse(
+        url="/admin/scheduled-tasks/calendar", status_code=status.HTTP_301_MOVED_PERMANENTLY
+    )
+
+
+@app.get("/admin/scheduled-tasks/calendar", response_class=HTMLResponse)
+async def admin_scheduled_tasks_calendar(request: Request):
     current_user, redirect = await _require_super_admin_page(request)
     if redirect:
         return redirect
-    extra = {"title": "Cron Calendar"}
+    extra = {"title": "Scheduled tasks calendar"}
     return await _render_template("admin/cron_calendar.html", request, current_user, extra=extra)
 
 

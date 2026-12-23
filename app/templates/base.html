@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{ app_name }} - {{ title | default('Dashboard') }}</title>
+    {# The page comes first so tabs stay readable when they are narrow. #}
+    <title>{% block title %}{{ title | default('Dashboard', true) }}{% endblock %} · {{ app_name }}</title>
     <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}" />
     <script src="{{ static_url('/static/js/local_time.js') }}"></script>
     <script src="{{ static_url('/static/js/page_actions.js') }}"></script>
@@ -530,7 +531,7 @@
           {% endif %}
           {% if feature_pack_available('scheduling') and ((is_super_admin | default(false)) or (has_admin_technician_access | default(false))) %}
             <li class="menu__item">
-              <a href="/admin/schedule" {% if current_path.startswith('/admin/schedule') %}aria-current="page"{% endif %}>
+              <a href="/admin/schedule" {% if current_path == '/admin/schedule' or current_path.startswith('/admin/schedule/') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" focusable="false"><path d="M7 2h2v2h6V2h2v2h3v18H4V4h3zm-1 8v10h12V10zm0-2h12V6H6zm2 4h3v3H8z"/></svg>
                 </span>
@@ -1354,14 +1355,6 @@
                   <span class="menu__label">Scheduled Tasks</span>
                 </a>
               </li>
-              <li class="menu__item">
-                <a href="/admin/cron-calendar" {% if current_path.startswith('/admin/cron-calendar') %}aria-current="page"{% endif %}>
-                  <span class="menu__icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" focusable="false"><path d="M7 2h2v2h6V2h2v2h3a1 1 0 0 1 1 1v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1h3V2zm12 8H5v10h14V10zM5 6v2h14V6H5zm2 6h3v3H7v-3zm5 0h3v3h-3v-3z"/></svg>
-                  </span>
-                  <span class="menu__label">Schedule</span>
-                </a>
-              </li>
               {% if feature_pack_available('backup_history') %}<li class="menu__item">
                 <a href="/admin/backup-jobs" {% if current_path.startswith('/admin/backup-jobs') %}aria-current="page"{% endif %}>
                   <span class="menu__icon" aria-hidden="true">
@@ -1807,6 +1800,7 @@
     <script src="{{ static_url('/static/js/pwa.js') }}" defer></script>
     <script src="{{ static_url('/static/js/viewport.js') }}" defer></script>
     <script src="{{ static_url('/static/js/header_menu.js') }}" defer></script>
+    <script src="{{ static_url('/static/js/dialogs.js') }}" defer></script>
     <script src="{{ static_url('/static/js/view_preferences.js') }}" defer></script>
     <script src="{{ static_url('/static/js/table_columns.js') }}" defer></script>
     <script src="{{ static_url('/static/js/searchable_select.js') }}" defer></script>

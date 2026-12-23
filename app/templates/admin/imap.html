@@ -1,198 +1,183 @@
 {% extends "base.html" %}
 {% from "macros/mail_filter.html" import mail_filter_field %}
+{% from "macros/forms.html" import cron_field %}
+{% from "macros/tables.html" import empty_state, table_column_picker, table_pager, row_actions_menu %}
 
+{% set is_editing = editing_account is not none %}
+{% set base_url = "/admin/modules/imap" %}
+{% set schedule_choices = [
+  ("*/5 * * * *", "Every 5 minutes"),
+  ("*/15 * * * *", "Every 15 minutes"),
+  ("*/30 * * * *", "Every 30 minutes"),
+  ("0 * * * *", "Every hour"),
+  ("0 0 * * *", "Once a day, at midnight"),
+] %}
+{% set mailbox_columns = [
+  {"key": "name", "label": "Name"},
+  {"key": "host", "label": "Server"},
+  {"key": "folder", "label": "Folder"},
+  {"key": "schedule", "label": "How often"},
+  {"key": "company", "label": "Company"},
+  {"key": "last_synced", "label": "Last checked"},
+  {"key": "status", "label": "Status"},
+  {"key": "priority", "label": "Order", "default_visible": false},
+] %}
+
+{% block title %}IMAP mailboxes{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
     <span class="header__title-text">IMAP mailboxes</span>
     <div class="page-header-toolbar">
-      <label class="visually-hidden" for="imap-accounts-table-filter">Filter mailboxes</label>
-      <input id="imap-accounts-table-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Filter mailboxes" data-table-filter="imap-accounts-table" />
+      <label class="visually-hidden" for="imap-accounts-table-filter">Search mailboxes</label>
+      <input id="imap-accounts-table-filter" type="search" class="form-input page-header-toolbar__search" placeholder="Search mailboxes" data-table-filter="imap-accounts-table" />
+      {{ table_column_picker("imap-accounts", mailbox_columns) }}
     </div>
   </div>
 {% endblock %}
 
-{% block content %}
-  {% set is_editing = editing_account is not none %}
-  {% set form_action = '/admin/modules/imap/accounts' %}
+{% block header_actions %}
   {% if is_editing %}
-    {% set form_action = '/admin/modules/imap/accounts/' ~ editing_account.id %}
+  <a class="button button--primary" href="{{ base_url }}">+ Add mailbox</a>
+  {% else %}
+  <button type="button" class="button button--primary" data-modal-open="mailbox-modal" aria-haspopup="dialog" aria-controls="mailbox-modal">+ Add mailbox</button>
   {% endif %}
+{% endblock %}
 
-  <div class="management" data-layout>
-    <aside class="management__sidebar">
-      <h2 class="management__heading">{{ 'Update mailbox' if is_editing else 'Create mailbox' }}</h2>
-      <p class="management__intro">
-        Connect an IMAP mailbox to ingest support requests into the ticketing workspace. Credentials are encrypted before storage.
-      </p>
-      <form action="{{ form_action }}" method="post" class="form management__form">
-        {% if csrf_token %}
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-        {% endif %}
-        <div class="form-grid">
-          <label class="form-field">
-            <span class="form-label">Display name</span>
-            <input type="text" name="name" class="form-input" value="{{ editing_account.name if is_editing else '' }}" maxlength="255" required />
-          </label>
-          <label class="form-field">
-            <span class="form-label">Priority</span>
-            <input type="number" name="priority" class="form-input" value="{{ editing_account.priority if is_editing else 100 }}" min="0" step="1" required />
-            <span class="form-help">Lower numbers run first when multiple mailboxes are scheduled.</span>
-          </label>
-          <label class="form-field">
-            <span class="form-label">IMAP host</span>
-            <input type="text" name="host" class="form-input" value="{{ editing_account.host if is_editing else '' }}" maxlength="255" required />
-          </label>
-        </div>
-        <div class="form-grid">
-          <label class="form-field">
-            <span class="form-label">Port</span>
-            <input type="number" name="port" class="form-input" value="{{ editing_account.port if is_editing else 993 }}" min="1" max="65535" required />
-          </label>
-          <label class="form-field">
-            <span class="form-label">Folder</span>
-            <input type="text" name="folder" class="form-input" value="{{ editing_account.folder if is_editing else 'INBOX' }}" maxlength="255" required />
-          </label>
-        </div>
-        <label class="form-field">
-          <span class="form-label">Username</span>
-          <input type="text" name="username" class="form-input" value="{{ editing_account.username if is_editing else '' }}" maxlength="255" required />
-        </label>
-        <label class="form-field">
-          <span class="form-label">Password</span>
-          <input type="password" name="password" class="form-input" {% if not is_editing %}required{% endif %} placeholder="{{ 'Leave blank to keep existing secret' if is_editing else '' }}" autocomplete="off" />
-        </label>
-        <label class="form-field">
-          <span class="form-label">Schedule (cron)</span>
-          <input type="text" name="scheduleCron" class="form-input" value="{{ editing_account.schedule_cron if is_editing else '*/15 * * * *' }}" maxlength="100" required />
-          <span class="form-help">Cron expression evaluated in the configured timezone.</span>
-        </label>
-        {{ mail_filter_field(editing_account.filter_query if is_editing else none) }}
-        <label class="form-field">
-          <span class="form-label">Link to company</span>
-          <select name="companyId" class="form-input">
-            <option value="">No company</option>
-            {% for company in companies %}
-              <option value="{{ company.id }}" {% if is_editing and company.id == editing_account.company_id %}selected{% endif %}>{{ company.name }}</option>
-            {% endfor %}
-          </select>
-        </label>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="checkbox" name="processUnreadOnly" value="1" {% if not is_editing or editing_account.process_unread_only %}checked{% endif %} />
-            <span>Only process unread messages</span>
-          </label>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="checkbox">
-            <input type="checkbox" name="markAsRead" value="1" {% if not is_editing or editing_account.mark_as_read %}checked{% endif %} />
-            <span>Mark messages as read after processing</span>
-          </label>
-        </div>
-        <div class="form-field form-field--checkbox">
-          <label class="toggle">
-            <input type="checkbox" name="active" value="1" {% if not is_editing or editing_account.active %}checked{% endif %} />
-            <span>Account active</span>
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="submit" class="button">{{ 'Update mailbox' if is_editing else 'Create mailbox' }}</button>
-          {% if is_editing %}
-            <a class="button button--ghost" href="/admin/modules/imap">Cancel editing</a>
-          {% endif %}
-        </div>
-      </form>
-    </aside>
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-label="Mailboxes">
+    <p class="card__subtitle">MyPortal checks these mailboxes and turns new emails into tickets or ticket replies.</p>
+    {% if accounts %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="imap-accounts-table" data-table data-page-size="50" data-table-id="imap-accounts">
+        <caption class="visually-hidden">Mailboxes MyPortal checks for new email</caption>
+        <thead>
+          <tr>
+            <th scope="col" data-sort="string" data-column-key="name">Name</th>
+            <th scope="col" data-sort="string" data-column-key="host">Server</th>
+            <th scope="col" data-sort="string" data-column-key="folder">Folder</th>
+            <th scope="col" data-sort="string" data-column-key="schedule">How often</th>
+            <th scope="col" data-sort="string" data-column-key="company">Company</th>
+            <th scope="col" data-sort="date" data-column-key="last_synced">Last checked</th>
+            <th scope="col" data-sort="string" data-column-key="status">Status</th>
+            <th scope="col" data-sort="number" data-column-key="priority">Order</th>
+            <th scope="col" class="table__actions" data-column-key="actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for account in accounts %}
+          {% set company = companies | selectattr('id', 'equalto', account.company_id) | first %}
+          <tr>
+            <td data-mobile-title data-label="Name" data-column-key="name" data-value="{{ account.name|lower }}">
+              <strong>{{ account.name }}</strong>
+              <div class="table__meta">{{ account.username }}</div>
+              {% if account.filter_query %}<div class="table__meta">Only imports matching emails</div>{% endif %}
+            </td>
+            <td data-label="Server" data-column-key="host">{{ account.host }}:{{ account.port }}</td>
+            <td data-label="Folder" data-column-key="folder">{{ account.folder }}</td>
+            <td data-label="How often" data-column-key="schedule"><span data-cron-text="{{ account.schedule_cron }}">{{ account.schedule_cron }}</span></td>
+            <td data-label="Company" data-column-key="company">{{ company.name if company else 'From the sender' }}</td>
+            <td data-label="Last checked" data-column-key="last_synced" data-value="{{ utc_iso(account.last_synced_at) if account.last_synced_at else '' }}">{{ local_time(account.last_synced_at) if account.last_synced_at else 'Never' }}</td>
+            <td data-label="Status" data-column-key="status"><span class="status status--{{ 'success' if account.active else 'neutral' }}">{{ 'On' if account.active else 'Paused' }}</span></td>
+            <td data-label="Order" data-column-key="priority" data-value="{{ account.priority }}">{{ account.priority }}</td>
+            <td class="table__actions" data-column-key="actions">
+              {% call row_actions_menu(account.name) %}
+                <a class="sch-more__item" role="menuitem" href="{{ base_url }}?accountId={{ account.id }}">Edit</a>
+                <form action="{{ base_url }}/accounts/{{ account.id }}/sync" method="post">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item" role="menuitem">Check now</button>
+                </form>
+                <form action="{{ base_url }}/accounts/{{ account.id }}/clone" method="post">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item" role="menuitem">Duplicate</button>
+                </form>
+                <form action="{{ base_url }}/accounts/{{ account.id }}/delete" method="post" data-confirm="Delete the mailbox {{ account.name }}? MyPortal stops checking it. Tickets already created stay.">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+                </form>
+              {% endcall %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ table_pager("imap-accounts-table") }}
+    {% else %}
+      {{ empty_state("No mailboxes yet", "Add your support mailbox and MyPortal will turn its emails into tickets.") }}
+    {% endif %}
+  </section>
+</div>
 
-    <section class="management__content">
-      <p class="management__subtitle">Manage inbound email connectors that automatically create or update tickets on the defined schedule.</p>
-
-      <div class="management__body">
-        <div class="table-wrapper">
-          <table class="table" id="imap-accounts-table" data-table data-table-id="imap-accounts">
-            <thead>
-              <tr>
-                <th scope="col" data-sort="number" data-column-key="priority">Priority</th>
-                <th scope="col" data-sort="string" data-column-key="name">Name</th>
-                <th scope="col" data-sort="string" data-column-key="host">Host</th>
-                <th scope="col" data-sort="string" data-column-key="folder">Folder</th>
-                <th scope="col" data-sort="string" data-column-key="schedule">Schedule</th>
-                <th scope="col" data-sort="string" data-column-key="company">Company</th>
-                <th scope="col" data-sort="string" data-column-key="last_synced">Last synced</th>
-                <th scope="col" data-sort="string" data-column-key="status">Status</th>
-                <th scope="col" class="table__actions" data-column-key="actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% if accounts %}
-                {% for account in accounts %}
-                  <tr>
-                    <td data-value="{{ account.priority }}" data-column-key="priority">
-                      <code>{{ account.priority }}</code>
-                    </td>
-                    <td data-value="{{ account.name|lower }}" data-column-key="name">
-                      <strong>{{ account.name }}</strong>
-                      <div class="table__meta">{{ account.username }}</div>
-                      {% if account.filter_query %}
-                        <div class="table__meta">Filter active</div>
-                      {% endif %}
-                    </td>
-                    <td data-column-key="host">{{ account.host }}:{{ account.port }}</td>
-                    <td data-column-key="folder">{{ account.folder }}</td>
-                    <td data-column-key="schedule"><code>{{ account.schedule_cron }}</code></td>
-                    <td data-column-key="company">
-                      {% set company = companies | selectattr('id', 'equalto', account.company_id) | first %}
-                      {{ company.name if company else '—' }}
-                    </td>
-                    <td data-column-key="last_synced">
-                      {% if account.last_synced_at %}
-                        {{ account.last_synced_at.isoformat() }}
-                      {% else %}
-                        Never
-                      {% endif %}
-                    </td>
-                    <td data-column-key="status">
-                      <span class="badge {{ 'badge--success' if account.active else 'badge--secondary' }}">
-                        {{ 'Active' if account.active else 'Paused' }}
-                      </span>
-                    </td>
-                    <td class="table__actions" data-column-key="actions">
-                        <form action="/admin/modules/imap/accounts/{{ account.id }}/clone" method="post" class="inline-form">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small button--ghost">Clone</button>
-                        </form>
-                        <a class="button button--small button--ghost" href="/admin/modules/imap?accountId={{ account.id }}">Edit</a>
-                        <form action="/admin/modules/imap/accounts/{{ account.id }}/sync" method="post" class="inline-form">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small">Sync now</button>
-                        </form>
-                        <form action="/admin/modules/imap/accounts/{{ account.id }}/delete" method="post" class="inline-form" data-confirm="{{ 'Delete mailbox ' ~ account.name ~ '?' }}">
-                          {% if csrf_token %}
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}" />
-                          {% endif %}
-                          <button type="submit" class="button button--small button--danger">Delete</button>
-                        </form>
-                      </div>
-                    </td>
-                  </tr>
-                {% endfor %}
-              {% else %}
-                <tr>
-                  <td colspan="9" class="table__empty">No IMAP mailboxes configured yet.</td>
-                </tr>
-              {% endif %}
-            </tbody>
-          </table>
+<div class="modal" id="mailbox-modal" role="dialog" aria-modal="true" aria-labelledby="mailbox-modal-title" {% if is_editing %}data-modal-autoopen data-modal-close-url="{{ base_url }}"{% else %}hidden{% endif %}>
+  <form action="{{ base_url }}/accounts{% if is_editing %}/{{ editing_account.id }}{% endif %}" method="post" class="modal__panel" autocomplete="off">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="mailbox-modal-title">{{ 'Edit mailbox' if is_editing else 'Add mailbox' }}</h2>
+        <p class="text-muted">Emails that arrive here become tickets or ticket replies.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close mailbox editor"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-grid">
+        <div class="form-field">
+          <label class="form-label" for="mailbox-name">Name</label>
+          <input class="form-input" id="mailbox-name" name="name" value="{{ editing_account.name if is_editing else '' }}" maxlength="255" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-host">Mail server</label>
+          <input class="form-input" id="mailbox-host" name="host" value="{{ editing_account.host if is_editing else '' }}" maxlength="255" required placeholder="imap.example.com">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-port">Port</label>
+          <input class="form-input" id="mailbox-port" name="port" value="{{ editing_account.port if is_editing else 993 }}" aria-describedby="mailbox-port-help" type="number" min="1" max="65535" required>
+          <p class="form-help" id="mailbox-port-help">Usually 993.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-folder">Folder</label>
+          <input class="form-input" id="mailbox-folder" name="folder" value="{{ editing_account.folder if is_editing else 'INBOX' }}" maxlength="255" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-username">Username</label>
+          <input class="form-input" id="mailbox-username" name="username" value="{{ editing_account.username if is_editing else '' }}" maxlength="255" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mailbox-password">Password</label>
+          <input class="form-input" type="password" id="mailbox-password" name="password" autocomplete="new-password" aria-describedby="mailbox-password-help" {% if not is_editing %}required{% endif %}>
+          <p class="form-help" id="mailbox-password-help">{{ 'Leave blank to keep the current password.' if is_editing else 'Stored encrypted.' }}</p>
+        </div>
+        {{ cron_field("mailbox-schedule", "scheduleCron", editing_account.schedule_cron if is_editing else "*/15 * * * *", schedule_choices, "How often to check") }}
+        <div class="form-field">
+          <label class="form-label" for="mailbox-priority">Order</label>
+          <input class="form-input" id="mailbox-priority" name="priority" value="{{ editing_account.priority if is_editing else 100 }}" aria-describedby="mailbox-priority-help" type="number" min="0" step="1" required>
+          <p class="form-help" id="mailbox-priority-help">Mailboxes with lower numbers are checked first.</p>
         </div>
       </div>
-    </section>
-  </div>
+      <div class="form-field">
+        <label class="form-label" for="mailbox-company">Company for new tickets <span class="text-muted">optional</span></label>
+        <select class="form-input" id="mailbox-company" name="companyId" aria-describedby="mailbox-company-help">
+          <option value="">Work it out from the sender</option>
+          {% for company in companies %}<option value="{{ company.id }}" {% if is_editing and company.id == editing_account.company_id %}selected{% endif %}>{{ company.name }}</option>{% endfor %}
+        </select>
+        <p class="form-help" id="mailbox-company-help">Choose one only if every email in this mailbox belongs to the same company.</p>
+      </div>
+      {{ mail_filter_field(editing_account.filter_query if is_editing else none) }}
+      <label class="form-checkbox"><input type="checkbox" name="processUnreadOnly" value="1" {% if not is_editing or editing_account.process_unread_only %}checked{% endif %}><span>Only import unread emails</span></label>
+      <label class="form-checkbox"><input type="checkbox" name="markAsRead" value="1" {% if not is_editing or editing_account.mark_as_read %}checked{% endif %}><span>Mark emails as read once imported</span></label>
+      <label class="form-checkbox"><input type="checkbox" name="active" value="1" {% if not is_editing or editing_account.active %}checked{% endif %}><span>Check this mailbox automatically</span></label>
+    </div>
+    <footer class="modal__footer">
+      {% if is_editing %}<a class="button button--ghost" href="{{ base_url }}">Cancel</a>{% else %}<button type="button" class="button button--ghost" data-modal-close>Cancel</button>{% endif %}
+      <button type="submit" class="button button--primary">{{ 'Save mailbox' if is_editing else 'Add mailbox' }}</button>
+    </footer>
+  </form>
+</div>
 {% endblock %}
 
 {% block scripts %}
   {{ super() }}
   <script src="{{ static_url('/static/js/mail_filter_builder.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/scheduled_tasks.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/cron_field.js') }}" defer></script>
 {% endblock %}

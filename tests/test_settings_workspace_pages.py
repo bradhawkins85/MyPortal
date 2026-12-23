@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import jinja2
 
+from app.core import local_time
+
 TEMPLATES = Path("app/templates")
 STUB_BASE = (
     "{% block header_actions %}{% endblock %}{% block content %}{% endblock %}"
@@ -22,6 +24,7 @@ def _env() -> jinja2.Environment:
         autoescape=True,
     )
     env.globals["static_url"] = lambda path: path
+    local_time.register(env)
     return env
 
 

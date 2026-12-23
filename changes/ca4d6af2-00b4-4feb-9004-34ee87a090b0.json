@@ -1,0 +1,7 @@
+{
+  "guid": "ca4d6af2-00b4-4feb-9004-34ee87a090b0",
+  "occurred_at": "2026-12-22T23:49Z",
+  "change_type": "Security",
+  "summary": "Caller names, phone numbers and licence names are now always shown as plain text on the call recordings and licences pages.",
+  "content_hash": "7a9e1fe6574cfce7cfb67dded1669ec631aa43be3a04608121f30dd3ad0e3ff3"
+}

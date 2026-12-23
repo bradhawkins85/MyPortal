@@ -19,7 +19,7 @@
       const result = await rmm.api('/api/rmm/assets/' + encodeURIComponent(assetId) + '/tray-repair', { method: 'POST', body: {} });
       rmm.openResult(result.run_id);
     } catch (error) {
-      window.alert(error.message || 'Could not queue the tray agent repair.');
+      window.MyPortalUI.notify(error.message || 'Could not queue the tray agent repair.');
     } finally {
       button.disabled = false;
     }

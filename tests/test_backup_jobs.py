@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
+from pathlib import Path
+
 import app.main as main_module
 import pytest
 from fastapi.testclient import TestClient
@@ -170,8 +172,10 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
     assert edit_response.status_code == 200
     edit_html = edit_response.text
     assert 'data-backup-editing-job-id="1"' in edit_html
-    assert "Number.parseInt(jobModal.dataset.backupEditingJobId, 10)" in edit_html
-    assert "if (data.id === editId) { openJobModal('edit', data); break; }" in edit_html
+    assert "js/backup_jobs.js" in edit_html
+    script = Path("app/static/js/backup_jobs.js").read_text(encoding="utf-8")
+    assert "Number.parseInt(jobModal.dataset.backupEditingJobId, 10)" in script
+    assert "if (data.id === editId) { openJobModal('edit', data); break; }" in script
 
 
 def test_backup_status_webhook_records_status(monkeypatch):

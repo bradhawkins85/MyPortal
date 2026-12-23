@@ -1,27 +1,29 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
 
+{% block title %}Continuity glossary{% endblock %}
+{% block header_title %}<span class="header__title-text">Continuity glossary</span>{% endblock %}
 
-{% block header_title %}BCP — Glossary{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+] %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">BCP Glossary</h2>
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-    </div>
-    <div class="card-body">
-      <p class="text-muted mb-4">
-        Common terms and definitions used in Business Continuity Planning.
-      </p>
-
-      <div class="glossary-list">
+<div class="bcp-page">
+  <p class="bcp-intro">What the terms used in your continuity plan mean.</p>
+  <section class="card card--panel">
+    <div class="card__body">
+      <dl class="bcp-glossary">
         {% for term in glossary_terms %}
-        <div class="glossary-item">
-          <h3 class="glossary-term">{{ term.term }}</h3>
-          <p class="glossary-definition">{{ term.definition }}</p>
+        <div>
+          <dt>{{ term.term }}</dt>
+          <dd>{{ term.definition }}</dd>
         </div>
         {% endfor %}
-      </div>
+      </dl>
     </div>
   </section>
 </div>

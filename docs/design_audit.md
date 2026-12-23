@@ -21,13 +21,13 @@ standards. The classifier is intentionally conservative — `PARTIAL`
 
 ## Summary
 
-- **Pages audited:** 187
+- **Pages audited:** 259
 
 | Standard | PASS | PARTIAL | FAIL | FAIL? | OK | n/a |
 |---|---:|---:|---:|---:|---:|---:|
-| Header actions menu | 125 | 14 | 5 | 0 | 43 | 0 |
-| Statistics strip | 2 | 14 | 0 | 5 | 0 | 166 |
-| Popup modals | 15 | 0 | 45 | 0 | 0 | 127 |
+| Header actions menu | 205 | 22 | 9 | 0 | 23 | 0 |
+| Statistics strip | 33 | 41 | 0 | 5 | 0 | 180 |
+| Popup modals | 70 | 0 | 28 | 0 | 0 | 161 |
 
 ## Per-template results
 
@@ -37,7 +37,7 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `dashboard.html` | PASS | n/a | n/a |  |
+| `dashboard.html` | PASS | n/a | PASS |  |
 | `documentation_search.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
 | `search.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
 | `shared_credentials.html` | OK | n/a | n/a |  |
@@ -46,39 +46,54 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `admin/ai_quality.html` | PASS | n/a | n/a |  |
+| `admin/agreement_detail.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `admin/agreements.html` | PASS | PASS | n/a |  |
+| `admin/ai_quality.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `admin/anonymisation.html` | PASS | n/a | PASS |  |
 | `admin/api_keys.html` | PASS | FAIL? | PASS | page appears to render counts; consider counter_strip |
 | `admin/approvals.html` | PASS | n/a | n/a | ~2 primary button(s) inside card bodies |
 | `admin/attachment_blocklist.html` | PASS | n/a | n/a |  |
 | `admin/audit_logs.html` | OK | n/a | PASS |  |
-| `admin/automation.html` | PASS | n/a | FAIL (2/2 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby |
-| `admin/automations.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): no data-modal-close |
-| `admin/automations_create_event.html` | PASS | n/a | n/a |  |
-| `admin/automations_create_scheduled.html` | PASS | n/a | n/a |  |
+| `admin/automation.html` | PASS | n/a | PASS |  |
+| `admin/automations.html` | PASS | n/a | FAIL (2/2 non-conforming) | modal(div): no data-modal-close; modal(div): no data-modal-close |
+| `admin/automations_create_event.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
+| `admin/automations_create_scheduled.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
 | `admin/automations_preview.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/backup_jobs.html` | PASS | PARTIAL | FAIL (1/2 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing aria-labelledby |
+| `admin/backup_jobs.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant |
 | `admin/backup_summary.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 | `admin/benchmarking.html` | OK | n/a | n/a |  |
 | `admin/business_continuity_plan_editor.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `admin/business_continuity_plans.html` | PASS | n/a | n/a |  |
 | `admin/business_hours.html` | OK | n/a | n/a |  |
-| `admin/call_recordings.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
-| `admin/calls.html` | OK | n/a | n/a |  |
+| `admin/call_recordings.html` | PASS | PASS | PASS | ~1 primary button(s) inside card bodies |
+| `admin/calls.html` | PARTIAL | n/a | PASS | header_actions block present but doesn't use page_header_actions/header-title-menu |
 | `admin/change_approval_matrix.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `admin/change_log.html` | OK | n/a | n/a |  |
+| `admin/chocolatey_sources.html` | OK | n/a | n/a |  |
+| `admin/client_onboarding.html` | PASS | PASS | PASS |  |
+| `admin/client_onboarding_detail.html` | PASS | n/a | n/a |  |
+| `admin/client_onboarding_questions.html` | PASS | n/a | n/a |  |
 | `admin/companies.html` | PASS | n/a | PASS |  |
-| `admin/company_edit.html` | PASS | n/a | FAIL (4/6 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; ~4 primary button(s) inside card bodies |
-| `admin/cron_calendar.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
+| `admin/company_edit.html` | PASS | PASS | PASS | ~2 primary button(s) inside card bodies |
+| `admin/cron_calendar.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
+| `admin/csat.html` | PASS | PASS | PASS |  |
+| `admin/custom_form_sharing.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
+| `admin/custom_forms.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
 | `admin/email_blocklist.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `admin/env_checker.html` | OK | n/a | n/a |  |
+| `admin/fail2ban.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant |
 | `admin/feature_packs.html` | PASS | n/a | n/a |  |
-| `admin/forms.html` | OK | n/a | n/a |  |
-| `admin/imap.html` | OK | n/a | n/a |  |
+| `admin/holidays.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): no data-modal-close |
+| `admin/imap.html` | PARTIAL | n/a | FAIL (1/1 non-conforming) | header_actions block present but doesn't use page_header_actions/header-title-menu; modal(div): missing hidden attr |
 | `admin/impersonation.html` | OK | n/a | n/a |  |
-| `admin/issues.html` | PASS | n/a | PASS |  |
+| `admin/issues.html` | PASS | PASS | PASS |  |
 | `admin/knowledge_base.html` | PASS | n/a | n/a |  |
 | `admin/knowledge_base_editor.html` | PASS | n/a | n/a |  |
-| `admin/m365_mail.html` | OK | n/a | FAIL (2/2 non-conforming) | modal(div): missing hidden attr, no data-modal-close; modal(div): missing hidden attr |
+| `admin/llm_usage.html` | FAIL | PARTIAL | PASS | primary button rendered in body, not in header_actions; stat-strip used but missing total tile or variant |
+| `admin/m365_mail.html` | PARTIAL | PARTIAL | FAIL (2/3 non-conforming) | header_actions block present but doesn't use page_header_actions/header-title-menu; stat-strip used but missing total tile or variant; modal(div): missing hidden attr; modal(div): missing hidden attr |
+| `admin/m365_mail_history.html` | PASS | n/a | n/a |  |
 | `admin/marketing.html` | PASS | n/a | n/a |  |
+| `admin/marketing_assistant.html` | PASS | n/a | n/a |  |
 | `admin/marketing_campaign_detail.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 | `admin/marketing_campaign_form.html` | PASS | n/a | n/a |  |
 | `admin/marketing_campaign_preview.html` | PASS | n/a | n/a |  |
@@ -87,63 +102,91 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `admin/marketing_page_edit.html` | PASS | n/a | n/a |  |
 | `admin/marketing_smb1001_help_links.html` | PASS | n/a | n/a |  |
 | `admin/matrix_chat_assign.html` | PASS | n/a | PASS |  |
-| `admin/matrix_chat_configuration.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `admin/matrix_chat_configuration.html` | PASS | n/a | PASS |  |
 | `admin/message_template_form.html` | PASS | n/a | n/a |  |
-| `admin/message_templates.html` | PASS | n/a | n/a |  |
-| `admin/modules.html` | PASS | FAIL? | FAIL (5/5 non-conforming) | page appears to render counts; consider counter_strip; modal(div): missing aria-modal, missing aria-labelledby, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing ar... |
-| `admin/profile.html` | OK | n/a | n/a |  |
-| `admin/rag.html` | OK | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `admin/message_templates.html` | PASS | PASS | n/a |  |
+| `admin/modules.html` | PASS | PARTIAL | FAIL (1/1 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing aria-modal, missing aria-labelledby |
+| `admin/profile.html` | PASS | PASS | PASS |  |
+| `admin/rag.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 | `admin/report_cover_image.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
 | `admin/reporting.html` | PASS | n/a | n/a |  |
-| `admin/reporting_form.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~2 primary button(s) inside card bodies |
-| `admin/roles.html` | PASS | n/a | PASS |  |
-| `admin/scheduled_tasks.html` | PASS | n/a | FAIL (4/4 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; modal(div): missing aria-labelledby |
-| `admin/service_status.html` | PASS | PARTIAL | FAIL (1/2 non-conforming) | stat-strip used but missing total tile or variant; modal(div): no data-modal-close |
+| `admin/reporting_form.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
+| `admin/roles.html` | PASS | PASS | FAIL (1/2 non-conforming) | modal(div): no data-modal-close |
+| `admin/scheduled_tasks.html` | PASS | PASS | PASS |  |
+| `admin/service_status.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant |
 | `admin/session_detail.html` | PASS | n/a | n/a |  |
 | `admin/sessions.html` | OK | n/a | n/a |  |
-| `admin/shop.html` | PASS | FAIL? | FAIL (4/9 non-conforming) | page appears to render counts; consider counter_strip; modal(div): missing aria-labelledby; modal(div): missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-lab... |
+| `admin/shop.html` | PASS | FAIL? | FAIL (2/9 non-conforming) | page appears to render counts; consider counter_strip; modal(div): missing modal__close, missing modal__title, no data-modal-close; modal(div): no data-modal-close |
 | `admin/shop_categories.html` | PASS | n/a | n/a |  |
 | `admin/shop_freight_rules.html` | PASS | n/a | PASS |  |
-| `admin/shop_optional_accessories.html` | PASS | n/a | PASS |  |
+| `admin/shop_optional_accessories.html` | PARTIAL | n/a | PASS | header_actions block present but doesn't use page_header_actions/header-title-menu |
 | `admin/shop_package_detail.html` | PASS | n/a | n/a |  |
 | `admin/shop_packages.html` | PASS | n/a | n/a |  |
 | `admin/shop_product_create.html` | PASS | n/a | n/a |  |
 | `admin/shop_subscription_categories.html` | PASS | n/a | n/a |  |
-| `admin/sla_templates.html` | OK | n/a | n/a |  |
-| `admin/smtp2go.html` | PASS | n/a | PASS |  |
+| `admin/sla_templates.html` | PARTIAL | n/a | PASS | header_actions block present but doesn't use page_header_actions/header-title-menu |
+| `admin/sms_inbox.html` | PASS | n/a | PASS |  |
+| `admin/smtp2go.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant; ~1 primary button(s) inside card bodies |
 | `admin/subscription_create.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
-| `admin/subscriptions.html` | PASS | n/a | FAIL (4/4 non-conforming) | modal(div): missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledb... |
+| `admin/subscriptions.html` | PASS | PASS | PASS |  |
 | `admin/syncro_ticket_import.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/system_update_detail.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
-| `admin/system_updates.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
-| `admin/tag_exclusions.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/ticket_detail.html` | PASS | FAIL? | FAIL (4/4 non-conforming) | page appears to render counts; consider counter_strip; modal(div): no data-modal-close; modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; ~6 primary button(s) inside card bo... |
+| `admin/system_update_detail.html` | PASS | PASS | n/a |  |
+| `admin/system_updates.html` | PASS | PASS | n/a |  |
+| `admin/tag_exclusions.html` | PARTIAL | n/a | PASS | header_actions block present but doesn't use page_header_actions/header-title-menu |
+| `admin/tag_synonyms.html` | PARTIAL | n/a | PASS | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
+| `admin/tags.html` | PASS | n/a | PASS |  |
+| `admin/ticket_custom_fields.html` | PASS | n/a | PASS |  |
+| `admin/ticket_detail.html` | PASS | PARTIAL | FAIL (8/10 non-conforming) | stat-strip used but missing total tile or variant; modal(div): no data-modal-close; modal(div): no data-modal-close; modal(div): no data-modal-close; ~5 primary button(s) inside card bodies |
 | `admin/tickets.html` | PASS | PARTIAL | FAIL (2/7 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close; ~2 primary button(s) inside card bodies |
-| `admin/tray/branding.html` | PASS | n/a | n/a |  |
-| `admin/tray/company_settings.html` | PASS | n/a | n/a | ~2 primary button(s) inside card bodies |
+| `admin/tickets_at_risk.html` | PARTIAL | PARTIAL | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; stat-strip used but missing total tile or variant |
 | `admin/tray/company_ticket_question_form.html` | PASS | n/a | n/a |  |
-| `admin/tray/configuration_form.html` | PASS | n/a | n/a |  |
-| `admin/tray/configurations.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/tray/devices.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/tray/diagnostics.html` | PASS | n/a | n/a |  |
-| `admin/tray/install_tokens.html` | PASS | n/a | n/a |  |
+| `admin/tray/configuration_form.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `admin/tray/index.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 | `admin/tray/ticket_question_form.html` | PASS | n/a | n/a |  |
-| `admin/tray/ticket_questions.html` | PASS | n/a | n/a |  |
-| `admin/tray/versions.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `admin/users.html` | OK | n/a | n/a |  |
-| `admin/voice_monitor.html` | OK | n/a | n/a |  |
-| `admin/webhooks.html` | PASS | n/a | FAIL (2/2 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; ~1 primary button(s) inside card bodies |
+| `admin/users.html` | OK | n/a | PASS |  |
+| `admin/voice_monitor.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
+| `admin/webhooks.html` | PASS | PASS | PASS |  |
+
+### `agreements/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `agreements/prepaid_hours.html` | OK | n/a | n/a |  |
+
+### `ai_insights/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `ai_insights/detail.html` | PASS | n/a | n/a |  |
+| `ai_insights/index.html` | FAIL | PARTIAL | n/a | primary button rendered in body, not in header_actions; stat-strip used but missing total tile or variant |
+
+### `ai_tuning/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `ai_tuning/index.html` | PASS | PARTIAL | FAIL (2/2 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing hidden attr, no data-modal-close; modal(div): missing hidden attr, no data-modal-close |
+| `ai_tuning/trial.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+
+### `applications/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `applications/detail.html` | PASS | n/a | n/a |  |
+| `applications/form.html` | PASS | n/a | n/a |  |
+| `applications/index.html` | PASS | PASS | n/a |  |
+| `applications/types.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 
 ### `assets/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `assets/detail.html` | PASS | n/a | n/a | ~6 primary button(s) inside card bodies |
-| `assets/expirations.html` | PASS | n/a | n/a |  |
+| `assets/cpu_launch_dates.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): no data-modal-close |
+| `assets/detail.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant; ~9 primary button(s) inside card bodies |
+| `assets/expirations.html` | PASS | n/a | PASS |  |
 | `assets/form.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `assets/index.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr, no data-modal-close |
+| `assets/index.html` | PASS | n/a | n/a |  |
 | `assets/integration_health.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `assets/settings.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr; ~2 primary button(s) inside card bodies |
+| `assets/settings.html` | PASS | n/a | PASS | ~3 primary button(s) inside card bodies |
 
 ### `auth/`
 
@@ -151,34 +194,49 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 |---|---|---|---|---|
 | `auth/forgot_password.html` | OK | n/a | n/a |  |
 | `auth/reset_password.html` | OK | n/a | n/a |  |
+| `auth/sso_totp.html` | OK | n/a | n/a |  |
 | `auth/totp_enrol.html` | OK | n/a | n/a |  |
+
+### `backups/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `backups/form.html` | PASS | n/a | n/a |  |
+| `backups/index.html` | PASS | PASS | n/a |  |
 
 ### `bcp/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `bcp/backups.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/bia.html` | OK | n/a | n/a |  |
-| `bcp/bia_edit.html` | OK | n/a | n/a |  |
-| `bcp/contacts.html` | OK | n/a | FAIL (5/5 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-mo... |
-| `bcp/emergency_kit.html` | OK | n/a | FAIL (8/8 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/evacuation.html` | OK | n/a | n/a |  |
-| `bcp/export.html` | OK | n/a | n/a |  |
-| `bcp/glossary.html` | OK | n/a | n/a |  |
-| `bcp/incident.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-mo... |
-| `bcp/insurance.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/insurance_claims.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/library.html` | PASS | n/a | FAIL (2/2 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close; modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close |
-| `bcp/market_changes.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/overview.html` | FAIL | PARTIAL | FAIL (15/15 non-conforming) | primary button rendered in body, not in header_actions; stat-strip used but missing total tile or variant; modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing ... |
-| `bcp/recovery.html` | OK | n/a | FAIL (5/5 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-mo... |
-| `bcp/recovery_checklist.html` | OK | n/a | n/a |  |
-| `bcp/recovery_contacts.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/risks.html` | OK | n/a | FAIL (10/10 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/roles.html` | OK | n/a | FAIL (20/20 non-conforming) | modal(div): uses style="display:none", missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-mo... |
-| `bcp/schedules.html` | OK | n/a | FAIL (20/20 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledby, missing hidden ... |
-| `bcp/seed_info.html` | OK | n/a | FAIL (5/5 non-conforming) | modal(div): missing aria-modal, missing aria-labelledby, missing hidden attr, missing modal__close, missing modal__title, no data-modal-close; modal(div): missing aria-modal, missing aria-labelledb... |
-| `bcp/wellbeing.html` | OK | n/a | n/a |  |
+| `bcp/backups.html` | PASS | n/a | PASS |  |
+| `bcp/bia.html` | PASS | n/a | PASS |  |
+| `bcp/bia_edit.html` | PASS | n/a | n/a |  |
+| `bcp/contacts.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant; ~2 primary button(s) inside card bodies |
+| `bcp/emergency_kit.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
+| `bcp/evacuation.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `bcp/export.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `bcp/glossary.html` | PASS | n/a | n/a |  |
+| `bcp/incident.html` | PASS | n/a | PASS | ~4 primary button(s) inside card bodies |
+| `bcp/insurance.html` | PASS | n/a | PASS |  |
+| `bcp/insurance_claims.html` | PASS | n/a | PASS |  |
+| `bcp/library.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
+| `bcp/market_changes.html` | PASS | n/a | PASS |  |
+| `bcp/overview.html` | FAIL | PARTIAL | n/a | primary button rendered in body, not in header_actions; stat-strip used but missing total tile or variant |
+| `bcp/recovery.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
+| `bcp/recovery_checklist.html` | PASS | n/a | n/a |  |
+| `bcp/recovery_contacts.html` | PASS | n/a | PASS |  |
+| `bcp/risks.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
+| `bcp/roles.html` | PASS | n/a | PASS |  |
+| `bcp/schedules.html` | PASS | n/a | PASS | ~2 primary button(s) inside card bodies |
+| `bcp/seed_info.html` | PASS | n/a | PASS |  |
+| `bcp/wellbeing.html` | PASS | n/a | n/a |  |
+
+### `changes/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `changes/detail.html` | PASS | n/a | n/a | ~2 primary button(s) inside card bodies |
+| `changes/index.html` | PASS | PASS | FAIL (1/1 non-conforming) | modal(div): missing hidden attr |
 
 ### `chat/`
 
@@ -193,39 +251,50 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 |---|---|---|---|---|
 | `compliance/control_requirements.html` | PASS | n/a | n/a |  |
 | `compliance/index.html` | OK | n/a | n/a |  |
-| `compliance/smb1001.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
+| `compliance/smb1001.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
 
 ### `compliance_checks/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `compliance_checks/detail.html` | PASS | n/a | n/a |  |
-| `compliance_checks/index.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close |
-| `compliance_checks/library.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(dialog): uses <dialog> not <div>, missing aria-modal, no data-modal-close |
+| `compliance_checks/index.html` | PASS | n/a | PASS |  |
+| `compliance_checks/library.html` | PASS | n/a | PASS |  |
 
 ### `defender/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `defender/index.html` | PARTIAL | PARTIAL | FAIL (4/4 non-conforming) | header_actions block present but doesn't use page_header_actions/header-title-menu; stat-strip used but missing total tile or variant; modal(div): missing modal__title, no data-modal-close; modal(d... |
+| `defender/index.html` | PARTIAL | PARTIAL | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; stat-strip used but missing total tile or variant; ~6 primary button(s) inside card bodies |
 
 ### `devices/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `devices/index.html` | PASS | n/a | FAIL (3/3 non-conforming) | modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close; ~4 primary button(s) inside card... |
+| `devices/index.html` | PASS | FAIL? | FAIL (4/8 non-conforming) | page appears to render counts; consider counter_strip; modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title... |
 
 ### `dmarc/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `dmarc/index.html` | FAIL | PASS | n/a | primary button rendered in body, not in header_actions |
+| `dmarc/index.html` | OK | PASS | n/a |  |
 
 ### `forms/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `forms/index.html` | OK | n/a | n/a |  |
+| `forms/submit.html` | PASS | n/a | n/a |  |
+
+### `health_checks/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `health_checks/detections.html` | PASS | PARTIAL | FAIL (1/2 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing hidden attr |
+| `health_checks/index.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `health_checks/monthly.html` | PASS | PARTIAL | FAIL (1/1 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing hidden attr |
+| `health_checks/report.html` | PASS | n/a | n/a |  |
+| `health_checks/required_logs.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant; ~1 primary button(s) inside card bodies |
 
 ### `help/`
 
@@ -239,14 +308,14 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `infrastructure/index.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~4 primary button(s) inside card bodies |
-| `infrastructure/ipam.html` | PARTIAL | n/a | FAIL (2/2 non-conforming) | header_actions block present but doesn't use page_header_actions/header-title-menu; modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close |
+| `infrastructure/ipam.html` | PASS | n/a | FAIL (2/2 non-conforming) | modal(div): missing modal__title, no data-modal-close; modal(div): missing modal__title, no data-modal-close |
 | `infrastructure/racks.html` | PASS | n/a | n/a |  |
 
 ### `invoices/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `invoices/detail.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `invoices/detail.html` | PASS | n/a | n/a | ~2 primary button(s) inside card bodies |
 | `invoices/index.html` | PASS | n/a | n/a |  |
 
 ### `knowledge_base/`
@@ -255,6 +324,12 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 |---|---|---|---|---|
 | `knowledge_base/article.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `knowledge_base/index.html` | PASS | n/a | n/a |  |
+
+### `legal/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `legal/policy.html` | OK | n/a | n/a |  |
 
 ### `licenses/`
 
@@ -267,18 +342,23 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `m365/benchmarks.html` | PASS | n/a | n/a |  |
-| `m365/best_practices.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `m365/best_practices.html` | PASS | PASS | n/a |  |
 | `m365/best_practices_history.html` | PASS | n/a | n/a |  |
-| `m365/best_practices_settings.html` | PASS | n/a | n/a |  |
-| `m365/diagnostics.html` | PASS | n/a | n/a |  |
-| `m365/index.html` | PASS | n/a | n/a |  |
+| `m365/best_practices_settings.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `m365/diagnostics.html` | PASS | PASS | n/a |  |
+| `m365/group_cleanup.html` | PASS | PASS | PASS | ~2 primary button(s) inside card bodies |
+| `m365/index.html` | PASS | n/a | n/a | ~2 primary button(s) inside card bodies |
+| `m365/org_chart.html` | PASS | n/a | n/a |  |
 | `m365/out_of_office.html` | PASS | n/a | PASS |  |
+| `m365/policies.html` | PASS | FAIL? | PASS | page appears to render counts; consider counter_strip |
+| `m365/reported_emails.html` | PASS | n/a | n/a |  |
 | `m365/shared_mailboxes.html` | PASS | n/a | FAIL (1/2 non-conforming) | modal(div): no data-modal-close |
 | `m365/signatures.html` | PASS | n/a | n/a |  |
 | `m365/signatures_deploy.html` | PASS | n/a | n/a |  |
 | `m365/signatures_form.html` | PASS | n/a | n/a |  |
-| `m365/spam_purge.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
-| `m365/user_mailboxes.html` | PASS | n/a | FAIL (1/2 non-conforming) | modal(div): no data-modal-close |
+| `m365/signatures_import.html` | PASS | n/a | n/a |  |
+| `m365/spam_purge.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
+| `m365/user_mailboxes.html` | PASS | n/a | FAIL (2/3 non-conforming) | modal(div): no data-modal-close; modal(div): no data-modal-close |
 
 ### `network_map/`
 
@@ -293,6 +373,12 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `notifications/index.html` | PASS | PASS | PASS |  |
 | `notifications/settings.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 
+### `on_call/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `on_call/index.html` | PASS | PARTIAL | FAIL (3/3 non-conforming) | stat-strip used but missing total tile or variant; modal(div): missing hidden attr; modal(div): missing hidden attr; modal(div): missing hidden attr; ~1 primary button(s) inside card bodies |
+
 ### `processes/`
 
 | Template | Actions | Stats | Modals | Notes |
@@ -303,11 +389,18 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `processes/template_editor.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 | `processes/templates.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
 
+### `projects/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `projects/detail.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant; ~2 primary button(s) inside card bodies |
+| `projects/list.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+
 ### `reporting/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `reporting/index.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
+| `reporting/index.html` | PASS | n/a | n/a |  |
 
 ### `reports/`
 
@@ -316,6 +409,44 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `reports/index.html` | PARTIAL | PARTIAL | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; stat-strip used but missing total tile or variant |
 | `reports/settings.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~2 primary button(s) inside card bodies |
 
+### `rmm/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `rmm/automation.html` | PASS | PARTIAL | FAIL (2/2 non-conforming) | stat-strip used but missing total tile or variant; modal(div): no data-modal-close; modal(div): no data-modal-close |
+| `rmm/availability.html` | PASS | PASS | n/a |  |
+| `rmm/checks.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant; ~2 primary button(s) inside card bodies |
+| `rmm/event_log_rules.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `rmm/event_logs.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+| `rmm/findings.html` | PASS | PASS | PASS |  |
+| `rmm/live_tools.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): missing modal__close, no data-modal-close |
+| `rmm/maintenance.html` | PASS | PASS | FAIL (1/1 non-conforming) | modal(div): missing hidden attr |
+| `rmm/patching.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant; ~2 primary button(s) inside card bodies |
+| `rmm/remote_control.html` | PASS | n/a | n/a |  |
+| `rmm/rustdesk_installs.html` | PASS | PASS | n/a |  |
+| `rmm/script_result_rules.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `rmm/scripts.html` | PASS | n/a | n/a |  |
+| `rmm/software.html` | PASS | PASS | FAIL (2/2 non-conforming) | modal(div): missing hidden attr; modal(div): missing hidden attr |
+| `rmm/vulnerabilities.html` | PASS | PASS | PASS |  |
+| `rmm/vulnerability_settings.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant; ~1 primary button(s) inside card bodies |
+| `rmm/wallboard_links.html` | PASS | n/a | n/a | ~1 primary button(s) inside card bodies |
+
+### `scheduling/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `scheduling/board.html` | PASS | PASS | n/a |  |
+| `scheduling/my_schedule.html` | PASS | n/a | n/a |  |
+| `scheduling/settings.html` | PASS | n/a | n/a |  |
+
+### `service_catalog/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `service_catalog/admin.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): missing hidden attr |
+| `service_catalog/index.html` | OK | n/a | n/a |  |
+| `service_catalog/request.html` | FAIL | n/a | n/a | primary button rendered in body, not in header_actions |
+
 ### `service_status/`
 
 | Template | Actions | Stats | Modals | Notes |
@@ -323,22 +454,30 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | `service_status/dashboard.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 | `service_status/public_dashboard.html` | OK | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 
+### `shodan/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `shodan/admin.html` | PASS | PASS | n/a | ~1 primary button(s) inside card bodies |
+| `shodan/exposure.html` | PASS | PASS | n/a | ~1 primary button(s) inside card bodies |
+
 ### `shop/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `shop/cart.html` | PASS | n/a | PASS | ~1 primary button(s) inside card bodies |
-| `shop/index.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): missing aria-labelledby, missing modal__title; ~2 primary button(s) inside card bodies |
-| `shop/orders.html` | PASS | n/a | FAIL (1/1 non-conforming) | modal(div): missing aria-labelledby |
+| `shop/index.html` | PASS | FAIL? | FAIL (1/1 non-conforming) | page appears to render counts; consider counter_strip; modal(div): missing aria-labelledby, missing modal__title; ~2 primary button(s) inside card bodies |
+| `shop/order_placed.html` | PASS | n/a | n/a |  |
+| `shop/orders.html` | PASS | n/a | PASS |  |
 | `shop/packages.html` | PASS | n/a | PASS |  |
-| `shop/quotes.html` | PASS | n/a | FAIL (3/3 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby; modal(div): missing aria-labelledby |
+| `shop/quotes.html` | PASS | n/a | PASS |  |
 
 ### `staff/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `staff/index.html` | PASS | n/a | FAIL (2/5 non-conforming) | modal(div): missing aria-labelledby; modal(div): missing aria-labelledby |
-| `staff/workflow_history.html` | PASS | n/a | n/a |  |
+| `staff/index.html` | PASS | n/a | PASS |  |
+| `staff/workflow_history.html` | PASS | PASS | PASS |  |
 | `staff/workflows_offboarding.html` | PASS | n/a | n/a |  |
 | `staff/workflows_onboarding.html` | PASS | n/a | n/a |  |
 
@@ -347,14 +486,32 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
 | `subscriptions/create_external.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu |
-| `subscriptions/index.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
+| `subscriptions/index.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant |
 
 ### `tickets/`
 
 | Template | Actions | Stats | Modals | Notes |
 |---|---|---|---|---|
-| `tickets/detail.html` | PASS | FAIL? | n/a | page appears to render counts; consider counter_strip; ~1 primary button(s) inside card bodies |
+| `tickets/detail.html` | PARTIAL | n/a | n/a | header_actions block present but doesn't use page_header_actions/header-title-menu; ~1 primary button(s) inside card bodies |
 | `tickets/index.html` | PASS | PARTIAL | PASS | stat-strip used but missing total tile or variant |
+
+### `tray/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `tray/deploy.html` | OK | n/a | n/a |  |
+
+### `unifi_talk/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `unifi_talk/contacts.html` | FAIL | PASS | PASS | primary button rendered in body, not in header_actions |
+
+### `utilisation/`
+
+| Template | Actions | Stats | Modals | Notes |
+|---|---|---|---|---|
+| `utilisation/index.html` | PASS | PARTIAL | n/a | stat-strip used but missing total tile or variant |
 
 ### `voice_monitor/`
 
@@ -375,110 +532,133 @@ Grouped by directory. `Notes` is a short auto-generated description of the most 
 The following lists collapse the per-template findings into the
 remediation batches outlined in the implementation plan.
 
-### Modals to convert (45 templates)
+### Modals to convert (28 templates)
 
 Convert `<dialog class="modal">` and `<div class="modal" style="display:none">` to the standard
 `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="…" hidden>` pattern with the
 `modal__header` / `modal__title` / `modal__close` / `modal__body` / `modal__footer`
 structure documented in the Modals section of `docs/wiki/developer/Design Guidelines.md`.
 
-- [ ] `admin/automation.html` — FAIL (2/2 non-conforming)
-- [ ] `admin/automations.html` — FAIL (1/1 non-conforming)
-- [ ] `admin/backup_jobs.html` — FAIL (1/2 non-conforming)
-- [ ] `admin/company_edit.html` — FAIL (4/6 non-conforming)
-- [ ] `admin/m365_mail.html` — FAIL (2/2 non-conforming)
-- [ ] `admin/modules.html` — FAIL (5/5 non-conforming)
-- [ ] `admin/scheduled_tasks.html` — FAIL (4/4 non-conforming)
-- [ ] `admin/service_status.html` — FAIL (1/2 non-conforming)
-- [ ] `admin/shop.html` — FAIL (4/9 non-conforming)
-- [ ] `admin/subscriptions.html` — FAIL (4/4 non-conforming)
-- [ ] `admin/ticket_detail.html` — FAIL (4/4 non-conforming)
+- [ ] `admin/automations.html` — FAIL (2/2 non-conforming)
+- [ ] `admin/holidays.html` — FAIL (1/1 non-conforming)
+- [ ] `admin/imap.html` — FAIL (1/1 non-conforming)
+- [ ] `admin/m365_mail.html` — FAIL (2/3 non-conforming)
+- [ ] `admin/modules.html` — FAIL (1/1 non-conforming)
+- [ ] `admin/roles.html` — FAIL (1/2 non-conforming)
+- [ ] `admin/shop.html` — FAIL (2/9 non-conforming)
+- [ ] `admin/ticket_detail.html` — FAIL (8/10 non-conforming)
 - [ ] `admin/tickets.html` — FAIL (2/7 non-conforming)
-- [ ] `admin/webhooks.html` — FAIL (2/2 non-conforming)
-- [ ] `assets/index.html` — FAIL (1/1 non-conforming)
-- [ ] `assets/settings.html` — FAIL (1/1 non-conforming)
-- [ ] `bcp/backups.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/contacts.html` — FAIL (5/5 non-conforming)
-- [ ] `bcp/emergency_kit.html` — FAIL (8/8 non-conforming)
-- [ ] `bcp/incident.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/insurance.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/insurance_claims.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/library.html` — FAIL (2/2 non-conforming)
-- [ ] `bcp/market_changes.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/overview.html` — FAIL (15/15 non-conforming)
-- [ ] `bcp/recovery.html` — FAIL (5/5 non-conforming)
-- [ ] `bcp/recovery_contacts.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/risks.html` — FAIL (10/10 non-conforming)
-- [ ] `bcp/roles.html` — FAIL (20/20 non-conforming)
-- [ ] `bcp/schedules.html` — FAIL (20/20 non-conforming)
-- [ ] `bcp/seed_info.html` — FAIL (5/5 non-conforming)
+- [ ] `ai_tuning/index.html` — FAIL (2/2 non-conforming)
+- [ ] `assets/cpu_launch_dates.html` — FAIL (1/1 non-conforming)
+- [ ] `changes/index.html` — FAIL (1/1 non-conforming)
 - [ ] `chat/room.html` — FAIL (1/2 non-conforming)
-- [ ] `compliance_checks/index.html` — FAIL (1/1 non-conforming)
-- [ ] `compliance_checks/library.html` — FAIL (1/1 non-conforming)
-- [ ] `defender/index.html` — FAIL (4/4 non-conforming)
-- [ ] `devices/index.html` — FAIL (3/3 non-conforming)
+- [ ] `devices/index.html` — FAIL (4/8 non-conforming)
+- [ ] `health_checks/detections.html` — FAIL (1/2 non-conforming)
+- [ ] `health_checks/monthly.html` — FAIL (1/1 non-conforming)
 - [ ] `infrastructure/ipam.html` — FAIL (2/2 non-conforming)
 - [ ] `m365/shared_mailboxes.html` — FAIL (1/2 non-conforming)
-- [ ] `m365/user_mailboxes.html` — FAIL (1/2 non-conforming)
+- [ ] `m365/user_mailboxes.html` — FAIL (2/3 non-conforming)
 - [ ] `network_map/index.html` — FAIL (1/1 non-conforming)
+- [ ] `on_call/index.html` — FAIL (3/3 non-conforming)
+- [ ] `rmm/automation.html` — FAIL (2/2 non-conforming)
+- [ ] `rmm/live_tools.html` — FAIL (1/1 non-conforming)
+- [ ] `rmm/maintenance.html` — FAIL (1/1 non-conforming)
+- [ ] `rmm/software.html` — FAIL (2/2 non-conforming)
+- [ ] `service_catalog/admin.html` — FAIL (1/1 non-conforming)
 - [ ] `shop/index.html` — FAIL (1/1 non-conforming)
-- [ ] `shop/orders.html` — FAIL (1/1 non-conforming)
-- [ ] `shop/quotes.html` — FAIL (3/3 non-conforming)
-- [ ] `staff/index.html` — FAIL (2/5 non-conforming)
 - [ ] `websites/detail.html` — FAIL (1/1 non-conforming)
 
-### Header actions to align (19 templates)
+### Header actions to align (31 templates)
 
 Adopt the `page_header_actions` macro (or the legacy `header-title-menu`
 markup) so each page has at most one `button--primary` and a single
 overflow `Actions ▾` menu. Move stray buttons out of card bodies.
 
-- [ ] `admin/cron_calendar.html` — PARTIAL
+- [ ] `admin/automations_create_event.html` — PARTIAL
+- [ ] `admin/automations_create_scheduled.html` — PARTIAL
+- [ ] `admin/calls.html` — PARTIAL
+- [ ] `admin/cron_calendar.html` — FAIL
+- [ ] `admin/custom_form_sharing.html` — FAIL
+- [ ] `admin/imap.html` — PARTIAL
+- [ ] `admin/llm_usage.html` — FAIL
+- [ ] `admin/m365_mail.html` — PARTIAL
 - [ ] `admin/report_cover_image.html` — PARTIAL
 - [ ] `admin/reporting_form.html` — PARTIAL
+- [ ] `admin/shop_optional_accessories.html` — PARTIAL
+- [ ] `admin/sla_templates.html` — PARTIAL
 - [ ] `admin/subscription_create.html` — PARTIAL
-- [ ] `admin/system_update_detail.html` — PARTIAL
-- [ ] `admin/system_updates.html` — PARTIAL
+- [ ] `admin/tag_exclusions.html` — PARTIAL
+- [ ] `admin/tag_synonyms.html` — PARTIAL
+- [ ] `admin/tickets_at_risk.html` — PARTIAL
+- [ ] `admin/voice_monitor.html` — PARTIAL
+- [ ] `ai_insights/index.html` — FAIL
 - [ ] `bcp/overview.html` — FAIL
-- [ ] `compliance/smb1001.html` — FAIL
+- [ ] `compliance/smb1001.html` — PARTIAL
 - [ ] `defender/index.html` — PARTIAL
-- [ ] `dmarc/index.html` — FAIL
 - [ ] `documentation_search.html` — FAIL
 - [ ] `infrastructure/index.html` — PARTIAL
-- [ ] `infrastructure/ipam.html` — PARTIAL
 - [ ] `network_map/index.html` — PARTIAL
-- [ ] `reporting/index.html` — PARTIAL
 - [ ] `reports/index.html` — PARTIAL
 - [ ] `reports/settings.html` — PARTIAL
 - [ ] `search.html` — FAIL
+- [ ] `service_catalog/request.html` — FAIL
 - [ ] `subscriptions/create_external.html` — PARTIAL
+- [ ] `tickets/detail.html` — PARTIAL
+- [ ] `unifi_talk/contacts.html` — FAIL
 
-### Stat strip candidates (19 templates)
+### Stat strip candidates (46 templates)
 
 Pages that surface aggregate counts but do not use `counter_strip`
 should adopt it (with semantic variants and a `Total` tile), or have
 the stat-strip explicitly waived in this audit if the counts are not
 the page-level KPIs (e.g. inline counts inside detail panels).
 
+- [ ] `admin/agreement_detail.html` — PARTIAL
+- [ ] `admin/ai_quality.html` — PARTIAL
 - [ ] `admin/api_keys.html` — FAIL?
 - [ ] `admin/backup_jobs.html` — PARTIAL
 - [ ] `admin/backup_summary.html` — PARTIAL
+- [ ] `admin/fail2ban.html` — PARTIAL
+- [ ] `admin/llm_usage.html` — PARTIAL
+- [ ] `admin/m365_mail.html` — PARTIAL
 - [ ] `admin/marketing_campaign_detail.html` — PARTIAL
-- [ ] `admin/modules.html` — FAIL?
+- [ ] `admin/modules.html` — PARTIAL
 - [ ] `admin/rag.html` — PARTIAL
 - [ ] `admin/service_status.html` — PARTIAL
 - [ ] `admin/shop.html` — FAIL?
-- [ ] `admin/ticket_detail.html` — FAIL?
+- [ ] `admin/smtp2go.html` — PARTIAL
+- [ ] `admin/ticket_detail.html` — PARTIAL
 - [ ] `admin/tickets.html` — PARTIAL
+- [ ] `admin/tickets_at_risk.html` — PARTIAL
+- [ ] `admin/tray/index.html` — PARTIAL
+- [ ] `ai_insights/index.html` — PARTIAL
+- [ ] `ai_tuning/index.html` — PARTIAL
+- [ ] `assets/detail.html` — PARTIAL
+- [ ] `bcp/contacts.html` — PARTIAL
 - [ ] `bcp/overview.html` — PARTIAL
 - [ ] `defender/index.html` — PARTIAL
-- [ ] `m365/best_practices.html` — PARTIAL
+- [ ] `devices/index.html` — FAIL?
+- [ ] `health_checks/detections.html` — PARTIAL
+- [ ] `health_checks/index.html` — PARTIAL
+- [ ] `health_checks/monthly.html` — PARTIAL
+- [ ] `health_checks/required_logs.html` — PARTIAL
+- [ ] `m365/policies.html` — FAIL?
+- [ ] `on_call/index.html` — PARTIAL
+- [ ] `projects/detail.html` — PARTIAL
+- [ ] `projects/list.html` — PARTIAL
 - [ ] `reports/index.html` — PARTIAL
+- [ ] `rmm/automation.html` — PARTIAL
+- [ ] `rmm/checks.html` — PARTIAL
+- [ ] `rmm/event_log_rules.html` — PARTIAL
+- [ ] `rmm/patching.html` — PARTIAL
+- [ ] `rmm/script_result_rules.html` — PARTIAL
+- [ ] `rmm/vulnerability_settings.html` — PARTIAL
 - [ ] `service_status/dashboard.html` — PARTIAL
 - [ ] `service_status/public_dashboard.html` — PARTIAL
+- [ ] `shop/index.html` — FAIL?
 - [ ] `subscriptions/index.html` — PARTIAL
-- [ ] `tickets/detail.html` — FAIL?
 - [ ] `tickets/index.html` — PARTIAL
+- [ ] `utilisation/index.html` — PARTIAL
 
 ## Methodology
 

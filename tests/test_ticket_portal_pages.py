@@ -35,7 +35,9 @@ def test_portal_tickets_template_hides_priority_company_and_auto_applies_status(
 
     assert "Apply filters" not in template
     assert 'data-ticket-status-filter' in template
-    assert "statusFilter.addEventListener('change'" in template
+    assert "js/tickets_portal_list.js" in template
+    script = Path("app/static/js/tickets_portal_list.js").read_text()
+    assert "statusFilter.addEventListener('change'" in script
     assert 'data-column-key="priority"' not in template
     assert 'data-column-key="company"' not in template
     assert 'data-label="Priority"' not in template

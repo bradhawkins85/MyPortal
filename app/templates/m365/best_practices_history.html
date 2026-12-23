@@ -4,13 +4,13 @@
 
 {% block header_title %}
   <div class="page-header-bar">
-    <span class="header__title-text">Microsoft 365 Score History</span>
+    <span class="header__title-text">Microsoft 365 score history</span>
     {% if history %}
       {{ table_toolbar('bp-history-table', search=true, search_placeholder='Filter history', search_name='q-bp-history', header=true) }}
     {% endif %}
   </div>
 {% endblock %}
-{% block title %}Microsoft 365 Score History{% endblock %}
+{% block title %}Microsoft 365 score history{% endblock %}
 
 {% block header_actions %}
   {{ page_header_actions([
@@ -18,27 +18,14 @@
   ]) }}
 {% endblock %}
 
-{% block styles %}
-<style>
-  .bp-history__score { align-items:center; display:flex; gap:var(--space-2); min-width:10rem; }
-  .bp-history__track { background:var(--color-surface-muted); border-radius:999px; height:.5rem; min-width:5rem; overflow:hidden; width:100%; }
-  .bp-history__fill { background:var(--color-primary); height:100%; }
-</style>
-{% endblock %}
-
 {% block content %}
-  <section class="panel">
-    <header class="panel__header">
-      <div>
-        <h3 class="panel__title">Daily security posture</h3>
-        <p class="text-muted" style="margin:var(--space-1) 0 0">One UTC snapshot per day is updated whenever best-practice checks run. Update times are shown in your local timezone.</p>
-      </div>
-    </header>
+  <section class="card card--panel">
+    <p class="text-muted">One entry a day, updated each time the best practice checks run.</p>
     {% if history %}
-      <div class="panel__body" style="padding:0;overflow:auto">
-        <table class="table" id="bp-history-table" data-table data-table-id="m365-best-practices-history">
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="bp-history-table" data-table data-table-id="m365-best-practices-history">
           <thead><tr>
-            <th data-column-key="date" data-sort="date">Snapshot date (UTC)</th>
+            <th data-column-key="date" data-sort="date">Date (UTC)</th>
             <th data-column-key="pass" data-sort="number">Pass</th>
             <th data-column-key="fail" data-sort="number">Fail</th>
             <th data-column-key="unknown" data-sort="number">Unknown</th>
@@ -47,20 +34,20 @@
             <th data-column-key="recorded" data-sort="date">Last updated</th>
           </tr></thead>
           <tbody>{% for snapshot in history %}<tr>
-            <td data-column-key="date" data-value="{{ snapshot.snapshot_date }}">{{ snapshot.snapshot_date }}</td>
-            <td data-column-key="pass" data-value="{{ snapshot.pass_count }}"><span class="status status--success">{{ snapshot.pass_count }}</span></td>
-            <td data-column-key="fail" data-value="{{ snapshot.fail_count }}"><span class="status status--danger">{{ snapshot.fail_count }}</span></td>
-            <td data-column-key="unknown" data-value="{{ snapshot.unknown_count }}"><span class="status status--warning">{{ snapshot.unknown_count }}</span></td>
-            <td data-column-key="not-applicable" data-value="{{ snapshot.not_applicable_count }}"><span class="status status--neutral">{{ snapshot.not_applicable_count }}</span></td>
-            <td data-column-key="secure-score" data-value="{{ snapshot.secure_score_percentage if snapshot.secure_score_percentage is not none else '' }}">
+            <td data-column-key="date" data-mobile-title data-value="{{ snapshot.snapshot_date }}">{{ snapshot.snapshot_date }}</td>
+            <td data-column-key="pass" data-label="Pass" data-value="{{ snapshot.pass_count }}"><span class="status status--success">{{ snapshot.pass_count }}</span></td>
+            <td data-column-key="fail" data-label="Fail" data-value="{{ snapshot.fail_count }}"><span class="status status--danger">{{ snapshot.fail_count }}</span></td>
+            <td data-column-key="unknown" data-label="Unknown" data-value="{{ snapshot.unknown_count }}"><span class="status status--warning">{{ snapshot.unknown_count }}</span></td>
+            <td data-column-key="not-applicable" data-label="Not Applicable" data-value="{{ snapshot.not_applicable_count }}"><span class="status status--neutral">{{ snapshot.not_applicable_count }}</span></td>
+            <td data-column-key="secure-score" data-label="Microsoft Secure Score" data-value="{{ snapshot.secure_score_percentage if snapshot.secure_score_percentage is not none else '' }}">
               {% if snapshot.secure_score_percentage is not none %}<div class="bp-history__score" title="{{ snapshot.secure_score }} of {{ snapshot.secure_score_max }} points"><div class="bp-history__track" aria-hidden="true"><div class="bp-history__fill" style="width:{{ [snapshot.secure_score_percentage, 100] | min }}%"></div></div><strong>{{ snapshot.secure_score_percentage }}%</strong></div>{% else %}<span class="text-muted">Unavailable</span>{% endif %}
             </td>
-            <td data-column-key="recorded" data-value="{{ snapshot.recorded_at.isoformat() if snapshot.recorded_at else '' }}">{% if snapshot.recorded_at %}<span data-utc="{{ snapshot.recorded_at.isoformat() }}">{{ snapshot.recorded_at.isoformat() }}</span>{% endif %}</td>
+            <td data-column-key="recorded" data-label="Last updated" data-value="{{ snapshot.recorded_at.isoformat() if snapshot.recorded_at else '' }}">{% if snapshot.recorded_at %}<span data-utc="{{ snapshot.recorded_at.isoformat() }}">{{ snapshot.recorded_at.isoformat() }}</span>{% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table>
       </div>
     {% else %}
-      <div class="panel__body"><p class="text-muted">No history has been recorded yet. Run an evaluation to create today's snapshot.</p></div>
+      <div class="empty-state"><p>No history yet. Choose Evaluate now on the best practices page to record today's score.</p></div>
     {% endif %}
   </section>
 {% endblock %}

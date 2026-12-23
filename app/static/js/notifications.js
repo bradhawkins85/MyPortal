@@ -390,7 +390,7 @@
         } catch (error) {
           button.disabled = false;
           button.textContent = originalText;
-          window.alert(error.message || 'Unable to mark notification as read');
+          window.MyPortalUI.notify(error.message || 'Unable to mark notification as read');
           return;
         }
         button.textContent = 'Read';
@@ -430,7 +430,7 @@
           console.warn(summaryError);
         }
       } catch (error) {
-        window.alert(error.message || 'Unable to mark all notifications as read');
+        window.MyPortalUI.notify(error.message || 'Unable to mark all notifications as read');
       }
 
       actionButton.textContent = originalText;
@@ -476,7 +476,7 @@
           }
         }
       } catch (error) {
-        window.alert(error.message || 'Unable to acknowledge notifications');
+        window.MyPortalUI.notify(error.message || 'Unable to acknowledge notifications');
       }
 
       actionButton.textContent = originalText;
@@ -505,7 +505,7 @@
         } catch (error) {
           button.disabled = false;
           button.textContent = originalText;
-          window.alert(error.message || 'Unable to delete notification');
+          window.MyPortalUI.notify(error.message || 'Unable to delete notification');
         }
       });
     });
@@ -530,7 +530,7 @@
         } catch (e) {
           console.warn(e);
         }
-      } catch (error) { window.alert(error.message || 'Unable to delete notifications'); }
+      } catch (error) { window.MyPortalUI.notify(error.message || 'Unable to delete notifications'); }
       actionButton.textContent = originalText;
       updateSelectionState();
     });
@@ -553,7 +553,7 @@
         } catch (error) {
           button.textContent = originalText;
           button.disabled = false;
-          window.alert(error.message || 'Unable to exclude notification');
+          window.MyPortalUI.notify(error.message || 'Unable to exclude notification');
         }
       });
     });
@@ -703,9 +703,9 @@
         try {
           await submitStaffDecision('approve', staffId, { comment: comment || null }, notificationId);
           closeOnboardingModal();
-          window.alert('Onboarding request approved successfully.');
+          window.MyPortalUI.notify('Onboarding request approved successfully.', 'success');
         } catch (error) {
-          window.alert(error.message || 'Unable to approve onboarding request');
+          window.MyPortalUI.notify(error.message || 'Unable to approve onboarding request');
           submitBtn.disabled = false;
           submitBtn.textContent = originalText;
         }
@@ -736,9 +736,9 @@
         try {
           await submitStaffDecision('deny', staffId, { reason }, notificationId);
           closeOnboardingModal();
-          window.alert('Onboarding request denied.');
+          window.MyPortalUI.notify('Onboarding request denied.', 'success');
         } catch (error) {
-          window.alert(error.message || 'Unable to deny onboarding request');
+          window.MyPortalUI.notify(error.message || 'Unable to deny onboarding request');
           submitBtn.disabled = false;
           submitBtn.textContent = originalText;
         }
@@ -842,9 +842,9 @@
         try {
           await submitOffboardingDecision('approve', staffId, { comment: comment || null }, notificationId);
           closeOffboardingModal();
-          window.alert('Offboarding request approved successfully.');
+          window.MyPortalUI.notify('Offboarding request approved successfully.', 'success');
         } catch (error) {
-          window.alert(error.message || 'Unable to approve offboarding request');
+          window.MyPortalUI.notify(error.message || 'Unable to approve offboarding request');
           submitBtn.disabled = false;
           submitBtn.textContent = originalText;
         }
@@ -875,9 +875,9 @@
         try {
           await submitOffboardingDecision('deny', staffId, { reason }, notificationId);
           closeOffboardingModal();
-          window.alert('Offboarding request denied.');
+          window.MyPortalUI.notify('Offboarding request denied.', 'success');
         } catch (error) {
-          window.alert(error.message || 'Unable to deny offboarding request');
+          window.MyPortalUI.notify(error.message || 'Unable to deny offboarding request');
           submitBtn.disabled = false;
           submitBtn.textContent = originalText;
         }

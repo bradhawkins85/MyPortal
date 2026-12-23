@@ -51,7 +51,7 @@
       {% set excluded_count = cat_results | selectattr("status", "equalto", "excluded") | list | length %}
       <div style="display:flex;gap:0.75rem;align-items:center;flex-shrink:0">
         {% if pass_count %}<span class="badge badge--success">{{ pass_count }} passed</span>{% endif %}
-        {% if fail_count %}<span class="badge badge--error">{{ fail_count }} failed</span>{% endif %}
+        {% if fail_count %}<span class="badge badge--danger">{{ fail_count }} failed</span>{% endif %}
         {% if unknown_count %}<span class="badge badge--warning">{{ unknown_count }} unknown</span>{% endif %}
         {% if na_count %}<span class="badge">{{ na_count }} N/A</span>{% endif %}
         {% if excluded_count %}<span class="badge">{{ excluded_count }} excluded</span>{% endif %}
@@ -60,73 +60,75 @@
     </header>
     {% if cat_results %}
     <div class="panel__body" style="padding:0">
-      <table class="table">
-        <thead>
-          <tr>
-            <th style="width:3rem"></th>
-            <th>Check</th>
-            <th>Details</th>
-            <th style="white-space:nowrap">Last run</th>
-            {% if is_super_admin %}<th style="width:8rem"></th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for check in cat_results %}
-          <tr>
-            <td style="text-align:center">
-              {% if check.status == "pass" %}
-              <span title="Pass" style="color:var(--color-success,#16a34a);font-size:1.25rem">✓</span>
-              {% elif check.status == "fail" %}
-              <span title="Fail" style="color:var(--color-error,#dc2626);font-size:1.25rem">✗</span>
-              {% elif check.status == "excluded" %}
-              <span title="Excluded" style="color:var(--color-muted,#6b7280);font-size:1.25rem">⊘</span>
-              {% elif check.status == "not_applicable" %}
-              <span title="Not applicable" style="color:var(--color-muted,#6b7280);font-size:1.25rem">–</span>
-              {% else %}
-              <span title="Unknown" style="color:var(--color-warning,#d97706);font-size:1.25rem">?</span>
+      <div class="table-wrapper">
+        <table class="table">
+          <thead>
+            <tr>
+              <th style="width:3rem"></th>
+              <th>Check</th>
+              <th>Details</th>
+              <th style="white-space:nowrap">Last run</th>
+              {% if is_super_admin %}<th style="width:8rem"></th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for check in cat_results %}
+            <tr>
+              <td style="text-align:center">
+                {% if check.status == "pass" %}
+                <span title="Pass" style="color:var(--color-success,#16a34a);font-size:1.25rem">✓</span>
+                {% elif check.status == "fail" %}
+                <span title="Fail" style="color:var(--color-error,#dc2626);font-size:1.25rem">✗</span>
+                {% elif check.status == "excluded" %}
+                <span title="Excluded" style="color:var(--color-muted,#6b7280);font-size:1.25rem">⊘</span>
+                {% elif check.status == "not_applicable" %}
+                <span title="Not applicable" style="color:var(--color-muted,#6b7280);font-size:1.25rem">–</span>
+                {% else %}
+                <span title="Unknown" style="color:var(--color-warning,#d97706);font-size:1.25rem">?</span>
+                {% endif %}
+              </td>
+              <td>
+                <strong>{{ check.check_name }}</strong>
+                <br /><small class="text-muted">{{ check.check_id }}</small>
+              </td>
+              <td>
+                <span>{{ check.details or '' }}</span>
+                {% if check.remediation %}
+                <details style="margin-top:0.5rem">
+                  <summary style="cursor:pointer;color:var(--color-primary,#2563eb);font-size:0.875rem">Remediation guidance</summary>
+                  <p style="margin-top:0.5rem;font-size:0.875rem;color:var(--color-text,inherit)">{{ check.remediation }}</p>
+                </details>
+                {% endif %}
+              </td>
+              <td style="white-space:nowrap">
+                {% if check.run_at %}
+                <small class="text-muted">{{ local_time(check.run_at, empty='') }}</small>
+                {% endif %}
+              </td>
+              {% if is_super_admin %}
+              <td style="text-align:right;white-space:nowrap">
+                {% if check.status == "excluded" %}
+                <form method="post" action="/m365/benchmarks/exclude/remove" style="display:inline">
+                  {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+                  <input type="hidden" name="checkId" value="{{ check.check_id }}" />
+                  <button type="submit" class="button button--ghost button--small" title="Remove exclusion">Remove exclusion</button>
+                </form>
+                {% elif check.status in ("fail", "unknown") %}
+                <button type="button"
+                  class="button button--ghost button--small exclude-btn"
+                  data-check-id="{{ check.check_id }}"
+                  data-check-name="{{ check.check_name | e }}"
+                  title="Exclude this check">
+                  Exclude
+                </button>
+                {% endif %}
+              </td>
               {% endif %}
-            </td>
-            <td>
-              <strong>{{ check.check_name }}</strong>
-              <br /><small class="text-muted">{{ check.check_id }}</small>
-            </td>
-            <td>
-              <span>{{ check.details or '' }}</span>
-              {% if check.remediation %}
-              <details style="margin-top:0.5rem">
-                <summary style="cursor:pointer;color:var(--color-primary,#2563eb);font-size:0.875rem">Remediation guidance</summary>
-                <p style="margin-top:0.5rem;font-size:0.875rem;color:var(--color-text,inherit)">{{ check.remediation }}</p>
-              </details>
-              {% endif %}
-            </td>
-            <td style="white-space:nowrap">
-              {% if check.run_at %}
-              <small class="text-muted">{{ local_time(check.run_at, empty='') }}</small>
-              {% endif %}
-            </td>
-            {% if is_super_admin %}
-            <td style="text-align:right;white-space:nowrap">
-              {% if check.status == "excluded" %}
-              <form method="post" action="/m365/benchmarks/exclude/remove" style="display:inline">
-                {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
-                <input type="hidden" name="checkId" value="{{ check.check_id }}" />
-                <button type="submit" class="button button--ghost button--small" title="Remove exclusion">Remove exclusion</button>
-              </form>
-              {% elif check.status in ("fail", "unknown") %}
-              <button type="button"
-                class="button button--ghost button--small exclude-btn"
-                data-check-id="{{ check.check_id }}"
-                data-check-name="{{ check.check_name | e }}"
-                title="Exclude this check">
-                Exclude
-              </button>
-              {% endif %}
-            </td>
-            {% endif %}
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
     {% else %}
     <div class="panel__body">

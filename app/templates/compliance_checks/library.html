@@ -135,194 +135,52 @@
 </div>
 
 {# Add / Edit check modal #}
-<dialog class="modal" id="check-modal" aria-labelledby="check-modal-title">
-  <div class="modal__inner">
+<div class="modal" id="check-modal" role="dialog" aria-modal="true" aria-labelledby="check-modal-title" hidden>
+  <form id="check-form" class="modal__panel">
     <header class="modal__header">
       <h2 class="modal__title" id="check-modal-title">Add check</h2>
-      <button type="button" class="modal__close" aria-label="Close" id="check-modal-close">&times;</button>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
     </header>
     <div class="modal__body">
-      <form id="check-form" class="form">
-        <input type="hidden" id="form-check-id" name="check_id" value="" />
-        <div class="form-group">
-          <label class="form-label" for="form-category">Category</label>
-          <select class="form-input" id="form-category" name="category_id" required>
-            <option value="">Select category…</option>
-            {% for cat in categories %}
-            <option value="{{ cat.id }}">{{ cat.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="form-code">Code</label>
-          <input type="text" class="form-input" id="form-code" name="code" required maxlength="100" placeholder="e.g. CUSTOM-001" />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="form-title">Title</label>
-          <input type="text" class="form-input" id="form-title" name="title" required maxlength="255" />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="form-description">Description</label>
-          <textarea class="form-input" id="form-description" name="description" rows="3"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="form-guidance">Guidance</label>
-          <textarea class="form-input" id="form-guidance" name="guidance" rows="3"></textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="form-interval">Default review interval (days)</label>
-          <input type="number" class="form-input" id="form-interval" name="default_review_interval_days" min="1" value="365" />
-        </div>
-        <div class="form-group form-group--inline">
-          <label class="form-label" for="form-evidence-required">Evidence required by default</label>
-          <input type="checkbox" id="form-evidence-required" name="default_evidence_required" />
-        </div>
-        <div class="form-group form-group--inline" id="form-active-group" style="display:none">
-          <label class="form-label" for="form-is-active">Active</label>
-          <input type="checkbox" id="form-is-active" name="is_active" checked />
-        </div>
-        <div class="form__actions">
-          <button type="submit" class="button button--primary" id="check-submit-btn">Add check</button>
-          <button type="button" class="button button--ghost" id="check-cancel">Cancel</button>
-        </div>
-      </form>
+      <input type="hidden" id="form-check-id" name="check_id" value="" />
+      <div class="form-field">
+        <label class="form-label" for="form-category">Category</label>
+        <select class="form-input" id="form-category" name="category_id" required>
+          <option value="">Select category…</option>
+          {% for cat in categories %}
+          <option value="{{ cat.id }}">{{ cat.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="form-code">Code</label>
+        <input type="text" class="form-input" id="form-code" name="code" required maxlength="100" placeholder="e.g. CUSTOM-001" />
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="form-title">Title</label>
+        <input type="text" class="form-input" id="form-title" name="title" required maxlength="255" />
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="form-description">Description</label>
+        <textarea class="form-input" id="form-description" name="description" rows="3"></textarea>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="form-guidance">Guidance</label>
+        <textarea class="form-input" id="form-guidance" name="guidance" rows="3"></textarea>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="form-interval">Default review interval (days)</label>
+        <input type="number" class="form-input" id="form-interval" name="default_review_interval_days" min="1" value="365" />
+      </div>
+      <label class="form-checkbox"><input type="checkbox" id="form-evidence-required" name="default_evidence_required" /><span>Evidence required by default</span></label>
+      <label class="form-checkbox" id="form-active-group" style="display:none"><input type="checkbox" id="form-is-active" name="is_active" checked /><span>Active</span></label>
     </div>
-  </div>
-</dialog>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary" id="check-submit-btn">Add check</button>
+    </footer>
+  </form>
+</div>
 
-<script nonce="{{ csp_nonce }}">
-document.addEventListener('DOMContentLoaded', () => {
-  const csrfToken = getCsrfToken();
-
-  // ---- Filtering ----
-  const catFilter = document.getElementById('lib-category-filter');
-  const txtFilter = document.getElementById('lib-text-filter');
-
-  function applyFilters() {
-    const cat = catFilter?.value || '';
-    const txt = txtFilter?.value.toLowerCase() || '';
-    document.querySelectorAll('#lib-table tbody tr[data-category]').forEach(row => {
-      const matchCat = !cat || row.dataset.category === cat;
-      const matchTxt = !txt || (row.dataset.search || '').includes(txt);
-      row.style.display = matchCat && matchTxt ? '' : 'none';
-    });
-  }
-
-  catFilter?.addEventListener('change', applyFilters);
-  txtFilter?.addEventListener('input', applyFilters);
-
-  // ---- Re-seed ----
-  document.getElementById('seed-btn')?.addEventListener('click', async () => {
-    if (!confirm('Re-seed predefined GMP/GLP checks? Existing entries will not be overwritten.')) return;
-    try {
-      await fetch('/api/compliance-checks/checks', { method: 'GET' });
-      alert('Seeding happens via the database migration. To re-seed, re-run migration 213.');
-    } catch {
-      alert('Error');
-    }
-  });
-
-  // ---- Modal helpers ----
-  const modal = document.getElementById('check-modal');
-  const modalTitle = document.getElementById('check-modal-title');
-  const submitBtn = document.getElementById('check-submit-btn');
-  const activeGroup = document.getElementById('form-active-group');
-  const checkIdInput = document.getElementById('form-check-id');
-
-  document.getElementById('add-check-btn')?.addEventListener('click', () => {
-    modalTitle.textContent = 'Add check';
-    submitBtn.textContent = 'Add check';
-    document.getElementById('check-form').reset();
-    checkIdInput.value = '';
-    activeGroup.style.display = 'none';
-    modal?.showModal();
-  });
-
-  document.getElementById('check-modal-close')?.addEventListener('click', () => modal?.close());
-  document.getElementById('check-cancel')?.addEventListener('click', () => modal?.close());
-
-  // Edit buttons
-  document.querySelectorAll('.edit-check-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const check = JSON.parse(btn.dataset.check);
-      modalTitle.textContent = 'Edit check';
-      submitBtn.textContent = 'Save changes';
-      checkIdInput.value = check.id;
-      document.getElementById('form-category').value = check.category_id;
-      document.getElementById('form-code').value = check.code;
-      document.getElementById('form-title').value = check.title;
-      document.getElementById('form-description').value = check.description || '';
-      document.getElementById('form-guidance').value = check.guidance || '';
-      document.getElementById('form-interval').value = check.default_review_interval_days;
-      document.getElementById('form-evidence-required').checked = !!check.default_evidence_required;
-      document.getElementById('form-is-active').checked = !!check.is_active;
-      activeGroup.style.display = '';
-      modal?.showModal();
-    });
-  });
-
-  // Deactivate buttons
-  document.querySelectorAll('.deactivate-check-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!confirm('Deactivate this check? It will no longer be available for new assignments.')) return;
-      const checkId = btn.dataset.checkId;
-      try {
-        const resp = await fetch(`/api/compliance-checks/checks/${checkId}`, {
-          method: 'DELETE',
-          headers: { 'X-CSRF-Token': csrfToken },
-        });
-        if (resp.ok || resp.status === 204) window.location.reload();
-        else alert('Failed to deactivate check');
-      } catch {
-        alert('Failed to deactivate check');
-      }
-    });
-  });
-
-  // Form submit (create or update)
-  document.getElementById('check-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const form = e.target;
-    const checkId = checkIdInput.value;
-    const payload = {
-      category_id: parseInt(form.querySelector('[name=category_id]').value),
-      code: form.querySelector('[name=code]').value,
-      title: form.querySelector('[name=title]').value,
-      description: form.querySelector('[name=description]').value || null,
-      guidance: form.querySelector('[name=guidance]').value || null,
-      default_review_interval_days: parseInt(form.querySelector('[name=default_review_interval_days]').value) || 365,
-      default_evidence_required: form.querySelector('[name=default_evidence_required]').checked,
-      is_active: form.querySelector('[name=is_active]')?.checked ?? true,
-    };
-    try {
-      let resp;
-      if (checkId) {
-        resp = await fetch(`/api/compliance-checks/checks/${checkId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify(payload),
-        });
-      } else {
-        resp = await fetch('/api/compliance-checks/checks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify(payload),
-        });
-      }
-      if (resp.ok) {
-        window.location.reload();
-      } else {
-        const data = await resp.json();
-        alert(data.detail || 'Failed to save check');
-      }
-    } catch {
-      alert('Failed to save check');
-    }
-  });
-
-  function getCsrfToken() {
-    return document.cookie.split('; ').find(r => r.startsWith('myportal_session_csrf='))?.split('=')[1] || '';
-  }
-});
-</script>
+<script src="{{ static_url('/static/js/compliance_check_library.js') }}"></script>
 {% endblock %}

@@ -1,0 +1,7 @@
+{
+  "guid": "eb9330f5-7ec9-4200-8510-cd5fa9a7fd97",
+  "occurred_at": "2026-12-22T23:25Z",
+  "change_type": "Fix",
+  "summary": "The continuity plan's Recovery actions page no longer fails to open when an action has a due date.",
+  "content_hash": "9b2d7fb512f4ac66b1f6e0c74a2a744bf58ece39e25538b9ab5d90f8d599cfb4"
+}

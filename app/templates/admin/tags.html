@@ -1,80 +1,115 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state, table_pager, row_actions_menu %}
 
 {% block title %}Tags{% endblock %}
-{% block header_title %}Tags{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/tags.css') }}">{% endblock %}
 
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Tags</span>
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="tags-search">Search tags</label>
+      <input type="search" id="tags-search" class="form-input page-header-toolbar__search" placeholder="Search tags" data-table-filter="tags-table" />
+    </div>
+  </div>
+{% endblock %}
+
 {% block header_actions %}
+  <button type="button" class="button button--primary" data-modal-open="create-tag-modal" aria-haspopup="dialog" aria-controls="create-tag-modal">+ Add tag</button>
   {{ page_header_actions([
     {"label": "Re-apply automatic tags", "type": "form", "action": "/admin/tags/refresh"},
     {"label": "Back to Assets", "type": "link", "href": "/assets"},
   ]) }}
 {% endblock %}
 
-{% block content %}
-<div class="admin-grid admin-grid--columns">
-  <section class="card card--panel admin-grid__full" aria-labelledby="tags-new-heading">
-    <header class="card__header card__header--stacked"><div>
-      <h2 class="card__title" id="tags-new-heading">Create a tag</h2>
-      <p class="card__subtitle">Tags pick out assets and companies for automations and scripts. Technicians can also create tags while tagging an asset or company.</p>
-    </div></header>
-    <form method="post" action="/admin/tags" class="card__body tags-admin__edit">
-      {% include "partials/csrf.html" %}
-      <label class="visually-hidden" for="new-tag-name">Name</label>
-      <input class="form-input" id="new-tag-name" name="name" maxlength="64" required placeholder="Tag name, for example Domain controller">
-      <label class="visually-hidden" for="new-tag-colour">Colour</label>
-      <input class="form-input tags-admin__colour" id="new-tag-colour" name="colour" type="color" value="#2563eb">
-      <label class="visually-hidden" for="new-tag-description">Description</label>
-      <input class="form-input" id="new-tag-description" name="description" maxlength="255" placeholder="What the tag is for (optional)">
-      <button class="button button--primary" type="submit">Create tag</button>
-    </form>
-  </section>
+{% macro tag_fields(prefix, values={}) %}
+  <div class="form-field">
+    <label class="form-label" for="{{ prefix }}-name">Name</label>
+    <input class="form-input" id="{{ prefix }}-name" name="name" maxlength="64" required placeholder="For example, Domain controller" value="{{ values.name or '' }}">
+  </div>
+  <div class="form-field">
+    <label class="form-label" for="{{ prefix }}-description">What it is for <span class="text-muted">optional</span></label>
+    <input class="form-input" id="{{ prefix }}-description" name="description" maxlength="255" value="{{ values.description or '' }}">
+  </div>
+  <div class="form-field">
+    <label class="form-label" for="{{ prefix }}-colour">Colour</label>
+    <input class="form-input tags-admin__colour" id="{{ prefix }}-colour" name="colour" type="color" value="{{ values.colour or '#2563eb' }}">
+  </div>
+{% endmacro %}
 
-  <section class="card card--panel admin-grid__full" aria-labelledby="tags-list-heading">
-    <header class="card__header card__header--stacked"><div>
-      <h2 class="card__title" id="tags-list-heading">All tags</h2>
-      <p class="card__subtitle">Automatic tags are added and removed by MyPortal from each asset's type and operating system. They can be renamed and recoloured but not deleted. Deleting any other tag removes it from every asset and company.</p>
-    </div></header>
-    <div class="card__body">
-      {% if tags %}
-      <div class="table-wrapper"><table class="table">
+{% macro tag_modal(id, title, help, action, save_label, prefix) %}
+<div class="modal" id="{{ id }}" role="dialog" aria-modal="true" aria-labelledby="{{ id }}-title" hidden>
+  <form class="modal__panel ui-ask" method="post" action="{{ action }}">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="{{ id }}-title">{{ title }}</h2>
+        <p class="text-muted">{{ help }}</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close tag editor"></button>
+    </header>
+    <div class="modal__body">{{ tag_fields(prefix) }}</div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">{{ save_label }}</button>
+    </footer>
+  </form>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="admin-grid">
+  <section class="card card--panel admin-grid__full" aria-label="Tags">
+    <p class="card__subtitle">Tags pick out assets and companies for automations and scripts. MyPortal keeps automatic tags up to date from each asset's type and operating system.</p>
+    {% if tags %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="tags-table" data-table data-page-size="50" data-table-id="tags">
         <caption class="visually-hidden">Tags and where they are used</caption>
-        <thead><tr><th scope="col">Tag</th><th scope="col">Assigned</th><th scope="col">Assets</th><th scope="col">Companies</th><th scope="col" class="table__actions">Actions</th></tr></thead>
+        <thead>
+          <tr>
+            <th scope="col" data-sort="string">Tag</th>
+            <th scope="col" data-sort="string">What it is for</th>
+            <th scope="col" data-sort="string">Added</th>
+            <th scope="col" data-sort="number">Assets</th>
+            <th scope="col" data-sort="number">Companies</th>
+            <th scope="col" class="table__actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
         <tbody>
           {% for tag in tags %}
           <tr id="tag-{{ tag.id }}">
-            <td>
-              <form method="post" action="/admin/tags/{{ tag.id }}" class="tags-admin__edit">
-                {% include "partials/csrf.html" %}
-                <label class="visually-hidden" for="tag-{{ tag.id }}-name">Name</label>
-                <input class="form-input" id="tag-{{ tag.id }}-name" name="name" maxlength="64" required value="{{ tag.name }}">
-                <label class="visually-hidden" for="tag-{{ tag.id }}-colour">Colour</label>
-                <input class="form-input tags-admin__colour" id="tag-{{ tag.id }}-colour" name="colour" type="color" value="{{ tag.colour or '#2563eb' }}">
-                <label class="visually-hidden" for="tag-{{ tag.id }}-description">Description</label>
-                <input class="form-input" id="tag-{{ tag.id }}-description" name="description" maxlength="255" value="{{ tag.description }}" placeholder="Description">
-                <button class="button button--small" type="submit">Save</button>
-              </form>
-            </td>
-            <td>{% if tag.is_auto %}<span class="tag-chip" style="--tag-colour: {{ tag.colour or 'var(--hf-accent)' }}" title="{{ auto_tags[tag.auto_key].description if tag.auto_key in auto_tags else '' }}">Automatic</span>{% else %}By hand{% endif %}</td>
-            <td>{{ tag.asset_count }}</td>
-            <td>{{ tag.company_count }}</td>
+            <td data-mobile-title data-label="Tag" data-value="{{ tag.name }}"><span class="tag-chip" style="--tag-colour: {{ tag.colour or 'var(--hf-accent)' }}"><span class="tag-chip__name">{{ tag.name }}</span></span></td>
+            <td data-label="What it is for">{{ tag.description or (auto_tags[tag.auto_key].description if tag.is_auto and tag.auto_key in auto_tags) or '—' }}</td>
+            <td data-label="Added">{{ 'Automatically' if tag.is_auto else 'By hand' }}</td>
+            <td data-label="Assets">{{ tag.asset_count }}</td>
+            <td data-label="Companies">{{ tag.company_count }}</td>
             <td class="table__actions">
-              {% if not tag.is_auto %}
-              <form method="post" action="/admin/tags/{{ tag.id }}/delete" data-confirm="Delete the tag {{ tag.name }}? It is removed from {{ tag.asset_count }} assets and {{ tag.company_count }} companies.">
-                {% include "partials/csrf.html" %}
-                <button class="button button--danger button--small" type="submit">Delete</button>
-              </form>
-              {% endif %}
+              {% call row_actions_menu(tag.name) %}
+                <button type="button" class="sch-more__item" role="menuitem"
+                        data-modal-open="edit-tag-modal" aria-haspopup="dialog" aria-controls="edit-tag-modal"
+                        data-modal-action="/admin/tags/{{ tag.id }}"
+                        data-modal-values="{{ {'name': tag.name, 'description': tag.description or '', 'colour': tag.colour or '#2563eb'} | tojson | forceescape }}">Edit</button>
+                {% if not tag.is_auto %}
+                <form method="post" action="/admin/tags/{{ tag.id }}/delete" data-confirm="Delete the tag {{ tag.name }}? It is removed from {{ tag.asset_count }} asset{{ '' if tag.asset_count == 1 else 's' }} and {{ tag.company_count }} compan{{ 'y' if tag.company_count == 1 else 'ies' }}.">
+                  {% include "partials/csrf.html" %}
+                  <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+                </form>
+                {% endif %}
+              {% endcall %}
             </td>
           </tr>
           {% endfor %}
         </tbody>
-      </table></div>
-      {% else %}
-      <p class="text-muted">No tags yet.</p>
-      {% endif %}
+      </table>
     </div>
+    {{ table_pager("tags-table") }}
+    {% else %}
+      {{ empty_state("No tags yet", "Add a tag here, or create one while tagging an asset or company.") }}
+    {% endif %}
   </section>
 </div>
+
+{{ tag_modal("create-tag-modal", "Add tag", "You can then add it to assets and companies.", "/admin/tags", "Add tag", "new-tag") }}
+{{ tag_modal("edit-tag-modal", "Edit tag", "Changes show everywhere the tag is used.", "/admin/tags", "Save tag", "edit-tag") }}
 {% endblock %}

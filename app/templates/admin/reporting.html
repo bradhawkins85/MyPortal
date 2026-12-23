@@ -27,6 +27,7 @@
 {% endblock %}
 
 {% block content %}
+  {% from "macros/tables.html" import table_pager %}
   {% from "macros/header.html" import page_header_overflow with context %}
   {% import "assets/_action_icons.html" as action_icons %}
   {% if success_message %}
@@ -39,7 +40,7 @@
     {% if reports %}
     <div class="table-wrapper">
       <table class="table" id="reporting-reports" role="table" aria-label="Saved reports"
-             data-table data-table-id="reporting-reports" data-table-empty-label="No reports match the current filters.">
+             data-table data-page-size="50" data-table-id="reporting-reports" data-table-empty-label="No reports match the current filters.">
         <thead>
           <tr>
             {% for column in report_columns | default([]) %}
@@ -87,6 +88,7 @@
         </tbody>
       </table>
     </div>
+    {{ table_pager("reporting-reports") }}
     {{ action_icons.sprite() }}
     {% else %}
     <div class="empty-state">

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros/tables.html" import pagination, sort_header, sort_state %}
+{% from "macros/tables.html" import pagination, row_actions_menu, sort_header, sort_state %}
 
 {% block header_title %}
   <div class="page-header-bar">
@@ -9,19 +9,19 @@
         <label class="visually-hidden" for="users-search">Search users</label>
         <input type="search" class="form-input page-header-toolbar__search" id="users-search" name="q" value="{{ user_filters.q or '' }}" placeholder="Search users" title="Name, email, company or Microsoft account">
         <label class="visually-hidden" for="users-microsoft">Microsoft sign-in</label>
-        <select class="form-input page-header-toolbar__select" id="users-microsoft" name="microsoft" data-submit-on-change>
+        <select class="form-input page-header-toolbar__select" id="users-microsoft" name="microsoft" data-autosubmit>
           <option value="">Any Microsoft sign-in</option>
           <option value="linked" {% if user_filters.microsoft == 'linked' %}selected{% endif %}>Microsoft linked</option>
           <option value="not-linked" {% if user_filters.microsoft == 'not-linked' %}selected{% endif %}>Microsoft not linked</option>
         </select>
         <label class="visually-hidden" for="users-ai">AI processing</label>
-        <select class="form-input page-header-toolbar__select" id="users-ai" name="ai" data-submit-on-change>
+        <select class="form-input page-header-toolbar__select" id="users-ai" name="ai" data-autosubmit>
           <option value="">Any AI choice</option>
           <option value="allowed" {% if user_filters.ai == 'allowed' %}selected{% endif %}>AI allowed</option>
           <option value="opted-out" {% if user_filters.ai == 'opted-out' %}selected{% endif %}>Opted out of AI</option>
         </select>
         <label class="visually-hidden" for="users-page-size">Users per page</label>
-        <select class="form-input page-header-toolbar__select" id="users-page-size" name="page_size" data-submit-on-change>
+        <select class="form-input page-header-toolbar__select" id="users-page-size" name="page_size" data-autosubmit>
           {% for option in user_paging.page_sizes %}
             <option value="{{ option }}" {% if option == user_paging.page_size %}selected{% endif %}>{{ option }} per page</option>
           {% endfor %}
@@ -47,7 +47,7 @@
       </div>
     </header>
     <div class="table-wrapper">
-      <table class="table" id="users-table" data-table data-table-id="admin-users" data-table-server-side>
+      <table class="table table--stack-mobile" id="users-table" data-table data-table-id="admin-users" data-table-server-side>
         <thead><tr>
           <th scope="col" data-column-key="name" {{ sort_state("name", user_sort) }}>{{ sort_header("Name", "name", user_sort) }}</th>
           <th scope="col" data-column-key="email" {{ sort_state("email", user_sort) }}>{{ sort_header("Email", "email", user_sort) }}</th>
@@ -62,7 +62,7 @@
             {% set display_name = ((entry.first_name or '') ~ ' ' ~ (entry.last_name or ''))|trim %}
             {% set is_self = entry.id == current_user.id %}
             <tr>
-              <td data-label="Name" data-column-key="name">
+              <td data-label="Name" data-column-key="name" data-mobile-title>
                 {{ display_name or '—' }}
                 {% if entry.is_super_admin %}<span class="tag tag--muted">Super admin</span>{% endif %}
                 {% if is_self %}<span class="tag tag--muted">You</span>{% endif %}
@@ -77,7 +77,7 @@
               <td data-label="Microsoft sign-in" data-column-key="microsoft">
                 {% if sso_identity %}
                   <span class="status status--success">Linked · {{ 'admin' if sso_identity.linked_via == 'admin' else 'auto' }}</span>
-                  {% if sso_identity.upn %}<span class="text-muted">{{ sso_identity.upn }}</span>{% endif %}
+                  {% if sso_identity.upn %}<span class="table__meta">{{ sso_identity.upn }}</span>{% endif %}
                 {% else %}
                   <span class="status status--neutral">Not linked</span>
                 {% endif %}
@@ -85,51 +85,50 @@
               <td data-label="AI processing" data-column-key="ai_processing">
                 {% if entry.ai_opt_out %}
                   <span class="status status--warning" title="This person asked not to have their requests processed by AI.">Opted out</span>
-                  {% if entry.ai_opt_out_at %}<span class="text-muted">since <span data-utc="{{ entry.ai_opt_out_at.isoformat() if entry.ai_opt_out_at is not string else entry.ai_opt_out_at }}">{{ entry.ai_opt_out_at }}</span></span>{% endif %}
+                  {% if entry.ai_opt_out_at %}<span class="table__meta">since <span data-utc="{{ entry.ai_opt_out_at.isoformat() if entry.ai_opt_out_at is not string else entry.ai_opt_out_at }}">{{ entry.ai_opt_out_at }}</span></span>{% endif %}
                 {% else %}
                   <span class="status status--neutral">Allowed</span>
                 {% endif %}
               </td>
               <td class="table__actions" data-column-key="actions">
-                {% if entry.ai_opt_out %}
-                <form action="/admin/users/{{ entry.id }}/ai-opt-in" method="post" class="inline-form"
-                      data-confirm="{{ 'Turn AI processing back on for ' ~ entry.email ~ '? Only do this if they asked you to.' }}">
-                  {% include "partials/csrf.html" %}
-                  <input type="hidden" name="list_query" value="{{ user_list_query }}">
-                  <button type="submit" class="button button--ghost" title="Use when the person asks by email or phone to allow AI again">Allow AI</button>
-                </form>
-                {% else %}
-                <form action="/admin/users/{{ entry.id }}/ai-opt-out" method="post" class="inline-form"
-                      data-confirm="{{ 'Stop using AI to process requests from ' ~ entry.email ~ '? Their tickets, chats and calls will no longer be sent to AI services, and their content will be removed from the AI search index.' }}">
-                  {% include "partials/csrf.html" %}
-                  <input type="hidden" name="list_query" value="{{ user_list_query }}">
-                  <button type="submit" class="button button--ghost" title="Use when the person asks by email or phone not to have their requests processed by AI">Opt out of AI</button>
-                </form>
-                {% endif %}
-                {% if entry.sso_can_unlink %}
-                <form action="/admin/users/{{ entry.id }}/sso/unlink" method="post" class="inline-form"
-                      data-confirm="{{ 'Unlink the Microsoft account from ' ~ entry.email ~ '? They will sign in with their MyPortal password instead.' }}">
-                  {% include "partials/csrf.html" %}
-                  <input type="hidden" name="list_query" value="{{ user_list_query }}">
-                  <button type="submit" class="button button--ghost" title="Remove this person's Microsoft sign-in link">Unlink Microsoft</button>
-                </form>
-                {% endif %}
-                <form action="/admin/users/{{ entry.id }}/deactivate" method="post" class="inline-form"
-                      data-confirm="{{ 'Deactivate ' ~ entry.email ~ '? They will no longer be able to sign in.' }}">
-                  {% include "partials/csrf.html" %}
-                  <input type="hidden" name="list_query" value="{{ user_list_query }}">
-                  <button type="submit" class="button button--ghost" {% if is_self %}disabled{% endif %}>Deactivate</button>
-                </form>
-                <button type="button" class="button button--ghost" {% if is_self %}disabled{% endif %}
-                        data-anonymise-open="anonymise-user-modal" aria-haspopup="dialog" aria-controls="anonymise-user-modal"
-                        data-anonymise-user-id="{{ entry.id }}" data-anonymise-label="{{ entry.email }}"
-                        title="Use when the person asks by email or phone to have their account anonymised">Anonymise</button>
-                <form action="/admin/users/{{ entry.id }}/delete" method="post" class="inline-form"
-                      data-confirm="{{ 'Permanently delete ' ~ entry.email ~ '? This cannot be undone.' }}">
-                  {% include "partials/csrf.html" %}
-                  <input type="hidden" name="list_query" value="{{ user_list_query }}">
-                  <button type="submit" class="button button--danger" {% if is_self %}disabled{% endif %}>Delete</button>
-                </form>
+                {% call row_actions_menu(display_name or entry.email) %}
+                  {% if entry.ai_opt_out %}
+                  <form action="/admin/users/{{ entry.id }}/ai-opt-in" method="post" data-confirm="Turn AI processing back on for {{ entry.email }}? Only do this if they asked you to.">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="list_query" value="{{ user_list_query }}">
+                    <button type="submit" class="sch-more__item" role="menuitem" title="Use when the person asks by email or phone to allow AI again">Allow AI</button>
+                  </form>
+                  {% else %}
+                  <form action="/admin/users/{{ entry.id }}/ai-opt-out" method="post" data-confirm="Stop using AI to process requests from {{ entry.email }}? Their tickets, chats and calls will no longer be sent to AI services, and their content will be removed from the AI search index.">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="list_query" value="{{ user_list_query }}">
+                    <button type="submit" class="sch-more__item" role="menuitem" title="Use when the person asks by email or phone not to have their requests processed by AI">Opt out of AI</button>
+                  </form>
+                  {% endif %}
+                  {% if entry.sso_can_unlink %}
+                  <form action="/admin/users/{{ entry.id }}/sso/unlink" method="post" data-confirm="Unlink the Microsoft account from {{ entry.email }}? They will sign in with their MyPortal password instead.">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="list_query" value="{{ user_list_query }}">
+                    <button type="submit" class="sch-more__item" role="menuitem" title="Remove this person's Microsoft sign-in link">Unlink Microsoft</button>
+                  </form>
+                  {% endif %}
+                  {% if not is_self %}
+                  <form action="/admin/users/{{ entry.id }}/deactivate" method="post" data-confirm="Deactivate {{ entry.email }}? They will no longer be able to sign in.">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="list_query" value="{{ user_list_query }}">
+                    <button type="submit" class="sch-more__item" role="menuitem">Deactivate</button>
+                  </form>
+                  <button type="button" class="sch-more__item sch-more__item--danger" role="menuitem"
+                          data-anonymise-open="anonymise-user-modal" aria-haspopup="dialog" aria-controls="anonymise-user-modal"
+                          data-anonymise-user-id="{{ entry.id }}" data-anonymise-label="{{ entry.email }}"
+                          title="Use when the person asks by email or phone to have their account anonymised">Anonymise</button>
+                  <form action="/admin/users/{{ entry.id }}/delete" method="post" data-confirm="Permanently delete {{ entry.email }}? This cannot be undone.">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="list_query" value="{{ user_list_query }}">
+                    <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+                  </form>
+                  {% endif %}
+                {% endcall %}
               </td>
             </tr>
           {% else %}

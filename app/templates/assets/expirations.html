@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
-{% from "macros/tables.html" import data_table, table_toolbar, empty_state %}
+{% from "macros/tables.html" import table_toolbar, empty_state, row_actions_menu %}
 {% block title %}Expirations{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
@@ -14,58 +14,85 @@
 {% endblock %}
 {% block content %}
 {% set columns = [
-  {"key":"title", "label":"Record", "sort_type":"string", "mobile_priority":"essential"},
+  {"key":"title", "label":"Record", "sort_type":"string"},
   {"key":"company", "label":"Company", "sort_type":"string"},
   {"key":"type", "label":"Date type", "sort_type":"string"},
-  {"key":"due", "label":"Due", "sort_type":"date", "mobile_priority":"essential"},
-  {"key":"state", "label":"State", "sort_type":"string", "mobile_priority":"essential"},
+  {"key":"due", "label":"Due", "sort_type":"date"},
+  {"key":"state", "label":"State", "sort_type":"string"},
   {"key":"owner", "label":"Owner", "sort_type":"string"},
   {"key":"lead", "label":"Lead time", "sort_type":"number"},
   {"key":"actions", "label":"Actions", "sortable":false}
 ] %}
 <section class="card card--panel">
-  <header class="card__header card__header--stacked">
-    <p class="text-muted">Live dates from assets and accessible knowledge base articles. Source edits appear here automatically.</p>
-  </header>
+  <p class="text-muted">Dates come from your assets and knowledge base articles. Change a date there and it updates here.</p>
   {% if expirations %}
-    {% call data_table(columns, table_id="expiration-table", columns=columns, aria_label="Expiration register") %}
+    <div class="table-wrapper"><table class="table table--stack-mobile" data-table data-table-id="expiration-table">
+      <caption class="visually-hidden">Dates to act on</caption>
+      <thead><tr><th scope="col" data-column-key="title" data-sort="string">Record</th><th scope="col" data-column-key="company" data-sort="string">Company</th><th scope="col" data-column-key="type" data-sort="string">Date type</th><th scope="col" data-column-key="due" data-sort="date">Due</th><th scope="col" data-column-key="state" data-sort="string">State</th><th scope="col" data-column-key="owner" data-sort="string">Owner</th><th scope="col" data-column-key="lead" data-sort="number">Lead time</th><th scope="col" class="table__actions" data-column-key="actions">Actions</th></tr></thead>
+      <tbody>
       {% for item in expirations %}
       <tr>
-        <td data-column-key="title"><a href="{{ item.url }}">{{ item.title }}</a></td>
-        <td data-column-key="company">{{ item.company_name }}</td>
-        <td data-column-key="type">{{ item.detail or item.source_type|replace('_', ' ')|title }}</td>
-        <td data-column-key="due" data-sort-value="{{ item.due_iso }}"><span data-utc="{{ item.due_iso }}T00:00:00Z">{{ item.due_iso }}</span></td>
-        <td data-column-key="state"><span class="status status--{{ 'danger' if item.state == 'overdue' else ('warning' if item.state == 'due_soon' else 'success') }}">{{ item.state|replace('_', ' ')|title }}</span></td>
-        <td data-column-key="owner">{{ item.owner_name or 'Unassigned' }}</td>
-        <td data-column-key="lead" data-sort-value="{{ item.lead_days }}">{{ item.lead_days }} days</td>
-        <td data-column-key="actions">
+        <td data-column-key="title" data-mobile-title><a href="{{ item.url }}">{{ item.title }}</a></td>
+        <td data-column-key="company" data-label="Company">{{ item.company_name }}</td>
+        <td data-column-key="type" data-label="Date type">{{ item.detail or item.source_type|replace('_', ' ')|title }}</td>
+        <td data-column-key="due" data-label="Due" data-sort-value="{{ item.due_iso }}">{{ local_time(item.due_iso, 'date') }}</td>
+        <td data-column-key="state" data-label="State"><span class="status status--{{ 'danger' if item.state == 'overdue' else ('warning' if item.state == 'due_soon' else 'success') }}">{{ item.state|replace('_', ' ')|title }}</span></td>
+        <td data-column-key="owner" data-label="Owner">{{ item.owner_name or 'Unassigned' }}</td>
+        <td data-column-key="lead" data-label="Lead time" data-sort-value="{{ item.lead_days }}">{{ item.lead_days }} days</td>
+        <td class="table__actions" data-column-key="actions">
           {% if can_manage_expirations %}
-          <details>
-            <summary>Configure</summary>
-            <form method="post" action="/expirations/settings">
-              {% include "partials/csrf.html" %}
-              <input type="hidden" name="source_type" value="{{ item.source_type }}">
-              <input type="hidden" name="source_id" value="{{ item.source_id }}">
-              <input type="hidden" name="source_field" value="{{ item.source_field }}">
-              <label>Lead days <input class="input" type="number" name="lead_days" min="0" max="3650" value="{{ item.lead_days }}" required></label>
-              <label>Owner <select class="input" name="owner_user_id"><option value="">Unassigned</option>{% for owner in expiration_owners %}<option value="{{ owner.id }}" {% if item.owner_user_id == owner.id %}selected{% endif %}>{{ ((owner.first_name or '') ~ ' ' ~ (owner.last_name or ''))|trim or owner.email }}</option>{% endfor %}</select></label>
-              <button class="button button--small" type="submit">Save</button>
-            </form>
-          </details>
-          <form method="post" action="/expirations/remind">
+          {% call row_actions_menu(item.title) %}
+          <button type="button" class="sch-more__item" role="menuitem" data-modal-open="expiration-settings-modal" aria-haspopup="dialog" aria-controls="expiration-settings-modal"
+            data-modal-values='{{ {"title": item.title, "source_type": item.source_type, "source_id": item.source_id, "source_field": item.source_field, "lead_days": item.lead_days, "owner_user_id": item.owner_user_id} | tojson | forceescape }}'>Change owner and lead time</button>
+          <form method="post" action="/expirations/remind" class="inline-form">
             {% include "partials/csrf.html" %}
             <input type="hidden" name="source_type" value="{{ item.source_type }}">
             <input type="hidden" name="source_id" value="{{ item.source_id }}">
             <input type="hidden" name="source_field" value="{{ item.source_field }}">
-            <button class="button button--ghost button--small" type="submit">Send reminder</button>
+            <button class="sch-more__item" role="menuitem" type="submit">Send reminder now</button>
           </form>
+          {% endcall %}
           {% endif %}
         </td>
       </tr>
       {% endfor %}
-    {% endcall %}
+      </tbody>
+    </table></div>
   {% else %}
     {{ empty_state("No expiration dates", "Warranty, eligible custom date, and KB review dates will appear here.") }}
   {% endif %}
 </section>
+
+{% if can_manage_expirations %}
+<div class="modal" id="expiration-settings-modal" role="dialog" aria-modal="true" aria-labelledby="expiration-settings-title" hidden>
+  <form class="modal__panel ui-ask" method="post" action="/expirations/settings">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="source_type">
+    <input type="hidden" name="source_id">
+    <input type="hidden" name="source_field">
+    <header class="modal__header">
+      <h2 class="modal__title" id="expiration-settings-title" data-modal-text="title"></h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="expiration-lead-days">Remind this many days before</label>
+        <input class="form-input" id="expiration-lead-days" type="number" name="lead_days" min="0" max="3650" required>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="expiration-owner">Owner</label>
+        <select class="form-input" id="expiration-owner" name="owner_user_id" aria-describedby="expiration-owner-help">
+          <option value="">Unassigned</option>
+          {% for owner in expiration_owners %}<option value="{{ owner.id }}">{{ ((owner.first_name or '') ~ ' ' ~ (owner.last_name or ''))|trim or owner.email }}</option>{% endfor %}
+        </select>
+        <p class="form-help" id="expiration-owner-help">The person who gets the reminder.</p>
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
 {% endblock %}

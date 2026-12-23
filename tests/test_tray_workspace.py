@@ -176,7 +176,9 @@ def test_configuration_editor_is_a_sectioned_workspace_with_a_save_bar():
                  "branding_icon_url", "payload_json"):
         assert re.search(rf'name="{name}" form="tray-config-form"', html), name
     assert "data-ae-savebar" in html and "data-ae-discard" in html
-    assert "ae:discarded" in html
+    assert "js/tray_configuration_form.js" in html
+    script = Path("app/static/js/tray_configuration_form.js").read_text(encoding="utf-8")
+    assert "ae:discarded" in script
 
 
 @pytest.mark.parametrize(

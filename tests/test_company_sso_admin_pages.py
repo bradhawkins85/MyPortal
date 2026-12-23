@@ -600,7 +600,11 @@ def test_users_page_asks_for_one_filtered_page(world, users_page, client):
     assert 'data-column-key="company" aria-sort="descending"' in html
     # Every row action returns to this page of this search.
     here = "q=a%26b&amp;microsoft=linked&amp;ai=opted-out&amp;sort=company&amp;order=desc&amp;page=2&amp;page_size=25"
-    assert html.count(f'name="list_query" value="{here}"') == html.count("data-anonymise-user-id") * 3 + 1
+    forms = [form for form in re.findall(r"<form.*?</form>", html, re.S)
+             if 'action="/admin/users' in form and 'method="post"' in form]
+    # AI, deactivate and delete for everyone else, AI for yourself, and the anonymise dialog.
+    assert len(forms) == (len(USERS) - 1) * 3 + 2
+    assert all(f'name="list_query" value="{here}"' in form for form in forms)
 
 
 def test_users_page_ignores_choices_it_does_not_offer(world, users_page, client):

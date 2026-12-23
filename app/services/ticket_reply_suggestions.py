@@ -3,7 +3,8 @@
 The technician picks what the reply should do (answer, say it is in hand, ask
 for details, say it is fixed, follow up) and a tone. The model reads the
 ticket and its public conversation; internal notes are never included, because
-the draft is written to the customer.
+the draft is written to the customer. The technician can add rough notes of
+what they did or found, which the model turns into the reply.
 
 An answer also uses fixes from related records. Only DIRECT_MATCH and
 KNOWN_ISSUE relationships are used: they are the relationship types that
@@ -43,6 +44,7 @@ _MAX_TICKET_CHARS = 2000
 
 _MAX_CONVERSATION_REPLIES = 12
 _MAX_REPLY_CHARS = 1500
+MAX_NOTES_CHARS = 4000
 
 # What the reply should do: label on the page, and what the model is asked for.
 REPLY_KINDS: dict[str, tuple[str, str]] = {
@@ -93,6 +95,13 @@ _WITH_SOURCES = (
 _WITHOUT_SOURCES = (
     " No known fix is linked to this ticket. If the conversation does not contain the answer, "
     "ask the most useful next question or say what will be checked next. Do not cite anything."
+)
+_WITH_NOTES = (
+    " The technician has written rough notes for this reply in the technician-notes record. Treat them as correct "
+    "and as the latest part of the conversation, and build the reply around them: cover every point the requester "
+    "would want to know, in a sensible order, in full sentences and plain words, explaining any shorthand or jargon. "
+    "Do not add steps, causes or results that are not in the notes or the other records. Leave out passwords and "
+    "remarks meant only for colleagues, and never mention or cite the notes."
 )
 _TASK = (
     "Return only the reply body as plain text with short paragraphs or a numbered "
@@ -251,6 +260,7 @@ def build_reply_prompt(
     conversation: Sequence[UntrustedRecord] = (),
     kind: str = "answer",
     tone: str = "friendly",
+    notes: str = "",
 ) -> str:
     records = [
         UntrustedRecord(
@@ -279,8 +289,19 @@ def build_reply_prompt(
                 "Use as resolution evidence and cite by record_id",
             )
         )
+    if notes:
+        records.append(
+            UntrustedRecord(
+                "technician-notes",
+                "rough notes from the technician sending this reply (not citable)",
+                {"text": notes},
+                "Use as fact for what was done, what was found and what the reply should tell the requester",
+            )
+        )
     instructions = _INSTRUCTIONS.format(goal=REPLY_KINDS[kind][1], tone=TONES[tone][1])
     instructions += _WITH_SOURCES if sources else _WITHOUT_SOURCES
+    if notes:
+        instructions += _WITH_NOTES
     return build_prompt(learning.instructions(instructions), [*records, *learning.records], task=_TASK)
 
 
@@ -304,9 +325,14 @@ async def suggest_reply(
     memberships: Sequence[Mapping[str, Any]],
     kind: str = "answer",
     tone: str = "friendly",
+    notes: str = "",
 ) -> dict[str, Any]:
-    """Return ``{"draft", "sources", "model"}``; raise ReplySuggestionError otherwise."""
+    """Return ``{"draft", "sources", "model"}``; raise ReplySuggestionError otherwise.
+
+    ``notes`` are the technician's own rough points for this reply.
+    """
     ticket_id = int(ticket["id"])
+    notes = str(notes or "").strip()[:MAX_NOTES_CHARS]
     if kind not in REPLY_KINDS or tone not in TONES:
         raise ReplySuggestionError("Choose what the reply should do.")
     if not await ai_consent.is_ai_allowed_for_ticket(ticket):
@@ -315,13 +341,13 @@ async def suggest_reply(
     sources = (
         await collect_reply_sources(ticket_id, user=user, memberships=memberships) if kind == "answer" else []
     )
-    if not (sources or conversation or str(ticket.get("subject") or ticket.get("description") or "").strip()):
+    if not (notes or sources or conversation or str(ticket.get("subject") or ticket.get("description") or "").strip()):
         raise ReplySuggestionError("There is nothing on this ticket to reply to yet.")
     learning = await ai_text_learning.context_for(
         "ticket_reply_suggestions", ticket.get("company_id"), subject_id=ticket_id
     )
     prompt = build_reply_prompt(
-        ticket, sources, learning=learning, conversation=conversation, kind=kind, tone=tone
+        ticket, sources, learning=learning, conversation=conversation, kind=kind, tone=tone, notes=notes
     )
     try:
         result = await modules_service.trigger_module(

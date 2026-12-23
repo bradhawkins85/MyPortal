@@ -2,13 +2,14 @@
   const root = document.querySelector('[data-cron-calendar]');
   if (!root) return;
 
-  const RUN_DURATION_MINUTES = 1;
-  const MIN_AVAILABLE_MINUTES = 15;
+  const MIN_AVAILABLE_MINUTES = 180;
   const state = { view: 'week', anchor: new Date(), events: [], search: '', includeInactive: false };
   const grid = root.querySelector('[data-calendar-grid]');
   const rangeLabel = root.querySelector('[data-calendar-range]');
   const countLabel = root.querySelector('[data-calendar-count]');
   const statusBox = root.querySelector('[data-calendar-status]');
+  const repeatingSection = root.querySelector('[data-calendar-repeating]');
+  const repeatingList = root.querySelector('[data-calendar-repeating-list]');
   // Filters and navigation render in the page header bar, outside root.
   const searchInput = document.querySelector('[data-calendar-search]');
   document.querySelector('[data-calendar-filters]')?.addEventListener('submit', (event) => event.preventDefault());
@@ -34,10 +35,9 @@
     const start = startOfDay(state.anchor); return { start, end: addDays(start, 1) };
   }
 
-  function setStatus(message, isError) {
+  function setError(message) {
     statusBox.hidden = !message;
     statusBox.textContent = message || '';
-    statusBox.classList.toggle('card--danger', Boolean(isError));
   }
 
   function updateRangeLabel() {
@@ -47,22 +47,27 @@
       : `${formatDate(start, { month: 'short', day: 'numeric' })} – ${formatDate(addDays(end, -1), { month: 'short', day: 'numeric', year: 'numeric' })}`;
   }
 
+  let requestNumber = 0;
   async function loadEvents() {
+    const current = ++requestNumber;
     const { start, end } = rangeForView();
     updateRangeLabel();
-    setStatus('Loading scheduled tasks…', false);
-    const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), include_inactive: state.includeInactive ? 'true' : 'false', limit: '1000' });
+    setError('');
+    grid.setAttribute('aria-busy', 'true');
+    countLabel.textContent = 'Loading…';
+    const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), include_inactive: state.includeInactive ? 'true' : 'false', group_repeating: 'true' });
     try {
       const response = await fetch(`/scheduler/calendar?${params}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error(`Calendar request failed (${response.status})`);
-      state.events = await response.json();
-      setStatus('', false);
-      render();
+      if (!response.ok) throw new Error('The calendar could not be loaded. Refresh the page to try again.');
+      const events = await response.json();
+      if (current !== requestNumber) return;
+      state.events = events;
     } catch (error) {
+      if (current !== requestNumber) return;
       state.events = [];
-      setStatus(error.message || 'Unable to load scheduled task calendar.', true);
-      render();
+      setError(error.message || 'The calendar could not be loaded. Refresh the page to try again.');
     }
+    render();
   }
 
   function filteredEvents() {
@@ -71,19 +76,33 @@
     return state.events.filter(event => [event.title, event.command, event.cron, event.companyName].some(value => String(value || '').toLowerCase().includes(term)));
   }
 
+  function scheduleText(cron) {
+    return (window.MyPortalCron && window.MyPortalCron.describeCron(cron)) || cron;
+  }
+
+  // Task names often start with the company, so only name it when they don't.
+  function companyText(event) {
+    const company = event.companyName || 'All companies';
+    return event.title.startsWith(company) ? '' : company;
+  }
+
+  const pausedChip = '<span class="scf-chip scf-chip--muted">Paused</span>';
+
   function eventHtml(event) {
     const startsAt = new Date(event.start);
-    return `<a class="cron-calendar__event" href="${escapeHtml(event.url)}">
-      <time datetime="${escapeHtml(startsAt.toISOString())}">${formatTime(startsAt)}</time>
-      <span class="cron-calendar__event-body"><strong>${escapeHtml(event.title)}</strong><span>${escapeHtml(event.companyName || 'All companies')} · <code>${escapeHtml(event.cron)}</code></span><small>${escapeHtml(event.command)}</small></span>
-      ${event.active ? '<span class="cron-calendar__badge">Scheduled</span>' : '<span class="cron-calendar__badge cron-calendar__badge--inactive">Inactive</span>'}
-    </a>`;
+    const company = companyText(event);
+    return `<li><a class="cron-calendar__event" href="${escapeHtml(event.url)}" title="${escapeHtml(scheduleText(event.cron))}">
+      <time datetime="${escapeHtml(startsAt.toISOString())}">${escapeHtml(formatTime(startsAt))}</time>
+      <strong>${escapeHtml(event.title)}</strong>
+      ${company ? `<span>${escapeHtml(company)}</span>` : ''}
+      ${event.active ? '' : pausedChip}
+    </a></li>`;
   }
 
   function availabilityHtml(start, end) {
     const minutes = Math.floor((end - start) / 60000);
     if (minutes < MIN_AVAILABLE_MINUTES) return '';
-    return `<div class="cron-calendar__availability"><span class="cron-calendar__availability-icon" aria-hidden="true">✓</span><span><strong>Available</strong><small>${formatTime(start)} – ${formatTime(end)} · ${durationLabel(minutes)}</small></span></div>`;
+    return `<li class="cron-calendar__free">${escapeHtml(formatTime(start))} – ${escapeHtml(formatTime(end))}<span>Free for ${durationLabel(minutes)}</span></li>`;
   }
 
   function dayHtml(day, events, showAvailability) {
@@ -91,29 +110,56 @@
     let schedule = '';
     let cursor = startOfDay(day);
     const dayEnd = addDays(cursor, 1);
-    sorted.forEach(event => {
-      const startsAt = new Date(event.start);
-      if (showAvailability) schedule += availabilityHtml(cursor, startsAt);
-      schedule += eventHtml(event);
-      cursor = new Date(Math.max(cursor.getTime(), startsAt.getTime() + RUN_DURATION_MINUTES * 60000));
-    });
-    if (showAvailability) schedule += availabilityHtml(cursor, dayEnd);
-    if (!schedule) schedule = '<p class="cron-calendar__empty">No scheduled runs.</p>';
+    if (sorted.length) {
+      sorted.forEach(event => {
+        const startsAt = new Date(event.start);
+        if (showAvailability) schedule += availabilityHtml(cursor, startsAt);
+        schedule += eventHtml(event);
+        cursor = new Date(Math.max(cursor.getTime(), startsAt.getTime()));
+      });
+      if (showAvailability) schedule += availabilityHtml(cursor, dayEnd);
+    }
     const today = isSameDay(day, new Date());
-    return `<section class="cron-calendar__day${today ? ' is-today' : ''}">
-      <header class="cron-calendar__day-header"><div><span>${formatDate(day, { weekday: 'long' })}</span><strong>${formatDate(day, { month: 'short', day: 'numeric' })}</strong></div><span class="cron-calendar__run-count">${sorted.length} ${sorted.length === 1 ? 'run' : 'runs'}</span></header>
-      <div class="cron-calendar__schedule">${schedule}</div>
+    return `<section class="cron-calendar__day${today ? ' cron-calendar__day--today' : ''}">
+      <h3 class="cron-calendar__day-header"><span>${escapeHtml(formatDate(day, { weekday: 'short', month: 'short', day: 'numeric' }))}${today ? '<span class="cron-calendar__today">Today</span>' : ''}</span><small>${sorted.length} ${sorted.length === 1 ? 'run' : 'runs'}</small></h3>
+      ${schedule ? `<ul class="cron-calendar__schedule">${schedule}</ul>` : '<p class="cron-calendar__none">Nothing scheduled.</p>'}
     </section>`;
+  }
+
+  function renderRepeating(events) {
+    const byTask = new Map();
+    events.forEach(event => { if (!byTask.has(event.taskId)) byTask.set(event.taskId, event); });
+    const tasks = [...byTask.values()].sort((left, right) => left.title.localeCompare(right.title));
+    repeatingSection.hidden = !tasks.length;
+    repeatingList.innerHTML = tasks.map(event => {
+      const company = companyText(event);
+      return `<li><a class="cron-calendar__event" href="${escapeHtml(event.url)}">
+        <time>${escapeHtml(scheduleText(event.cron))}</time>
+        <strong>${escapeHtml(event.title)}</strong>
+        ${company ? `<span>${escapeHtml(company)}</span>` : ''}
+        ${event.active ? '' : pausedChip}
+      </a></li>`;
+    }).join('');
+    return tasks.length;
   }
 
   function render() {
     const events = filteredEvents();
+    const runs = events.filter(event => !event.repeating);
+    const repeatingCount = renderRepeating(events.filter(event => event.repeating));
     const { start, end } = rangeForView();
     const numberOfDays = Math.round((end - start) / 86400000);
+    const byDay = new Map();
+    runs.forEach(event => {
+      const key = startOfDay(new Date(event.start)).getTime();
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(event);
+    });
     const days = Array.from({ length: numberOfDays }, (_, index) => addDays(start, index));
-    countLabel.textContent = String(events.length);
+    countLabel.textContent = `${runs.length} ${runs.length === 1 ? 'run' : 'runs'}${repeatingCount ? `, plus ${repeatingCount} ${repeatingCount === 1 ? 'task' : 'tasks'} running through the day` : ''}.`;
     grid.className = `cron-calendar__grid cron-calendar__grid--${state.view}`;
-    grid.innerHTML = days.map(day => dayHtml(day, events.filter(event => isSameDay(new Date(event.start), day)), state.view !== 'list')).join('');
+    grid.innerHTML = days.map(day => dayHtml(day, byDay.get(day.getTime()) || [], state.view !== 'list')).join('');
+    grid.setAttribute('aria-busy', 'false');
   }
 
   document.querySelectorAll('[data-calendar-view]').forEach(button => {

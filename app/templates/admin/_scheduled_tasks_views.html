@@ -1,0 +1,5 @@
+{# List / Calendar switch shared by the two views of the scheduled tasks page. #}
+<nav class="view-switch" aria-label="Scheduled task views">
+  <a class="view-switch__option" href="/admin/scheduled-tasks"{% if scheduled_tasks_view == "list" %} aria-current="page"{% endif %}>List</a>
+  <a class="view-switch__option" href="/admin/scheduled-tasks/calendar"{% if scheduled_tasks_view == "calendar" %} aria-current="page"{% endif %}>Calendar</a>
+</nav>

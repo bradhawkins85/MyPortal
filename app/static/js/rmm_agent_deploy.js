@@ -11,7 +11,7 @@
     if (window.__portalToast && typeof window.__portalToast.show === 'function') {
       window.__portalToast.show(text, { variant: variant });
     } else {
-      window.alert(text);
+      window.MyPortalUI.notify(text, variant);
     }
   }
 

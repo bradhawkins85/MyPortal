@@ -1,0 +1,7 @@
+{
+  "guid": "0f8a03d8-9429-45b6-aae6-80d25696d6c1",
+  "occurred_at": "2026-12-22T22:23Z",
+  "change_type": "Improvement",
+  "summary": "The ticket list highlights urgent and high priority tickets, and its extra columns have plain names such as Requester email.",
+  "content_hash": "838b58c1db94b65b39e957d40b247b223617057dad692d1c07c16871b39bea29"
+}

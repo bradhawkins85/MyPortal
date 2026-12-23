@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Any, Literal
 
@@ -332,6 +333,13 @@ async def list_calendar_events(
     end: datetime,
     include_inactive: bool = False,
     limit: int = Query(default=1000, ge=1, le=1000),
+    group_repeating: bool = Query(
+        default=False,
+        description=(
+            "Return one entry a day for tasks that run many times a day, for up to 31 days. "
+            "`limit` does not apply."
+        ),
+    ),
     _: None = Depends(require_database),
     __: dict[str, Any] = Depends(require_super_admin),
 ) -> list[ScheduledTaskCalendarEventResponse]:
@@ -339,13 +347,22 @@ async def list_calendar_events(
         include_inactive=include_inactive
     )
     settings = get_settings()
-    events = cron_calendar.build_calendar_events(
-        tasks,
-        start=start,
-        end=end,
-        limit=limit,
-        timezone_name=settings.default_timezone,
-    )
+    if group_repeating:
+        events = await asyncio.to_thread(
+            cron_calendar.build_grouped_calendar_events,
+            tasks,
+            start=start,
+            end=end,
+            timezone_name=settings.default_timezone,
+        )
+    else:
+        events = cron_calendar.build_calendar_events(
+            tasks,
+            start=start,
+            end=end,
+            limit=limit,
+            timezone_name=settings.default_timezone,
+        )
     return [
         ScheduledTaskCalendarEventResponse.model_validate(event) for event in events
     ]

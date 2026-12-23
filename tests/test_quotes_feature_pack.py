@@ -110,6 +110,9 @@ def test_quotes_template_renders_for_non_admin_without_membership_alias():
                     "{% for action in actions %}{{ action.label }}{% endfor %}"
                     "{% endmacro %}"
                 ),
+                "macros/tables.html": Path(
+                    "app/templates/macros/tables.html"
+                ).read_text(encoding="utf-8"),
                 "partials/csrf.html": (
                     '<input type="hidden" name="csrf_token" '
                     'value="{{ csrf_token or \'\' }}">'

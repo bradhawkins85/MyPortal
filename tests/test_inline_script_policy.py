@@ -60,11 +60,13 @@ def test_every_named_action_is_registered():
     for path in TEMPLATES:
         text = path.read_text(encoding="utf-8")
         used = set(re.findall(r'data-(?:change-)?action="([A-Za-z]\w+)"', text))
+        for name in re.findall(r"static_url\('/static/js/([\w-]+\.js)'\)", text):
+            text += (ROOT / "app" / "static" / "js" / name).read_text(encoding="utf-8")
         if not used or "pageActions.register" not in text:
             used = {name for name in used if re.search(rf"function {name}\b", text)}
             assert not used, f"{path.relative_to(ROOT)}: {used}"
             continue
-        registered = " ".join(re.findall(r"pageActions\.register\(\{(.*?)\n\s*\}\);", text, re.DOTALL))
+        registered = " ".join(re.findall(r"pageActions\.register\(\{(.*?)\}\);", text, re.DOTALL))
         for name in used:
             assert re.search(rf"\b{name}\b", registered), f"{path.relative_to(ROOT)}: {name}"
 

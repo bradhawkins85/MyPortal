@@ -1,0 +1,7 @@
+{
+  "guid": "44cdfbfc-cbdb-4859-94cc-4f779035507a",
+  "occurred_at": "2026-12-22T23:47Z",
+  "change_type": "Improvement",
+  "summary": "Pop-up windows for compliance checks and asset custom fields work the same way as everywhere else, including closing with Escape.",
+  "content_hash": "9f7924477095823036089819a0416880d8ca52bf6cc5ce44bd1425c0c083d019"
+}

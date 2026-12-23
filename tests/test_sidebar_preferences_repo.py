@@ -53,7 +53,7 @@ def test_default_layout_groups_menu_logically():
     groups = {group["id"]: group for group in defaults["groups"]}
 
     assert defaults["version"] == SIDEBAR_LAYOUT_VERSION
-    assert defaults["navigation_style"] == "top"
+    assert defaults["navigation_style"] == "sidebar"
     assert defaults["order"][:3] == ["/", "/search", "/notifications"]
     assert "/m365" in defaults["order"]
     assert "/tickets" in groups["__group__:default-support"]["items"]
@@ -103,7 +103,7 @@ def test_resolve_stored_preferences_respects_saved_layouts():
     invalid = resolve_stored_preferences(
         {"version": 1, "navigation_style": "floating", "order": ["/"], "groups": []}
     )
-    assert invalid["navigation_style"] == "top"
+    assert invalid["navigation_style"] == "sidebar"
 
     sidebar = resolve_stored_preferences(
         {"version": 1, "navigation_style": "sidebar", "order": ["/"], "groups": []}
@@ -215,3 +215,70 @@ def test_profile_menu_offers_role_switcher_modes_to_super_admins_only():
     assert "data-role-switcher-toggle" in base
     assert "data-role-switcher-popover" in base
     assert "role_switcher_display" in base
+
+
+def test_new_default_groups_join_saved_layouts_that_still_use_the_defaults():
+    from app.repositories.sidebar_preferences import (
+        build_default_sidebar_preferences,
+        resolve_stored_preferences,
+    )
+
+    saved = build_default_sidebar_preferences()
+    removed = {"__group__:default-delivery", "__group__:default-monitoring"}
+    saved["groups"] = [group for group in saved["groups"] if group["id"] not in removed]
+    saved["order"] = [key for key in saved["order"] if key not in removed]
+    saved["navigation_style"] = "top"
+
+    resolved = resolve_stored_preferences(saved)
+
+    assert removed <= {group["id"] for group in resolved["groups"]}
+    support = resolved["order"].index("__group__:default-support")
+    assert resolved["order"][support + 1] == "__group__:default-delivery"
+    # The person's own choice of menu position is never overwritten.
+    assert resolved["navigation_style"] == "top"
+
+
+def test_new_default_group_is_not_added_when_its_links_are_already_placed():
+    from app.repositories.sidebar_preferences import (
+        build_default_sidebar_preferences,
+        resolve_stored_preferences,
+    )
+
+    saved = build_default_sidebar_preferences()
+    saved["groups"] = [g for g in saved["groups"] if g["id"] != "__group__:default-monitoring"]
+    saved["order"] = [k for k in saved["order"] if k != "__group__:default-monitoring"] + ["/health-checks"]
+
+    resolved = resolve_stored_preferences(saved)
+
+    assert "__group__:default-monitoring" not in {group["id"] for group in resolved["groups"]}
+
+
+def test_every_sidebar_link_has_a_place_in_the_default_layout():
+    """A link missing from the layout lands loose at the bottom of the menu."""
+
+    import re
+    from pathlib import Path
+
+    from app.repositories.sidebar_preferences import build_default_sidebar_preferences
+
+    base = Path("app/templates/base.html").read_text(encoding="utf-8")
+    items = re.findall(
+        r'<li class="menu__item"([^>]*)>\s*<a href="([^"]+)".*?<span class="menu__label">([^<]*)',
+        base,
+        re.S,
+    )
+    keys = set()
+    for attributes, href, label in items:
+        key = re.search(r'data-menu-key="([^"]+)"', attributes)
+        if key:
+            keys.add(key.group(1))
+        else:
+            # Same rule as createMenuKey() in layout.js.
+            keys.add(href if href.startswith(("/", "{")) else f"label:{label.strip().lower()}")
+    defaults = build_default_sidebar_preferences()
+    placed = set(defaults["order"])
+    for group in defaults["groups"]:
+        placed.update(group["items"])
+
+    assert keys, "no sidebar links found"
+    assert {key for key in keys if "{" not in key} - placed == set()

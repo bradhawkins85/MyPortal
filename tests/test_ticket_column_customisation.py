@@ -301,9 +301,17 @@ def test_last_reply_status_empty_state_is_visible():
 def test_ticket_update_actor_type_column_is_available():
     """The automation variable ticket_update.actor_type should be available as a ticket column."""
     html = _template_html()
-    assert "('ticket-update-actor-type', 'ticket_update.actor_type')" in html
+    assert "('ticket-update-actor-type', 'Last updated by')" in html
     assert 'data-column="ticket-update-actor-type"' in html
-    assert 'data-label="ticket_update.actor_type"' in html
+    assert 'data-label="Last updated by"' in html
+
+
+def test_ticket_columns_use_plain_names_not_automation_variables():
+    html = _template_html()
+    script = Path("app/static/js/admin.js").read_text(encoding="utf-8")
+    for source in (html, script):
+        assert "'ticket.requester_email'" not in source
+        assert 'data-label="ticket.' not in source
 
 def test_ticket_columns_js_included():
     """The ticket_columns.js script should be included in the page."""

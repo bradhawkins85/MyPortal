@@ -208,7 +208,7 @@
       window.__portalToast.show(message, { variant: 'success' });
       return;
     }
-    window.alert(message);
+    window.MyPortalUI.notify(message, 'success');
   }
 
   function showError(message) {
@@ -219,7 +219,7 @@
       window.__portalToast.show(message, { variant: 'error' });
       return;
     }
-    window.alert(message);
+    window.MyPortalUI.notify(message);
   }
 
   let initialState = normalisePreferences(serialisePreferences());

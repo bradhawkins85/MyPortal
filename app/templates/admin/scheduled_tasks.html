@@ -5,6 +5,8 @@
   <div class="page-header-bar">
     <span class="header__title-text">{{ title | default('Scheduled Tasks') }}</span>
     <div class="page-header-toolbar sch-toolbar">
+      {% set scheduled_tasks_view = "list" %}
+      {% include "admin/_scheduled_tasks_views.html" %}
       <label class="visually-hidden" for="sch-search">Search tasks</label>
       <input id="sch-search" type="search" class="form-input page-header-toolbar__search" placeholder="Search tasks" title="Search tasks, companies or commands" data-sch-search />
       <div class="page-header-toolbar__group sch-toolbar__filters">
@@ -51,7 +53,6 @@
   {{ page_header_actions([
     {"label": "New task", "variant": "primary", "attrs": {"data-task-create": true, "aria-haspopup": "dialog", "aria-controls": "task-editor-modal"}},
     {"label": "Create for many companies", "attrs": {"data-bulk-task-create": true, "aria-haspopup": "dialog", "aria-controls": "bulk-task-create-modal"}},
-    {"label": "Schedule calendar", "type": "link", "href": "/admin/cron-calendar"},
   ], menu_id="scheduled-tasks-actions-menu") }}
 {% endblock %}
 
@@ -91,7 +92,7 @@
       {% if never_run_tasks %}{{ sch_filter_tile('never', 'Never run', never_run_tasks | length, 'neutral', 'tasks that have never run') }}{% endif %}
       {% if tasks %}{{ sch_filter_tile('due', 'Due in 24 hours', none, 'info', 'tasks due to run in the next 24 hours') }}{% endif %}
       {% if show_inactive and paused_tasks %}{{ sch_filter_tile('paused', 'Paused', paused_tasks | length, 'warning', 'paused tasks') }}{% endif %}
-      {% if calendar_hidden_tasks %}{{ sch_filter_tile('hidden', 'Hidden from calendar', calendar_hidden_tasks | length, 'neutral', 'tasks hidden from the schedule calendar') }}{% endif %}
+      {% if calendar_hidden_tasks %}{{ sch_filter_tile('hidden', 'Hidden from calendar', calendar_hidden_tasks | length, 'neutral', 'tasks hidden from the calendar') }}{% endif %}
     </div>
 
     <div class="oof__bulk sch-bulk" data-sch-bulk hidden role="region" aria-label="Selected tasks">
@@ -418,11 +419,11 @@
             </div>
             <p class="scf-error scf-grid__full" data-sch-error="retries" hidden></p>
             <div class="form-field scf-grid__full">
-              <span class="form-label">Schedule calendar</span>
+              <span class="form-label">Calendar</span>
               <label class="scf-switch">
                 <input type="checkbox" id="task-exclude-calendar" name="excludeFromCalendar" />
                 <span class="scf-switch__track" aria-hidden="true"></span>
-                <span>Hide from the schedule calendar</span>
+                <span>Hide from the calendar</span>
               </label>
               <p class="form-help">Useful for frequent jobs, such as mailbox imports, that would otherwise fill the calendar.</p>
             </div>
@@ -581,7 +582,7 @@
             <label class="scf-switch scf-grid__full">
               <input type="checkbox" id="bulk-task-exclude-calendar" name="excludeFromCalendar" />
               <span class="scf-switch__track" aria-hidden="true"></span>
-              <span>Hide from the schedule calendar</span>
+              <span>Hide from the calendar</span>
             </label>
           </div>
         </section>

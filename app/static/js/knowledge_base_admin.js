@@ -1027,7 +1027,8 @@
     if (!/^(https?:|mailto:|\/)/i.test(url)) {
       return null;
     }
-    return url;
+    // Encode anything that could end the attribute; keep existing %xx as typed.
+    return encodeURI(url).replace(/%25/g, '%');
   }
 
   const imagePicker = document.createElement('input');
@@ -1054,14 +1055,34 @@
     imagePickerRange = null;
   });
 
-  function runCommand(editor, command, value) {
+  // Asking for a value moves focus away, so put the cursor back afterwards.
+  async function askInEditor(editor, options) {
+    const selection = window.getSelection();
+    const range = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    const answer = await window.MyPortalUI.ask(options);
+    editor.focus();
+    if (range && editor.contains(range.commonAncestorContainer)) {
+      const restored = window.getSelection();
+      restored.removeAllRanges();
+      restored.addRange(range);
+    }
+    return answer;
+  }
+
+  async function runCommand(editor, command, value) {
     editor.focus();
     if (command === 'createLink') {
       const selection = window.getSelection();
       const existing = selection && selection.anchorNode && selection.anchorNode.parentElement
         ? selection.anchorNode.parentElement.closest('a')
         : null;
-      const url = window.prompt('Link URL (leave empty to remove the link)', existing ? existing.getAttribute('href') : 'https://');
+      const url = await askInEditor(editor, {
+        title: 'Link',
+        label: 'Web address',
+        help: 'Leave it empty to remove the link.',
+        value: existing ? existing.getAttribute('href') : 'https://',
+        required: false,
+      });
       if (url === null) {
         return;
       }
@@ -1078,7 +1099,7 @@
       if (selection && selection.isCollapsed && !existing) {
         const anchor = document.createElement('a');
         anchor.href = safeUrl;
-        anchor.textContent = safeUrl;
+        anchor.textContent = url.trim();
         insertNodeAtSelection(editor, anchor);
       } else {
         document.execCommand('createLink', false, safeUrl);
@@ -1101,8 +1122,13 @@
       document.execCommand('insertHTML', false, `<code>${escapeHtml(text || 'code')}</code>`);
     } else if (command === 'insertConditional') {
       const names = companyOptions.map((company) => company.name).filter(Boolean);
-      const hint = names.length ? ` (e.g. ${names.slice(0, 3).join(', ')})` : '';
-      const companyName = window.prompt(`Show this content only to which company?${hint}`);
+      const hint = names.length ? ` For example ${names.slice(0, 3).join(', ')}.` : '';
+      const companyName = await askInEditor(editor, {
+        title: 'Show to one company',
+        label: 'Company name',
+        help: `Only this company sees the content.${hint}`,
+        confirmLabel: 'Insert',
+      });
       if (!companyName || !companyName.trim()) {
         return;
       }

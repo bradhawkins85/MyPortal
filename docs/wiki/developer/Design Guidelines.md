@@ -692,6 +692,15 @@ Use the `counter_strip` Jinja macro from `templates/macros/counters.html`:
 Each item: `{"label": str, "value": int|str, "variant": str}`. Variants mirror
 the status-pill names. Emits `.stat-strip` / `.stat` markup.
 
+A zero is good news, so the macro draws a warning or danger counter in neutral
+colours when its value is 0. Pass the real variant and let the macro decide.
+
+#### View switch
+
+When one set of records has two views (a list and a calendar), keep one menu
+entry and put a `.view-switch` in the page header, first in the toolbar. See
+`templates/admin/_scheduled_tasks_views.html`.
+
 ### Tables
 
 Every data table follows the shape below. On a page whose main content is
@@ -743,6 +752,31 @@ its toggle and flip it upward when there is not enough room below:
 
 Do not build a row menu as a plain absolutely positioned panel.
 
+Never put a button or link inside a `<summary>`: some screen readers can't
+reach it. Put a collapsible card's buttons in a `.card__content-actions` row at
+the top of its content.
+
+When a row has more than one action, or one that is not the obvious next step,
+put them in a row menu with `row_actions_menu(name)` from `macros/tables.html`
+rather than a line of buttons. `name` is read out as "Actions for …":
+
+```jinja
+{% call row_actions_menu(tag.name) %}
+  <button type="button" class="sch-more__item" role="menuitem"
+          data-modal-open="tag-modal" data-modal-action="/admin/tags/{{ tag.id }}"
+          data-modal-values='{{ {"name": tag.name} | tojson | forceescape }}'>Edit</button>
+  <form method="post" action="/admin/tags/{{ tag.id }}/delete" data-confirm="Delete {{ tag.name }}?">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Delete</button>
+  </form>
+{% endcall %}
+```
+
+Long `data-table` lists add `table_pager("table-id")` for Previous and Next,
+and `data-page-size="50"` on the table. A
+secondary line under a cell's value uses `<span class="table__meta">`, which
+also keeps it under the value when the table stacks on a phone.
+
 Timestamps inside tables must use `<span data-utc="ISO-string">…</span>` so
 `main.js` localises them to the browser timezone. Never call `strftime` in
 templates for user-facing dates.
@@ -754,6 +788,11 @@ for all create/edit screens. Prefer grouped form inputs over raw JSON textareas.
 
 Layout helper: `.form-grid` creates a responsive `auto-fit minmax(220px, 1fr)`
 column grid for multi-field screens.
+
+Mark a field people may leave empty with
+`<span class="form-label__optional">optional</span>` inside its label. For a
+schedule, use `cron_field(...)` from `macros/forms.html`: it offers plain
+choices ("Every 15 minutes") and shows the cron box only for *Something else…*.
 
 ### Modals
 
@@ -811,8 +850,27 @@ Add `.modal__panel--wide` for multi-section editors. A short confirmation or
 read-only modal with no form may use a single `.modal__content` wrapper in
 place of the panel, keeping the same outer attributes, close button and title.
 
-The trigger carries a `data-<name>-modal-open` attribute and points at the
-modal with `aria-controls` and `aria-haspopup="dialog"`.
+A modal needs no page script. `app/static/js/dialogs.js`, loaded on every page,
+opens it from any control with `data-modal-open="thing-modal"`, moves focus in
+and back, and keeps Tab inside it. Add `aria-controls` and
+`aria-haspopup="dialog"` to that control. One modal can serve every row:
+
+| Attribute on the control | What it does |
+|---|---|
+| `data-modal-action="/route"` | Sets the form's action |
+| `data-modal-values='{"name": "…"}'` | Fills the fields with those names. A list ticks the matching checkboxes |
+
+| Attribute inside the modal | What it does |
+|---|---|
+| `data-modal-text="name"` | Shows that value as text, such as the record's name in the title |
+| `data-modal-show="name"` | Shows the element only when that value is true |
+| `data-modal-readonly="name"` | Locks the field when that value is true |
+| `data-modal-autoopen` (on the modal) | Opens it when the page loads |
+
+Scripts use `window.MyPortalUI`: `openModal(modal)`, `closeModal(modal)`,
+`notify(message, variant)` in place of `alert()`, and `ask({...})` in place of
+`prompt()`; give `ask` an `options` list for a drop-down. Pass `{ afterReload: true }` to `notify` when the page is about to
+reload, so the message appears on the new page.
 
 Rules:
 

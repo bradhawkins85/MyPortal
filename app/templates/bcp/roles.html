@@ -1,250 +1,222 @@
 {% extends "bcp/layout.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import row_actions_menu %}
 
+{% block title %}Roles and responsibilities{% endblock %}
+{% block header_title %}<span class="header__title-text">Roles and responsibilities</span>{% endblock %}
 
-{% block header_title %}BCP — Roles{% endblock %}
+{% block header_actions %}
+{% set actions = [
+  {"label": "Back to Continuity", "type": "link", "href": "/bcp"},
+] %}
+{% if can_edit %}{% set _ = actions.extend([
+  {"label": "+ Add role", "type": "button", "variant": "primary", "attrs": {"data-modal-open": "addRoleModal", "aria-haspopup": "dialog", "aria-controls": "addRoleModal"}},
+]) %}{% endif %}
+{% if can_edit and not roles %}{% set _ = actions.append({'label': 'Add an example role', 'type': 'form', 'action': '/bcp/roles/seed'}) %}{% endif %}
+{{ page_header_actions(actions, menu_id="bcp-actions") }}
+{% endblock %}
+
 {% block bcp_content %}
-<div class="bcp-page page-container">
-  <!-- Success/Error Messages -->
-  <!-- Page Header -->
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">Roles & Responsibilities</h1>
-      <p class="page-description">Define incident response roles, responsibilities, and assign primary/alternate staff</p>
-    </div>
-    <div class="page-actions">
-      <a href="/bcp" class="btn btn-secondary">Back to Overview</a>
-      {% if can_edit %}
-        <button class="btn btn-primary" data-action="showAddRoleModal">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-            <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
-          </svg>
-          Add Role
-        </button>
-        {% if not roles %}
-        <form action="/bcp/roles/seed" method="post" style="display: inline;">
-          <button type="submit" class="btn btn-secondary">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="margin-right: 0.5rem;">
-              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-            </svg>
-            Seed Example Role
-          </button>
-        </form>
-        {% endif %}
-      {% endif %}
-    </div>
-  </div>
-
-  <!-- Roles List -->
+<div class="bcp-page">
+  <p class="bcp-intro">Who does what in an incident, and who steps in if they can't.</p>
   {% if roles %}
     {% for role in roles %}
-    <section class="card">
-      <div class="card-header">
-        <h2 class="card-title">{{ role.title }}</h2>
+    <section class="card card--panel">
+      <div class="card__header">
+        <h2 class="card__title">{{ role.title }}</h2>
         {% if can_edit %}
-        <div class="card-actions">
-          <button type="button" class="btn btn-sm btn-secondary" data-bcp-action="edit-role" data-bcp-payload='{{ {"id": role.id, "title": role.title, "responsibilities": role.responsibilities} | tojson | e }}'>
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-              <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
-            </svg>
-            Edit Role
+        <div class="card__controls">
+          <button type="button" class="button button--small button--ghost" data-modal-open="assignUserModal" aria-haspopup="dialog" aria-controls="assignUserModal" data-modal-action="/bcp/roles/{{ role.id }}/assign" data-modal-values='{{ {"title": role.title} | tojson | e }}'>
+            Assign someone
           </button>
-          <button type="button" class="btn btn-sm btn-primary" data-bcp-action="assign-role-user" data-bcp-payload='{{ {"id": role.id, "title": role.title} | tojson | e }}'>
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-              <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
-            </svg>
-            Assign User
+          {% call row_actions_menu(role.title) %}
+          <button type="button" class="sch-more__item" role="menuitem" data-modal-open="editRoleModal" aria-haspopup="dialog" aria-controls="editRoleModal" data-modal-action="/bcp/roles/{{ role.id }}/update" data-modal-values='{{ {"title": role.title, "responsibilities": role.responsibilities} | tojson | e }}'>
+            Edit role
           </button>
-          <form action="/bcp/roles/{{ role.id }}/delete" method="post" style="display: inline;">
-            <button type="submit" class="btn btn-sm btn-danger" data-confirm-click="Delete this role? All assignments will also be deleted.">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
-              </svg>
+          <form action="/bcp/roles/{{ role.id }}/delete" method="post" class="inline-form" data-confirm="Delete this role? All assignments will also be deleted.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">
               Delete
             </button>
           </form>
+          {% endcall %}
         </div>
         {% endif %}
       </div>
-      <div class="card-body">
-        {% if role.responsibilities %}
-        <div class="form-group">
-          <label class="form-label">Responsibilities</label>
-          <div class="responsibilities-text">{{ role.responsibilities | e | replace('\n', '<br>') | safe }}</div>
+      <div class="card__body">
+      {% if role.responsibilities %}
+        <div class="form-field">
+          <h3 class="bcp-subhead">Responsibilities</h3>
+          <div class="responsibilities-text">{{ role.responsibilities }}</div>
         </div>
         {% endif %}
 
-        <!-- Assignments -->
-        <div class="form-group">
-          <label class="form-label">Assigned Staff</label>
+        <div class="form-field">
+          <h3 class="bcp-subhead">Assigned staff</h3>
           {% if role.assignments %}
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Coverage</th>
-                <th>Collaborator Role</th>
-                <th>Contact Info</th>
-                {% if can_edit %}
-                <th>Actions</th>
-                {% endif %}
-              </tr>
-            </thead>
-            <tbody>
-              {% for assignment in role.assignments %}
-              <tr>
-                <td>
-                  {{ assignment.user.first_name if assignment.user.first_name else '' }} 
-                  {{ assignment.user.last_name if assignment.user.last_name else '' }}
-                  {% if not assignment.user.first_name and not assignment.user.last_name %}
-                    {{ assignment.user.email }}
+          <div class="table-wrapper">
+            <table class="table table--stack-mobile" id="bcp-roles-table-{{ role.id }}">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Coverage</th>
+                  <th scope="col">Role in the plan</th>
+                  <th scope="col">Contact info</th>
+                  {% if can_edit %}
+                  <th scope="col" class="table__actions"><span class="visually-hidden">Actions</span></th>
                   {% endif %}
-                </td>
-                <td>{{ assignment.user.email }}</td>
-                <td>
-                  {% if assignment.is_alternate %}
-                    <span class="badge badge-secondary">Alternate</span>
-                  {% else %}
-                    <span class="badge badge-primary">Primary</span>
+                </tr>
+              </thead>
+              <tbody>
+                {% for assignment in role.assignments %}
+                <tr>
+                  <td data-label="Name" data-mobile-title>
+                    {{ assignment.user.first_name if assignment.user.first_name else '' }}
+                    {{ assignment.user.last_name if assignment.user.last_name else '' }}
+                    {% if not assignment.user.first_name and not assignment.user.last_name %}
+                      {{ assignment.user.email }}
+                    {% endif %}
+                  </td>
+                  <td data-label="Email">{{ assignment.user.email }}</td>
+                  <td data-label="Coverage">
+                    {% if assignment.is_alternate %}
+                      <span class="status status--neutral">Alternate</span>
+                    {% else %}
+                      <span class="status status--info">Primary</span>
+                    {% endif %}
+                  </td>
+                  <td data-label="Role in the plan">{{ assignment.collaborator_role or 'Executor' }}</td>
+                  <td data-label="Contact info">{{ assignment.contact_info or '—' }}</td>
+                  {% if can_edit %}
+                  <td class="table__actions">
+                    {% call row_actions_menu(assignment.user.email) %}
+                    <button type="button" class="sch-more__item" role="menuitem" data-modal-open="editAssignmentModal" aria-haspopup="dialog" aria-controls="editAssignmentModal" data-modal-action="/bcp/roles/assignments/{{ assignment.id }}/update" data-modal-values='{{ {"user_id": assignment.user_id, "collaborator_role": assignment.collaborator_role or "Executor", "is_alternate": assignment.is_alternate, "contact_info": assignment.contact_info} | tojson | e }}'>Edit</button>
+                    <form action="/bcp/roles/assignments/{{ assignment.id }}/delete" method="post" class="inline-form" data-confirm="Remove this assignment?">
+                      {% include "partials/csrf.html" %}
+                      <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Remove</button>
+                    </form>
+                    {% endcall %}
+                  </td>
                   {% endif %}
-                </td>
-                <td>{{ assignment.collaborator_role or 'Executor' }}</td>
-                <td>{{ assignment.contact_info or '-' }}</td>
-                {% if can_edit %}
-                <td>
-                  <button type="button" class="btn-icon" data-bcp-action="edit-assignment" data-bcp-payload='{{ {"id": assignment.id, "user_id": assignment.user_id, "collaborator_role": assignment.collaborator_role or "Executor", "is_alternate": assignment.is_alternate, "contact_info": assignment.contact_info} | tojson | e }}' title="Edit">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                      <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
-                    </svg>
-                  </button>
-                  <form action="/bcp/roles/assignments/{{ assignment.id }}/delete" method="post" style="display: inline;">
-                    <button type="submit" class="btn-icon btn-danger" data-confirm-click="Remove this assignment?" title="Remove">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                        <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
-                      </svg>
-                    </button>
-                  </form>
-                </td>
-                {% endif %}
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
           {% else %}
-          <p class="text-muted">No staff assigned yet.</p>
+          <div class="empty-state"><p>No staff assigned yet.</p></div>
           {% endif %}
         </div>
       </div>
     </section>
     {% endfor %}
   {% else %}
-    <section class="card">
-      <div class="card-body">
-        <p class="text-muted">No roles defined yet. Add a role to get started, or seed an example Team Leader role.</p>
+    <section class="card card--panel">
+      <div class="card__body">
+      <div class="empty-state"><p>No roles defined yet. Add a role to get started, or seed an example Team Leader role.</p></div>
       </div>
     </section>
   {% endif %}
-  <section class="card">
-    <div class="card-header">
-      <h2 class="card-title">Collaboration Audit Trail</h2>
-      <p class="text-muted text-sm">Recent collaborator assignment changes are captured for auditability.</p>
+  <section class="card card--panel">
+    <div class="card__header">
+      <div>
+        <h2 class="card__title">Recent changes</h2>
+        <p class="card__subtitle">Who was given a role, or had one removed.</p>
+      </div>
     </div>
-    <div class="card-body">
+    <div class="card__body">
       {% if collaboration_audit %}
-      <div class="table-responsive">
-        <table class="table">
+      <div class="table-wrapper">
+        <table class="table table--stack-mobile" id="bcp-roles-table-2">
           <thead>
             <tr>
-              <th>When</th>
-              <th>Action</th>
-              <th>User</th>
+              <th scope="col">When</th>
+              <th scope="col">Action</th>
+              <th scope="col">User</th>
             </tr>
           </thead>
           <tbody>
             {% for entry in collaboration_audit %}
             <tr>
-              <td>{{ local_time(entry.created_at, empty='-') }}</td>
-              <td>{{ entry.action }}</td>
-              <td>{{ entry.user_email or ('User ' ~ entry.user_id) }}</td>
+              <td data-label="When" data-mobile-title>{{ local_time(entry.created_at, empty='—') }}</td>
+              <td data-label="Action">{{ {'create': 'Assigned', 'update': 'Assignment changed', 'delete': 'Assignment removed'}.get(entry.action.split('.')[-1], entry.action) }}</td>
+              <td data-label="User">{{ entry.user_email or ('User ' ~ entry.user_id) }}</td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
       {% else %}
-      <p class="text-muted">No collaborator changes have been logged yet.</p>
+      <div class="empty-state"><p>No changes yet.</p></div>
       {% endif %}
     </div>
   </section>
 </div>
 
-<!-- Add Role Modal -->
-<div id="addRoleModal" class="modal" style="display: none;">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h2>Add Role</h2>
-      <button class="modal-close" data-action="closeAddRoleModal">&times;</button>
-    </div>
-    <form action="/bcp/roles" method="post">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="role_title" class="form-label required">Title</label>
-          <input type="text" id="role_title" name="title" required class="form-control" placeholder="e.g., Team Leader, Communications Officer">
+<div class="modal" id="addRoleModal" role="dialog" aria-modal="true" aria-labelledby="addRoleModal-title" hidden>
+  <form class="modal__panel" action="/bcp/roles" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="addRoleModal-title">Add role</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="role_title" class="form-label">Title</label>
+          <input type="text" id="role_title" name="title" required class="form-input" placeholder="e.g., Team Leader, Communications Officer">
         </div>
-        
-        <div class="form-group">
-          <label for="role_responsibilities">Responsibilities</label>
-          <textarea id="role_responsibilities" name="responsibilities" class="form-control" rows="8" placeholder="Enter responsibilities, one per line"></textarea>
-          <p class="help-text">Use bullet points (•) or list each responsibility on a new line</p>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-action="closeAddRoleModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Add Role</button>
-      </div>
-    </form>
-  </div>
-</div>
 
-<!-- Edit Role Modal -->
-<div id="editRoleModal" class="modal" style="display: none;">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h2>Edit Role</h2>
-      <button class="modal-close" data-action="closeEditRoleModal">&times;</button>
+        <div class="form-field">
+          <label class="form-label" for="role_responsibilities">Responsibilities</label>
+          <textarea id="role_responsibilities" name="responsibilities" class="form-input" rows="8" placeholder="Enter responsibilities, one per line"></textarea>
+          <p class="bcp-help__text">Use bullet points (•) or list each responsibility on a new line</p>
+        </div>
     </div>
-    <form id="editRoleForm" method="post">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="edit_role_title" class="form-label required">Title</label>
-          <input type="text" id="edit_role_title" name="title" required class="form-control">
-        </div>
-        
-        <div class="form-group">
-          <label for="edit_role_responsibilities">Responsibilities</label>
-          <textarea id="edit_role_responsibilities" name="responsibilities" class="form-control" rows="8"></textarea>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-action="closeEditRoleModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Update Role</button>
-      </div>
-    </form>
-  </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Add role</button>
+    </footer>
+  </form>
 </div>
+<div class="modal" id="editRoleModal" role="dialog" aria-modal="true" aria-labelledby="editRoleModal-title" hidden>
+  <form class="modal__panel" action="/bcp" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="editRoleModal-title">Edit role</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="edit_role_title" class="form-label">Title</label>
+          <input type="text" id="edit_role_title" name="title" required class="form-input">
+        </div>
 
-<!-- Assign User Modal -->
-<div id="assignUserModal" class="modal" style="display: none;">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h2 id="assignUserModalTitle">Assign User</h2>
-      <button class="modal-close" data-action="closeAssignUserModal">&times;</button>
+        <div class="form-field">
+          <label class="form-label" for="edit_role_responsibilities">Responsibilities</label>
+          <textarea id="edit_role_responsibilities" name="responsibilities" class="form-input" rows="8"></textarea>
+        </div>
     </div>
-    <form id="assignUserForm" method="post">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="assign_user_id" class="form-label required">User</label>
-          <select id="assign_user_id" name="user_id" required class="form-control">
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Update role</button>
+    </footer>
+  </form>
+</div>
+<div class="modal" id="assignUserModal" role="dialog" aria-modal="true" aria-labelledby="assignUserModal-title" hidden>
+  <form class="modal__panel" action="/bcp" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="assignUserModal-title">Assign someone to <span data-modal-text="title">this role</span></h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="assign_user_id" class="form-label">User</label>
+          <select id="assign_user_id" name="user_id" required class="form-input">
             <option value="">Select a user...</option>
             {% for user in all_users %}
             <option value="{{ user.id }}">
@@ -257,49 +229,47 @@
             {% endfor %}
           </select>
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>
             <input type="checkbox" name="is_alternate" value="true">
-            This is an alternate/backup assignment
+            This person is the backup
           </label>
         </div>
-        <div class="form-group">
-          <label for="assign_collaborator_role" class="form-label">Collaborator Role</label>
-          <select id="assign_collaborator_role" name="collaborator_role" class="form-control">
+        <div class="form-field">
+          <label for="assign_collaborator_role" class="form-label">Role in the plan</label>
+          <select id="assign_collaborator_role" name="collaborator_role" class="form-input">
             <option value="Executor">Executor</option>
             <option value="CoAuthor">Co-author</option>
             <option value="Reviewer">Reviewer</option>
             <option value="Approver">Approver</option>
           </select>
         </div>
-        
-        <div class="form-group">
-          <label for="assign_contact_info">Emergency Contact Info</label>
-          <input type="text" id="assign_contact_info" name="contact_info" class="form-control" placeholder="e.g., Mobile: +1-555-0100">
-          <p class="help-text">Additional contact information for emergency situations</p>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-action="closeAssignUserModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Assign User</button>
-      </div>
-    </form>
-  </div>
-</div>
 
-<!-- Edit Assignment Modal -->
-<div id="editAssignmentModal" class="modal" style="display: none;">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h2>Edit Assignment</h2>
-      <button class="modal-close" data-action="closeEditAssignmentModal">&times;</button>
+        <div class="form-field">
+          <label class="form-label" for="assign_contact_info">Emergency contact info</label>
+          <input type="text" id="assign_contact_info" name="contact_info" class="form-input" placeholder="e.g., Mobile: +1-555-0100">
+          <p class="bcp-help__text"></p>
+        </div>
     </div>
-    <form id="editAssignmentForm" method="post">
-      <div class="modal-body">
-        <div class="form-group">
-          <label for="edit_assign_user_id" class="form-label required">User</label>
-          <select id="edit_assign_user_id" name="user_id" required class="form-control">
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Assign user</button>
+    </footer>
+  </form>
+</div>
+<div class="modal" id="editAssignmentModal" role="dialog" aria-modal="true" aria-labelledby="editAssignmentModal-title" hidden>
+  <form class="modal__panel" action="/bcp" method="post">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <h2 class="modal__title" id="editAssignmentModal-title">Edit assignment</h2>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close"></button>
+    </header>
+    <div class="modal__body">
+      
+        <div class="form-field">
+          <label for="edit_assign_user_id" class="form-label">User</label>
+          <select id="edit_assign_user_id" name="user_id" required class="form-input">
             {% for user in all_users %}
             <option value="{{ user.id }}">
               {% if user.first_name or user.last_name %}
@@ -311,107 +281,32 @@
             {% endfor %}
           </select>
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>
             <input type="checkbox" id="edit_is_alternate" name="is_alternate" value="true">
-            This is an alternate/backup assignment
+            This person is the backup
           </label>
         </div>
-        <div class="form-group">
-          <label for="edit_assign_collaborator_role" class="form-label">Collaborator Role</label>
-          <select id="edit_assign_collaborator_role" name="collaborator_role" class="form-control">
+        <div class="form-field">
+          <label for="edit_assign_collaborator_role" class="form-label">Role in the plan</label>
+          <select id="edit_assign_collaborator_role" name="collaborator_role" class="form-input">
             <option value="Executor">Executor</option>
             <option value="CoAuthor">Co-author</option>
             <option value="Reviewer">Reviewer</option>
             <option value="Approver">Approver</option>
           </select>
         </div>
-        
-        <div class="form-group">
-          <label for="edit_assign_contact_info">Emergency Contact Info</label>
-          <input type="text" id="edit_assign_contact_info" name="contact_info" class="form-control">
+
+        <div class="form-field">
+          <label class="form-label" for="edit_assign_contact_info">Emergency contact info</label>
+          <input type="text" id="edit_assign_contact_info" name="contact_info" class="form-input">
         </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-action="closeEditAssignmentModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Update Assignment</button>
-      </div>
-    </form>
-  </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Update assignment</button>
+    </footer>
+  </form>
 </div>
-<script nonce="{{ csp_nonce }}">
-function showAddRoleModal() {
-  document.getElementById('addRoleModal').style.display = 'flex';
-}
-
-function closeAddRoleModal() {
-  document.getElementById('addRoleModal').style.display = 'none';
-  document.getElementById('role_title').value = '';
-  document.getElementById('role_responsibilities').value = '';
-}
-
-function showEditRoleModal(roleId, title, responsibilities) {
-  const modal = document.getElementById('editRoleModal');
-  const form = document.getElementById('editRoleForm');
-  form.action = '/bcp/roles/' + encodeURIComponent(String(roleId)) + '/update';
-  document.getElementById('edit_role_title').value = title;
-  document.getElementById('edit_role_responsibilities').value = responsibilities || '';
-  modal.style.display = 'flex';
-}
-
-function closeEditRoleModal() {
-  document.getElementById('editRoleModal').style.display = 'none';
-}
-
-function showAssignUserModal(roleId, roleTitle) {
-  const modal = document.getElementById('assignUserModal');
-  const form = document.getElementById('assignUserForm');
-  form.action = '/bcp/roles/' + encodeURIComponent(String(roleId)) + '/assign';
-  document.getElementById('assignUserModalTitle').textContent = 'Assign User to ' + roleTitle;
-  document.getElementById('assign_user_id').value = '';
-  document.querySelector('#assignUserForm input[name="is_alternate"]').checked = false;
-  document.getElementById('assign_collaborator_role').value = 'Executor';
-  document.getElementById('assign_contact_info').value = '';
-  modal.style.display = 'flex';
-}
-
-function closeAssignUserModal() {
-  document.getElementById('assignUserModal').style.display = 'none';
-}
-
-function showEditAssignmentModal(assignmentId, userId, collaboratorRole, isAlternate, contactInfo) {
-  const modal = document.getElementById('editAssignmentModal');
-  const form = document.getElementById('editAssignmentForm');
-  form.action = '/bcp/roles/assignments/' + encodeURIComponent(String(assignmentId)) + '/update';
-  document.getElementById('edit_assign_user_id').value = userId;
-  document.getElementById('edit_assign_collaborator_role').value = collaboratorRole || 'Executor';
-  document.getElementById('edit_is_alternate').checked = isAlternate;
-  document.getElementById('edit_assign_contact_info').value = contactInfo || '';
-  modal.style.display = 'flex';
-}
-
-function closeEditAssignmentModal() {
-  document.getElementById('editAssignmentModal').style.display = 'none';
-}
-
-// Close modal when clicking outside
-window.onclick = function(event) {
-  const modals = ['addRoleModal', 'editRoleModal', 'assignUserModal', 'editAssignmentModal'];
-  modals.forEach(modalId => {
-    const modal = document.getElementById(modalId);
-    if (event.target === modal) {
-      modal.style.display = 'none';
-    }
-  });
-}
-
-pageActions.register({
-  closeAddRoleModal,
-  closeAssignUserModal,
-  closeEditAssignmentModal,
-  closeEditRoleModal,
-  showAddRoleModal,
-});
-</script>
 {% endblock %}

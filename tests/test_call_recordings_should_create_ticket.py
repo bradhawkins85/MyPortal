@@ -304,7 +304,9 @@ def test_migration_adds_columns_idempotently():
 
 
 def test_page_has_column_picker_and_should_create_column():
-    html = TEMPLATE.read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8") + (
+        TEMPLATE.parents[2] / "static" / "js" / "call_recordings.js"
+    ).read_text(encoding="utf-8")
     assert 'data-column-key="should_create_ticket">Should Create Ticket</th>' in html
     assert '{{ table_column_picker("recordings", [' in html
     assert 'data-table-id="recordings"' in html
@@ -322,7 +324,9 @@ def test_table_columns_reapplies_layout_to_new_rows():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_cells_render_ticket_number_and_assessment(tmp_path: Path) -> None:
-    html = TEMPLATE.read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8") + (
+        TEMPLATE.parents[2] / "static" / "js" / "call_recordings.js"
+    ).read_text(encoding="utf-8")
     start = html.index("    function escapeHtml(value)")
     end = html.index("    function getStatusBadge(status)")
     cases = [

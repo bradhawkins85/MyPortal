@@ -1,0 +1,12 @@
+{# Shared pieces of the Continuity pages. #}
+
+{# A date someone picked, shown as that same day in every time zone. #}
+{% macro plan_date(value, time=false, empty='—') -%}
+{%- if value -%}
+{{ local_time(utc_iso(value)[:10], 'date') }}{% if time %} {{ utc_iso(value)[11:16] }}{% endif %}
+{%- else -%}{{ empty }}{%- endif -%}
+{%- endmacro %}
+
+{% macro severity_status(severity, text=none) -%}
+<span class="status status--{{ {'Low': 'success', 'Moderate': 'info', 'High': 'warning', 'Severe': 'danger'}.get(severity, 'neutral') }}">{{ text or severity or 'Not rated' }}</span>
+{%- endmacro %}

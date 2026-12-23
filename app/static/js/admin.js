@@ -341,7 +341,7 @@
     const status = card ? card.querySelector('[data-ticket-ai-status]') : null;
     if (!status) {
       if (message && isError) {
-        alert(message);
+        window.MyPortalUI.notify(message);
       }
       return;
     }
@@ -491,7 +491,7 @@
     const renderStatus = (message, isError) => {
       if (!statusRegion) {
         if (message) {
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
         return;
       }
@@ -633,7 +633,7 @@
     const renderStatus = (message, isError) => {
       if (!statusRegion) {
         if (message) {
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
         return;
       }
@@ -1201,6 +1201,22 @@
       return cell;
     }
 
+    // Urgent work stands out; everyday priorities stay plain text.
+    function createPriorityCell(value) {
+      const priority = String(value || 'normal');
+      const cell = document.createElement('td');
+      cell.dataset.label = 'Priority';
+      cell.dataset.column = 'priority';
+      cell.dataset.value = priority;
+      cell.className = 'tickets-table__cell tickets-table__cell--priority';
+      const variant = { critical: 'danger', urgent: 'danger', high: 'warning' }[priority.toLowerCase()];
+      const text = document.createElement('span');
+      text.className = variant ? `status status--${variant}` : 'ticket-priority';
+      text.textContent = priority.replace(/_/g, ' ');
+      cell.appendChild(text);
+      return cell;
+    }
+
     function createLastReplyStatusCell(status) {
       const cell = document.createElement('td');
       cell.dataset.label = 'Last Reply Status';
@@ -1294,7 +1310,7 @@
       row.appendChild(subjectCell);
 
       row.appendChild(createStatusCell(ticket.status));
-      appendTextCell('priority', 'Priority', ticket.priority || 'normal');
+      row.appendChild(createPriorityCell(ticket.priority));
 
       let companyDisplay = '';
       if (ticket.company_name) {
@@ -1323,25 +1339,25 @@
       appendTextCell('ai-tags', 'AI Tags', Array.isArray(ticket.ai_tags) ? ticket.ai_tags.join(', ') : (ticket.ai_tags || '—'));
       appendTextCell('billable-minutes', 'Billable Mins', ticket.billable_minutes ?? 0, { value: ticket.billable_minutes ?? 0 });
       appendTextCell('non-billable-minutes', 'Non-Billable Mins', ticket.non_billable_minutes ?? 0, { value: ticket.non_billable_minutes ?? 0 });
-      appendTextCell('requester-email', 'ticket.requester_email', ticket.requester_email || '—');
-      appendTextCell('requester-display-name', 'ticket.requester_display_name', ticket.requester_display_name || ticket.requester_label || '—');
-      appendTextCell('assigned-user-email', 'ticket.assigned_user_email', ticket.assigned_user_email || '—');
-      appendTextCell('assigned-user-display-name', 'ticket.assigned_user_display_name', ticket.assigned_user_display_name || ticket.assigned_user_email || '—');
-      appendTextCell('company-id', 'ticket.company.id', ticket.company_id || '—');
-      appendTextCell('has-attachments', 'ticket.has_attachments', ticket.has_attachments ?? '—');
-      appendTextCell('attachment-count', 'ticket.attachment_count', ticket.attachment_count ?? 0, { value: ticket.attachment_count ?? 0 });
-      appendTextCell('has-tasks', 'ticket.has_tasks', ticket.has_tasks ?? '—');
-      appendTextCell('task-count', 'ticket.task_count', ticket.task_count ?? 0, { value: ticket.task_count ?? 0 });
-      appendTextCell('has-open-tasks', 'ticket.has_open_tasks', ticket.has_open_tasks ?? '—');
-      appendTextCell('open-task-count', 'ticket.open_task_count', ticket.open_task_count ?? 0, { value: ticket.open_task_count ?? 0 });
-      appendTextCell('labels', 'ticket.labels', Array.isArray(ticket.labels) ? ticket.labels.join(', ') : (ticket.labels || '—'));
-      appendTextCell('age-days', 'ticket.age_days', ticket.age_days ?? '—', { value: ticket.age_days ?? '' });
-      appendTextCell('updated-age-hours', 'ticket.updated_age_hours', ticket.updated_age_hours ?? '—', { value: ticket.updated_age_hours ?? '' });
-      appendTextCell('in-status-hours', 'ticket.in_status_age_hours', ticket.in_status_age_hours ?? '—', { value: ticket.in_status_age_hours ?? '' });
-      appendTextCell('last-reply-age-hours', 'ticket.last_reply_age_hours', ticket.last_reply_age_hours ?? '—', { value: ticket.last_reply_age_hours ?? '' });
-      appendTextCell('latest-reply-internal', 'reply.is_internal', ticket.latest_reply_is_internal ?? '—');
-      appendTextCell('latest-reply-kind', 'reply.kind', ticket.latest_reply_kind || '—');
-      appendTextCell('ticket-update-actor-type', 'ticket_update.actor_type', ticket.ticket_update_actor_type || '—');
+      appendTextCell('requester-email', 'Requester email', ticket.requester_email || '—');
+      appendTextCell('requester-display-name', 'Requester name', ticket.requester_display_name || ticket.requester_label || '—');
+      appendTextCell('assigned-user-email', 'Assigned email', ticket.assigned_user_email || '—');
+      appendTextCell('assigned-user-display-name', 'Assigned name', ticket.assigned_user_display_name || ticket.assigned_user_email || '—');
+      appendTextCell('company-id', 'Company ID', ticket.company_id || '—');
+      appendTextCell('has-attachments', 'Has attachments', ticket.has_attachments ?? '—');
+      appendTextCell('attachment-count', 'Attachments', ticket.attachment_count ?? 0, { value: ticket.attachment_count ?? 0 });
+      appendTextCell('has-tasks', 'Has tasks', ticket.has_tasks ?? '—');
+      appendTextCell('task-count', 'Tasks', ticket.task_count ?? 0, { value: ticket.task_count ?? 0 });
+      appendTextCell('has-open-tasks', 'Has open tasks', ticket.has_open_tasks ?? '—');
+      appendTextCell('open-task-count', 'Open tasks', ticket.open_task_count ?? 0, { value: ticket.open_task_count ?? 0 });
+      appendTextCell('labels', 'Labels', Array.isArray(ticket.labels) ? ticket.labels.join(', ') : (ticket.labels || '—'));
+      appendTextCell('age-days', 'Age (days)', ticket.age_days ?? '—', { value: ticket.age_days ?? '' });
+      appendTextCell('updated-age-hours', 'Hours since update', ticket.updated_age_hours ?? '—', { value: ticket.updated_age_hours ?? '' });
+      appendTextCell('in-status-hours', 'Hours in status', ticket.in_status_age_hours ?? '—', { value: ticket.in_status_age_hours ?? '' });
+      appendTextCell('last-reply-age-hours', 'Hours since reply', ticket.last_reply_age_hours ?? '—', { value: ticket.last_reply_age_hours ?? '' });
+      appendTextCell('latest-reply-internal', 'Last reply internal', ticket.latest_reply_is_internal ?? '—');
+      appendTextCell('latest-reply-kind', 'Last reply type', ticket.latest_reply_kind || '—');
+      appendTextCell('ticket-update-actor-type', 'Last updated by', ticket.ticket_update_actor_type || '—');
       const customValues = ticket.custom_fields && typeof ticket.custom_fields === 'object' ? ticket.custom_fields : {};
       table.querySelectorAll('thead th[data-custom-field-key]').forEach((header) => {
         const cell = appendTextCell(header.dataset.column, header.textContent.trim(), customValues[header.dataset.customFieldKey] || '—');
@@ -1596,8 +1612,9 @@
       }
       if (selectedOption.dataset.requiresInvite === '1') {
         const staffName = selectedOption.textContent || 'This staff member';
-        alert(
+        window.MyPortalUI.notify(
           `${staffName} does not have a portal account yet. Invite them from the staff page before assigning access.`,
+          'warning',
         );
       }
     });
@@ -1616,7 +1633,7 @@
         try {
           await requestForm(`/admin/companies/assignment/${companyId}/${userId}/staff-permission`, formData);
         } catch (error) {
-          alert(`Unable to update staff permission: ${error.message}`);
+          window.MyPortalUI.notify(`Unable to update staff permission: ${error.message}`);
         } finally {
           select.disabled = false;
         }
@@ -1643,7 +1660,7 @@
           select.dataset.currentRole = roleId;
         } catch (error) {
           select.value = previousValue;
-          alert(`Unable to update role: ${error.message}`);
+          window.MyPortalUI.notify(`Unable to update role: ${error.message}`);
         } finally {
           select.disabled = false;
         }
@@ -1671,7 +1688,7 @@
             row.remove();
           }
         } catch (error) {
-          alert(`Unable to cancel pending access: ${error.message}`);
+          window.MyPortalUI.notify(`Unable to cancel pending access: ${error.message}`);
         } finally {
           button.disabled = false;
         }
@@ -1696,7 +1713,7 @@
             row.remove();
           }
         } catch (error) {
-          alert(`Unable to remove membership: ${error.message}`);
+          window.MyPortalUI.notify(`Unable to remove membership: ${error.message}`);
         } finally {
           button.disabled = false;
         }
@@ -2005,7 +2022,7 @@
             button.textContent = originalText;
           }, 2000);
         } catch (error) {
-          alert('Unable to copy API key. Please copy it manually.');
+          window.MyPortalUI.notify('Unable to copy API key. Please copy it manually.');
         }
       });
     });
@@ -2804,7 +2821,7 @@
       } catch (error) {
         console.error('Failed to save recurring invoice item:', error);
         const message = error instanceof Error ? error.message : 'Failed to save item. Please try again.';
-        alert(message);
+        window.MyPortalUI.notify(message);
       }
     });
 
@@ -2832,7 +2849,7 @@
         } catch (error) {
           console.error('Failed to delete recurring invoice item:', error);
           const message = error instanceof Error ? error.message : 'Failed to delete item. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     });
@@ -2857,7 +2874,7 @@
         } catch (error) {
           console.error('Failed to delete recurring invoice item:', error);
           const message = error instanceof Error ? error.message : 'Failed to delete item. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     }
@@ -3100,12 +3117,12 @@
             tacticalInput.classList.add('form-input--success');
             setTimeout(() => tacticalInput.classList.remove('form-input--success'), 2000);
           } else {
-            alert('Tactical RMM client ID not found. Please ensure the company name matches exactly in Tactical RMM.');
+            window.MyPortalUI.notify('Tactical RMM client ID not found. Please ensure the company name matches exactly in Tactical RMM.');
           }
         } catch (error) {
           console.error('Failed to lookup Tactical RMM client ID:', error);
           const message = error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         } finally {
           tacticalButton.disabled = false;
           tacticalButton.innerHTML = originalText;
@@ -3129,12 +3146,12 @@
             xeroInput.classList.add('form-input--success');
             setTimeout(() => xeroInput.classList.remove('form-input--success'), 2000);
           } else {
-            alert('Xero contact ID not found. Please ensure the company name matches exactly in Xero.');
+            window.MyPortalUI.notify('Xero contact ID not found. Please ensure the company name matches exactly in Xero.');
           }
         } catch (error) {
           console.error('Failed to lookup Xero contact ID:', error);
           const message = error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         } finally {
           xeroButton.disabled = false;
           xeroButton.innerHTML = originalText;
@@ -3178,7 +3195,7 @@
           refreshCreateOffboardedStaffVisibility(sites);
 
           if (!sites.length) {
-            alert('No SharePoint sites were found for this Microsoft 365 tenant.');
+            window.MyPortalUI.notify('No SharePoint sites were found for this Microsoft 365 tenant.');
           } else {
             onedriveSitesSelect.classList.add('form-input--success');
             setTimeout(() => onedriveSitesSelect.classList.remove('form-input--success'), 2000);
@@ -3190,7 +3207,7 @@
             onedriveSitesError.textContent = `Unable to load SharePoint sites: ${message}`;
             onedriveSitesError.hidden = false;
           } else {
-            alert(message);
+            window.MyPortalUI.notify(message);
           }
         } finally {
           onedriveSitesButton.disabled = false;
@@ -3217,7 +3234,7 @@
             addOneDriveSiteOption(result.site, { select: true });
             refreshCreateOffboardedStaffVisibility([result.site]);
           }
-          alert(result?.status === 'exists' ? 'Offboarded Staff already exists and has been selected.' : 'Offboarded Staff was created and selected.');
+          window.MyPortalUI.notify(result?.status === 'exists' ? 'Offboarded Staff already exists and has been selected.' : 'Offboarded Staff was created and selected.', 'success');
         } catch (error) {
           console.error('Failed to create Offboarded Staff site:', error);
           const message = error instanceof Error ? error.message : 'Failed to create Offboarded Staff site. Please try again.';
@@ -3225,7 +3242,7 @@
             onedriveSitesError.textContent = `Unable to create Offboarded Staff site: ${message}`;
             onedriveSitesError.hidden = false;
           } else {
-            alert(message);
+            window.MyPortalUI.notify(message);
           }
         } finally {
           createOffboardedStaffSiteButton.disabled = false;
@@ -3251,12 +3268,12 @@
             huduInput.classList.add('form-input--success');
             setTimeout(() => huduInput.classList.remove('form-input--success'), 2000);
           } else {
-            alert('Hudu company ID not found. Please ensure the company name matches exactly in Hudu.');
+            window.MyPortalUI.notify('Hudu company ID not found. Please ensure the company name matches exactly in Hudu.');
           }
         } catch (error) {
           console.error('Failed to lookup Hudu company ID:', error);
           const message = error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         } finally {
           huduButton.disabled = false;
           huduButton.innerHTML = originalText;
@@ -3280,12 +3297,12 @@
             huntressInput.classList.add('form-input--success');
             setTimeout(() => huntressInput.classList.remove('form-input--success'), 2000);
           } else {
-            alert('Huntress organisation ID not found. Please ensure the company name matches exactly in Huntress.');
+            window.MyPortalUI.notify('Huntress organisation ID not found. Please ensure the company name matches exactly in Huntress.');
           }
         } catch (error) {
           console.error('Failed to lookup Huntress organisation ID:', error);
           const message = error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         } finally {
           huntressButton.disabled = false;
           huntressButton.innerHTML = originalText;
@@ -3305,11 +3322,11 @@
             huntressSatInput.classList.add('form-input--success');
             setTimeout(() => huntressSatInput.classList.remove('form-input--success'), 2000);
           } else {
-            alert('Huntress SAT account ID not found. Please ensure the company name matches exactly in Managed SAT.');
+            window.MyPortalUI.notify('Huntress SAT account ID not found. Please ensure the company name matches exactly in Managed SAT.');
           }
         } catch (error) {
           console.error('Failed to lookup Huntress SAT account ID:', error);
-          alert(error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.');
+          window.MyPortalUI.notify(error instanceof Error ? error.message : 'Failed to lookup ID. Please try again.');
         } finally {
           huntressSatButton.disabled = false;
           huntressSatButton.innerHTML = originalText;
@@ -3405,7 +3422,7 @@
         } catch (error) {
           console.error('Failed to delete company:', error);
           const message = error instanceof Error ? error.message : 'Failed to delete company. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     });
@@ -3438,7 +3455,7 @@
         } catch (error) {
           console.error('Failed to archive company:', error);
           const message = error instanceof Error ? error.message : 'Failed to archive company. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     });
@@ -3471,7 +3488,7 @@
         } catch (error) {
           console.error('Failed to unarchive company:', error);
           const message = error instanceof Error ? error.message : 'Failed to unarchive company. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     });
@@ -3499,7 +3516,7 @@
         } catch (error) {
           console.error('Failed to delete order:', error);
           const message = error instanceof Error ? error.message : 'Failed to delete order. Please try again.';
-          alert(message);
+          window.MyPortalUI.notify(message);
         }
       });
     });
@@ -3545,14 +3562,14 @@
             selectElement.value = currentSelection;
           }
 
-          alert(`Loaded ${data.tenants.length} Xero organization(s). Please select one and save.`);
+          window.MyPortalUI.notify(`Loaded ${data.tenants.length} Xero organization(s). Please select one and save.`, 'success');
         } else {
-          alert('No Xero organizations found. Please check your credentials.');
+          window.MyPortalUI.notify('No Xero organizations found. Please check your credentials.');
         }
       } catch (error) {
         console.error('Failed to load Xero tenants:', error);
         const message = error instanceof Error ? error.message : 'Failed to load Xero tenants. Please check your credentials.';
-        alert(message);
+        window.MyPortalUI.notify(message);
       } finally {
         loadButton.disabled = false;
         loadButton.removeAttribute('aria-busy');
