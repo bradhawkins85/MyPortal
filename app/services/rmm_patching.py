@@ -395,6 +395,9 @@ async def job_is_current(agent: Mapping[str, Any], job: Mapping[str, Any]) -> bo
             return chosen_updates_current(agent, config)
         if "manual_apps" in config:
             return manual_apps_current(agent, config)
+        if "manual_vulnerability" in config:
+            from app.services import rmm_vulnerability_patching
+            return await rmm_vulnerability_patching.update_is_current(agent, config)
         if "manual_upgrade" in config:
             from app.services import rmm_software_updates
             from app.services.chocolatey_catalog import CatalogUnavailable

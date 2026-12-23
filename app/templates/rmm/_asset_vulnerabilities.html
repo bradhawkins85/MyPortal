@@ -10,7 +10,7 @@
   </header>
   <div class="ce-section__body">
     {% if vu.groups %}
-      <ul class="vuln-list">{% for group in vu.groups %}{{ vuln_ui.software_card(group, vu.severity_labels, show_devices=false, show_actions=false) }}{% endfor %}</ul>
+      <ul class="vuln-list">{% for group in vu.groups %}{{ vuln_ui.software_card(group, vu.severity_labels, csrf_token=csrf_token, show_devices=false, show_actions=false, can_patch=rmm.can_run, update_asset_id=asset.id if rmm.can_run else none, update_problem=vu.update_problem) }}{% endfor %}</ul>
     {% else %}
       <p class="text-muted">No known vulnerabilities in this device's mapped software. Windows and Office updates are listed under Windows updates.</p>
     {% endif %}
