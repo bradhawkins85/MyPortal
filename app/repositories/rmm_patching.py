@@ -9,12 +9,13 @@ from app.core.database import db
 
 def decode(row: dict[str, Any]) -> dict[str, Any]:
     result = dict(row)
-    for column, key, default in (("settings_json", "settings", {}), ("target_rules_json", "target_rules", None)):
+    for column, key, default in (("settings_json", "settings", {}), ("target_rules_json", "target_rules", None),
+                                 ("scripts_json", "scripts", None)):
         raw = result.pop(column, None)
         try:
             result[key] = json.loads(raw) if isinstance(raw, str) else raw
         except (ValueError, TypeError, RecursionError):
-            result[key] = {}  # invalid rules never become unrestricted
+            result[key] = {}  # invalid rules never become unrestricted, nor scripts skipped
         if raw is None:
             result[key] = default
     result["is_enabled"] = bool(result.get("is_enabled"))
@@ -38,23 +39,24 @@ async def get_policy(policy_id: int) -> dict[str, Any] | None:
 
 async def save(policy_id: int | None, values: dict[str, Any]) -> int:
     columns = ("name", "company_id", "kind", "package_id", "settings_json", "target_rules_json", "cron",
-               "timezone", "is_enabled", "next_run_at", "updated_by_user_id")
+               "timezone", "is_enabled", "next_run_at", "updated_by_user_id", "scripts_json")
     # The literal SQL below must keep the same column order as ``columns``.
     data = {**values, "settings_json": json.dumps(values["settings"]),
-            "target_rules_json": json.dumps(values["target_rules"]) if values["target_rules"] is not None else None}
+            "target_rules_json": json.dumps(values["target_rules"]) if values["target_rules"] is not None else None,
+            "scripts_json": json.dumps(values["scripts"]) if values.get("scripts") else None}
     params = tuple(data[column] for column in columns)
     if policy_id is not None:
         await db.execute(
             "UPDATE rmm_patch_policies SET name = %s, company_id = %s, kind = %s, package_id = %s, "
             "settings_json = %s, target_rules_json = %s, cron = %s, timezone = %s, is_enabled = %s, "
-            "next_run_at = %s, updated_by_user_id = %s, revision = revision + 1, updated_at = %s "
+            "next_run_at = %s, updated_by_user_id = %s, scripts_json = %s, revision = revision + 1, updated_at = %s "
             "WHERE id = %s",
             (*params, datetime.now(timezone.utc).replace(tzinfo=None), policy_id))
         return policy_id
     return await db.execute_returning_lastrowid(
         "INSERT INTO rmm_patch_policies (name, company_id, kind, package_id, settings_json, "
-        "target_rules_json, cron, timezone, is_enabled, next_run_at, updated_by_user_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", params)
+        "target_rules_json, cron, timezone, is_enabled, next_run_at, updated_by_user_id, scripts_json) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", params)
 
 
 async def delete(policy_id: int) -> None:

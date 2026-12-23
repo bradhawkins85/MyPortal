@@ -25,8 +25,8 @@ from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.repositories import rmm_automation as agents_repo, rmm_patching as repo
-from app.services import (audit, rmm_patching as patching, rmm_automation, rmm_patch_overview, rmm_targeting,
-                          rmm_vulnerability_patching)
+from app.services import (audit, rmm_patching as patching, rmm_automation, rmm_patch_overview, rmm_patch_scripts,
+                          rmm_scripts, rmm_targeting, rmm_vulnerability_patching)
 from app.repositories import rmm_targeting as targeting_repo
 from .check_routes import TargetingPreviewRequest
 from app.services.rmm_scripts import RunRequestError
@@ -139,6 +139,7 @@ async def render(request, context, editing=None, errors=None, view="company"):
     for policy in policies:
         policy["can_edit"] = can_edit and (policy["company_id"] is not None or bool(user.get("is_super_admin")))
         window = int((policy.get("settings") or {}).get("deployment_window_minutes") or 0)
+        policy["scripts_summary"] = rmm_patch_scripts.summary(policy.get("scripts"))
         policy["deployment_window_label"] = patching.window_label(window) if window else ""
     from app.repositories import rmm_windows_updates as updates_repo
     from app.services import rmm_windows_updates
@@ -146,14 +147,22 @@ async def render(request, context, editing=None, errors=None, view="company"):
     blocks = [rmm_windows_updates.describe_block(rule, can_edit=can_edit, is_super_admin=bool(user.get("is_super_admin")))
               for rule in await updates_repo.list_company_blocks(company_id)]
     store_apps = []
+    script_context = {}
     if editing:
+        script_context = {
+            "script_states": await rmm_patch_scripts.form_state(
+                editing.get("scripts"), posted=editing if errors else None, copied=bool(editing.get("duplicate_of"))),
+            "script_choices": await rmm_patch_scripts.choices(company_id),
+            "script_variables": await rmm_scripts.available_variables(),
+            "script_failure_modes": rmm_patch_scripts.FAILURE_MODES,
+            "script_max_minutes": rmm_patch_scripts.MAX_TIMEOUT_MINUTES}
         from app.repositories import rmm_inventory as inventory_repo
         store_apps = await inventory_repo.list_store_apps(None if user.get("is_super_admin") else company_id)
     response = await _assets_routes()._main()._render_template("rmm/patching.html", request, user,
         extra={"title": "Patch management", "company": company, "policies": policies, "can_edit": can_edit,
                "can_manage_sources": can_manage_sources,
                "is_super_admin": bool(user.get("is_super_admin")), "editing": editing, "errors": errors or {},
-               "blocks": blocks, "fleet": fleet, "view": view, "can_view_all": scope.can_view_all,
+               "blocks": blocks, "fleet": fleet, **script_context, "view": view, "can_view_all": scope.can_view_all,
                "can_act": can_act,
                "reboot_modes": rmm_windows_updates.REBOOT_MODES,
                "default_reboot_delay": rmm_windows_updates.DEFAULT_REBOOT_DELAY_MINUTES,
@@ -202,20 +211,36 @@ async def page(request: Request, policy: int | None = Query(None, ge=1), new: bo
     return await render(request, context, editing, view=view)
 
 
+async def validated(payload, company_id, is_super_admin, saved_scripts):
+    """The policy from its form, reporting problems with its settings and its scripts together."""
+    errors, values, scripts = {}, {}, None
+    try:
+        values = patching.validate(payload, company_id, is_super_admin)
+    except RunRequestError as exc:
+        errors.update(exc.errors)
+    try:
+        scripts = await rmm_patch_scripts.parse(
+            payload, company_id=None if payload.get("scope") == "global" else company_id, existing=saved_scripts)
+    except RunRequestError as exc:
+        errors.update(exc.errors)
+    if errors:
+        raise RunRequestError(errors)
+    return {**values, "scripts": scripts}
+
+
 async def save(request, policy_id):
     context = await _context(request, write=True)
     if isinstance(context, RedirectResponse):
         return context
     user, _, company_id, _ = context
-    if policy_id:
-        await editable(policy_id, company_id, user)
+    existing = await editable(policy_id, company_id, user) if policy_id else {}
     form = await request.form()
     payload = {**dict(form), "categories": form.getlist("categories")}
     try:
-        values = patching.validate(payload, company_id, bool(user.get("is_super_admin")))
+        values = await validated(payload, company_id, bool(user.get("is_super_admin")), existing.get("scripts"))
         saved_id = await repo.save(policy_id, {**values, "updated_by_user_id": user.get("id")})
     except RunRequestError as exc:
-        posted = {**patching.DEFAULTS, **payload, "id": policy_id,
+        posted = {**patching.DEFAULTS, **payload, "id": policy_id, "scripts": existing.get("scripts"),
                   "is_enabled": patching.flag(payload.get("is_enabled")),
                   **{key: patching.flag(payload.get(key))
                      for key in ("install_missing", "ignore_pending_reboots", "ignore_checksums")}}
@@ -225,7 +250,8 @@ async def save(request, policy_id):
             posted["target_rules"] = None
         return await render(request, context, posted, exc.errors)
     await audit.record(action="rmm.patch.save", request=request, user_id=user.get("id"),
-        entity_type="rmm_patch_policy", entity_id=saved_id, metadata=values)
+        entity_type="rmm_patch_policy", entity_id=saved_id,
+        metadata={**values, "scripts": rmm_patch_scripts.summary(values["scripts"])})
     return flash_redirect(PATH, "Patch policy saved.", "success")
 
 

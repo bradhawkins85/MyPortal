@@ -405,7 +405,7 @@ runs and the devices with the RMM agent. Choose a script to see, on the right:
   (sensitive defaults are hidden) and help text.
 - **Usage and recent runs**: everywhere the script is linked to run (schedules, onboarding
   steps, checks — as the test or as a failure action — event log rules, script result rules
-  that run it as the follow-up, ticket automations, tray menu items, health check fixes and
+  that run it as the follow-up, patch policies, ticket automations, tray menu items, health check fixes and
   remote control activation), each with its scope, whether it is on and a link to edit it;
   how many times it ran in the last 90 days and when it last ran; and its latest runs.
   Super admins see every company's links and runs (with a Company column); technicians see
