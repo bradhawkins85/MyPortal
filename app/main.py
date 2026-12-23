@@ -13556,6 +13556,7 @@ async def admin_feature_packs_page(
         "title": "Feature packs",
         "packs": packs,
         "plugins": plugins,
+        "plugin_signature_required": bool(settings.plugin_trusted_keys.strip()),
         "core_components": core_components,
     }
     return await _render_template(

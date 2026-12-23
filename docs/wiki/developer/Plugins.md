@@ -50,6 +50,11 @@ Enable/disable state is persisted in `plugin_registry`.
 
 ## Install flows
 
+Installing a plugin asks for the administrator's current password, because a plugin runs with the portal's own
+privileges. Every install, enable and disable is recorded in the audit log (`plugin.install`, `plugin.enable`,
+`plugin.disable`); ZIP installs include the file's SHA-256 hash. An administrator with no portal password, for
+example one who only uses Microsoft sign-in, must set one or put the plugin in `PLUGIN_DIRS` on the server.
+
 ### Install from directory
 
 Provide an absolute path to a plugin package directory containing `__init__.py`.
@@ -58,7 +63,29 @@ Provide an absolute path to a plugin package directory containing `__init__.py`.
 
 Upload a zip containing one or more top-level plugin package directories.
 Zip extraction rejects unsafe paths containing `../` or absolute paths.
-Zip installs are additionally capped at 2000 members, 10 MB per file, and 50 MB total uncompressed size.
+Zip installs are additionally capped at a 20 MB upload, 2000 members, 10 MB per file, and 50 MB total uncompressed size.
+
+### Allow only signed plugins
+
+Set `PLUGIN_TRUSTED_KEYS` to accept only ZIP files signed by keys you trust. Directory installs are then turned off.
+We recommend this for production, because a stolen administrator session is then not enough to run new code.
+
+1. On a computer other than the portal server, create a signing key. The command prints the public key:
+
+   ```bash
+   python scripts/sign_plugin.py new-key plugin-signing.key
+   ```
+
+2. Add the public key to `PLUGIN_TRUSTED_KEYS` in `.env` and restart the portal. Separate several keys with commas.
+3. Sign each release:
+
+   ```bash
+   python scripts/sign_plugin.py sign plugin-signing.key my-plugin.zip
+   ```
+
+4. When installing, paste the contents of `my-plugin.zip.sig` into **Signature**.
+
+Plugins already in `PLUGIN_DIRS` are not checked. Anyone who can write to that folder on the server can add one.
 
 ## Writing your first plugin
 

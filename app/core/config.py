@@ -617,6 +617,15 @@ class Settings(BaseSettings):
             "discovered and loaded."
         ),
     )
+    plugin_trusted_keys: str = Field(
+        default="",
+        validation_alias="PLUGIN_TRUSTED_KEYS",
+        description=(
+            "Comma-separated base64 Ed25519 public keys. When set, only plugin "
+            "ZIP files signed by one of them can be installed. Create keys and "
+            "signatures with ``scripts/sign_plugin.py``."
+        ),
+    )
     enable_auto_refresh: bool = Field(
         default=False, validation_alias="ENABLE_AUTO_REFRESH"
     )

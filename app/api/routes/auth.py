@@ -469,7 +469,7 @@ def _get_passkey_credential_id(credential: dict[str, Any]) -> str:
     return credential_id.strip()
 
 
-async def _require_password_reauthentication(
+async def require_password_reauthentication(
     request: Request, current_user: dict[str, Any], current_password: str
 ) -> None:
     """Check the signed-in user's password again before a sensitive change.
@@ -1298,7 +1298,7 @@ async def change_password(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> PasswordResetStatus:
-    await _require_password_reauthentication(request, current_user, payload.current_password)
+    await require_password_reauthentication(request, current_user, payload.current_password)
 
     if payload.current_password == payload.new_password:
         raise HTTPException(
@@ -1383,7 +1383,7 @@ async def verify_totp(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pending TOTP secret")
 
     if await auth_repo.user_has_totp_authenticator(int(current_user["id"])):
-        await _require_password_reauthentication(request, current_user, payload.current_password or "")
+        await require_password_reauthentication(request, current_user, payload.current_password or "")
 
     enrolment_step = _matching_totp_step(secret, payload.code, None)
     if enrolment_step is None:
@@ -1426,7 +1426,7 @@ async def delete_totp(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ) -> Response:
-    await _require_password_reauthentication(request, current_user, payload.current_password)
+    await require_password_reauthentication(request, current_user, payload.current_password)
     if await auth_repo.count_totp_authenticators(current_user["id"]) <= 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1472,7 +1472,7 @@ async def begin_passkey_registration(
     current_user: dict = Depends(get_current_user),
     _: None = Depends(require_database),
 ) -> PasskeyChallengeResponse:
-    await _require_password_reauthentication(request, current_user, payload.current_password)
+    await require_password_reauthentication(request, current_user, payload.current_password)
     handle = await _ensure_passkey_user_handle(current_user)
     existing = await auth_repo.list_passkeys_for_user(int(current_user["id"]))
     try:
@@ -1615,7 +1615,7 @@ async def delete_passkey(
     existing = await auth_repo.get_passkey_by_id(int(current_user["id"]), passkey_id)
     if not existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passkey not found")
-    await _require_password_reauthentication(request, current_user, payload.current_password)
+    await require_password_reauthentication(request, current_user, payload.current_password)
     if await auth_repo.count_passkeys(int(current_user["id"])) <= 1:
         has_fallback = bool(current_user.get("password_hash")) and bool(current_user.get("email"))
         if not has_fallback:
