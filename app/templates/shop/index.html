@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
 {% import "partials/stock_status.html" as stock_helpers %}
+{% from "partials/product_image.html" import thumbnail_url %}
 
 {% set cart_allowed = (can_access_cart | default(false)) %}
 {% if can_access_cart is not defined %}
@@ -159,7 +160,7 @@
           <a class="shop-tile" href="{{ request.url_for('shop_page') }}{{ shop_query(category.id) }}">
             <span class="shop-tile__media">
               {% if category.image_url %}
-                <img src="{{ category.image_url }}" alt="" loading="lazy" />
+                <img src="{{ thumbnail_url(category.image_url) }}" alt="" loading="lazy" />
               {% else %}
                 <span class="shop-tile__placeholder" aria-hidden="true">🗂</span>
               {% endif %}
@@ -207,7 +208,7 @@
                   {% for package_image in product.get('package_images', [])[:4] %}
                     <span class="package-thumb-grid__item" title="{{ package_image.name }}{% if package_image.quantity and package_image.quantity > 1 %} × {{ package_image.quantity }}{% endif %}">
                       {% if package_image.image_url %}
-                        <img src="{{ package_image.image_url }}" alt="" loading="lazy" />
+                        <img src="{{ thumbnail_url(package_image.image_url) }}" alt="" loading="lazy" />
                       {% else %}
                         <span class="package-thumb-grid__placeholder" aria-hidden="true">🛍</span>
                       {% endif %}
@@ -218,7 +219,7 @@
                 </div>
               {% elif product.image_url %}
                 <button type="button" class="link-button" data-product-details="{{ product.id }}" aria-label="View details for {{ product.name }}">
-                  <img src="{{ product.image_url }}" alt="" class="product-thumb" loading="lazy" />
+                  <img src="{{ thumbnail_url(product.image_url) }}" alt="" class="product-thumb" loading="lazy" />
                 </button>
               {% else %}
                 <span class="shop-product-card__placeholder" aria-hidden="true">🛍</span>
@@ -325,7 +326,6 @@
   </div>
 </div>
 
-<script type="application/json" id="shop-products-data">{{ products | tojson }}</script>
 {% endblock %}
 
 {% block scripts %}

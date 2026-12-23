@@ -400,6 +400,7 @@ async def shop_page(
     )
 
     products: list[dict[str, Any]]
+    category_preview_products: list[dict[str, Any]] | None = None
     category_cards: list[dict[str, Any]] = []
     total_count = 0
     showing_category_cards = not show_packages and not show_featured and category_id is None and not effective_search
@@ -509,6 +510,11 @@ async def shop_page(
 
         products.sort(key=lambda entry: str(entry.get("name") or "").lower())
         total_count = len(products)
+    elif showing_category_cards:
+        # The front page lists categories; the catalogue is only read for them.
+        category_preview_products = _prepare_customer_products(await all_products_task)
+        products = category_preview_products
+        total_count = len(products)
     else:
         if show_featured:
             products = _prepare_customer_products(
@@ -557,7 +563,8 @@ async def shop_page(
     products = cast(list[dict[str, Any]], _main()._serialise_for_json(products))
 
     categories = await categories_task
-    category_preview_products = _prepare_customer_products(await all_products_task)
+    if category_preview_products is None:
+        category_preview_products = _prepare_customer_products(await all_products_task)
     available_category_ids = {
         int(product["category_id"])
         for product in category_preview_products

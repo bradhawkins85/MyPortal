@@ -1,0 +1,7 @@
+{
+  "guid": "6d24f6f4-3616-4311-a65d-7c6d6bd47787",
+  "occurred_at": "2026-12-23T00:47Z",
+  "change_type": "Fix",
+  "summary": "The shop now opens much faster over slow or remote connections. Product lists use small pictures instead of the full-size originals, your browser keeps pictures it has already downloaded, and the front page no longer downloads the whole product catalogue in the background.",
+  "content_hash": "86880b9860ba05ac4b37ed1a72b23c55b96d1a8eeb5125b850708911540571e4"
+}

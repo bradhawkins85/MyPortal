@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/product_image.html" import thumbnail_url %}
 {% from "macros/header.html" import page_header_actions %}
 
 {% block header_title %}
@@ -46,7 +47,7 @@
               <tr>
                 <td data-label="Image" class="cart-table__image">
                   {% if item.product_image_url %}
-                    <img src="{{ item.product_image_url }}" alt="" class="product-thumb" loading="lazy" />
+                    <img src="{{ thumbnail_url(item.product_image_url) }}" alt="" class="product-thumb" loading="lazy" />
                   {% else %}
                     <span class="text-muted">—</span>
                   {% endif %}
@@ -306,7 +307,7 @@
           {% for item in upsell_recommendations %}
             <article class="cart-recommendations__item">
               {% if item.image_url %}
-                <img src="{{ item.image_url }}" alt="" class="cart-recommendations__image" loading="lazy" />
+                <img src="{{ thumbnail_url(item.image_url) }}" alt="" class="cart-recommendations__image" loading="lazy" />
               {% endif %}
               <h4 class="cart-recommendations__name">{{ item.name }}</h4>
               <p class="cart-recommendations__price">${{ '%.2f'|format(item.price) }}</p>
@@ -337,7 +338,7 @@
           {% for item in cross_recommendations %}
             <article class="cart-recommendations__item">
               {% if item.image_url %}
-                <img src="{{ item.image_url }}" alt="" class="cart-recommendations__image" loading="lazy" />
+                <img src="{{ thumbnail_url(item.image_url) }}" alt="" class="cart-recommendations__image" loading="lazy" />
               {% endif %}
               <h4 class="cart-recommendations__name">{{ item.name }}</h4>
               <p class="cart-recommendations__price">${{ '%.2f'|format(item.price) }}</p>

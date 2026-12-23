@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/product_image.html" import thumbnail_url %}
 {% from "admin/_shop_workspace.html" import shop_admin_workspace with context %}
 
 {% block header_title %}
@@ -116,7 +117,7 @@
                       aria-label="View larger image for {{ item.product_name or item.sku }}"
                     >
                       <img
-                        src="{{ item.image_url }}"
+                        src="{{ thumbnail_url(item.image_url) }}"
                         alt="{{ item.product_name or item.sku }}"
                         class="table__thumbnail--lg"
                         width="56"

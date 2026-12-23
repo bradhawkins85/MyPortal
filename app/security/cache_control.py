@@ -13,6 +13,10 @@ class CacheControlMiddleware:
     
     When enabled via DISABLE_CACHING environment variable, this middleware adds
     headers to prevent response caching. Static files are exempt from this restriction.
+
+    Under ``private_cache_paths`` a response that marks itself ``private`` keeps
+    its own header: proxies and CDNs must not store it, but the visitor's own
+    browser may.
     """
 
     def __init__(
@@ -20,9 +24,11 @@ class CacheControlMiddleware:
         app: ASGIApp,
         *,
         exempt_paths: Iterable[str] | None = None,
+        private_cache_paths: Iterable[str] | None = None,
     ) -> None:
         self.app = app
         self._exempt_paths = tuple(exempt_paths or ())
+        self._private_cache_paths = tuple(private_cache_paths or ())
         self._settings = get_settings()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -41,6 +47,11 @@ class CacheControlMiddleware:
             if message["type"] == "http.response.start":
                 # Add cache control headers to prevent caching
                 headers = MutableHeaders(scope=message)
+                if path.startswith(self._private_cache_paths) and headers.get(
+                    "cache-control", ""
+                ).startswith("private"):
+                    await send(message)
+                    return
                 headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
                 headers["Pragma"] = "no-cache"
                 headers["Expires"] = "0"
