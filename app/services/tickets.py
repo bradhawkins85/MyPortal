@@ -1353,6 +1353,34 @@ async def _is_closed(status: Any) -> bool:
     )
 
 
+async def find_open_alert_ticket(ticket_ids: Sequence[int], *, company_id: int) -> TicketRecord | None:
+    """Return the first ticket still being worked on, following merges to their target."""
+
+    for ticket_id in ticket_ids:
+        target_id = await tickets_repo.get_merged_target_ticket_id(ticket_id) or ticket_id
+        ticket = await tickets_repo.get_ticket(target_id)
+        if not ticket or ticket.get("company_id") != company_id or ticket.get("merged_into_ticket_id"):
+            continue
+        if str(ticket.get("status") or "").casefold() == "resolved" or await _is_closed(ticket.get("status")):
+            continue
+        return ticket
+    return None
+
+
+async def add_repeat_alert_reply(ticket: Mapping[str, Any], body: str) -> None:
+    """Record a repeated alert as an internal reply on its open ticket."""
+
+    ticket_id = int(ticket["id"])
+    reply = await tickets_repo.create_reply(
+        ticket_id=ticket_id, author_id=None, body=body, is_internal=True,
+    )
+    try:
+        await emit_ticket_updated_event(ticket_id, actor_type="system", reply=reply)
+        await broadcast_ticket_event(action="reply", ticket_id=ticket_id)
+    except Exception as exc:  # noqa: BLE001 - the reply is already saved
+        log_error("Failed to announce a repeated alert reply", ticket_id=ticket_id, error=str(exc))
+
+
 async def emit_ticket_closed_event(
     ticket: Mapping[str, Any] | int,
     *,

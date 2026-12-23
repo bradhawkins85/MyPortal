@@ -1,0 +1,7 @@
+{
+  "guid": "ef9857a0-e3e4-4be1-b7cb-063f95656aa3",
+  "occurred_at": "2026-12-22T23:18Z",
+  "change_type": "Improvement",
+  "summary": "The webhook monitor opens much faster and now lets you search, filter and sort the whole delivery log, a page at a time, instead of only the latest events.",
+  "content_hash": "410c19036a629bb4bfb826cc755bcf16b3067ed20bd764867b63b7f7cfa8adfb"
+}

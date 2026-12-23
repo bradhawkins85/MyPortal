@@ -28,13 +28,13 @@ async def test_the_limiter_goes_back_to_redis_after_an_outage(monkeypatch):
     assert [(await limiter.check("a"))[0] for _ in range(3)] == [True, True, False]
     assert store.await_count == 1
 
-    clock[0] += rate_limiter.REDIS_RETRY_SECONDS + 1
+    clock[0] += rate_limiter._REDIS_RETRY_SECONDS + 1
     assert (await limiter.check("a"))[0] is False
     assert store.await_count == 2
 
     store.side_effect = None
     store.return_value = (True, None)
-    clock[0] += rate_limiter.REDIS_RETRY_SECONDS + 1
+    clock[0] += rate_limiter._REDIS_RETRY_SECONDS + 1
     assert await limiter.check("b") == (True, None)
     assert await limiter.check("b") == (True, None)
     assert store.await_count == 4

@@ -1,0 +1,61 @@
+{#- Popup that translates one conversation entry for the technician.
+    Expects: ticket, ticket_text_languages. Driven by ticket_detail.js. -#}
+<div
+  class="modal"
+  id="ticket-translate-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="ticket-translate-title"
+  aria-describedby="ticket-translate-help"
+  hidden
+  data-ticket-translate-modal
+  data-ticket-id="{{ ticket.id }}"
+>
+  <form class="modal__panel ticket-translate" data-ticket-translate-form novalidate>
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="ticket-translate-title">Translate entry</h2>
+        <p class="form-help" id="ticket-translate-help">Only you see the translation. The entry on the ticket is not changed.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close translation">&times;</button>
+    </header>
+    <div class="modal__body ticket-translate__body">
+      <div class="ticket-translate__columns">
+        <div class="form-field">
+          <label class="form-label" for="ticket-translate-from">From</label>
+          <select class="form-input" id="ticket-translate-from" data-ticket-translate-from>
+            <option value="auto" selected>Detect language</option>
+            {% for key, language in (ticket_text_languages or {}).items() %}
+              <option value="{{ key }}">{{ language }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="ticket-translate-to">To</label>
+          <select class="form-input" id="ticket-translate-to" data-ticket-translate-to>
+            {% for key, language in (ticket_text_languages or {}).items() %}
+              <option value="{{ key }}"{% if key == 'en' %} selected{% endif %}>{{ language }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="ticket-translate-original">Original</label>
+          <textarea class="form-input ticket-translate__text" id="ticket-translate-original" dir="auto" rows="10" readonly data-ticket-translate-original></textarea>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="ticket-translate-result">Translation</label>
+          <textarea class="form-input ticket-translate__text" id="ticket-translate-result" dir="auto" rows="10" readonly placeholder="Choose the languages, then select Translate." data-ticket-translate-result></textarea>
+        </div>
+      </div>
+      <p class="form-help" role="status" aria-live="polite" data-ticket-translate-status></p>
+      <p class="form-help form-help--error" role="alert" data-ticket-translate-error hidden></p>
+    </div>
+    <footer class="modal__footer scf-editor__footer">
+      <button type="button" class="button button--ghost" data-ticket-translate-copy disabled>Copy</button>
+      <button type="button" class="button button--ghost" data-ticket-translate-insert disabled>Add to reply</button>
+      <span class="scf-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+      <button type="submit" class="button button--primary" data-ticket-translate-submit>Translate</button>
+    </footer>
+  </form>
+</div>

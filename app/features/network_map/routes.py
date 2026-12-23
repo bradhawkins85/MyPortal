@@ -84,12 +84,8 @@ def _safe_filename(company: dict[str, Any] | None, extension: str) -> str:
     return f"network-map-{name or 'company'}-{datetime.now(timezone.utc):%Y%m%d}.{extension}"
 
 
-def _type_filter_groups(all_nodes: dict[str, Any]) -> list[dict[str, Any]]:
+def _type_filter_groups(counts: dict[str, int]) -> list[dict[str, Any]]:
     """Catalogue groups for the device type filter, with how many of each exist."""
-    counts: dict[str, int] = {}
-    for node in all_nodes.values():
-        if node.kind in {"asset", "item"}:
-            counts[node.type_key] = counts.get(node.type_key, 0) + 1
     groups = []
     for group in asset_types.grouped():
         types = [{"key": item.key, "label": item.label, "icon": item.icon, "count": counts.get(item.key, 0)}
@@ -128,7 +124,6 @@ async def network_map_page(request: Request):
     user, _membership, company, company_id, can_edit = context
     options = network_map.MapOptions.from_params(request.query_params)
     graph, overview, extra = await _graph(company_id, options)
-    everything = network_map.build_graph(overview, extra, network_map.MapOptions(include_unlinked=True, hide_unlinked=False))
     title = "Network map"
     svg = network_map.render_svg(
         graph, title=title, subtitle=network_map.subtitle((company or {}).get("name"), options),
@@ -145,7 +140,7 @@ async def network_map_page(request: Request):
             "options": options, "options_query": query,
             "detail_levels": network_map.DETAIL_LEVELS,
             "layouts": network_map.LAYOUTS,
-            "type_groups": _type_filter_groups(everything.nodes),
+            "type_groups": _type_filter_groups(graph.type_counts),
             "sites": network_map.site_names(overview, extra),
             "node_count": sum(1 for node in graph.nodes.values() if node.kind in {"asset", "item"}),
             "link_count": len(graph.edges),
@@ -230,14 +225,13 @@ async def export_pdf(request: Request):
         identification=identification,
     )
     try:
-        from weasyprint import HTML  # type: ignore
-        from app.services.pdf_rendering import pdf_url_fetcher
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - depends on system packages
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="PDF export requires WeasyPrint and its native dependencies.",
         ) from exc
-    pdf_bytes = await asyncio.to_thread(lambda: HTML(string=html, url_fetcher=pdf_url_fetcher()).write_pdf())
+    pdf_bytes = await render_pdf(html)
     await audit_service.record(action="network_map.export", request=request, entity_type="network_map",
                                user_id=int(user["id"]) if user.get("id") else None,
                                after={"company_id": company_id, "format": "pdf", "detail": options.detail})

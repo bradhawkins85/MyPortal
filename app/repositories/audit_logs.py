@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from collections.abc import Iterable
 from typing import Any
 
 from app.core.database import db
+
+_ENTITY_BATCH = 500
 
 
 async def create_audit_log(
@@ -118,6 +121,40 @@ async def list_audit_logs(
     return [_normalise(row) for row in rows]
 
 
+async def list_recent_by_entity(
+    entity_type: str, entity_ids: Iterable[int], *, per_entity: int = 50
+) -> dict[int, list[dict[str, Any]]]:
+    """Return the newest entries for each record, newest first, keyed by record id."""
+    identifiers = sorted({int(entity_id) for entity_id in entity_ids})
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for start in range(0, len(identifiers), _ENTITY_BATCH):
+        batch = identifiers[start:start + _ENTITY_BATCH]
+        placeholders = ", ".join(["%s"] * len(batch))
+        rows = await db.fetch_all(
+            """
+            SELECT recent.*, u.email AS user_email
+            FROM (
+                SELECT al.*, ROW_NUMBER() OVER (
+                    PARTITION BY al.entity_id ORDER BY al.created_at DESC, al.id DESC
+                ) AS entry_position
+                FROM audit_logs AS al
+                WHERE al.entity_type = %s AND al.entity_id IN ("""  # nosec B608
+            + placeholders
+            + """)
+            ) AS recent
+            LEFT JOIN users AS u ON u.id = recent.user_id
+            WHERE recent.entry_position <= %s
+            ORDER BY recent.created_at DESC, recent.id DESC
+            """,
+            (entity_type, *batch, int(per_entity)),
+        )
+        for row in rows:
+            entry = _normalise(row)
+            entry.pop("entry_position", None)
+            grouped.setdefault(int(entry["entity_id"]), []).append(entry)
+    return grouped
+
+
 async def count_audit_logs(
     *,
     entity_type: str | None = None,
@@ -167,7 +204,9 @@ async def count_audit_logs(
         params.append(until)
     if search:
         clauses.append(
-            "(al.action LIKE %s OR al.entity_type LIKE %s OR u.email LIKE %s OR iu.email LIKE %s)"
+            "(al.action LIKE %s OR al.entity_type LIKE %s"
+            " OR al.user_id IN (SELECT u.id FROM users AS u WHERE u.email LIKE %s)"
+            " OR al.impersonator_user_id IN (SELECT iu.id FROM users AS iu WHERE iu.email LIKE %s))"
         )
         like_value = f"%{search}%"
         params.extend([like_value, like_value, like_value, like_value])
@@ -176,8 +215,6 @@ async def count_audit_logs(
         """
         SELECT COUNT(*) AS total
         FROM audit_logs AS al
-        LEFT JOIN users AS u ON u.id = al.user_id
-        LEFT JOIN users AS iu ON iu.id = al.impersonator_user_id
         """  # nosec B608
         + where,
         tuple(params),

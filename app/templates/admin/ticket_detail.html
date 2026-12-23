@@ -1487,11 +1487,15 @@
         </div>
 
         <div class="management__column management__column--activity">
+          {% set ai_writer = ticket_suggest_reply_available and module_enabled.get('ollama', false) %}
           <details class="card card--panel card-collapsible ticket-reply-composer" open>
             <summary class="card__header card__header--collapsible">
               <div class="card__title-group">
                 <h2 class="card__title">Add a reply</h2>
                 <button type="button" class="button button--secondary button--small" data-canned-responses-open>Use canned response</button>
+                {% if ai_writer %}
+                  <button type="button" class="button button--secondary button--small" data-ticket-ai-writer-open aria-haspopup="dialog" aria-controls="ticket-ai-writer-modal">Write with AI</button>
+                {% endif %}
                 <button type="button" class="button button--secondary button--small" data-ticket-reply-cache-load data-ticket-reply-cache-target="ticket-reply-form" hidden>Load Previous Reply</button>
               </div>
               <div class="card__collapsible-meta">
@@ -1499,46 +1503,6 @@
               </div>
             </summary>
             <div class="card-collapsible__content">
-            {% set ai_writer = ticket_suggest_reply_available and module_enabled.get('ollama', false) %}
-            {% if ai_writer %}
-              <div class="ticket-ai-writer" role="group" aria-label="Write with AI" data-ticket-ai-writer data-ticket-id="{{ ticket.id }}">
-                <label class="ticket-ai-writer__field">
-                  <span class="form-label">What should the reply do?</span>
-                  <select class="form-input" data-ticket-reply-kind>
-                    {% for key, kind in (ticket_reply_kinds or {}).items() %}
-                      <option value="{{ key }}">{{ kind[0] }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <label class="ticket-ai-writer__field">
-                  <span class="form-label">Tone</span>
-                  <select class="form-input" data-ticket-reply-tone>
-                    {% for key, tone in (ticket_reply_tones or {}).items() %}
-                      <option value="{{ key }}">{{ tone[0] }}</option>
-                    {% endfor %}
-                  </select>
-                </label>
-                <button type="button" class="button button--secondary button--small" data-ticket-suggest-reply data-ticket-id="{{ ticket.id }}">Draft reply</button>
-                <details class="ticket-ai-writer__menu" data-floating-menu>
-                  <summary class="button button--ghost button--small">Improve my text <span aria-hidden="true">▾</span></summary>
-                  <div class="ticket-ai-writer__panel" data-floating-menu-panel>
-                    {% for key, change in (ticket_text_changes or {}).items() if key != 'translate' %}
-                      <button type="button" class="button button--ghost button--small" data-ticket-rewrite="{{ key }}">{{ change[0] }}</button>
-                    {% endfor %}
-                    <label class="ticket-ai-writer__field">
-                      <span class="form-label">Translate into</span>
-                      <select class="form-input" data-ticket-rewrite-language>
-                        {% for key, language in (ticket_text_languages or {}).items() %}
-                          <option value="{{ key }}">{{ language }}</option>
-                        {% endfor %}
-                      </select>
-                    </label>
-                    <button type="button" class="button button--secondary button--small" data-ticket-rewrite="translate">Translate</button>
-                  </div>
-                </details>
-                <button type="button" class="button button--ghost button--small" data-ticket-rewrite-undo hidden>Undo</button>
-              </div>
-            {% endif %}
             <form
               id="ticket-reply-form"
               action="/admin/tickets/{{ ticket.id }}/replies"
@@ -1577,15 +1541,6 @@
                     {% endfor %}
                   </ul>
                   Remove the watcher, untick the recipient below or change the requester before sending.
-                </div>
-              {% endif %}
-              {% if ai_writer %}
-                <div class="ticket-reply-suggestion" data-ticket-suggest-reply-panel hidden>
-                  <p class="ticket-reply-suggestion__status" role="status" aria-live="polite" data-ticket-suggest-reply-status></p>
-                  <div data-ticket-suggest-reply-sources hidden>
-                    <p class="text-muted">AI draft inserted below. Check it before sending. It is based on:</p>
-                    <ul class="ticket-reply-suggestion__sources" data-ticket-suggest-reply-source-list></ul>
-                  </div>
                 </div>
               {% endif %}
               <div class="ticket-reply-context" aria-label="Reply delivery details">
@@ -1850,12 +1805,6 @@
                 </div>
               </div>
             </form>
-            {% if ai_writer %}
-              {# Outside the reply form (forms can't nest); ticket_detail.js reveals it with the draft's id. #}
-              <div class="ticket-reply-suggestion__rating" data-ticket-suggest-reply-rating hidden>
-                {{ ai_rating("pending", label="Suggested reply", csrf_token=csrf_token) }}
-              </div>
-            {% endif %}
             <dialog class="ticket-page-clock-dialog" data-ticket-page-clock-dialog aria-labelledby="ticket-page-clock-history-title">
               <div class="ticket-page-clock-dialog__header">
                 <h3 id="ticket-page-clock-history-title">Ticket clock history</h3>
@@ -2101,7 +2050,7 @@
                               {% if ticket_ai_opted_out %}disabled aria-disabled="true"{% endif %}
                             ><span aria-hidden="true">🤖</span></button>
                             {% endif %}
-                            {% with history_view='admin', show_time_actions=True, show_resolution_actions=True %}
+                            {% with history_view='admin', show_time_actions=True, show_resolution_actions=True, show_translate=ai_writer %}
                               {% include "tickets/_history_entry_menu.html" %}
                             {% endwith %}
                           </div>
@@ -2140,10 +2089,6 @@
                           >
                             Expand message
                           </button>
-                          {% if reply_kind == 'customer' and ai_writer %}
-                            <button type="button" class="button button--ghost button--small" data-reply-translate>Translate to English</button>
-                            <div class="timeline__translation" role="status" aria-live="polite" data-reply-translation hidden></div>
-                          {% endif %}
                           {% if reply.attachments %}
                           <ul class="timeline__attachments" data-reply-attachments aria-label="Attachments">
                             {% for a in reply.attachments %}
@@ -2537,6 +2482,10 @@
     </div>
   </div>
 
+  {% if ai_writer %}
+    {% include "tickets/_ai_writer_modal.html" %}
+    {% include "tickets/_translate_modal.html" %}
+  {% endif %}
   {% include "tickets/_email_recipients_modal.html" %}
 {% endblock %}
 

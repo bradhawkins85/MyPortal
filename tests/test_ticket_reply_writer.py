@@ -92,6 +92,43 @@ async def test_text_can_be_rewritten_and_translated(model):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("answer_text, detected, text", [
+    ("Detected language: French\n\nHello\n\nThanks", "French", "Hello\n\nThanks"),
+    ("**Detected language:** Chinese (Simplified)\nHello", "Chinese (Simplified)", "Hello"),
+    ("Hello", "", "Hello"),
+])
+async def test_the_language_is_detected_when_not_chosen(model, answer_text, detected, text):
+    calls, answer = model
+    answer["text"] = answer_text
+    result = await ticket_writing.rewrite(TICKET, "Bonjour", "translate", language="en", source="auto")
+    assert "Detected language" in calls[0]["prompt"]
+    assert (result["detected_language"], result["text"]) == (detected, text)
+
+
+@pytest.mark.anyio
+async def test_an_answer_with_only_the_detected_language_is_a_failure(model):
+    model[1]["text"] = "Detected language: French"
+    with pytest.raises(ticket_writing.WritingError):
+        await ticket_writing.rewrite(TICKET, "Bonjour", "translate", language="en", source="auto")
+
+
+@pytest.mark.anyio
+async def test_a_chosen_source_language_is_given_to_the_model(model):
+    calls, _ = model
+    await ticket_writing.rewrite(TICKET, "Bonjour", "translate", language="en", source="fr")
+    assert "written in French" in calls[0]["prompt"]
+    assert "Detected language" not in calls[0]["prompt"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", ["xx", "en"])
+async def test_bad_source_languages_never_reach_the_model(model, source):
+    with pytest.raises(ticket_writing.WritingError):
+        await ticket_writing.rewrite(TICKET, "Bonjour", "translate", language="en", source=source)
+    assert model[0] == []
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("text, change, language", [
     ("", "simplify", ""), ("Hi", "delete everything", ""), ("Hi", "translate", "xx"), ("x" * 9001, "simplify", ""),
 ])
@@ -121,12 +158,12 @@ def signed_in(monkeypatch):
 
 @pytest.mark.anyio
 async def test_a_message_is_translated_only_from_its_own_ticket(model, signed_in, monkeypatch):
-    model[1]["text"] = "It says error 809"
+    model[1]["text"] = "Detected language: French\n\nIt says error 809"
     get_reply = AsyncMock(return_value={**REPLIES[0], "ticket_id": 10})
     monkeypatch.setattr(admin_routes.tickets_repo, "get_reply_by_id", get_reply)
     response = await admin_routes.admin_translate_ticket_reply(
         10, 1, signed_in, admin_routes.TranslateRequest(language="en"))
-    assert json.loads(response.body)["text"] == "It says error 809"
+    assert json.loads(response.body) == {"text": "It says error 809", "detected_language": "French"}
     get_reply.return_value = {**REPLIES[0], "ticket_id": 11}
     with pytest.raises(HTTPException) as caught:
         await admin_routes.admin_translate_ticket_reply(10, 1, signed_in, admin_routes.TranslateRequest(language="en"))
@@ -137,7 +174,12 @@ def test_the_page_offers_the_writer_without_a_known_fix():
     main = Path("app/main.py").read_text(encoding="utf-8")
     line = main[main.index('"ticket_suggest_reply_available"'):][:200]
     assert "DIRECT_MATCH" not in line
-    template = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
-    for hook in ("data-ticket-reply-kind", "data-ticket-reply-tone", "data-ticket-rewrite", "data-reply-translate"):
-        assert hook in template
-        assert hook in Path("app/static/js/ticket_detail.js").read_text(encoding="utf-8")
+    page = Path("app/templates/admin/ticket_detail.html").read_text(encoding="utf-8")
+    popup = Path("app/templates/tickets/_ai_writer_modal.html").read_text(encoding="utf-8")
+    script = Path("app/static/js/ticket_detail.js").read_text(encoding="utf-8")
+    canned = page.index("data-canned-responses-open")
+    assert "data-ticket-ai-writer-open" in page[canned:canned + 400]
+    assert "tickets/_ai_writer_modal.html" in page
+    for hook in ("data-ticket-ai-task", "data-ticket-reply-tone", "data-ticket-rewrite-language",
+                 "data-ticket-ai-accept", "data-ticket-ai-decline"):
+        assert hook in popup and hook in script

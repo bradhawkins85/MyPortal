@@ -1,0 +1,7 @@
+{
+  "guid": "01865efa-f60d-4ce7-b637-1ee3634d70f8",
+  "occurred_at": "2026-12-22T23:38Z",
+  "change_type": "Security",
+  "summary": "Restricted staff custom fields are no longer included in the Staff page's source for people who aren't allowed to see them.",
+  "content_hash": "309407996c531429a1ad3050601946610bf6f6769e2506a773f18af41da8747c"
+}

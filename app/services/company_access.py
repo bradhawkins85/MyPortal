@@ -68,7 +68,7 @@ async def list_accessible_companies(user: Mapping[str, Any]) -> list[dict[str, A
 
 async def _list_all_companies_safely() -> list[dict[str, Any]]:
     try:
-        companies = await company_repo.list_companies()
+        companies = await company_repo.list_company_names()
     except RuntimeError as exc:
         message = str(exc)
         if "Database pool not initialised" in message or not db.is_connected():

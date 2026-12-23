@@ -1,0 +1,7 @@
+{
+  "guid": "235a9886-85cb-4d95-90e5-cb27279fa573",
+  "occurred_at": "2026-12-22T23:04Z",
+  "change_type": "Improvement",
+  "summary": "Licence lists, audit log searches and matching people by email address are faster on large databases, and requests that use the database heavily are now noted in the log.",
+  "content_hash": "d11001e189916d14e25ad4172f5a3b1a12519171114df90d3e09088a0f9ec035"
+}

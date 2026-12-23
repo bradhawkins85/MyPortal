@@ -9,16 +9,20 @@ from unittest.mock import AsyncMock
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
+from app.core.list_page import ListPage
 from app.features.rmm import routes as rmm_routes
 from app.repositories import rmm as rmm_repo, tray as tray_repo
 from app.services import tray
 from tests.test_rmm_scripts import _enrol, anyio_backend, sqlite_db  # noqa: F401
 
+LISTING = ListPage("/assets", filters={}, sorts=["name"], sort="name", order="asc", default_sort="name",
+                   page=1, page_size=50, total=2)
 ROOT = Path(__file__).resolve().parents[1] / "app/templates"
 STATIC = Path(__file__).resolve().parents[1] / "app/static/js"
 IMPORTS = (
     '{% import "rmm/_macros.html" as rmm_ui %}'
     '{% from "macros/header.html" import page_header_overflow with context %}'
+    '{% from "macros/tables.html" import pagination, sort_header, sort_state %}'
     '{% import "assets/_action_icons.html" as action_icons %}'
     '{% from "tags/_picker.html" import tag_list %}'
 )
@@ -44,6 +48,10 @@ def _values(**extra):
     return {
         "assets": assets,
         "has_assets": True,
+        "asset_paging": LISTING.paging,
+        "asset_sort": LISTING.sorting,
+        "asset_filters": {},
+        "asset_filter_options": {},
         "columns": [{"key": "name", "label": "Name", "sort": "string"}],
         "stats": {},
         "is_super_admin": True,

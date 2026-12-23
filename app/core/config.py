@@ -194,6 +194,17 @@ class Settings(BaseSettings):
             "Direct connection contexts used for migrations are excluded."
         ),
     )
+    slow_request_queries: int = Field(
+        default=100, ge=0, validation_alias="SLOW_REQUEST_QUERIES",
+        description="Log a warning when a request runs at least this many queries. 0 turns it off.",
+    )
+    slow_request_database_ms: int = Field(
+        default=1000, ge=0, validation_alias="SLOW_REQUEST_DATABASE_MS",
+        description=(
+            "Log a warning when a request spends at least this long on database "
+            "queries, in milliseconds. 0 turns it off."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_database_pool_sizes(self) -> "Settings":

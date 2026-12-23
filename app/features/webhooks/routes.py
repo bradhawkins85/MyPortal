@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
 from app.repositories import webhook_events as webhook_events_repo
 from app.repositories import webhook_deletion_rules as deletion_rules_repo
 
@@ -26,7 +27,11 @@ async def admin_webhooks(
     request: Request,
     q: str = "",
     status: str = "",
-    event_limit: int = Query(default=1000, ge=1, le=5000),
+    direction: str = "",
+    page: int = Query(default=1, ge=1),
+    page_size: int = DEFAULT_PAGE_SIZE,
+    sort: str = "updated",
+    order: str = "desc",
     llm_feature: str = "",
     llm_start: str = "",
     llm_end: str = "",
@@ -36,6 +41,7 @@ async def admin_webhooks(
     if redirect:
         return redirect
     status_filter = str(status or "").strip().lower() or None
+    direction_filter = direction if direction in ("incoming", "outgoing") else None
     llm_filter: dict[str, Any] = {}
     llm_context = None
     if llm_feature:
@@ -53,9 +59,19 @@ async def admin_webhooks(
             "start": start_date.isoformat(),
             "end": end_date.isoformat(),
         }
-    events = await webhook_events_repo.list_events(
-        status=status_filter, search=q, limit=event_limit, **llm_filter
+    filters = {"status": status_filter, "direction": direction_filter, "search": q, **llm_filter}
+    listing = ListPage(
+        "/admin/webhooks",
+        filters={
+            "q": q, "status": status_filter, "direction": direction_filter, "llm_feature": llm_feature,
+            "llm_start": llm_context["start"] if llm_context else None,
+            "llm_end": llm_context["end"] if llm_context else None,
+        },
+        sorts=webhook_events_repo.EVENT_SORTS, sort=sort, order=order,
+        default_sort="updated", default_order="desc",
+        page=page, page_size=page_size, total=await webhook_events_repo.count_events(**filters),
     )
+    events = await webhook_events_repo.list_events(**filters, **listing.window)
     prepared_events: list[dict[str, Any]] = []
     for event in events:
         serialised_event = main_module._serialise_mapping(event)
@@ -79,9 +95,10 @@ async def admin_webhooks(
         "events": prepared_events,
         "webhook_search": q,
         "webhook_status": status_filter or "",
-        "webhook_event_limit": event_limit,
+        "webhook_direction": direction_filter or "",
+        "webhook_paging": listing.paging,
+        "webhook_sort": listing.sorting,
         "llm_context": llm_context,
-        "webhook_event_limit_options": (200, 500, 1000, 2500, 5000),
         "deletion_rules": prepared_rules,
         "retention": await deletion_rules_repo.get_retention(),
     }

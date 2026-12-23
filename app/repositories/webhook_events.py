@@ -132,15 +132,16 @@ async def get_event(event_id: int) -> dict[str, Any] | None:
     return _normalise_event(row) if row else None
 
 
-async def list_events(
+def _event_filters(
     *,
-    status: str | None = None,
-    search: str | None = None,
-    limit: int = 100,
-    llm_feature: str | None = None,
-    llm_start: datetime | None = None,
-    llm_end: datetime | None = None,
-) -> list[dict[str, Any]]:
+    status: str | None,
+    direction: str | None,
+    search: str | None,
+    llm_feature: str | None,
+    llm_start: datetime | None,
+    llm_end: datetime | None,
+) -> tuple[str, list[Any]]:
+    """Return the WHERE clause shared by the event list and its count."""
     params: list[Any] = []
     clauses: list[str] = []
     if llm_feature:
@@ -163,6 +164,9 @@ async def list_events(
     if status:
         clauses.append("status = ?")
         params.append(status)
+    if direction:
+        clauses.append("direction = ?")
+        params.append(direction)
     search_term = (search or "").strip()
     if search_term:
         like = f"%{search_term}%"
@@ -179,13 +183,71 @@ async def list_events(
             ")"
         )
         params.extend([like] * 8)
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    params.append(limit)
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+
+# Column keys on the webhook page, and the SQL each one sorts by.
+EVENT_SORTS: dict[str, str] = {
+    "direction": "direction",
+    "name": "name",
+    "target": "target_url",
+    "status": "status",
+    "attempts": "attempt_count",
+    "next_attempt": "next_attempt_at",
+    "last_error": "last_error",
+    "updated": "updated_at",
+}
+
+
+async def list_events(
+    *,
+    status: str | None = None,
+    direction: str | None = None,
+    search: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    sort: str = "updated",
+    descending: bool = True,
+    llm_feature: str | None = None,
+    llm_start: datetime | None = None,
+    llm_end: datetime | None = None,
+) -> list[dict[str, Any]]:
+    where, params = _event_filters(
+        status=status, direction=direction, search=search,
+        llm_feature=llm_feature, llm_start=llm_start, llm_end=llm_end,
+    )
+    column = EVENT_SORTS.get(sort)
+    if column is None:
+        raise ValueError("Unsupported webhook event sort")
+    way = "DESC" if descending else "ASC"
+    # The id settles ties, so no event is repeated or skipped between pages.
     rows = await db.fetch_all(
-        f"SELECT * FROM webhook_events {where} ORDER BY updated_at DESC LIMIT ?",  # nosec B608
-        tuple(params),
+        "SELECT * FROM webhook_events" + where  # nosec B608 - fixed fragments, bound values
+        + " ORDER BY " + column + " " + way + ", id " + way + " LIMIT ? OFFSET ?",
+        (*params, limit, offset),
     )
     return [_normalise_event(row) for row in rows]
+
+
+async def count_events(
+    *,
+    status: str | None = None,
+    direction: str | None = None,
+    search: str | None = None,
+    llm_feature: str | None = None,
+    llm_start: datetime | None = None,
+    llm_end: datetime | None = None,
+) -> int:
+    """Count every event :func:`list_events` can page through."""
+    where, params = _event_filters(
+        status=status, direction=direction, search=search,
+        llm_feature=llm_feature, llm_start=llm_start, llm_end=llm_end,
+    )
+    row = await db.fetch_one(
+        "SELECT COUNT(*) AS count FROM webhook_events" + where,  # nosec B608 - fixed fragments, bound values
+        tuple(params),
+    )
+    return int(row["count"]) if row else 0
 
 
 async def list_due_events(limit: int = 25) -> list[dict[str, Any]]:

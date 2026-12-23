@@ -941,8 +941,17 @@ def _render_webhooks(**context) -> str:
         "events": [],
         "webhook_search": "",
         "webhook_status": "",
-        "webhook_event_limit": 1000,
-        "webhook_event_limit_options": (200, 500, 1000),
+        "webhook_direction": "",
+        "webhook_paging": {
+            "page": 1, "page_size": 50, "total": len(context.get("events", [])), "total_pages": 1,
+            "first": 1, "last": len(context.get("events", [])),
+            "page_sizes": (25, 50, 100, 200), "base_url": "/admin/webhooks?sort=updated&order=desc",
+        },
+        "webhook_sort": {
+            "key": "updated", "order": "desc",
+            "urls": {key: f"/admin/webhooks?sort={key}" for key in (
+                "direction", "name", "target", "status", "attempts", "next_attempt", "last_error", "updated")},
+        },
         "webhook_status_counts": {"failed": 2, "pending": 1, "in_progress": 0, "succeeded": 7},
         "deletion_rules": [],
         "retention": {"enabled": True, "retention_value": 30, "retention_unit": "days"},
@@ -968,7 +977,7 @@ def test_webhook_monitor_renders_stats_log_and_rule_summaries():
 
     # Stat strip totals the whole queue and links each state to its filter.
     assert 'stat-strip__stat--total' in html and ">10<" in html
-    assert 'href="/admin/webhooks?status=failed&amp;event_limit=1000"' in html
+    assert 'href="/admin/webhooks?status=failed"' in html
     # Status pills and exhausted attempts.
     assert 'status status--error">Failed' in html
     assert "whm-attempts--exhausted" in html

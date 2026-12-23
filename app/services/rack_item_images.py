@@ -6,6 +6,7 @@ is the on-disk half of the feature; the repository keeps the catalogue rows.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from io import BytesIO
@@ -137,57 +138,61 @@ async def prepare_rack_image(
         await upload.close()
     payload = b"".join(chunks)
 
-    try:
-        image = Image.open(BytesIO(payload))
-        image.load()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise RackImageError(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is not a valid image.",
-        ) from exc
+    def store() -> dict[str, object]:
+        try:
+            image = Image.open(BytesIO(payload))
+            image.load()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise RackImageError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file is not a valid image.",
+            ) from exc
 
-    decoded_suffix = _FORMAT_SUFFIX.get(str(image.format or "").upper())
-    if decoded_suffix is None:
-        raise RackImageError(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported image type. Upload PNG, JPEG, GIF, or WebP files.",
-        )
-    suffix = decoded_suffix
+        decoded_suffix = _FORMAT_SUFFIX.get(str(image.format or "").upper())
+        if decoded_suffix is None:
+            raise RackImageError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported image type. Upload PNG, JPEG, GIF, or WebP files.",
+            )
+        suffix = decoded_suffix
 
-    width, height = image.size
-    if width < _MIN_EDGE or height < _MIN_EDGE:
-        raise RackImageError(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Image is too small. Upload an image at least 16 pixels wide and tall.",
-        )
+        width, height = image.size
+        if width < _MIN_EDGE or height < _MIN_EDGE:
+            raise RackImageError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Image is too small. Upload an image at least 16 pixels wide and tall.",
+            )
 
-    target_content_type = _EXT_CONTENT_TYPE[suffix]
-    directory = _image_directory(company_id, item_type, kind)
-    directory.mkdir(parents=True, exist_ok=True)
-    original = directory / f"{uuid.uuid4().hex}{suffix}"
-    original.write_bytes(payload)
+        target_content_type = _EXT_CONTENT_TYPE[suffix]
+        directory = _image_directory(company_id, item_type, kind)
+        directory.mkdir(parents=True, exist_ok=True)
+        original = directory / f"{uuid.uuid4().hex}{suffix}"
+        original.write_bytes(payload)
 
-    thumbnail_name: str | None = None
-    if width > THUMBNAIL_WIDTH:
-        thumbnail = image.copy()
-        ratio = THUMBNAIL_WIDTH / width
-        thumbnail.thumbnail((THUMBNAIL_WIDTH, max(1, round(height * ratio))))
-        thumb_path = directory / (original.name + "-thumb")
-        if suffix == ".jpg":
-            thumbnail.convert("RGB").save(thumb_path, "JPEG", quality=85)
-        else:
-            thumbnail.save(thumb_path, format=Image.registered_extensions()[suffix])
-        thumbnail_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / thumb_path.name).replace("\\", "/")
+        thumbnail_name: str | None = None
+        if width > THUMBNAIL_WIDTH:
+            thumbnail = image.copy()
+            ratio = THUMBNAIL_WIDTH / width
+            thumbnail.thumbnail((THUMBNAIL_WIDTH, max(1, round(height * ratio))))
+            thumb_path = directory / (original.name + "-thumb")
+            if suffix == ".jpg":
+                thumbnail.convert("RGB").save(thumb_path, "JPEG", quality=85)
+            else:
+                thumbnail.save(thumb_path, format=Image.registered_extensions()[suffix])
+            thumbnail_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / thumb_path.name).replace("\\", "/")
 
-    content_hash = hashlib.sha256(original.read_bytes()).hexdigest()
-    storage_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / original.name).replace("\\", "/")
-    return {
-        "storage_name": storage_name,
-        "thumbnail_name": thumbnail_name,
-        "content_type": target_content_type,
-        "size_bytes": total_size,
-        "content_hash": content_hash,
-    }
+        content_hash = hashlib.sha256(original.read_bytes()).hexdigest()
+        storage_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / original.name).replace("\\", "/")
+        return {
+            "storage_name": storage_name,
+            "thumbnail_name": thumbnail_name,
+            "content_type": target_content_type,
+            "size_bytes": total_size,
+            "content_hash": content_hash,
+        }
+
+    # Decoding and resizing hold up other requests, so do them in a thread.
+    return await asyncio.to_thread(store)
 
 
 async def prepare_bytes_rack_image(
@@ -216,42 +221,46 @@ async def prepare_bytes_rack_image(
     if suffix not in _ALLOWED_IMAGE_EXTENSIONS:
         raise RackImageError(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported image type.")
 
-    try:
-        image = Image.open(BytesIO(payload))
-        image.load()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise RackImageError(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a valid image.") from exc
+    def store() -> dict[str, object]:
+        try:
+            image = Image.open(BytesIO(payload))
+            image.load()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise RackImageError(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a valid image.") from exc
 
-    width, height = image.size
-    if width < _MIN_EDGE or height < _MIN_EDGE:
-        raise RackImageError(status_code=status.HTTP_400_BAD_REQUEST, detail="Image is too small.")
+        width, height = image.size
+        if width < _MIN_EDGE or height < _MIN_EDGE:
+            raise RackImageError(status_code=status.HTTP_400_BAD_REQUEST, detail="Image is too small.")
 
-    directory = _image_directory(company_id, item_type, kind)
-    directory.mkdir(parents=True, exist_ok=True)
-    original = directory / f"{uuid.uuid4().hex}{suffix}"
-    original.write_bytes(payload)
+        directory = _image_directory(company_id, item_type, kind)
+        directory.mkdir(parents=True, exist_ok=True)
+        original = directory / f"{uuid.uuid4().hex}{suffix}"
+        original.write_bytes(payload)
 
-    thumbnail_name: str | None = None
-    if width > THUMBNAIL_WIDTH:
-        thumbnail = image.copy()
-        ratio = THUMBNAIL_WIDTH / width
-        thumbnail.thumbnail((THUMBNAIL_WIDTH, max(1, round(height * ratio))))
-        thumb_path = directory / (original.name + "-thumb")
-        if suffix == ".jpg":
-            thumbnail.convert("RGB").save(thumb_path, "JPEG", quality=85)
-        else:
-            thumbnail.save(thumb_path, format=Image.registered_extensions()[suffix])
-        thumbnail_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / thumb_path.name).replace("\\", "/")
+        thumbnail_name: str | None = None
+        if width > THUMBNAIL_WIDTH:
+            thumbnail = image.copy()
+            ratio = THUMBNAIL_WIDTH / width
+            thumbnail.thumbnail((THUMBNAIL_WIDTH, max(1, round(height * ratio))))
+            thumb_path = directory / (original.name + "-thumb")
+            if suffix == ".jpg":
+                thumbnail.convert("RGB").save(thumb_path, "JPEG", quality=85)
+            else:
+                thumbnail.save(thumb_path, format=Image.registered_extensions()[suffix])
+            thumbnail_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / thumb_path.name).replace("\\", "/")
 
-    content_hash = hashlib.sha256(payload).hexdigest()
-    storage_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / original.name).replace("\\", "/")
-    return {
-        "storage_name": storage_name,
-        "thumbnail_name": thumbnail_name,
-        "content_type": _EXT_CONTENT_TYPE.get(suffix) or "image/jpeg",
-        "size_bytes": len(payload),
-        "content_hash": content_hash,
-    }
+        content_hash = hashlib.sha256(payload).hexdigest()
+        storage_name = str(Path(directory).relative_to(_UPLOADS_ROOT) / original.name).replace("\\", "/")
+        return {
+            "storage_name": storage_name,
+            "thumbnail_name": thumbnail_name,
+            "content_type": _EXT_CONTENT_TYPE.get(suffix) or "image/jpeg",
+            "size_bytes": len(payload),
+            "content_hash": content_hash,
+        }
+
+    # Decoding and resizing hold up other requests, so do them in a thread.
+    return await asyncio.to_thread(store)
 
 
 def read_shop_product_image(image_url: str) -> tuple[bytes, str, str] | None:

@@ -161,3 +161,50 @@ def test_llm_failure_filter_uses_exact_links_function_and_inclusive_dates(monkey
             await test_db.disconnect()
 
     asyncio.run(run())
+
+
+def test_event_pages_cover_every_match_once_and_agree_with_the_count(monkeypatch, tmp_path):
+    from app.core.database import Database
+
+    async def run():
+        test_db = Database()
+        test_db._use_sqlite = True
+        test_db._get_sqlite_path = lambda: tmp_path / "webhooks.db"
+        await test_db.connect()
+        try:
+            await test_db.execute(
+                "CREATE TABLE webhook_events (id INTEGER PRIMARY KEY, name TEXT, target_url TEXT, source_url TEXT, "
+                "status TEXT, direction TEXT, last_error TEXT, payload TEXT, metadata TEXT, attempt_count INTEGER, "
+                "next_attempt_at TEXT, updated_at TEXT)"
+            )
+            monkeypatch.setattr(repo, "db", test_db)
+            for number in range(1, 24):
+                # Few distinct values, so most rows tie on every sort.
+                await test_db.execute(
+                    "INSERT INTO webhook_events (id, name, status, direction, attempt_count, payload, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (number, f"event {number % 2}", "failed" if number % 3 else "succeeded",
+                     "incoming" if number % 2 else "outgoing", number % 4, "needle" if number > 5 else "", "2026-01-01"),
+                )
+            filters = {"status": "failed", "direction": "incoming", "search": "needle"}
+            expected = {n for n in range(6, 24) if n % 3 and n % 2}
+            assert await repo.count_events(**filters) == len(expected)
+            assert await repo.count_events() == 23
+            for sort in repo.EVENT_SORTS:
+                for descending in (True, False):
+                    seen = []
+                    for offset in range(0, 24, 5):
+                        page = await repo.list_events(limit=5, offset=offset, sort=sort, descending=descending)
+                        seen += [row["id"] for row in page]
+                    assert sorted(seen) == list(range(1, 24)), (sort, descending)
+            assert {row["id"] for row in await repo.list_events(**filters)} == expected
+            try:
+                await repo.list_events(sort="id; DROP TABLE webhook_events")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Expected ValueError for an unknown sort")
+        finally:
+            await test_db.disconnect()
+
+    asyncio.run(run())

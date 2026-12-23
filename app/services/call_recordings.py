@@ -1270,7 +1270,9 @@ async def _split_stereo_audio(
     when the file cannot be split.
     """
     if file_path.suffix.lower() == ".wav":
-        split = _split_stereo_wav(file_path, caller_channel=caller_channel)
+        split = await asyncio.to_thread(
+            _split_stereo_wav, file_path, caller_channel=caller_channel
+        )
         if split is not None:
             return split
     if _audio_channel_count(file_path) != 2:

@@ -1577,7 +1577,7 @@ async def order_placed_page(
         return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
 
     normalised_order_number = (order_number or "").strip() or None
-    redirect_url = request.url_for("shop_page")
+    redirect_url = str(request.url_for("shop_page"))
     redirect_delay_ms = 5000
 
     extra = {

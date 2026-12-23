@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator, Iterable
 from weakref import WeakValueDictionary
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 
 ACTIVE_RUN_STATUSES = ("queued", "dispatched", "running")
 _dispatch_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
@@ -619,6 +620,7 @@ async def list_company_asset_agents(company_id: int) -> dict[int, dict[str, Any]
     return agents
 
 
+@cached_per_request
 async def get_asset_agent(asset_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         "SELECT * FROM rmm_agents WHERE asset_id = %s AND status = 'active' "

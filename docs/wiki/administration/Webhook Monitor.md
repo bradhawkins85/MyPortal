@@ -39,6 +39,14 @@ and queue state. The following additions expand the operational tooling:
   inputs into smaller chunks automatically. The failed attempt keeps the
   provider's `n_prompt_tokens` and `n_ctx` values so the size is visible.
 
+## Browsing the log
+
+- The delivery log shows 50 events at a time, newest first. Choose 25, 50, 100
+  or 200 per page in the toolbar and move between pages below the table.
+- Search, queue state, direction and column sorting cover the whole log, not
+  only the page on screen. Select a column heading to sort by it, and select
+  it again to reverse the order.
+
 ## Starting an automation when a webhook is delivered
 
 The **Webhook delivered** automation trigger runs once for each delivery the other server accepts,

@@ -3020,11 +3020,10 @@ async def admin_list_versions(
 ) -> JSONResponse:
     rows = await tray_repo.list_tray_versions()
     total_devices = await tray_repo.count_active_devices()
+    device_counts = await tray_repo.count_devices_by_version()
     result = []
     for r in rows:
-        devices_on_version = await tray_repo.count_devices_on_version(
-            r["version"], r["platform"]
-        )
+        devices_on_version = device_counts.get((str(r["version"]), str(r["platform"])), 0)
         rollout_start = r.get("rollout_start_at")
         result.append(
             {

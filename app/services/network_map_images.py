@@ -5,6 +5,7 @@ validated local files so PDF rendering needs no authenticated image requests.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Awaitable, Callable
 from io import BytesIO
@@ -61,9 +62,9 @@ async def identification_images(
 
     cache: dict[Path, str | None] = {}
 
-    def embedded_image(path: Path, caption: Any) -> dict[str, str] | None:
+    async def embedded_image(path: Path, caption: Any) -> dict[str, str] | None:
         if path not in cache:
-            cache[path] = _image_uri(path)
+            cache[path] = await asyncio.to_thread(_image_uri, path)
         uri = cache[path]
         return {"src": uri, "caption": str(caption or "")} if uri else None
 
@@ -84,7 +85,7 @@ async def identification_images(
                 if path in seen_paths:
                     continue
                 seen_paths.add(path)
-                image = embedded_image(path, candidate.get("caption"))
+                image = await embedded_image(path, candidate.get("caption"))
                 if image:
                     images.append(image)
             if images:
@@ -99,7 +100,7 @@ async def identification_images(
                         path = asset_photos.path(company_id, asset_id, str(photo["storage_name"]))
                     except HTTPException:
                         continue
-                    image = embedded_image(path, photo.get("caption"))
+                    image = await embedded_image(path, photo.get("caption"))
                     if image:
                         images.append(image)
                 if images:

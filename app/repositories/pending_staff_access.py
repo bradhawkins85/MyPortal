@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Optional
 
 from app.core.database import db
@@ -162,6 +163,26 @@ async def list_assignments_for_company(company_id: int) -> list[dict[str, Any]]:
         (company_id,),
     )
     return [entry for entry in (_normalise(row) for row in rows) if entry]
+
+
+async def list_assignments_by_company(
+    company_ids: Iterable[int],
+) -> dict[int, list[dict[str, Any]]]:
+    """:func:`list_assignments_for_company` for many companies in one query."""
+    identifiers = sorted({int(company_id) for company_id in company_ids})
+    if not identifiers:
+        return {}
+    rows = await db.fetch_all(
+        "SELECT * FROM pending_staff_access WHERE company_id IN ("  # nosec B608
+        + ", ".join(["%s"] * len(identifiers))
+        + ")",
+        tuple(identifiers),
+    )
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for entry in (_normalise(row) for row in rows):
+        if entry:
+            grouped.setdefault(int(entry["company_id"]), []).append(entry)
+    return grouped
 
 
 async def list_assignments_for_staff(staff_id: int) -> list[dict[str, Any]]:

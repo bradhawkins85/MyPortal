@@ -366,7 +366,9 @@
       this.columnFilterResets = new Map();
       // The ticket workspace owns its own column filters (and their bar).
       this.ownsColumnFilters = !table.hasAttribute('data-ticket-status-options');
-      this.persistedFilterState = this.loadPersistedFilterState();
+      // The server filters and sorts these, across pages the browser never sees.
+      this.serverSide = table.hasAttribute('data-table-server-side');
+      this.persistedFilterState = this.serverSide ? {} : this.loadPersistedFilterState();
       this.page = 0;
       this.pageSize = 0;
       const maxPageSizeAttr = table.getAttribute('data-page-size-max');
@@ -599,7 +601,7 @@
 
     /** Add the ticket-list filter popover to each usable column. */
     setupColumnFilters() {
-      if (!this.table || !this.table.tHead || this.table.hasAttribute('data-table-column-filters-disabled')) {
+      if (!this.table || !this.table.tHead || this.serverSide || this.table.hasAttribute('data-table-column-filters-disabled')) {
         return;
       }
       // The ticket workspace owns richer saved-view filters and builds these menus itself.

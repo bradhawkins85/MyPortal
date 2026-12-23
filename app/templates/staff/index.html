@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/tables.html" import pagination, sort_header, sort_state %}
 
 {% block header_title %}
   <div class="header-title-menu page-header-bar">
@@ -6,7 +7,7 @@
     <div class="page-header-toolbar">
       <form id="staff-filter-form" method="get" action="/staff" class="page-header-toolbar__group">
         <label class="visually-hidden" for="staff-search">Search staff</label>
-        <input class="form-input page-header-toolbar__search" id="staff-search" type="search" data-table-filter="staff-table" placeholder="Search staff" />
+        <input class="form-input page-header-toolbar__search" id="staff-search" type="search" name="q" value="{{ staff_filters.q or '' }}" placeholder="Search staff" title="Name, email, phone, department, job title, code or additional details" />
         <label class="visually-hidden" for="staff-enabled">Status</label>
         <select class="form-input page-header-toolbar__select" id="staff-enabled" name="enabled" data-submit-on-change>
           <option value="" {% if enabled_filter == '' %}selected{% endif %}>All statuses</option>
@@ -26,6 +27,16 @@
           <input type="checkbox" name="show_ex_staff" value="1" data-submit-on-change {% if show_ex_staff %}checked{% endif %} />
           <span>Show ex-staff</span>
         </label>
+        <label class="visually-hidden" for="staff-page-size">Staff per page</label>
+        <select class="form-input page-header-toolbar__select" id="staff-page-size" name="page_size" data-submit-on-change>
+          {% for option in staff_paging.page_sizes %}
+            <option value="{{ option }}" {% if option == staff_paging.page_size %}selected{% endif %}>{{ option }} per page</option>
+          {% endfor %}
+        </select>
+        <input type="hidden" name="sort" value="{{ staff_sort.key }}" />
+        <input type="hidden" name="order" value="{{ staff_sort.order }}" />
+        <button type="submit" class="button button--ghost button--compact">Search</button>
+        {% if staff_filters %}<a class="button button--ghost button--compact" href="/staff">Clear</a>{% endif %}
       </form>
       <div class="ticket-columns ticket-header-toolbar__menu" data-staff-columns>
         <button type="button" class="button button--ghost button--compact ticket-columns__toggle" data-columns-toggle aria-haspopup="true">
@@ -224,25 +235,28 @@
   </section>
   {% endif %}
   <section class="card card--panel admin-grid__full">
+    {% if staff_members %}
+      <p class="card__subtitle">Showing {{ '{:,}'.format(staff_paging.first) }}–{{ '{:,}'.format(staff_paging.last) }} of {{ '{:,}'.format(staff_paging.total) }} staff{% if staff_filters.q %} matching “{{ staff_filters.q }}”{% endif %}.</p>
+    {% endif %}
     <div class="table-wrapper">
-      <table class="table" id="staff-table" data-table data-table-id="staff">
+      <table class="table" id="staff-table" data-table data-table-id="staff" data-table-server-side>
         <thead>
           <tr>
-            <th scope="col" data-sort="string" data-column="first-name" data-mobile-priority="essential">First name</th>
-            <th scope="col" data-sort="string" data-column="last-name" data-mobile-priority="essential">Last name</th>
-            <th scope="col" data-sort="string" data-column="email" data-mobile-priority="essential">Email</th>
-            <th scope="col" data-sort="string" data-column="mobile" data-mobile-priority="supporting">Phone</th>
-            <th scope="col" data-sort="string" data-column="code">Code</th>
-            <th scope="col" data-sort="date" data-column="onboarded" data-mobile-priority="supporting">Onboarded</th>
-            <th scope="col" data-sort="date" data-column="m365-sign-in">O365 Last Sign In</th>
+            <th scope="col" data-column="first-name" data-mobile-priority="essential" {{ sort_state("first-name", staff_sort) }}>{{ sort_header("First name", "first-name", staff_sort) }}</th>
+            <th scope="col" data-column="last-name" data-mobile-priority="essential" {{ sort_state("last-name", staff_sort) }}>{{ sort_header("Last name", "last-name", staff_sort) }}</th>
+            <th scope="col" data-column="email" data-mobile-priority="essential" {{ sort_state("email", staff_sort) }}>{{ sort_header("Email", "email", staff_sort) }}</th>
+            <th scope="col" data-column="mobile" data-mobile-priority="supporting" {{ sort_state("mobile", staff_sort) }}>{{ sort_header("Phone", "mobile", staff_sort) }}</th>
+            <th scope="col" data-column="code" {{ sort_state("code", staff_sort) }}>{{ sort_header("Code", "code", staff_sort) }}</th>
+            <th scope="col" data-column="onboarded" data-mobile-priority="supporting" {{ sort_state("onboarded", staff_sort) }}>{{ sort_header("Onboarded", "onboarded", staff_sort) }}</th>
+            <th scope="col" data-column="m365-sign-in" {{ sort_state("m365-sign-in", staff_sort) }}>{{ sort_header("O365 Last Sign In", "m365-sign-in", staff_sort) }}</th>
             {% if is_super_admin %}
-              <th scope="col" data-sort="date" data-column="portal-last-login">MyPortal Last Login</th>
+              <th scope="col" data-column="portal-last-login" {{ sort_state("portal-last-login", staff_sort) }}>{{ sort_header("MyPortal Last Login", "portal-last-login", staff_sort) }}</th>
             {% endif %}
-            <th scope="col" data-sort="string" data-column="onboarding-workflow">Onboarding Workflow</th>
+            <th scope="col" data-column="onboarding-workflow" {{ sort_state("onboarding-workflow", staff_sort) }}>{{ sort_header("Onboarding Workflow", "onboarding-workflow", staff_sort) }}</th>
             {% for field in staff_custom_field_definitions %}
-              <th scope="col" data-sort="string" data-column="custom-{{ field.name }}">{{ field.display_name or field.name }}</th>
+              <th scope="col" data-column="custom-{{ field.name }}" {{ sort_state("custom-" ~ field.name, staff_sort) }}>{{ sort_header(field.display_name or field.name, "custom-" ~ field.name, staff_sort) }}</th>
             {% endfor %}
-            <th scope="col" data-sort="string" data-column="enabled" data-mobile-priority="supporting">Enabled</th>
+            <th scope="col" data-column="enabled" data-mobile-priority="supporting" {{ sort_state("enabled", staff_sort) }}>{{ sort_header("Enabled", "enabled", staff_sort) }}</th>
             {% if can_edit_staff or can_request_staff_offboarding or has_admin_technician_access %}
               <th scope="col" class="table__actions" data-mobile-priority="essential">Actions</th>
             {% endif %}
@@ -360,6 +374,7 @@
                   <form action="/staff/enabled" method="post" class="inline-form">
                     {% include "partials/csrf.html" %}
                     <input type="hidden" name="staffId" value="{{ member.id }}" />
+                    <input type="hidden" name="list_query" value="{{ staff_list_query }}" />
                     <label class="visually-hidden" for="staff-enabled-{{ member.id }}">Toggle enabled state for {{ member.first_name }} {{ member.last_name }}</label>
                     <input
                       id="staff-enabled-{{ member.id }}"
@@ -437,32 +452,13 @@
             </tr>
           {% else %}
             <tr>
-              <td colspan="{{ (10 if (can_edit_staff or can_request_staff_offboarding or has_admin_technician_access) else 9) + (staff_custom_field_definitions|length) }}" class="table__empty">No staff records found.</td>
+              <td colspan="{{ (10 if (can_edit_staff or can_request_staff_offboarding or has_admin_technician_access) else 9) + (staff_custom_field_definitions|length) }}" class="table__empty">{% if staff_filters %}No staff match. Try a different search, or clear the filters.{% else %}No staff records found.{% endif %}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    <div class="table-pagination" data-pagination="staff-table">
-      <div class="table-pagination__group">
-        <button
-          type="button"
-          class="button button--ghost table-pagination__button"
-          data-page-prev
-          disabled
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          class="button button--ghost table-pagination__button"
-          data-page-next
-        >
-          Next
-        </button>
-      </div>
-      <p class="table-pagination__status" data-page-info aria-live="polite"></p>
-    </div>
+    {{ pagination(staff_paging.page, staff_paging.total_pages, staff_paging.page_size, staff_paging.base_url) }}
   </section>
 </div>
 

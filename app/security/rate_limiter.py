@@ -18,9 +18,8 @@ from app.core.logging import log_warning
 from app.security.client_ip import get_client_ip
 from app.services import rate_limit_store
 
-
 # How long to count in this process only after Redis stops answering.
-REDIS_RETRY_SECONDS = 30.0
+_REDIS_RETRY_SECONDS = 30.0
 
 
 class SimpleRateLimiter:
@@ -39,10 +38,23 @@ class SimpleRateLimiter:
         self._redis = redis_client
         self._namespace = namespace
         self._redis_retry_at = 0.0
+        self._next_sweep = time.monotonic() + window_seconds
+
+    def _forget_idle_keys(self, now: float) -> None:
+        """Drop visitors with nothing inside the window, once per window."""
+        if now < self._next_sweep:
+            return
+        self._next_sweep = now + self.window_seconds
+        self._events = {
+            key: bucket
+            for key, bucket in self._events.items()
+            if bucket and now - bucket[-1] <= self.window_seconds
+        }
 
     async def _check_in_memory(self, key: str) -> tuple[bool, float | None]:
         now = time.monotonic()
         async with self._lock:
+            self._forget_idle_keys(now)
             bucket = self._events.setdefault(key, deque())
             while bucket and now - bucket[0] > self.window_seconds:
                 bucket.popleft()
@@ -63,8 +75,9 @@ class SimpleRateLimiter:
                     window_seconds=self.window_seconds,
                 )
             except RedisError as exc:
+                # Count locally for a while, then go back to the shared limit.
+                self._redis_retry_at = time.monotonic() + _REDIS_RETRY_SECONDS
                 log_warning("Redis rate limiter unavailable", error=str(exc))
-                self._redis_retry_at = time.monotonic() + REDIS_RETRY_SECONDS
         return await self._check_in_memory(key)
 
 

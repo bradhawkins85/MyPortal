@@ -1,0 +1,7 @@
+{
+  "guid": "6ece7eef-172d-40c7-a9ce-8e46eac79a91",
+  "occurred_at": "2026-12-22T23:04Z",
+  "change_type": "Fix",
+  "summary": "Rate limits shared between workers now come back on their own after a short Redis outage, instead of staying separate until a restart.",
+  "content_hash": "b4152963fedbb4ac13f80a84af1a01d682e60accc65bc27946435edf81f914eb"
+}

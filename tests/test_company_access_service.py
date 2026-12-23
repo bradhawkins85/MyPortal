@@ -131,7 +131,7 @@ async def test_super_admin_returns_all_companies(monkeypatch):
         {"id": 2, "name": "Beta"},
     ]
     monkeypatch.setattr(
-        company_repo, "list_companies", AsyncMock(return_value=companies)
+        company_repo, "list_company_names", AsyncMock(return_value=companies)
     )
 
     result = await company_access_service.list_accessible_companies(user)
@@ -154,7 +154,7 @@ async def test_super_admin_skips_companies_with_invalid_id(monkeypatch):
         {"id": "bad", "name": "Bad ID"},
     ]
     monkeypatch.setattr(
-        company_repo, "list_companies", AsyncMock(return_value=companies)
+        company_repo, "list_company_names", AsyncMock(return_value=companies)
     )
 
     result = await company_access_service.list_accessible_companies(user)
@@ -180,7 +180,7 @@ async def test_super_admin_db_pool_not_initialised_on_second_call_returns_empty(
             raise RuntimeError("Database pool not initialised")
         return [{"id": 1, "name": "Acme"}]
 
-    monkeypatch.setattr(company_repo, "list_companies", partial_failure)
+    monkeypatch.setattr(company_repo, "list_company_names", partial_failure)
 
     result = await company_access_service.list_accessible_companies(user)
     assert result == []
@@ -275,7 +275,7 @@ async def test_technician_access_returns_all_companies_with_role_permissions(mon
     )
     monkeypatch.setattr(
         company_repo,
-        "list_companies",
+        "list_company_names",
         AsyncMock(
             return_value=[
                 {"id": 1, "name": "Acme", "syncro_company_id": "A-1"},

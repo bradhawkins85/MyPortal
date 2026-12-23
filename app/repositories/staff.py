@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timezone
 from typing import Any, Iterable, List
 
 from app.core.database import db
+from app.repositories.email_match import email_match
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 
 
@@ -192,6 +193,10 @@ async def list_staff(
     cursor: str | None = None,
     page_size: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Return the company's staff, least recently changed first.
+
+    Everyone is returned unless ``page_size`` asks for a single page.
+    """
     conditions = ["s.company_id = %s"]
     params: list[Any] = [company_id]
     if enabled is not None:
@@ -265,9 +270,10 @@ async def list_staff(
         if include_portal_last_login
         else ""
     )
-    if page_size is None:
-        page_size = 200
-    safe_page_size = max(1, min(int(page_size), 500))
+    limit_clause = ""
+    if page_size is not None:
+        limit_clause = "LIMIT %s"
+        params.append(max(1, int(page_size)))
     rows = await db.fetch_all(
         """
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name{portal_last_login_select}
@@ -284,13 +290,14 @@ async def list_staff(
         ) AS e ON e.staff_id = s.id
         WHERE {where}
         ORDER BY s.updated_at ASC, s.id ASC
-        LIMIT %s
+        {limit}
         """.format(  # nosec B608
+            limit=limit_clause,
             where=where_clause,
             portal_last_login_select=portal_last_login_select,
             portal_last_login_join=portal_last_login_join,
         ),
-        tuple([*params, safe_page_size]),
+        tuple(params),
     )
     mapped_rows = [_map_staff_row(row) for row in rows]
     if not mapped_rows:
@@ -391,6 +398,33 @@ async def list_staff_with_users(company_id: int) -> list[dict[str, Any]]:
         """,
         (company_id,),
     )
+    return _staff_user_options(rows)
+
+
+async def list_staff_with_users_by_company(
+    company_ids: Iterable[int],
+) -> dict[int, list[dict[str, Any]]]:
+    """:func:`list_staff_with_users` for many companies in one query."""
+    identifiers = sorted({int(company_id) for company_id in company_ids})
+    if not identifiers:
+        return {}
+    rows = await db.fetch_all(
+        "SELECT s.company_id, s.id AS staff_id, s.first_name, s.last_name, s.email, "  # nosec B608
+        "s.enabled, u.id AS user_id "
+        "FROM staff AS s "
+        "LEFT JOIN users AS u ON u.company_id = s.company_id AND LOWER(u.email) = LOWER(s.email) "
+        "WHERE s.company_id IN ("
+        + ", ".join(["%s"] * len(identifiers))
+        + ") ORDER BY s.last_name, s.first_name, s.email",
+        tuple(identifiers),
+    )
+    by_company: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_company.setdefault(int(row["company_id"]), []).append(row)
+    return {company_id: _staff_user_options(group) for company_id, group in by_company.items()}
+
+
+def _staff_user_options(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for row in rows:
         staff_id = row.get("staff_id")
@@ -485,13 +519,9 @@ async def list_all_staff(
         if company_id is None or staff_id is None:
             continue
         grouped_by_company.setdefault(int(company_id), []).append(int(staff_id))
-    values_by_staff: dict[int, dict[str, Any]] = {}
-    for company_id, staff_ids in grouped_by_company.items():
-        company_values = await staff_custom_fields_repo.get_all_staff_field_values(
-            company_id,
-            staff_ids,
-        )
-        values_by_staff.update(company_values)
+    values_by_staff = await staff_custom_fields_repo.get_staff_field_values_by_company(
+        grouped_by_company
+    )
     for row in mapped_rows:
         row["custom_fields"] = values_by_staff.get(int(row["id"]), {})
     return mapped_rows
@@ -522,8 +552,8 @@ async def list_staff_by_email(email: str) -> list[dict[str, Any]]:
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE LOWER(s.email) = LOWER(%s)
-        """,
+        WHERE """  # nosec B608
+        + email_match("s.email"),
         (email,),
     )
     return [_map_staff_row(row) for row in rows]
@@ -612,8 +642,8 @@ async def get_staff_by_company_and_email(
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE s.company_id = %s AND LOWER(s.email) = LOWER(%s)
-        """,
+        WHERE s.company_id = %s AND """  # nosec B608
+        + email_match("s.email"),
         (company_id, email),
     )
     return _map_staff_row(row) if row else None
@@ -663,7 +693,9 @@ async def get_staff_by_email(email: str) -> dict[str, Any] | None:
         SELECT s.*, svc.code AS verification_code, svc.admin_name AS verification_admin_name
         FROM staff AS s
         LEFT JOIN staff_verification_codes AS svc ON svc.staff_id = s.id
-        WHERE LOWER(s.email) = LOWER(%s)
+        WHERE """  # nosec B608
+        + email_match("s.email")
+        + """
         ORDER BY s.enabled DESC, s.id ASC
         LIMIT 1
         """,

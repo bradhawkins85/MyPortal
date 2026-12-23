@@ -9,7 +9,7 @@ Tests verify:
 """
 import pytest
 import io
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from datetime import datetime, timezone
 
 
@@ -75,10 +75,7 @@ class TestBCPPDFExport:
                     
                     mock_render.return_value = html_content
                     
-                    with patch("app.services.bc_export_service.HTML") as mock_html:
-                        mock_pdf_obj = MagicMock()
-                        mock_pdf_obj.write_pdf = MagicMock(side_effect=lambda buf: buf.write(b"PDF content"))
-                        mock_html.return_value = mock_pdf_obj
+                    with patch("app.services.bc_export_service._write_pdf", AsyncMock(return_value=b"PDF content")):
                         
                         buffer, content_hash = await export_bcp_to_pdf(plan_id=1)
                         
@@ -146,10 +143,7 @@ class TestBCPPDFExport:
                 }
                 
                 with patch("app.services.bc_export_service._render_bcp_pdf_html", return_value="<html></html>"):
-                    with patch("app.services.bc_export_service.HTML") as mock_html:
-                        mock_pdf_obj = MagicMock()
-                        mock_pdf_obj.write_pdf = MagicMock(side_effect=lambda buf: buf.write(b"PDF"))
-                        mock_html.return_value = mock_pdf_obj
+                    with patch("app.services.bc_export_service._write_pdf", AsyncMock(return_value=b"PDF")):
                         
                         # Test with custom event log limit
                         buffer, content_hash = await export_bcp_to_pdf(plan_id=1, event_log_limit=50)
@@ -428,10 +422,7 @@ class TestExportEdgeCases:
         with patch("app.services.bc_export_service.bcp_repo.get_plan_by_id", return_value=mock_plan):
             with patch("app.services.bc_export_service._gather_bcp_export_data", return_value=mock_data):
                 with patch("app.services.bc_export_service._render_bcp_pdf_html", return_value="<html></html>"):
-                    with patch("app.services.bc_export_service.HTML") as mock_html:
-                        mock_pdf_obj = MagicMock()
-                        mock_pdf_obj.write_pdf = MagicMock(side_effect=lambda buf: buf.write(b"PDF"))
-                        mock_html.return_value = mock_pdf_obj
+                    with patch("app.services.bc_export_service._write_pdf", AsyncMock(return_value=b"PDF")):
                         
                         buffer, content_hash = await export_bcp_to_pdf(plan_id=1)
                         
@@ -478,10 +469,7 @@ class TestExportEdgeCases:
                 }
                 
                 with patch("app.services.bc_export_service._render_bcp_pdf_html", return_value="<html></html>"):
-                    with patch("app.services.bc_export_service.HTML") as mock_html:
-                        mock_pdf_obj = MagicMock()
-                        mock_pdf_obj.write_pdf = MagicMock(side_effect=lambda buf: buf.write(b"PDF"))
-                        mock_html.return_value = mock_pdf_obj
+                    with patch("app.services.bc_export_service._write_pdf", AsyncMock(return_value=b"PDF")):
                         
                         # Test with maximum limit (500 from API spec)
                         buffer, content_hash = await export_bcp_to_pdf(plan_id=1, event_log_limit=500)

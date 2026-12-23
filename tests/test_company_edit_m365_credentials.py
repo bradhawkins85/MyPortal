@@ -56,13 +56,13 @@ def _base_monkeypatches(monkeypatch, company_id: int = 1):
     )
     monkeypatch.setattr(
         main.pending_staff_access_repo,
-        "list_assignments_for_company",
-        AsyncMock(return_value=[]),
+        "list_assignments_by_company",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         main.staff_repo,
-        "list_staff_with_users",
-        AsyncMock(return_value=[]),
+        "list_staff_with_users_by_company",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         main.scheduled_tasks_repo,

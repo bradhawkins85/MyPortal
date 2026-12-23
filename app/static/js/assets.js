@@ -14,23 +14,27 @@
     });
   }
 
-  function updateVisibleCount(table, detail) {
-    const totalElement = document.querySelector('[data-asset-total]');
-    if (!totalElement || !table) {
+  // The total covers every page, so take off only the rows deleted from this one.
+  function trackDeletions(table) {
+    const total = document.querySelector('[data-asset-total]');
+    if (!table || !total) {
       return;
     }
-    let count = null;
-    if (detail && typeof detail.filteredCount === 'number' && !Number.isNaN(detail.filteredCount)) {
-      count = detail.filteredCount;
-    }
-    if (count === null) {
-      const rows = Array.from(table.querySelectorAll('tbody tr'));
-      const visibleRows = rows.filter((row) => row.style.display !== 'none');
-      count = visibleRows.length;
-    }
-    totalElement.textContent = String(count);
+    const countRows = () => table.querySelectorAll('tbody tr[data-asset-id]').length;
+    let shown = countRows();
+    table.addEventListener('table:rows-updated', () => {
+      const left = countRows();
+      if (left === shown) {
+        return;
+      }
+      total.textContent = String(Number(total.textContent) - (shown - left));
+      shown = left;
+      if (!left) {
+        // Other pages may still have assets; wait long enough to read the message.
+        window.setTimeout(() => window.location.reload(), 1500);
+      }
+    });
   }
-
 
   function csvEscape(value) {
     const text = String(value ?? '').replace(/\r?\n|\r/g, ' ').trim();
@@ -301,7 +305,6 @@
           if (table) {
             table.dispatchEvent(new CustomEvent('table:rows-updated'));
           }
-          updateVisibleCount(table);
         } catch (error) {
           console.error('Failed to delete asset', error);
           window.alert('Unable to delete asset. Please try again.');
@@ -313,24 +316,14 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     const table = document.getElementById('assets-table');
-    const searchInput = document.getElementById('asset-search');
 
     initialiseColumnControls(table);
     initialiseCsvExport(table);
     initialiseDeletion(table);
     initialiseTrayChat();
-    updateVisibleCount(table);
-
-    if (table) {
-      table.addEventListener('table:render', (event) => {
-        updateVisibleCount(table, event.detail || {});
-      });
-    }
-
-    if (searchInput) {
-      searchInput.addEventListener('input', () => {
-        window.requestAnimationFrame(() => updateVisibleCount(table));
-      });
-    }
+    trackDeletions(table);
+    document.querySelectorAll('[form="asset-filter-form"][data-submit-on-change]').forEach((input) => {
+      input.addEventListener('change', () => input.form.submit());
+    });
   });
 })();

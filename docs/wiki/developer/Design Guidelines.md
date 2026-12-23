@@ -714,6 +714,18 @@ dispatch `table:columns-changed` on the table so the chips stay accurate. Page
 scripts with their own filter state (the ticket workspace) reuse it through
 `window.MyPortalActiveFilters.render(table, items, onClearAll)`.
 
+**Long lists** should be paged by the server. Mark the table
+`data-table-server-side` so `tables.js` does not filter or sort the one page it
+can see, make every filter a field of the toolbar's GET form, and use the
+`sort_header`, `sort_state` and `pagination` macros, fed by `ListPage` from
+`app/core/list_page.py`. Settle ties in the `ORDER BY` with the id so rows are
+never repeated or skipped between pages. Row actions that reload the page
+should return to the same page, search and order. Copy
+`app/templates/admin/webhooks.html`, or `app/templates/admin/users.html` when
+rows have form actions.
+When columns show values worked out in Python, narrow the finished rows instead
+of the query, as `app/features/assets/list_view.py` does.
+
 #### Row and card action menus
 
 Every *Actions ▾* menu — page header, table toolbar, table row or card — must

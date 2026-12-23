@@ -106,12 +106,8 @@ async def list_views_for_user(user_id: int) -> list[TicketViewRecord]:
         WHERE user_id = %s
         ORDER BY is_default DESC, name ASC
     """
-    async with db.acquire() as conn:
-        async with conn.cursor() as cursor:
-            await cursor.execute(query, (user_id,))
-            rows = await cursor.fetchall()
-            dict_rows = _rows_to_dicts(list(rows), cursor.description)
-            return [_normalise_ticket_view(row) for row in dict_rows]
+    rows = await db.fetch_all(query, (user_id,))
+    return [_normalise_ticket_view(row) for row in rows]
 
 
 async def get_view(view_id: int, user_id: int) -> TicketViewRecord | None:
@@ -122,14 +118,8 @@ async def get_view(view_id: int, user_id: int) -> TicketViewRecord | None:
         FROM ticket_views
         WHERE id = %s AND user_id = %s
     """
-    async with db.acquire() as conn:
-        async with conn.cursor() as cursor:
-            await cursor.execute(query, (view_id, user_id))
-            row = await cursor.fetchone()
-            if not row:
-                return None
-            dict_row = _rows_to_dicts([row], cursor.description)[0]
-            return _normalise_ticket_view(dict_row)
+    row = await db.fetch_one(query, (view_id, user_id))
+    return _normalise_ticket_view(row) if row else None
 
 
 async def get_default_view(user_id: int) -> TicketViewRecord | None:
@@ -141,14 +131,8 @@ async def get_default_view(user_id: int) -> TicketViewRecord | None:
         WHERE user_id = %s AND is_default = 1
         LIMIT 1
     """
-    async with db.acquire() as conn:
-        async with conn.cursor() as cursor:
-            await cursor.execute(query, (user_id,))
-            row = await cursor.fetchone()
-            if not row:
-                return None
-            dict_row = _rows_to_dicts([row], cursor.description)[0]
-            return _normalise_ticket_view(dict_row)
+    row = await db.fetch_one(query, (user_id,))
+    return _normalise_ticket_view(row) if row else None
 
 
 async def create_view(

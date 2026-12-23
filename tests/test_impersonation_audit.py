@@ -24,7 +24,7 @@ from app.services import scheduler as scheduler_module
 from app.services.mcp.ollama import serialise_audit_log
 
 ADMIN, TARGET, OTHER = 1, 2, 3
-MIGRATION = Path(__file__).parent.parent / "migrations" / "672_audit_logs_impersonator.sql"
+MIGRATION = Path(__file__).parent.parent / "migrations" / "675_audit_logs_impersonator.sql"
 
 
 @pytest.fixture(autouse=True)

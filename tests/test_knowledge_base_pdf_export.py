@@ -47,7 +47,7 @@ def test_article_pdf_uses_the_same_access_context_as_article_view(monkeypatch):
         "get_article_by_slug_for_context",
         get_article,
     )
-    monkeypatch.setattr(routes, "_write_pdf", lambda html, base_url: b"%PDF-test")
+    monkeypatch.setattr(routes, "_write_pdf", AsyncMock(return_value=b"%PDF-test"))
 
     response = asyncio.run(
         routes.knowledge_base_article_pdf(_request(), "getting-started")

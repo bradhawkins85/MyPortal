@@ -341,9 +341,10 @@ async def test_sync_account_does_not_mark_as_read_on_ticket_failure(monkeypatch)
 
     mailboxes: list[FakeMailbox] = []
 
-    def fake_imap4_ssl(host: str, port: int):
+    def fake_imap4_ssl(host: str, port: int, timeout: float | None = None):
         assert host == "mail.example.com"
         assert port == 993
+        assert timeout == imap._IMAP_TIMEOUT_SECONDS
         mailbox = FakeMailbox()
         mailboxes.append(mailbox)
         return mailbox
@@ -489,7 +490,7 @@ async def test_sync_account_imports_email_successfully(monkeypatch):
             self.logged_out = True
 
     mailbox = SuccessMailbox()
-    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port: mailbox)
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port, **_: mailbox)
     monkeypatch.setattr(imap.modules_service, "get_module", fake_get_module)
     monkeypatch.setattr(imap.imap_repo, "get_account", fake_get_account)
     monkeypatch.setattr(imap.imap_repo, "get_message", fake_get_message)
@@ -585,7 +586,7 @@ async def test_sync_account_skips_filtered_message(monkeypatch):
             self.logged_out = True
 
     mailbox = FilterMailbox()
-    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port: mailbox)
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port, **_: mailbox)
     monkeypatch.setattr(imap.imap_repo, "get_account", fake_get_account)
     async def fake_get_message(*_args, **_kwargs):
         return None
@@ -873,7 +874,7 @@ async def test_sync_account_reports_search_error(monkeypatch):
     mailbox = SearchErrorMailbox()
     monkeypatch.setattr(imap.modules_service, "get_module", fake_get_module)
     monkeypatch.setattr(imap.imap_repo, "get_account", fake_get_account)
-    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port: mailbox)
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port, **_: mailbox)
     monkeypatch.setattr(imap, "decrypt_secret", lambda value: "password")
 
     result = await imap.sync_account(12)
@@ -932,7 +933,7 @@ async def test_sync_account_marks_already_imported_unread_message_as_read(monkey
             pass
 
     mailbox = AlreadyImportedMailbox()
-    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port: mailbox)
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port, **_: mailbox)
     monkeypatch.setattr(imap.modules_service, "get_module", fake_get_module)
     monkeypatch.setattr(imap.imap_repo, "get_account", fake_get_account)
     monkeypatch.setattr(imap.imap_repo, "get_message", fake_get_message)
@@ -1175,7 +1176,7 @@ async def test_sync_account_runs_automations_after_saving_attachments(monkeypatc
         def logout(self) -> None:
             return None
 
-    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port: VoicemailMailbox())
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", lambda host, port, **_: VoicemailMailbox())
     monkeypatch.setattr(imap.modules_service, "get_module", fake_get_module)
     monkeypatch.setattr(imap.imap_repo, "get_account", fake_get_account)
     monkeypatch.setattr(imap.imap_repo, "get_message", fake_none)
