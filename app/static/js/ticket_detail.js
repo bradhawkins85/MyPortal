@@ -4384,6 +4384,8 @@
     const toneField = modal.querySelector('[data-ticket-ai-tone-field]');
     const language = modal.querySelector('[data-ticket-rewrite-language]');
     const languageField = modal.querySelector('[data-ticket-ai-language-field]');
+    const notes = modal.querySelector('[data-ticket-ai-notes]');
+    const notesField = modal.querySelector('[data-ticket-ai-notes-field]');
     const generate = modal.querySelector('[data-ticket-ai-generate]');
     const output = modal.querySelector('[data-ticket-ai-output]');
     const statusText = modal.querySelector('[data-ticket-ai-status]');
@@ -4481,6 +4483,7 @@
     function showOptions() {
       const improving = isImproving();
       toneField.hidden = improving;
+      notesField.hidden = improving;
       languageField.hidden = task.value !== 'translate';
       generate.textContent = improving ? 'Improve my text' : 'Draft reply';
       accept.textContent = improving ? 'Accept and replace my text' : 'Accept and add to reply';
@@ -4488,7 +4491,11 @@
 
     async function requestSuggestion() {
       if (!isImproving()) {
-        const draft = await postForRewrite(`${ticketUrl}/suggest-reply`, { kind: task.value, tone: tone.value });
+        const draft = await postForRewrite(`${ticketUrl}/suggest-reply`, {
+          kind: task.value,
+          tone: tone.value,
+          notes: notes.value.trim(),
+        });
         return {
           text: withoutCitations(draft.draft || '').trim(),
           sources: Array.isArray(draft.sources) ? draft.sources : [],
@@ -4526,7 +4533,7 @@
       clearOutput();
       const serial = requestSerial;
       generate.disabled = true;
-      statusText.textContent = isImproving() ? 'Improving your text…' : 'Drafting a reply from the conversation…';
+      statusText.textContent = isImproving() ? 'Improving your text…' : 'Drafting a reply…';
       try {
         const suggestion = await requestSuggestion();
         if (serial !== requestSerial) {
@@ -4560,6 +4567,10 @@
     accept.addEventListener('click', () => {
       const text = output.value.trim();
       const replace = isImproving();
+      if (!replace) {
+        // Used now; until then they survive closing the popup.
+        notes.value = '';
+      }
       popup.close({ restoreFocus: false });
       openReplyComposer();
       if (replace) {

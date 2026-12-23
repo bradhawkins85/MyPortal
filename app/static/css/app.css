@@ -14554,6 +14554,8 @@ a.service-card__ai-icon:hover {
 }
 .ticket-ai-writer__options > .form-field { flex: 1 1 12rem; min-width: 0; }
 .ticket-ai-writer__options > .form-field[hidden] { display: none; }
+.ticket-ai-writer__body > [data-ticket-ai-notes-field][hidden] { display: none; }
+.ticket-ai-writer__notes { min-height: 6rem; resize: vertical; }
 .ticket-ai-writer__output { min-height: 12rem; resize: vertical; }
 .ticket-ai-writer__sources { margin: 0.35rem 0 0; padding-left: 1.2rem; }
 .ticket-translate.modal__panel { width: min(94vw, 60rem); }

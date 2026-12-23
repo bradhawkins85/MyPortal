@@ -836,6 +836,7 @@ class ReplyDraftRequest(BaseModel):
 
     kind: Literal["answer", "holding", "questions", "resolved", "follow_up"] = "answer"
     tone: Literal["friendly", "formal", "brief"] = "friendly"
+    notes: str = Field(default="", max_length=reply_suggestion_service.MAX_NOTES_CHARS)
 
 
 class RewriteRequest(BaseModel):
@@ -899,7 +900,7 @@ async def admin_translate_ticket_reply(
 async def admin_suggest_ticket_reply(
     ticket_id: int, request: Request, options: ReplyDraftRequest | None = None
 ):
-    """Draft a reply from the conversation and any linked known fix, for review."""
+    """Draft a reply from the conversation, any linked known fix and the technician's notes, for review."""
     options = options or ReplyDraftRequest()
     main_module = _main()
     current_user, redirect = await main_module._require_helpdesk_page(request)
@@ -915,6 +916,7 @@ async def admin_suggest_ticket_reply(
             memberships=getattr(request.state, "available_companies", None) or [],
             kind=options.kind,
             tone=options.tone,
+            notes=options.notes,
         )
     except reply_suggestion_service.ReplySuggestionError as exc:
         # Log the underlying cause server-side and return a generic message so

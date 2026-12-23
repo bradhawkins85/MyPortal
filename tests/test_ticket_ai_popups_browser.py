@@ -114,6 +114,26 @@ def test_a_draft_only_reaches_the_reply_when_accepted(ticket_page):
     assert editor.inner_text().split() == ["My", "own", "text", "Restart", "it", "<today>."]
 
 
+def test_rough_notes_are_sent_and_kept_until_a_draft_is_accepted(ticket_page):
+    page = ticket_page
+    notes = page.get_by_label("Your rough notes")
+    page.click("[data-ticket-ai-writer-open]")
+    notes.fill("restarted spooler\ntest page ok")
+    page.select_option("[data-ticket-ai-task]", "shorten")
+    assert notes.is_hidden()
+    page.keyboard.press("Escape")
+
+    page.click("[data-ticket-ai-writer-open]")
+    page.select_option("[data-ticket-ai-task]", "answer")
+    assert notes.input_value() == "restarted spooler\ntest page ok"
+    page.click("[data-ticket-ai-generate]")
+    page.locator("[data-ticket-ai-accept]:enabled").click()
+    assert page.sent == [("/admin/tickets/7/suggest-reply", {
+        "kind": "answer", "tone": "friendly", "notes": "restarted spooler\ntest page ok"})]
+    page.click("[data-ticket-ai-writer-open]")
+    assert notes.input_value() == ""
+
+
 def test_accepting_an_improvement_replaces_the_text(ticket_page):
     page = ticket_page
     page.click("[data-ticket-ai-writer-open]")
