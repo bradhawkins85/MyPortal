@@ -2,6 +2,7 @@
 {% from "tags/_picker.html" import tag_list %}
 {% import "rmm/_macros.html" as rmm_ui %}
 {% from "macros/header.html" import page_header_overflow with context %}
+{% from "macros/tables.html" import pagination, sort_header, sort_state %}
 {% import "assets/_action_icons.html" as action_icons %}
 
 {% block title %}Assets{% endblock %}
@@ -14,14 +15,13 @@
       {% if company %}
       <span class="tag">{{ company.name }}</span>
       {% endif %}
-      <label class="visually-hidden" for="asset-search">Search assets</label>
-      <input
-        type="search"
-        id="asset-search"
-        class="form-input page-header-toolbar__search"
-        placeholder="Search assets"
-        data-table-filter="assets-table"
-      />
+      <form id="asset-filter-form" method="get" action="/assets" class="page-header-toolbar__group">
+        <label class="visually-hidden" for="asset-search">Search assets</label>
+        <input type="search" id="asset-search" class="form-input page-header-toolbar__search" name="q" value="{{ asset_filters.q or '' }}" placeholder="Search assets" title="Looks in every column you can choose, on all pages" />
+        <input type="hidden" name="sort" value="{{ asset_sort.key }}" />
+        <input type="hidden" name="order" value="{{ asset_sort.order }}" />
+        <button type="submit" class="button button--ghost button--compact">Search</button>
+      </form>
       {% if can_export_assets %}
         <a
           href="/asset-exports/csv"
@@ -129,8 +129,47 @@
       </div>
     </div>
     {% if has_assets %}
+    <div class="asset-list-bar">
+      <p class="card__subtitle">{% if assets %}Showing {{ '{:,}'.format(asset_paging.first) }}–{{ '{:,}'.format(asset_paging.last) }} of {{ '{:,}'.format(asset_paging.total) }} asset{{ 's' if asset_paging.total != 1 }}{% if asset_filters.q %} matching “{{ asset_filters.q }}”{% endif %}.{% endif %}</p>
+      <div class="page-header-toolbar asset-list-bar__filters">
+        {% if asset_filter_options.type %}
+          <label class="visually-hidden" for="asset-type-filter">Type</label>
+          <select form="asset-filter-form" class="form-input page-header-toolbar__select" id="asset-type-filter" name="asset_type" data-submit-on-change>
+            <option value="">All types</option>
+            {% for option in asset_filter_options.type %}
+              <option value="{{ option }}" {% if asset_filters.asset_type == option %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        {% if asset_filter_options.status %}
+          <label class="visually-hidden" for="asset-status-filter">Status</label>
+          <select form="asset-filter-form" class="form-input page-header-toolbar__select" id="asset-status-filter" name="asset_status" data-submit-on-change>
+            <option value="">All statuses</option>
+            {% for option in asset_filter_options.status %}
+              <option value="{{ option }}" {% if asset_filters.asset_status == option %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        {% if asset_filter_options.rmm_agent %}
+          <label class="visually-hidden" for="asset-agent-filter">RMM agent</label>
+          <select form="asset-filter-form" class="form-input page-header-toolbar__select" id="asset-agent-filter" name="rmm_agent" data-submit-on-change>
+            <option value="">Any RMM agent</option>
+            {% for value, label in [("connected", "Agent connected"), ("offline", "Agent offline"), ("missing", "No agent")] if value in asset_filter_options.rmm_agent %}
+              <option value="{{ value }}" {% if asset_filters.rmm_agent == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        <label class="visually-hidden" for="asset-page-size">Assets per page</label>
+        <select form="asset-filter-form" class="form-input page-header-toolbar__select" id="asset-page-size" name="page_size" data-submit-on-change>
+          {% for option in asset_paging.page_sizes %}
+            <option value="{{ option }}" {% if option == asset_paging.page_size %}selected{% endif %}>{{ option }} per page</option>
+          {% endfor %}
+        </select>
+        {% if asset_filters %}<a class="button button--ghost button--compact" href="/assets">Clear</a>{% endif %}
+      </div>
+    </div>
     <div class="table-wrapper">
-      <table class="table" id="assets-table" data-table data-table-id="assets">
+      <table class="table" id="assets-table" data-table data-table-id="assets" data-table-server-side>
         <thead>
           <tr>
             {% if can_bulk_actions %}
@@ -143,10 +182,10 @@
               <th
                 scope="col"
                 data-column="{{ column.key }}"
-                data-sort="{{ column.sort }}"
                 {% if mobile_priority %}data-mobile-priority="{{ mobile_priority }}"{% endif %}
+                {{ sort_state(column.key, asset_sort) }}
               >
-                {{ column.label }}
+                {{ sort_header(column.label, column.key, asset_sort) }}
               </th>
             {% endfor %}
             <th scope="col" class="table__actions" data-mobile-priority="essential">Actions</th>
@@ -358,30 +397,15 @@
                 {% if can_wake and can_write_assets %}<p class="form-help" id="wol-status-{{ asset.id }}" data-wol-status aria-live="polite"></p>{% endif %}
               </td>
             </tr>
+          {% else %}
+            <tr>
+              <td colspan="{{ columns|length + (2 if can_bulk_actions else 1) }}" class="table__empty">No assets match. Try a different search, or clear the filters.</td>
+            </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-      <div class="table-pagination" data-pagination="assets-table">
-        <div class="table-pagination__group">
-          <button
-            type="button"
-            class="button button--ghost table-pagination__button"
-            data-page-prev
-            disabled
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            class="button button--ghost table-pagination__button"
-            data-page-next
-          >
-            Next
-          </button>
-        </div>
-        <p class="table-pagination__status" data-page-info aria-live="polite"></p>
-      </div>
+    {{ pagination(asset_paging.page, asset_paging.total_pages, asset_paging.page_size, asset_paging.base_url) }}
     {% else %}
     <div class="empty-state">
       <h3 class="empty-state__title">No assets yet</h3>

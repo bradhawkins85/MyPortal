@@ -49,3 +49,21 @@ async def test_company_wide_access_is_for_staff_only_without_a_company(database)
     assert await repo.list_tickets_in_companies(company_ids=[5], search="difficult") == []
     assert await repo.count_tickets_in_companies(company_ids=[5], search="difficult") == 0
     assert await repo.count_tickets_for_user(7, search="difficult") == 0
+
+
+async def test_very_short_search_looks_at_subject_and_number_only(database):
+    # "It" is in a reply on ticket 2, "03" only in the number of ticket 3.
+    assert await repo.list_tickets(search="It") == []
+    assert [ticket["id"] for ticket in await repo.list_tickets(search="03")] == [3]
+
+
+@pytest.mark.parametrize("public_replies_only", [False, True])
+def test_mysql_search_names_the_ticket_table_and_scopes_replies(monkeypatch, public_replies_only):
+    monkeypatch.setattr(repo, "db", type("Db", (), {"is_sqlite": staticmethod(lambda: False)}))
+    where, params = [], []
+
+    repo._append_ticket_search_filter(where, params, search="wombat", public_replies_only=public_replies_only)
+
+    assert where[0].startswith("tickets.id IN (SELECT hits.ticket_id FROM (")
+    assert ("tr_search.is_internal = 0" in where[0]) is public_replies_only
+    assert params == ["+wombat*", "+wombat*"]

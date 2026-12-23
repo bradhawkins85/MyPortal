@@ -1,0 +1,7 @@
+{
+  "guid": "819b8e2d-1187-436f-8a38-33007a7daf0e",
+  "occurred_at": "2026-12-22T23:04Z",
+  "change_type": "Improvement",
+  "summary": "Scheduled ticket automations now skip tickets they can rule out straight away, so they finish sooner on busy helpdesks.",
+  "content_hash": "26a5833c21d3521f84c2e1e6ff45c5748d934dc1edde4d3e1d7fee73d9688a7b"
+}

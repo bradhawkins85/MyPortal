@@ -1,0 +1,7 @@
+{
+  "guid": "8b5abd6a-0358-40ff-93b5-c94680a17d7c",
+  "occurred_at": "2026-12-22T23:38Z",
+  "change_type": "Fix",
+  "summary": "The Staff page now shows everyone. Companies with more than 200 staff were silently missing people, and search could not find them. It also loads a page at a time, and search and sorting cover all staff.",
+  "content_hash": "45ffd37f988a879653f9eea17d9e3c94fe093c5386b60ee83875b581ae8faeac"
+}

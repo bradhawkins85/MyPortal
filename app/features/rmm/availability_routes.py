@@ -12,7 +12,6 @@ Technician side (company scoped, ``menu.rmm_scripts``):
 from __future__ import annotations
 
 import re
-from io import BytesIO
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -61,17 +60,14 @@ async def availability_pdf(request: Request, month: str | None = Query(default=N
         return loaded
     _user, company, report = loaded
     try:
-        from weasyprint import HTML  # type: ignore
-
-        from app.services.pdf_rendering import pdf_url_fetcher
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - depends on native libraries
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="PDF export requires WeasyPrint and its native dependencies") from exc
     html = _assets_routes()._main().templates.env.get_template("rmm/availability_pdf.html").render(
         company=company, report=report)
-    buffer = BytesIO()
-    HTML(string=html, url_fetcher=pdf_url_fetcher()).write_pdf(buffer)
-    return StreamingResponse(iter([buffer.getvalue()]), media_type="application/pdf",
+    pdf_bytes = await render_pdf(html)
+    return StreamingResponse(iter([pdf_bytes]), media_type="application/pdf",
                              headers={"Content-Disposition": f'attachment; filename="{_file_name(company, report)}"'})
 
 

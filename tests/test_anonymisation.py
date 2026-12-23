@@ -818,10 +818,17 @@ def test_admin_detail_offers_approve_and_reject_modals_only_when_pending():
 
 
 def test_users_page_offers_anonymise_modal():
+    from app.core.list_page import ListPage
+    from app.repositories import users as user_repo
+
+    listing = ListPage("/admin/users", filters={}, sorts=user_repo.ACTIVE_USER_SORTS, sort="name", order="asc",
+                       default_sort="name", page=1, page_size=50, total=1)
     html = _render(
         "admin/users.html",
         users=[{"id": 7, "email": EMAIL, "first_name": "Jane", "last_name": "Doe", "is_super_admin": False,
                 "last_login_at": None, "ai_opt_out": False, "company_name": "Acme"}],
+        user_filters=listing.filters, user_paging=listing.paging, user_sort=listing.sorting,
+        user_list_query=listing.query,
     )
     assert 'data-anonymise-user-id="7"' in html
     assert 'id="anonymise-user-modal"' in html and 'name="confirm"' in html

@@ -93,30 +93,69 @@ def test_webhooks_pack_loads_and_reloads_cleanly():
     asyncio.new_event_loop().run_until_complete(_run())
 
 
-def test_admin_webhooks_loads_larger_searchable_history_window():
-    import inspect
+def _stub_page(monkeypatch, *, total=0, events=()):
+    from unittest.mock import AsyncMock
 
-    signature = inspect.signature(webhooks_routes.admin_webhooks)
+    repo = webhooks_routes.webhook_events_repo
+    monkeypatch.setattr(main_module, "_require_super_admin_page", AsyncMock(return_value=({"id": 1}, None)))
+    listing = AsyncMock(return_value=list(events))
+    monkeypatch.setattr(repo, "list_events", listing)
+    monkeypatch.setattr(repo, "count_events", AsyncMock(return_value=total))
+    monkeypatch.setattr(repo, "count_events_by_status", AsyncMock(return_value=0))
+    monkeypatch.setattr(webhooks_routes.deletion_rules_repo, "list_rules", AsyncMock(return_value=[]))
+    monkeypatch.setattr(webhooks_routes.deletion_rules_repo, "get_retention", AsyncMock(return_value={}))
+    render = AsyncMock(return_value="rendered")
+    monkeypatch.setattr(main_module, "_render_template", render)
+    return listing, render
 
-    assert signature.parameters["event_limit"].default.default == 1000
-    assert signature.parameters["status"].default == ""
-    source = inspect.getsource(webhooks_routes.admin_webhooks)
-    assert "le=5000" in source
-    assert "search=q" in source
-    assert "status=status_filter" in source
+
+def _open_page(**query):
+    import asyncio
+
+    return asyncio.run(webhooks_routes.admin_webhooks(object(), **{"page": 1, **query}))
 
 
-def test_webhook_history_template_exposes_server_side_search_controls():
+def test_webhook_page_loads_one_page_of_the_filtered_log(monkeypatch):
+    listing, render = _stub_page(monkeypatch, total=130)
+
+    _open_page(q="time & out", status="Failed", direction="incoming", page=2, page_size=25, sort="name", order="asc")
+
+    listing.assert_awaited_once_with(
+        status="failed", direction="incoming", search="time & out", limit=25, offset=25, sort="name", descending=False
+    )
+    extra = render.await_args.kwargs["extra"]
+    assert (extra["webhook_paging"]["page"], extra["webhook_paging"]["total_pages"]) == (2, 6)
+    assert (extra["webhook_paging"]["first"], extra["webhook_paging"]["last"]) == (26, 50)
+    # Links keep the filters, encoded.
+    query = "q=time+%26+out&status=failed&direction=incoming"
+    assert extra["webhook_paging"]["base_url"] == f"/admin/webhooks?{query}&sort=name&order=asc"
+    assert extra["webhook_sort"]["urls"]["name"] == f"/admin/webhooks?{query}&sort=name&order=desc&page_size=25"
+    assert "sort=status&order=asc" in extra["webhook_sort"]["urls"]["status"]
+
+
+def test_webhook_page_ignores_choices_it_does_not_offer(monkeypatch):
+    listing, render = _stub_page(monkeypatch, total=60)
+
+    _open_page(direction="sideways", page=99, page_size=100000, sort="id; DROP TABLE x", order="up")
+
+    listing.assert_awaited_once_with(
+        status=None, direction=None, search="", limit=50, offset=50, sort="updated", descending=True
+    )
+    assert render.await_args.kwargs["extra"]["webhook_paging"]["page"] == 2
+    assert render.await_args.kwargs["extra"]["webhook_paging"]["last"] == 60
+
+
+def test_webhook_template_leaves_filtering_and_sorting_to_the_server():
     from pathlib import Path
 
     template = Path("app/templates/admin/webhooks.html").read_text()
-
-    assert 'name="q"' in template
-    assert 'name="event_limit"' in template
-    assert 'name="status"' in template
-    assert "Search history" in template
-    assert "Increase the history window" in template
-    assert "Dead-letter queue" in template
+    for field in ("q", "status", "direction", "page_size", "sort", "order"):
+        assert f'name="{field}"' in template
+    assert "data-table-server-side" in template
+    assert "data-sort=" not in template and "data-table-column-filter=" not in template
+    # Filters saved by the old page must not hide rows on the new one.
+    tables = Path("app/static/js/tables.js").read_text()
+    assert "this.serverSide ? {} : this.loadPersistedFilterState()" in tables
 
 
 def test_llm_drilldown_preserves_dates_and_requires_super_admin(monkeypatch):
@@ -129,27 +168,31 @@ def test_llm_drilldown_preserves_dates_and_requires_super_admin(monkeypatch):
         monkeypatch.setattr(main_module, "_require_super_admin_page", require_admin)
         listing = AsyncMock(return_value=[])
         monkeypatch.setattr(webhooks_routes.webhook_events_repo, "list_events", listing)
+        monkeypatch.setattr(webhooks_routes.webhook_events_repo, "count_events", AsyncMock(return_value=0))
         monkeypatch.setattr(webhooks_routes.webhook_events_repo, "count_events_by_status", AsyncMock(return_value=0))
         monkeypatch.setattr(webhooks_routes.deletion_rules_repo, "list_rules", AsyncMock(return_value=[]))
         monkeypatch.setattr(webhooks_routes.deletion_rules_repo, "get_retention", AsyncMock(return_value={}))
         render = AsyncMock(return_value="rendered")
         monkeypatch.setattr(main_module, "_render_template", render)
         result = await webhooks_routes.admin_webhooks(
-            object(), q="timeout", status="", event_limit=200, llm_feature="rag_relationships",
+            object(), q="timeout", status="", page=1, llm_feature="rag_relationships",
             llm_start="2026-10-02", llm_end="2026-10-01",
         )
         assert result == "rendered"
         listing.assert_awaited_once_with(
-            status=None, search="timeout", limit=200, llm_feature="rag_relationships",
+            status=None, direction=None, search="timeout", llm_feature="rag_relationships",
             llm_start=datetime(2026, 10, 1), llm_end=datetime(2026, 10, 3),
+            limit=50, offset=0, sort="updated", descending=True,
         )
         context = render.await_args.kwargs["extra"]["llm_context"]
         assert context == {"feature": "rag_relationships", "label": "RAG relationship evaluation",
                            "start": "2026-10-01", "end": "2026-10-02"}
+        base_url = render.await_args.kwargs["extra"]["webhook_paging"]["base_url"]
+        assert "llm_feature=rag_relationships&llm_start=2026-10-01&llm_end=2026-10-02" in base_url
         listing.reset_mock()
         require_admin.return_value = (None, "login redirect")
         result = await webhooks_routes.admin_webhooks(
-            object(), event_limit=200, llm_feature="agent", llm_start="2026-10-01", llm_end="2026-10-02",
+            object(), page=1, llm_feature="agent", llm_start="2026-10-01", llm_end="2026-10-02",
         )
         assert result == "login redirect"
         listing.assert_not_awaited()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 import paramiko
 from loguru import logger
 
+_SFTP_IDLE_TIMEOUT_SECONDS = 60
 
 
 async def download_recordings_from_sftp(
@@ -17,6 +19,27 @@ async def download_recordings_from_sftp(
     password: str,
     local_path: str,
     port: int = 22,
+) -> dict[str, Any]:
+    """Download MP3 recordings in a thread, because Paramiko blocks while it works."""
+    return await asyncio.to_thread(
+        _download_recordings,
+        remote_host=remote_host,
+        remote_path=remote_path,
+        username=username,
+        password=password,
+        local_path=local_path,
+        port=port,
+    )
+
+
+def _download_recordings(
+    *,
+    remote_host: str,
+    remote_path: str,
+    username: str,
+    password: str,
+    local_path: str,
+    port: int,
 ) -> dict[str, Any]:
     """
     Download MP3 recordings from Unifi Talk server via SFTP.
@@ -77,6 +100,8 @@ async def download_recordings_from_sftp(
         )
         
         sftp = ssh.open_sftp()
+        # Give up on a server that stops sending rather than waiting for ever.
+        sftp.get_channel().settimeout(_SFTP_IDLE_TIMEOUT_SECONDS)
         
         try:
             # List files in remote directory

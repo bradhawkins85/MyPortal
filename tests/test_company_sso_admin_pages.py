@@ -572,10 +572,60 @@ USERS = [
 
 @pytest.fixture
 def users_page(world, monkeypatch):
-    async def list_active_users_for_admin():
+    seen = {"total": len(USERS)}
+
+    async def list_active_users_for_admin(**query):
+        seen["list"] = query
         return [dict(row) for row in USERS]
 
+    async def count_active_users_for_admin(**filters):
+        seen["count"] = filters
+        return seen["total"]
+
     monkeypatch.setattr(user_repo, "list_active_users_for_admin", list_active_users_for_admin)
+    monkeypatch.setattr(user_repo, "count_active_users_for_admin", count_active_users_for_admin)
+    return seen
+
+
+def test_users_page_asks_for_one_filtered_page(world, users_page, client):
+    users_page["total"] = 120
+    html = client.get(
+        "/admin/users?q=a%26b&microsoft=linked&ai=opted-out&page=2&page_size=25&sort=company&order=desc"
+    ).text
+    filters = {"search": "a&b", "microsoft_linked": True, "ai_opt_out": True}
+    assert users_page["count"] == filters
+    assert users_page["list"] == {**filters, "limit": 25, "offset": 25, "sort": "company", "descending": True}
+    assert "Showing 26–50 of 120 matching “a&amp;b”" in html
+    assert "Page 2 of 5" in html
+    assert 'data-column-key="company" aria-sort="descending"' in html
+    # Every row action returns to this page of this search.
+    here = "q=a%26b&amp;microsoft=linked&amp;ai=opted-out&amp;sort=company&amp;order=desc&amp;page=2&amp;page_size=25"
+    assert html.count(f'name="list_query" value="{here}"') == html.count("data-anonymise-user-id") * 3 + 1
+
+
+def test_users_page_ignores_choices_it_does_not_offer(world, users_page, client):
+    client.get("/admin/users?microsoft=maybe&ai=x&page=9&page_size=9999&sort=password_hash&order=up")
+    assert users_page["list"] == {
+        "search": "", "microsoft_linked": None, "ai_opt_out": None,
+        "limit": 50, "offset": 0, "sort": "name", "descending": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("submitted", "location"),
+    [
+        ("q=a%26b+c%2Bd&page=3&sort=name", "/admin/users?q=a%26b+c%2Bd&page=3&sort=name"),
+        ("q=100%25&page=2", "/admin/users?q=100%25&page=2"),
+        ("next=//evil.example&page=2", "/admin/users?page=2"),
+        ("//evil.example", "/admin/users"),
+    ],
+)
+def test_user_actions_return_to_the_same_page_of_the_list(world, client, submitted, location):
+    response = client.post("/admin/users/99/deactivate", data={"list_query": submitted})
+    assert response.status_code == 303
+    assert response.headers["location"] == location
+    response = client.post("/admin/users/99/sso/unlink", data={"list_query": submitted})
+    assert response.headers["location"] == location
 
 
 def test_users_page_shows_linked_pill(world, users_page, client):

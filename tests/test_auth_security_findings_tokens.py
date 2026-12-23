@@ -105,6 +105,9 @@ async def test_admin_deactivate_invalidates_verification_tokens(monkeypatch):
     async def fake_record(**kwargs):
         return None
 
+    async def no_form():
+        return {}
+
     monkeypatch.setattr(main_module, "_require_super_admin_page", fake_require_super_admin_page)
     monkeypatch.setattr(main_module.user_repo, "get_user_by_id", fake_get_user_by_id)
     monkeypatch.setattr(main_module.user_repo, "update_user", fake_update_user)
@@ -123,7 +126,7 @@ async def test_admin_deactivate_invalidates_verification_tokens(monkeypatch):
     monkeypatch.setattr(audit_module, "record", fake_record)
     monkeypatch.setattr(main_module, "flash_redirect", lambda *args, **kwargs: SimpleNamespace(args=args))
 
-    await main_module.admin_users_action(SimpleNamespace(), 22, "deactivate")
+    await main_module.admin_users_action(SimpleNamespace(form=no_form), 22, "deactivate")
 
     assert calls["update"] == (22, {"is_active": 0})
     assert calls["sessions"] == 22

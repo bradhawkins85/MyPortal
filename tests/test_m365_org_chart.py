@@ -352,7 +352,7 @@ async def test_export_pdf_route_renders_audits_and_downloads(monkeypatch):
     monkeypatch.setattr(routes.audit_service, "record", audit)
     rendered: list[str] = []
 
-    def fake_render(html: str) -> bytes:
+    async def fake_render(html: str) -> bytes:
         rendered.append(html)
         return b"%PDF-1.7 fake"
 

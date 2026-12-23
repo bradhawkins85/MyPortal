@@ -539,8 +539,8 @@ async def test_render_company_edit_page_includes_assign_form_data(monkeypatch):
 
     monkeypatch.setattr(
         main.pending_staff_access_repo,
-        "list_assignments_for_company",
-        AsyncMock(return_value=[]),
+        "list_assignments_by_company",
+        AsyncMock(return_value={}),
     )
 
     async def fake_list_staff_with_users(company_id: int) -> list[dict[str, Any]]:
@@ -584,7 +584,12 @@ async def test_render_company_edit_page_includes_assign_form_data(monkeypatch):
             ]
         return []
 
-    monkeypatch.setattr(main.staff_repo, "list_staff_with_users", fake_list_staff_with_users)
+    async def fake_list_staff_by_company(company_ids):
+        return {company_id: await fake_list_staff_with_users(company_id) for company_id in company_ids}
+
+    monkeypatch.setattr(
+        main.staff_repo, "list_staff_with_users_by_company", fake_list_staff_by_company
+    )
 
     captured: dict[str, Any] = {}
 

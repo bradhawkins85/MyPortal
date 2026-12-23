@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from html import escape
@@ -304,8 +303,7 @@ async def smb1001_attestation_report(request: Request):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
 
     try:
-        from weasyprint import HTML  # type: ignore
-        from app.services.pdf_rendering import pdf_url_fetcher
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - system dependency
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -330,13 +328,7 @@ async def smb1001_attestation_report(request: Request):
         controls=controls,
         generated_at=generated_at,
     )
-    pdf_bytes = await asyncio.to_thread(
-        lambda: HTML(
-            string=rendered_html,
-            base_url=str(request.base_url),
-            url_fetcher=pdf_url_fetcher(str(request.base_url)),
-        ).write_pdf()
-    )
+    pdf_bytes = await render_pdf(rendered_html, base_url=str(request.base_url))
     await audit_service.record(
         action="smb1001.attestation_report.export_pdf",
         request=request,

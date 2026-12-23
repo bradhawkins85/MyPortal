@@ -14,7 +14,9 @@ from typing import Any, Iterable, Mapping
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
 from app.core.logging import log_info, log_warning
+from app.features.assets import list_view
 from app.repositories import asset_column_restrictions as asset_column_restrictions_repo
 from app.repositories import asset_custom_fields as asset_custom_fields_repo
 from app.repositories import assets as asset_repo
@@ -321,7 +323,17 @@ _tray_console_user = asset_presence.tray_console_user
 
 
 @router.get("/assets", response_class=HTMLResponse)
-async def assets_page(request: Request):
+async def assets_page(
+    request: Request,
+    q: str = "",
+    asset_type: str = "",
+    asset_status: str = "",
+    rmm_agent: str = "",
+    page: int = 1,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    sort: str = "name",
+    order: str = "asc",
+):
     main_module = _main()
     user, membership, company, company_id, redirect = await _load_asset_context(request)
     if redirect:
@@ -639,14 +651,14 @@ async def assets_page(request: Request):
         )
         if record["rmm_actions"]:
             # The same RMM options as the asset page's Actions menu, per device.
-            rmm_agent = rmm_agents[int(record["id"])]
-            record["rmm_windows"] = rmm_agent.get("os") == "windows"
+            agent = rmm_agents[int(record["id"])]
+            record["rmm_windows"] = agent.get("os") == "windows"
             record["rmm_command_languages"] = ",".join(
-                language["value"] for language in rmm_agent.get("command_languages") or []
+                language["value"] for language in agent.get("command_languages") or []
             )
-            record["rmm_tray_repair"] = bool(rmm_agent.get("tray_repair"))
-            record["rmm_uninstall"] = bool(rmm_agent.get("uninstall"))
-            record["rmm_agent_id"] = rmm_agent.get("agent_id")
+            record["rmm_tray_repair"] = bool(agent.get("tray_repair"))
+            record["rmm_uninstall"] = bool(agent.get("uninstall"))
+            record["rmm_agent_id"] = agent.get("agent_id")
             record["can_health_check"] = can_health_check
             record["health_check_ready"] = bool(tray_device)
         if show_health_score and record.get("id"):
@@ -661,10 +673,10 @@ async def assets_page(request: Request):
             record["health_check_label"] = health_check_service.OVERALL_LABELS.get(str(overall or ""), "")
             record["health_check_url"] = f"/health-checks/{int(check['id'])}" if check else None
         if show_rmm_agent and record.get("id"):
-            rmm_agent = rmm_agents.get(int(record["id"])) or {}
-            record["rmm_agent"] = rmm_agent.get("state", "missing")
-            record["rmm_agent_version"] = _clean_text(rmm_agent.get("version"))
-            if not rmm_agent:
+            agent = rmm_agents.get(int(record["id"])) or {}
+            record["rmm_agent"] = agent.get("state", "missing")
+            record["rmm_agent_version"] = _clean_text(agent.get("version"))
+            if not agent:
                 record["rmm_install"] = rmm_install_attempts.get(int(record["id"]))
             activation = windows_activation_by_asset.get(int(record["id"]))
             record["windows_activation"] = activation
@@ -736,11 +748,35 @@ async def assets_page(request: Request):
         "expired_warranty": expired_warranty,
         "active_warranty": active_warranty,
     }
+    filter_options = list_view.filter_options(prepared, all_columns)
+    submitted = {"asset_type": asset_type, "asset_status": asset_status, "rmm_agent": rmm_agent}
+    filters = {
+        name: value for name, value in submitted.items()
+        if value in filter_options[list_view.FILTER_COLUMNS[name]]
+    }
+    query = q.strip()
+    matching = [
+        asset for asset in list_view.search(prepared, all_columns, query)
+        if all(asset.get(list_view.FILTER_COLUMNS[name]) == value for name, value in filters.items())
+    ]
+    columns_by_key = {column["key"]: column for column in all_columns}
+    listing = ListPage(
+        "/assets", filters={"q": query, **filters}, sorts=columns_by_key, sort=sort, order=order,
+        default_sort="name", page=page, page_size=page_size, total=len(matching),
+    )
+    window = listing.window
+    ordered = list_view.sort(matching, columns_by_key[listing.sort], descending=window["descending"])
+    shown = ordered[window["offset"]:window["offset"] + window["limit"]]
+    # Menus and dialogs follow the whole register, so they stay put between pages.
     rmm_actions = any(bool(asset.get("rmm_actions")) for asset in prepared)
 
     extra = {
         "title": "Assets",
-        "assets": prepared,
+        "assets": shown,
+        "asset_paging": listing.paging,
+        "asset_sort": listing.sorting,
+        "asset_filters": listing.filters,
+        "asset_filter_options": filter_options,
         "columns": all_columns,
         "company": company,
         "stats": stats,

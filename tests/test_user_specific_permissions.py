@@ -156,10 +156,10 @@ async def test_user_has_permission_with_user_permission(monkeypatch):
     monkeypatch.setattr(membership_repo, "list_memberships_for_user", list_mock)
     
     # Mock user-specific permissions
-    user_perms_mock = AsyncMock(return_value=["licenses.manage", "shop.access"])
+    user_perms_mock = AsyncMock(return_value={10: ["licenses.manage", "shop.access"]})
     monkeypatch.setattr(
         membership_repo.user_permissions_repo,
-        "list_user_permissions",
+        "list_permissions_by_company",
         user_perms_mock,
     )
     
@@ -167,7 +167,7 @@ async def test_user_has_permission_with_user_permission(monkeypatch):
     result = await membership_repo.user_has_permission(5, "licenses.manage")
     
     assert result is True
-    user_perms_mock.assert_awaited_once_with(5, 10)
+    user_perms_mock.assert_awaited_once_with(5)
 
 
 @pytest.mark.anyio("asyncio")
@@ -190,10 +190,10 @@ async def test_user_has_permission_cumulative(monkeypatch):
     monkeypatch.setattr(membership_repo, "list_memberships_for_user", list_mock)
     
     # Mock user-specific permissions
-    user_perms_mock = AsyncMock(return_value=["licenses.manage", "shop.access"])
+    user_perms_mock = AsyncMock(return_value={10: ["licenses.manage", "shop.access"]})
     monkeypatch.setattr(
         membership_repo.user_permissions_repo,
-        "list_user_permissions",
+        "list_permissions_by_company",
         user_perms_mock,
     )
     
@@ -208,3 +208,42 @@ async def test_user_has_permission_cumulative(monkeypatch):
     # Check for user-specific permission
     result_user = await membership_repo.user_has_permission(5, "licenses.manage")
     assert result_user is True
+
+
+@pytest.mark.anyio("asyncio")
+async def test_direct_permission_needs_an_active_membership_in_that_company(monkeypatch):
+    """Permissions left over from a company the user has left grant nothing."""
+    from app.repositories import company_memberships as membership_repo
+
+    monkeypatch.setattr(
+        membership_repo.user_repo, "get_user_by_id",
+        AsyncMock(return_value={"id": 5, "is_super_admin": False}),
+    )
+    monkeypatch.setattr(
+        membership_repo, "list_memberships_for_user",
+        AsyncMock(return_value=[{"company_id": 10, "permissions": []}]),
+    )
+    direct = AsyncMock(return_value={11: ["licenses.manage"]})
+    monkeypatch.setattr(membership_repo.user_permissions_repo, "list_permissions_by_company", direct)
+
+    assert await membership_repo.user_has_permission(5, "licenses.manage") is False
+    direct.assert_awaited_once()
+
+
+@pytest.mark.anyio("asyncio")
+async def test_permission_check_uses_one_query_however_many_companies(monkeypatch):
+    from app.repositories import company_memberships as membership_repo
+
+    monkeypatch.setattr(
+        membership_repo.user_repo, "get_user_by_id",
+        AsyncMock(return_value={"id": 5, "is_super_admin": False}),
+    )
+    monkeypatch.setattr(
+        membership_repo, "list_memberships_for_user",
+        AsyncMock(return_value=[{"company_id": n, "permissions": []} for n in range(1, 21)]),
+    )
+    fetch_all = AsyncMock(return_value=[{"company_id": 20, "permission": "licenses.manage"}])
+    monkeypatch.setattr(user_permissions_repo.db, "fetch_all", fetch_all)
+
+    assert await membership_repo.user_has_permission(5, "licenses.manage") is True
+    fetch_all.assert_awaited_once()

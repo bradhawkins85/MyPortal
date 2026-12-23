@@ -444,39 +444,35 @@ class SchedulerService:
         except Exception as exc:  # pragma: no cover - defensive logging
             log_error("Scheduler refresh failed during shutdown", error=str(exc))
 
+    def _add_shared_interval_job(self, func: Any, job_id: str, **interval: int) -> None:
+        """Run ``func`` once per interval overall, not once in every worker.
+
+        The worker that runs it holds a lease for most of the interval, so the
+        others skip their turn. The lease ends before the next run is due, so
+        another worker can take over at once if that one has stopped.
+        """
+        from app.services.singleton_jobs import singleton_run
+
+        lease_seconds = int(timedelta(**interval).total_seconds() * 0.9)
+        self._scheduler.add_job(
+            singleton_run(job_id, ttl_seconds=lease_seconds)(func),
+            "interval",
+            id=job_id,
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+            **interval,
+        )
+
     async def _ensure_monitoring_jobs(self) -> None:
         if not self._started:
             return
         if not self._scheduler.get_job("webhook-monitor"):
-            self._scheduler.add_job(
-                self._run_webhook_monitor,
-                "interval",
-                seconds=60,
-                id="webhook-monitor",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_webhook_monitor, "webhook-monitor", seconds=60)
         if not self._scheduler.get_job("rustdesk-conversion"):
-            self._scheduler.add_job(
-                self._run_rustdesk_conversion,
-                "interval",
-                minutes=5,
-                id="rustdesk-conversion",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_rustdesk_conversion, "rustdesk-conversion", minutes=5)
         if not self._scheduler.get_job("webhook-cleanup"):
-            self._scheduler.add_job(
-                self._run_webhook_cleanup,
-                "interval",
-                hours=1,
-                id="webhook-cleanup",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_webhook_cleanup, "webhook-cleanup", hours=1)
         if not self._scheduler.get_job("erasure-ledger-reconcile"):
             from app.services import erasure_ledger
 
@@ -491,126 +487,30 @@ class SchedulerService:
             )
         # Restart AI summaries, tags and triage that a restart interrupted.
         if not self._scheduler.get_job("ai-pending-work"):
-            self._scheduler.add_job(
-                self._run_ai_pending_work,
-                "interval",
-                minutes=5,
-                id="ai-pending-work",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_ai_pending_work, "ai-pending-work", minutes=5)
         # Tell super admins when AI spending reaches the monthly budget.
         if not self._scheduler.get_job("ai-budget-check"):
-            self._scheduler.add_job(
-                self._run_ai_budget_check,
-                "interval",
-                minutes=30,
-                id="ai-budget-check",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_ai_budget_check, "ai-budget-check", minutes=30)
         if not self._scheduler.get_job("marketing-campaign-runner"):
-            self._scheduler.add_job(
-                self._run_marketing_campaign_runner,
-                "interval",
-                seconds=60,
-                id="marketing-campaign-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_marketing_campaign_runner, "marketing-campaign-runner", seconds=60)
         if not self._scheduler.get_job("automation-runner"):
-            self._scheduler.add_job(
-                self._run_automation_runner,
-                "interval",
-                seconds=60,
-                id="automation-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_automation_runner, "automation-runner", seconds=60)
         if not self._scheduler.get_job("staff-workflow-due-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_due_runner,
-                "interval",
-                seconds=60,
-                id="staff-workflow-due-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_due_runner, "staff-workflow-due-runner", seconds=60)
         if not self._scheduler.get_job("staff-workflow-license-resume-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_license_resume_runner,
-                "interval",
-                seconds=60,
-                id="staff-workflow-license-resume-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_license_resume_runner, "staff-workflow-license-resume-runner", seconds=60)
         if not self._scheduler.get_job("staff-workflow-recovery-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_recovery_runner,
-                "interval",
-                seconds=60,
-                id="staff-workflow-recovery-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_recovery_runner, "staff-workflow-recovery-runner", seconds=60)
         if not self._scheduler.get_job("staff-workflow-escalation-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_escalation_runner,
-                "interval",
-                minutes=15,
-                id="staff-workflow-escalation-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_escalation_runner, "staff-workflow-escalation-runner", minutes=15)
         if not self._scheduler.get_job("staff-workflow-script-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_script_runner,
-                "interval",
-                seconds=30,
-                id="staff-workflow-script-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_script_runner, "staff-workflow-script-runner", seconds=30)
         if not self._scheduler.get_job("staff-workflow-suspension-runner"):
-            self._scheduler.add_job(
-                self._run_staff_workflow_suspension_runner,
-                "interval",
-                seconds=60,
-                id="staff-workflow-suspension-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_staff_workflow_suspension_runner, "staff-workflow-suspension-runner", seconds=60)
         if not self._scheduler.get_job("service-status-ai-lookup"):
-            self._scheduler.add_job(
-                self._run_service_status_ai_lookup,
-                "interval",
-                seconds=60,
-                id="service-status-ai-lookup",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_service_status_ai_lookup, "service-status-ai-lookup", seconds=60)
         if not self._scheduler.get_job("ticket-shipment-watch-runner"):
-            self._scheduler.add_job(
-                self._run_ticket_shipment_watch_runner,
-                "interval",
-                seconds=60,
-                id="ticket-shipment-watch-runner",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_ticket_shipment_watch_runner, "ticket-shipment-watch-runner", seconds=60)
         # Run M365 credential renewal check daily at 03:00
         if not self._scheduler.get_job("m365-credential-renewal"):
             self._scheduler.add_job(
@@ -624,15 +524,7 @@ class SchedulerService:
         # Check Microsoft 365 policy standards every four hours, alerting on
         # drift and applying remediate-mode standards.
         if not self._scheduler.get_job("m365-standards-run"):
-            self._scheduler.add_job(
-                self._run_m365_standards,
-                "interval",
-                hours=4,
-                id="m365-standards-run",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_m365_standards, "m365-standards-run", hours=4)
         # Daily Huntress snapshot sync (04:00 store-local). Pulls EDR / ITDR /
         # SAT / SIEM / SOC stats for every company linked to a Huntress org.
         if not self._scheduler.get_job("huntress-daily-sync"):
@@ -697,15 +589,7 @@ class SchedulerService:
             solidtime_interval_minutes = (
                 await solidtime_service.get_reconcile_interval_minutes()
             )
-            self._scheduler.add_job(
-                self._run_solidtime_reconcile,
-                "interval",
-                minutes=solidtime_interval_minutes,
-                id="solidtime-reconcile",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-            )
+            self._add_shared_interval_job(self._run_solidtime_reconcile, "solidtime-reconcile", minutes=solidtime_interval_minutes)
         # Poll the feature-pack reload flag written by scripts/upgrade.sh
         # when it pulls a pack-only diff. Reloads the listed packs
         # in-process so the running app picks up the new code without

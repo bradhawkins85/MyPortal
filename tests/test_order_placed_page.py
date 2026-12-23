@@ -11,10 +11,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 
 def _mock_request(url_for_value: str = "/shop") -> MagicMock:
+    from starlette.datastructures import URL
     from starlette.requests import Request
 
     mock_request = MagicMock(spec=Request)
-    mock_request.url_for = MagicMock(return_value=url_for_value)
+    # Starlette returns a URL object, which the template cannot turn into JSON.
+    mock_request.url_for = MagicMock(return_value=URL(url_for_value))
     return mock_request
 
 
@@ -55,6 +57,7 @@ async def test_order_placed_page_renders_confirmation_context():
     extra = captured["extra"]
     assert extra["order_number"] == "ORD123"
     assert extra["redirect_url"] == "/shop"
+    assert type(extra["redirect_url"]) is str
     assert extra["redirect_delay_ms"] == 5000
     assert extra["countdown_seconds"] == 5
     assert response.headers["Cache-Control"] == "no-store, no-cache, must-revalidate"

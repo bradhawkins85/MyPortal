@@ -10,6 +10,7 @@ import aiomysql
 import aiosqlite
 
 from app.core.database import db
+from app.core.request_cache import cached_per_request
 from app.repositories import asset_checkbox_defaults, wan_ip_history
 from app.core.logging import log_warning
 from app.services import asset_types, cpu_catalog
@@ -105,6 +106,7 @@ async def list_assets_for_ticket_requester(ticket_id: int) -> list[dict[str, Any
     return matches
 
 
+@cached_per_request
 async def list_company_assets(company_id: int) -> list[dict[str, Any]]:
     rows = await db.fetch_all(
         """
@@ -203,6 +205,7 @@ async def list_assets_for_knowledge_base_editor() -> list[dict[str, Any]]:
     return list(rows or [])
 
 
+@cached_per_request
 async def get_asset_by_id(asset_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         "SELECT * FROM assets WHERE id = %s",

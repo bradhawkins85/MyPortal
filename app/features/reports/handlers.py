@@ -127,7 +127,7 @@ async def company_overview_report_pdf(request: Request):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
 
     try:
-        from weasyprint import HTML  # type: ignore
+        from app.services.pdf_rendering import render_pdf
     except (ImportError, OSError) as exc:  # pragma: no cover - depends on system packages
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -187,10 +187,7 @@ async def company_overview_report_pdf(request: Request):
         request=request,
     )
 
-    pdf_bytes = HTML(
-        string=rendered_html,
-        base_url=str(request.base_url),
-    ).write_pdf()
+    pdf_bytes = await render_pdf(rendered_html, base_url=str(request.base_url))
 
     safe_name = "".join(
         ch if ch.isalnum() or ch in (" ", "-", "_") else "_"

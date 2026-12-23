@@ -19,7 +19,7 @@ from .admin_routes import router as admin_router
 
 PACK = FeaturePack(
     slug="companies",
-    version="1.8.1",
+    version="1.8.2",
     routers=(admin_router,),
 )
 

@@ -147,4 +147,4 @@ async def test_a_waiting_triage_survives_a_restart(table, monkeypatch):
 
 async def test_the_scheduler_looks_for_interrupted_work(monkeypatch):
     source = Path("app/services/scheduler.py").read_text()
-    assert 'id="ai-pending-work"' in source
+    assert '"ai-pending-work"' in source

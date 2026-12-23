@@ -139,6 +139,10 @@ async def _list_technicians(*, require_matrix_id: bool) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             continue
 
+    permission_user_ids |= await membership_repo.list_user_ids_with_direct_permission(
+        _HELPDESK_PERMISSION_KEY
+    )
+
     technicians: list[dict[str, Any]] = []
     for user in users:
         try:
@@ -149,9 +153,6 @@ async def _list_technicians(*, require_matrix_id: bool) -> list[dict[str, Any]]:
             technicians.append(user)
             continue
         if user_id in permission_user_ids:
-            technicians.append(user)
-            continue
-        if await membership_repo.user_has_permission(user_id, _HELPDESK_PERMISSION_KEY):
             technicians.append(user)
 
     def _sort_key(record: dict[str, Any]) -> tuple[str, str, str]:

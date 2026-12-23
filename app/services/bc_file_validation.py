@@ -9,6 +9,7 @@ Provides comprehensive validation including:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import mimetypes
 import re
@@ -177,7 +178,8 @@ async def scan_file_with_av(file_path: Path) -> tuple[bool, Optional[str]]:
     """
     try:
         # Check if clamdscan is available
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             ["which", "clamdscan"],
             capture_output=True,
             timeout=5,
@@ -189,7 +191,8 @@ async def scan_file_with_av(file_path: Path) -> tuple[bool, Optional[str]]:
             return True, None
         
         # Run clamdscan
-        scan_result = subprocess.run(
+        scan_result = await asyncio.to_thread(
+            subprocess.run,
             ["clamdscan", "--no-summary", str(file_path)],
             capture_output=True,
             timeout=30,

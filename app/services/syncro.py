@@ -135,6 +135,8 @@ async def get_rate_limiter() -> "AsyncRateLimiter":
     limit = _coerce_rate_limit((module_settings or {}).get("rate_limit_per_minute"))
     return await _get_or_create_rate_limiter(limit)
 
+_REDIS_RETRY_SECONDS = 30.0
+
 
 class AsyncRateLimiter:
     """Coroutine-friendly token bucket limiting requests per interval."""
@@ -146,7 +148,7 @@ class AsyncRateLimiter:
         "_events",
         "_redis",
         "_namespace",
-        "_redis_failed",
+        "_redis_retry_at",
     )
 
     def __init__(
@@ -167,7 +169,7 @@ class AsyncRateLimiter:
         self._events: deque[float] = deque()
         self._redis = redis_client
         self._namespace = namespace
-        self._redis_failed = False
+        self._redis_retry_at = 0.0
 
     async def _acquire_with_redis(self) -> bool:
         if self._redis is None:
@@ -181,10 +183,9 @@ class AsyncRateLimiter:
                 window_seconds=self._interval,
             )
         except RedisError as exc:
-            if not self._redis_failed:
-                log_warning("Redis Syncro rate limiter unavailable", error=str(exc))
-                self._redis_failed = True
-            self._redis = None
+            # Count locally for a while, then go back to the shared limit.
+            self._redis_retry_at = monotonic() + _REDIS_RETRY_SECONDS
+            log_warning("Redis Syncro rate limiter unavailable", error=str(exc))
             return False
         if allowed:
             return True
@@ -193,7 +194,7 @@ class AsyncRateLimiter:
 
     async def acquire(self) -> None:
         while True:
-            if self._redis is not None:
+            if self._redis is not None and monotonic() >= self._redis_retry_at:
                 if await self._acquire_with_redis():
                     return
             async with self._lock:

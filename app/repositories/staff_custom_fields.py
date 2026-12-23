@@ -5,10 +5,7 @@ from typing import Any
 
 from app.core.database import db
 
-
-def _int_csv(values: list[int]) -> str:
-    """Return a comma-separated list of integers for FIND_IN_SET filters."""
-    return ",".join(str(int(value)) for value in values)
+_STAFF_BATCH = 1000
 
 
 def _split_visibility_list(value: Any) -> set[str]:
@@ -97,15 +94,12 @@ async def list_field_definitions(
         return []
 
     ids = [int(item["id"]) for item in definitions]
-    id_csv = _int_csv(ids)
     option_rows = await db.fetch_all(
-        """
-        SELECT field_definition_id, option_value, option_label, m365_upn, sort_order
-        FROM staff_custom_field_options
-        WHERE FIND_IN_SET(field_definition_id, %s) > 0
-        ORDER BY field_definition_id, sort_order, id
-        """,
-        (id_csv,),
+        "SELECT field_definition_id, option_value, option_label, m365_upn, sort_order "  # nosec B608
+        "FROM staff_custom_field_options WHERE field_definition_id IN ("
+        + ", ".join(["%s"] * len(ids))
+        + ") ORDER BY field_definition_id, sort_order, id",
+        tuple(ids),
     )
     options_map: dict[int, list[dict[str, Any]]] = {}
     for row in option_rows or []:
@@ -161,15 +155,12 @@ async def list_company_owned_definitions(company_id: int) -> list[dict[str, Any]
     if not definitions:
         return []
     ids = [int(item["id"]) for item in definitions]
-    id_csv = _int_csv(ids)
     option_rows = await db.fetch_all(
-        """
-        SELECT field_definition_id, option_value, option_label, m365_upn, sort_order
-        FROM staff_custom_field_options
-        WHERE FIND_IN_SET(field_definition_id, %s) > 0
-        ORDER BY field_definition_id, sort_order, id
-        """,
-        (id_csv,),
+        "SELECT field_definition_id, option_value, option_label, m365_upn, sort_order "  # nosec B608
+        "FROM staff_custom_field_options WHERE field_definition_id IN ("
+        + ", ".join(["%s"] * len(ids))
+        + ") ORDER BY field_definition_id, sort_order, id",
+        tuple(ids),
     )
     options_map: dict[int, list[dict[str, Any]]] = {}
     for row in option_rows or []:
@@ -347,18 +338,84 @@ async def get_all_staff_field_values(
     if not definitions:
         return {}
 
-    definition_map = {int(item["id"]): item for item in definitions}
-    staff_ids_csv = _int_csv(staff_ids)
-    rows = await db.fetch_all(
+    rows = await _fetch_values(staff_ids)
+    return _values_by_staff(rows, staff_ids, {int(item["id"]): item for item in definitions})
+
+
+async def get_staff_field_values_by_company(
+    staff_ids_by_company: dict[int, list[int]],
+) -> dict[int, dict[str, Any]]:
+    """:func:`get_all_staff_field_values` for staff in many companies at once."""
+    staff_ids = [staff_id for ids in staff_ids_by_company.values() for staff_id in ids]
+    if not staff_ids:
+        return {}
+    definitions = await db.fetch_all(
         """
-        SELECT staff_id, field_definition_id, value_text, value_date, value_boolean
-        FROM staff_custom_field_values
-        WHERE FIND_IN_SET(staff_id, %s) > 0
-        """,
-        (staff_ids_csv,),
+        SELECT id, base_definition_id, company_id, name, field_type, is_active
+        FROM staff_custom_field_definitions
+        """
     )
+    if not definitions:
+        return {}
+    rows_by_staff: dict[int, list[dict[str, Any]]] = {}
+    for row in await _fetch_values(staff_ids):
+        rows_by_staff.setdefault(int(row["staff_id"]), []).append(row)
+
+    values: dict[int, dict[str, Any]] = {}
+    for company_id, ids in staff_ids_by_company.items():
+        effective = _effective_definitions(definitions, company_id)
+        if effective:
+            rows = [row for staff_id in ids for row in rows_by_staff.get(staff_id, [])]
+            values.update(_values_by_staff(rows, ids, effective))
+    return values
+
+
+def _effective_definitions(
+    definitions: list[dict[str, Any]], company_id: int
+) -> dict[int, dict[str, Any]]:
+    """Apply one company's overrides, by the rules in :func:`list_field_definitions`."""
+    overrides: dict[int, list[dict[str, Any]]] = {}
+    for item in definitions:
+        if item["base_definition_id"] is not None and item["company_id"] == company_id:
+            overrides.setdefault(int(item["base_definition_id"]), []).append(item)
+    effective: dict[int, dict[str, Any]] = {}
+    for base in definitions:
+        if base["base_definition_id"] is not None or base["company_id"] not in (None, company_id):
+            continue
+        for override in overrides.get(int(base["id"])) or [{}]:
+            merged = {
+                key: override[key] if override.get(key) is not None else base[key]
+                for key in ("id", "name", "field_type", "is_active")
+            }
+            if merged["is_active"]:
+                effective[int(merged["id"])] = merged
+    return effective
+
+
+async def _fetch_values(staff_ids: list[int]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(staff_ids), _STAFF_BATCH):
+        batch = [int(staff_id) for staff_id in staff_ids[start:start + _STAFF_BATCH]]
+        rows.extend(
+            await db.fetch_all(
+                "SELECT staff_id, field_definition_id, value_text, value_date, value_boolean "  # nosec B608
+                "FROM staff_custom_field_values WHERE staff_id IN ("
+                + ", ".join(["%s"] * len(batch))
+                + ")",
+                tuple(batch),
+            )
+            or []
+        )
+    return rows
+
+
+def _values_by_staff(
+    rows: list[dict[str, Any]],
+    staff_ids: list[int],
+    definition_map: dict[int, dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
     values: dict[int, dict[str, Any]] = {int(staff_id): {} for staff_id in staff_ids}
-    for row in rows or []:
+    for row in rows:
         sid = int(row["staff_id"])
         fid = int(row["field_definition_id"])
         definition = definition_map.get(fid)

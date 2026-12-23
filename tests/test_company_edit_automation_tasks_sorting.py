@@ -63,13 +63,13 @@ async def test_company_automation_tasks_sorted_by_name(monkeypatch):
     )
     monkeypatch.setattr(
         main.pending_staff_access_repo,
-        "list_assignments_for_company",
-        AsyncMock(return_value=[]),
+        "list_assignments_by_company",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         main.staff_repo,
-        "list_staff_with_users",
-        AsyncMock(return_value=[]),
+        "list_staff_with_users_by_company",
+        AsyncMock(return_value={}),
     )
 
     # Mock scheduled tasks with unsorted names

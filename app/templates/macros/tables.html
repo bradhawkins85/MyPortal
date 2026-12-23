@@ -360,6 +360,24 @@
   {%- endif -%}
 {%- endmacro %}
 
+{# Column heading that sorts on the server. Use it on tables marked
+   ``data-table-server-side``, where the browser holds only one page of rows.
+
+   Usage:
+     {{ sort_header("Event", "name", sort) }}
+
+   sort — {"key": sorted column, "order": "asc" or "desc", "urls": {key: href}}.
+#}
+{% macro sort_header(label, key, sort) -%}
+  <a class="table-sort-link" href="{{ sort.urls[key] }}">{{ label }}
+    {%- if sort.key == key %}<span class="table-sort-link__arrow" aria-hidden="true">{{ '↓' if sort.order == 'desc' else '↑' }}</span>{% endif -%}
+  </a>
+{%- endmacro %}
+
+{% macro sort_state(key, sort) -%}
+  {% if sort.key == key %}aria-sort="{{ 'descending' if sort.order == 'desc' else 'ascending' }}"{% endif %}
+{%- endmacro %}
+
 {# Standardised empty state block.
    Usage:
      {% from "macros/tables.html" import empty_state %}

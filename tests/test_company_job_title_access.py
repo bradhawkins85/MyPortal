@@ -117,8 +117,7 @@ async def test_assignment_validation_and_company_scope(access_db, monkeypatch, f
     render = AsyncMock(side_effect=lambda *args, **kwargs: HTMLResponse('', status_code=kwargs['status_code']))
     monkeypatch.setattr(handlers, '_render_company_edit_page', render)
     monkeypatch.setattr(audit, 'log_action', AsyncMock())
-    from app.repositories import staff, roles, companies
-    monkeypatch.setattr(staff, 'list_staff', AsyncMock(return_value=[{'job_title': 'Production Supervisor'}]))
+    from app.repositories import roles, companies
     monkeypatch.setattr(roles, 'get_role_by_id', AsyncMock(side_effect=lambda role_id: {'id': 2} if role_id == 2 else None))
     monkeypatch.setattr(companies, 'get_company_by_id', AsyncMock(return_value={'id': 1}))
     response = await handlers.admin_assign_user_to_company(request)
@@ -148,7 +147,7 @@ async def test_role_permission_checks_follow_title_changes(access_db, monkeypatc
     monkeypatch.setattr(role_switching, 'effective_role_has_permission', lambda permission: None)
     monkeypatch.setattr(users, 'get_user_by_id', AsyncMock(return_value={'id': 10, 'is_super_admin': False}))
     from app.repositories import user_permissions
-    monkeypatch.setattr(user_permissions, 'list_user_permissions', AsyncMock(return_value=[]))
+    monkeypatch.setattr(user_permissions, 'list_permissions_by_company', AsyncMock(return_value={}))
     await rules.save_rule(company_id=1, job_title='Production Supervisor', role_id=2, staff_permission=3)
     await rules.save_rule(company_id=1, job_title='Manager', role_id=3, staff_permission=1)
     assert await memberships.user_has_permission(10, 'staff.manage')

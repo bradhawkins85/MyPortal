@@ -14,9 +14,12 @@ from app.core.logging import (
     log_debug,
     log_error,
     log_info,
+    log_warning,
     reset_request_context,
     set_request_context,
 )
+from app.core import request_stats
+from app.core.config import get_settings
 from app.core.log_redaction import redact_headers
 from app.security.client_ip import get_client_ip
 
@@ -93,6 +96,7 @@ class RequestLoggingMiddleware:
         # Log incoming request with redacted headers to avoid leaking
         # Authorization/Cookie/X-API-Key values into log aggregation systems.
         start_time = time.time()
+        stats = request_stats.begin()
         log_debug(
             "Incoming request",
             method=request.method,
@@ -135,5 +139,19 @@ class RequestLoggingMiddleware:
             status_code=status_code,
             duration_ms=round(duration * 1000, 2),
         )
+
+        settings = get_settings()
+        database_ms = stats.database_seconds * 1000
+        if (0 < settings.slow_request_queries <= stats.queries) or (
+            0 < settings.slow_request_database_ms <= database_ms
+        ):
+            log_warning(
+                "Request used the database heavily",
+                event="request.database_heavy",
+                method=request.method,
+                queries=stats.queries,
+                database_ms=round(database_ms, 2),
+                duration_ms=round(duration * 1000, 2),
+            )
 
         reset_request_context(tokens)

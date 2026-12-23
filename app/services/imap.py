@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import email
 import hashlib
@@ -34,6 +35,8 @@ from app.services import tickets as tickets_service
 from app.services.sanitization import sanitize_rich_text
 
 _MAX_FETCH_BYTES = 5 * 1024 * 1024
+# imaplib blocks, so its calls run in threads and give up on a silent server.
+_IMAP_TIMEOUT_SECONDS = 60
 _MAX_TICKET_EXTERNAL_REFERENCE_CHARS = 128
 _CID_REFERENCE_PATTERN = re.compile(r"(?i)cid:([^\"'>\s]+)")
 
@@ -1932,15 +1935,21 @@ async def sync_account(account_id: int) -> dict[str, Any]:
 
     try:
         if port == 993:
-            mailbox = imaplib.IMAP4_SSL(host, port)
+            mailbox = await asyncio.to_thread(
+                imaplib.IMAP4_SSL, host, port, timeout=_IMAP_TIMEOUT_SECONDS
+            )
         else:
-            mailbox = imaplib.IMAP4(host, port)
+            mailbox = await asyncio.to_thread(
+                imaplib.IMAP4, host, port, timeout=_IMAP_TIMEOUT_SECONDS
+            )
             with suppress(Exception):
-                mailbox.starttls()
-        mailbox.login(username, password)
-        mailbox.select(folder, readonly=not mark_as_read)
+                await asyncio.to_thread(mailbox.starttls)
+        await asyncio.to_thread(mailbox.login, username, password)
+        await asyncio.to_thread(mailbox.select, folder, readonly=not mark_as_read)
         criterion = "UNSEEN" if process_unread_only else "ALL"
-        uids, search_error = _search_message_uids(mailbox, criterion=criterion)
+        uids, search_error = await asyncio.to_thread(
+            _search_message_uids, mailbox, criterion=criterion
+        )
         if search_error:
             log_error(
                 "IMAP message search failed",
@@ -1963,7 +1972,7 @@ async def sync_account(account_id: int) -> dict[str, Any]:
                 # state so imported messages are not left unread forever.
                 if mark_as_read:
                     try:
-                        mailbox.uid("store", raw_uid, "+FLAGS", "(\\Seen)")
+                        await asyncio.to_thread(mailbox.uid, "store", raw_uid, "+FLAGS", "(\\Seen)")
                     except Exception:  # pragma: no cover - IMAP flag errors
                         log_error(
                             "Unable to mark already-imported IMAP message as read",
@@ -1973,7 +1982,9 @@ async def sync_account(account_id: int) -> dict[str, Any]:
                 continue
             # Use BODY.PEEK so that fetching the message does not set the \\Seen flag
             # before the ticket import succeeds.
-            fetch_result, fetch_data = mailbox.uid("fetch", raw_uid, "(BODY.PEEK[] FLAGS)")
+            fetch_result, fetch_data = await asyncio.to_thread(
+                mailbox.uid, "fetch", raw_uid, "(BODY.PEEK[] FLAGS)"
+            )
             if fetch_result != "OK" or not fetch_data:
                 await _record_message(
                     account_id=int(account_id),
@@ -2340,7 +2351,7 @@ async def sync_account(account_id: int) -> dict[str, Any]:
             processed += 1
             if mark_as_read:
                 try:
-                    mailbox.uid("store", raw_uid, "+FLAGS", "(\\Seen)")
+                    await asyncio.to_thread(mailbox.uid, "store", raw_uid, "+FLAGS", "(\\Seen)")
                 except Exception:  # pragma: no cover - IMAP flag errors
                     log_error(
                         "Unable to mark message as read",
@@ -2353,7 +2364,7 @@ async def sync_account(account_id: int) -> dict[str, Any]:
     finally:
         if mailbox is not None:
             with suppress(Exception):
-                mailbox.logout()
+                await asyncio.to_thread(mailbox.logout)
     await imap_repo.update_account(
         int(account_id),
         last_synced_at=datetime.now(timezone.utc),

@@ -3158,6 +3158,23 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   color: #fca5a5;
 }
 
+.asset-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-roomy);
+  margin-block: var(--space-gap-roomy);
+}
+
+.asset-list-bar .card__subtitle {
+  margin: 0;
+}
+
+.asset-list-bar__filters {
+  flex: 0 1 auto;
+}
+
 .asset-summary {
   display: grid;
   gap: var(--space-gap-roomy);
@@ -3707,6 +3724,55 @@ body:not(.navigation--top) .policies-banner--overlay .policies-banner__logout .s
   font-size: 0.95rem;
   color: rgba(226, 232, 240, 0.8);
   min-height: 1.5rem;
+}
+
+/* Page links for lists the server splits into pages (macros/tables.html). */
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+  margin-top: var(--space-gap-roomy);
+}
+
+.pagination__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base);
+}
+
+.pagination__page {
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+.pagination__page:hover {
+  text-decoration: underline;
+}
+
+.pagination .button {
+  text-decoration: none;
+}
+
+.pagination__page--current {
+  color: inherit;
+  font-weight: 700;
+}
+
+.table-sort-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.table-sort-link:hover,
+.table-sort-link:focus-visible {
+  text-decoration: underline;
+}
+
+.table-sort-link__arrow {
+  margin-inline-start: 0.35em;
 }
 
 .table {

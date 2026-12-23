@@ -1,0 +1,7 @@
+{
+  "guid": "1ccff0a2-31b8-4221-b384-c9aeaf6878dc",
+  "occurred_at": "2026-12-22T23:26Z",
+  "change_type": "Improvement",
+  "summary": "The Users page now loads a page at a time, with search, sorting and new Microsoft sign-in and AI filters that cover every account. Actions such as Deactivate bring you back to the same page and search.",
+  "content_hash": "777d876c5d2dce86b42d23a6a283f5dceccb513d165e4f2fe8ff635ac90a574c"
+}

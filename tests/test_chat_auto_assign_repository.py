@@ -26,12 +26,12 @@ async def test_list_all_technicians_uses_permission_lookup_not_legacy_column(mon
     async def fake_list_users_with_permission(_permission):
         return [{"id": 2}]
 
-    async def fake_user_has_permission(user_id, _permission):
-        return user_id == 3
+    async def fake_direct_permission(_permission):
+        return {3}
 
     monkeypatch.setattr(repo.db, "fetch_all", fake_fetch_all)
     monkeypatch.setattr(repo.membership_repo, "list_users_with_permission", fake_list_users_with_permission)
-    monkeypatch.setattr(repo.membership_repo, "user_has_permission", fake_user_has_permission)
+    monkeypatch.setattr(repo.membership_repo, "list_user_ids_with_direct_permission", fake_direct_permission)
 
     technicians = await repo.list_all_technicians()
 
@@ -54,12 +54,12 @@ async def test_list_technicians_with_matrix_id_applies_matrix_filter(monkeypatch
     async def fake_list_users_with_permission(_permission):
         return [{"id": 11}]
 
-    async def fake_user_has_permission(_user_id, _permission):
-        return False
+    async def fake_direct_permission(_permission):
+        return set()
 
     monkeypatch.setattr(repo.db, "fetch_all", fake_fetch_all)
     monkeypatch.setattr(repo.membership_repo, "list_users_with_permission", fake_list_users_with_permission)
-    monkeypatch.setattr(repo.membership_repo, "user_has_permission", fake_user_has_permission)
+    monkeypatch.setattr(repo.membership_repo, "list_user_ids_with_direct_permission", fake_direct_permission)
 
     technicians = await repo.list_technicians_with_matrix_id()
 

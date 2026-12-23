@@ -222,6 +222,8 @@ class Graph:
     sites: list[str]
     racks: dict[int, dict[str, Any]]
     options: MapOptions
+    # How many devices of each type exist, whatever the options leave off the map.
+    type_counts: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +442,12 @@ def build_graph(overview: Mapping[str, Any], extra: Mapping[str, Any],
                 or bool(node.ips) or bool(node.interfaces)
                 or node.type.category in INFRASTRUCTURE_CATEGORIES)
 
+    # Counted before filtering: the type filter offers everything that exists.
+    type_counts: dict[str, int] = {}
+    for node in nodes.values():
+        if node.kind in {"asset", "item"}:
+            type_counts[node.type_key] = type_counts.get(node.type_key, 0) + 1
+
     nodes = {node_id: node for node_id, node in nodes.items() if keep(node)}
     edge_list = [edge for edge in edge_list if edge.a in nodes and edge.b in nodes]
 
@@ -468,7 +476,7 @@ def build_graph(overview: Mapping[str, Any], extra: Mapping[str, Any],
             node.rack_id = None
     sites = sorted({node.site for node in nodes.values() if node.kind in {"asset", "item"}},
                    key=lambda name: (name == UNPLACED_SITE, name.casefold()))
-    return Graph(nodes, edge_list, sites, racks, options)
+    return Graph(nodes, edge_list, sites, racks, options, type_counts)
 
 
 def site_names(overview: Mapping[str, Any], extra: Mapping[str, Any]) -> list[str]:
