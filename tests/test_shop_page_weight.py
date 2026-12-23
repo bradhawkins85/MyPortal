@@ -172,3 +172,47 @@ async def test_front_page_reads_the_catalogue_once(monkeypatch):
     assert listing.await_count == 1
     extra = render.await_args.kwargs["extra"]
     assert [card["image_url"] for card in extra["category_cards"]] == ["/uploads/shop/a.jpg"]
+
+
+def _paged_shop(monkeypatch, count=120):
+    monkeypatch.setattr(main, "_load_company_section_context", AsyncMock(
+        return_value=({"id": 9}, {}, {"id": 5, "is_vip": 0}, 5, None)))
+    monkeypatch.setattr(main.shop_repo, "list_categories", AsyncMock(
+        return_value=[{"id": 7, "name": "Docks", "children": []}]))
+    monkeypatch.setattr(main.shop_repo, "get_category_descendants", AsyncMock(return_value=[7]))
+    monkeypatch.setattr(main.shop_repo, "list_products_summary", AsyncMock(return_value=[
+        {"id": n, "name": f"Dock {n:03d}", "price": "10.00", "vip_price": None, "category_id": 7, "stock": 3}
+        for n in range(1, count + 1)]))
+    monkeypatch.setattr(main.shop_service, "is_price_below_dbp_threshold", lambda *a, **k: False)
+    monkeypatch.setattr(main.subscriptions_repo, "get_active_subscription_product_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(subscription_categories_repo, "list_categories", AsyncMock(return_value=[]))
+    render = AsyncMock(return_value="ok")
+    monkeypatch.setattr(main, "_render_template", render)
+    return render
+
+
+@pytest.mark.asyncio
+async def test_long_lists_are_paged_and_links_keep_the_view(monkeypatch):
+    render = _paged_shop(monkeypatch)
+    request = Request({"type": "http", "method": "GET", "path": "/shop", "headers": []})
+
+    seen = []
+    for number in (1, 2, 3):
+        await handlers.shop_page(request, category="7", q="dock & co", show_out_of_stock=True, page=number)
+        extra = render.await_args.kwargs["extra"]
+        seen += [product["id"] for product in extra["products"]]
+    assert extra["total_pages"] == 3
+    assert seen == list(range(1, 121))
+    assert extra["paging_url"] == "?category=7&q=dock+%26+co&showOutOfStock=1"
+
+    await handlers.shop_page(request, category="subscriptions", subscription_type=4, show_out_of_stock=False)
+    assert render.await_args.kwargs["extra"]["paging_url"] == "?category=subscriptions&subscriptionType=4"
+    await handlers.shop_page(request, q="dock", show_out_of_stock=False, page_size=24)
+    assert render.await_args.kwargs["extra"]["paging_url"] == "?q=dock&pageSize=24"
+
+
+def test_shop_shows_page_links_only_for_product_lists():
+    source = (TEMPLATES / "shop/index.html").read_text()
+    links = source.index("{{ pagination(page, total_pages, base_url=paging_url) }}")
+    assert source.index("{% for product in products %}") < links
+    assert source.index("shop-card-grid--categories") < source.index("{% for product in products %}")

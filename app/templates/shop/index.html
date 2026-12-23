@@ -2,6 +2,7 @@
 {% from "macros/header.html" import page_header_actions %}
 {% import "partials/stock_status.html" as stock_helpers %}
 {% from "partials/product_image.html" import thumbnail_url %}
+{% from "macros/tables.html" import pagination %}
 
 {% set cart_allowed = (can_access_cart | default(false)) %}
 {% if can_access_cart is not defined %}
@@ -109,7 +110,7 @@
 <div class="settings-workspace shop-workspace ce-workspace" data-ae-workspace data-ae-link-nav>
   <section class="ce-overview" aria-label="Shop at a glance">
     <ul class="scf-item__chips ce-overview__chips" aria-label="Shop summary">
-      {% if not showing_category_cards %}<li class="scf-chip">{{ total_count or (products | length) }} item{{ '' if (total_count or (products | length)) == 1 else 's' }} shown</li>{% endif %}
+      {% if not showing_category_cards %}<li class="scf-chip">{% if total_pages > 1 %}Showing {{ '{:,}'.format(first_item) }}–{{ '{:,}'.format(last_item) }} of {{ '{:,}'.format(total_count) }} items{% else %}{{ total_count }} item{{ '' if total_count == 1 else 's' }} shown{% endif %}</li>{% endif %}
       {% if search_term %}<li class="scf-chip scf-chip--logic">Search: {{ search_term }}</li>{% endif %}
       {% if show_out_of_stock %}<li class="scf-chip scf-chip--muted">Including out of stock</li>{% endif %}
       {% if cart_allowed %}<li class="scf-chip{% if not cart_summary.total_quantity %} scf-chip--muted{% endif %}">{{ cart_summary.total_quantity or 0 }} in your cart</li>{% endif %}
@@ -272,6 +273,7 @@
           <p class="text-muted">{{ 'No packages are currently available.' if show_packages else 'No featured products are currently available.' if show_featured else 'No products are currently available.' }}</p>
         {% endfor %}
       </div>
+      {{ pagination(page, total_pages, base_url=paging_url) }}
     {% endif %}
   </section>
 </div>
