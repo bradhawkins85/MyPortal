@@ -406,7 +406,13 @@ async def shop_page(
     products: list[dict[str, Any]]
     category_preview_products: list[dict[str, Any]] | None = None
     category_cards: list[dict[str, Any]] = []
-    showing_category_cards = not show_packages and not show_featured and category_id is None and not effective_search
+    showing_category_cards = (
+        not show_packages
+        and not show_featured
+        and not show_subscriptions
+        and category_id is None
+        and not effective_search
+    )
 
     def _product_has_price(product: Mapping[str, Any]) -> bool:
         raw_price = product.get("price")

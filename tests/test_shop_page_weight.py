@@ -216,3 +216,21 @@ def test_shop_shows_page_links_only_for_product_lists():
     links = source.index("{{ pagination(page, total_pages, base_url=paging_url) }}")
     assert source.index("{% for product in products %}") < links
     assert source.index("shop-card-grid--categories") < source.index("{% for product in products %}")
+
+
+@pytest.mark.asyncio
+async def test_subscriptions_link_lists_subscriptions(monkeypatch):
+    render = _paged_shop(monkeypatch, count=2)
+    main.shop_repo.list_products_summary.return_value += [
+        {"id": 10 + n, "name": f"Plan {n}", "price": 0, "stock": 0, "category_id": None,
+         "subscription_category_id": n, "price_monthly_commitment": "12.00"} for n in (1, 2)]
+    request = Request({"type": "http", "method": "GET", "path": "/shop", "headers": []})
+
+    await handlers.shop_page(request, category="subscriptions", subscription_type=None)
+    extra = render.await_args.kwargs["extra"]
+    assert extra["showing_category_cards"] is False
+    assert [product["id"] for product in extra["products"]] == [11, 12]
+    assert extra["total_count"] == 2
+
+    await handlers.shop_page(request, category="subscriptions", subscription_type=2)
+    assert [product["id"] for product in render.await_args.kwargs["extra"]["products"]] == [12]
