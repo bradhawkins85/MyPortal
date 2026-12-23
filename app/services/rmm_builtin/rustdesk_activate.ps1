@@ -17,7 +17,7 @@ if (-not $exe -and -not $env:RUSTDESK_INSTALLER_URL) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Install-RustDeskChocolatey
     $exe = Wait-RustDeskInstalled
-    if (-not $exe) { throw 'RustDesk did not finish installing.' }
+    if (-not $exe) { Write-RustDeskInstallOutput; throw 'RustDesk did not finish installing.' }
     # The installer registers the service itself; give it time before falling
     # back to --install-service so the two do not race.
     Wait-RustDeskService

@@ -31,12 +31,26 @@ function Get-Command {
     param($Name, $ErrorAction)
     if ($Name -eq 'choco.exe') { return [pscustomobject]@{ Source = 'C:/mock/choco.exe-mock' } }
 }
+# Chocolatey's own records, which outlive a client that was removed without it.
+$global:testregistered = @{
+    'stale-registration' = @('rustdesk', 'rustdesk.install')
+    'stale-metapackage' = @('rustdesk')
+    'stale-dependency' = @('rustdesk.install')
+}[$env:TEST_SCENARIO]
+function C:/mock/choco.exe-mock {
+    $global:LASTEXITCODE = 0
+    if ($args[0] -eq 'list') { $global:testregistered | ForEach-Object { "$_|1.4.6" } }
+}
 function Test-Path {
     param($LiteralPath)
     return $global:testinstalled -and $LiteralPath -eq $global:testexe
 }
+# Sleeping moves a simulated clock, so waits that run out do not take real time.
+$global:testclockoffset = 0
+function Get-Date { return [datetime]::Now.AddSeconds($global:testclockoffset) }
 function Start-Sleep {
     param($Seconds)
+    $global:testclockoffset += $Seconds
     if ($global:testserviceStatus -eq 'StartPending') { $global:testserviceStatus = 'Running' }
 }
 function Invoke-WebRequest {
@@ -49,8 +63,14 @@ function Start-Process {
     param($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle, $RedirectStandardOutput, $RedirectStandardError)
     $action = $ArgumentList[0].Trim('"')
     if ($FilePath -like '*choco.exe-mock') {
-        $global:testevents.Add("choco-$action")
-        $global:testinstalled = $true
+        $package = $ArgumentList[1].Trim('"')
+        $forced = $ArgumentList -contains '"--force"'
+        $global:testevents.Add($(if ($forced) { "choco-$action-forced $package" } else { "choco-$action" }))
+        # Like Chocolatey: a registered package is skipped with exit code 0 unless
+        # forced, and --force does not reinstall a registered dependency (which holds the MSI).
+        $skipped = $global:testregistered -and -not ($forced -and
+            ($package -eq 'rustdesk.install' -or $global:testregistered -notcontains 'rustdesk.install'))
+        if (-not $skipped -and $env:TEST_SCENARIO -ne 'choco-installs-nothing') { $global:testinstalled = $true }
         if ($env:TEST_SCENARIO -eq 'installer-registers-service') { $global:testserviceInstalled = $true }
         Set-Content -LiteralPath $RedirectStandardOutput -Value 'chocolatey output'
         Set-Content -LiteralPath $RedirectStandardError -Value ''
@@ -171,6 +191,25 @@ def test_missing_client_is_installed_with_chocolatey_before_configuration(tmp_pa
     ]
     assert not any(event.startswith("download:") for event in report["events"])
     assert "##myportal[session.id]=123456789" in output
+
+
+@pytest.mark.parametrize("scenario,package", [
+    ("stale-registration", "rustdesk.install"),
+    ("stale-metapackage", "rustdesk"),
+    ("stale-dependency", "rustdesk.install"),
+])
+def test_client_removed_outside_chocolatey_is_reinstalled(tmp_path, scenario, package):
+    # Chocolatey still lists the package, so a plain install exits 0 without running the MSI.
+    report, output = run_script(tmp_path, scenario)
+    assert report["error"] is None
+    assert report["events"][:2] == [f"choco-install-forced {package}", "choco-install"]
+    assert "##myportal[session.id]=123456789" in output
+
+
+def test_install_that_leaves_no_client_shows_what_chocolatey_said(tmp_path):
+    report, output = run_script(tmp_path, "choco-installs-nothing")
+    assert report["error"] == "RustDesk did not finish installing."
+    assert "chocolatey output" in output
 
 
 def test_installer_override_downloads_instead_of_using_chocolatey(tmp_path):

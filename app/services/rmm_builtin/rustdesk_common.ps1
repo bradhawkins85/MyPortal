@@ -82,21 +82,42 @@ function Restart-RustDeskService {
 
 # The Chocolatey "rustdesk" package (which pulls in rustdesk.install, the MSI) is
 # what lets patch policies keep RustDesk up to date.
-function Test-RustDeskChocolatey {
-    $rows = @(& $script:choco list --local-only --limit-output rustdesk.install 2>&1)
+function Test-RustDeskChocolatey([string]$Package = 'rustdesk.install') {
+    # Windows PowerShell turns redirected native stderr into a terminating error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $rows = @(& $script:choco list --local-only --limit-output $Package 2>&1)
     if ($LASTEXITCODE -ne 0) { return $false }
-    return [bool]@($rows | Where-Object { "$_" -match '^rustdesk\.install\|' })
+    return [bool]@($rows | Where-Object { "$_" -match "^$([regex]::Escape($Package))\|" })
+}
+
+function Invoke-RustDeskChocolateyInstall([string]$Package, [string[]]$Extra = @()) {
+    $remaining = [int]($activationDeadline - (Get-Date)).TotalSeconds
+    if ($remaining -le 10) { throw 'RustDesk activation timed out before installation.' }
+    # 3010/1641: installed, restart wanted. The service does not need it.
+    $script:rustDeskInstallOutput += Invoke-RustDeskCommand -File $script:choco -Arguments (@('install', $Package, '--yes', '--no-progress',
+        '--use-package-exit-codes', '--ignore-detected-reboot') + $Extra) -Step 'Chocolatey installation of RustDesk' `
+        -TimeoutSeconds $remaining -AcceptedExitCodes @(0, 1641, 3010)
 }
 
 function Install-RustDeskChocolatey {
     Ensure-ChocolateyInstalled
     Write-Output 'Installing RustDesk with Chocolatey'
-    $remaining = [int]($activationDeadline - (Get-Date)).TotalSeconds
-    if ($remaining -le 10) { throw 'RustDesk activation timed out before installation.' }
-    # 3010/1641: installed, restart wanted. The service does not need it.
-    Invoke-RustDeskCommand -File $script:choco -Arguments @('install', 'rustdesk', '--yes', '--no-progress',
-        '--use-package-exit-codes', '--ignore-detected-reboot') -Step 'Chocolatey installation of RustDesk' `
-        -TimeoutSeconds $remaining -AcceptedExitCodes @(0, 1641, 3010) | Out-Null
+    # Only called when the client is missing. If it was removed without Chocolatey, the
+    # packages are still registered and a plain install exits 0 without running the MSI.
+    # Force the package that holds the MSI: forcing "rustdesk" leaves a registered
+    # dependency alone, and only brings in the matching one when it is not registered.
+    $stale = if (Test-RustDeskChocolatey) { 'rustdesk.install' } elseif (Test-RustDeskChocolatey 'rustdesk') { 'rustdesk' }
+    if ($stale) {
+        Write-Output 'Chocolatey lists RustDesk but the client is missing; reinstalling it'
+        Invoke-RustDeskChocolateyInstall $stale @('--force')
+    }
+    Invoke-RustDeskChocolateyInstall 'rustdesk'
+}
+
+# Chocolatey can report success without installing anything; show what it said.
+function Write-RustDeskInstallOutput {
+    $lines = @("$script:rustDeskInstallOutput" -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 40)
+    if ($lines.Count -gt 0) { Write-Output ($lines -join [Environment]::NewLine) }
 }
 
 function Wait-RustDeskInstalled([int]$Seconds = 30) {
