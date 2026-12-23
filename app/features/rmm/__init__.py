@@ -76,7 +76,7 @@ from app.repositories import rmm as rmm_repo
 from app.services import (rmm_automation, rmm_availability, rmm_checks, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
                           rmm_scripts,
                           rmm_patching, rmm_printers, rmm_software_updates, rmm_ticket_scripts,
-                          rmm_windows_updates, vulnerabilities)
+                          rmm_vulnerability_patching, rmm_windows_updates, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
 from .availability_routes import router as availability_router
@@ -121,6 +121,8 @@ rmm_automation.register_tick_job(rmm_availability.tick)
 # Snoozes that ended a while ago are tidied away.
 rmm_automation.register_tick_job(rmm_maintenance.tick)
 rmm_automation.register_tick_job(rmm_patching.tick)
+# Update now jobs for vulnerable apps are checked against current findings at dispatch.
+rmm_patching.register_job_check("manual_vulnerability", rmm_vulnerability_patching.update_is_current)
 # Connected Windows devices scan for Windows updates once a day.
 rmm_automation.register_tick_job(rmm_windows_updates.tick)
 # Connected Windows devices report their installed printers once a day.
