@@ -23,7 +23,10 @@ from the US National Vulnerability Database (NVD) and CISA's *Known Exploited Vu
 
 ## Acting on it
 
-- **Create patch policy** (open an app's card) opens the patch policy editor with a draft
+Each app's **⋯** menu, at the top right of its card, holds its actions; you don't need to open the
+card. **Accept risk** for a single CVE is beside that CVE inside the card.
+
+- **Create patch policy** opens the patch policy editor with a draft
   application policy for that app. It runs daily at 13:30 over a 3 hour deployment window, ignores
   pending reboots and checksums, and targets Windows devices that have the app installed with open
   vulnerabilities. Super admins start with a policy for **Every company**; other technicians with

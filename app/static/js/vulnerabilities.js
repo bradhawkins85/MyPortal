@@ -8,7 +8,10 @@
 
   function openModal(modal, trigger) {
     modal.hidden = false;
-    modal.lastTrigger = trigger || null;
+    // A menu item closes its menu, and focus returns to the menu's button.
+    const menu = trigger ? trigger.closest('details[data-floating-menu]') : null;
+    if (menu) menu.open = false;
+    modal.lastTrigger = menu ? menu.querySelector('summary') : trigger || null;
     const first = modal.querySelector('textarea, input:not([type="hidden"]):not([type="radio"]), select');
     if (first) first.focus();
   }
@@ -19,6 +22,19 @@
         modal.hidden = true;
         if (modal.lastTrigger) modal.lastTrigger.focus();
       });
+    });
+  });
+
+  // A card's actions menu closes on Escape or a click elsewhere.
+  const openMenus = () => document.querySelectorAll('.vuln-card__menu details[open]');
+  document.addEventListener('click', (event) => {
+    openMenus().forEach((menu) => { if (!menu.contains(event.target)) menu.open = false; });
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    openMenus().forEach((menu) => {
+      menu.open = false;
+      menu.querySelector('summary').focus();
     });
   });
 
