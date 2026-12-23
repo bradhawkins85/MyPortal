@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -279,11 +278,3 @@ async def test_the_agent_asks_when_a_detail_is_missing(env):
     answer.update(actions=[{"type": "create_ticket", "subject": "New PC", "company": "beta"}], question=None)
     plan = await agent_actions.plan("create a ticket for Beta for a new PC", TECH, ticket_ids=[])
     assert plan["actions"] == [] and "Beta Legal" in plan["question"] and "Beta Plumbing" in plan["question"]
-
-
-def test_agent_page_renders_action_cards():
-    template = Path("app/templates/search.html").read_text(encoding="utf-8")
-    assert "data-agent-action-list" in template
-    script = Path("app/static/js/agent.js").read_text(encoding="utf-8")
-    assert "/api/agent/actions/execute" in script
-    assert "renderActions(payload.proposed_actions);" in script

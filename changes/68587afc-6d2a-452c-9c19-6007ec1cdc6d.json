@@ -1,0 +1,7 @@
+{
+  "guid": "68587afc-6d2a-452c-9c19-6007ec1cdc6d",
+  "occurred_at": "2026-12-23T01:35Z",
+  "change_type": "Improvement",
+  "summary": "The old Search page has been removed from the menu; use Find anything (Ctrl+K on any page) to search tickets, articles, devices and pages instead.",
+  "content_hash": "f5190f09f8ef65f69e428a343fca9a50da43dff68ee42a7752b3a5cb09be8f3f"
+}

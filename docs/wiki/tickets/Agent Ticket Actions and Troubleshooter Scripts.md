@@ -3,7 +3,7 @@
 ## Ask the Agent to change a ticket
 
 Technicians (super admins and people with the *All tickets*
-`helpdesk.technician` permission) can ask the Agent on the search page to do
+`helpdesk.technician` permission) can ask the Agent, through its API, to do
 routine ticket work by naming the ticket, for example:
 
 - "Add a note to #1234 saying the toner was replaced"
@@ -13,10 +13,9 @@ routine ticket work by naming the ticket, for example:
 - "Reply to the customer on #1234 that the part arrives Tuesday, set it to waiting on customer and review it on Wednesday"
 - "Create a ticket for Acme Dental to replace the UPS"
 
-Under the answer, **Suggested actions** lists what the Agent understood, each
-with a plain-English preview. Nothing changes until you click **Confirm** on an
-action; **Cancel** drops it. When there are several, **Confirm all** does them in
-order and stops at the first one that fails. The Agent can only suggest these
+The response's `proposed_actions` lists what the Agent understood, each with a
+plain-English preview. Nothing changes until an action is confirmed by sending
+its token to `POST /api/agent/actions/execute`. The Agent can only suggest these
 actions, up to six at a time:
 
 | Action | What it does |
@@ -36,12 +35,11 @@ If something needed is missing, such as the minutes or which ticket you mean,
 the Agent asks for it; answer in your next message. Billed tickets can't be
 replied to or have time added.
 
-Open **Search** from a ticket or device page and the Agent knows which one you
-mean, so "set it to urgent" works without the number. **Ask about anything**
-clears that.
+Send `about` (`ticket:1234` or `asset:56`) with the question and the Agent knows
+which one you mean, so "set it to urgent" works without the number.
 
 Suggestions are only made for tickets named in the request, the conversation
-or the page you came from, expire after 15
+or `about`, expire after 15
 minutes, work once, and only for the person they were suggested to. Your
 permission, the ticket and the values are checked again when you confirm.
 Every confirmed action is audited (`agent.action.<type>`). Tickets whose

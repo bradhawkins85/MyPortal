@@ -169,7 +169,7 @@
       event.preventDefault();
       options[active].click();
     } else if (event.key === 'Tab') {
-      const stops = Array.from(modal.querySelectorAll('input, button, [data-find-ask]'));
+      const stops = Array.from(modal.querySelectorAll('input, button'));
       const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
       if (event.target === edge) {
         event.preventDefault();

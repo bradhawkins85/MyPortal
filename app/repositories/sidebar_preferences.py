@@ -36,7 +36,6 @@ SIDEBAR_LAYOUT_VERSION = 1
 # every role. Menu entries not listed here fall to the bottom, ungrouped.
 _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], ...] = (
     ("/",),
-    ("/search",),
     ("/notifications",),
     # Opens a dialog rather than a page, so layout.js keys it by its label.
     ("label:find anything",),
