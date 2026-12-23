@@ -1317,17 +1317,24 @@ async def add_reply(
     if api_key_record:
         _enforce_api_key_company_access(api_key_record, ticket.get("company_id"))
 
+    has_helpdesk_access = bool(api_key_record)
+    if current_user:
+        has_helpdesk_access = has_helpdesk_access or await _has_helpdesk_permission(
+            current_user
+        )
+
+    # Checked first, so the errors below never describe someone else's ticket.
+    author_id = session.user_id if session else None
+    if not has_helpdesk_access and ticket.get("requester_id") != author_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
     # Prevent adding time to billed tickets
     if ticket.get("xero_invoice_number"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot add replies to a billed ticket. This ticket has been invoiced and closed.",
-        )
-
-    has_helpdesk_access = bool(api_key_record)
-    if current_user:
-        has_helpdesk_access = has_helpdesk_access or await _has_helpdesk_permission(
-            current_user
         )
 
     effective_is_internal = payload.is_internal if has_helpdesk_access else False
@@ -1339,11 +1346,6 @@ async def add_reply(
             status_code=status.HTTP_400_BAD_REQUEST, detail=assignment_error
         )
 
-    author_id = session.user_id if session else None
-    if not has_helpdesk_access and ticket.get("requester_id") != author_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
-        )
     sanitised_body = sanitize_rich_text(payload.body)
     if not sanitised_body.has_rich_content:
         raise HTTPException(

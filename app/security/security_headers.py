@@ -191,11 +191,13 @@ class SecurityHeadersMiddleware:
             and self._is_request_https(request)
         )
         if should_send_hsts:
-            # ``includeSubDomains`` covers any portal subdomain; ``preload`` is
-            # opt-in for the HSTS preload list, appropriate for production
-            # hosts with TLS for all subdomains.
-            hsts_value = "max-age=31536000; includeSubDomains"
-            if self._settings.is_production():
+            # Covering subdomains and joining the browsers' preload list also
+            # affect sites MyPortal does not run, and the preload list is slow
+            # to leave, so both are opt-in.
+            hsts_value = "max-age=31536000"
+            if self._settings.hsts_include_subdomains or self._settings.hsts_preload:
+                hsts_value += "; includeSubDomains"
+            if self._settings.hsts_preload:
                 hsts_value += "; preload"
             headers["Strict-Transport-Security"] = hsts_value
 

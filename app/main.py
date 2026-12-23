@@ -258,7 +258,7 @@ from app.services import service_status as service_status_service
 from app.services import system_state as system_state_service
 from app.services import impersonation as impersonation_service
 from app.services import role_switching
-from app.services.realtime import refresh_notifier
+from app.services.realtime import ConnectionAccess, refresh_notifier
 from app.services.redis import close_redis_client, get_redis_client
 from app.services.sanitization import sanitize_rich_text
 from app.services import custom_forms
@@ -1365,6 +1365,30 @@ app.add_middleware(_CoreComponentAvailabilityGuard)
 app.add_middleware(_ReleaseCacheHeaders)
 
 
+# How often an open refresh socket checks that its session is still valid.
+_REFRESH_RECHECK_SECONDS = 60.0
+
+
+async def _refresh_socket_access(user_id: int) -> ConnectionAccess | None:
+    """Return what a user may receive over the socket, or ``None`` for nothing."""
+    user = await user_repo.get_user_by_id(user_id)
+    if not user or not is_user_active(user):
+        return None
+    if not await auth_repo.user_has_totp_authenticator(user_id):
+        return None
+    is_privileged = bool(user.get("is_super_admin")) or await _is_helpdesk_technician(user)
+    return ConnectionAccess(user_id=user_id, is_privileged=is_privileged)
+
+
+async def _refresh_session_is_live(session_id: int) -> bool:
+    """Check a session without extending it, so an idle open tab still times out."""
+    record = await auth_repo.get_session_by_id(session_id)
+    if not record or int(record.get("is_active") or 0) != 1:
+        return False
+    expires_at = ensure_datetime(record.get("expires_at"))
+    return expires_at is None or expires_at > datetime.utcnow()
+
+
 @app.websocket("/ws/refresh")
 async def refresh_updates(websocket: WebSocket) -> None:
     """Maintain a websocket connection for realtime refresh notifications.
@@ -1374,10 +1398,12 @@ async def refresh_updates(websocket: WebSocket) -> None:
     configured portal URL (cross-site websocket hijacking protection).  The
     authenticated identity is attached to the connection so chat events are
     only delivered to users who can access the room.
+
+    The connection is checked again every minute and closed once the session
+    has ended, the account is deactivated or its role has changed.
     """
 
     from app.security.websocket_origin import origin_allowed
-    from app.services.realtime import ConnectionAccess
 
     if not origin_allowed(websocket, settings):
         await websocket.close(code=4403)
@@ -1388,23 +1414,41 @@ async def refresh_updates(websocket: WebSocket) -> None:
     except Exception as exc:  # pragma: no cover - defensive guard for DB failures
         log_error("Failed to load session for refresh websocket", error=str(exc))
         session = None
-    user = await user_repo.get_user_by_id(session.user_id) if session else None
-    if not session or not user:
+    access = await _refresh_socket_access(int(session.user_id)) if session else None
+    if not session or not access:
         await websocket.close(code=4401)
         return
 
-    is_privileged = bool(user.get("is_super_admin")) or await _is_helpdesk_technician(user)
-    access = ConnectionAccess(user_id=int(user["id"]), is_privileged=is_privileged)
+    async def consume_messages() -> None:
+        # Keep reading so we detect client disconnects promptly.
+        try:
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            return
 
     await refresh_notifier.connect(websocket, access=access)
+    reader = asyncio.create_task(consume_messages())
     try:
         while True:
-            # Keep the connection open and consume incoming messages so we
-            # detect client disconnects promptly.
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        return
+            done, _ = await asyncio.wait({reader}, timeout=_REFRESH_RECHECK_SECONDS)
+            if done:
+                await reader
+                return
+            try:
+                still_allowed = (
+                    await _refresh_session_is_live(session.id)
+                    and await _refresh_socket_access(access.user_id) == access
+                )
+            except Exception as exc:
+                # A database hiccup must not disconnect everyone at once.
+                log_error("Failed to recheck refresh websocket session", error=str(exc))
+                continue
+            if not still_allowed:
+                await websocket.close(code=4401)
+                return
     finally:
+        reader.cancel()
         await refresh_notifier.disconnect(websocket)
 
 

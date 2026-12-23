@@ -1098,6 +1098,22 @@ class Settings(BaseSettings):
         default=False,
         validation_alias="ENABLE_HSTS",
     )
+    hsts_include_subdomains: bool = Field(
+        default=False,
+        validation_alias="HSTS_INCLUDE_SUBDOMAINS",
+        description=(
+            "Also force HTTPS on every subdomain of the portal's host name. "
+            "Turn on only when all of them serve HTTPS."
+        ),
+    )
+    hsts_preload: bool = Field(
+        default=False,
+        validation_alias="HSTS_PRELOAD",
+        description=(
+            "Allow the portal's domain on the browsers' HSTS preload list. "
+            "Implies HSTS_INCLUDE_SUBDOMAINS and takes months to undo."
+        ),
+    )
 
     # MCP (Model Context Protocol) Server Configuration
     mcp_enabled: bool = Field(
@@ -1611,6 +1627,8 @@ class Settings(BaseSettings):
         "disable_caching",
         "bcp_enabled",
         "enable_hsts",
+        "hsts_include_subdomains",
+        "hsts_preload",
         "mcp_enabled",
         "mcp_readonly",
         "mcp_log_tools_enabled",

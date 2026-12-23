@@ -19,6 +19,10 @@ from app.security.client_ip import get_client_ip
 from app.services import rate_limit_store
 
 
+# How long to count in this process only after Redis stops answering.
+REDIS_RETRY_SECONDS = 30.0
+
+
 class SimpleRateLimiter:
     def __init__(
         self,
@@ -34,7 +38,7 @@ class SimpleRateLimiter:
         self._lock = asyncio.Lock()
         self._redis = redis_client
         self._namespace = namespace
-        self._redis_failed = False
+        self._redis_retry_at = 0.0
 
     async def _check_in_memory(self, key: str) -> tuple[bool, float | None]:
         now = time.monotonic()
@@ -49,7 +53,7 @@ class SimpleRateLimiter:
             return True, None
 
     async def check(self, key: str) -> tuple[bool, float | None]:
-        if self._redis is not None:
+        if self._redis is not None and time.monotonic() >= self._redis_retry_at:
             namespaced_key = f"{self._namespace}:{key}"
             try:
                 return await rate_limit_store.acquire_slot(
@@ -59,10 +63,8 @@ class SimpleRateLimiter:
                     window_seconds=self.window_seconds,
                 )
             except RedisError as exc:
-                if not self._redis_failed:
-                    log_warning("Redis rate limiter unavailable", error=str(exc))
-                    self._redis_failed = True
-                self._redis = None
+                log_warning("Redis rate limiter unavailable", error=str(exc))
+                self._redis_retry_at = time.monotonic() + REDIS_RETRY_SECONDS
         return await self._check_in_memory(key)
 
 
