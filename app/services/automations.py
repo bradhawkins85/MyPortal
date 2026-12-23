@@ -6,6 +6,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from importlib import import_module
 import re
@@ -28,12 +29,15 @@ from app.services import module_dispatch
 from app.services import tickets as tickets_service
 from app.services import value_templates
 from app.services.cron_expression import for_croniter
+from app.services.cron_expression import validate as validate_cron_expression
 
 SCHEDULED_TICKET_SCAN_BATCH_SIZE = 1000
 SCHEDULED_TICKET_SCAN_MAX_CANDIDATES = 50000
 
 TRIGGER_EVENTS: list[dict[str, str]] = [
     {"value": "tickets.created", "label": "Ticket created"},
+    {"value": "tickets.triaged", "label": "Ticket triaged by AI"},
+    {"value": "tickets.customer_upset", "label": "Customer sounds frustrated or angry"},
     {"value": "tickets.updated", "label": "Ticket updated"},
     {"value": "tickets.replied", "label": "Ticket reply added"},
     {"value": "tickets.details_updated", "label": "Ticket Details Updated"},
@@ -73,6 +77,41 @@ def list_trigger_events() -> list[dict[str, str]]:
 
 
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+@dataclass(eq=False)
+class _RunInProgress:
+    """An automation this process is running now."""
+
+    automation: Mapping[str, Any]
+    context: Mapping[str, Any] | None
+    task: asyncio.Task[Any] | None
+    started_at: datetime
+
+
+@dataclass(eq=False)
+class _EventBatch:
+    """The automations one event matched, in the order they run."""
+
+    event_key: str
+    context: Mapping[str, Any] | None
+    waiting: list[Mapping[str, Any]]
+    chain: tuple[int, ...] = ()
+
+
+_RUNS_IN_PROGRESS: set[_RunInProgress] = set()
+_EVENT_BATCHES: set[_EventBatch] = set()
+_DEFERRED_RUNS_IN_PROGRESS: set[int] = set()
+_stopping = False
+
+ALREADY_RUNNING_REASON = "Already running on another worker"
+_INTERRUPTED_MESSAGE = (
+    "Stopped part-way when MyPortal restarted. Check what it had already done "
+    "before running it again."
+)
+_STOP_GRACE_SECONDS = 20
+_DEFERRED_RUN_HEARTBEAT_SECONDS = 60
+_DEFERRED_RUN_STALE_AFTER = timedelta(minutes=10)
 _RECENT_REPLY_EVENT_SECONDS = 10.0
 _RECENT_REPLY_EVENT_EXECUTIONS: dict[tuple[int, int, int], float] = {}
 
@@ -232,12 +271,8 @@ AUTOMATION_AUDIT_AUTHOR = "Automation"
 # Identifies the automation run currently executing actions so audit notes
 # from separate actions in the same run are never collapsed together.
 _audit_run_id: ContextVar[str | None] = ContextVar("automation_audit_run_id", default=None)
-# IDs of the automations whose actions led to the event being handled, so an
-# automation that updates a ticket can start other automations without ever
-# re-triggering itself (directly or via another automation) in an endless loop.
-_automation_chain: ContextVar[tuple[int, ...]] = ContextVar(
-    "automation_chain", default=()
-)
+_automation_chain = automation_dispatch.automation_chain
+_SAVED_CHAIN_KEY = "_automation_chain"
 MAX_AUTOMATION_CHAIN_DEPTH = 5
 AUTOMATION_AUDIT_REFERENCE_PREFIX = tickets_repo.AUTOMATION_AUDIT_REFERENCE_PREFIX
 _AUDITED_ACTION_STATUSES = {"succeeded", "failed", "deferred"}
@@ -1386,7 +1421,7 @@ async def _apply_business_hours_gate(
                 event_name=event_name,
                 company_id=gate.get("company_id"),
                 ticket_id=business_hours_service.ticket_id_from_context(context),
-                context=context,
+                context=_context_to_save(context, _automation_chain.get()),
                 run_after=run_after,
             )
         except Exception as exc:
@@ -1443,6 +1478,55 @@ def _is_ticket_scoped_scheduled_automation(automation: Mapping[str, Any]) -> boo
     return "ticket" in haystack
 
 
+def _as_utc(value: datetime) -> datetime:
+    return (
+        value.astimezone(timezone.utc)
+        if value.tzinfo
+        else value.replace(tzinfo=timezone.utc)
+    )
+
+
+_CADENCES = frozenset({"hourly", "daily", "weekly", "monthly"})
+_SCHEDULE_FIELDS = ("kind", "cadence", "cron_expression", "run_once", "scheduled_time")
+
+
+def validate_schedule(automation: Mapping[str, Any]) -> None:
+    """Raise a plain-English ``ValueError`` when a schedule could never run."""
+
+    if str(automation.get("kind") or "").strip().lower() != "scheduled":
+        return
+    active = str(automation.get("status") or "").strip().lower() == "active"
+    if automation.get("run_once"):
+        if active and not automation.get("scheduled_time"):
+            raise ValueError("Choose the date and time for a one-time automation.")
+        return
+    cron_expression = str(automation.get("cron_expression") or "").strip()
+    if cron_expression:
+        try:
+            validate_cron_expression(cron_expression)
+            croniter(
+                for_croniter(cron_expression), datetime.now(timezone.utc)
+            ).get_next(datetime)
+        except CroniterBadDateError:
+            raise ValueError(
+                f'The cron expression "{cron_expression}" never comes due.'
+            ) from None
+        except (ValueError, KeyError) as exc:
+            raise ValueError(
+                f'The cron expression "{cron_expression}" is not valid: {exc}'
+            ) from exc
+        return
+    cadence = str(automation.get("cadence") or "").strip().lower()
+    if cadence and cadence not in _CADENCES:
+        raise ValueError(
+            "Choose hourly, daily, weekly or monthly, or enter a cron expression."
+        )
+    if active and not cadence:
+        raise ValueError(
+            "Choose how often the automation runs, or enter a cron expression."
+        )
+
+
 def calculate_next_run(
     automation: Mapping[str, Any],
     *,
@@ -1459,20 +1543,17 @@ def calculate_next_run(
         scheduled_time = automation.get("scheduled_time")
         last_run_at = automation.get("last_run_at")
 
-        # If already run, don't schedule again
-        if last_run_at is not None:
+        if not isinstance(scheduled_time, datetime):
+            return None
+        scheduled_utc = _as_utc(scheduled_time)
+
+        # Done once it has run at or after its time. A "Run now" before then does
+        # not use it up, and moving it to a later time makes it due again.
+        if isinstance(last_run_at, datetime) and _as_utc(last_run_at) >= scheduled_utc:
             return None
 
-        # Return the scheduled time if set (even if in the past, to run ASAP)
-        if scheduled_time:
-            if isinstance(scheduled_time, datetime):
-                scheduled_utc = (
-                    scheduled_time.astimezone(timezone.utc)
-                    if scheduled_time.tzinfo
-                    else scheduled_time.replace(tzinfo=timezone.utc)
-                )
-                return scheduled_utc
-        return None
+        # Even if in the past, to run as soon as possible.
+        return scheduled_utc
 
     # Handle recurring scheduling
     cron_expression = str(automation.get("cron_expression") or "").strip()
@@ -1500,7 +1581,33 @@ def calculate_next_run(
     return None
 
 
-async def refresh_schedule(automation_id: int) -> dict[str, Any] | None:
+def _schedule_unchanged(
+    previous: Mapping[str, Any], current: Mapping[str, Any]
+) -> bool:
+    """Whether an edit left a working schedule as it was."""
+
+    if not isinstance(current.get("next_run_at"), datetime):
+        return False
+    if any(
+        str(record.get("status") or "").strip().lower() != "active"
+        for record in (previous, current)
+    ):
+        return False
+    return all(
+        (previous.get(name) or None) == (current.get(name) or None)
+        for name in _SCHEDULE_FIELDS
+    )
+
+
+async def refresh_schedule(
+    automation_id: int, *, previous: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """Set when an automation next runs.
+
+    Pass the record from before an edit as ``previous`` so that changing, say,
+    only its name neither postpones nor skips its next run.
+    """
+
     if not db.is_connected():
         logger.info(
             "Skipping automation schedule refresh because the database is not connected",
@@ -1519,6 +1626,8 @@ async def refresh_schedule(automation_id: int) -> dict[str, Any] | None:
         return None
     if not automation:
         return None
+    if previous is not None and _schedule_unchanged(previous, automation):
+        return automation
     next_run = calculate_next_run(automation)
     await automation_repo.set_next_run(automation_id, next_run)
     automation["next_run_at"] = next_run
@@ -1526,6 +1635,13 @@ async def refresh_schedule(automation_id: int) -> dict[str, Any] | None:
 
 
 async def refresh_all_schedules() -> None:
+    """Fill in missing next run times at startup.
+
+    Times already set are kept: a run that came due while MyPortal was down
+    happens as soon as it is back, and a daily or weekly automation keeps its
+    place instead of starting its wait again.
+    """
+
     if not db.is_connected():
         logger.info(
             "Skipping automation schedule refresh because the database is not connected"
@@ -1544,6 +1660,11 @@ async def refresh_all_schedules() -> None:
     now = datetime.now(timezone.utc)
     for automation in automations:
         next_run = calculate_next_run(automation, reference=now)
+        current = automation.get("next_run_at")
+        if next_run is not None and current is not None:
+            continue
+        if next_run is None and current is None:
+            continue
         await automation_repo.set_next_run(int(automation["id"]), next_run)
 
 
@@ -2131,14 +2252,35 @@ async def _execute_automation(
     automation: Mapping[str, Any],
     *,
     context: Mapping[str, Any] | None = None,
+    due: bool = False,
 ) -> dict[str, Any]:
+    """Run an automation now.
+
+    ``due`` marks a run started because its scheduled time came round, which is
+    dropped if another run has dealt with that time already.
+    """
+
+    run = _RunInProgress(
+        automation=automation,
+        context=context,
+        task=asyncio.current_task(),
+        started_at=datetime.now(timezone.utc),
+    )
+    _RUNS_IN_PROGRESS.add(run)
     run_token = _audit_run_id.set(uuid.uuid4().hex[:16])
     chain_token = _automation_chain.set(
         (*_automation_chain.get(), int(automation.get("id")))
     )
+    interrupted = False
     try:
-        return await _execute_automation_inner(automation, context=context)
+        return await _execute_automation_inner(automation, context=context, due=due)
+    except asyncio.CancelledError:
+        interrupted = _stopping
+        raise
     finally:
+        # An interrupted run stays listed for stop_running_automations to record.
+        if not interrupted:
+            _RUNS_IN_PROGRESS.discard(run)
         _automation_chain.reset(chain_token)
         _audit_run_id.reset(run_token)
 
@@ -2147,6 +2289,7 @@ async def _execute_automation_inner(
     automation: Mapping[str, Any],
     *,
     context: Mapping[str, Any] | None = None,
+    due: bool = False,
 ) -> dict[str, Any]:
     automation_id = int(automation.get("id"))
 
@@ -2169,9 +2312,25 @@ async def _execute_automation_inner(
             )
             return {
                 "status": "skipped",
-                "reason": "Already running on another worker",
+                "reason": ALREADY_RUNNING_REASON,
                 "automation_id": automation_id,
             }
+
+        if due:
+            # "Run now" or another worker may have finished this run between it
+            # being listed as due and the lock being free.
+            current = await automation_repo.get_automation(automation_id)
+            if (
+                not current
+                or str(current.get("status") or "").strip().lower() != "active"
+                or current.get("next_run_at") != automation.get("next_run_at")
+            ):
+                return {
+                    "status": "skipped",
+                    "reason": "No longer due",
+                    "automation_id": automation_id,
+                }
+            automation = current
 
         await automation_repo.mark_started(automation_id)
         started_at = datetime.now(timezone.utc)
@@ -2409,7 +2568,7 @@ async def _execute_automation_inner(
         next_reference = (
             finished_at if status == "succeeded" else datetime.now(timezone.utc)
         )
-        next_run = calculate_next_run(automation, reference=next_reference)
+        next_run = _next_run_after(automation, started_at, next_reference, due=due)
         await automation_repo.set_next_run(automation_id, next_run)
         return {
             "status": status,
@@ -2421,10 +2580,231 @@ async def _execute_automation_inner(
         }
 
 
+def _next_run_after(
+    automation: Mapping[str, Any],
+    started_at: datetime,
+    reference: datetime,
+    *,
+    due: bool,
+) -> datetime | None:
+    if due and automation.get("run_once"):
+        return None
+    planned = automation.get("next_run_at")
+    if not due and isinstance(planned, datetime) and _as_utc(planned) > reference:
+        # "Run now" is an extra run: the planned one still goes ahead.
+        return _as_utc(planned)
+    # ``automation`` was read before this run, so its own last_run_at is out of date.
+    return calculate_next_run(
+        {**automation, "last_run_at": started_at}, reference=reference
+    )
+
+
+@asynccontextmanager
+async def _deferred_run_in_progress(run_id: int) -> AsyncIterator[None]:
+    """Keep showing that a paused run is being worked on, however long it takes."""
+
+    async def _beat() -> None:
+        while True:
+            await asyncio.sleep(_DEFERRED_RUN_HEARTBEAT_SECONDS)
+            try:
+                await business_hours_repo.touch_deferred_run(run_id)
+            except Exception as exc:  # pragma: no cover - the next beat tries again
+                logger.warning(
+                    "Failed to update deferred automation run",
+                    run_id=run_id,
+                    error=str(exc),
+                )
+
+    _DEFERRED_RUNS_IN_PROGRESS.add(run_id)
+    beat = asyncio.create_task(_beat())
+    interrupted = False
+    try:
+        yield
+    except asyncio.CancelledError:
+        interrupted = _stopping
+        raise
+    finally:
+        beat.cancel()
+        if not interrupted:
+            _DEFERRED_RUNS_IN_PROGRESS.discard(run_id)
+
+
+async def _close_interrupted_deferred_runs(now: datetime) -> None:
+    """Close paused runs that a crash cut off.
+
+    They are not repeated: some of their actions may have happened already.
+    """
+
+    for run in await business_hours_repo.list_stale_deferred_runs(
+        now - _DEFERRED_RUN_STALE_AFTER
+    ):
+        run_id = int(run["id"])
+        if run_id in _DEFERRED_RUNS_IN_PROGRESS:
+            continue
+        await business_hours_repo.finish_deferred_run(
+            run_id, status="failed", error_message=_INTERRUPTED_MESSAGE
+        )
+        automation = await automation_repo.get_automation(int(run["automation_id"]))
+        if automation:
+            context = run.get("context")
+            await _record_interrupted_run(
+                automation,
+                context if isinstance(context, Mapping) else {},
+                started_at=run.get("heartbeat_at") or now,
+            )
+
+
+async def _record_interrupted_run(
+    automation: Mapping[str, Any],
+    context: Mapping[str, Any] | None,
+    *,
+    started_at: datetime,
+) -> None:
+    automation_id = int(automation["id"])
+    finished_at = datetime.now(timezone.utc)
+    await automation_repo.record_run(
+        automation_id=automation_id,
+        status="failed",
+        started_at=started_at,
+        finished_at=finished_at,
+        duration_ms=max(0, int((finished_at - started_at).total_seconds() * 1000)),
+        result_payload=None,
+        error_message=_INTERRUPTED_MESSAGE,
+    )
+    await automation_repo.set_last_error(automation_id, _INTERRUPTED_MESSAGE)
+    await _record_action_history(
+        automation,
+        action_name="Stopped by a restart",
+        action_module=None,
+        status="failed",
+        result=None,
+        error_message=_INTERRUPTED_MESSAGE,
+        context=context,
+    )
+
+
+def accept_automation_runs() -> None:
+    """Allow due and paused automations to start again after a stop."""
+
+    global _stopping
+    _stopping = False
+
+
+async def stop_running_automations(grace_seconds: float = _STOP_GRACE_SECONDS) -> None:
+    """Finish or safely put down this process's automations before it stops.
+
+    Running automations get a short time to finish. After that they are stopped
+    and recorded as failed, and event automations that had not started are saved
+    for the next start to run.
+    """
+
+    global _stopping
+    _stopping = True
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + grace_seconds
+    this_task = asyncio.current_task()
+
+    def _tasks() -> set[asyncio.Task[Any]]:
+        running = {run.task for run in _RUNS_IN_PROGRESS if run.task is not None}
+        return {
+            task
+            for task in running | _BACKGROUND_TASKS
+            if task is not this_task and not task.done()
+        }
+
+    while (tasks := _tasks()) and (remaining := deadline - loop.time()) > 0:
+        await asyncio.wait(
+            tasks, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+        )
+    # Cancelling can start no new work, but a run may have raised another event.
+    while tasks := _tasks():
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks, timeout=5)
+        if tasks & _tasks():  # pragma: no cover - a task that ignores cancellation
+            break
+
+    for run in list(_RUNS_IN_PROGRESS):
+        _RUNS_IN_PROGRESS.discard(run)
+        try:
+            await _record_interrupted_run(
+                run.automation, run.context, started_at=run.started_at
+            )
+            if run.context is None:
+                await automation_repo.set_next_run(
+                    int(run.automation["id"]),
+                    _next_run_after(
+                        run.automation,
+                        run.started_at,
+                        datetime.now(timezone.utc),
+                        due=False,
+                    ),
+                )
+        except Exception as exc:
+            logger.error(
+                "Failed to record an interrupted automation",
+                automation_id=run.automation.get("id"),
+                error=str(exc),
+            )
+    for run_id in list(_DEFERRED_RUNS_IN_PROGRESS):
+        _DEFERRED_RUNS_IN_PROGRESS.discard(run_id)
+        try:
+            await business_hours_repo.finish_deferred_run(
+                run_id, status="failed", error_message=_INTERRUPTED_MESSAGE
+            )
+        except Exception as exc:
+            logger.error(
+                "Failed to close an interrupted deferred run",
+                run_id=run_id,
+                error=str(exc),
+            )
+    for batch in list(_EVENT_BATCHES):
+        _EVENT_BATCHES.discard(batch)
+        for automation in batch.waiting:
+            await _save_unstarted_run(automation, batch)
+
+
+def _context_to_save(
+    context: Mapping[str, Any] | None, chain: Sequence[int]
+) -> Mapping[str, Any] | None:
+    """Keep the loop guard with a run that starts later."""
+
+    return {**(context or {}), _SAVED_CHAIN_KEY: list(chain)} if chain else context
+
+
+async def _save_unstarted_run(
+    automation: Mapping[str, Any], batch: _EventBatch
+) -> None:
+    company_id = None
+    ticket = batch.context.get("ticket") if isinstance(batch.context, Mapping) else None
+    if isinstance(ticket, Mapping):
+        company_id = ticket.get("company_id")
+    try:
+        await business_hours_repo.create_deferred_run(
+            automation_id=int(automation["id"]),
+            event_name=batch.event_key,
+            company_id=int(company_id) if company_id else None,
+            ticket_id=business_hours_service.ticket_id_from_context(batch.context),
+            context=_context_to_save(batch.context, batch.chain),
+            run_after=datetime.now(timezone.utc),
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to save an automation for after the restart",
+            automation_id=automation.get("id"),
+            event_name=batch.event_key,
+            error=str(exc),
+        )
+
+
 async def process_deferred_runs(limit: int = 50) -> int:
-    """Run event automations that were paused until business hours opened."""
+    """Run event automations that were paused, by business hours or a restart."""
 
     now = datetime.now(timezone.utc)
+    try:
+        await _close_interrupted_deferred_runs(now)
+    except Exception as exc:
+        logger.warning("Failed to close interrupted automation runs", error=str(exc))
     try:
         due_runs = await business_hours_repo.list_due_deferred_runs(now, limit=limit)
     except Exception as exc:
@@ -2432,6 +2812,8 @@ async def process_deferred_runs(limit: int = 50) -> int:
         return 0
     processed = 0
     for run in due_runs:
+        if _stopping:
+            break
         run_id = int(run["id"])
         if not await business_hours_repo.claim_deferred_run(run_id):
             continue
@@ -2442,7 +2824,8 @@ async def process_deferred_runs(limit: int = 50) -> int:
             )
             continue
         raw_context = run.get("context")
-        context = raw_context if isinstance(raw_context, Mapping) else None
+        context = dict(raw_context) if isinstance(raw_context, Mapping) else None
+        chain = context.pop(_SAVED_CHAIN_KEY, ()) if context else ()
         gate = await business_hours_service.automation_gate(automation, context, at=now)
         if gate is not None:
             run_after = gate.get("run_after")
@@ -2459,13 +2842,15 @@ async def process_deferred_runs(limit: int = 50) -> int:
             context.pop("business_hours", None)
             context = await _attach_business_hours_context(context)
         try:
-            result = await _execute_automation(automation, context=context)
+            with automation_dispatch.continue_chain(chain):
+                async with _deferred_run_in_progress(run_id):
+                    result = await _execute_automation(automation, context=context or {})
         except Exception as exc:  # pragma: no cover - defensive guard
             await business_hours_repo.finish_deferred_run(
                 run_id, status="failed", error_message=str(exc)
             )
             continue
-        if result.get("reason") == "Already running on another worker":
+        if result.get("reason") == ALREADY_RUNNING_REASON:
             await business_hours_repo.reschedule_deferred_run(
                 run_id, now + timedelta(minutes=1)
             )
@@ -2481,15 +2866,34 @@ async def process_deferred_runs(limit: int = 50) -> int:
 
 
 async def process_due_automations(limit: int = 20) -> None:
-    sla_service = import_module("app.services.slas")
-    await sla_service.emit_due_events()
-    await process_deferred_runs()
+    # Each part, and each automation, fails on its own: one that keeps failing
+    # must not stop the others from running.
+    try:
+        sla_service = import_module("app.services.slas")
+        await sla_service.emit_due_events()
+    except Exception as exc:
+        logger.error("Failed to check SLA timers", error=str(exc))
+    try:
+        await process_deferred_runs()
+    except Exception as exc:
+        logger.error("Failed to process deferred automation runs", error=str(exc))
     due = await automation_repo.list_due_automations(limit=limit)
     for automation in due:
-        await _execute_automation(automation)
+        if _stopping:
+            break
+        try:
+            await _execute_automation(automation, due=True)
+        except Exception as exc:
+            logger.error(
+                "Scheduled automation failed to run",
+                automation_id=automation.get("id"),
+                error=str(exc),
+            )
 
 
 async def execute_now(automation_id: int) -> dict[str, Any]:
+    """Run an automation once, straight away, without moving its next run."""
+
     automation = await automation_repo.get_automation(automation_id)
     if not automation:
         raise ValueError(f"Automation {automation_id} not found")
@@ -2508,6 +2912,8 @@ def _schedule_background_execution(
 
     def _cleanup(completed: asyncio.Task[dict[str, Any]]) -> None:
         _BACKGROUND_TASKS.discard(completed)
+        if completed.cancelled():
+            return
         try:
             completed.result()
         except Exception as exc:  # pragma: no cover - defensive logging
@@ -2519,6 +2925,24 @@ def _schedule_background_execution(
 
     task.add_done_callback(_cleanup)
     return task
+
+
+async def _run_event_batch(batch: _EventBatch) -> dict[str, Any]:
+    """Run the automations one event matched, one after another in their order."""
+
+    while batch.waiting:
+        automation = batch.waiting.pop(0)
+        try:
+            await _execute_automation(automation, context=batch.context)
+        except Exception as exc:
+            logger.error(
+                "Event automation failed to run",
+                automation_id=automation.get("id"),
+                event_name=batch.event_key,
+                error=str(exc),
+            )
+    _EVENT_BATCHES.discard(batch)
+    return {"status": "finished"}
 
 
 async def handle_event(
@@ -2559,6 +2983,9 @@ async def handle_event(
         )
         return []
 
+    batch = _EventBatch(
+        event_key=event_key, context=context, waiting=[], chain=_automation_chain.get()
+    )
     matched: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
 
@@ -2574,6 +3001,7 @@ async def handle_event(
 
     if any(_references_business_hours(automation) for automation in automations):
         context = await _attach_business_hours_context(context)
+        batch.context = context
     for automation in automations:
         filters = automation.get("trigger_filters")
         filters_mapping = filters if isinstance(filters, Mapping) else None
@@ -2624,10 +3052,7 @@ async def handle_event(
             matched.append(gated)
             _check(automation, "business_hours", _describe_business_hours_gate(gated))
             continue
-        _schedule_background_execution(
-            _execute_automation(automation, context=context),
-            automation_id=automation_id,
-        )
+        batch.waiting.append(automation)
         matched.append(
             {
                 "automation_id": automation_id,
@@ -2636,6 +3061,12 @@ async def handle_event(
         )
         _check(automation, "queued", "Conditions matched; the actions were started.")
 
+    if batch.waiting:
+        _EVENT_BATCHES.add(batch)
+        _schedule_background_execution(
+            _run_event_batch(batch),
+            automation_id=int(batch.waiting[0]["id"]),
+        )
     await _record_event_checks(event_key, context, checks)
     return matched
 

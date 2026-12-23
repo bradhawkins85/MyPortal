@@ -1,0 +1,7 @@
+{
+  "guid": "2544c93e-f5c9-484a-9f80-4c962353bf83",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Staff workflow web request steps now report a failure when the request is refused or given up on, instead of being marked as done or waiting forever",
+  "content_hash": "c6e7f4156f55f7a287438ef1417353631a04cfdd59f5173717076968b9042258"
+}

@@ -136,6 +136,11 @@
     ['ticket.status', 'Status'],
     ['ticket.priority', 'Priority'],
     ['ticket.category', 'Category'],
+    ['ticket.mood.sentiment', 'Customer mood (frustrated or angry)'],
+    ['ticket.triage.category', 'AI triage: category'],
+    ['ticket.triage.priority', 'AI triage: priority'],
+    ['ticket.triage.confidence', 'AI triage: how sure (high, medium or low)'],
+    ['ticket.triage.duplicate_of', 'AI triage: possible duplicate ticket ID'],
     ['ticket.sms_enabled', 'SMS enabled (true or false)'],
     ['ticket.sms_contact', 'SMS contact numbers'],
     ['ticket.body', 'Message that triggered the event'],
@@ -1113,6 +1118,16 @@
     renderReference();
     openModal(reference.modal, { focus: reference.search });
   });
+
+  // ------------------------------------------------- describe it instead
+  const describe = document.querySelector('[data-automation-describe]');
+  if (describe) {
+    describe.addEventListener('submit', () => {
+      const status = describe.querySelector('[data-automation-describe-status]');
+      describe.querySelector('[data-automation-describe-submit]').disabled = true;
+      if (status) status.textContent = 'Filling in the form. This can take a minute.';
+    });
+  }
 
   // ------------------------------------------------- submit + unsaved guard
 

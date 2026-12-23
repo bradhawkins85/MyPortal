@@ -72,9 +72,18 @@ def test_mcp_connection_with_valid_token_in_header(client):
         assert response["status"] in ("ok", "error")  # May error if no DB, but connection works
 
 
-def test_mcp_connection_with_valid_token_in_query_param(client):
-    """Test that MCP connection succeeds with valid token in query parameter."""
-    with client.websocket_connect(f"/mcp/ws?token={TEST_MCP_TOKEN}") as websocket:
+def test_mcp_connection_rejects_a_token_in_the_url(client):
+    """URLs end up in proxy and browser logs, so a token there is refused."""
+    with pytest.raises(Exception):
+        with client.websocket_connect(f"/mcp/ws?token={TEST_MCP_TOKEN}"):
+            pass  # Connection should be rejected
+
+
+def test_mcp_connection_with_valid_bearer_token(client):
+    """Test that MCP connection succeeds with a standard Authorization header."""
+    with client.websocket_connect(
+        "/mcp/ws", headers={"Authorization": f"Bearer {TEST_MCP_TOKEN}"}
+    ) as websocket:
         # Send a simple list request
         request = {
             "id": "test-2",
@@ -119,16 +128,12 @@ def test_mcp_list_action_returns_filtered_data(mock_fetch_all, client):
         {
             "id": 1,
             "email": "user@example.com",
-            "password_hash": "secret_hash",
             "first_name": "John",
-            "totp_secret": "totp_secret_value",
         },
         {
             "id": 2,
             "email": "admin@example.com",
-            "password_hash": "another_secret",
             "first_name": "Jane",
-            "api_key": "api_key_value",
         },
     ]
     
@@ -149,11 +154,12 @@ def test_mcp_list_action_returns_filtered_data(mock_fetch_all, client):
         assert response["status"] == "ok"
         assert "data" in response
         
-        # Verify sensitive fields are filtered
+        # Only listed columns are ever read from the database
+        sql = mock_fetch_all.await_args.args[0]
+        assert "*" not in sql
+        for hidden in ("password", "totp", "token"):
+            assert hidden not in sql
         for record in response["data"]:
-            assert "password_hash" not in record
-            assert "totp_secret" not in record
-            assert "api_key" not in record
             # Regular fields should still be present
             assert "id" in record
             assert "email" in record
@@ -167,7 +173,6 @@ def test_mcp_get_action_returns_single_record(mock_fetch_one, client):
         "id": 1,
         "email": "user@example.com",
         "first_name": "John",
-        "password_hash": "should_be_filtered",
     }
     
     with client.websocket_connect(
@@ -188,7 +193,7 @@ def test_mcp_get_action_returns_single_record(mock_fetch_one, client):
         assert "data" in response
         assert response["data"]["id"] == 1
         assert response["data"]["email"] == "user@example.com"
-        assert "password_hash" not in response["data"]
+        assert "password" not in mock_fetch_one.await_args.args[0]
 
 
 def test_mcp_write_operation_rejected_in_readonly_mode(client):
@@ -491,7 +496,7 @@ def test_mcp_sql_injection_via_filter_field_blocked(malicious_field, client):
 def test_mcp_valid_filter_field_allowed(mock_fetch_all, client):
     """Test that valid filter field names are allowed."""
     mock_fetch_all.return_value = [
-        {"id": 1, "email": "user@example.com", "status": "active"}
+        {"id": 1, "email": "user@example.com", "is_active": 1}
     ]
     
     with client.websocket_connect(
@@ -503,7 +508,7 @@ def test_mcp_valid_filter_field_allowed(mock_fetch_all, client):
             "action": "list",
             "model": "users",
             "params": {
-                "filters": {"status": "active", "company_id": "1"}
+                "filters": {"is_active": 1, "company_id": "1"}
             }
         }
         websocket.send_json(request)

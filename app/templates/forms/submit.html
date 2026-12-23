@@ -9,6 +9,18 @@
     <header class="card__header"><div><h2 class="card__title" id="cf-submit-heading">Your request</h2><p class="card__subtitle">{{ form.description or 'Complete the questions below to open a support request.' }}</p><p class="form-help">Each submission creates a support ticket. Fields marked required need an answer.</p></div></header>
     <div class="card__body">
       {% if success %}<p role="status">Your request has been submitted. Thank you.</p>{% else %}
+      {% if form_fill_available and not public_share %}
+      <section class="cf-fill" aria-labelledby="cf-fill-title" data-cf-fill data-url="/api/forms/{{ form.slug }}/fill" hidden>
+        <h3 class="cf-fill__title" id="cf-fill-title">Fill this in for me</h3>
+        <label class="form-label" for="cf-fill-text">Say what you need in your own words <span class="scf-optional">optional</span></label>
+        <textarea class="form-input" id="cf-fill-text" rows="3" maxlength="3000" aria-describedby="cf-fill-help" data-cf-fill-text></textarea>
+        <p class="form-help" id="cf-fill-help">AI fills in the questions your description answers. Check them before you submit. Leave out passwords.</p>
+        <div class="cf-fill__actions">
+          <button class="button button--secondary" type="button" data-cf-fill-button>Fill in the form</button>
+          <span role="status" aria-live="polite" data-cf-fill-status></span>
+        </div>
+      </section>
+      {% endif %}
       <form id="cf-submit-form" class="cf-public__form" method="post" action="{{ submit_action if public_share else '/forms/' ~ form.slug ~ '/submit' }}" enctype="multipart/form-data" data-cf-submit data-slug="{{ form.slug }}">
         {% include "partials/csrf.html" %}
         <div class="cf-message{% if errors %} cf-message--error{% endif %}" tabindex="-1" role="{{ 'alert' if errors else 'status' }}" aria-live="polite" data-cf-status{% if not errors %} hidden{% endif %}>{% if errors %}<p>Please check your answers:</p><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}</div>

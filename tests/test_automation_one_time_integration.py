@@ -104,8 +104,8 @@ async def test_one_time_automation_end_to_end(monkeypatch):
     assert automation["next_run_at"] == tomorrow
     assert automation["last_run_at"] is None
     
-    # Simulate the automation running
-    automation["last_run_at"] = datetime.now(timezone.utc)
+    # Simulate the automation running when its time came
+    automation["last_run_at"] = tomorrow + timedelta(seconds=30)
     
     # Calculate next run after execution (should return None)
     next_run_after = automation_service.calculate_next_run(automation)

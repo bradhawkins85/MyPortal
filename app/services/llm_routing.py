@@ -20,11 +20,13 @@ tried once when the main provider fails.
 from __future__ import annotations
 
 import time
+from importlib import import_module
 from typing import Any, Mapping
 
 from loguru import logger
 
 from app.repositories import llm_feature_tiers as tiers_repo
+from app.services.llm_request import PROVIDERS
 
 FAST = "fast"
 STANDARD = "standard"
@@ -33,9 +35,9 @@ TIERS: tuple[str, ...] = (FAST, STANDARD, REASONING)
 TIER_LABELS = {FAST: "Fast", STANDARD: "Standard", REASONING: "Reasoning"}
 
 # Functions that never use a chat model, so they have no tier.
-NON_CHAT_FEATURES = frozenset({"rag_embeddings", "speech_transcription"})
-# Functions that call the troubleshooter AI settings (``TROUBLESHOOT_LLM_*``)
-# directly rather than the shared AI module, so a tier does not apply.
+NON_CHAT_FEATURES = frozenset({"rag_embeddings", "rag_rerank", "speech_transcription"})
+# Functions that can have an AI server of their own (``TROUBLESHOOT_LLM_*`` and
+# similar). A tier applies only while they use the shared AI module.
 OWN_PROVIDER_FEATURES = frozenset({
     "ai_troubleshooter",
     "ai_health_check",
@@ -43,12 +45,40 @@ OWN_PROVIDER_FEATURES = frozenset({
     "rmm_findings",
     "marketing_assistant",
 })
-UNROUTED_FEATURES = NON_CHAT_FEATURES | OWN_PROVIDER_FEATURES
+
+# Functions a person is waiting for; their requests go before background work.
+INTERACTIVE_FEATURES = frozenset({
+    "agent",
+    "agent_actions",
+    "agent_lookups",
+    "agent_follow_up",
+    "ticket_reply_suggestions",
+    "ticket_writing",
+    "ticket_time_entry_drafts",
+    "knowledge_base_search",
+    "reporting_ai_query",
+    "product_descriptions",
+    "rmm_script_summaries",
+    "report_summaries",
+    "ticket_form_help",
+    "form_fill",
+    "rmm_script_drafts",
+    "automation_drafts",
+    "chat_assistant",
+    "matrix_waiting_assistant",
+})
 
 DEFAULT_TIERS: dict[str, str] = {
     "ticket_ai_tags": FAST,
     "ticket_triage": FAST,
+    "ticket_writing": FAST,
+    "ticket_form_help": FAST,
+    "form_fill": FAST,
+    "ticket_history_notes": FAST,
+    "chat_assistant": FAST,
     "agent_actions": FAST,
+    "agent_lookups": FAST,
+    "agent_follow_up": FAST,
     "ticket_sentiment": FAST,
     "ai_rename_ticket": FAST,
     "ai_classify_ticket": FAST,
@@ -70,7 +100,21 @@ def invalidate_cache() -> None:
 
 
 def default_tier(feature: str) -> str:
-    return DEFAULT_TIERS.get(feature, STANDARD)
+    return DEFAULT_TIERS.get(feature, REASONING if feature in OWN_PROVIDER_FEATURES else STANDARD)
+
+
+def _has_own_provider(feature: str | None) -> bool:
+    if feature not in OWN_PROVIDER_FEATURES:
+        return False
+    from app.core.config import get_settings
+    tray = import_module("app.services.tray")
+
+    settings = get_settings()
+    prefix = {"rmm_findings": "findings", "marketing_assistant": "marketing_assistant"}.get(str(feature))
+    if prefix and any(str(getattr(settings, f"{prefix}_llm_{name}", "") or "").strip()
+                      for name in ("base_url", "model", "api_key")):
+        return True
+    return tray.troubleshooter_has_own_llm()
 
 
 def unrouted_note(feature: str) -> str | None:
@@ -78,13 +122,15 @@ def unrouted_note(feature: str) -> str | None:
 
     if feature in NON_CHAT_FEATURES:
         return "Not a chat model"
-    if feature in OWN_PROVIDER_FEATURES:
+    if _has_own_provider(feature):
         return "Uses the troubleshooter AI settings"
+    if feature == "model_trials":
+        return "Uses the model being tried"
     return None
 
 
 def is_routable(feature: str | None) -> bool:
-    return bool(feature) and feature not in UNROUTED_FEATURES
+    return bool(feature) and feature not in NON_CHAT_FEATURES and feature != "model_trials" and not _has_own_provider(feature)
 
 
 async def _overrides() -> dict[str, str]:
@@ -104,7 +150,7 @@ async def _overrides() -> dict[str, str]:
 
 async def tier_for(feature: str | None) -> str:
     if not is_routable(feature):
-        return STANDARD
+        return default_tier(str(feature))
     return (await _overrides()).get(str(feature)) or default_tier(str(feature))
 
 
@@ -163,7 +209,7 @@ def fallback_settings(settings: Mapping[str, Any]) -> dict[str, Any] | None:
     if not (model or base_url):
         return None
     provider = str(settings.get("fallback_provider") or "").strip().lower()
-    if provider not in {"ollama", "openai", "llamacpp"}:
+    if provider not in PROVIDERS:
         provider = str(settings.get("provider") or "ollama").strip().lower() or "ollama"
     return {
         "provider": provider,

@@ -36,12 +36,10 @@ import json
 import math
 import re
 import statistics
-import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
-import httpx
 
 from app.core.config import get_settings
 from app.core.event_log_database import event_log_db
@@ -49,10 +47,9 @@ from app.core.logging import log_info, log_warning
 from app.core.stats_database import stats_db
 from app.repositories import rmm_findings as repo
 from app.services import ai_prompt_security
-from app.services import llm_usage
+from app.services import dedicated_llm
 from app.services import singleton_jobs
 from app.services import tray as tray_service
-from app.services.monitored_http import monitored_client
 
 LLM_FEATURE = "rmm_findings"
 LEASE_NAME = "rmm_findings"
@@ -94,7 +91,6 @@ STALE_AGENT_DAYS = 14
 PEER_MIN_DEVICES = 3
 PEER_MIN_SAMPLES = 30
 
-_LLM_TIMEOUT_SECONDS = 300
 _LLM_RESPONSE_LIMIT_CHARS = 64 * 1024
 MAX_AI_FINDINGS = 10
 
@@ -1204,59 +1200,10 @@ def has_signals(signals: Mapping[str, Any]) -> bool:
     return any(signals.get(key) for key in keys)
 
 
-def _response_text(payload: Any) -> str:
-    if not isinstance(payload, Mapping):
-        return ""
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices and isinstance(choices[0], Mapping):
-        message = choices[0].get("message")
-        if isinstance(message, Mapping):
-            content = message.get("content")
-            if isinstance(content, list):
-                return "".join(str(part.get("text") or "") if isinstance(part, Mapping) else str(part)
-                               for part in content).strip()
-            return str(content or "").strip()
-        return str(choices[0].get("text") or "").strip()
-    message = payload.get("message")
-    if isinstance(message, Mapping):
-        return str(message.get("content") or "").strip()
-    return ""
-
-
 async def _chat(llm: Mapping[str, str], messages: list[dict[str, str]]) -> str:
-    """One request to the findings model's OpenAI-compatible chat endpoint."""
-
-    base_url = str(llm.get("base_url") or "").rstrip("/")
-    model = str(llm.get("model") or "")
-    body = {"model": model, "messages": messages, "stream": False, "response_format": {"type": "json_object"}}
-    headers = {"Content-Type": "application/json"}
-    if llm.get("api_key"):
-        headers["Authorization"] = f"Bearer {llm['api_key']}"
-    prompt_text = "\n".join(str(message.get("content") or "") for message in messages)
-    started = time.monotonic()
-    client = None
-    try:
-        async with monitored_client(httpx.AsyncClient, timeout=_LLM_TIMEOUT_SECONDS) as client:
-            response = await client.post(f"{base_url}/v1/chat/completions", json=body, headers=headers)
-        response.raise_for_status()
-        payload = response.json()
-        text = _response_text(payload)[:_LLM_RESPONSE_LIMIT_CHARS]
-    except Exception:
-        await llm_usage.record_usage(
-            feature=LLM_FEATURE, provider="openai-compatible", model=model, status="failed", usage=(0, 0),
-            duration_ms=int((time.monotonic() - started) * 1000),
-            webhook_event_id=getattr(client, "webhook_event_id", None),
-        )
-        raise
-    await llm_usage.record_usage(
-        feature=LLM_FEATURE, provider="openai-compatible", model=model, status="succeeded",
-        usage=llm_usage.extract_token_usage(payload), prompt=prompt_text, response_text=text,
-        duration_ms=int((time.monotonic() - started) * 1000),
-        webhook_event_id=getattr(client, "webhook_event_id", None),
+    return await dedicated_llm.chat(
+        llm, messages, feature=LLM_FEATURE, json_mode=True, limit=_LLM_RESPONSE_LIMIT_CHARS
     )
-    if not text:
-        raise ValueError("The AI model returned an empty response")
-    return text
 
 
 def _json_object(text: str) -> Mapping[str, Any]:

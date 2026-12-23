@@ -1196,6 +1196,9 @@ async def _on_recovery(check: Mapping[str, Any], agent: Mapping[str, Any], state
                 await tickets_repo.set_ticket_status(int(ticket["id"]), status, closed_at=_utcnow())
                 await tickets_service.broadcast_ticket_event(action="updated", ticket_id=int(ticket["id"]))
                 await tickets_service.emit_ticket_updated_event(int(ticket["id"]), actor_type="system")
+                await tickets_service.emit_ticket_closed_event(
+                    int(ticket["id"]), before=ticket.get("status"), after=status, actor_type="system"
+                )
                 summary += f" Automatically moved ticket to {status.title()}."
             # A later failure should raise a fresh ticket rather than reuse a resolved one.
             state["ticket_id"] = None

@@ -1,0 +1,7 @@
+{
+  "guid": "84ace81d-6d34-46e0-9657-3ea6ad13fffb",
+  "occurred_at": "2026-12-22T18:41Z",
+  "change_type": "Improvement",
+  "summary": "Summaries of long phone calls now cover the whole call instead of only the first part.",
+  "content_hash": "bde7479407947aea4585b94e1deb41f7a99facb9a8779f5c3c1f09832abf0cf7"
+}

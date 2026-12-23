@@ -9,6 +9,17 @@ without manual lookups.
 
 - **Automations**: Receive the full ticket context directly in the `tickets.created`, 
   `tickets.updated`, and other ticket events
+- **Ticket assigned** (`tickets.assigned`) runs when a ticket is given to someone, including when it
+  is created for them or passed from one technician to another. It does not run when a ticket is
+  unassigned or saved with the same technician. To skip tickets people take themselves, compare
+  `ticket_update.actor_user_id` with the technician you care about
+- **Ticket closed** (`tickets.closed`) runs once when a ticket moves to **Closed**, or to a custom status
+  that customers see as "Closed". It covers every way a ticket is closed, including bulk edits, invoicing,
+  scripts and other automations. It does not run for **Resolved**, for merged or imported tickets, for a
+  ticket created already closed, or when a closed ticket moves to another closed status. To act on
+  resolved tickets, use **Ticket updated** with a filter on `ticket.status`
+- **Webhook delivered** (`webhook.delivered`) runs when a webhook reaches its destination. See
+  [Webhook Monitor](Webhook%20Monitor.md#starting-an-automation-when-a-webhook-is-delivered)
 - **Notifications**: When `emit_notification` is called with ticket data in the 
   `metadata` parameter, the ticket is automatically exposed at the top level of 
   the context for template rendering and module actions

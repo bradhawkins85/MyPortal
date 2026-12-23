@@ -24,6 +24,10 @@ def embedding_model(settings: Any | None = None) -> str:
         "model": settings.rag_embedding_model.strip(),
         "dimensions": int(settings.rag_embedding_dimensions),
     }
+    # Only present when set, so indexes built before the setting existed stay valid.
+    document_prefix = getattr(settings, "rag_embedding_document_prefix", "")
+    if document_prefix:
+        components["document_prefix"] = document_prefix
     digest = hashlib.sha256(
         json.dumps(components, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]

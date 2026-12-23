@@ -1,0 +1,7 @@
+{
+  "guid": "429feae5-322b-4b41-a4c3-1814486a7bce",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "One-time automations now run once instead of twice, and can be given a new time after they have run",
+  "content_hash": "ab9163e476df8d10c909c50af3e4bd9c3e0b7d2e8bae36efaf5c6f5ca912e938"
+}

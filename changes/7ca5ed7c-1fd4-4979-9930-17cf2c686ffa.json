@@ -1,0 +1,7 @@
+{
+  "guid": "7ca5ed7c-1fd4-4979-9930-17cf2c686ffa",
+  "occurred_at": "2026-12-22T18:20Z",
+  "change_type": "Security",
+  "summary": "The Copilot connection no longer accepts its token in the web address; send it in a header instead.",
+  "content_hash": "8e8db0ec196fe36d21b324c5642fad6ac18a6cc04a790aecbfaf825458762a86"
+}

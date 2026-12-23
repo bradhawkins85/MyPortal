@@ -1,0 +1,7 @@
+{
+  "guid": "c49cf182-2f96-4967-ba21-4ca31dd0ed2e",
+  "occurred_at": "2026-12-22T18:09Z",
+  "change_type": "Improvement",
+  "summary": "AI search sends embedding models your question as you asked it, understands follow-up questions, and answers faster on repeat searches.",
+  "content_hash": "4865a41ef2471e1ce5fb706e7e9cafdf040d95ce63c8f08588de54a4c641456a"
+}

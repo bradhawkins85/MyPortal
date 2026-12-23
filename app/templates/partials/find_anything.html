@@ -1,0 +1,16 @@
+{# "Find anything" box, opened from the left menu or with Ctrl+K / Cmd+K. find_anything.js fills in the results. #}
+<div class="modal find-box" id="find-anything" role="dialog" aria-modal="true" aria-labelledby="find-anything-title" hidden data-find-modal>
+  <div class="modal__panel find-box__panel">
+    <h2 class="visually-hidden" id="find-anything-title">Find anything</h2>
+    <div class="find-box__bar">
+      <label class="visually-hidden" for="find-anything-input">Search tickets, articles, devices and pages</label>
+      <input class="form-input" id="find-anything-input" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Search tickets, articles, devices and pages…" role="combobox" aria-expanded="false" aria-controls="find-anything-results" aria-autocomplete="list" data-find-input />
+      <button type="button" class="button button--ghost" data-find-close>Close</button>
+    </div>
+    <p class="text-muted find-box__status" role="status" aria-live="polite" data-find-status>Type at least two characters.</p>
+    <div class="find-box__results" id="find-anything-results" role="listbox" aria-label="Results" data-find-results></div>
+    {% if llm_search_available and (is_super_admin or (has_admin_technician_access | default(false))) %}
+    <p class="find-box__ask"><a href="/search" data-find-ask>Ask a question instead</a></p>
+    {% endif %}
+  </div>
+</div>

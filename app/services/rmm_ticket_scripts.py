@@ -299,6 +299,11 @@ async def _apply_success_status(ticket_run: Mapping[str, Any]) -> None:
     if not ticket or ticket.get("status") == status:
         return
     await tickets_repo.update_ticket(int(ticket_run["ticket_id"]), status=status)
+    from app.services import tickets as tickets_service
+
+    await tickets_service.emit_ticket_closed_event(
+        int(ticket_run["ticket_id"]), before=ticket.get("status"), after=status, actor_type="system"
+    )
     log_info("RMM script set the ticket status", ticket_id=ticket_run["ticket_id"], status=status)
 
 

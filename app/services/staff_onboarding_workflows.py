@@ -7,9 +7,11 @@ import hmac
 import json
 import re
 import secrets
+import uuid
+from contextlib import suppress
 from urllib.parse import quote, urlparse
 from datetime import datetime, time, timedelta, timezone
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,6 +32,7 @@ from app.repositories import licenses as license_repo
 from app.repositories import staff as staff_repo
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import staff_onboarding_workflows as workflow_repo
+from app.repositories import staff_requests as staff_requests_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import users as user_repo
 from app.services import audit as audit_service
@@ -770,7 +773,8 @@ async def _escalate_stale_non_actionable_state(
         await workflow_repo.update_execution_state(
             int(execution["id"]),
             state=onboarding_status,
-            current_step=f"escalated_{onboarding_status}",
+            # Kept, so the step it waits on can still be found and resumed.
+            current_step=execution.get("current_step"),
             last_error=error_text,
             helpdesk_ticket_id=ticket_id,
         )
@@ -806,6 +810,28 @@ async def _escalate_stale_non_actionable_state(
     }
 
 
+# Waits before trying again when Microsoft 365 is busy or has not finished
+# copying a new account everywhere. These are on top of a step's own retries.
+_TRANSIENT_RETRY_DELAYS = (5, 15, 30)
+_BUSY_HTTP_STATUSES = frozenset({429, 503})
+# How long after creating an account a "not found" can mean "not copied yet".
+_NEW_ACCOUNT_SETTLE_TIME = timedelta(minutes=10)
+
+
+def _is_transient_step_error(exc: Exception, *, new_account: bool) -> bool:
+    status = getattr(exc, "http_status", None)
+    if status in _BUSY_HTTP_STATUSES:
+        return True
+    return new_account and (
+        status == 404 or "unable to locate m365 user" in str(exc).lower()
+    )
+
+
+# A request the workflow waits on is sent at least this often before giving up.
+_MIN_DELIVERY_ATTEMPTS = 3
+_MAX_JSON_RESPONSE_LENGTH = 32_768
+
+
 async def _attempt_step(
     *,
     execution_id: int,
@@ -815,10 +841,15 @@ async def _attempt_step(
     callback,
     secret_vars: set[str] | None = None,
     secret_values: Iterable[str] = (),
+    new_account: bool = False,
 ) -> dict[str, Any]:
     secret_values = tuple(secret_values)
     last_error: Exception | None = None
-    for attempt in range(1, max_retries + 2):
+    attempt = 0
+    retries_used = 0
+    transient_retries_used = 0
+    while True:
+        attempt += 1
         try:
             response_payload = await callback()
             raw_response = (
@@ -867,9 +898,17 @@ async def _attempt_step(
                 request_payload=request_payload,
                 error_message=_scrub_secret_text(str(exc), secret_values),
             )
-            if attempt > max_retries:
+            if transient_retries_used < len(
+                _TRANSIENT_RETRY_DELAYS
+            ) and _is_transient_step_error(exc, new_account=new_account):
+                delay = _TRANSIENT_RETRY_DELAYS[transient_retries_used]
+                transient_retries_used += 1
+            elif retries_used < max_retries:
+                delay = min(2**retries_used, 5)
+                retries_used += 1
+            else:
                 break
-            await asyncio.sleep(min(2 ** (attempt - 1), 5))
+            await asyncio.sleep(delay)
     raise WorkflowStepError(
         _scrub_secret_text(str(last_error), secret_values)
         if last_error
@@ -1140,31 +1179,6 @@ def _normalize_plain_text_payload(raw_text: str) -> str:
     return normalized[:4000]
 
 
-def _default_workflow_steps(direction: str) -> list[dict[str, Any]]:
-    if direction == DIRECTION_OFFBOARDING:
-        return [
-            {"name": "disable_and_cleanup_account", "type": "offboard_account"},
-            {
-                "name": "remove_from_teams_groups",
-                "type": "m365_remove_teams_group_member",
-            },
-            {
-                "name": "remove_from_sharepoint_sites",
-                "type": "m365_remove_sharepoint_site_member",
-            },
-            {"name": "rename_identity", "type": "m365_rename_upn_display_name"},
-            {"name": "update_org_fields", "type": "m365_update_org_fields"},
-            {"name": "hide_from_gal", "type": "m365_hide_from_gal"},
-            {"name": "identity_hygiene", "type": "m365_identity_hygiene"},
-        ]
-    return [
-        {"name": "provision_account", "type": "provision_account"},
-        {"name": "assign_license", "type": "m365_assign_license"},
-        {"name": "add_to_teams_groups", "type": "m365_add_teams_group_member"},
-        {"name": "add_to_sharepoint_sites", "type": "m365_add_sharepoint_site_member"},
-    ]
-
-
 def _normalise_workflow_steps(
     policy_config: dict[str, Any], *, direction: str
 ) -> list[dict[str, Any]]:
@@ -1172,9 +1186,12 @@ def _normalise_workflow_steps(
         "offboarding_steps" if direction == DIRECTION_OFFBOARDING else "steps"
     )
     configured = policy_config.get(configured_key)
-    if not isinstance(configured, list) or not configured:
-        configured = _default_workflow_steps(direction)
+    # A workflow only ever does what is set up in it: one with no steps has
+    # nothing to run, rather than a built-in set nobody chose.
+    if not isinstance(configured, list):
+        configured = []
     steps: list[dict[str, Any]] = []
+    used_names: set[str] = set()
     for index, raw_step in enumerate(configured):
         if not isinstance(raw_step, dict):
             continue
@@ -1194,6 +1211,14 @@ def _normalise_workflow_steps(
         if not step_type:
             continue
         step_name = str(raw_step.get("name") or f"step_{index + 1}_{step_type}").strip()
+        # A run finds its finished steps by name; without this, the second of
+        # two steps sharing one would be taken as already done.
+        base_name = step_name
+        copy_number = 2
+        while step_name in used_names:
+            step_name = f"{base_name} ({copy_number})"
+            copy_number += 1
+        used_names.add(step_name)
         step_record = dict(config)
         # Keep the workflow step display name separate from action-specific fields.
         # Some actions (for example hudu_push_password) legitimately use config.name
@@ -1948,10 +1973,17 @@ async def _execute_policy_step(
         if use_monitor:
             event = await webhook_monitor.enqueue_event(
                 name=f"Staff workflow webhook: {step_name or step.get('name') or 'http_post'}",
-                target_url=url,
+                target_url=(
+                    str(httpx.URL(url).copy_merge_params(query_params))
+                    if query_params
+                    else url
+                ),
                 payload=body,
                 headers={str(k): str(v) for k, v in headers.items()},
-                max_attempts=_resolve_step_max_retries(step, default_max_retries=3),
+                max_attempts=max(
+                    _MIN_DELIVERY_ATTEMPTS,
+                    _resolve_step_max_retries(step, default_max_retries=0) + 1,
+                ),
                 backoff_seconds=max(1, int(step.get("backoff_seconds") or 300)),
                 attempt_immediately=False,
                 metadata={
@@ -1998,7 +2030,12 @@ async def _execute_policy_step(
             raise WorkflowStepError(
                 f"HTTP {method} failed ({response.status_code})",
                 request_payload={"url": url},
+                http_status=response.status_code if method == "GET" else None,
             )
+        if len(response.text) <= _MAX_JSON_RESPONSE_LENGTH:
+            response_json = _parse_json_text(response.text)
+            if isinstance(response_json, (dict, list)):
+                payload["response_json"] = response_json
         return payload
 
     if step_type == "curl_text":
@@ -2089,16 +2126,11 @@ async def _execute_policy_step(
         m365_user_id = await _resolve_step_user_id()
         if not group_id or not m365_user_id:
             raise WorkflowStepError("m365_add_group requires group_id and user_id")
-        encoded_user_id = quote(m365_user_id, safe="")
         access_token = await m365_service.acquire_access_token(
             company_id, force_client_credentials=True
         )
-        await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-            access_token,
-            f"https://graph.microsoft.com/v1.0/groups/{group_id}/members/$ref",
-            {
-                "@odata.id": f"https://graph.microsoft.com/v1.0/directoryObjects/{encoded_user_id}"
-            },
+        await _add_user_to_group(
+            access_token=access_token, group_id=group_id, m365_user_id=m365_user_id
         )
         return {"group_id": group_id, "m365_user_id": m365_user_id, "added": True}
 
@@ -2111,7 +2143,6 @@ async def _execute_policy_step(
         if not group_ids and step_type == "m365_add_teams_group_member":
             raise WorkflowStepError(f"{step_type} requires one or more group IDs")
         m365_user_id = await _resolve_step_user_id()
-        encoded_user_id = quote(m365_user_id, safe="")
         access_token = await m365_service.acquire_access_token(
             company_id, force_client_credentials=True
         )
@@ -2123,14 +2154,8 @@ async def _execute_policy_step(
             )
         changed_group_ids: list[str] = []
         for group_id in group_ids:
-            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-                access_token,
-                "https://graph.microsoft.com/v1.0/groups/"
-                + quote(group_id, safe="")
-                + "/members/$ref",
-                {
-                    "@odata.id": f"https://graph.microsoft.com/v1.0/directoryObjects/{encoded_user_id}"
-                },
+            await _add_user_to_group(
+                access_token=access_token, group_id=group_id, m365_user_id=m365_user_id
             )
             changed_group_ids.append(group_id)
         return {
@@ -2173,17 +2198,13 @@ async def _execute_policy_step(
             result["site_role"] = site_role
             return result
         changed_site_ids: list[str] = []
+        access_scopes: dict[str, str] = {}
         for site_id in site_ids:
-            encoded_site_id = quote(site_id, safe="")
-            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-                access_token,
-                f"https://graph.microsoft.com/v1.0/sites/{encoded_site_id}/permissions",
-                {
-                    "roles": [site_role],
-                    "grantedToIdentitiesV2": [
-                        {"user": {"id": m365_user_id}},
-                    ],
-                },
+            access_scopes[site_id] = await _grant_sharepoint_site_access(
+                access_token=access_token,
+                site_id=site_id,
+                user={"id": m365_user_id},
+                site_role=site_role,
             )
             changed_site_ids.append(site_id)
         return {
@@ -2191,6 +2212,7 @@ async def _execute_policy_step(
             "site_ids": changed_site_ids,
             "operation": "add",
             "site_role": site_role,
+            "access_scopes": access_scopes,
         }
 
     if step_type == "m365_rename_upn_display_name":
@@ -2290,7 +2312,24 @@ async def _execute_policy_step(
             str(step.get("property_path") or "showInAddressList").strip()
             or "showInAddressList"
         )
-        hidden_value = bool(step.get("hidden", True))
+        hidden_value = _step_flag(step, "hidden", True)
+        user_upn = str(user.get("userPrincipalName") or "").strip()
+        if property_path == "showInAddressList" and user_upn:
+            # Exchange owns this setting; changing it in Entra does not
+            # reliably take a mailbox out of the address list.
+            try:
+                await m365_service.set_mailbox_hidden_from_address_lists(
+                    company_id, user_upn, hidden=hidden_value, object_id=user_id
+                )
+                return {
+                    "m365_user_id": user_id,
+                    "hidden": hidden_value,
+                    "updated_through": "exchange_online",
+                }
+            except M365Error as exc:
+                if exc.http_status != 404:
+                    raise
+                # Without a mailbox only the directory entry can be hidden.
         patch_payload: dict[str, Any] = {}
         _set_nested_payload_value(
             patch_payload, path=property_path, value=not hidden_value
@@ -2411,6 +2450,10 @@ async def _execute_policy_step(
         updated = await tickets_repo.update_ticket(int(ticket["id"]), **update_fields)
         await tickets_service.emit_ticket_updated_event(
             updated or int(ticket["id"]), actor_type="system"
+        )
+        await tickets_service.emit_ticket_closed_event(
+            updated or int(ticket["id"]), before=ticket.get("status"), after=update_fields.get("status"),
+            actor_type="system",
         )
         return {
             "ticket_id": int(ticket["id"]),
@@ -2800,12 +2843,20 @@ async def _execute_policy_step(
         }
         user_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
             access_token,
-            f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}?$select=usageLocation",
+            f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}?$select=usageLocation,licenseAssignmentStates",
         )
         if not str(user_payload.get("usageLocation") or "").strip():
             raise WorkflowStepError(
                 "assign_licenses: set the user's usageLocation before assigning a license"
             )
+        assignment_states = user_payload.get("licenseAssignmentStates") or []
+        direct_sku_ids = _assigned_sku_ids(assignment_states, through_groups=False)
+        held_sku_ids = {
+            *direct_sku_ids,
+            *_assigned_sku_ids(assignment_states, through_groups=True),
+        }
+        wanted_sku_ids: list[str] = []
+        already_held: list[str] = []
         add_licenses = []
         for part_number in sku_part_numbers:
             sku = sku_map.get(part_number.upper())
@@ -2813,33 +2864,36 @@ async def _execute_policy_step(
                 raise WorkflowStepError(
                     f"assign_licenses: SKU part number not found in tenant: {part_number}"
                 )
+            sku_id = str(sku["skuId"])
+            if sku_id in wanted_sku_ids:
+                continue
+            wanted_sku_ids.append(sku_id)
+            if sku_id in held_sku_ids:
+                # Already theirs, so it neither needs a free seat nor adding.
+                already_held.append(part_number)
+                continue
             enabled = int((sku.get("prepaidUnits") or {}).get("enabled") or 0)
             consumed = int(sku.get("consumedUnits") or 0)
             if enabled <= consumed:
-                raise WorkflowStepError(
+                raise LicenseExhaustionError(
                     f"assign_licenses: no available licenses for SKU: {part_number}"
                 )
-            add_licenses.append({"skuId": str(sku["skuId"])})
-        remove_first = bool(step.get("remove_existing_licenses", False))
+            add_licenses.append({"skuId": sku_id})
         remove_licenses: list[str] = []
-        if remove_first:
-            license_details = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
-                access_token,
-                f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/licenseDetails",
-            )
+        if _step_flag(step, "remove_existing_licenses", False):
             remove_licenses = [
-                str(entry.get("skuId"))
-                for entry in (license_details.get("value") or [])
-                if entry.get("skuId")
+                sku_id for sku_id in direct_sku_ids if sku_id not in wanted_sku_ids
             ]
-        await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-            access_token,
-            f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/assignLicense",
-            {"addLicenses": add_licenses, "removeLicenses": remove_licenses},
-        )
+        if add_licenses or remove_licenses:
+            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
+                access_token,
+                f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/assignLicense",
+                {"addLicenses": add_licenses, "removeLicenses": remove_licenses},
+            )
         return {
             "m365_user_id": m365_user_id,
             "licenses_assigned": sku_part_numbers,
+            "licenses_already_held": already_held,
             "licenses_removed": remove_licenses,
         }
 
@@ -2852,7 +2906,6 @@ async def _execute_policy_step(
         m365_user_id = await _resolve_step_user_id()
         if not m365_user_id:
             raise WorkflowStepError("add_to_groups requires a resolvable M365 user ID")
-        encoded_user_id = quote(m365_user_id, safe="")
         group_ids = _normalize_group_ids(
             _resolve_template_value(
                 step.get("group_ids_csv")
@@ -2885,12 +2938,8 @@ async def _execute_policy_step(
                 )
         added_group_ids: list[str] = []
         for group_id in group_ids:
-            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-                access_token,
-                f"https://graph.microsoft.com/v1.0/groups/{group_id}/members/$ref",
-                {
-                    "@odata.id": f"https://graph.microsoft.com/v1.0/directoryObjects/{encoded_user_id}"
-                },
+            await _add_user_to_group(
+                access_token=access_token, group_id=group_id, m365_user_id=m365_user_id
             )
             added_group_ids.append(group_id)
         return {"m365_user_id": m365_user_id, "groups_added": added_group_ids}
@@ -3162,9 +3211,10 @@ async def _execute_policy_step(
             raise WorkflowStepError(
                 "delete_staff_record: staff ID is not available in workflow context"
             )
-        await staff_repo.delete_staff(staff_id)
+        # The record is deleted once the workflow has finished: the workflow's own
+        # history, and every step still to come, depend on it.
         return {
-            "deleted": True,
+            _DELETE_STAFF_VARIABLE: True,
             "staff_id": staff_id,
         }
 
@@ -3454,6 +3504,81 @@ async def _graph_patch(
     return response.json()
 
 
+def _assigned_sku_ids(states: Iterable[Any], *, through_groups: bool) -> list[str]:
+    """SKU IDs a user holds directly, or through group-based licensing."""
+    sku_ids: list[str] = []
+    for state in states:
+        if not isinstance(state, Mapping) or not state.get("skuId"):
+            continue
+        if bool(state.get("assignedByGroup")) != through_groups:
+            continue
+        sku_id = str(state["skuId"])
+        if sku_id not in sku_ids:
+            sku_ids.append(sku_id)
+    return sku_ids
+
+
+async def _add_user_to_group(
+    *, access_token: str, group_id: str, m365_user_id: str
+) -> None:
+    """Add a user to a group; one they already belong to counts as done."""
+    try:
+        await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
+            access_token,
+            f"https://graph.microsoft.com/v1.0/groups/{quote(group_id, safe='')}/members/$ref",
+            {
+                "@odata.id": "https://graph.microsoft.com/v1.0/directoryObjects/"
+                + quote(m365_user_id, safe="")
+            },
+        )
+    except M365Error as exc:
+        if exc.http_status == 400 and "already exist" in str(exc).lower():
+            log_info("Microsoft 365 user is already in the group", group_id=group_id)
+            return
+        raise
+
+
+async def _grant_sharepoint_site_access(
+    *, access_token: str, site_id: str, user: Mapping[str, Any], site_role: str
+) -> str:
+    """Give a user access to a site and return the scope that was granted.
+
+    Microsoft documents site permissions for applications only, and refuses
+    them for people in many tenants. The site's document library accepts
+    people, so access is granted there when the site itself refuses."""
+    encoded_site_id = quote(site_id, safe="")
+    site_url = f"https://graph.microsoft.com/v1.0/sites/{encoded_site_id}"
+    try:
+        await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
+            access_token,
+            f"{site_url}/permissions",
+            {
+                "roles": [site_role],
+                "grantedToIdentitiesV2": [{"user": {"id": str(user["id"])}}],
+            },
+        )
+        return "site"
+    except M365Error as exc:
+        if exc.http_status not in {400, 403, 405, 501}:
+            raise
+        log_info(
+            "SharePoint refused site access for a person; sharing its library instead",
+            site_id=site_id,
+            http_status=exc.http_status,
+        )
+    await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
+        access_token,
+        f"{site_url}/drive/root/invite",
+        {
+            "recipients": [{"objectId": str(user["id"])}],
+            "roles": [site_role],
+            "requireSignIn": True,
+            "sendInvitation": False,
+        },
+    )
+    return "library"
+
+
 async def _resolve_staff_m365_user(
     company_id: int,
     staff: dict[str, Any],
@@ -3485,11 +3610,9 @@ async def _resolve_staff_m365_user(
     matched = next(
         (
             user
+            for key in ("userPrincipalName", "mail")
             for user in users
-            if str(user.get("mail") or user.get("userPrincipalName") or "")
-            .strip()
-            .lower()
-            == email
+            if str(user.get(key) or "").strip().lower() == email
         ),
         None,
     )
@@ -4020,6 +4143,7 @@ async def _run_offboarding_step(
     user_upn = str(user.get("userPrincipalName") or staff.get("email") or "").strip()
     steps_executed: list[str] = []
     removed_license_count = 0
+    group_license_count = 0
     removed_group_count = 0
     mailbox_rules_disabled_count = 0
 
@@ -4178,32 +4302,8 @@ async def _run_offboarding_step(
         _vars[_SHARED_MAILBOX_CONVERSION_PENDING] = False
         steps_executed.append("convert_to_shared_mailbox")
 
-    if remove_licenses and _vars.get(_SHARED_MAILBOX_CONVERSION_PENDING):
-        raise WorkflowStepError(
-            "Licences were not removed because converting the mailbox to a "
-            "shared mailbox did not complete earlier in this workflow. Removing "
-            "them now would delete the mailbox. Fix the conversion, then retry."
-        )
-
-    if remove_licenses:
-        license_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
-            access_token,
-            f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/licenseDetails",
-        )
-        sku_ids = [
-            entry.get("skuId")
-            for entry in (license_payload.get("value") or [])
-            if entry.get("skuId")
-        ]
-        if sku_ids:
-            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
-                access_token,
-                f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/assignLicense",
-                {"addLicenses": [], "removeLicenses": sku_ids},
-            )
-            removed_license_count = len(sku_ids)
-        steps_executed.append("remove_licenses")
-
+    # Groups go before licences: a licence that came from a group can only be
+    # taken away by leaving that group.
     if remove_groups:
         group_ids = configured_group_ids
         if not group_ids:
@@ -4242,6 +4342,40 @@ async def _run_offboarding_step(
                 )
         steps_executed.append("remove_groups")
 
+    if remove_licenses and _vars.get(_SHARED_MAILBOX_CONVERSION_PENDING):
+        raise WorkflowStepError(
+            "Licences were not removed because converting the mailbox to a "
+            "shared mailbox did not complete earlier in this workflow. Removing "
+            "them now would delete the mailbox. Fix the conversion, then retry."
+        )
+
+    if remove_licenses:
+        license_payload = await m365_service._graph_get(  # pyright: ignore[reportPrivateUsage]
+            access_token,
+            f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}?$select=licenseAssignmentStates",
+        )
+        assignment_states = license_payload.get("licenseAssignmentStates") or []
+        # Asking Microsoft to remove a licence held through a group fails the
+        # whole request, so only those assigned to the user are listed.
+        sku_ids = _assigned_sku_ids(assignment_states, through_groups=False)
+        group_license_count = len(
+            _assigned_sku_ids(assignment_states, through_groups=True)
+        )
+        if group_license_count:
+            log_warning(
+                "Offboarding: licences assigned through groups were not removed directly",
+                user_id=user_id,
+                count=group_license_count,
+            )
+        if sku_ids:
+            await m365_service._graph_post(  # pyright: ignore[reportPrivateUsage]
+                access_token,
+                f"https://graph.microsoft.com/v1.0/users/{encoded_user_id}/assignLicense",
+                {"addLicenses": [], "removeLicenses": sku_ids},
+            )
+            removed_license_count = len(sku_ids)
+        steps_executed.append("remove_licenses")
+
     return {
         "company_id": int(company_id),
         "staff_id": int(staff["id"]),
@@ -4249,6 +4383,7 @@ async def _run_offboarding_step(
         "m365_user_id": user_id,
         "steps_executed": steps_executed,
         "licenses_removed": removed_license_count,
+        "group_licenses_at_removal": group_license_count,
         "groups_removed": removed_group_count,
         "mailbox_rules_disabled": mailbox_rules_disabled_count,
         "converted_to_shared_mailbox": "convert_to_shared_mailbox" in steps_executed,
@@ -4650,6 +4785,184 @@ async def _refresh_on_premises_sid(
     return sid
 
 
+STEP_STATUS_CONTINUED = "continued"
+STEP_STATUS_INTERRUPTED = "interrupted"
+_FINISHED_STEP_STATUSES = frozenset({"success", STEP_STATUS_CONTINUED})
+_DELETE_STAFF_VARIABLE = "staff_record_deletion_requested"
+_RUNNING_SUFFIX = ":running"
+_MAX_STEP_INTERRUPTIONS = 2
+# Steps that create or send something. Run twice they would make a second
+# account, ticket or message, so a restart part-way through one needs a person
+# to look before it is run again.
+_STEPS_UNSAFE_TO_REPEAT = frozenset(
+    {
+        "create_user",
+        "m365_create_user",
+        "m365_rename_upn_display_name",
+        "http_post",
+        "create_ticket",
+        "reply_ticket",
+        "send_welcome_email",
+        "send_custom_email",
+        "email_requestor",
+        "create_myportal_credential",
+        "share_myportal_credential",
+        "push_to_password_pusher",
+        "hudu_create_contact",
+        "hudu_push_password",
+    }
+)
+
+
+class InterruptedStepError(WorkflowStepError):
+    """The portal restarted during a step that is not safe to run again."""
+
+
+def _finished_step_names(logs: Iterable[Mapping[str, Any]]) -> set[str]:
+    """Steps that need not run again, going by each one's latest outcome."""
+    finished: set[str] = set()
+    for item in logs:
+        name = str(item.get("step_name"))
+        status = str(item.get("status"))
+        if status in _FINISHED_STEP_STATUSES:
+            finished.add(name)
+        elif status == "failed":
+            finished.discard(name)
+    return finished
+
+
+def _running_step_marker(index: int, step_name: str) -> str:
+    # current_step holds 128 characters.
+    return f"{index}:{step_name}"[: 128 - len(_RUNNING_SUFFIX)] + _RUNNING_SUFFIX
+
+
+async def _check_interrupted_step(
+    *,
+    execution_id: int,
+    step: Mapping[str, Any],
+    step_name: str,
+    prior_logs: Iterable[Mapping[str, Any]],
+) -> None:
+    """Decide whether a step cut off by a restart can simply run again."""
+    earlier = sum(
+        1
+        for item in prior_logs
+        if str(item.get("step_name")) == step_name
+        and str(item.get("status")) == STEP_STATUS_INTERRUPTED
+    )
+    message = f"MyPortal restarted while '{step_name}' was running."
+    await workflow_repo.append_step_log(
+        execution_id=execution_id,
+        step_name=step_name,
+        status=STEP_STATUS_INTERRUPTED,
+        attempt=earlier + 1,
+        request_payload={},
+        response_payload={},
+        error_message=message,
+    )
+    step_type = str(step.get("type") or "").strip().lower()
+    if step_type in _STEPS_UNSAFE_TO_REPEAT or earlier >= _MAX_STEP_INTERRUPTIONS:
+        raise InterruptedStepError(
+            f"{message} Check whether it finished. Resume the workflow to run the "
+            "step again, or force-complete the step to carry on without it.",
+            step_name=step_name,
+            request_payload={"interrupted": True},
+        )
+
+
+def _stored_output_value(outputs: Mapping[str, Any], path: str) -> Any:
+    """Read ``path`` from a step's outputs.
+
+    ``body.…`` reaches into an HTTP response that was JSON; ``body`` alone is
+    its text."""
+    value = _get_nested_value(outputs, path)
+    if value is None and path.startswith("body."):
+        value = _get_nested_value(
+            outputs.get("response_json"), path[len("body.") :]
+        )
+    return value
+
+
+async def _keep_secret_values(
+    *,
+    execution_id: int,
+    vars_map: Mapping[str, Any],
+    secret_names: Iterable[str],
+    plain_vars: Mapping[str, Any],
+    safe_vars: Mapping[str, Any],
+) -> None:
+    """Store, encrypted, the outputs the step log leaves out or redacts.
+
+    Without them a password made before a pause could not be used after it."""
+    names = {str(name) for name in secret_names}
+    names.update(
+        str(name) for name, value in plain_vars.items() if safe_vars.get(name) != value
+    )
+    for name in sorted(names):
+        value = vars_map.get(name)
+        await workflow_repo.store_secret_value(
+            execution_id,
+            name=name,
+            value_encrypted=encrypt_secret(json.dumps(value, default=str)),
+        )
+
+
+def _contains_redaction(value: Any) -> bool:
+    if isinstance(value, str):
+        return _REDACTED in value
+    if isinstance(value, dict):
+        return any(_contains_redaction(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_redaction(item) for item in value)
+    return False
+
+
+async def _restore_secret_values(
+    *, execution_id: int, vars_map: dict[str, Any], secret_vars: set[str]
+) -> set[str]:
+    """Load the encrypted outputs of earlier steps back into ``vars_map``.
+
+    Returns the names whose value is no longer available."""
+    redacted = {name for name, value in vars_map.items() if _contains_redaction(value)}
+    wanted = redacted | {name for name in secret_vars if vars_map.get(name) is None}
+    if not wanted:
+        return set()
+    stored = await workflow_repo.list_secret_values(execution_id)
+    for name, ciphertext in stored.items():
+        try:
+            vars_map[name] = json.loads(decrypt_secret(ciphertext))
+        except Exception as exc:  # noqa: BLE001 - reported when a step needs it
+            log_warning(
+                "Unable to read a stored workflow secret",
+                execution_id=execution_id,
+                name=name,
+                error=type(exc).__name__,
+            )
+            continue
+        wanted.discard(name)
+    for name in wanted & redacted:
+        # The placeholder must never be used as if it were the value.
+        vars_map.pop(name, None)
+    return wanted
+
+
+def _require_available_secrets(
+    step: Mapping[str, Any], *, step_name: str, lost_secrets: set[str]
+) -> None:
+    if not lost_secrets:
+        return
+    text = json.dumps(step, default=str)
+    for match in _VAR_PATTERN.finditer(text):
+        path = match.group(1)
+        if path in lost_secrets or path.split(".", 1)[0] in lost_secrets:
+            raise WorkflowStepError(
+                f"The value of '{path}' from an earlier step is no longer available, "
+                "so this step was not run. Start the workflow again to create a new one.",
+                step_name=step_name,
+                request_payload={"missing_variable": path},
+            )
+
+
 async def _execute_policy_steps(
     *,
     execution_id: int,
@@ -4659,16 +4972,17 @@ async def _execute_policy_steps(
     policy_config: dict[str, Any],
     max_retries: int,
     waiting_external_state: str,
+    interrupted_at: str | None = None,
 ) -> dict[str, Any]:
+    """Run the steps not yet done.
+
+    ``interrupted_at`` is the execution's ``current_step`` when a restart cut
+    off its last run."""
     steps = _normalise_workflow_steps(policy_config, direction=direction)
     prior_logs = (
         await workflow_repo.list_step_logs_for_execution_ids([execution_id])
     ).get(execution_id, [])
-    succeeded_steps = {
-        str(item.get("step_name"))
-        for item in prior_logs
-        if str(item.get("status")) == "success"
-    }
+    succeeded_steps = _finished_step_names(prior_logs)
     custom_field_map = await staff_custom_fields_repo.get_all_staff_field_values(
         company_id,
         [int(staff["id"])],
@@ -4810,6 +5124,10 @@ async def _execute_policy_steps(
     await _apply_webhook_callback_values(
         execution_id=execution_id, vars_map=vars_map, secret_vars=secret_vars
     )
+    lost_secrets = await _restore_secret_values(
+        execution_id=execution_id, vars_map=vars_map, secret_vars=secret_vars
+    )
+    account_created_at: datetime | None = None
 
     for index, step in enumerate(steps):
         step_name = str(
@@ -5035,6 +5353,18 @@ async def _execute_policy_steps(
                         "Destructive step is blocked until the OneDrive export is verified or an authorized exception is recorded",
                         request_payload={"dependency": "verified_onedrive_export"},
                     )
+            _require_available_secrets(step, step_name=step_name, lost_secrets=lost_secrets)
+            step_marker = _running_step_marker(index, step_name)
+            if interrupted_at and (
+                interrupted_at.split(":", 1)[-1] == step_marker.split(":", 1)[-1]
+            ):
+                interrupted_at = None
+                await _check_interrupted_step(
+                    execution_id=execution_id,
+                    step=effective_precheck_step,
+                    step_name=step_name,
+                    prior_logs=prior_logs,
+                )
             if (
                 str(effective_precheck_step.get("type") or "").strip().lower()
                 == staff_workflow_scripts.STEP_TYPE
@@ -5118,6 +5448,15 @@ async def _execute_policy_steps(
                     }
                 response_payload = suspend_state["outputs"]
             else:
+                await workflow_repo.update_execution_state(
+                    execution_id,
+                    state=(
+                        STATE_OFFBOARDING_IN_PROGRESS
+                        if direction == DIRECTION_OFFBOARDING
+                        else STATE_PROVISIONING
+                    ),
+                    current_step=step_marker,
+                )
                 response_payload = await _attempt_step(
                     execution_id=execution_id,
                     step_name=step_name,
@@ -5138,11 +5477,31 @@ async def _execute_policy_steps(
                     ),
                     secret_vars=step_secret_vars,
                     secret_values=secret_values,
+                    new_account=(
+                        account_created_at is not None
+                        and _utc_now_naive() - account_created_at
+                        < _NEW_ACCOUNT_SETTLE_TIME
+                    ),
                 )
         except WorkflowStepError as exc:
             if isinstance(exc, LicenseExhaustionError):
                 raise
+            if isinstance(exc, InterruptedStepError):
+                step_failure_policy = {
+                    "mode": "pause",
+                    "create_ticket_on_failure": True,
+                }
             if step_failure_policy["mode"] == "continue":
+                # Recorded as dealt with, so a later pause does not run it again.
+                await workflow_repo.append_step_log(
+                    execution_id=execution_id,
+                    step_name=step_name,
+                    status=STEP_STATUS_CONTINUED,
+                    attempt=1,
+                    request_payload={},
+                    response_payload={"continued_after_failure": True},
+                    error_message=str(exc),
+                )
                 await workflow_repo.update_execution_state(
                     execution_id,
                     state=(
@@ -5157,13 +5516,14 @@ async def _execute_policy_steps(
                 await workflow_repo.update_execution_state(
                     execution_id,
                     state=waiting_external_state,
-                    current_step=f"{index + 1}:{step_name}:paused",
+                    current_step=f"{index}:{step_name}",
                     last_error=str(exc),
                 )
                 return {
                     "paused": True,
                     "confirmation_token": None,
                     "pause_reason": "step_failure",
+                    "current_step": f"{index}:{step_name}",
                     "step_name": step_name,
                     "error_text": str(exc),
                     "request_payload": exc.request_payload,
@@ -5191,6 +5551,7 @@ async def _execute_policy_steps(
             ).strip()
             if generated_output:
                 secret_vars.add(generated_output)
+                context_patch["secret_vars"].append(generated_output)
         if build_variable_secret_name:
             secret_vars.add(build_variable_secret_name)
             context_patch["secret_vars"].append(build_variable_secret_name)
@@ -5200,13 +5561,14 @@ async def _execute_policy_steps(
             output_var = ""
         if output_var:
             vars_map[output_var] = step_outputs
-            context_patch["vars"][output_var] = step_outputs
+            if output_var not in secret_vars:
+                context_patch["vars"][output_var] = step_outputs
             if _is_secret_var(output_var):
                 secret_vars.add(output_var)
                 context_patch["secret_vars"].append(output_var)
         if isinstance(effective_step.get("store"), dict):
             for variable_name, source_path in effective_step["store"].items():
-                value = _get_nested_value(step_outputs, str(source_path))
+                value = _stored_output_value(step_outputs, str(source_path))
                 vars_map[str(variable_name)] = value
                 if _is_secret_var(str(variable_name)):
                     secret_vars.add(str(variable_name))
@@ -5218,10 +5580,30 @@ async def _execute_policy_steps(
                 if key in {"generated_password", "secret", "token"}:
                     secret_vars.add(key)
                 vars_map[key] = value
-                if _is_secret_var(key) or key == build_variable_secret_name:
+                if key in secret_vars or _is_secret_var(key):
                     context_patch["secret_vars"].append(key)
                 else:
                     context_patch["vars"][key] = value
+        effective_type = str(effective_step.get("type") or "").strip().lower()
+        if effective_type in {"create_user", "m365_create_user"}:
+            account_created_at = _utc_now_naive()
+        if not str(staff.get("email") or "").strip():
+            created_email = str(step_outputs.get("staff.email") or "").strip().lower()
+            if created_email:
+                await staff_repo.set_email_if_blank(int(staff["id"]), created_email)
+                staff["email"] = created_email
+        safe_vars = _redact_payload(
+            context_patch["vars"],
+            secret_vars=secret_vars,
+            secret_values=_secret_value_texts(vars_map, secret_vars),
+        )
+        await _keep_secret_values(
+            execution_id=execution_id,
+            vars_map=vars_map,
+            secret_names=context_patch["secret_vars"],
+            plain_vars=context_patch["vars"],
+            safe_vars=safe_vars,
+        )
         await workflow_repo.append_step_log(
             execution_id=execution_id,
             step_name=f"{step_name}:context",
@@ -5230,11 +5612,7 @@ async def _execute_policy_steps(
             request_payload={"source_step": step_name},
             response_payload={
                 "context_patch": {
-                    "vars": _redact_payload(
-                        context_patch["vars"],
-                        secret_vars=secret_vars,
-                        secret_values=_secret_value_texts(vars_map, secret_vars),
-                    ),
+                    "vars": safe_vars,
                     # Names only, never values: kept readable so the history
                     # can list protected outputs and resumed runs know them.
                     "secret_vars": sorted(set(context_patch["secret_vars"])),
@@ -5248,7 +5626,12 @@ async def _execute_policy_steps(
                 current_step=f"{index}:{step_name}",
                 last_error=str(step_outputs.get("reason") or "paused"),
             )
-            return {"paused": True, "confirmation_token": None}
+            return {
+                "paused": True,
+                "confirmation_token": None,
+                "current_step": f"{index}:{step_name}",
+                "status_text": str(step_outputs.get("reason") or "paused"),
+            }
         await workflow_repo.update_execution_state(
             execution_id,
             state=(
@@ -5268,7 +5651,14 @@ async def _execute_policy_steps(
             vars_map=vars_map,
             max_retries=max_retries,
         )
-    return {"paused": False}
+    return {
+        "paused": False,
+        **(
+            {"delete_staff_record": True}
+            if vars_map.get(_DELETE_STAFF_VARIABLE)
+            else {}
+        ),
+    }
 
 
 async def _resolve_workflow_ticket_requester(
@@ -5315,11 +5705,45 @@ async def run_staff_onboarding_workflow(
     scheduled_for_utc: datetime | None = None,
     requested_timezone: str | None = None,
     workflow_key: str | None = None,
+    execution_id: int | None = None,
 ) -> dict[str, Any]:
+    """Run a staff member's workflow.
+
+    With ``execution_id`` the queued execution is run; without it a new one is
+    started, provided the request is approved and none is under way."""
     staff = await staff_repo.get_staff_by_id(staff_id)
     if not staff:
         raise ValueError("Staff not found")
     onboarding_status = str(staff.get("onboarding_status") or "").strip().lower()
+    if execution_id is not None:
+        if onboarding_status in _WITHDRAWN_STATUSES[direction]:
+            await workflow_repo.update_execution_state(
+                execution_id,
+                state=(
+                    STATE_OFFBOARDING_CANCELLED
+                    if direction == DIRECTION_OFFBOARDING
+                    else STATE_CANCELLED
+                ),
+                current_step="cancelled",
+                last_error=(
+                    f"The {direction} request was no longer approved when the "
+                    "workflow was due, so it did not run."
+                ),
+                completed_at=_utc_now_naive(),
+            )
+            return {
+                "state": "ignored",
+                "reason": "not_actionable",
+                "current_state": onboarding_status,
+                "direction": direction,
+                "execution_id": execution_id,
+            }
+        return await resume_staff_onboarding_workflow_after_external_confirmation(
+            company_id=company_id,
+            staff_id=staff_id,
+            execution_id=execution_id,
+            initiated_by_user_id=initiated_by_user_id,
+        )
 
     # An execution naming a workflow must match that specifically configured policy;
     # silently substituting another policy could run steps the company did not choose.
@@ -5370,9 +5794,17 @@ async def run_staff_onboarding_workflow(
     resolved_workflow_key = str(
         policy.get("workflow_key") or _default_workflow_key(direction)
     )
-    policy_config = (
-        policy.get("config") if isinstance(policy.get("config"), dict) else {}
+    unfinished = await workflow_repo.list_unfinished_executions(
+        staff_id=staff_id, workflow_key=resolved_workflow_key, direction=direction
     )
+    if unfinished:
+        return {
+            "state": "ignored",
+            "reason": "already_running",
+            "current_state": onboarding_status or None,
+            "direction": direction,
+            "execution_id": int(unfinished[0]["id"]),
+        }
 
     execution = await workflow_repo.create_or_reset_execution(
         company_id=company_id,
@@ -5382,40 +5814,91 @@ async def run_staff_onboarding_workflow(
         scheduled_for_utc=scheduled_for_utc,
         requested_timezone=requested_timezone,
     )
-    execution_id = int(execution["id"])
-
-    requires_external_confirmation = bool(
-        policy_config.get("requires_external_confirmation")
-        if direction == DIRECTION_ONBOARDING
-        else policy_config.get("requires_onprem_confirmation")
-    )
-    if requires_external_confirmation and not isinstance(
-        policy_config.get("steps"), list
-    ):
-        policy_config["steps"] = [
-            {"name": "await_external_confirmation", "type": "wait_external_checkpoint"}
-        ]
-
     return await resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=company_id,
         staff_id=staff_id,
-        execution_id=execution_id,
+        execution_id=int(execution["id"]),
         initiated_by_user_id=initiated_by_user_id,
     )
 
 
-async def _close_execution_waits(execution_id: int) -> None:
-    """Stop waiting on webhooks and scripts once an execution has finished."""
+# A queued workflow whose request is in one of these states was withdrawn.
+_WITHDRAWN_STATUSES = {
+    DIRECTION_ONBOARDING: frozenset(
+        {STATE_AWAITING_APPROVAL, STATE_DENIED, STATE_CANCELLED}
+    ),
+    DIRECTION_OFFBOARDING: frozenset(
+        {
+            STATE_OFFBOARDING_AWAITING_APPROVAL,
+            STATE_OFFBOARDING_DENIED,
+            STATE_OFFBOARDING_CANCELLED,
+        }
+    ),
+}
+
+
+async def _close_execution_waits(
+    execution_id: int, *, discard_secrets: bool = False
+) -> None:
+    """Stop waiting on webhooks and scripts once an execution has finished.
+
+    Stored secrets are kept after a failure, so a retry can use them."""
     try:
         await workflow_repo.cancel_pending_external_checkpoints(execution_id)
         await workflow_repo.cancel_waiting_script_step_runs(execution_id)
         await workflow_repo.cancel_waiting_workflow_suspensions(execution_id)
+        if discard_secrets:
+            await workflow_repo.delete_secret_values(execution_id)
     except Exception as exc:  # noqa: BLE001 - the outcome is recorded regardless
         log_warning(
             "Could not close a finished workflow's pending waits",
             execution_id=execution_id,
             error=str(exc),
         )
+
+
+_RUN_HEARTBEAT_SECONDS = 30
+_CLAIM_POLL_SECONDS = 0.5
+# How long a webhook call or button press waits for a run that is just ending.
+CLAIM_WAIT_SECONDS = 30.0
+_FINISHED_STATES = frozenset(
+    {
+        STATE_COMPLETED,
+        STATE_OFFBOARDING_COMPLETED,
+        STATE_CANCELLED,
+        STATE_OFFBOARDING_CANCELLED,
+    }
+)
+
+
+async def _claim_execution_run(
+    execution_id: int, *, run_token: str, wait_seconds: float
+) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_seconds
+    while True:
+        if await workflow_repo.claim_execution_run(
+            execution_id,
+            run_token=run_token,
+            stale_before=_utc_now_naive() - workflow_repo.RUN_STALE_AFTER,
+        ):
+            return True
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(_CLAIM_POLL_SECONDS)
+
+
+async def _keep_run_alive(execution_id: int, *, run_token: str) -> None:
+    while True:
+        await asyncio.sleep(_RUN_HEARTBEAT_SECONDS)
+        try:
+            await workflow_repo.touch_execution_run(execution_id, run_token=run_token)
+        except Exception as exc:  # noqa: BLE001 - the next beat may succeed
+            log_warning(
+                "Could not refresh a running workflow's heartbeat",
+                execution_id=execution_id,
+                error=str(exc),
+            )
 
 
 async def resume_staff_onboarding_workflow_after_external_confirmation(
@@ -5425,11 +5908,334 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
     execution_id: int,
     initiated_by_user_id: int | None,
     forced_failure: WorkflowStepError | None = None,
+    expected_step: str | None = None,
+    wait_seconds: float = 0.0,
+) -> dict[str, Any]:
+    """Carry an execution on from its first unfinished step.
+
+    Only one worker runs an execution at a time; ``already_running`` is
+    returned when another holds it. With ``expected_step`` the execution is
+    left alone unless it still waits on that ``current_step``."""
+    run_token = str(uuid.uuid4())
+    if not await _claim_execution_run(
+        execution_id, wait_seconds=wait_seconds, run_token=run_token
+    ):
+        log_info(
+            "Staff workflow is already being run; not starting it twice",
+            execution_id=execution_id,
+        )
+        return {"state": "already_running", "execution_id": execution_id}
+    heartbeat = asyncio.create_task(_keep_run_alive(execution_id, run_token=run_token))
+    try:
+        return await _run_claimed_execution(
+            company_id=company_id,
+            staff_id=staff_id,
+            execution_id=execution_id,
+            initiated_by_user_id=initiated_by_user_id,
+            forced_failure=forced_failure,
+            expected_step=expected_step,
+        )
+    finally:
+        heartbeat.cancel()
+        with suppress(Exception):
+            await workflow_repo.release_execution_run(execution_id, run_token=run_token)
+
+
+def _combined_staff_status(direction: str, states: Iterable[str]) -> str:
+    """The staff member's status when several workflows serve one request."""
+    offboarding = direction == DIRECTION_OFFBOARDING
+    present = set(states)
+    for members, status in (
+        (
+            {STATE_REQUESTED, STATE_PROVISIONING, STATE_OFFBOARDING_IN_PROGRESS},
+            STATE_OFFBOARDING_IN_PROGRESS if offboarding else STATE_PROVISIONING,
+        ),
+        (
+            {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL},
+            STATE_OFFBOARDING_WAITING_EXTERNAL
+            if offboarding
+            else STATE_WAITING_EXTERNAL,
+        ),
+        ({STATE_PAUSED_LICENSE_UNAVAILABLE}, STATE_PAUSED_LICENSE_UNAVAILABLE),
+        (
+            {STATE_FAILED, STATE_OFFBOARDING_FAILED},
+            STATE_OFFBOARDING_FAILED if offboarding else STATE_FAILED,
+        ),
+        (
+            {STATE_APPROVED, STATE_OFFBOARDING_APPROVED},
+            STATE_OFFBOARDING_APPROVED if offboarding else STATE_APPROVED,
+        ),
+    ):
+        if present & members:
+            return status
+    return STATE_OFFBOARDING_COMPLETED if offboarding else STATE_COMPLETED
+
+
+async def _record_staff_progress(
+    *,
+    staff: Mapping[str, Any],
+    execution: Mapping[str, Any],
+    execution_id: int,
+    direction: str,
+    state: str,
+) -> tuple[str, list[int]]:
+    """Update the staff member's status after an execution changed ``state``.
+
+    They are only marked on- or offboarded once every workflow queued by the
+    same request has finished. Returns the status and those executions."""
+    staff_id = int(staff["id"])
+    batch = str(execution.get("request_batch") or "").strip()
+    states = {execution_id: state}
+    if batch:
+        for sibling in await workflow_repo.list_batch_executions(
+            staff_id=staff_id, request_batch=batch
+        ):
+            states.setdefault(int(sibling["id"]), str(sibling.get("state") or ""))
+    status = _combined_staff_status(direction, states.values())
+    completed_at = _utc_now_naive()
+    if status == STATE_OFFBOARDING_COMPLETED:
+        await staff_repo.mark_offboarding_completed(
+            staff_id,
+            onboarding_status=status,
+            date_offboarded=(
+                None if _offboarding_actions_immediately(staff) else completed_at
+            ),
+        )
+    else:
+        await staff_repo.set_workflow_status(
+            staff_id,
+            onboarding_status=status,
+            onboarding_complete=status == STATE_COMPLETED,
+            onboarding_completed_at=(
+                completed_at if status == STATE_COMPLETED else None
+            ),
+        )
+    return status, list(states)
+
+
+def _log_requests_staff_deletion(log: Mapping[str, Any]) -> bool:
+    if str(log.get("status")) != "success":
+        return False
+    payload = log.get("response_payload")
+    if isinstance(payload, str):
+        payload = _parse_json_text(payload)
+    return isinstance(payload, dict) and bool(payload.get(_DELETE_STAFF_VARIABLE))
+
+
+async def _delete_staff_if_requested(
+    *,
+    company_id: int,
+    staff: dict[str, Any],
+    execution_id: int,
+    execution_ids: list[int],
+    requested: bool,
+    initiated_by_user_id: int | None,
+) -> bool:
+    """Delete the staff record once every workflow that needs it has finished.
+
+    Deleting it removes the workflow history too, so it always comes last."""
+    if not requested and len(execution_ids) > 1:
+        logs = await workflow_repo.list_step_logs_for_execution_ids(execution_ids)
+        requested = any(
+            _log_requests_staff_deletion(log)
+            for items in logs.values()
+            for log in items
+        )
+    if not requested:
+        return False
+    staff_id = int(staff["id"])
+    try:
+        await staff_repo.delete_staff(staff_id)
+    except Exception as exc:  # noqa: BLE001 - the workflow itself has finished
+        error_text = f"The workflow finished, but the staff record could not be deleted: {exc}"
+        log_error(
+            "Could not delete a staff record after its workflow",
+            staff_id=staff_id,
+            execution_id=execution_id,
+            error=str(exc),
+        )
+        await _raise_workflow_ticket(
+            company_id=company_id,
+            staff=staff,
+            execution_id=execution_id,
+            error_text=error_text,
+            error_context={"execution_id": execution_id, "step": "delete_staff_record"},
+        )
+        return False
+    await audit_service.log_action(
+        user_id=initiated_by_user_id,
+        action="staff.deleted_by_workflow",
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata={"company_id": company_id, "execution_ids": execution_ids},
+    )
+    return True
+
+
+async def _raise_workflow_ticket(
+    *,
+    company_id: int,
+    staff: dict[str, Any],
+    execution_id: int,
+    error_text: str,
+    error_context: dict[str, Any],
+) -> int | None:
+    """Raise a failure ticket; a problem doing so is logged, not raised."""
+    try:
+        return await _create_failure_ticket(
+            company_id=company_id,
+            staff=staff,
+            error_text=error_text,
+            error_context=error_context,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_error(
+            "Failed to create helpdesk ticket for staff workflow",
+            company_id=company_id,
+            staff_id=staff.get("id"),
+            execution_id=execution_id,
+            error=str(exc),
+        )
+        return None
+
+
+async def _fail_execution(
+    *,
+    company_id: int,
+    staff: dict[str, Any],
+    execution: Mapping[str, Any],
+    execution_id: int,
+    direction: str,
+    workflow_key: str,
+    error_text: str,
+    initiated_by_user_id: int | None,
+    failed_step: str | None = None,
+    failed_payload: dict[str, Any] | None = None,
+    retries_used: int | None = None,
+    create_ticket: bool = True,
+) -> dict[str, Any]:
+    offboarding = direction == DIRECTION_OFFBOARDING
+    failed_state = STATE_OFFBOARDING_FAILED if offboarding else STATE_FAILED
+    staff_id = int(staff["id"])
+    ticket_id: int | None = None
+    if create_ticket:
+        ticket_id = await _raise_workflow_ticket(
+            company_id=company_id,
+            staff=staff,
+            execution_id=execution_id,
+            error_text=error_text,
+            error_context={
+                "execution_id": execution_id,
+                "workflow_key": workflow_key,
+                "current_state": (
+                    STATE_OFFBOARDING_IN_PROGRESS if offboarding else STATE_PROVISIONING
+                ),
+                "step": failed_step or "provisioning_pipeline",
+                "payload": failed_payload,
+            },
+        )
+    await _close_execution_waits(execution_id)
+    await workflow_repo.update_execution_state(
+        execution_id,
+        state=failed_state,
+        current_step="failed",
+        retries_used=retries_used,
+        last_error=error_text,
+        helpdesk_ticket_id=ticket_id,
+        completed_at=_utc_now_naive(),
+    )
+    await _record_staff_progress(
+        staff=staff,
+        execution=execution,
+        execution_id=execution_id,
+        direction=direction,
+        state=failed_state,
+    )
+    await audit_service.log_action(
+        user_id=initiated_by_user_id,
+        action=f"staff.{direction}.workflow.failed",
+        entity_type="staff",
+        entity_id=staff_id,
+        metadata={
+            "company_id": company_id,
+            "execution_id": execution_id,
+            "workflow_key": workflow_key,
+            "error": error_text,
+            "helpdesk_ticket_id": ticket_id,
+        },
+    )
+    log_error(
+        "Staff onboarding workflow failed",
+        company_id=company_id,
+        staff_id=staff_id,
+        execution_id=execution_id,
+        error=error_text,
+    )
+    return {"state": failed_state, "execution_id": execution_id, "error": error_text}
+
+
+def _with_external_confirmation(
+    policy_config: dict[str, Any], *, direction: str
+) -> dict[str, Any]:
+    """Make a workflow with no steps wait for confirmation when set to.
+
+    Applied on every run, so it still holds when the workflow resumes."""
+    offboarding = direction == DIRECTION_OFFBOARDING
+    if not policy_config.get(
+        "requires_onprem_confirmation" if offboarding else "requires_external_confirmation"
+    ):
+        return policy_config
+    steps_key = "offboarding_steps" if offboarding else "steps"
+    if policy_config.get(steps_key):
+        return policy_config
+    return {
+        **policy_config,
+        steps_key: [
+            {"name": "await_external_confirmation", "type": "wait_external_checkpoint"}
+        ],
+    }
+
+
+def _require_something_to_do(policy_config: dict[str, Any], *, direction: str) -> None:
+    if _normalise_workflow_steps(policy_config, direction=direction):
+        return
+    if direction == DIRECTION_ONBOARDING and (
+        policy_config.get("custom_field_group_mappings")
+        or policy_config.get("customFieldGroupMappings")
+    ):
+        return
+    raise WorkflowStepError(
+        "This workflow has no steps switched on, so nothing was done. Add its "
+        "steps in the workflow designer, then retry this run.",
+        step_name="workflow_setup",
+    )
+
+
+async def _run_claimed_execution(
+    *,
+    company_id: int,
+    staff_id: int,
+    execution_id: int,
+    initiated_by_user_id: int | None,
+    forced_failure: WorkflowStepError | None,
+    expected_step: str | None,
 ) -> dict[str, Any]:
     staff = await staff_repo.get_staff_by_id(staff_id)
     if not staff:
         raise ValueError("Staff not found")
     execution_record = await workflow_repo.get_execution_by_id(execution_id) or {}
+    execution_state = str(execution_record.get("state") or "").strip().lower()
+    if execution_state in _FINISHED_STATES:
+        return {
+            "state": execution_state,
+            "reason": "already_finished",
+            "execution_id": execution_id,
+        }
+    if expected_step is not None and (
+        execution_state not in {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL}
+        or str(execution_record.get("current_step") or "") != expected_step
+    ):
+        return {"state": "superseded", "execution_id": execution_id}
     direction = (
         str(execution_record.get("direction") or DIRECTION_ONBOARDING).strip().lower()
     )
@@ -5439,82 +6245,91 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
     # its own configuration rather than the default (primary) policy.
     exec_workflow_key = str(execution_record.get("workflow_key") or "").strip()
     if exec_workflow_key:
-        policy = await workflow_repo.get_company_workflow_policy_by_key(
-            company_id, exec_workflow_key, direction
+        policy = (
+            await workflow_repo.get_company_workflow_policy_by_key(
+                company_id, exec_workflow_key, direction
+            )
+            or {"is_configured": False}
         )
-        if not policy:
-            return {"state": "skipped", "reason": "workflow_not_configured"}
     else:
         policy = await workflow_repo.get_company_workflow_policy(
             company_id,
             default_workflow_key=_default_workflow_key(direction),
             direction=direction,
         )
+    workflow_key = str(
+        policy.get("workflow_key") or exec_workflow_key or _default_workflow_key(direction)
+    )
+    not_runnable: tuple[str, str] | None = None
     if not policy.get("is_configured", True):
-        return {"state": "skipped", "reason": "workflow_not_configured"}
-    if not policy.get("is_enabled", True):
-        return {"state": "skipped", "reason": "workflow_disabled"}
-    workflow_key = str(policy.get("workflow_key") or _default_workflow_key(direction))
+        not_runnable = ("workflow_not_configured", "deleted")
+    elif not policy.get("is_enabled", True):
+        not_runnable = ("workflow_disabled", "switched off")
+    if not_runnable:
+        reason, happened = not_runnable
+        result = await _fail_execution(
+            company_id=company_id,
+            staff=staff,
+            execution=execution_record,
+            execution_id=execution_id,
+            direction=direction,
+            workflow_key=workflow_key,
+            error_text=(
+                f"The workflow '{policy.get('workflow_name') or workflow_key}' was "
+                f"{happened} before this run finished, so its remaining steps did "
+                "not run. Restore it, then retry this run."
+            ),
+            initiated_by_user_id=initiated_by_user_id,
+            failed_step="workflow_setup",
+        )
+        return {**result, "state": "skipped", "reason": reason}
     max_retries = max(0, int(policy.get("max_retries") or 0))
-    policy_config = (
-        policy.get("config") if isinstance(policy.get("config"), dict) else {}
+    policy_config = _with_external_confirmation(
+        dict(policy["config"]) if isinstance(policy.get("config"), dict) else {},
+        direction=direction,
     )
     policy_config.setdefault("workflow_key", workflow_key)
 
+    offboarding = direction == DIRECTION_OFFBOARDING
     in_progress_state = (
-        STATE_OFFBOARDING_IN_PROGRESS
-        if direction == DIRECTION_OFFBOARDING
-        else STATE_PROVISIONING
+        STATE_OFFBOARDING_IN_PROGRESS if offboarding else STATE_PROVISIONING
     )
-    completed_state = (
-        STATE_OFFBOARDING_COMPLETED
-        if direction == DIRECTION_OFFBOARDING
-        else STATE_COMPLETED
+    completed_state = STATE_OFFBOARDING_COMPLETED if offboarding else STATE_COMPLETED
+    paused_state = (
+        STATE_OFFBOARDING_WAITING_EXTERNAL if offboarding else STATE_WAITING_EXTERNAL
     )
-    failed_state = (
-        STATE_OFFBOARDING_FAILED if direction == DIRECTION_OFFBOARDING else STATE_FAILED
-    )
+    previous_step = str(execution_record.get("current_step") or "")
 
+    async def _record_progress(state: str) -> tuple[str, list[int]]:
+        return await _record_staff_progress(
+            staff=staff,
+            execution=execution_record,
+            execution_id=execution_id,
+            direction=direction,
+            state=state,
+        )
+
+    # An interrupted step stays recorded until the run reaches it, in case the
+    # portal restarts again before then.
+    interrupted_at = (
+        previous_step
+        if execution_state == in_progress_state
+        and previous_step.endswith(_RUNNING_SUFFIX)
+        else None
+    )
     await workflow_repo.update_execution_state(
         execution_id,
         state=in_progress_state,
-        current_step=(
-            "offboarding_pipeline"
-            if direction == DIRECTION_OFFBOARDING
-            else "provision_account"
-        ),
-        started_at=_utc_now_naive(),
+        current_step=interrupted_at
+        or ("offboarding_pipeline" if offboarding else "provision_account"),
+        started_at=None if execution_record.get("started_at") else _utc_now_naive(),
     )
-    await staff_repo.update_staff(
-        staff_id,
-        company_id=company_id,
-        first_name=staff.get("first_name") or "",
-        last_name=staff.get("last_name") or "",
-        email=staff.get("email") or "",
-        mobile_phone=staff.get("mobile_phone"),
-        date_onboarded=staff.get("date_onboarded"),
-        date_offboarded=staff.get("date_offboarded"),
-        enabled=bool(staff.get("enabled", True)),
-        is_ex_staff=bool(staff.get("is_ex_staff", False)),
-        street=staff.get("street"),
-        city=staff.get("city"),
-        state=staff.get("state"),
-        postcode=staff.get("postcode"),
-        country=staff.get("country"),
-        department=staff.get("department"),
-        job_title=staff.get("job_title"),
-        org_company=staff.get("org_company"),
-        manager_name=staff.get("manager_name"),
-        account_action=staff.get("account_action"),
-        syncro_contact_id=staff.get("syncro_contact_id"),
-        onboarding_status=in_progress_state,
-        onboarding_complete=False,
-        onboarding_completed_at=None,
-    )
+    await _record_progress(in_progress_state)
 
     try:
         if forced_failure is not None:
             raise forced_failure
+        _require_something_to_do(policy_config, direction=direction)
         execution_result = await _execute_policy_steps(
             execution_id=execution_id,
             company_id=company_id,
@@ -5522,50 +6337,33 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             direction=direction,
             policy_config=policy_config,
             max_retries=max_retries,
-            waiting_external_state=(
-                STATE_OFFBOARDING_WAITING_EXTERNAL
-                if direction == DIRECTION_OFFBOARDING
-                else STATE_WAITING_EXTERNAL
-            ),
+            waiting_external_state=paused_state,
+            interrupted_at=interrupted_at,
         )
         if execution_result.get("superseded"):
-            # A webhook call claimed the pause and resumed the workflow itself.
+            # A webhook call claimed the pause and resumes the workflow itself.
             return {"state": "superseded", "execution_id": execution_id}
         if execution_result.get("paused"):
-            paused_state = (
-                STATE_OFFBOARDING_WAITING_EXTERNAL
-                if direction == DIRECTION_OFFBOARDING
-                else STATE_WAITING_EXTERNAL
-            )
             ticket_id: int | None = None
             if execution_result.get(
                 "pause_reason"
             ) == "step_failure" and execution_result.get("create_ticket_on_pause"):
-                try:
-                    ticket_id = await _create_failure_ticket(
-                        company_id=company_id,
-                        staff=staff,
-                        error_text=str(
-                            execution_result.get("error_text") or "Workflow paused"
-                        ),
-                        error_context={
-                            "execution_id": execution_id,
-                            "workflow_key": workflow_key,
-                            "current_state": in_progress_state,
-                            "step": execution_result.get("step_name")
-                            or "workflow_step",
-                            "payload": execution_result.get("request_payload"),
-                            "pause_reason": "step_failure",
-                        },
-                    )
-                except Exception as ticket_exc:  # noqa: BLE001
-                    log_error(
-                        "Failed to create helpdesk ticket for paused workflow",
-                        company_id=company_id,
-                        staff_id=staff_id,
-                        execution_id=execution_id,
-                        error=str(ticket_exc),
-                    )
+                ticket_id = await _raise_workflow_ticket(
+                    company_id=company_id,
+                    staff=staff,
+                    execution_id=execution_id,
+                    error_text=str(
+                        execution_result.get("error_text") or "Workflow paused"
+                    ),
+                    error_context={
+                        "execution_id": execution_id,
+                        "workflow_key": workflow_key,
+                        "current_state": in_progress_state,
+                        "step": execution_result.get("step_name") or "workflow_step",
+                        "payload": execution_result.get("request_payload"),
+                        "pause_reason": "step_failure",
+                    },
+                )
             await workflow_repo.update_execution_state(
                 execution_id,
                 state=paused_state,
@@ -5581,32 +6379,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 ),
                 helpdesk_ticket_id=ticket_id,
             )
-            await staff_repo.update_staff(
-                staff_id,
-                company_id=company_id,
-                first_name=staff.get("first_name") or "",
-                last_name=staff.get("last_name") or "",
-                email=staff.get("email") or "",
-                mobile_phone=staff.get("mobile_phone"),
-                date_onboarded=staff.get("date_onboarded"),
-                date_offboarded=staff.get("date_offboarded"),
-                enabled=bool(staff.get("enabled", True)),
-                is_ex_staff=bool(staff.get("is_ex_staff", False)),
-                street=staff.get("street"),
-                city=staff.get("city"),
-                state=staff.get("state"),
-                postcode=staff.get("postcode"),
-                country=staff.get("country"),
-                department=staff.get("department"),
-                job_title=staff.get("job_title"),
-                org_company=staff.get("org_company"),
-                manager_name=staff.get("manager_name"),
-                account_action=staff.get("account_action"),
-                syncro_contact_id=staff.get("syncro_contact_id"),
-                onboarding_status=paused_state,
-                onboarding_complete=False,
-                onboarding_completed_at=None,
-            )
+            await _record_progress(paused_state)
             return {
                 "state": paused_state,
                 "execution_id": execution_id,
@@ -5618,61 +6391,16 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 "helpdesk_ticket_id": ticket_id,
             }
 
-        await _close_execution_waits(execution_id)
-        completed_at = _utc_now_naive()
+        await _close_execution_waits(execution_id, discard_secrets=True)
         await workflow_repo.update_execution_state(
             execution_id,
             state=completed_state,
             current_step="completed",
             retries_used=0,
-            completed_at=completed_at,
+            completed_at=_utc_now_naive(),
             last_error=None,
         )
-        await staff_repo.update_staff(
-            staff_id,
-            company_id=company_id,
-            first_name=staff.get("first_name") or "",
-            last_name=staff.get("last_name") or "",
-            email=staff.get("email") or "",
-            mobile_phone=staff.get("mobile_phone"),
-            date_onboarded=staff.get("date_onboarded"),
-            date_offboarded=(
-                completed_at
-                if direction == DIRECTION_OFFBOARDING
-                and not _offboarding_actions_immediately(staff)
-                else staff.get("date_offboarded")
-            ),
-            enabled=(
-                False
-                if direction == DIRECTION_OFFBOARDING
-                else bool(staff.get("enabled", True))
-            ),
-            is_ex_staff=(
-                True
-                if direction == DIRECTION_OFFBOARDING
-                else bool(staff.get("is_ex_staff", False))
-            ),
-            street=staff.get("street"),
-            city=staff.get("city"),
-            state=staff.get("state"),
-            postcode=staff.get("postcode"),
-            country=staff.get("country"),
-            department=staff.get("department"),
-            job_title=staff.get("job_title"),
-            org_company=staff.get("org_company"),
-            manager_name=staff.get("manager_name"),
-            syncro_contact_id=staff.get("syncro_contact_id"),
-            onboarding_status=completed_state,
-            onboarding_complete=direction == DIRECTION_ONBOARDING,
-            onboarding_completed_at=(
-                completed_at if direction == DIRECTION_ONBOARDING else None
-            ),
-            account_action=(
-                "Offboard Completed"
-                if direction == DIRECTION_OFFBOARDING
-                else staff.get("account_action")
-            ),
-        )
+        staff_status, execution_ids = await _record_progress(completed_state)
         await audit_service.log_action(
             user_id=initiated_by_user_id,
             action=f"staff.{direction}.workflow.completed",
@@ -5684,10 +6412,19 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
                 "workflow_key": workflow_key,
             },
         )
+        if staff_status == completed_state:
+            await _delete_staff_if_requested(
+                company_id=company_id,
+                staff=staff,
+                execution_id=execution_id,
+                execution_ids=execution_ids,
+                requested=bool(execution_result.get("delete_staff_record")),
+                initiated_by_user_id=initiated_by_user_id,
+            )
         return {"state": completed_state, "execution_id": execution_id}
     except LicenseExhaustionError as exc:
         error_text = str(exc)
-        failed_step = exc.step_name if isinstance(exc, WorkflowStepError) else None
+        failed_step = exc.step_name
         retry_metadata = _build_license_retry_metadata(
             workflow_key=workflow_key,
             execution_id=execution_id,
@@ -5695,7 +6432,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             error_text=error_text,
         )
 
-        ticket_id: int | None = None
+        ticket_id = None
         existing_ticket_id = _coerce_positive_int(
             execution_record.get("helpdesk_ticket_id")
         )
@@ -5704,27 +6441,19 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
         ) or bool(getattr(exc, "create_ticket", False))
         # Paused workflows are retried every minute; raise one ticket only.
         if wants_ticket and existing_ticket_id is None:
-            try:
-                ticket_id = await _create_failure_ticket(
-                    company_id=company_id,
-                    staff=staff,
-                    error_text=error_text,
-                    error_context={
-                        "execution_id": execution_id,
-                        "workflow_key": workflow_key,
-                        "current_state": in_progress_state,
-                        "step": failed_step or "assign_license",
-                        "pause_reason": "license_unavailable",
-                    },
-                )
-            except Exception as ticket_exc:  # noqa: BLE001
-                log_error(
-                    "Failed to create ticket for paused workflow due to license exhaustion",
-                    company_id=company_id,
-                    staff_id=staff_id,
-                    execution_id=execution_id,
-                    error=str(ticket_exc),
-                )
+            ticket_id = await _raise_workflow_ticket(
+                company_id=company_id,
+                staff=staff,
+                execution_id=execution_id,
+                error_text=error_text,
+                error_context={
+                    "execution_id": execution_id,
+                    "workflow_key": workflow_key,
+                    "current_state": in_progress_state,
+                    "step": failed_step or "assign_license",
+                    "pause_reason": "license_unavailable",
+                },
+            )
 
         paused_step_name = failed_step or "assign_license"
         prior_logs = (
@@ -5753,32 +6482,7 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             last_error=json.dumps(retry_metadata, ensure_ascii=False),
             helpdesk_ticket_id=ticket_id,
         )
-        await staff_repo.update_staff(
-            staff_id,
-            company_id=company_id,
-            first_name=staff.get("first_name") or "",
-            last_name=staff.get("last_name") or "",
-            email=staff.get("email") or "",
-            mobile_phone=staff.get("mobile_phone"),
-            date_onboarded=staff.get("date_onboarded"),
-            date_offboarded=staff.get("date_offboarded"),
-            enabled=bool(staff.get("enabled", True)),
-            is_ex_staff=bool(staff.get("is_ex_staff", False)),
-            street=staff.get("street"),
-            city=staff.get("city"),
-            state=staff.get("state"),
-            postcode=staff.get("postcode"),
-            country=staff.get("country"),
-            department=staff.get("department"),
-            job_title=staff.get("job_title"),
-            org_company=staff.get("org_company"),
-            manager_name=staff.get("manager_name"),
-            account_action=staff.get("account_action"),
-            syncro_contact_id=staff.get("syncro_contact_id"),
-            onboarding_status=STATE_PAUSED_LICENSE_UNAVAILABLE,
-            onboarding_complete=False,
-            onboarding_completed_at=None,
-        )
+        await _record_progress(STATE_PAUSED_LICENSE_UNAVAILABLE)
         log_warning(
             "Staff onboarding workflow paused due to license exhaustion",
             company_id=company_id,
@@ -5794,96 +6498,48 @@ async def resume_staff_onboarding_workflow_after_external_confirmation(
             "helpdesk_ticket_id": ticket_id,
         }
     except Exception as exc:  # noqa: BLE001
-        error_text = str(exc)
-        failed_step = exc.step_name if isinstance(exc, WorkflowStepError) else None
-        failed_payload = (
-            exc.request_payload if isinstance(exc, WorkflowStepError) else None
-        )
-
-        ticket_id: int | None = None
-        if getattr(exc, "create_ticket_on_failure", True):
-            try:
-                ticket_id = await _create_failure_ticket(
-                    company_id=company_id,
-                    staff=staff,
-                    error_text=error_text,
-                    error_context={
-                        "execution_id": execution_id,
-                        "workflow_key": workflow_key,
-                        "current_state": in_progress_state,
-                        "step": failed_step or "provisioning_pipeline",
-                        "payload": failed_payload,
-                    },
-                )
-            except Exception as ticket_exc:  # noqa: BLE001
-                log_error(
-                    "Failed to create helpdesk ticket for onboarding workflow failure",
-                    company_id=company_id,
-                    staff_id=staff_id,
-                    error=str(ticket_exc),
-                )
-
-        await _close_execution_waits(execution_id)
-        await workflow_repo.update_execution_state(
-            execution_id,
-            state=failed_state,
-            current_step="failed",
-            retries_used=max_retries,
-            last_error=error_text,
-            helpdesk_ticket_id=ticket_id,
-            completed_at=_utc_now_naive(),
-        )
-        await staff_repo.update_staff(
-            staff_id,
+        step_error = exc if isinstance(exc, WorkflowStepError) else None
+        return await _fail_execution(
             company_id=company_id,
-            first_name=staff.get("first_name") or "",
-            last_name=staff.get("last_name") or "",
-            email=staff.get("email") or "",
-            mobile_phone=staff.get("mobile_phone"),
-            date_onboarded=staff.get("date_onboarded"),
-            date_offboarded=staff.get("date_offboarded"),
-            enabled=bool(staff.get("enabled", True)),
-            is_ex_staff=bool(staff.get("is_ex_staff", False)),
-            street=staff.get("street"),
-            city=staff.get("city"),
-            state=staff.get("state"),
-            postcode=staff.get("postcode"),
-            country=staff.get("country"),
-            department=staff.get("department"),
-            job_title=staff.get("job_title"),
-            org_company=staff.get("org_company"),
-            manager_name=staff.get("manager_name"),
-            account_action=staff.get("account_action"),
-            syncro_contact_id=staff.get("syncro_contact_id"),
-            onboarding_status=failed_state,
-            onboarding_complete=False,
-            onboarding_completed_at=None,
-        )
-        await audit_service.log_action(
-            user_id=initiated_by_user_id,
-            action=f"staff.{direction}.workflow.failed",
-            entity_type="staff",
-            entity_id=staff_id,
-            metadata={
-                "company_id": company_id,
-                "execution_id": execution_id,
-                "workflow_key": workflow_key,
-                "error": error_text,
-                "helpdesk_ticket_id": ticket_id,
-            },
-        )
-        log_error(
-            "Staff onboarding workflow failed",
-            company_id=company_id,
-            staff_id=staff_id,
+            staff=staff,
+            execution=execution_record,
             execution_id=execution_id,
-            error=error_text,
+            direction=direction,
+            workflow_key=workflow_key,
+            error_text=str(exc),
+            initiated_by_user_id=initiated_by_user_id,
+            failed_step=step_error.step_name if step_error else None,
+            failed_payload=step_error.request_payload if step_error else None,
+            retries_used=max_retries,
+            create_ticket=bool(getattr(exc, "create_ticket_on_failure", True)),
         )
-        return {
-            "state": failed_state,
-            "execution_id": execution_id,
-            "error": error_text,
-        }
+
+
+_WAITING_STATES = frozenset(
+    {
+        STATE_WAITING_EXTERNAL,
+        STATE_OFFBOARDING_WAITING_EXTERNAL,
+        STATE_PAUSED_LICENSE_UNAVAILABLE,
+    }
+)
+
+
+async def _replace_waiting_execution(
+    execution: Mapping[str, Any], *, direction: str
+) -> None:
+    execution_id = int(execution["id"])
+    await _close_execution_waits(execution_id, discard_secrets=True)
+    await workflow_repo.update_execution_state(
+        execution_id,
+        state=(
+            STATE_OFFBOARDING_CANCELLED
+            if direction == DIRECTION_OFFBOARDING
+            else STATE_CANCELLED
+        ),
+        current_step="cancelled",
+        last_error="Replaced by a newer approved request.",
+        completed_at=_utc_now_naive(),
+    )
 
 
 async def enqueue_staff_onboarding_workflow(
@@ -5921,7 +6577,26 @@ async def enqueue_staff_onboarding_workflow(
         if direction == DIRECTION_OFFBOARDING
         else STATE_APPROVED
     )
+    request_batch = str(uuid.uuid4())
     for policy in policies:
+        workflow_key = str(policy.get("workflow_key") or _default_workflow_key(direction))
+        unfinished = await workflow_repo.list_unfinished_executions(
+            staff_id=staff_id, workflow_key=workflow_key, direction=direction
+        )
+        if any(
+            str(item.get("state") or "") not in _WAITING_STATES for item in unfinished
+        ):
+            log_info(
+                "Staff workflow is already queued or running; not queuing it again",
+                company_id=company_id,
+                staff_id=staff_id,
+                direction=direction,
+                workflow_key=workflow_key,
+            )
+            continue
+        for item in unfinished:
+            # A newer approved request replaces a run still waiting on something.
+            await _replace_waiting_execution(item, direction=direction)
         # Every workflow is scheduled; a time already due runs on the next tick.
         scheduled_for_utc, _ = _compute_scheduled_execution(
             staff=staff or {},
@@ -5931,20 +6606,13 @@ async def enqueue_staff_onboarding_workflow(
         execution = await workflow_repo.create_or_reset_execution(
             company_id=company_id,
             staff_id=staff_id,
-            workflow_key=str(
-                policy.get("workflow_key") or _default_workflow_key(direction)
-            ),
+            workflow_key=workflow_key,
             direction=direction,
             scheduled_for_utc=scheduled_for_utc,
             requested_timezone=normalized_timezone,
-        )
-        await workflow_repo.update_execution_state(
-            int(execution["id"]),
+            request_batch=request_batch,
             state=queued_state,
             current_step="queued",
-            retries_used=0,
-            last_error=None,
-            completed_at=None,
         )
         log_info(
             "Queued staff onboarding workflow execution",
@@ -5954,7 +6622,7 @@ async def enqueue_staff_onboarding_workflow(
             direction=direction,
             execution_id=int(execution["id"]),
             state=queued_state,
-            workflow_key=str(policy.get("workflow_key") or ""),
+            workflow_key=workflow_key,
             scheduled_for_utc=(
                 scheduled_for_utc.isoformat()
                 if isinstance(scheduled_for_utc, datetime)
@@ -6102,28 +6770,104 @@ async def cancel_scheduled_workflow(
     }
 
 
-async def process_due_approved_executions(*, limit: int = 20) -> dict[str, int]:
-    processed = 0
-    skipped = 0
-    while processed < max(1, int(limit)):
-        execution = await workflow_repo.claim_next_due_approved_execution(
-            now_utc=_utc_now_naive()
+# Workflows run side by side so that one long step (a OneDrive export can take
+# an hour) does not hold up every other company.
+MAX_PARALLEL_RUNS = 8
+# A scheduler pass waits this long for its workflows, then leaves the rest
+# running in the background.
+RUNNER_WAIT_SECONDS = 45.0
+_active_runs: set[asyncio.Task[Any]] = set()
+
+
+async def _run_side_by_side(
+    next_job: Callable[[], Awaitable[Coroutine[Any, Any, bool] | None]],
+    *,
+    limit: int,
+) -> dict[bool, int]:
+    """Start jobs until none are due, and count how they ended.
+
+    Each job returns True when it did its work."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + RUNNER_WAIT_SECONDS
+    outcomes = {True: 0, False: 0}
+    pending: set[asyncio.Task[bool]] = set()
+    started = 0
+    try:
+        while True:
+            if started < max(1, int(limit)) and len(_active_runs) < MAX_PARALLEL_RUNS:
+                job = await next_job()
+                if job is not None:
+                    task = asyncio.create_task(job)
+                    _active_runs.add(task)
+                    task.add_done_callback(_active_runs.discard)
+                    pending.add(task)
+                    started += 1
+                    continue
+            remaining = deadline - loop.time()
+            if not pending or remaining <= 0:
+                return outcomes
+            done, pending = await asyncio.wait(
+                pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                outcomes[task.result()] += 1
+    except asyncio.CancelledError:
+        for task in pending:
+            task.cancel()
+        raise
+
+
+async def stop_active_runs() -> None:
+    """Stop running workflows before shutdown; the next start carries them on."""
+    tasks = list(_active_runs)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _resume_job(
+    record: Mapping[str, Any],
+    *,
+    execution_id: int,
+    failure_message: str,
+    expected_step: str | None = None,
+    not_done_states: frozenset[str] = frozenset(),
+) -> bool:
+    try:
+        result = await resume_staff_onboarding_workflow_after_external_confirmation(
+            company_id=int(record["company_id"]),
+            staff_id=int(record["staff_id"]),
+            execution_id=execution_id,
+            initiated_by_user_id=None,
+            expected_step=expected_step,
         )
-        if not execution:
-            break
+    except Exception as exc:  # noqa: BLE001 - one workflow must not stop the rest
+        log_error(
+            failure_message,
+            execution_id=execution_id,
+            company_id=record.get("company_id"),
+            staff_id=record.get("staff_id"),
+            error=str(exc),
+        )
+        return False
+    return str(result.get("state") or "") not in (
+        not_done_states | {"already_running", "superseded"}
+    )
+
+
+async def process_due_approved_executions(*, limit: int = 20) -> dict[str, int]:
+    async def _run(execution: dict[str, Any]) -> bool:
         try:
             await run_staff_onboarding_workflow(
                 company_id=int(execution["company_id"]),
                 staff_id=int(execution["staff_id"]),
                 initiated_by_user_id=None,
                 direction=str(execution.get("direction") or DIRECTION_ONBOARDING),
-                scheduled_for_utc=execution.get("scheduled_for_utc"),
-                requested_timezone=execution.get("requested_timezone"),
-                workflow_key=str(execution.get("workflow_key") or "").strip() or None,
+                execution_id=int(execution["id"]),
             )
-            processed += 1
+            return True
         except Exception as exc:  # noqa: BLE001
-            skipped += 1
             log_error(
                 "Failed processing due approved staff workflow execution",
                 execution_id=execution.get("id"),
@@ -6131,120 +6875,302 @@ async def process_due_approved_executions(*, limit: int = 20) -> dict[str, int]:
                 staff_id=execution.get("staff_id"),
                 error=str(exc),
             )
-    return {"processed": processed, "skipped": skipped}
+            return False
+
+    async def _next() -> Coroutine[Any, Any, bool] | None:
+        execution = await workflow_repo.claim_next_due_approved_execution(
+            now_utc=_utc_now_naive()
+        )
+        return _run(execution) if execution else None
+
+    outcomes = await _run_side_by_side(_next, limit=limit)
+    return {"processed": outcomes[True], "skipped": outcomes[False]}
 
 
 async def process_paused_license_executions(
     *, limit: int = 20, company_id: int | None = None
 ) -> dict[str, int]:
-    resumed = 0
-    skipped = 0
-    while resumed < max(1, int(limit)):
+    """Try each workflow waiting for a licence once."""
+    pass_started = _utc_now_naive()
+
+    async def _next() -> Coroutine[Any, Any, bool] | None:
         execution = await workflow_repo.claim_next_paused_license_execution(
             now_utc=_utc_now_naive(),
             company_id=company_id,
+            paused_before=pass_started,
         )
         if not execution:
-            break
+            return None
+        return _resume_job(
+            execution,
+            execution_id=int(execution["id"]),
+            failure_message="Failed resuming paused license-exhausted workflow execution",
+            not_done_states=frozenset({STATE_PAUSED_LICENSE_UNAVAILABLE}),
+        )
+
+    outcomes = await _run_side_by_side(_next, limit=limit)
+    return {"resumed": outcomes[True], "skipped": outcomes[False]}
+
+
+def start_paused_license_resume(company_id: int) -> None:
+    """Resume a company's licence-paused workflows without making a caller wait."""
+
+    async def _run() -> None:
         try:
-            result = await resume_staff_onboarding_workflow_after_external_confirmation(
-                company_id=int(execution["company_id"]),
-                staff_id=int(execution["staff_id"]),
-                execution_id=int(execution["id"]),
-                initiated_by_user_id=None,
-            )
-            if result.get("state") == STATE_PAUSED_LICENSE_UNAVAILABLE:
-                skipped += 1
-            else:
-                resumed += 1
-        except Exception as exc:  # noqa: BLE001
-            skipped += 1
+            await process_paused_license_executions(company_id=company_id)
+        except Exception as exc:  # noqa: BLE001 - the scheduler tries again
             log_error(
-                "Failed resuming paused license-exhausted workflow execution",
-                execution_id=execution.get("id"),
-                company_id=execution.get("company_id"),
-                staff_id=execution.get("staff_id"),
+                "Failed resuming workflows after a license change",
+                company_id=company_id,
                 error=str(exc),
             )
-    return {"resumed": resumed, "skipped": skipped}
+
+    task = asyncio.create_task(_run())
+    _background_passes.add(task)
+    task.add_done_callback(_background_passes.discard)
+
+
+_background_passes: set[asyncio.Task[None]] = set()
+
+
+async def _resume_due_steps(
+    due: list[dict[str, Any]], *, limit: int, failure_message: str
+) -> dict[str, int]:
+    """Resume executions still paused on the step each record is about.
+
+    A workflow an admin has since moved on by hand is left alone."""
+    queue = iter(
+        [
+            record
+            for record in due
+            if _external_checkpoint_step_name(
+                {"current_step": record.get("execution_current_step")}
+            )
+            == str(record.get("step_name") or "")
+        ]
+    )
+
+    async def _next() -> Coroutine[Any, Any, bool] | None:
+        record = next(queue, None)
+        if record is None:
+            return None
+        return _resume_job(
+            record,
+            execution_id=int(record["execution_id"]),
+            failure_message=failure_message,
+            expected_step=str(record.get("execution_current_step") or ""),
+        )
+
+    outcomes = await _run_side_by_side(_next, limit=limit)
+    return {"resumed": outcomes[True], "skipped": outcomes[False]}
 
 
 async def process_waiting_script_steps(*, limit: int = 20) -> dict[str, int]:
     """Resume workflows paused on a Run Script step that has something due.
 
     A step is due when its RMM run has finished, it is time to run the script
-    again, or its time limit has passed. The workflow only resumes while it is
-    still paused on that step, so a workflow an admin resumed by hand is left
-    alone."""
-    resumed = 0
-    skipped = 0
+    again, or its time limit has passed."""
     due = await workflow_repo.list_due_script_step_runs(
         waiting_states=(STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL),
         now_utc=_utc_now_naive(),
         limit=limit,
     )
-    for record in due:
-        execution_id = int(record["execution_id"])
-        if _external_checkpoint_step_name(
-            {"current_step": record.get("execution_current_step")}
-        ) != str(record.get("step_name") or ""):
-            continue
-        try:
-            await resume_staff_onboarding_workflow_after_external_confirmation(
-                company_id=int(record["company_id"]),
-                staff_id=int(record["staff_id"]),
-                execution_id=execution_id,
-                initiated_by_user_id=None,
-            )
-            resumed += 1
-        except Exception as exc:  # noqa: BLE001 - one workflow must not stop the rest
-            skipped += 1
-            log_error(
-                "Failed resuming staff workflow after its RMM script",
-                execution_id=execution_id,
-                company_id=record.get("company_id"),
-                staff_id=record.get("staff_id"),
-                error=str(exc),
-            )
-    return {"resumed": resumed, "skipped": skipped}
+    return await _resume_due_steps(
+        due,
+        limit=limit,
+        failure_message="Failed resuming staff workflow after its RMM script",
+    )
 
 
 async def process_due_suspended_steps(*, limit: int = 20) -> dict[str, int]:
-    """Resume workflows whose Suspend Until step has reached its resume time.
-
-    The workflow only resumes while it is still paused on that step, so a
-    workflow an admin resumed by hand is left alone."""
-    resumed = 0
-    skipped = 0
+    """Resume workflows whose Suspend Until step has reached its resume time."""
     due = await workflow_repo.list_due_workflow_suspensions(
         waiting_states=(STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL),
         now_utc=_utc_now_naive(),
         limit=limit,
     )
-    for record in due:
-        execution_id = int(record["execution_id"])
-        if _external_checkpoint_step_name(
-            {"current_step": record.get("execution_current_step")}
-        ) != str(record.get("step_name") or ""):
+    return await _resume_due_steps(
+        due,
+        limit=limit,
+        failure_message="Failed resuming suspended staff workflow",
+    )
+
+
+# A run whose worker let go of it this long ago without finishing was cut off.
+_INTERRUPTED_IDLE_TIME = timedelta(minutes=1)
+_FAILED_SECRET_RETENTION = timedelta(days=30)
+
+
+async def recover_interrupted_executions(*, limit: int = 20) -> dict[str, int]:
+    """Carry on workflows a restart or deployment cut off part-way through."""
+    now = _utc_now_naive()
+    interrupted = iter(
+        await workflow_repo.list_interrupted_executions(
+            idle_before=now - _INTERRUPTED_IDLE_TIME,
+            stale_before=now - workflow_repo.RUN_STALE_AFTER,
+            limit=limit,
+        )
+    )
+
+    async def _next() -> Coroutine[Any, Any, bool] | None:
+        execution = next(interrupted, None)
+        if execution is None:
+            return None
+        log_warning(
+            "Carrying on a staff workflow that was interrupted",
+            execution_id=execution.get("id"),
+            staff_id=execution.get("staff_id"),
+            current_step=execution.get("current_step"),
+        )
+        return _resume_job(
+            execution,
+            execution_id=int(execution["id"]),
+            failure_message="Failed carrying on an interrupted staff workflow",
+        )
+
+    outcomes = await _run_side_by_side(_next, limit=limit)
+    await workflow_repo.purge_secret_values(
+        finished_before=now - _FAILED_SECRET_RETENTION
+    )
+    return {"resumed": outcomes[True], "skipped": outcomes[False]}
+
+
+# Requests older than this were left on purpose or forgotten long ago; raising
+# tickets for them now would only be noise.
+_ESCALATION_MAX_AGE = timedelta(days=30)
+
+
+async def escalate_overdue_workflows(*, limit: int = 20) -> dict[str, int]:
+    """Raise a ticket for approvals and external waits past their time limit."""
+    now = _utc_now_naive()
+    configs: dict[tuple[int, str], dict[str, Any]] = {}
+
+    async def _timeout_hours(company_id: int, direction: str, kind: str) -> int:
+        cache_key = (company_id, direction)
+        if cache_key not in configs:
+            policy = await workflow_repo.get_company_workflow_policy(
+                company_id,
+                default_workflow_key=_default_workflow_key(direction),
+                direction=direction,
+            )
+            config = policy.get("config")
+            configs[cache_key] = config if isinstance(config, dict) else {}
+        prefix = "offboarding_" if direction == DIRECTION_OFFBOARDING else ""
+        return _parse_timeout_hours(
+            configs[cache_key].get(f"{prefix}{kind}_timeout_hours"),
+            default_hours=48 if kind == "awaiting_approval" else 24,
+        )
+
+    def _overdue(since: Any, hours: int) -> bool:
+        started = _parse_datetime(since)
+        if started is None:
+            return False
+        if started.tzinfo is not None:
+            started = started.astimezone(timezone.utc).replace(tzinfo=None)
+        return now - started >= timedelta(hours=hours)
+
+    escalated = 0
+    failed = 0
+
+    async def _raise(
+        staff: dict[str, Any], *, company_id: int, error_text: str, state: str,
+        hours: int, execution_id: int,
+    ) -> int | None:
+        nonlocal escalated, failed
+        ticket_id = await _raise_workflow_ticket(
+            company_id=company_id,
+            staff=staff,
+            execution_id=execution_id,
+            error_text=error_text,
+            error_context={
+                "escalation_reason": "stale_non_actionable_state",
+                "current_state": state,
+                "timeout_hours": hours,
+            },
+        )
+        if ticket_id is None:
+            failed += 1
+        else:
+            escalated += 1
+        return ticket_id
+
+    window = {
+        "requested_before": now - timedelta(hours=1),
+        "requested_after": now - _ESCALATION_MAX_AGE,
+    }
+    for request in await staff_requests_repo.list_overdue_requests(**window):
+        if escalated + failed >= limit:
+            break
+        company_id = int(request["company_id"])
+        hours = await _timeout_hours(company_id, DIRECTION_ONBOARDING, "awaiting_approval")
+        if not _overdue(request.get("requested_at"), hours):
             continue
-        try:
-            await resume_staff_onboarding_workflow_after_external_confirmation(
-                company_id=int(record["company_id"]),
-                staff_id=int(record["staff_id"]),
-                execution_id=execution_id,
-                initiated_by_user_id=None,
+        # Shown as the request: it has no staff record until it is approved.
+        subject = {**request, "id": request.get("staff_id")}
+        if await _raise(
+            subject,
+            company_id=company_id,
+            error_text=f"This onboarding request has waited more than {hours} hours for approval.",
+            state=STATE_AWAITING_APPROVAL,
+            hours=hours,
+            execution_id=0,
+        ):
+            await staff_requests_repo.mark_approval_escalated(
+                int(request["id"]), escalated_at=now
             )
-            resumed += 1
-        except Exception as exc:  # noqa: BLE001 - one workflow must not stop the rest
-            skipped += 1
-            log_error(
-                "Failed resuming suspended staff workflow",
-                execution_id=execution_id,
-                company_id=record.get("company_id"),
-                staff_id=record.get("staff_id"),
-                error=str(exc),
+    for staff in await staff_repo.list_overdue_approvals(**window):
+        if escalated + failed >= limit:
+            break
+        company_id = int(staff["company_id"])
+        state = str(staff.get("onboarding_status") or "")
+        direction = (
+            DIRECTION_OFFBOARDING
+            if state == STATE_OFFBOARDING_AWAITING_APPROVAL
+            else DIRECTION_ONBOARDING
+        )
+        hours = await _timeout_hours(company_id, direction, "awaiting_approval")
+        if not _overdue(staff.get("requested_at"), hours):
+            continue
+        if await _raise(
+            staff,
+            company_id=company_id,
+            error_text=f"This {direction} request has waited more than {hours} hours for approval.",
+            state=state,
+            hours=hours,
+            execution_id=0,
+        ):
+            await staff_repo.mark_approval_escalated(int(staff["id"]), escalated_at=now)
+    for execution in await workflow_repo.list_overdue_external_waits(
+        idle_before=now - timedelta(hours=1)
+    ):
+        if escalated + failed >= limit:
+            break
+        company_id = int(execution["company_id"])
+        direction = str(execution.get("direction") or DIRECTION_ONBOARDING)
+        hours = await _timeout_hours(company_id, direction, "waiting_external")
+        if not _overdue(execution.get("heartbeat_at"), hours):
+            continue
+        waiting_staff = await staff_repo.get_staff_by_id(int(execution["staff_id"]))
+        if not waiting_staff:
+            continue
+        execution_id = int(execution["id"])
+        step_name = _external_checkpoint_step_name(execution)
+        error_text = (
+            f"The {direction} workflow has waited more than {hours} hours at '{step_name}'."
+        )
+        ticket_id = await _raise(
+            waiting_staff,
+            company_id=company_id,
+            error_text=error_text,
+            state=str(execution.get("state") or ""),
+            hours=hours,
+            execution_id=execution_id,
+        )
+        if ticket_id is not None:
+            await workflow_repo.set_execution_ticket(
+                execution_id, helpdesk_ticket_id=ticket_id, last_error=error_text
             )
-    return {"resumed": resumed, "skipped": skipped}
+    return {"escalated": escalated, "failed": failed}
 
 
 async def get_staff_workflow_status(staff_id: int) -> dict[str, Any] | None:
@@ -6271,7 +7197,7 @@ async def retry_failed_workflow_execution(
     execution_id: int,
     initiated_by_user_id: int | None,
 ) -> dict[str, Any]:
-    """Reset a failed workflow execution and re-queue it for processing."""
+    """Queue a failed execution to carry on from the step that failed."""
     execution = await workflow_repo.get_execution_by_id(execution_id)
     if not execution:
         raise ValueError("Workflow execution not found")
@@ -6291,21 +7217,28 @@ async def retry_failed_workflow_execution(
     if not staff:
         raise ValueError("Staff member not found")
 
-    reset_status = (
+    queued_state = (
         STATE_OFFBOARDING_APPROVED
         if direction == DIRECTION_OFFBOARDING
         else STATE_APPROVED
     )
-    await staff_repo.reset_staff_onboarding_status(
-        staff_id, onboarding_status=reset_status
-    )
-
-    await enqueue_staff_onboarding_workflow(
-        company_id=company_id,
+    others = await workflow_repo.list_unfinished_executions(
         staff_id=staff_id,
-        initiated_by_user_id=initiated_by_user_id,
+        workflow_key=str(execution.get("workflow_key") or ""),
         direction=direction,
-        requested_timezone=execution.get("requested_timezone"),
+    )
+    if others:
+        raise ValueError(
+            "A newer run of this workflow is already under way for this staff member"
+        )
+    # The same run carries on, so steps that already succeeded (creating the
+    # account, sending an email) are not done a second time.
+    if not await workflow_repo.requeue_execution(
+        execution_id, from_state=state, queued_state=queued_state
+    ):
+        raise ValueError("Execution is no longer in a failed state")
+    await staff_repo.reset_staff_onboarding_status(
+        staff_id, onboarding_status=queued_state
     )
 
     staff_name = (
@@ -6382,12 +7315,37 @@ async def _mark_external_checkpoint_step_success(
     )
 
 
+async def _latest_step_status(execution_id: int, step_name: str) -> str | None:
+    logs = await workflow_repo.list_step_logs_for_execution_ids([execution_id])
+    for log in reversed(logs.get(execution_id, [])):
+        if str(log.get("step_name") or "") == step_name:
+            return str(log.get("status") or "").lower()
+    return None
+
+
 async def resume_paused_workflow_execution(
     *,
     execution_id: int,
     initiated_by_user_id: int | None,
+    delivered_step: str | None = None,
 ) -> dict[str, Any]:
+    """Carry a paused workflow on.
+
+    Resuming by hand ends a wait, but runs a step that failed again. When
+    ``delivered_step`` is given, that step's webhook has now been delivered:
+    the step is done, and nothing happens unless the workflow waits on it."""
     execution = await workflow_repo.get_execution_by_id(execution_id)
+    if delivered_step is not None:
+        # A quick delivery can arrive just before the pause is recorded.
+        deadline = asyncio.get_running_loop().time() + CLAIM_WAIT_SECONDS
+        while (
+            execution
+            and str(execution.get("state") or "")
+            in {STATE_PROVISIONING, STATE_OFFBOARDING_IN_PROGRESS}
+            and asyncio.get_running_loop().time() < deadline
+        ):
+            await asyncio.sleep(_CLAIM_POLL_SECONDS)
+            execution = await workflow_repo.get_execution_by_id(execution_id)
     if not execution:
         raise ValueError("Workflow execution not found")
 
@@ -6402,19 +7360,92 @@ async def resume_paused_workflow_execution(
 
     company_id = int(execution["company_id"])
     staff_id = int(execution["staff_id"])
-    await _mark_external_checkpoint_step_success(
-        execution_record=execution,
-        source="manual_resume",
-        response_payload={"resumed_by_user_id": initiated_by_user_id},
-    )
-    # Resuming by hand skips a Run Script or Suspend Until step that is still waiting.
-    await workflow_repo.cancel_waiting_script_step_runs(execution_id)
-    await workflow_repo.cancel_waiting_workflow_suspensions(execution_id)
-    return await resume_staff_onboarding_workflow_after_external_confirmation(
+    step_name = _external_checkpoint_step_name(execution)
+    if delivered_step is not None:
+        if state == STATE_PAUSED_LICENSE_UNAVAILABLE or step_name != delivered_step:
+            return {"state": "superseded", "execution_id": execution_id}
+        if await _latest_step_status(execution_id, step_name) != "success":
+            await workflow_repo.append_step_log(
+                execution_id=execution_id,
+                step_name=step_name,
+                status="success",
+                attempt=1,
+                request_payload={"source": "webhook_delivery"},
+                response_payload={"delivered": True},
+            )
+    elif state != STATE_PAUSED_LICENSE_UNAVAILABLE and await _latest_step_status(
+        execution_id, step_name
+    ) not in {"failed", STEP_STATUS_INTERRUPTED}:
+        # Resuming by hand skips a Run Script, Suspend Until or webhook step
+        # that is still waiting. One that failed runs again, as does the wait
+        # for a licence.
+        await _mark_external_checkpoint_step_success(
+            execution_record=execution,
+            source="manual_resume",
+            response_payload={"resumed_by_user_id": initiated_by_user_id},
+        )
+    if state != STATE_PAUSED_LICENSE_UNAVAILABLE:
+        await workflow_repo.cancel_waiting_script_step_runs(execution_id)
+        await workflow_repo.cancel_waiting_workflow_suspensions(execution_id)
+    result = await resume_staff_onboarding_workflow_after_external_confirmation(
         company_id=company_id,
         staff_id=staff_id,
         execution_id=execution_id,
         initiated_by_user_id=initiated_by_user_id,
+        wait_seconds=CLAIM_WAIT_SECONDS if delivered_step is not None else 0.0,
+    )
+    if result.get("state") == "already_running" and delivered_step is None:
+        raise ValueError("This workflow is already running")
+    return result
+
+
+async def report_webhook_delivery_failure(
+    *, execution_id: int, step_name: str, error_message: str | None
+) -> None:
+    """Raise a ticket when a paused workflow's HTTP POST could not be delivered.
+
+    The workflow stays paused: resuming it sends the request again, and so does
+    retrying the event in the webhook monitor."""
+    execution = await workflow_repo.get_execution_by_id(execution_id)
+    if (
+        not execution
+        or str(execution.get("state") or "")
+        not in {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL}
+        or _external_checkpoint_step_name(execution) != step_name
+    ):
+        return
+    error_text = (
+        f"The request in '{step_name}' could not be delivered: "
+        f"{error_message or 'no response'}. Resume the workflow to send it again."
+    )
+    await workflow_repo.append_step_log(
+        execution_id=execution_id,
+        step_name=step_name,
+        status="failed",
+        attempt=1,
+        request_payload={"source": "webhook_delivery"},
+        response_payload={},
+        error_message=error_text,
+    )
+    staff = await staff_repo.get_staff_by_id(int(execution["staff_id"]))
+    ticket_id = (
+        await _raise_workflow_ticket(
+            company_id=int(execution["company_id"]),
+            staff=staff,
+            execution_id=execution_id,
+            error_text=error_text,
+            error_context={
+                "execution_id": execution_id,
+                "workflow_key": execution.get("workflow_key"),
+                "step": step_name,
+                "pause_reason": "webhook_delivery_failed",
+            },
+        )
+        if staff
+        else None
+    )
+    await workflow_repo.set_execution_ticket(
+        execution_id, helpdesk_ticket_id=ticket_id, last_error=error_text
     )
 
 
@@ -6434,24 +7465,31 @@ async def confirm_external_checkpoint_and_resume(
         callback_timestamp = callback_timestamp.astimezone(timezone.utc).replace(
             tzinfo=None
         )
-    execution = await workflow_repo.get_execution_by_staff_id(staff_id)
-    if not execution:
+    # Several workflows can serve one request; the token says which is meant.
+    executions = await workflow_repo.list_execution_history_for_staff(staff_id)
+    if not executions:
         raise ValueError("Workflow execution not found")
-    if int(execution.get("company_id") or 0) != company_id:
+    if int(executions[0].get("company_id") or 0) != company_id:
         raise ValueError("Company scope mismatch")
-    execution_state = str(execution.get("state") or "").strip().lower()
-    if execution_state not in {
-        STATE_WAITING_EXTERNAL,
-        STATE_OFFBOARDING_WAITING_EXTERNAL,
-    }:
+    waiting = [
+        item
+        for item in executions
+        if str(item.get("state") or "").strip().lower()
+        in {STATE_WAITING_EXTERNAL, STATE_OFFBOARDING_WAITING_EXTERNAL}
+    ]
+    if not waiting:
         raise ValueError("Workflow execution is not waiting for external confirmation")
-
-    checkpoint = await workflow_repo.get_pending_external_checkpoint(
-        execution_id=int(execution["id"]),
-        company_id=company_id,
-        staff_id=staff_id,
-        confirmation_token_hash=hash_api_key(confirmation_token),
-    )
+    checkpoint: dict[str, Any] | None = None
+    execution = waiting[0]
+    for execution in waiting:
+        checkpoint = await workflow_repo.get_pending_external_checkpoint(
+            execution_id=int(execution["id"]),
+            company_id=company_id,
+            staff_id=staff_id,
+            confirmation_token_hash=hash_api_key(confirmation_token),
+        )
+        if checkpoint:
+            break
     if not checkpoint:
         raise ValueError("Invalid confirmation token")
 
@@ -6491,6 +7529,7 @@ async def confirm_external_checkpoint_and_resume(
         staff_id=staff_id,
         execution_id=int(execution["id"]),
         initiated_by_user_id=None,
+        wait_seconds=CLAIM_WAIT_SECONDS,
     )
 
 
@@ -6924,6 +7963,7 @@ async def confirm_webhook_checkpoint_and_resume(
         execution_id=execution_id,
         initiated_by_user_id=None,
         forced_failure=forced_failure,
+        wait_seconds=CLAIM_WAIT_SECONDS,
     )
     result.setdefault("company_id", company_id)
     result.setdefault("staff_id", staff_id)

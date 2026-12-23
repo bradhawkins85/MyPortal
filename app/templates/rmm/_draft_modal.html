@@ -1,0 +1,49 @@
+{# Draft a script from a description. rmm_script_draft.js posts to /api/rmm/scripts/draft; nothing is saved or run. #}
+<div class="modal rmm-modal" id="rmm-draft-modal" role="dialog" aria-modal="true" aria-labelledby="rmm-draft-title" hidden data-rmm-draft-modal>
+  <form class="modal__panel modal__panel--wide rmm-editor" data-rmm-draft-form novalidate>
+    <header class="modal__header rmm-editor__header">
+      <div>
+        <h2 class="modal__title" id="rmm-draft-title">Draft a script with AI</h2>
+        <p class="rmm-editor__subtitle">You get a script to review and commit to Gitea. MyPortal does not save or run it.</p>
+      </div>
+      <button type="button" class="modal__close" data-rmm-draft-close aria-label="Close script draft"></button>
+    </header>
+    <div class="modal__body rmm-draft">
+      <div class="form-field">
+        <label class="form-label" for="rmm-draft-request">What should it do?</label>
+        <textarea class="form-input" id="rmm-draft-request" rows="3" maxlength="2000" aria-describedby="rmm-draft-help" data-rmm-draft-request></textarea>
+        <p class="form-help" id="rmm-draft-help">Say what to check, what to change and what to report back. Leave out passwords and customer names.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="rmm-draft-language">Language</label>
+        <select class="form-input" id="rmm-draft-language" data-rmm-draft-language>
+          <option value="powershell">PowerShell (Windows)</option>
+          <option value="bash">Bash (Linux)</option>
+          <option value="zsh">Zsh (Mac)</option>
+        </select>
+      </div>
+      <p class="alert alert--error" role="alert" data-rmm-draft-error hidden></p>
+      <p class="text-muted" role="status" aria-live="polite" data-rmm-draft-status></p>
+      <section class="rmm-draft__result" aria-labelledby="rmm-draft-name" data-rmm-draft-result hidden>
+        <h3 class="rmm-draft__name" id="rmm-draft-name" data-rmm-draft-name></h3>
+        <p data-rmm-draft-description></p>
+        <div data-rmm-draft-review hidden>
+          <h4 class="rmm-detail__label">Lines to check</h4>
+          <ul class="rmm-review" data-rmm-draft-review-list></ul>
+        </div>
+        <div data-rmm-draft-notes hidden>
+          <h4 class="rmm-detail__label">Before you run it</h4>
+          <ul class="rmm-ai__list" data-rmm-draft-notes-list></ul>
+        </div>
+        <label class="form-label" for="rmm-draft-content">Script</label>
+        <textarea class="form-input rmm-draft__code" id="rmm-draft-content" rows="16" spellcheck="false" readonly data-rmm-draft-content></textarea>
+      </section>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-rmm-draft-copy hidden>Copy script</button>
+      <span class="rmm-editor__spacer"></span>
+      <button type="button" class="button button--ghost" data-rmm-draft-close>Close</button>
+      <button type="submit" class="button button--primary" data-rmm-draft-submit>Write script</button>
+    </footer>
+  </form>
+</div>

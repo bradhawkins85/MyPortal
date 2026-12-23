@@ -16,6 +16,7 @@ from app.core.logging import log_error
 from app.repositories import knowledge_base as kb_repo
 from app.repositories import tickets as tickets_repo
 from app.services import ai_consent, rag_retrieval
+from app.services.knowledge_base_conditionals import shared_content
 
 SOURCE_TYPES = ("knowledge_base", "tickets")
 MIN_QUERY_LENGTH = 12
@@ -39,7 +40,9 @@ def build_query(subject: str | None, description: str | None) -> str:
     return _SPACE_RE.sub(" ", html.unescape(text)).strip()[:MAX_QUERY_LENGTH]
 
 
-def _summary(value: Any, length: int = 220) -> str:
+def plain_text(value: Any, length: int = 220) -> str:
+    """Text without markup, cut to ``length``."""
+
     text = _SPACE_RE.sub(" ", html.unescape(_TAG_RE.sub(" ", str(value or "")))).strip()
     if len(text) <= length:
         return text
@@ -59,7 +62,7 @@ async def _kb_suggestion(candidate: Mapping[str, Any]) -> dict[str, Any] | None:
         "type": "knowledge_base",
         "id": int(article["id"]),
         "title": str(article.get("title") or "Knowledge base article"),
-        "summary": _summary(article.get("summary") or article.get("content")),
+        "summary": plain_text(article.get("summary") or shared_content(article)),
         "url": f"/knowledge-base/articles/{article['slug']}",
     }
 

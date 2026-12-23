@@ -1,0 +1,7 @@
+{
+  "guid": "a9e37cf8-13bb-41bc-a6ef-464ad438a627",
+  "occurred_at": "2026-12-22T19:18Z",
+  "change_type": "Feature",
+  "summary": "MyPortal can fill in the category, priority and technician of new tickets from the AI's triage once a super admin switches it on.",
+  "content_hash": "000610cf328b503a5e599272af7df861923aecd85400a9472e7f7345ec2dfde0"
+}

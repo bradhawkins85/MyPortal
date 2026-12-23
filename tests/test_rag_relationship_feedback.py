@@ -52,7 +52,7 @@ async def feedback_db(monkeypatch):
             company_id INTEGER
         );
         CREATE TABLE rag_chunks (
-            id INTEGER PRIMARY KEY, document_id INTEGER, chunk_text TEXT, is_active INTEGER DEFAULT 1
+            id INTEGER PRIMARY KEY, document_id INTEGER, chunk_index INTEGER DEFAULT 0, chunk_text TEXT, is_active INTEGER DEFAULT 1
         );
         CREATE TABLE rag_relationships (
             id INTEGER PRIMARY KEY, source_document_id INTEGER NOT NULL,

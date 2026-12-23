@@ -43,6 +43,11 @@ automation: inactive or deleted automations are cancelled, and if the hours
 have changed the run waits for the new opening time. Pending runs are listed
 on the ticket under *Ticket details*.
 
+The same list holds automations that had not started when MyPortal restarted;
+they run straight after it is back. An automation cut off part-way is recorded
+as failed on the ticket and is not repeated, because some of its actions may
+have happened already.
+
 Filters and templates can also read `business_hours.company_open`,
 `business_hours.global_open`, and the fuller `business_hours.company` /
 `business_hours.global` objects. The context is added only to automations

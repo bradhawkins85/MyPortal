@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="{{ static_url('/static/css/automation_flow.css') }}">
 {% endblock %}
 
-{% from "admin/_automation_form_macros.html" import card_header, details_card, filters_field, savebar, delete_card %}
+{% from "admin/_automation_form_macros.html" import card_header, describe_card, details_card, filters_field, savebar, delete_card %}
 
 {% block content %}
   {% set values = form_values or {} %}
@@ -35,6 +35,8 @@
 
   <div class="af-page">
     <p class="text-muted af-page__lead">{{ page_subtitle or 'Run steps on a schedule for every ticket that matches your filters.' }}</p>
+
+    {% if can_draft %}{{ describe_card(draft, csrf_token) }}{% endif %}
 
     <form action="{{ action_url }}" method="post" class="af-form" data-automation-form>
       {% if csrf_token %}
@@ -68,7 +70,7 @@
             <input type="hidden" id="automation-run-once" name="runOnce" value="{{ 'true' if values.get('runOnce') else 'false' }}" />
             <label class="form-label" for="automation-scheduled-time">Date and time</label>
             <input id="automation-scheduled-time" name="scheduledTime" type="datetime-local" class="form-input" value="{{ values.get('scheduledTime', '') }}" />
-            <p class="form-help">Runs once at this time and doesn't repeat.</p>
+            <p class="form-help">Runs once at this time ({{ schedule_timezone }} time) and doesn't repeat.</p>
           </div>
           {{ filters_field(values, "Work through tickets where", "Each run finds the tickets that match and runs the steps once per ticket. Useful fields include <code>ticket.status</code>, <code>ticket.age_days</code>, <code>ticket.updated_age_hours</code>, <code>ticket.in_status_age_hours</code> and <code>ticket.last_reply_age_hours</code>." | safe, '{"match":{"status":"open"}}') }}
           {% set kind = "scheduled" %}{% include "partials/automation_business_hours.html" %}
@@ -91,6 +93,7 @@
 {% block scripts %}
   {{ super() }}
   <script src="{{ static_url('/static/js/action-payload-editor.js') }}" defer></script>
+  <script src="{{ static_url('/static/js/automation_filters.js') }}" defer></script>
   <script src="{{ static_url('/static/js/automation.js') }}" defer></script>
   <script src="{{ static_url('/static/js/automation_flow.js') }}" defer></script>
 {% endblock %}

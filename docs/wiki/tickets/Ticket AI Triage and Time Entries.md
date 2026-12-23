@@ -1,8 +1,8 @@
 # Ticket AI triage and time entry drafts
 
 Two AI helpers on the ticket page save technicians routine work. Both use the
-shared AI module (Administration → Modules → Ollama), never change anything on
-their own, and are turned off for tickets whose requester opted out of AI.
+shared AI module (Administration → Modules → Ollama), change nothing on their
+own unless a super admin allows it, and are turned off for tickets whose requester opted out of AI.
 
 ## Triage on arrival
 
@@ -13,9 +13,11 @@ The **Triage this ticket** card at the top of the ticket shows:
 - **Category** – chosen only from categories already used on tickets.
 - **Priority** – urgent, high, normal or low.
 - **Assign to** – only for unassigned tickets. MyPortal (not the AI) picks the
-  technician who closed the most tickets in that category over the last six
-  months (or, without a category, for that company), preferring the one with
-  fewer open tickets. Only people who can be assigned tickets are suggested.
+  technician from who fixed tickets in that category and for that company in
+  the last six months, how many open tickets each has, and who is available:
+  people who are out of the office or booked for the next four hours are passed
+  over. Outside business hours the person on call is suggested. With no history,
+  it is the available technician with the fewest open tickets.
 - **Possible duplicate** – only from tickets the related-items scan already
   matched for the same company.
 - **Details to ask the requester** – up to three questions. *Add these
@@ -25,6 +27,22 @@ Untick anything you don't want and click **Apply selected**, or **Dismiss** to
 hide the card. Values the ticket already has are not suggested again. Applying
 and dismissing are audited (`ticket.triage.apply`, `ticket.triage.dismiss`).
 If the AI could not triage the ticket the card says so with **Try again**.
+
+### Let MyPortal fill in new tickets
+
+A super admin can let MyPortal apply the category, the priority or the
+technician by itself: **AI Insights → What the AI does by itself**. It never
+changes a category, technician or priority someone chose, and sets the category
+and priority only when the AI says it is sure. The card then says what was set,
+and the change is audited as `ticket.triage.auto_apply`. The same page shows how
+often technicians kept the suggestions, so you can decide when to switch it on.
+
+### Start an automation from triage
+
+Use the event **Ticket triaged by AI** (`tickets.triaged`). Conditions can use
+`ticket.triage.category`, `ticket.triage.priority`, `ticket.triage.confidence`
+(`high`, `medium` or `low`) and `ticket.triage.duplicate_of`. The event runs
+after any values were filled in.
 
 Tickets created by imports or with automations turned off are not triaged. Set
 `TICKET_AI_TRIAGE_ENABLED=false` to turn triage off. Usage shows on LLM Usage

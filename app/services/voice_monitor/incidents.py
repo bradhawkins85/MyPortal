@@ -52,7 +52,11 @@ async def handle_attempt_result(
         incident = await voice_monitor_repo.recover_incident(company_id, endpoint_id)
         ticket_id = int(incident.get("ticket_id") or 0) if incident else 0
         if ticket_id and close_ticket_on_recovery:
+            before = await tickets_repo.get_ticket(ticket_id) or {}
             await tickets_repo.update_ticket(ticket_id, status="closed")
+            await tickets_service.emit_ticket_closed_event(
+                ticket_id, before=before.get("status"), after="closed", actor_type="system"
+            )
         return ticket_id or None
     if attempt.get("outcome_status") not in {"failed", "timed_out", "exhausted"}:
         return None

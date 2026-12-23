@@ -22,7 +22,7 @@ from typing import Any, Mapping, Sequence
 from app.repositories import labour_types as labour_types_repo
 from app.repositories import ticket_clocks as clocks_repo
 from app.repositories import tickets as tickets_repo
-from app.services import ai_consent
+from app.services import ai_consent, ai_json
 from app.services.ai_prompt_security import UntrustedRecord, build_prompt, validate_object
 
 FEATURE = "ticket_time_entry_drafts"
@@ -200,17 +200,20 @@ async def draft_time_entry(ticket: Mapping[str, Any], *, user: Mapping[str, Any]
     prompt = build_draft_prompt(
         ticket_id, records, labour_types=list(labour_types), minutes_open=minutes_open
     )
-    result = await modules_service.trigger_module(
-        "ollama",
-        {"prompt": prompt, "temperature": 0.2, "max_tokens": 400, "format": "json", "usage_feature": FEATURE},
-        background=False,
-    )
-    if not modules_service.module_result_succeeded(result):
-        raise DraftError("model_failed")
     try:
-        draft = parse_draft(result.get("response"), labour_types)
-    except ValueError as exc:
+        result, draft = await ai_json.ask(
+            {"prompt": prompt, "temperature": 0.2, "max_tokens": 400, "usage_feature": FEATURE},
+            lambda response: parse_draft(response, labour_types),
+            schema=ai_json.shape(
+                note=ai_json.STRING,
+                minutes=ai_json.INTEGER,
+                labour_type=ai_json.one_of(labour_types, optional=True),
+            ),
+        )
+    except ai_json.InvalidAnswer as exc:
         raise DraftError("invalid_answer") from exc
+    if draft is None:
+        raise DraftError("model_failed")
     if minutes_open and draft["minutes"] > round_minutes(minutes_open) * 2:
         draft["minutes"] = round_minutes(minutes_open)
     count = len(activity)

@@ -466,6 +466,16 @@ async def list_document_ids_for_source(source_type: str, source_ids: Sequence[st
     return [int(row["id"]) for row in rows if row.get("id") is not None]
 
 
+async def list_source_ids(source_type: str, prefix: str) -> list[str]:
+    """Source ids of one type that start with ``prefix`` (no LIKE wildcards)."""
+
+    rows = await db.fetch_all(
+        "SELECT source_id FROM rag_documents WHERE source_type = ? AND source_id LIKE ?",
+        (source_type, f"{prefix}%"),
+    )
+    return [str(row["source_id"]) for row in rows or []]
+
+
 async def cleanup_missing_documents(
     active_sources: Mapping[str, set[str]], *, embedding_model: str
 ) -> int:

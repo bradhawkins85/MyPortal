@@ -1,0 +1,7 @@
+{
+  "guid": "f1a5b801-fa3e-4c03-b759-a4456e0889e5",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Approving a staff request twice, editing an approved staff member, or resuming a workflow twice no longer runs its steps twice",
+  "content_hash": "9927c4346b5aedaa464e0d4f0c7dd784068251c427c9d2257468bfd480293518"
+}

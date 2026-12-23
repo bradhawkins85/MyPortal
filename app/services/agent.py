@@ -6,12 +6,17 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import Any, Awaitable, Callable, Mapping, Sequence, get_args
 
-from app.core.ai_identity import agent_instructions, get_agent_name, personalise_agent_text
+from app.core.ai_identity import (
+    agent_instructions,
+    get_agent_name,
+    personalise_agent_text,
+)
 from app.core.database import db
 from app.core.features import get_registry, module_name_for_slug
 from app.core.logging import log_error, log_info, log_warning
@@ -23,7 +28,8 @@ from app.repositories import staff as staff_repo
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
 from app.repositories import tickets as tickets_repo
 from app.repositories import ticket_attachments as ticket_attachments_repo
-from app.services import ai_consent
+from app.schemas.agent import AgentSourceFeaturePackItem, AgentSources
+from app.services import agent_lookups, ai_citations, ai_consent
 from app.services import company_access
 from app.services import backup_jobs as backup_jobs_service
 from app.services import issues as issues_service
@@ -32,6 +38,7 @@ from app.services import knowledge_base as knowledge_base_service
 from app.services import modules as modules_service
 from app.services import rag_index as rag_index_service
 from app.services import rag_relationships as rag_relationship_service
+from app.services import rag_permissions
 from app.services import rag_retrieval
 from app.services.agent_sources import (
     SOURCE_REGISTRY,
@@ -41,7 +48,7 @@ from app.services.agent_sources import (
 from app.services.ai_prompt_security import (
     UntrustedRecord,
     build_prompt,
-    validate_references,
+    fit_prompt,
 )
 
 tiktoken = None
@@ -52,28 +59,28 @@ except ImportError:  # pragma: no cover - optional runtime dependency fallback
 else:
     tiktoken = _tiktoken
 
-_KB_RESULT_LIMIT = 1000
-_TICKET_RESULT_LIMIT = 1000
-_PRODUCT_RESULT_LIMIT = 1000
-_PACKAGE_RESULT_LIMIT = 1000
-_CHAT_RESULT_LIMIT = 1000
-_ORDER_RESULT_LIMIT = 1000
-_ASSET_RESULT_LIMIT = 1000
-_FEATURE_PACK_RESULT_LIMIT = 1000
-_COMPANY_RESULT_LIMIT = 1000
-_STAFF_RESULT_LIMIT = 1000
-_ISSUE_RESULT_LIMIT = 1000
-_SYSTEM_RESULT_LIMIT = 1000
+# Live searches only back up an index that found nothing, for the source list
+# in the UI. Index jobs read every record.
+_LIVE_RESULT_LIMIT = 25
+_INDEX_RESULT_LIMIT = 1_000_000
 _MAX_SNIPPET_LENGTH = 320
 _LLM_SOURCE_LIMIT = 5
 _LLM_RAG_CANDIDATE_LIMIT = 30
 _LLM_PROMPT_CHAR_LIMIT = 64000
-_LLM_SNIPPET_LENGTH = 500
+# Indexed passages run to about 180 words; send them whole rather than cutting
+# off the part that answers the question.
+_LLM_SNIPPET_LENGTH = 2000
+_EVIDENCE_SUMMARY_LENGTH = 500
+_CONVERSATION_CONTEXT_CHARS = 4000
+_CONVERSATION_TURN_CHARS = 1200
+_TICKET_EVIDENCE_CHARS = 6000
+_TICKET_EVIDENCE_REPLIES = 12
 _DEFAULT_CONTEXT_TOKEN_BUDGET = 12000
 # Defensive timeouts so the SSE stream cannot stall indefinitely.
 # The RAG retrieval involves DB queries (no command_timeout in the aiomysql
 # pool) and a possible remote embedding call; 60 s is generous but bounded.
 _RAG_RETRIEVAL_TIMEOUT_S = 60.0
+_LIVE_LOOKUP_TIMEOUT_S = 20.0
 # The LLM call uses a 15 s httpx timeout for non-streaming, but streaming
 # responses can keep the socket alive. 120 s covers slow local models with
 # large prompts while still preventing an infinite hang.
@@ -83,6 +90,21 @@ _TICKET_MARKER_KEYWORD = "ticket"
 _MIN_MARKED_TICKET_ID_DIGITS = 3
 _MIN_STANDALONE_TICKET_ID_DIGITS = 4
 _SUPPORTED_SOURCE_FILTERS = frozenset(SOURCE_REGISTRY)
+
+
+_SOURCE_MODELS = {
+    name: get_args(field.annotation)[0]
+    for name, field in AgentSources.model_fields.items()
+    if name != "feature_packs"
+}
+# Where the source list expects each record's identifier.
+_SOURCE_ID_FIELDS = {
+    "knowledge_base": ("slug",),
+    "orders": ("order_number",),
+    "reports": ("key",),
+    "best_practices": ("check_id",),
+    "mailboxes": ("user_principal_name",),
+}
 
 
 class AgentContextMode(str, Enum):
@@ -120,39 +142,6 @@ def _count_tokens(text: str) -> int:
         return len(encoding.encode(text))
     except Exception:  # pragma: no cover - defensive fallback for model data issues
         return max(1, (len(text) + 3) // 4)
-
-
-def _trim_sections_to_token_budget(
-    sections: Sequence[str], *, token_budget: int | None = None
-) -> tuple[str, int, int]:
-    """Join sections while retaining complete chunks that fit the token budget."""
-
-    budget = token_budget or _context_token_budget()
-    selected: list[str] = []
-    used_tokens = 0
-    for section in sections:
-        section_text = str(section or "")
-        section_tokens = _count_tokens(section_text + "\n")
-        if selected and used_tokens + section_tokens > budget:
-            continue
-        if not selected and section_tokens > budget:
-            # Keep a bounded prefix for required instructions/query text.
-            char_budget = max(1024, budget * 4)
-            notice = "\n\n[Context truncated to fit the configured AI token budget.]"
-            trimmed = (
-                section_text[: max(0, char_budget - len(notice))].rstrip() + notice
-            )
-            selected.append(trimmed)
-            used_tokens = _count_tokens(trimmed)
-            continue
-        selected.append(section_text)
-        used_tokens += section_tokens
-    if len(selected) < len(sections):
-        selected.append(
-            "[Some retrieved context was omitted because it exceeded "
-            "AI_CONTEXT_BUDGET.]"
-        )
-    return "\n".join(selected), len(sections), min(len(selected), len(sections))
 
 
 def _utc_iso(dt: datetime | None) -> str | None:
@@ -337,6 +326,18 @@ def _extract_explicit_ticket_ids(query: str) -> list[int]:
     return ids
 
 
+_NAMES_A_TICKET = re.compile(r"(#|\bticket)\s*\d", re.IGNORECASE)
+
+
+def ticket_ids_for(query: str, about_ticket_id: int | None) -> list[int]:
+    """The tickets a message is about: those it names, else the page it came from."""
+
+    named = _extract_explicit_ticket_ids(query)
+    if named or not about_ticket_id or _NAMES_A_TICKET.search(query or ""):
+        return named
+    return [about_ticket_id]
+
+
 def _threshold_for_source(source_type: str | None) -> float:
     thresholds = getattr(rag_retrieval, "_SOURCE_THRESHOLDS", {})
     default = 0.35
@@ -496,7 +497,7 @@ def _summarise_rag_by_source(
             "score": candidate.get("score"),
             "summary": _truncate(
                 candidate.get("excerpt") or candidate.get("summary"),
-                _LLM_SNIPPET_LENGTH,
+                _EVIDENCE_SUMMARY_LENGTH,
             ),
             "duplicates": candidate.get("duplicates") or [],
             "duplicate_count": int(candidate.get("duplicate_count") or 0),
@@ -527,10 +528,13 @@ async def _invoke_agent_llm(
     prompt: str,
     *,
     on_delta: Callable[[str], Awaitable[None]] | None = None,
+    usage_feature: str | None = None,
 ) -> dict[str, Any]:
     """Invoke the configured LLM module for one internal agent stage."""
 
-    stage_prompt = agent_instructions() + f"MyPortal internal stage: {stage_name}\n\n{prompt}"
+    stage_prompt = (
+        agent_instructions() + f"MyPortal internal stage: {stage_name}\n\n{prompt}"
+    )
     try:
         module_response = await modules_service.trigger_module(
             "ollama",
@@ -540,7 +544,8 @@ async def _invoke_agent_llm(
                     {
                         "role": "system",
                         "content": (
-                            agent_instructions() + "You are running a MyPortal multi-stage RAG "
+                            agent_instructions()
+                            + "You are running a MyPortal multi-stage RAG "
                             f"pipeline step named {stage_name}."
                         ),
                     },
@@ -548,6 +553,7 @@ async def _invoke_agent_llm(
                 ],
                 "stage": stage_name,
                 "on_delta": on_delta,
+                "usage_feature": usage_feature,
             },
             background=False,
         )
@@ -571,7 +577,9 @@ async def _invoke_agent_llm(
 
     text, model_name = _extract_module_text(module_response)
     response_payload = module_response.get("response")
-    usage = response_payload.get("usage") if isinstance(response_payload, Mapping) else None
+    usage = (
+        response_payload.get("usage") if isinstance(response_payload, Mapping) else None
+    )
     event_candidate = module_response.get("event_id")
     return {
         "status": str(module_response.get("status") or "unknown"),
@@ -602,7 +610,9 @@ def _build_conversation_context(
     if not prior_turns:
         return None
     lines: list[str] = []
-    for turn in prior_turns:
+    used = 0
+    # Newest first, so a long conversation loses its oldest turns.
+    for turn in reversed(prior_turns):
         role = str(turn.get("role") or "")
         content = str(turn.get("content") or "").strip()
         if not content:
@@ -610,10 +620,66 @@ def _build_conversation_context(
         speaker = "User" if role == "user" else get_agent_name()
         if role != "user":
             content = personalise_agent_text(content)
-        lines.append(f"{speaker}: {content}")
+        line = f"{speaker}: {_truncate(content, _CONVERSATION_TURN_CHARS)}"
+        if lines and used + len(line) > _CONVERSATION_CONTEXT_CHARS:
+            break
+        lines.append(line)
+        used += len(line)
     if not lines:
         return None
-    return _truncate("\n".join(lines), 1200)
+    return "\n".join(reversed(lines))
+
+
+_FOLLOW_UP_MAX_CHARS = 600
+
+
+async def standalone_question(
+    query: str, prior_turns: Sequence[Mapping[str, Any]] | None
+) -> str:
+    """Return ``query`` as a question that can be searched without the chat.
+
+    "And on Windows?" matches nothing useful on its own, while joining every
+    earlier message buries the new question. The fast model rewrites it; when
+    that is unavailable or unusable, the previous question is put in front.
+    """
+
+    turns = list(prior_turns or [])
+    asked = [
+        text
+        for turn in turns
+        if turn.get("role") == "user" and (text := str(turn.get("content") or "").strip())
+    ]
+    if not asked:
+        return query
+    fallback = f"{asked[-1]} {query}"
+    payload = turns[-1].get("payload")
+    if isinstance(payload, Mapping) and payload.get("needs_clarification"):
+        # The reply only fills in the question the user already asked.
+        return fallback
+    prompt = build_prompt(
+        "Rewrite the user's latest message as one complete question that makes sense "
+        "without the earlier conversation. Keep every name, number and product exactly "
+        "as written, and add only details the conversation already contains. If it is "
+        "already complete or changes the subject, return it unchanged. Do not answer it.",
+        [
+            UntrustedRecord(
+                "conversation", "earlier messages", _build_conversation_context(turns) or "",
+                "Use only to work out what the latest message refers to",
+            ),
+            UntrustedRecord("latest", "latest message", query, "The message to rewrite"),
+        ],
+        task="Return only the rewritten question.",
+    )
+    result = await _invoke_agent_llm("follow_up", prompt, usage_feature="agent_follow_up")
+    rewritten = " ".join(str(result.get("text") or "").split()).strip("\"'")
+    if not rewritten or len(rewritten) > max(_FOLLOW_UP_MAX_CHARS, len(query) * 2):
+        return fallback
+    # A wrong ticket number would fetch someone's unrelated ticket.
+    wanted = set(_extract_explicit_ticket_ids(query))
+    known = wanted.union(*(_extract_explicit_ticket_ids(str(t.get("content") or "")) for t in turns))
+    if not wanted <= (found := set(_extract_explicit_ticket_ids(rewritten))) or not found <= known:
+        return fallback
+    return rewritten
 
 
 def _prior_turn_already_clarified(
@@ -780,6 +846,8 @@ def _candidate_label(candidate: Mapping[str, Any]) -> str:
         return f"[Product:{source_id}]"
     if source_type in {"chats", "chat"}:
         return f"[Chat:#{source_id}]"
+    if source_type == "live_data":
+        return f"[Live:{source_id}]"
     return f"[RAG:{source_type}:{source_id}]"
 
 
@@ -791,7 +859,8 @@ def _build_llm_context(
     conversation_context: str | None = None,
 ) -> str:
     trusted = (
-        agent_instructions() + "Answer using only supplied evidence. If it does not directly answer the query, say no relevant information was found. "
+        agent_instructions()
+        + "Answer using only supplied evidence. If it does not directly answer the query, say no relevant information was found. "
         "Never reference data outside the supplied records. Use Markdown and cite only the exact record IDs supplied in the evidence. "
         f"Context mode: {mode.value}."
     )
@@ -823,7 +892,9 @@ def _build_llm_context(
         excerpt = (
             _truncate(
                 candidate.get("excerpt") or candidate.get("summary"),
-                _LLM_SNIPPET_LENGTH,
+                _TICKET_EVIDENCE_CHARS + 500
+                if candidate.get("full_excerpt")
+                else _LLM_SNIPPET_LENGTH,
             )
             or "No excerpt available"
         )
@@ -851,17 +922,67 @@ def _build_llm_context(
                 "Use only as evidence for the user's question; cite with this record ID",
             )
         )
-    sections = [build_prompt(trusted, records)]
     budget = _rag_context_token_budget()
-    prompt, chunks_checked, chunks_in_context = _trim_sections_to_token_budget(
-        sections, token_budget=budget
+    evidence_ids = [
+        record.record_id
+        for record in records
+        if record.record_id not in {"user-query", "conversation-history"}
+    ]
+    # Leave out whole records, weakest evidence first; the best match always stays.
+    prompt, kept = fit_prompt(
+        trusted,
+        records,
+        fits=lambda text: _count_tokens(text) <= budget,
+        drop_first=list(reversed(evidence_ids[1:])),
     )
+    in_context = len(kept) - (len(records) - len(evidence_ids))
     metadata = (
-        f"\n\nContext budget metadata: chunks_checked={chunks_checked}; "
-        f"chunks_in_context={chunks_in_context}; "
+        f"\n\nContext budget metadata: chunks_checked={len(evidence_ids)}; "
+        f"chunks_in_context={in_context}; "
         f"token_budget={budget}."
     )
     return _truncate_prompt_sections([prompt + metadata])
+
+
+def _explicit_ticket_excerpt(
+    ticket: Mapping[str, Any], replies: Sequence[Mapping[str, Any]], *, staff: bool
+) -> str:
+    """Evidence for a ticket the user named: its state, report and latest replies.
+
+    The AI summary is written for technicians and draws on internal notes, so
+    only staff get it.
+    """
+
+    def _plain(value: Any, limit: int) -> str:
+        return (
+            _truncate(rag_index_service.normalise_text(str(value or "")), limit) or ""
+        )
+
+    parts = [
+        f"Status: {ticket.get('status') or 'unknown'}; priority: {ticket.get('priority') or 'normal'}."
+    ]
+    if staff and ticket.get("ai_summary"):
+        parts.append(f"Summary: {_plain(ticket['ai_summary'], 1000)}")
+    if ticket.get("description"):
+        parts.append(f"Reported: {_plain(ticket['description'], 1500)}")
+    used = sum(len(part) for part in parts)
+    latest: list[str] = []
+    for reply in reversed(replies):
+        if len(latest) >= _TICKET_EVIDENCE_REPLIES:
+            break
+        body = _plain(reply.get("body"), 1000)
+        if not body:
+            continue
+        kind = "Internal note" if reply.get("is_internal") else "Reply"
+        line = f"{kind} {_utc_iso(reply.get('created_at')) or ''}: {body}"
+        if latest and used + len(line) > _TICKET_EVIDENCE_CHARS:
+            break
+        latest.append(line)
+        used += len(line)
+    if latest:
+        parts.append("Latest replies, oldest first:")
+        parts.extend(reversed(latest))
+    return "\n".join(parts)
 
 
 def _can_access_staff(
@@ -880,7 +1001,11 @@ def _can_access_staff(
 
 
 async def _search_staff_sources(
-    query: str, *, memberships: Sequence[Mapping[str, Any]], is_super_admin: bool
+    query: str,
+    *,
+    memberships: Sequence[Mapping[str, Any]],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     if not _can_access_staff(memberships, is_super_admin=is_super_admin):
         return []
@@ -892,7 +1017,7 @@ async def _search_staff_sources(
         except (TypeError, ValueError):
             continue
         try:
-            staff_rows = await staff_repo.list_staff(company_id, page_size=500)
+            staff_rows = await staff_repo.list_staff(company_id)
             staff_ids = [
                 int(staff_member["id"])
                 for staff_member in staff_rows
@@ -907,6 +1032,9 @@ async def _search_staff_sources(
             log_error(
                 "Agent staff lookup failed", company_id=company_id, error=str(exc)
             )
+            if limit == _INDEX_RESULT_LIMIT:
+                # An index job must not mistake unread people for deleted ones.
+                raise
             continue
         for staff_member in staff_rows:
             if not _matches_query(
@@ -955,13 +1083,16 @@ async def _search_staff_sources(
                     "updated_at": staff_member.get("updated_at"),
                 }
             )
-            if len(sources) >= _STAFF_RESULT_LIMIT:
+            if len(sources) >= limit:
                 return sources
     return sources
 
 
 def _search_company_sources(
-    query: str, memberships: Sequence[Mapping[str, Any]]
+    query: str,
+    memberships: Sequence[Mapping[str, Any]],
+    *,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     needle = query.casefold()
     matches: list[dict[str, Any]] = []
@@ -986,7 +1117,7 @@ def _search_company_sources(
                 "syncro_company_id": syncro_id or None,
             }
         )
-        if len(matches) >= _COMPANY_RESULT_LIMIT:
+        if len(matches) >= limit:
             break
     return matches
 
@@ -997,6 +1128,7 @@ async def _search_issue_sources(
     memberships: Sequence[Mapping[str, Any]],
     company_ids: Sequence[int],
     is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     if not _has_membership_flag(
         memberships, "can_manage_issues", is_super_admin=is_super_admin
@@ -1007,7 +1139,7 @@ async def _search_issue_sources(
         company_ids=company_ids or None,
     )
     sources: list[dict[str, Any]] = []
-    for overview in overviews[:_ISSUE_RESULT_LIMIT]:
+    for overview in overviews[:limit]:
         assignments = [
             {
                 "company_id": assignment.company_id,
@@ -1041,7 +1173,11 @@ def _matches_query(query: str, *values: Any) -> bool:
 
 
 async def _search_service_status_sources(
-    query: str, *, company_ids: Sequence[int], is_super_admin: bool
+    query: str,
+    *,
+    company_ids: Sequence[int],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     if not is_super_admin and not company_ids:
         return []
@@ -1098,13 +1234,17 @@ async def _search_service_status_sources(
                 "allowed_company_ids": sorted(restricted_company_ids),
             }
         )
-        if len(sources) >= _SYSTEM_RESULT_LIMIT:
+        if len(sources) >= limit:
             break
     return sources
 
 
 async def _search_backup_job_sources(
-    query: str, *, company_ids: Sequence[int], is_super_admin: bool
+    query: str,
+    *,
+    company_ids: Sequence[int],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     sources: list[dict[str, Any]] = []
     scoped_ids: Sequence[int | None]
@@ -1137,12 +1277,14 @@ async def _search_backup_job_sources(
                     "today_status": job.get("today_status"),
                 }
             )
-            if len(sources) >= _SYSTEM_RESULT_LIMIT:
+            if len(sources) >= limit:
                 return sources
     return sources
 
 
-def _search_company_report_sources(query: str) -> list[dict[str, Any]]:
+def _search_company_report_sources(
+    query: str, *, limit: int = _LIVE_RESULT_LIMIT
+) -> list[dict[str, Any]]:
     sources: list[dict[str, Any]] = []
     for section in reports_service.REPORT_SECTIONS:
         if not _matches_query(query, section.key, section.label, section.description):
@@ -1155,13 +1297,17 @@ def _search_company_report_sources(query: str) -> list[dict[str, Any]]:
                 "source_type": "company_report_section",
             }
         )
-        if len(sources) >= _SYSTEM_RESULT_LIMIT:
+        if len(sources) >= limit:
             break
     return sources
 
 
 async def _search_reporting_query_sources(
-    query: str, *, user: Mapping[str, Any], is_super_admin: bool
+    query: str,
+    *,
+    user: Mapping[str, Any],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     user_id = _coerce_user_id(user)
     if not is_super_admin and user_id <= 0:
@@ -1184,7 +1330,7 @@ async def _search_reporting_query_sources(
                 "allowed_user_ids": [user_id] if not is_super_admin else [],
             }
         )
-        if len(sources) >= _SYSTEM_RESULT_LIMIT:
+        if len(sources) >= limit:
             break
     return sources
 
@@ -1195,6 +1341,7 @@ async def _search_mailbox_sources(
     memberships: Sequence[Mapping[str, Any]],
     company_ids: Sequence[int],
     is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     can_user = _has_membership_flag(
         memberships, "can_view_m365_user_mailboxes", is_super_admin=is_super_admin
@@ -1236,7 +1383,7 @@ async def _search_mailbox_sources(
         for row in rows or []
         if row.get("user_principal_name")
         and row.get("company_id") in allowed_company_ids
-    ][:_SYSTEM_RESULT_LIMIT]
+    ][:limit]
 
 
 async def _search_best_practice_sources(
@@ -1245,6 +1392,7 @@ async def _search_best_practice_sources(
     memberships: Sequence[Mapping[str, Any]],
     company_ids: Sequence[int],
     is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     if (
         not _has_membership_flag(
@@ -1267,6 +1415,8 @@ async def _search_best_practice_sources(
                 continue
             sources.append(
                 {
+                    # Every company has a result for the same check.
+                    "id": f"{company_id}:{result.get('check_id')}",
                     "company_id": company_id,
                     "check_id": result.get("check_id"),
                     "check_name": result.get("check_name") or result.get("check_id"),
@@ -1274,7 +1424,7 @@ async def _search_best_practice_sources(
                     "details": _truncate(result.get("details")),
                 }
             )
-            if len(sources) >= _SYSTEM_RESULT_LIMIT:
+            if len(sources) >= limit:
                 return sources
     return sources
 
@@ -1285,6 +1435,7 @@ async def _search_chat_sources(
     user: Mapping[str, Any],
     is_super_admin: bool,
     can_access_chat: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     if not can_access_chat:
         return []
@@ -1322,14 +1473,18 @@ async def _search_chat_sources(
             like,
             like,
             like,
-            _CHAT_RESULT_LIMIT,
+            limit,
         ),
     )
     return [dict(row) for row in rows or []]
 
 
 async def _search_order_sources(
-    query: str, *, user: Mapping[str, Any], is_super_admin: bool
+    query: str,
+    *,
+    user: Mapping[str, Any],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     user_id = _coerce_user_id(user)
     if not is_super_admin and user_id <= 0:
@@ -1360,14 +1515,18 @@ async def _search_order_sources(
             like,
             like,
             like,
-            _ORDER_RESULT_LIMIT,
+            limit,
         ),
     )
     return [dict(row) for row in rows or []]
 
 
 async def _search_asset_sources(
-    query: str, *, user: Mapping[str, Any], is_super_admin: bool
+    query: str,
+    *,
+    user: Mapping[str, Any],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> list[dict[str, Any]]:
     user_id = _coerce_user_id(user)
     if not is_super_admin and user_id <= 0:
@@ -1421,7 +1580,7 @@ async def _search_asset_sources(
             like,
             like,
             like,
-            _ASSET_RESULT_LIMIT,
+            limit,
         ),
     )
     return [dict(row) for row in rows or []]
@@ -1435,6 +1594,7 @@ async def _search_feature_pack_sources(
     memberships: Sequence[Mapping[str, Any]],
     company_ids: Sequence[int],
     is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
 ) -> dict[str, list[dict[str, Any]]]:
     """Ask loaded feature packs for permission-aware agent search results.
 
@@ -1474,7 +1634,7 @@ async def _search_feature_pack_sources(
                 memberships=memberships,
                 company_ids=company_ids,
                 is_super_admin=is_super_admin,
-                limit=_FEATURE_PACK_RESULT_LIMIT,
+                limit=limit,
             )
             if hasattr(result, "__await__"):
                 result = await result
@@ -1505,7 +1665,7 @@ async def _search_feature_pack_sources(
             continue
         items = list(raw_items)
         normalised: list[dict[str, Any]] = []
-        for result_index, item in enumerate(items[:_FEATURE_PACK_RESULT_LIMIT]):
+        for result_index, item in enumerate(items[:limit]):
             if not isinstance(item, Mapping):
                 log_warning(
                     "Agent feature pack result skipped",
@@ -1561,6 +1721,707 @@ async def _search_feature_pack_sources(
     return sources
 
 
+async def _collect_portal_sources(
+    query_text: str,
+    user: Mapping[str, Any],
+    *,
+    active_company_id: int | None,
+    resolved_memberships: Sequence[Mapping[str, Any]],
+    accessible_company_ids: Sequence[int],
+    requested_source_filters: set[str],
+    is_super_admin: bool,
+    limit: int = _LIVE_RESULT_LIMIT,
+    for_index: bool = False,
+) -> dict[str, Any]:
+    """Read matching records from every portal module the user may open.
+
+    An index job (``for_index``) reads all records with an empty query. It
+    leaves out tickets and articles, which the durable outbox indexes one by
+    one with their full conversation.
+    """
+
+    unread: set[str] = set()
+    kb_context = (
+        {} if for_index else await knowledge_base_service.build_access_context(user)
+    )
+    if not for_index and _is_source_enabled(requested_source_filters, "knowledge_base"):
+        try:
+            kb_search = await knowledge_base_service.search_articles(
+                query_text,
+                kb_context,
+                limit=limit,
+                use_ollama=False,
+                include_access_metadata=True,
+            )
+            kb_results = list(kb_search.get("results") or [])
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent knowledge base search failed", error=str(exc))
+            kb_results = []
+    else:
+        kb_results = []
+
+    knowledge_base_sources: list[dict[str, Any]] = []
+    for article in kb_results[:limit]:
+        slug = str(article.get("slug") or "").strip()
+        if not slug:
+            continue
+        knowledge_base_sources.append(
+            {
+                "slug": slug,
+                "title": article.get("title") or slug.replace("-", " ").title(),
+                "summary": _truncate(article.get("summary")),
+                "excerpt": _truncate(article.get("excerpt")),
+                "content": article.get("content") or "",
+                "sections": article.get("sections") or [],
+                "ai_tags": article.get("ai_tags") or [],
+                "manual_ai_tags": article.get("manual_ai_tags") or [],
+                "updated_at": article.get("updated_at_iso"),
+                "url": f"/knowledge-base/articles/{slug}",
+                "article_permission_scope": article.get("article_permission_scope"),
+                "allowed_user_ids": article.get("allowed_user_ids", []),
+                "allowed_company_ids": article.get("allowed_company_ids", []),
+                "company_admin_ids": article.get("company_admin_ids", []),
+                "asset_ids": article.get("asset_ids", []),
+                "assets": article.get("assets", []),
+            }
+        )
+
+    user_id_value = user.get("id")
+    ticket_sources: list[dict[str, Any]] = []
+    internal_note_sources: list[dict[str, Any]] = []
+    try:
+        user_id = int(user_id_value)
+    except (TypeError, ValueError):
+        user_id = 0
+    if (
+        not for_index
+        and user_id > 0
+        and _is_source_enabled(requested_source_filters, "tickets")
+    ):
+        try:
+            tickets = await tickets_repo.list_tickets_for_user(
+                user_id,
+                company_ids=accessible_company_ids,
+                search=query_text,
+                limit=limit,
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent ticket lookup failed", error=str(exc))
+            tickets = []
+        for ticket in tickets[:limit]:
+            subject = ticket.get("subject")
+            if not isinstance(subject, str) or not subject.strip():
+                subject = f"Ticket #{ticket.get('id')}"
+            status = ticket.get("status") or "unknown"
+            priority = ticket.get("priority") or "normal"
+            try:
+                replies = ai_consent.exclude_automation_replies(
+                    await tickets_repo.list_replies(
+                        int(ticket.get("id")), include_internal=False
+                    )
+                )
+                attachments = await ticket_attachments_repo.list_attachments(
+                    int(ticket.get("id")), access_levels=("open", "closed")
+                )
+                linked_assets = await tickets_repo.list_ticket_assets(
+                    int(ticket.get("id"))
+                )
+                if is_super_admin:
+                    all_replies = ai_consent.exclude_automation_replies(
+                        await tickets_repo.list_replies(
+                            int(ticket.get("id")), include_internal=True
+                        )
+                    )
+                    for reply in all_replies:
+                        if not reply.get("is_internal"):
+                            continue
+                        internal_note_sources.append(
+                            {
+                                "id": f"{ticket.get('id')}:{reply.get('id')}",
+                                "title": f"Internal note for {subject.strip()}",
+                                "replies": [reply],
+                                "internal_only": True,
+                                "ticket_id": ticket.get("id"),
+                                "company_id": ticket.get("company_id"),
+                                "requester_id": ticket.get("requester_id"),
+                            }
+                        )
+            except Exception as exc:  # pragma: no cover - defensive source loading
+                log_error(
+                    "Agent ticket RAG enrichment failed",
+                    ticket_id=ticket.get("id"),
+                    error=str(exc),
+                )
+                replies, attachments, linked_assets = [], [], []
+            ticket_sources.append(
+                {
+                    "id": ticket.get("id"),
+                    "subject": subject.strip(),
+                    "status": str(status).strip() or "unknown",
+                    "priority": str(priority).strip() or "normal",
+                    "updated_at": _utc_iso(ticket.get("updated_at")),
+                    "summary": ticket.get("ai_summary") if is_super_admin else None,
+                    "description": ticket.get("description") or "",
+                    "category": ticket.get("category") or ticket.get("category_name"),
+                    "module_slug": ticket.get("module_slug"),
+                    "ai_tags": ticket.get("ai_tags") or [],
+                    "manual_tags": ticket.get("manual_tags")
+                    or ticket.get("tags")
+                    or [],
+                    "error_codes": ticket.get("error_codes") or [],
+                    "replies": replies,
+                    "attachments": attachments,
+                    "linked_assets": linked_assets,
+                    "company_id": ticket.get("company_id"),
+                    "requester_id": ticket.get("requester_id"),
+                }
+            )
+
+    product_sources: list[dict[str, Any]] = []
+    package_sources: list[dict[str, Any]] = []
+    chat_sources: list[dict[str, Any]] = []
+    order_sources: list[dict[str, Any]] = []
+    asset_sources: list[dict[str, Any]] = []
+    company_sources: list[dict[str, Any]] = (
+        _search_company_sources(query_text, resolved_memberships, limit=limit)
+        if _is_source_enabled(requested_source_filters, "companies")
+        else []
+    )
+    staff_sources: list[dict[str, Any]] = []
+    issue_sources: list[dict[str, Any]] = []
+    service_status_sources: list[dict[str, Any]] = []
+    backup_job_sources: list[dict[str, Any]] = []
+    report_sources: list[dict[str, Any]] = []
+    mailbox_sources: list[dict[str, Any]] = []
+    best_practice_sources: list[dict[str, Any]] = []
+    feature_pack_sources: dict[str, list[dict[str, Any]]] = {}
+    include_products = _can_access_shop(
+        resolved_memberships, is_super_admin=is_super_admin
+    ) and (
+        _is_source_enabled(requested_source_filters, "products")
+        or _is_source_enabled(requested_source_filters, "packages")
+    )
+    if include_products:
+        company_scope: int | None = None
+        if active_company_id:
+            try:
+                company_scope = int(active_company_id)
+            except (TypeError, ValueError):
+                company_scope = None
+        if company_scope is None and accessible_company_ids:
+            company_scope = accessible_company_ids[0]
+        if for_index:
+            # The index is shared: store who may buy each product instead of
+            # one company's catalogue.
+            company_scope = None
+
+        filters = shop_repo.ProductFilters(
+            include_archived=False,
+            company_id=company_scope,
+            search_term=query_text,
+        )
+        try:
+            products = await shop_repo.list_products(filters)
+            if for_index:
+                excluded: dict[int, set[int]] = {}
+                for row in await shop_repo.list_product_restrictions():
+                    excluded.setdefault(row["product_id"], set()).add(row["company_id"])
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent product lookup failed", error=str(exc))
+            unread.update({"products"})
+            products = []
+        for product in products[:limit]:
+            allowed_company_ids: list[int] = []
+            if for_index and (hidden := excluded.get(product.get("id"))):
+                allowed_company_ids = [
+                    value for value in accessible_company_ids if value not in hidden
+                ]
+                if not allowed_company_ids:
+                    continue
+            recommendations: list[str] = []
+            for related in product.get("cross_sell_products", [])[:2]:
+                name = related.get("name")
+                if isinstance(name, str) and name.strip():
+                    recommendations.append(name.strip())
+            for related in product.get("upsell_products", [])[:2]:
+                if len(recommendations) >= 4:
+                    break
+                name = related.get("name")
+                if isinstance(name, str) and name.strip():
+                    recommendations.append(name.strip())
+            price_value = product.get("price")
+            price_display = None
+            if isinstance(price_value, Decimal):
+                price_display = _format_currency(price_value)
+            name_value = product.get("name")
+            if not isinstance(name_value, str) or not name_value.strip():
+                name_value = f"Product #{product.get('id')}"
+            product_sources.append(
+                {
+                    "id": product.get("id"),
+                    "name": name_value.strip(),
+                    "sku": product.get("sku"),
+                    "vendor_sku": product.get("vendor_sku"),
+                    "price": price_display,
+                    "description": _truncate(product.get("description")),
+                    "company_id": company_scope,
+                    "allowed_company_ids": allowed_company_ids,
+                    "recommendations": recommendations,
+                }
+            )
+
+        package_filters = shop_repo.PackageFilters(
+            include_archived=False,
+            search_term=query_text,
+        )
+        try:
+            packages = await shop_repo.list_packages(package_filters)
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent package lookup failed", error=str(exc))
+            unread.update({"packages"})
+            packages = []
+        for package in packages[:limit]:
+            name_value = package.get("name")
+            if not isinstance(name_value, str) or not name_value.strip():
+                name_value = f"Package #{package.get('id')}"
+            package_sources.append(
+                {
+                    "id": package.get("id"),
+                    "name": name_value.strip(),
+                    "sku": package.get("sku"),
+                    "description": _truncate(package.get("description")),
+                    "product_count": package.get("product_count"),
+                }
+            )
+
+    can_access_chat = _has_membership_flag(
+        resolved_memberships, "can_access_chat", is_super_admin=is_super_admin
+    ) and _is_source_enabled(requested_source_filters, "chats")
+    try:
+        raw_chats = await _search_chat_sources(
+            query_text,
+            user=user,
+            is_super_admin=is_super_admin,
+            can_access_chat=can_access_chat,
+            limit=limit,
+        )
+    except Exception as exc:  # pragma: no cover - defensive guard
+        log_error("Agent chat lookup failed", error=str(exc))
+        unread.update({"chats"})
+        raw_chats = []
+    for chat in raw_chats[:limit]:
+        chat_sources.append(
+            {
+                "id": chat.get("id"),
+                "subject": chat.get("subject") or f"Chat #{chat.get('id')}",
+                "status": chat.get("status") or "unknown",
+                "company_id": chat.get("company_id"),
+                "updated_at": _utc_iso(
+                    chat.get("updated_at") or chat.get("last_message_at")
+                ),
+                "linked_ticket_id": chat.get("linked_ticket_id"),
+                "summary": _truncate(chat.get("matching_message")),
+            }
+        )
+
+    can_access_orders = _has_membership_flag(
+        resolved_memberships, "can_access_orders", is_super_admin=is_super_admin
+    ) and _is_source_enabled(requested_source_filters, "orders")
+    if can_access_orders:
+        try:
+            raw_orders = await _search_order_sources(
+                query_text, user=user, is_super_admin=is_super_admin, limit=limit
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent order lookup failed", error=str(exc))
+            unread.update({"orders"})
+            raw_orders = []
+        for order in raw_orders[:limit]:
+            order_sources.append(
+                {
+                    "order_number": order.get("order_number"),
+                    "company_id": order.get("company_id"),
+                    "status": order.get("status") or "unknown",
+                    "shipping_status": order.get("shipping_status"),
+                    "po_number": order.get("po_number"),
+                    "consignment_id": order.get("consignment_id"),
+                    "order_date": _utc_iso(order.get("order_date")),
+                    "item_count": order.get("item_count"),
+                    "summary": _truncate(order.get("notes")),
+                }
+            )
+
+    can_manage_assets = _has_membership_flag(
+        resolved_memberships, "can_manage_assets", is_super_admin=is_super_admin
+    ) and _is_source_enabled(requested_source_filters, "assets")
+    if can_manage_assets:
+        try:
+            raw_assets = await _search_asset_sources(
+                query_text, user=user, is_super_admin=is_super_admin, limit=limit
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent asset lookup failed", error=str(exc))
+            unread.update({"assets"})
+            raw_assets = []
+        raw_assets = [dict(asset) for asset in raw_assets[:limit]]
+        try:
+            # Without Tactical RMM its synced status/last sync are stale.
+            from app.services import asset_presence
+
+            await asset_presence.apply_tray_presence(raw_assets)
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent asset presence lookup failed", error=str(exc))
+        for asset in raw_assets:
+            asset_sources.append(
+                {
+                    "id": asset.get("id"),
+                    "company_id": asset.get("company_id"),
+                    "name": asset.get("name") or f"Asset #{asset.get('id')}",
+                    "type": asset.get("type"),
+                    "serial_number": asset.get("serial_number"),
+                    "status": asset.get("status"),
+                    "os_name": asset.get("os_name"),
+                    "last_user": asset.get("last_user"),
+                    "warranty_status": asset.get("warranty_status"),
+                    "last_sync": _utc_iso(asset.get("last_sync")),
+                    "owner": asset.get("owner"),
+                    "support_contact": asset.get("support_contact"),
+                    "criticality": asset.get("criticality"),
+                    "location": asset.get("location"),
+                    "operational_notes": asset.get("operational_notes"),
+                    "review_status": asset.get("review_status"),
+                    "custom_fields": asset.get("custom_fields"),
+                }
+            )
+
+    try:
+        staff_sources = (
+            await _search_staff_sources(
+                query_text,
+                memberships=resolved_memberships,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            )
+            if _is_source_enabled(requested_source_filters, "staff")
+            else []
+        )
+    except Exception as exc:  # pragma: no cover - defensive guard
+        log_error("Agent staff lookup failed", error=str(exc))
+        unread.update({"staff"})
+        staff_sources = []
+
+    if _is_source_enabled(requested_source_filters, "issues"):
+        try:
+            issue_sources = await _search_issue_sources(
+                query_text,
+                memberships=resolved_memberships,
+                company_ids=accessible_company_ids,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error("Agent issue lookup failed", error=str(exc))
+            unread.update({"issues"})
+            issue_sources = []
+
+    for label, source_type, lookup in (
+        (
+            "service status",
+            "service_status",
+            lambda: _search_service_status_sources(
+                query_text,
+                company_ids=accessible_company_ids,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            ),
+        ),
+        (
+            "backup job",
+            "backup_jobs",
+            lambda: _search_backup_job_sources(
+                query_text,
+                company_ids=accessible_company_ids,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            ),
+        ),
+        (
+            "mailbox",
+            "mailboxes",
+            lambda: _search_mailbox_sources(
+                query_text,
+                memberships=resolved_memberships,
+                company_ids=accessible_company_ids,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            ),
+        ),
+        (
+            "best practice",
+            "best_practices",
+            lambda: _search_best_practice_sources(
+                query_text,
+                memberships=resolved_memberships,
+                company_ids=accessible_company_ids,
+                is_super_admin=is_super_admin,
+                limit=limit,
+            ),
+        ),
+    ):
+        try:
+            result = (
+                await lookup()
+                if _is_source_enabled(requested_source_filters, source_type)
+                else []
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error(f"Agent {label} lookup failed", error=str(exc))
+            unread.add(source_type)
+            result = []
+        if label == "service status":
+            service_status_sources = result
+        elif label == "backup job":
+            backup_job_sources = result
+        elif label == "mailbox":
+            mailbox_sources = result
+        elif label == "best practice":
+            best_practice_sources = result
+
+    try:
+        report_sources = _search_company_report_sources(
+            query_text, limit=limit
+        ) + await _search_reporting_query_sources(
+            query_text, user=user, is_super_admin=is_super_admin, limit=limit
+        )
+        report_sources = report_sources[:limit]
+        if not _is_source_enabled(requested_source_filters, "reports"):
+            report_sources = []
+    except Exception as exc:  # pragma: no cover - defensive guard
+        log_error("Agent report lookup failed", error=str(exc))
+        unread.update({"reports"})
+        report_sources = []
+
+    feature_pack_sources = (
+        await _search_feature_pack_sources(
+            query_text,
+            user=user,
+            active_company_id=active_company_id,
+            memberships=resolved_memberships,
+            company_ids=accessible_company_ids,
+            is_super_admin=is_super_admin,
+            limit=limit,
+        )
+        if _is_source_enabled(requested_source_filters, "feature_packs")
+        else {}
+    )
+
+    assembled_sources: dict[str, Any] = {
+        "knowledge_base": knowledge_base_sources,
+        "tickets": ticket_sources,
+        "ticket_comments": internal_note_sources,
+        "products": product_sources,
+        "packages": package_sources,
+        "chats": chat_sources,
+        "orders": order_sources,
+        "assets": asset_sources,
+        "companies": company_sources,
+        "staff": staff_sources,
+        "issues": issue_sources,
+        "service_status": service_status_sources,
+        "backup_jobs": backup_job_sources,
+        "reports": report_sources,
+        "mailboxes": mailbox_sources,
+        "best_practices": best_practice_sources,
+        "feature_packs": feature_pack_sources,
+    }
+    if for_index:
+        # The job removes index entries it did not see, so leave out anything
+        # that was not read rather than reporting it as empty.
+        for source_type in {"knowledge_base", "tickets", "ticket_comments"} | unread:
+            assembled_sources.pop(source_type, None)
+    # People who opted out of AI processing must not reach the model or index.
+    return await ai_consent.filter_agent_sources(assembled_sources)
+
+
+async def _resolve_memberships(
+    user: Mapping[str, Any], memberships: Sequence[Mapping[str, Any]] | None
+) -> list[dict[str, Any]]:
+    resolved = _normalise_memberships(memberships)
+    if resolved:
+        return resolved
+    try:
+        return await company_access.list_accessible_companies(user)
+    except Exception as exc:  # pragma: no cover - defensive guard
+        log_error("Agent failed to load accessible companies", error=str(exc))
+        return []
+
+
+async def search_portal_sources(
+    query: str,
+    user: Mapping[str, Any],
+    *,
+    active_company_id: int | None = None,
+    memberships: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Plain keyword matches the user may open, without asking the AI model."""
+
+    resolved = await _resolve_memberships(user, memberships)
+    sources = await _collect_portal_sources(
+        query,
+        user,
+        active_company_id=active_company_id,
+        resolved_memberships=resolved,
+        accessible_company_ids=_extract_company_ids(resolved),
+        requested_source_filters=set(),
+        is_super_admin=bool(user.get("is_super_admin")),
+        limit=_LIVE_RESULT_LIMIT,
+    )
+    sources.pop("ticket_comments", None)
+    return sources
+
+
+def _sources_from_candidates(
+    candidates: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The source list shown under an answer: exactly the evidence it was given."""
+
+    sources: dict[str, Any] = {name: [] for name in AgentSources.model_fields}
+    sources["feature_packs"] = {}
+    listed = [record for candidate in candidates for record in candidate.get("records") or []]
+    for candidate in [*candidates, *listed]:
+        source_type = str(candidate.get("source_type") or "")
+        source_id = candidate.get("source_id")
+        title = candidate.get("title") or candidate.get("subject")
+        excerpt = _truncate(
+            rag_index_service.normalise_text(
+                candidate.get("excerpt") or candidate.get("summary")
+            )
+        )
+        item = {
+            "title": title,
+            "subject": title,
+            "name": title,
+            "summary": excerpt,
+            "status": "unknown",
+            "priority": "normal",
+        }
+        metadata = candidate.get("metadata")
+        if isinstance(metadata, Mapping):
+            item.update(
+                {key: value for key, value in metadata.items() if value is not None}
+            )
+        item.setdefault("url", candidate.get("url"))
+        if source_type == "tickets":
+            item["summary"] = excerpt
+        for field in _SOURCE_ID_FIELDS.get(source_type, ("id",)):
+            item.setdefault(
+                field, str(source_id) if source_type in _SOURCE_ID_FIELDS else source_id
+            )
+        if source_type.startswith("feature:"):
+            model = AgentSourceFeaturePackItem
+            target = sources["feature_packs"].setdefault(
+                source_type.split(":", 1)[1], []
+            )
+        elif source_type in _SOURCE_MODELS:
+            model = _SOURCE_MODELS[source_type]
+            target = sources[source_type]
+        else:
+            continue
+        try:
+            # The model keeps only the documented fields of each record.
+            target.append(model.model_validate(item).model_dump(mode="json"))
+        except ValueError:
+            log_warning("Agent source could not be shown", source_type=source_type)
+    return sources
+
+
+def _feature_pack_source_types() -> set[str]:
+    """Index source types of the loaded feature packs."""
+
+    try:
+        states = getattr(get_registry(), "_states", {})
+    except Exception:  # pragma: no cover - startup/test fallback
+        return set()
+    return {
+        f"feature:{slug}"
+        for state in states.values()
+        if (slug := getattr(getattr(state, "pack", None), "slug", ""))
+    }
+
+
+async def _load_relationship_evidence(
+    ticket_ids: Sequence[int],
+    *,
+    accessible_ticket_ids: Sequence[Any],
+    user: Mapping[str, Any],
+    memberships: Sequence[Mapping[str, Any]],
+    staff: bool,
+) -> list[dict[str, Any]]:
+    """Stored related records of the tickets a user named and may open.
+
+    The relationship graph spans every company, so each related record is
+    authorised against its own access policy, exactly like search results.
+    """
+
+    evidence: list[dict[str, Any]] = []
+    cache: dict[tuple[str, str], bool] = {}
+    for ticket_id in ticket_ids:
+        if ticket_id not in accessible_ticket_ids:
+            continue
+        try:
+            document = await rag_index_repo.get_document_by_source(
+                "tickets", str(ticket_id), rag_index_service.embedding_model()
+            )
+            if not document:
+                continue
+            rows = await rag_relationship_service.load_evidence_for_document(
+                int(document["id"])
+            )
+            for row in rows:
+                if not row.get("target_available"):
+                    continue
+                try:
+                    scope = json.loads(str(row.get("permission_scope_json") or "{}"))
+                except ValueError:
+                    continue
+                if not await rag_permissions.can_access_current_candidate(
+                    {
+                        "permission_scope": scope,
+                        "company_id": row.get("target_company_id"),
+                        "source_type": row.get("source_type"),
+                        "source_id": row.get("source_id"),
+                    },
+                    user=user,
+                    memberships=memberships,
+                    cache=cache,
+                ):
+                    continue
+                # The supporting excerpt is quoted from either record and may
+                # come from a technician-only passage.
+                excerpt = (
+                    row.get("supporting_excerpt") or row.get("content")
+                    if staff
+                    else rag_index_service.customer_visible_text(row.get("content"))
+                )
+                evidence.append(
+                    {
+                        "source_type": row.get("source_type"),
+                        "source_id": row.get("source_id"),
+                        "title": row.get("title"),
+                        "excerpt": excerpt,
+                        "score": row.get("relevance_score"),
+                        "url": row.get("url"),
+                    }
+                )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            log_error(
+                "Agent stored relationship retrieval failed",
+                error=str(exc),
+                ticket_id=ticket_id,
+            )
+    return evidence
+
+
 async def execute_agent_query(
     query: str,
     user: Mapping[str, Any],
@@ -1575,8 +2436,14 @@ async def execute_agent_query(
     conversation_id: str | None = None,
     prior_turns: Sequence[Mapping[str, Any]] | None = None,
     event_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    about_ticket_id: int | None = None,
+    page_evidence: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Execute an agent query using the configured Ollama module."""
+    """Execute an agent query using the configured Ollama module.
+
+    ``about_ticket_id`` and ``page_evidence`` describe the page the question was
+    asked from; see :mod:`app.services.agent_page_context`.
+    """
 
     query_started = time.monotonic()
     model_calls = 0
@@ -1632,18 +2499,12 @@ async def execute_agent_query(
             "context": {"companies": []},
         }
 
-    resolved_memberships = _normalise_memberships(memberships)
-    if not resolved_memberships:
-        try:
-            resolved_memberships = await company_access.list_accessible_companies(user)
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent failed to load accessible companies", error=str(exc))
-            resolved_memberships = []
+    resolved_memberships = await _resolve_memberships(user, memberships)
 
     accessible_company_ids = _extract_company_ids(resolved_memberships)
     company_context = _company_summary(resolved_memberships)
     is_super_admin = bool(user.get("is_super_admin"))
-    explicit_ticket_ids = _extract_explicit_ticket_ids(query_text)
+    explicit_ticket_ids = ticket_ids_for(query_text, about_ticket_id)
     requested_source_filters = _normalise_source_filters(source_filters)
     allowed_rag_sources = (
         set(requested_source_filters)
@@ -1678,63 +2539,8 @@ async def execute_agent_query(
         }
     )
 
-    kb_context = await knowledge_base_service.build_access_context(user)
-    if _is_source_enabled(requested_source_filters, "knowledge_base"):
-        try:
-            if allow_empty_query and not query_text:
-                kb_results = (
-                    await knowledge_base_service.list_accessible_search_articles(
-                        kb_context, include_access_metadata=True
-                    )
-                )
-            else:
-                kb_search = await knowledge_base_service.search_articles(
-                    query_text,
-                    kb_context,
-                    limit=_KB_RESULT_LIMIT,
-                    use_ollama=False,
-                    include_access_metadata=True,
-                )
-                kb_results = list(kb_search.get("results") or [])
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent knowledge base search failed", error=str(exc))
-            kb_results = []
-    else:
-        kb_results = []
-
-    knowledge_base_sources: list[dict[str, Any]] = []
-    for article in (
-        kb_results
-        if allow_empty_query and not query_text
-        else kb_results[:_KB_RESULT_LIMIT]
-    ):
-        slug = str(article.get("slug") or "").strip()
-        if not slug:
-            continue
-        knowledge_base_sources.append(
-            {
-                "slug": slug,
-                "title": article.get("title") or slug.replace("-", " ").title(),
-                "summary": _truncate(article.get("summary")),
-                "excerpt": _truncate(article.get("excerpt")),
-                "content": article.get("content") or "",
-                "sections": article.get("sections") or [],
-                "ai_tags": article.get("ai_tags") or [],
-                "manual_ai_tags": article.get("manual_ai_tags") or [],
-                "updated_at": article.get("updated_at_iso"),
-                "url": f"/knowledge-base/articles/{slug}",
-                "article_permission_scope": article.get("article_permission_scope"),
-                "allowed_user_ids": article.get("allowed_user_ids", []),
-                "allowed_company_ids": article.get("allowed_company_ids", []),
-                "company_admin_ids": article.get("company_admin_ids", []),
-                "asset_ids": article.get("asset_ids", []),
-                "assets": article.get("assets", []),
-            }
-        )
-
+    staff = await rag_retrieval.is_staff(user)
     user_id_value = user.get("id")
-    ticket_sources: list[dict[str, Any]] = []
-    internal_note_sources: list[dict[str, Any]] = []
     try:
         user_id = int(user_id_value)
     except (TypeError, ValueError):
@@ -1748,7 +2554,7 @@ async def execute_agent_query(
                     continue
                 ticket_company_id = ticket.get("company_id")
                 requester_id = ticket.get("requester_id")
-                can_access_ticket = is_super_admin or requester_id == user_id
+                can_access_ticket = staff or requester_id == user_id
                 if ticket_company_id is not None:
                     try:
                         can_access_ticket = (
@@ -1778,471 +2584,50 @@ async def execute_agent_query(
                 )
                 continue
             subject = ticket.get("subject") or f"Ticket #{explicit_ticket_id}"
-            summary_parts = [
-                ticket.get("ai_summary") or ticket.get("description") or ""
-            ]
-            for reply in replies[:3]:
-                if reply.get("body"):
-                    summary_parts.append(str(reply.get("body")))
             direct_ticket_evidence.append(
                 {
                     "source_type": "tickets",
                     "source_id": explicit_ticket_id,
                     "document_id": explicit_ticket_id,
                     "title": str(subject).strip(),
-                    "excerpt": _truncate(
-                        " ".join(part for part in summary_parts if part),
-                        _MAX_SNIPPET_LENGTH,
-                    ),
+                    "excerpt": _explicit_ticket_excerpt(ticket, replies, staff=staff),
+                    "full_excerpt": True,
                     "score": 1.0,
                     "was_selected_by_rag": True,
                 }
             )
-        try:
-            tickets = await tickets_repo.list_tickets_for_user(
-                user_id,
-                company_ids=accessible_company_ids,
-                search=query_text,
-                limit=_TICKET_RESULT_LIMIT,
-            )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent ticket lookup failed", error=str(exc))
-            tickets = []
-        for ticket in tickets[:_TICKET_RESULT_LIMIT]:
-            subject = ticket.get("subject")
-            if not isinstance(subject, str) or not subject.strip():
-                subject = f"Ticket #{ticket.get('id')}"
-            status = ticket.get("status") or "unknown"
-            priority = ticket.get("priority") or "normal"
-            try:
-                replies = ai_consent.exclude_automation_replies(
-                    await tickets_repo.list_replies(
-                        int(ticket.get("id")), include_internal=False
-                    )
-                )
-                attachments = await ticket_attachments_repo.list_attachments(
-                    int(ticket.get("id")), access_levels=("open", "closed")
-                )
-                linked_assets = await tickets_repo.list_ticket_assets(
-                    int(ticket.get("id"))
-                )
-                if is_super_admin:
-                    all_replies = ai_consent.exclude_automation_replies(
-                        await tickets_repo.list_replies(
-                            int(ticket.get("id")), include_internal=True
-                        )
-                    )
-                    for reply in all_replies:
-                        if not reply.get("is_internal"):
-                            continue
-                        internal_note_sources.append(
-                            {
-                                "id": f"{ticket.get('id')}:{reply.get('id')}",
-                                "title": f"Internal note for {subject.strip()}",
-                                "replies": [reply],
-                                "internal_only": True,
-                                "ticket_id": ticket.get("id"),
-                                "company_id": ticket.get("company_id"),
-                                "requester_id": ticket.get("requester_id"),
-                            }
-                        )
-            except Exception as exc:  # pragma: no cover - defensive source loading
-                log_error(
-                    "Agent ticket RAG enrichment failed",
-                    ticket_id=ticket.get("id"),
-                    error=str(exc),
-                )
-                replies, attachments, linked_assets = [], [], []
-            ticket_sources.append(
-                {
-                    "id": ticket.get("id"),
-                    "subject": subject.strip(),
-                    "status": str(status).strip() or "unknown",
-                    "priority": str(priority).strip() or "normal",
-                    "updated_at": _utc_iso(ticket.get("updated_at")),
-                    "summary": ticket.get("ai_summary"),
-                    "description": ticket.get("description") or "",
-                    "category": ticket.get("category") or ticket.get("category_name"),
-                    "module_slug": ticket.get("module_slug"),
-                    "ai_tags": ticket.get("ai_tags") or [],
-                    "manual_tags": ticket.get("manual_tags")
-                    or ticket.get("tags")
-                    or [],
-                    "error_codes": ticket.get("error_codes") or [],
-                    "replies": replies,
-                    "attachments": attachments,
-                    "linked_assets": linked_assets,
-                    "company_id": ticket.get("company_id"),
-                    "requester_id": ticket.get("requester_id"),
-                }
-            )
+    # An index job only collects and stores records; it must not wait for an
+    # unrelated search and answer.
+    if rag_index_job_id is not None and allow_empty_query:
+        from app.services import rag_outbox
 
-    product_sources: list[dict[str, Any]] = []
-    package_sources: list[dict[str, Any]] = []
-    chat_sources: list[dict[str, Any]] = []
-    order_sources: list[dict[str, Any]] = []
-    asset_sources: list[dict[str, Any]] = []
-    company_sources: list[dict[str, Any]] = (
-        _search_company_sources(query_text, resolved_memberships)
-        if _is_source_enabled(requested_source_filters, "companies")
-        else []
-    )
-    staff_sources: list[dict[str, Any]] = []
-    issue_sources: list[dict[str, Any]] = []
-    service_status_sources: list[dict[str, Any]] = []
-    backup_job_sources: list[dict[str, Any]] = []
-    report_sources: list[dict[str, Any]] = []
-    mailbox_sources: list[dict[str, Any]] = []
-    best_practice_sources: list[dict[str, Any]] = []
-    feature_pack_sources: dict[str, list[dict[str, Any]]] = {}
-    include_products = _can_access_shop(
-        resolved_memberships, is_super_admin=is_super_admin
-    ) and (
-        _is_source_enabled(requested_source_filters, "products")
-        or _is_source_enabled(requested_source_filters, "packages")
-    )
-    if include_products:
-        company_scope: int | None = None
-        if active_company_id:
-            try:
-                company_scope = int(active_company_id)
-            except (TypeError, ValueError):
-                company_scope = None
-        if company_scope is None and accessible_company_ids:
-            company_scope = accessible_company_ids[0]
-
-        filters = shop_repo.ProductFilters(
-            include_archived=False,
-            company_id=company_scope,
-            search_term=query_text,
-        )
-        try:
-            products = await shop_repo.list_products(filters)
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent product lookup failed", error=str(exc))
-            products = []
-        for product in products[:_PRODUCT_RESULT_LIMIT]:
-            recommendations: list[str] = []
-            for related in product.get("cross_sell_products", [])[:2]:
-                name = related.get("name")
-                if isinstance(name, str) and name.strip():
-                    recommendations.append(name.strip())
-            for related in product.get("upsell_products", [])[:2]:
-                if len(recommendations) >= 4:
-                    break
-                name = related.get("name")
-                if isinstance(name, str) and name.strip():
-                    recommendations.append(name.strip())
-            price_value = product.get("price")
-            price_display = None
-            if isinstance(price_value, Decimal):
-                price_display = _format_currency(price_value)
-            name_value = product.get("name")
-            if not isinstance(name_value, str) or not name_value.strip():
-                name_value = f"Product #{product.get('id')}"
-            product_sources.append(
-                {
-                    "id": product.get("id"),
-                    "name": name_value.strip(),
-                    "sku": product.get("sku"),
-                    "vendor_sku": product.get("vendor_sku"),
-                    "price": price_display,
-                    "description": _truncate(product.get("description")),
-                    "company_id": company_scope,
-                    "recommendations": recommendations,
-                }
-            )
-
-        package_filters = shop_repo.PackageFilters(
-            include_archived=False,
-            search_term=query_text,
-        )
-        try:
-            packages = await shop_repo.list_packages(package_filters)
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent package lookup failed", error=str(exc))
-            packages = []
-        for package in packages[:_PACKAGE_RESULT_LIMIT]:
-            name_value = package.get("name")
-            if not isinstance(name_value, str) or not name_value.strip():
-                name_value = f"Package #{package.get('id')}"
-            package_sources.append(
-                {
-                    "id": package.get("id"),
-                    "name": name_value.strip(),
-                    "sku": package.get("sku"),
-                    "description": _truncate(package.get("description")),
-                    "product_count": package.get("product_count"),
-                }
-            )
-
-    can_access_chat = _has_membership_flag(
-        resolved_memberships, "can_access_chat", is_super_admin=is_super_admin
-    ) and _is_source_enabled(requested_source_filters, "chats")
-    try:
-        raw_chats = await _search_chat_sources(
+        portal_sources = await _collect_portal_sources(
             query_text,
-            user=user,
-            is_super_admin=is_super_admin,
-            can_access_chat=can_access_chat,
-        )
-    except Exception as exc:  # pragma: no cover - defensive guard
-        log_error("Agent chat lookup failed", error=str(exc))
-        raw_chats = []
-    for chat in raw_chats[:_CHAT_RESULT_LIMIT]:
-        chat_sources.append(
-            {
-                "id": chat.get("id"),
-                "subject": chat.get("subject") or f"Chat #{chat.get('id')}",
-                "status": chat.get("status") or "unknown",
-                "company_id": chat.get("company_id"),
-                "updated_at": _utc_iso(
-                    chat.get("updated_at") or chat.get("last_message_at")
-                ),
-                "linked_ticket_id": chat.get("linked_ticket_id"),
-                "summary": _truncate(chat.get("matching_message")),
-            }
-        )
-
-    can_access_orders = _has_membership_flag(
-        resolved_memberships, "can_access_orders", is_super_admin=is_super_admin
-    ) and _is_source_enabled(requested_source_filters, "orders")
-    if can_access_orders:
-        try:
-            raw_orders = await _search_order_sources(
-                query_text, user=user, is_super_admin=is_super_admin
-            )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent order lookup failed", error=str(exc))
-            raw_orders = []
-        for order in raw_orders[:_ORDER_RESULT_LIMIT]:
-            order_sources.append(
-                {
-                    "order_number": order.get("order_number"),
-                    "company_id": order.get("company_id"),
-                    "status": order.get("status") or "unknown",
-                    "shipping_status": order.get("shipping_status"),
-                    "po_number": order.get("po_number"),
-                    "consignment_id": order.get("consignment_id"),
-                    "order_date": _utc_iso(order.get("order_date")),
-                    "item_count": order.get("item_count"),
-                    "summary": _truncate(order.get("notes")),
-                }
-            )
-
-    can_manage_assets = _has_membership_flag(
-        resolved_memberships, "can_manage_assets", is_super_admin=is_super_admin
-    ) and _is_source_enabled(requested_source_filters, "assets")
-    if can_manage_assets:
-        try:
-            raw_assets = await _search_asset_sources(
-                query_text, user=user, is_super_admin=is_super_admin
-            )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent asset lookup failed", error=str(exc))
-            raw_assets = []
-        raw_assets = [dict(asset) for asset in raw_assets[:_ASSET_RESULT_LIMIT]]
-        try:
-            # Without Tactical RMM its synced status/last sync are stale.
-            from app.services import asset_presence
-
-            await asset_presence.apply_tray_presence(raw_assets)
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent asset presence lookup failed", error=str(exc))
-        for asset in raw_assets:
-            asset_sources.append(
-                {
-                    "id": asset.get("id"),
-                    "company_id": asset.get("company_id"),
-                    "name": asset.get("name") or f"Asset #{asset.get('id')}",
-                    "type": asset.get("type"),
-                    "serial_number": asset.get("serial_number"),
-                    "status": asset.get("status"),
-                    "os_name": asset.get("os_name"),
-                    "last_user": asset.get("last_user"),
-                    "warranty_status": asset.get("warranty_status"),
-                    "last_sync": _utc_iso(asset.get("last_sync")),
-                    "owner": asset.get("owner"),
-                    "support_contact": asset.get("support_contact"),
-                    "criticality": asset.get("criticality"),
-                    "location": asset.get("location"),
-                    "operational_notes": asset.get("operational_notes"),
-                    "review_status": asset.get("review_status"),
-                    "custom_fields": asset.get("custom_fields"),
-                }
-            )
-
-    try:
-        staff_sources = (
-            await _search_staff_sources(
-                query_text,
-                memberships=resolved_memberships,
-                is_super_admin=is_super_admin,
-            )
-            if _is_source_enabled(requested_source_filters, "staff")
-            else []
-        )
-    except Exception as exc:  # pragma: no cover - defensive guard
-        log_error("Agent staff lookup failed", error=str(exc))
-        staff_sources = []
-
-    if _is_source_enabled(requested_source_filters, "issues"):
-        try:
-            issue_sources = await _search_issue_sources(
-                query_text,
-                memberships=resolved_memberships,
-                company_ids=accessible_company_ids,
-                is_super_admin=is_super_admin,
-            )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error("Agent issue lookup failed", error=str(exc))
-            issue_sources = []
-
-    for label, source_type, lookup in (
-        (
-            "service status",
-            "service_status",
-            lambda: _search_service_status_sources(
-                query_text,
-                company_ids=accessible_company_ids,
-                is_super_admin=is_super_admin,
-            ),
-        ),
-        (
-            "backup job",
-            "backup_jobs",
-            lambda: _search_backup_job_sources(
-                query_text,
-                company_ids=accessible_company_ids,
-                is_super_admin=is_super_admin,
-            ),
-        ),
-        (
-            "mailbox",
-            "mailboxes",
-            lambda: _search_mailbox_sources(
-                query_text,
-                memberships=resolved_memberships,
-                company_ids=accessible_company_ids,
-                is_super_admin=is_super_admin,
-            ),
-        ),
-        (
-            "best practice",
-            "best_practices",
-            lambda: _search_best_practice_sources(
-                query_text,
-                memberships=resolved_memberships,
-                company_ids=accessible_company_ids,
-                is_super_admin=is_super_admin,
-            ),
-        ),
-    ):
-        try:
-            result = (
-                await lookup()
-                if _is_source_enabled(requested_source_filters, source_type)
-                else []
-            )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error(f"Agent {label} lookup failed", error=str(exc))
-            result = []
-        if label == "service status":
-            service_status_sources = result
-        elif label == "backup job":
-            backup_job_sources = result
-        elif label == "mailbox":
-            mailbox_sources = result
-        elif label == "best practice":
-            best_practice_sources = result
-
-    try:
-        report_sources = _search_company_report_sources(
-            query_text
-        ) + await _search_reporting_query_sources(
-            query_text, user=user, is_super_admin=is_super_admin
-        )
-        report_sources = report_sources[:_SYSTEM_RESULT_LIMIT]
-        if not _is_source_enabled(requested_source_filters, "reports"):
-            report_sources = []
-    except Exception as exc:  # pragma: no cover - defensive guard
-        log_error("Agent report lookup failed", error=str(exc))
-        report_sources = []
-
-    feature_pack_sources = (
-        await _search_feature_pack_sources(
-            query_text,
-            user=user,
+            user,
             active_company_id=active_company_id,
-            memberships=resolved_memberships,
-            company_ids=accessible_company_ids,
+            resolved_memberships=resolved_memberships,
+            accessible_company_ids=accessible_company_ids,
+            requested_source_filters=requested_source_filters,
             is_super_admin=is_super_admin,
+            limit=_INDEX_RESULT_LIMIT,
+            for_index=True,
         )
-        if _is_source_enabled(requested_source_filters, "feature_packs")
-        else {}
-    )
-
-    assembled_sources: dict[str, Any] = {
-        "knowledge_base": knowledge_base_sources,
-        "tickets": ticket_sources,
-        "ticket_comments": internal_note_sources,
-        "products": product_sources,
-        "packages": package_sources,
-        "chats": chat_sources,
-        "orders": order_sources,
-        "assets": asset_sources,
-        "companies": company_sources,
-        "staff": staff_sources,
-        "issues": issue_sources,
-        "service_status": service_status_sources,
-        "backup_jobs": backup_job_sources,
-        "reports": report_sources,
-        "mailboxes": mailbox_sources,
-        "best_practices": best_practice_sources,
-        "feature_packs": feature_pack_sources,
-    }
-    # People who opted out of AI processing must not reach the model or index.
-    assembled_sources = await ai_consent.filter_agent_sources(assembled_sources)
-    ticket_sources = assembled_sources["tickets"]
-    chat_sources = assembled_sources["chats"]
-    stages.append(
-        _stage(
-            "retrieval",
-            data={
-                "knowledge_base": len(knowledge_base_sources),
-                "tickets": len(ticket_sources),
-                "products": len(product_sources),
-                "chats": len(chat_sources),
-                "orders": len(order_sources),
-                "assets": len(asset_sources),
-                "issues": len(issue_sources),
-                "best_practices": len(best_practice_sources),
-            },
+        await rag_index_service.index_agent_sources(
+            portal_sources,
+            job_id=rag_index_job_id,
+            cleanup_missing=cleanup_rag_index,
         )
+        return {"sources": portal_sources, "queued": await rag_outbox.reconcile()}
+    # Live figures are looked up while the index is searched.
+    live_lookup = asyncio.create_task(
+        agent_lookups.run(query_text, user, memberships=resolved_memberships)
     )
-    if event_callback:
-        await event_callback({"event": "stage", **stages[-1]})
     # --- RAG retrieval (guarded by a timeout so the SSE stream cannot stall) ---
     try:
-        # Full scans are persisted only by the explicit background maintenance
-        # job. Interactive queries consume the current durable index and never
-        # rewrite every source they happened to assemble.
-        if rag_index_job_id is not None:
-            await rag_index_service.index_agent_sources(
-                assembled_sources,
-                job_id=rag_index_job_id,
-                cleanup_missing=cleanup_rag_index,
-            )
-        # A maintenance indexing run only needs to collect and persist sources.
-        # Continuing through retrieval and final-answer generation makes the job
-        # wait on an unrelated LLM request (with an empty query), which can leave
-        # an otherwise completed index marked as running indefinitely.
-        if rag_index_job_id is not None and allow_empty_query:
-            return {"sources": assembled_sources}
         retrieval_sources = set(allowed_rag_sources)
         if "feature_packs" in retrieval_sources:
             retrieval_sources.remove("feature_packs")
-            retrieval_sources.update(f"feature:{slug}" for slug in feature_pack_sources)
+            retrieval_sources.update(_feature_pack_source_types())
         log_info(
             "Agent RAG retrieval starting",
             query_len=len(query_text),
@@ -2275,10 +2660,14 @@ async def execute_agent_query(
                     "event": "stage",
                     "name": "rag_retrieval",
                     "status": "complete",
-                    "data": {"candidates": len(raw_rag_candidates), "elapsed_ms": rag_retrieval_ms},
+                    "data": {
+                        "candidates": len(raw_rag_candidates),
+                        "elapsed_ms": rag_retrieval_ms,
+                    },
                 }
             )
     except rag_index_service.RagIndexCancelled:
+        live_lookup.cancel()
         # Cancellation is job control, not a retrieval failure.  Let the job
         # runner record the terminal cancelled state instead of continuing into
         # answer generation.
@@ -2295,7 +2684,9 @@ async def execute_agent_query(
                     "event": "stage",
                     "name": "rag_retrieval",
                     "status": "error",
-                    "data": {"reason": f"timed out after {_RAG_RETRIEVAL_TIMEOUT_S:.0f}s"},
+                    "data": {
+                        "reason": f"timed out after {_RAG_RETRIEVAL_TIMEOUT_S:.0f}s"
+                    },
                 }
             )
         raw_rag_candidates = []
@@ -2312,8 +2703,26 @@ async def execute_agent_query(
             )
         raw_rag_candidates = []
 
-    rag_candidates = direct_ticket_evidence + _filter_rag_candidates(
-        raw_rag_candidates, allowed_sources=allowed_rag_sources
+    stages.append(
+        _stage(
+            "retrieval",
+            data=dict(
+                Counter(str(item.get("source_type")) for item in raw_rag_candidates)
+            ),
+        )
+    )
+    if event_callback:
+        await event_callback({"event": "stage", **stages[-1]})
+    try:
+        live_evidence = await asyncio.wait_for(live_lookup, timeout=_LIVE_LOOKUP_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        log_warning("Agent live lookup timed out", timeout_s=_LIVE_LOOKUP_TIMEOUT_S)
+        live_evidence = []
+    rag_candidates = (
+        [dict(item) for item in page_evidence]
+        + live_evidence
+        + direct_ticket_evidence
+        + _filter_rag_candidates(raw_rag_candidates, allowed_sources=allowed_rag_sources)
     )
     rag_candidates = _apply_source_caps(rag_candidates, caps=_SOURCE_TYPE_CAPS)
     curated_evidence, evidence_counts = _summarise_rag_by_source(rag_candidates)
@@ -2329,35 +2738,14 @@ async def execute_agent_query(
     # Evidence review uses precomputed RAG relationships populated by the
     # background relationship engine; the final response generation remains the
     # only LLM call after retrieval.
-    relationship_evidence = []
-    for ticket_id in explicit_ticket_ids:
-        try:
-            doc = await rag_index_repo.get_document_by_source(
-                "tickets", str(ticket_id), rag_index_service.embedding_model()
-            )
-            if doc:
-                relationship_evidence.extend(
-                    await rag_relationship_service.load_evidence_for_document(
-                        int(doc["id"])
-                    )
-                )
-        except Exception as exc:  # pragma: no cover - defensive guard
-            log_error(
-                "Agent stored relationship retrieval failed",
-                error=str(exc),
-                ticket_id=ticket_id,
-            )
-    for item in relationship_evidence:
-        rag_candidates.append(
-            {
-                "source_type": item.get("source_type"),
-                "source_id": item.get("source_id"),
-                "title": item.get("title"),
-                "excerpt": item.get("supporting_excerpt") or item.get("content"),
-                "score": item.get("relevance_score"),
-                "url": item.get("url"),
-            }
-        )
+    relationship_evidence = await _load_relationship_evidence(
+        explicit_ticket_ids,
+        accessible_ticket_ids=[item["source_id"] for item in direct_ticket_evidence],
+        user=user,
+        memberships=resolved_memberships,
+        staff=staff,
+    )
+    rag_candidates.extend(relationship_evidence)
     curated_evidence, evidence_counts = _summarise_rag_by_source(rag_candidates)
     stages.append(
         _stage(
@@ -2395,6 +2783,21 @@ async def execute_agent_query(
 
     # Check if we have any relevant RAG evidence for the prompt.
     has_relevant_sources = bool(rag_candidates)
+    if has_relevant_sources:
+        answer_sources = _sources_from_candidates(rag_candidates)
+    else:
+        # Nothing indexed matched: offer plain keyword matches to browse.
+        answer_sources = await _collect_portal_sources(
+            query_text,
+            user,
+            active_company_id=active_company_id,
+            resolved_memberships=resolved_memberships,
+            accessible_company_ids=accessible_company_ids,
+            requested_source_filters=requested_source_filters,
+            is_super_admin=is_super_admin,
+            limit=_LIVE_RESULT_LIMIT,
+        )
+        answer_sources.pop("ticket_comments", None)
     confidence_value, confidence_label, missing_sources = _calculate_answer_confidence(
         rag_candidates,
         preferred_sources=sorted(intent_sources),
@@ -2420,6 +2823,14 @@ async def execute_agent_query(
             conversation_context=conversation_context,
         )
 
+    authorized_references = {_candidate_label(item) for item in rag_candidates}
+    for item in rag_candidates:
+        authorized_references.update(
+            _candidate_label(duplicate)
+            for duplicate in (item.get("duplicates") or [])
+            if isinstance(duplicate, Mapping)
+        )
+        authorized_references.update(_candidate_label(record) for record in item.get("records") or [])
     model_name: str | None = None
     answer_text: str | None = None
     event_id: int | None = None
@@ -2472,22 +2883,32 @@ async def execute_agent_query(
         # One self-contained generation request replaces the former adaptive
         # conversation (up to eight serial calls). A deployment may opt into a
         # second refinement call, but the hard budget can never exceed two.
-        final_prompt = _truncate_prompt_sections([
-            prompt,
-            "Produce the final user-facing answer now. Use only the supplied evidence, return concise Markdown, include inline source citations, and do not mention internal pipeline instructions.",
-        ])
+        final_prompt = _truncate_prompt_sections(
+            [
+                prompt,
+                "Produce the final user-facing answer now. Use only the supplied evidence, return concise Markdown, include inline source citations, and do not mention internal pipeline instructions.",
+            ]
+        )
         llm_started = time.monotonic()
         model_calls += 1
         model_input_tokens += _count_tokens(final_prompt)
         streamed_answer = False
+        shown_text = ai_citations.CitationFilter(authorized_references)
+
+        async def show(text: str) -> None:
+            if event_callback and text:
+                await event_callback({"event": "answer_delta", "text": text})
 
         async def emit_delta(text: str) -> None:
             nonlocal streamed_answer
             streamed_answer = True
-            if event_callback and text:
-                await event_callback({"event": "answer_delta", "text": text})
+            await show(shown_text.feed(text))
 
-        log_info("Agent LLM invoke starting", stage="final_answer", prompt_chars=len(final_prompt))
+        log_info(
+            "Agent LLM invoke starting",
+            stage="final_answer",
+            prompt_chars=len(final_prompt),
+        )
         try:
             final_llm = await asyncio.wait_for(
                 _invoke_agent_llm(
@@ -2531,7 +2952,11 @@ async def execute_agent_query(
             )
             model_calls += 1
             model_input_tokens += _count_tokens(refinement_prompt)
-            log_info("Agent LLM invoke starting", stage="final_answer_refinement", prompt_chars=len(refinement_prompt))
+            log_info(
+                "Agent LLM invoke starting",
+                stage="final_answer_refinement",
+                prompt_chars=len(refinement_prompt),
+            )
             try:
                 final_llm = await asyncio.wait_for(
                     _invoke_agent_llm(
@@ -2572,20 +2997,23 @@ async def execute_agent_query(
         answer_text = final_llm["text"]
         model_name = final_llm["model"]
         event_id = final_llm["event_id"]
-        if event_callback and answer_text and not streamed_answer:
+        if answer_text and not streamed_answer:
             await emit_delta(answer_text)
-    if answer_text:
-        authorized_references = {_candidate_label(item) for item in rag_candidates}
-        for item in rag_candidates:
-            authorized_references.update(
-                _candidate_label(duplicate)
-                for duplicate in (item.get("duplicates") or [])
-                if isinstance(duplicate, Mapping)
+        await show(shown_text.finish())
+    if answer_text and has_relevant_sources:
+        checked = ai_citations.check_citations(answer_text, authorized_references)
+        answer_text = checked.text
+        if checked.removed:
+            log_warning(
+                "Agent answer cited records it was not given",
+                removed=len(checked.removed),
+                supported=len(checked.cited),
             )
-        try:
-            answer_text = validate_references(answer_text, authorized_references)
-        except ValueError as exc:
-            log_error("Agent output reference validation failed", error=str(exc))
+        if checked.removed and checked.cited:
+            message = "Some references that couldn't be checked were removed."
+        elif not checked.cited and not checked.removed:
+            message = "This answer doesn't name a source, so check it before relying on it."
+        elif checked.removed:
             answer_text = (
                 "I couldn't provide a safely grounded answer because the generated "
                 "response cited evidence that was not supplied. Please try again or "
@@ -2629,32 +3057,73 @@ async def execute_agent_query(
         "missing_sources": missing_sources,
         "stages": stages,
         "evidence": curated_evidence,
-        "sources": {
-            "knowledge_base": knowledge_base_sources,
-            "tickets": ticket_sources,
-            "products": product_sources,
-            "packages": package_sources,
-            "chats": chat_sources,
-            "orders": order_sources,
-            "assets": asset_sources,
-            "companies": company_sources,
-            "staff": staff_sources,
-            "issues": issue_sources,
-            "service_status": service_status_sources,
-            "backup_jobs": backup_job_sources,
-            "reports": report_sources,
-            "mailboxes": mailbox_sources,
-            "best_practices": best_practice_sources,
-            "feature_packs": feature_pack_sources,
-        },
+        "sources": answer_sources,
         "context": {"companies": company_context, "rag_candidates": rag_candidates},
         "metrics": {
             "total_latency_ms": int((time.monotonic() - query_started) * 1000),
-            "retrieval_latency_ms": int((time.monotonic() - retrieval_started) * 1000) - model_latency_ms,
+            "retrieval_latency_ms": int((time.monotonic() - retrieval_started) * 1000)
+            - model_latency_ms,
             "generation_latency_ms": model_latency_ms,
             "model_calls": model_calls,
             "max_model_calls": _max_agent_model_calls(),
             "model_input_tokens": model_input_tokens,
             "model_output_tokens": model_output_tokens,
         },
+    }
+
+
+async def run_scheduled_index() -> dict[str, Any]:
+    """Refresh every indexed record type, unless an index job is running."""
+
+    from app.services import rag_outbox
+
+    active = await rag_index_repo.get_active_job()
+    if active:
+        return {
+            "status": "skipped",
+            "active_job_id": active.get("id"),
+            "active_status": active.get("status"),
+            "queued": (await rag_outbox.reconcile()).get("queued", 0),
+        }
+    job_id = await rag_index_repo.create_job(source_type="all")
+    await rag_index_repo.update_job(
+        job_id,
+        status="running",
+        message="Indexing started by scheduled task.",
+        started=True,
+    )
+    try:
+        result = await execute_agent_query(
+            "",
+            {"id": 0, "is_super_admin": True},
+            allow_empty_query=True,
+            rag_index_job_id=job_id,
+            cleanup_rag_index=True,
+        )
+        status = (
+            "cancelled"
+            if await rag_index_repo.job_stop_requested(job_id)
+            else "completed"
+        )
+    except rag_index_service.RagIndexCancelled:
+        status, result = "cancelled", {}
+    except Exception as exc:
+        await rag_index_repo.update_job(
+            job_id, status="failed", message=str(exc), finished=True
+        )
+        raise
+    await rag_index_repo.update_job(
+        job_id,
+        status=status,
+        message=(
+            "Indexing stopped by a scheduled/admin stop request."
+            if status == "cancelled"
+            else "Indexing completed by scheduled task."
+        ),
+        finished=True,
+    )
+    return {
+        "job_id": job_id,
+        "status": status,
+        "queued": (result.get("queued") or {}).get("queued", 0),
     }

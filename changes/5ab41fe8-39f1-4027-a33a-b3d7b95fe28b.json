@@ -1,0 +1,7 @@
+{
+  "guid": "5ab41fe8-39f1-4027-a33a-b3d7b95fe28b",
+  "occurred_at": "2026-12-22T23:13Z",
+  "change_type": "Fix",
+  "summary": "Retrying a failed staff workflow now carries on from the step that failed, and problems that look temporary are tried again before the workflow is marked as failed",
+  "content_hash": "f951593bfaaf547a0b5630447a4f8b51e26e5d04d87a6fca66a06162fd121542"
+}

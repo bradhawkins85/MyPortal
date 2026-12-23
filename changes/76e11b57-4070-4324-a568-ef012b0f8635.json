@@ -1,0 +1,7 @@
+{
+  "guid": "76e11b57-4070-4324-a568-ef012b0f8635",
+  "occurred_at": "2026-12-22T22:52Z",
+  "change_type": "Fix",
+  "summary": "Customers can create chat rooms again, and people without access to Office 365 Diagnostics are sent back to the Office 365 page instead of seeing an error.",
+  "content_hash": "3d40a1ee16e1504cc80d7ab8153d638bdd2a8c67734c0f451f7b5ca377d96d97"
+}

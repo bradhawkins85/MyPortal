@@ -1,0 +1,7 @@
+{
+  "guid": "4f4faf51-6761-416e-a7da-44b3c8099909",
+  "occurred_at": "2026-12-22T14:22Z",
+  "change_type": "Fix",
+  "summary": "AI summaries, tags and Agent answers now use the newest replies and whole records instead of cutting off the end of long tickets.",
+  "content_hash": "fef4ae03f4ee21a687d6d99e06143b7cfb1e1c06d5750104ea82ca8224f32cf3"
+}

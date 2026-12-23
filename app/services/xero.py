@@ -74,6 +74,16 @@ def resolve_invoiced_ticket_status() -> str:
     return status or _DEFAULT_INVOICED_TICKET_STATUS
 
 
+async def ticket_status_before_invoicing(ticket_id: int, invoiced_status: str) -> str | None:
+    """The status to compare with after billing. Never raises, so billing always goes on."""
+
+    try:
+        return (await tickets_repo.get_ticket(ticket_id) or {}).get("status")
+    except Exception as exc:  # noqa: BLE001 - only the "Ticket closed" automations are missed
+        logger.error("Failed to read ticket status before invoicing", ticket_id=ticket_id, error=str(exc))
+        return invoiced_status
+
+
 class _TemplateValues(dict[str, Any]):
     def __missing__(self, key: str) -> str:
         return ""
@@ -2459,6 +2469,7 @@ async def sync_billable_tickets(
                 
                 # Update ticket: mark as billed and move to the configured invoiced status.
                 invoiced_status = resolve_invoiced_ticket_status()
+                previous_status = await ticket_status_before_invoicing(ticket_id, invoiced_status)
                 try:
                     await tickets_repo.update_ticket(
                         ticket_id,
@@ -2472,6 +2483,12 @@ async def sync_billable_tickets(
                         "Failed to update ticket billing status",
                         ticket_id=ticket_id,
                         error=str(update_exc),
+                    )
+                else:
+                    from app.services import tickets as tickets_service
+
+                    await tickets_service.emit_ticket_closed_event(
+                        ticket_id, before=previous_status, after=invoiced_status, actor_type="system"
                     )
             
             logger.info(

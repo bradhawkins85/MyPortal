@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -71,7 +72,9 @@ async def _render_automation_form(
     status_code: int = status.HTTP_200_OK,
     mode: str = "create",
     automation_id: int | None = None,
+    draft: Mapping[str, Any] | None = None,
 ):
+    from app.services import automation_draft
     from app.services import automations as automations_service
     from app.services import modules as modules_service
 
@@ -160,11 +163,20 @@ async def _render_automation_form(
         "form_action": form_action,
         "submit_label": submit_label,
         "is_edit_mode": is_edit_mode,
+        "draft": draft or {},
+        "can_draft": not is_edit_mode and await automation_draft.is_available(),
         "automation_id": automation_id,
+        "schedule_timezone": _portal_zone().key,
     }
     response = await _main()._render_template(template_name, request, user, extra=extra)
     response.status_code = status_code
     return response
+
+
+def _portal_zone() -> ZoneInfo:
+    from app.services import business_hours as business_hours_service
+
+    return business_hours_service.resolve_zone(None)
 
 
 def _automation_to_form_values(automation: Mapping[str, Any]) -> dict[str, Any]:
@@ -186,7 +198,7 @@ def _automation_to_form_values(automation: Mapping[str, Any]) -> dict[str, Any]:
     }
     scheduled_time = automation.get("scheduled_time")
     if scheduled_time and isinstance(scheduled_time, datetime):
-        local_time = scheduled_time.astimezone()
+        local_time = scheduled_time.astimezone(_portal_zone())
         values["scheduledTime"] = local_time.strftime("%Y-%m-%dT%H:%M")
     filters = automation.get("trigger_filters")
     if filters is not None:
@@ -231,7 +243,7 @@ def _parse_automation_form_submission(
     cadence_raw = _get_str_value("cadence").strip()
     cron_raw = _get_str_value("cronExpression").strip()
     run_once_raw = _get_str_value("runOnce").strip().lower()
-    run_once = run_once_raw in ("true", "1", "yes", "on")
+    run_once = run_once_raw in ("true", "1", "yes", "on") or cadence_raw == "once"
     scheduled_time_raw = _get_str_value("scheduledTime").strip()
     trigger_event_raw = _get_str_value("triggerEvent").strip()
     trigger_filters_raw = _get_str_value("triggerFilters").strip()
@@ -296,10 +308,9 @@ def _parse_automation_form_submission(
         try:
             scheduled_time = datetime.fromisoformat(scheduled_time_raw)
             if scheduled_time.tzinfo is None:
-                local_tz = datetime.now().astimezone().tzinfo
-                scheduled_time = scheduled_time.replace(tzinfo=local_tz).astimezone(
-                    timezone.utc
-                )
+                scheduled_time = scheduled_time.replace(
+                    tzinfo=_portal_zone()
+                ).astimezone(timezone.utc)
         except (ValueError, TypeError):
             return (
                 None,
@@ -486,6 +497,11 @@ def _parse_automation_form_submission(
         "business_hours_source": business_hours_source,
     }
 
+    try:
+        automations_service.validate_schedule(data)
+    except ValueError as exc:
+        return (None, form_state, str(exc), status.HTTP_400_BAD_REQUEST)
+
     return data, form_state, None, status.HTTP_200_OK
 
 
@@ -564,6 +580,37 @@ async def admin_create_event_automation_page(
         request,
         current_user,
         kind="event",
+    )
+
+
+async def admin_draft_automation(request: Request):
+    """Fill in the automation editor from a description. Nothing is saved."""
+
+    from app.services import automation_draft
+
+    current_user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    text = str(form.get("request") or "")[: automation_draft.MAX_REQUEST]
+    try:
+        draft = await automation_draft.write(text)
+    except automation_draft.DraftUnavailable as exc:
+        message = automation_draft.MESSAGES.get(exc.code, automation_draft.MESSAGES["unusable"])
+        return await _render_automation_form(
+            request, current_user, kind="event", draft={"request": text, "error": message}
+        )
+    return await _render_automation_form(
+        request,
+        current_user,
+        kind=draft.automation["kind"],
+        form_values=_automation_to_form_values(draft.automation),
+        draft={
+            "request": text,
+            "ready": True,
+            "todo": draft.todo,
+            "trial": await automation_draft.test_run(draft.automation),
+        },
     )
 
 
@@ -678,7 +725,7 @@ async def admin_update_automation(automation_id: int, request: Request):
             automation_id=automation_id,
         )
     if update_fields.get("status") == "active":
-        await automations_service.refresh_schedule(automation_id)
+        await automations_service.refresh_schedule(automation_id, previous=automation)
     else:
         await automation_repo.set_next_run(automation_id, None)
     return flash_redirect("/admin/automations", "Automation updated.", "success")
@@ -705,8 +752,18 @@ async def admin_update_automation_status(automation_id: int, request: Request):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Automation not found"
         )
+    try:
+        automations_service.validate_schedule({**automation, "status": status_value})
+    except ValueError as exc:
+        if status_value == "active":
+            return await _render_automations_dashboard(
+                request,
+                current_user,
+                error_message=str(exc),
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
     await automation_repo.update_automation(automation_id, status=status_value)
-    await automations_service.refresh_schedule(automation_id)
+    await automations_service.refresh_schedule(automation_id, previous=automation)
     return flash_redirect(
         "/admin/automations", f"Automation {automation_id} updated.", "success"
     )
@@ -822,6 +879,12 @@ async def admin_execute_automation(automation_id: int, request: Request):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+    if result.get("reason") == automations_service.ALREADY_RUNNING_REASON:
+        return flash_redirect(
+            "/admin/automations",
+            f"Automation {automation_id} is already running. Try again once it has finished.",
+            "error",
+        )
     message = f"Automation {automation_id} executed with status {result.get('status')}."
     return flash_redirect("/admin/automations", message, "success")
 

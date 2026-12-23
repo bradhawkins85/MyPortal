@@ -132,6 +132,53 @@
           {% endif %}
         </div>
       </section>
+      {% if profile_mcp_enabled %}
+      <section class="card card--panel profile-card" aria-labelledby="profile-mcp-title">
+        <header class="card__header profile-card__header">
+          <span class="profile-card__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false"><path d="M11 2h2v3h5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5l-5 4v-4H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5V2ZM8.5 9.5v3h2v-3h-2Zm5 0v3h2v-3h-2Z"/></svg>
+          </span>
+          <div class="profile-card__heading">
+            <h2 class="card__title" id="profile-mcp-title">AI assistants</h2>
+            <p class="card__subtitle">Let an assistant such as Copilot read tickets as you. It sees only the tickets you can see.</p>
+          </div>
+          <button type="button" class="button button--ghost button--small" data-profile-open="profile-mcp-modal" aria-haspopup="dialog" aria-controls="profile-mcp-modal">Add</button>
+        </header>
+        <div class="card__body">
+          {% if profile_new_mcp_token %}
+          <div class="secret-card" role="status">
+            <div class="secret-card__body">
+              <code class="secret-card__value">{{ profile_new_mcp_token }}</code>
+              <p class="secret-card__hint">Copy this token now and paste it into your assistant. It is only shown once.</p>
+            </div>
+          </div>
+          {% endif %}
+          {% if profile_mcp_tokens %}
+          <ul class="profile-credentials" aria-label="AI assistant tokens">
+            {% for token in profile_mcp_tokens %}
+            <li class="profile-credential profile-credential--plain">
+              <div class="profile-credential__main">
+                <span class="profile-credential__name">{{ token.name }}</span>
+                <p class="profile-credential__meta">
+                  <span class="status status--{{ 'danger' if token.expired else 'warning' if token.can_write else 'neutral' }}">{{ 'Expired' if token.expired else 'Can reply and update' if token.can_write else 'Read-only' }}</span>
+                  Ends in {{ token.token_hint }}.
+                  {% if token.last_used_at %}Last used <span data-utc="{{ token.last_used_at.isoformat() if token.last_used_at is not string else token.last_used_at }}">{{ token.last_used_at }}</span>.{% else %}Not used yet.{% endif %}
+                  {{ 'Expired' if token.expired else 'Expires' }} <span data-utc="{{ token.expires_at.isoformat() if token.expires_at is not string else token.expires_at }}">{{ token.expires_at }}</span>.
+                </p>
+              </div>
+              <form class="profile-credential__actions" method="post" action="/admin/profile/mcp-tokens/{{ token.id }}/delete">
+                {% include "partials/csrf.html" %}
+                <button type="submit" class="button button--ghost button--small">Remove<span class="visually-hidden"> {{ token.name }}</span></button>
+              </form>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="profile-empty">No assistants connected. Add a token to connect one.</p>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
     </div>
   </section>
 
@@ -660,6 +707,45 @@
       </footer>
     </form>
   </div>
+  {% if profile_mcp_enabled %}
+  <div class="modal scf-modal" id="profile-mcp-modal" role="dialog" aria-modal="true" aria-labelledby="profile-mcp-modal-title" hidden>
+    <form class="modal__panel profile-modal" id="profile-mcp-form" method="post" action="/admin/profile/mcp-tokens" autocomplete="off">
+      {% include "partials/csrf.html" %}
+      <header class="modal__header">
+        <div>
+          <h2 class="modal__title" id="profile-mcp-modal-title">Connect an AI assistant</h2>
+          <p class="scf-editor__subtitle">We'll create a token for you to paste into the assistant.</p>
+        </div>
+        <button type="button" class="modal__close" data-modal-close aria-label="Close AI assistant token"></button>
+      </header>
+      <div class="modal__body profile-modal__body">
+        <div class="form-field">
+          <label class="form-label" for="profile-mcp-name">Name</label>
+          <input id="profile-mcp-name" name="name" class="form-input" required maxlength="100" placeholder="Copilot on my laptop" />
+        </div>
+        <fieldset class="form-field">
+          <legend class="form-label">What it can do</legend>
+          <label class="form-checkbox"><input type="radio" name="access" value="read" checked /> <span>Read tickets only</span></label>
+          <label class="form-checkbox"><input type="radio" name="access" value="write" /> <span>Also reply to and update tickets as you, where your administrator allows it</span></label>
+        </fieldset>
+        <div class="form-field">
+          <label class="form-label" for="profile-mcp-days">Expires after</label>
+          <select id="profile-mcp-days" name="days" class="form-input">
+            <option value="30">30 days</option>
+            <option value="90" selected>90 days</option>
+            <option value="365">1 year</option>
+          </select>
+        </div>
+        <p class="form-help">Ticket text the assistant reads is sent to the company that runs it. Tickets from people who opted out of AI are never included.</p>
+      </div>
+      <footer class="modal__footer scf-editor__footer">
+        <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+        <button type="submit" class="button">Create token</button>
+      </footer>
+    </form>
+  </div>
+  {% endif %}
+
   <div class="modal scf-modal" id="profile-anonymise-modal" role="dialog" aria-modal="true" aria-labelledby="profile-anonymise-modal-title" hidden>
     <form class="modal__panel profile-modal" id="profile-anonymise-form" method="post" action="/admin/profile/anonymisation" autocomplete="off">
       {% include "partials/csrf.html" %}

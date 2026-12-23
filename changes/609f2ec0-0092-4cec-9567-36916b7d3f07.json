@@ -1,0 +1,7 @@
+{
+  "guid": "609f2ec0-0092-4cec-9567-36916b7d3f07",
+  "occurred_at": "2026-12-22T18:36Z",
+  "change_type": "Improvement",
+  "summary": "AI features that need a structured answer now ask for an exact format and correct one bad reply, so fewer triage and automation runs fail.",
+  "content_hash": "fc8d53f056fca9e5d241621c123e1eb474d1cd117db2851369d48af56f452527"
+}

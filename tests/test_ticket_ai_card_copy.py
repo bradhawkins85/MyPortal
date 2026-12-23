@@ -16,7 +16,7 @@ def test_ai_card_copy_does_not_name_a_specific_provider():
 
 
 def test_ai_card_links_super_admins_to_failed_requests():
-    assert TEMPLATE.count('{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}') == 2
+    assert TEMPLATE.count('{% if is_super_admin %} <a href="/admin/llm-usage">See failed AI requests</a>.{% endif %}') == 3
 
 
 def test_ai_card_updated_line_uses_theme_tokens():

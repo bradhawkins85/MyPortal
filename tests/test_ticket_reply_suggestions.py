@@ -56,6 +56,11 @@ def evidence(monkeypatch):
 _USER = {"id": 1, "is_super_admin": False}
 
 
+@pytest.fixture(autouse=True)
+def no_replies(monkeypatch):
+    monkeypatch.setattr(service.tickets_repo, "list_replies", AsyncMock(return_value=[]))
+
+
 def test_collect_reply_sources_keeps_authorised_direct_and_known_issue(evidence):
     sources = asyncio.run(service.collect_reply_sources(10, user=_USER, memberships=[]))
 
@@ -100,13 +105,13 @@ def test_suggest_reply_rejects_unsupplied_citation(evidence, monkeypatch):
         asyncio.run(service.suggest_reply({"id": 10}, user=_USER, memberships=[]))
 
 
-def test_suggest_reply_without_sources_does_not_call_model(monkeypatch):
+def test_suggest_reply_with_nothing_to_go_on_does_not_call_model(monkeypatch):
     monkeypatch.setattr(
         service.rag_index_repo, "get_document_by_source", AsyncMock(return_value=None)
     )
     trigger = AsyncMock()
     monkeypatch.setattr(service.modules_service, "trigger_module", trigger)
 
-    with pytest.raises(service.ReplySuggestionError, match="No direct matches"):
+    with pytest.raises(service.ReplySuggestionError, match="nothing on this ticket"):
         asyncio.run(service.suggest_reply({"id": 10}, user=_USER, memberships=[]))
     trigger.assert_not_awaited()

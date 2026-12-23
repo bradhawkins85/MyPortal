@@ -1,0 +1,7 @@
+{
+  "guid": "7528b62a-5b6e-4d56-a2f9-b56be7e672b2",
+  "occurred_at": "2026-12-22T18:36Z",
+  "change_type": "Feature",
+  "summary": "Claude can now be used as the AI provider or as the fallback, by setting OLLAMA_PROVIDER or OLLAMA_FALLBACK_PROVIDER to anthropic.",
+  "content_hash": "b907c8a0319092d681af431bf4b7794671a00301cf0592783c9351d996a36bb1"
+}

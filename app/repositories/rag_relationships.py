@@ -5,7 +5,7 @@ import math
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from app.core.database import db
@@ -25,17 +25,28 @@ async def get_document(document_id: int) -> dict[str, Any] | None:
 
 
 async def get_document_with_content(document_id: int) -> dict[str, Any] | None:
-    row = await db.fetch_one(
-        """
-        SELECT d.*, GROUP_CONCAT(c.chunk_text, '\n') AS content
-        FROM rag_documents d
-        LEFT JOIN rag_chunks c ON c.document_id = d.id AND c.is_active = 1
-        WHERE d.id = ? AND d.is_active = 1
-        GROUP BY d.id
-        """,
-        (document_id,),
+    row = await db.fetch_one("SELECT * FROM rag_documents WHERE id = ? AND is_active = 1", (document_id,))
+    if not row:
+        return None
+    return {**row, "content": (await _document_texts([document_id])).get(document_id)}
+
+
+async def _document_texts(document_ids: Sequence[int]) -> dict[int, str]:
+    """Full text of each document; MySQL cuts ``GROUP_CONCAT`` off after 1,024 bytes."""
+
+    if not document_ids:
+        return {}
+    placeholders = ",".join("?" for _ in document_ids)
+    rows = await db.fetch_all(
+        "SELECT document_id, chunk_text FROM rag_chunks WHERE is_active = 1 AND document_id IN ("  # nosec B608 - only placeholders are added
+        + placeholders
+        + ") ORDER BY document_id, chunk_index",
+        tuple(document_ids),
     )
-    return row
+    texts: dict[int, list[str]] = {}
+    for row in rows:
+        texts.setdefault(int(row["document_id"]), []).append(str(row["chunk_text"] or ""))
+    return {document_id: "\n".join(parts) for document_id, parts in texts.items()}
 
 
 async def list_compatible_targets(
@@ -717,19 +728,17 @@ async def list_relationship_evidence(
     # which keeps the SQL static for every caller.
     feedback_ticket_id = ticket_id if ticket_id is not None else -1
     feedback_user_id = user_id if user_id is not None else 0
-    return await db.fetch_all(
+    rows = await db.fetch_all(
         """
-        SELECT r.*, r.id AS relationship_id, d.source_type, d.source_id, d.title, d.url,
+        SELECT r.*, r.id AS relationship_id, d.id AS evidence_document_id, d.source_type, d.source_id, d.title, d.url,
                d.company_id AS target_company_id,
                d.permission_scope_json, d.metadata_json,
                CASE WHEN d.id IS NOT NULL AND d.is_active = 1 THEN 1 ELSE 0 END AS target_available,
-               GROUP_CONCAT(c.chunk_text, '\n') AS content,
                MAX(mine.rating) AS my_rating
         FROM rag_relationships r
         LEFT JOIN rag_relationship_feedback mine ON mine.relationship_id = r.id
             AND mine.ticket_id = ? AND mine.user_id = ?
         LEFT JOIN rag_documents d ON d.id = CASE WHEN r.source_document_id = ? THEN r.target_document_id ELSE r.source_document_id END
-        LEFT JOIN rag_chunks c ON c.document_id = d.id AND c.is_active = 1
         WHERE (r.source_document_id = ? OR r.target_document_id = ?)
           AND r.match_status = 'MATCH'
           AND r.relationship_type IN ('DIRECT_MATCH','RELATED','SUPPORTING','DUPLICATE','FOLLOW_UP','KNOWN_ISSUE','PARENT_CHILD')
@@ -752,6 +761,8 @@ async def list_relationship_evidence(
             limit,
         ),
     )
+    texts = await _document_texts([int(row["evidence_document_id"]) for row in rows if row.get("evidence_document_id")])
+    return [{**row, "content": texts.get(int(row.get("evidence_document_id") or 0))} for row in rows]
 
 
 FEEDBACK_RATINGS = frozenset({"up", "down"})

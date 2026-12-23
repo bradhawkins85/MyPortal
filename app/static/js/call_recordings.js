@@ -217,6 +217,7 @@
                       ${!rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="linkToTicket" data-rec-id="${rec.id}">Link to Ticket</button>` : ''}
                       ${rec.transcription && !rec.linked_ticket_id ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="assessTicketNeed" data-rec-id="${rec.id}">Check if ticket needed</button>` : ''}
                       ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="identifyParticipants" data-rec-id="${rec.id}">Find names in call</button>` : ''}
+                      ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="draftArticle" data-rec-id="${rec.id}">Draft knowledge base article</button>` : ''}
                       ${rec.transcription_status !== 'completed' ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="transcribe" data-rec-id="${rec.id}" data-rec-force="false">Transcribe</button>` : ''}
                       ${rec.transcription ? `<button type="button" class="header-menu__item" role="menuitem" data-rec-action="transcribe" data-rec-id="${rec.id}" data-rec-force="true">Re-transcribe</button>` : ''}
                     </div>
@@ -249,6 +250,12 @@
         console.error('Error loading recordings:', error);
         tbody.innerHTML = '<tr><td colspan="10" class="text-center text-danger">Error loading recordings</td></tr>';
       }
+    }
+
+    function draftArticle(recordingId) {
+      const form = document.getElementById('call-kb-draft-form');
+      form.action = `/admin/call-recordings/${encodeURIComponent(recordingId)}/kb-draft`;
+      form.submit();
     }
 
     function escapeHtml(value) {
@@ -435,8 +442,8 @@
         
         info.innerHTML = `
           <p><strong>Date:</strong> ${date}</p>
-          <p><strong>Phone Number:</strong> ${phoneNumber}</p>
-          <p><strong>Staff:</strong> ${staffName}</p>
+          <p><strong>Phone Number:</strong> ${escapeHtml(phoneNumber)}</p>
+          <p><strong>Staff:</strong> ${escapeHtml(staffName)}</p>
           <p><strong>Duration:</strong> ${modalDuration}</p>
         `;
         
@@ -474,10 +481,10 @@
         if (companies.length === 0) {
           companySelect.innerHTML = '<option value="">No companies available</option>';
         } else {
-          companySelect.innerHTML = '<option value="">Select a company...</option>' +
-            companies.map(company => 
-              `<option value="${company.id}">${company.name}</option>`
-            ).join('');
+          companySelect.replaceChildren(
+            new Option('Select a company...', ''),
+            ...companies.map(company => new Option(company.name, company.id)),
+          );
         }
         
         // Show the modal
@@ -767,7 +774,7 @@
     loadRecordings();
 
     // Row menu items are drawn with the rows, so listen on the table body.
-    const rowActions = { viewTranscript, createTicket, linkToTicket, assessTicketNeed, identifyParticipants, transcribe };
+    const rowActions = { viewTranscript, createTicket, linkToTicket, assessTicketNeed, identifyParticipants, draftArticle, transcribe };
     document.getElementById('recordings-tbody').addEventListener('click', (event) => {
       const button = event.target.closest('[data-rec-action]');
       const action = button && rowActions[button.dataset.recAction];

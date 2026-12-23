@@ -11,6 +11,7 @@ from app.features.knowledge_base import PACK
 
 EXPECTED = {
     ("POST", "/admin/tickets/{ticket_id:int}/kb-draft"),
+    ("POST", "/admin/call-recordings/{recording_id:int}/kb-draft"),
     ("GET", "/knowledge-base"),
     ("GET", "/knowledge-base/articles/{slug}"),
     ("GET", "/knowledge-base/articles/{slug}/export.pdf"),

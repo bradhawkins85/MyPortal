@@ -1,0 +1,7 @@
+{
+  "guid": "50bcc856-1b44-48bc-9255-a77871808fd7",
+  "occurred_at": "2026-12-22T18:27Z",
+  "change_type": "Feature",
+  "summary": "The AI Quality page now shows how often AI suggestions are used, changed or dropped, and how many problems are solved before a ticket is raised.",
+  "content_hash": "8185eea42399ad225610177d245c0ea28ddf2869256d9542476960903be0139b"
+}

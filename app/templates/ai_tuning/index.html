@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% from "ai_insights/_macros.html" import utc %}
+{% block title %}AI Tuning{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/ai_insights.css') }}">{% endblock %}
+{% block header_title %}<span class="header__title-text">AI Tuning</span>{% endblock %}
+{% block header_actions %}{{ page_header_actions([{"label": "+ Start a trial", "type": "link", "variant": "primary", "href": "/admin/ai-tuning?trial=new#ai-tuning-trials"}]) }}{% endblock %}
+
+{% macro rating(row) -%}
+  {%- if row.helpful + row.unhelpful -%}{{ (row.helpful * 100 / (row.helpful + row.unhelpful)) | round | int }}% helpful of {{ row.helpful + row.unhelpful }} rated{%- else -%}Not rated yet{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="settings-workspace ce-workspace ai-insights" data-ae-workspace data-ae-storage-key="myportal:ai-tuning:active-section" data-ae-default="instructions">
+  <section class="ce-overview" aria-label="AI Tuning at a glance">
+    {{ counter_strip([
+      {"label": "AI functions", "value": functions | length, "variant": "neutral", "href": "#ai-tuning-instructions"},
+      {"label": "With your instructions", "value": functions | selectattr('instructions') | list | length, "variant": "info", "href": "#ai-tuning-instructions"},
+      {"label": "Trials running", "value": trials | selectattr('status', 'equalto', 'running') | list | length, "variant": "info", "href": "#ai-tuning-trials"},
+    ], class="ce-overview__stats") }}
+  </section>
+
+  <div class="ce-layout">
+    <nav class="ce-nav" aria-label="AI Tuning sections" data-ae-nav>
+      <div class="ce-nav__search">
+        <label class="visually-hidden" for="ai-tuning-nav-search">Find an AI Tuning section</label>
+        <input type="search" id="ai-tuning-nav-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
+      </div>
+      <div class="ce-nav__group" data-ae-nav-group>
+        <p class="ce-nav__group-title" id="ai-tuning-nav-1">Tuning</p>
+        <ul class="ce-nav__list" aria-labelledby="ai-tuning-nav-1">
+          <li><a class="ce-nav__link" href="#ai-tuning-instructions" data-ae-link="instructions"><span class="ce-nav__label">Your instructions</span></a></li>
+          <li><a class="ce-nav__link" href="#ai-tuning-trials" data-ae-link="trials"><span class="ce-nav__label">Trials</span><span class="ce-nav__count">{{ trials | length }}</span></a></li>
+        </ul>
+      </div>
+      <p class="ce-nav__empty" data-ae-search-empty hidden>No sections match your search.</p>
+    </nav>
+
+    <div class="ce-panels">
+      <section class="card card--panel ce-section" id="ai-tuning-instructions" data-ae-section="instructions" aria-labelledby="ai-tuning-instructions-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-tuning-instructions-title">Your instructions</h2>
+          <p class="card__subtitle">Tell each AI function how you want it to write or decide. This is added to MyPortal's built-in instructions, which keep the answer's format and the security rules.</p>
+        </div></header>
+        <div class="ce-section__body">
+          {{ table_toolbar(table_id="ai-tuning-functions", search_placeholder="Search AI functions") }}
+          {% call data_table(headers=[
+            {"key": "function", "label": "AI function", "mobile_priority": "essential"},
+            {"key": "instructions", "label": "Your instructions"},
+            {"key": "actions", "label": "Actions", "sortable": false, "mobile_priority": "essential"},
+          ], table_id="ai-tuning-functions", aria_label="AI functions and your instructions") %}
+            {% for item in functions %}
+            <tr>
+              <td data-label="AI function"><strong>{{ item.label }}</strong><br><span class="text-muted">{{ item.description }}</span></td>
+              <td data-label="Your instructions">{% if item.instructions %}<span class="status status--info">In use</span> {{ item.instructions | truncate(90) }}{% else %}<span class="text-muted">Built-in only</span>{% endif %}</td>
+              <td data-label="Actions"><div class="ai-tuning__actions">
+                <a class="button button--ghost button--small" href="/admin/ai-tuning?edit={{ item.key }}#ai-tuning-instructions" aria-label="Edit instructions for {{ item.label }}">Edit</a>
+                {% if item.can_try %}<a class="button button--ghost button--small" href="/admin/ai-tuning?trial={{ item.key }}#ai-tuning-trials" aria-label="Start a trial for {{ item.label }}">Try</a>{% endif %}
+              </div></td>
+            </tr>
+            {% endfor %}
+          {% endcall %}
+        </div>
+      </section>
+
+      <section class="card card--panel ce-section" id="ai-tuning-trials" data-ae-section="trials" aria-labelledby="ai-tuning-trials-title">
+        <header class="ce-section__header"><div class="ce-section__heading">
+          <h2 class="card__title" id="ai-tuning-trials-title">Trials</h2>
+          <p class="card__subtitle">Try another model or other instructions on real requests. People keep getting the current answer while you compare the two.</p>
+        </div></header>
+        <div class="ce-section__body">
+          {% if trials %}
+          {{ table_toolbar(table_id="ai-tuning-trials-table", search_placeholder="Search trials") }}
+          {% call data_table(headers=[
+            {"key": "function", "label": "AI function", "mobile_priority": "essential"},
+            {"key": "trying", "label": "Trying"},
+            {"key": "status", "label": "Status", "mobile_priority": "essential"},
+            {"key": "answers", "label": "Answers", "sort_type": "number"},
+            {"key": "compared", "label": "Better so far"},
+            {"key": "started", "label": "Started", "sort_type": "date"},
+          ], table_id="ai-tuning-trials-table", aria_label="AI trials") %}
+            {% for trial in trials %}
+            <tr>
+              <td data-label="AI function"><a href="/admin/ai-tuning/trials/{{ trial.id }}">{{ trial.label }}</a></td>
+              <td data-label="Trying">{% if trial.instructions is not none %}Other instructions{% else %}{{ trial.model or trial.summary.trial_model or 'The fallback server' }}{% endif %}</td>
+              <td data-label="Status">{% if trial.status == 'running' %}<span class="status status--info">Running</span>{% else %}<span class="status status--neutral">Finished</span>{% endif %}</td>
+              <td data-label="Answers" data-value="{{ trial.summary.samples }}">{{ trial.summary.samples }} of {{ trial.sample_limit }}</td>
+              <td data-label="Better so far">{% if trial.summary.judged %}New {{ trial.summary.trial_better }} · Current {{ trial.summary.current_better }} · Same {{ trial.summary.same }}{% else %}<span class="text-muted">Not compared yet</span>{% endif %}</td>
+              <td data-label="Started" data-value="{{ trial.created_at }}">{{ utc(trial.created_at) }}</td>
+            </tr>
+            {% endfor %}
+          {% endcall %}
+          {% else %}
+          <p class="empty-state">No trials yet. Start one to see how another model would have answered your own requests before you switch to it. <a href="/admin/ai-tuning?trial=new#ai-tuning-trials">Start a trial</a></p>
+          {% endif %}
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+{% if editing %}
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ai-instructions-title" data-ai-tuning-modal>
+  <div class="modal__panel ai-tuning__panel">
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="ai-instructions-title">{{ editing.label }}</h2>
+        <p class="text-muted">{{ editing.description }}</p>
+      </div>
+      <a class="modal__close" href="/admin/ai-tuning#ai-tuning-instructions" aria-label="Close instructions" data-ai-tuning-close></a>
+    </header>
+    <div class="modal__body ai-tuning__editor">
+      <form id="ai-instructions-form" class="ai-tuning__fields" method="post" action="/admin/ai-tuning/instructions/{{ editing.key }}">
+        {% include "partials/csrf.html" %}
+        <div class="form-field">
+          <label class="form-label" for="ai-instructions-body">Your instructions</label>
+          <textarea class="form-input" id="ai-instructions-body" name="body" rows="9" maxlength="{{ max_chars }}" aria-describedby="ai-instructions-help" autofocus>{{ editing.instructions }}</textarea>
+          <p class="form-help" id="ai-instructions-help">Write as you would to a new colleague, such as “Use plain English and Australian spelling” or “Never promise a time.” Leave it empty to use only the built-in instructions. Don't put passwords here.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="ai-instructions-note">What changed <span class="text-muted">optional</span></label>
+          <input class="form-input" id="ai-instructions-note" name="note" maxlength="200">
+        </div>
+      </form>
+      <aside aria-labelledby="ai-instructions-history">
+        <h3 id="ai-instructions-history">Earlier versions</h3>
+        <p class="text-muted">Ratings are technicians' thumbs up and down on what was written while each version was live.</p>
+        <ol class="ai-tuning__versions">
+          {% for row in history %}
+          <li class="ai-tuning__version">
+            <p><strong>{{ 'Version ' ~ row.version if row.version else 'Built-in only' }}</strong>{% if row.live %} <span class="status status--success">Live</span>{% endif %}</p>
+            <p class="text-muted">{{ rating(row) }}{% if row.created_at %} · {{ utc(row.created_at) }}{% endif %}{% if row.version and row.note %} · {{ row.note }}{% endif %}</p>
+            {% if row.body %}<details><summary>Show the text</summary><p class="ai-tuning__text">{{ row.body }}</p></details>{% endif %}
+            {% if not row.live %}
+            <form method="post" action="/admin/ai-tuning/instructions/{{ editing.key }}">
+              {% include "partials/csrf.html" %}
+              <input type="hidden" name="version" value="{{ row.version }}">
+              <button type="submit" class="button button--ghost button--small">Use this again<span class="visually-hidden">: {{ 'version ' ~ row.version if row.version else 'built-in only' }}</span></button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+      </aside>
+    </div>
+    <footer class="modal__footer">
+      <a class="button button--ghost" href="/admin/ai-tuning#ai-tuning-instructions">Cancel</a>
+      <button type="submit" class="button button--primary" form="ai-instructions-form">Save</button>
+    </footer>
+  </div>
+</div>
+{% elif new_trial %}
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="ai-trial-title" data-ai-tuning-modal>
+  <form class="modal__panel ai-tuning__panel" method="post" action="/admin/ai-tuning/trials" data-ai-trial-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="ai-trial-title">Start a trial</h2>
+        <p class="text-muted">Some requests are answered a second time in the background. Nobody else sees the second answer.</p>
+      </div>
+      <a class="modal__close" href="/admin/ai-tuning#ai-tuning-trials" aria-label="Close trial" data-ai-tuning-close></a>
+    </header>
+    <div class="modal__body ai-tuning__fields">
+      <div class="form-field">
+        <label class="form-label" for="ai-trial-feature">AI function</label>
+        <select class="form-input" id="ai-trial-feature" name="feature" required autofocus>
+          <option value="">Choose a function</option>
+          {% for item in functions if item.can_try %}<option value="{{ item.key }}"{% if item.key == new_trial %} selected{% endif %}>{{ item.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <fieldset class="ai-tuning__what">
+        <legend class="form-label">What to try</legend>
+        <div class="stf-choice-cards">
+          {% for value, label, help in [
+            ("model", "Another model", "On the AI server you use now" ~ ((", which runs " ~ current_model) if current_model else "") ~ "."),
+            ("instructions", "Other instructions", "The same model, with your wording changed."),
+            ("fallback", "The fallback server", "The second AI server in your settings" ~ ((", which runs " ~ fallback_model) if fallback_model else "") ~ "."),
+          ] if value != "fallback" or fallback_model %}
+          <label class="stf-choice-card">
+            <input type="radio" name="what" value="{{ value }}"{% if loop.first %} checked{% endif %}>
+            <span class="stf-choice-card__body"><span class="stf-choice-card__title">{{ label }}</span><span class="stf-choice-card__help">{{ help }}</span></span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="form-field" data-ai-trial-for="model fallback">
+        <label class="form-label" for="ai-trial-model">Model name</label>
+        <input class="form-input" id="ai-trial-model" name="model" maxlength="160" autocomplete="off" spellcheck="false" aria-describedby="ai-trial-model-help">
+        <p class="form-help" id="ai-trial-model-help">The name your AI server knows it by. For Ollama, download the model first. Leave it empty to use the fallback server's own model.</p>
+      </div>
+      <div class="form-field" data-ai-trial-for="instructions">
+        <label class="form-label" for="ai-trial-instructions">Instructions to try</label>
+        <textarea class="form-input" id="ai-trial-instructions" name="instructions" rows="6" maxlength="{{ max_chars }}">{% for item in functions if item.key == new_trial %}{{ item.instructions }}{% endfor %}</textarea>
+      </div>
+      <div class="ai-tuning__numbers">
+        <div class="form-field">
+          <label class="form-label" for="ai-trial-percent">Requests to try (%)</label>
+          <input class="form-input" type="number" id="ai-trial-percent" name="sample_percent" min="1" max="100" value="20" required>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="ai-trial-limit">Stop after this many answers</label>
+          <input class="form-input" type="number" id="ai-trial-limit" name="sample_limit" min="1" max="{{ max_samples }}" value="30" required>
+        </div>
+      </div>
+      <label class="llmu-costs__check"><input type="checkbox" name="keep_requests" value="1"> Also keep the requests, so you can read them next to the answers. They can hold customer details.</label>
+      <p class="form-help">Each answer costs as much as a normal request to that model. The text is removed after 30 days.</p>
+    </div>
+    <footer class="modal__footer">
+      <a class="button button--ghost" href="/admin/ai-tuning#ai-tuning-trials">Cancel</a>
+      <button type="submit" class="button button--primary">Start trial</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}{{ super() }}
+<script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
+<script src="{{ static_url('/static/js/ai_tuning.js') }}" defer></script>
+{% endblock %}

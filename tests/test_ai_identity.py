@@ -63,7 +63,7 @@ async def test_agent_prompt_and_prior_turns_share_configured_name(monkeypatch):
         {'role': 'user', 'content': 'Ask the MyPortal Agent'},
         {'role': 'agent', 'content': 'I am the MyPortal Agent.'},
     ])
-    assert context == 'User: Ask the MyPortal Agent Ava: I am Ava.'
+    assert context == 'User: Ask the MyPortal Agent\nAva: I am Ava.'
 
 
 @pytest.mark.asyncio

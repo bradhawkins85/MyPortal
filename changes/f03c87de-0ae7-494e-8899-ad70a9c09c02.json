@@ -1,0 +1,7 @@
+{
+  "guid": "f03c87de-0ae7-494e-8899-ad70a9c09c02",
+  "occurred_at": "2026-12-22T19:18Z",
+  "change_type": "Feature",
+  "summary": "Automations can start when the AI has triaged a ticket and use its category, priority, confidence and possible duplicate.",
+  "content_hash": "a66ead1fb3bbb1bb3c8e42fd52be7f4f2a930c2983a19b1257d2e1d9f5bba605"
+}

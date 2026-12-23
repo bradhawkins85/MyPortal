@@ -30,6 +30,7 @@
   {{ page_header_actions([
     {"label": "New scheduled automation", "type": "link", "href": "/admin/automations/create/scheduled"},
     {"label": "New event automation", "type": "link", "href": "/admin/automations/create/event"},
+    {"label": "Describe an automation", "type": "link", "href": "/admin/automations/create/event#automation-describe"},
     {"label": "Import event automation…", "type": "button", "attrs": {"data-automation-import-open": true, "aria-haspopup": "dialog", "aria-controls": "automation-import-modal"}},
     {"type": "section"},
     {"label": "Business hours", "type": "link", "href": "/admin/business-hours"}
@@ -95,7 +96,7 @@
                     <td data-label="Kind" data-column-key="kind">{{ automation.kind }}</td>
                     <td data-label="Schedule" data-column-key="schedule">
                       {% if automation.cron_expression %}
-                        {{ automation.cron_expression }}
+                        {{ automation.cron_expression }} <span class="text-muted">(UTC)</span>
                       {% elif automation.cadence %}
                         {{ automation.cadence }}
                       {% else %}
