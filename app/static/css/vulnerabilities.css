@@ -70,6 +70,21 @@
   outline-offset: 2px;
 }
 
+/* The actions menu sits beside the summary, in the card's top right corner. */
+.vuln-card--menu {
+  position: relative;
+}
+
+.vuln-card__menu {
+  position: absolute;
+  top: var(--space-gap-base);
+  right: var(--space-gap-roomy);
+}
+
+.vuln-card--menu .vuln-card__summary {
+  padding-right: calc(var(--space-gap-roomy) + 3.5rem);
+}
+
 .vuln-card__title {
   display: flex;
   flex-wrap: wrap;
@@ -98,7 +113,6 @@
   margin: 0;
 }
 
-.vuln-card__actions,
 .vuln-mapping__actions {
   display: flex;
   flex-wrap: wrap;
