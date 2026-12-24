@@ -1831,14 +1831,14 @@ async def list_ticket_categories(*, limit: int = 50) -> list[str]:
     return [str(row["category"]).strip() for row in rows if row.get("category")]
 
 async def count_time_entries(ticket_id: int) -> int:
-    """Count the number of time entries (replies with minutes_spent > 0) for a ticket."""
+    """Count a ticket's replies and call recordings with minutes_spent > 0."""
     row = await db.fetch_one(
         """
-        SELECT COUNT(*) AS count
-        FROM ticket_replies
-        WHERE ticket_id = %s AND minutes_spent IS NOT NULL AND minutes_spent > 0
+        SELECT
+            (SELECT COUNT(*) FROM ticket_replies WHERE ticket_id = %s AND minutes_spent > 0)
+            + (SELECT COUNT(*) FROM call_recordings WHERE linked_ticket_id = %s AND minutes_spent > 0) AS count
         """,
-        (ticket_id,),
+        (ticket_id, ticket_id),
     )
     return int(row["count"]) if row else 0
 
@@ -2667,6 +2667,11 @@ async def merge_tickets(
         if reply_ids:
             count = await move_replies_to_ticket(reply_ids, target_ticket_id)
             moved_count += count
+        # Call recordings are part of the conversation and can hold billable time.
+        await db.execute(
+            "UPDATE call_recordings SET linked_ticket_id = %s WHERE linked_ticket_id = %s",
+            (target_ticket_id, source_id),
+        )
 
     # Mark source tickets as merged into target
     placeholders = ", ".join(["%s"] * len(source_ticket_ids))

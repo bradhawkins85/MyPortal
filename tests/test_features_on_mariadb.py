@@ -187,4 +187,13 @@ def test_billable_call_time_is_totalled_and_invoiced_once(results: dict[str, Any
 def test_unbilling_time_entries_includes_calls(results: dict[str, Any]) -> None:
     assert results["call_unbill"]["unbilledTimeEntries"] == 3
     assert results["call_unbill"]["removedBilledTimeMarkers"] == 2
-    assert results["call_billable_left"] == 0
+    # The other company's calls stay billable.
+    assert results["call_billable_left"] == [0, 4]
+
+
+def test_merging_tickets_moves_their_calls(results: dict[str, Any]) -> None:
+    assert results["merge_time_entries"] == [2, 1]
+    assert results["merge_totals"] == {
+        "target": {"billable_minutes": 36, "non_billable_minutes": 0}, "sources": {},
+    }
+    assert results["merge_calls"] == 4

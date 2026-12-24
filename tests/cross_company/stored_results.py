@@ -300,8 +300,30 @@ async def _call_recording_time(checks: Checks) -> None:
         "UPDATE tickets SET status = 'probe-billable', xero_invoice_number = NULL WHERE id = %s", (ticket,)
     )
     await checks.note("call_invoice_repeat", invoice_generator.generate_invoice(COMPANY_A))
+    target = checks.add(add_ticket, (COMPANY_B, None))
+    sources = [checks.add(add_ticket, (COMPANY_B, None)) for _number in range(2)]
+    checks.add(
+        "INSERT INTO ticket_replies (ticket_id, author_id, body, minutes_spent, is_billable) VALUES (%s, %s, 'Work', 5, 1)",
+        (sources[0], USER),
+    )
+    for number, (linked, minutes) in enumerate([(target, 1), (sources[0], 10), (sources[1], 20), (sources[1], None)]):
+        checks.add(
+            "INSERT INTO call_recordings (file_path, file_name, call_date, linked_ticket_id, minutes_spent, is_billable) "
+            "VALUES ('/calls', %s, '2026-01-02', %s, %s, 1)", (f"merge-{number}.wav", linked, minutes),
+        )
+    checks.answers["merge_time_entries"] = [await tickets.count_time_entries(source) for source in sources]
+    await tickets.merge_tickets([target, *sources], target)
+    totals = await tickets.get_time_totals_by_ticket_ids([target, *sources])
+    checks.answers["merge_totals"] = {"target": totals.pop(target), "sources": totals}
+    checks.answers["merge_calls"] = checks.one("SELECT COUNT(*) FROM call_recordings WHERE linked_ticket_id = %s", (target,))
     await checks.note("call_unbill", unbill_time_entries.unbill_time_entries(COMPANY_A))
-    checks.answers["call_billable_left"] = checks.one("SELECT COUNT(*) FROM call_recordings WHERE is_billable = 1")
+    checks.answers["call_billable_left"] = [
+        checks.one(
+            "SELECT COUNT(*) FROM call_recordings cr JOIN tickets t ON t.id = cr.linked_ticket_id "
+            "WHERE cr.is_billable = 1 AND t.company_id = %s", (company,),
+        )
+        for company in (COMPANY_A, COMPANY_B)
+    ]
 
 
 async def _main(report: Path) -> None:

@@ -46,7 +46,7 @@ Splits a ticket by moving selected replies to a new ticket. The new ticket will 
 
 **POST** `/api/tickets/merge`
 
-Merges multiple tickets into a single target ticket. All replies and time entries are moved to the target ticket, and source tickets are marked as closed and merged.
+Merges multiple tickets into a single target ticket. All replies, call recordings and time entries are moved to the target ticket, and source tickets are marked as closed and merged.
 
 **Request Body:**
 ```json

@@ -3228,7 +3228,7 @@ async def merge_tickets(
 ) -> TicketMergeResponse:
     """
     Merge multiple tickets into one target ticket.
-    All replies and time entries are moved to the target ticket.
+    All replies, call recordings and time entries are moved to the target ticket.
     Source tickets are marked as closed and merged.
     Requires helpdesk technician permission.
     """
