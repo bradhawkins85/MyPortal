@@ -1,0 +1,7 @@
+{
+  "guid": "4c2f6571-6120-4f4f-964b-e798738695bf",
+  "occurred_at": "2026-12-23T23:32Z",
+  "change_type": "Feature",
+  "summary": "Out-of-office replies can be scheduled for later: line up any number of replies per person and MyPortal sets each one in Microsoft 365 when it starts, leaving the current reply running until then.",
+  "content_hash": "70bcb70d18b71aab04e132b673b8345aa1829a9aae8fb76c1b3812a6d9e5484d"
+}

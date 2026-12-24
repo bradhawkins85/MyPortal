@@ -2125,10 +2125,15 @@ async def test_run_offboarding_step_sets_forwarding_via_exchange_not_graph(
     )
     graph_patch = AsyncMock(return_value={})
     monkeypatch.setattr(workflows, "_graph_patch", graph_patch)
+    # Failing to clear queued replies must not stop the offboarding.
+    cancel_scheduled = AsyncMock(side_effect=RuntimeError("database down"))
+    monkeypatch.setattr(
+        workflows.m365_oof_schedules, "cancel_for_mailboxes", cancel_scheduled
+    )
 
     result = await workflows._run_offboarding_step(
         company_id=9,
-        staff={"id": 704, "email": "offboard.user@example.com"},
+        staff={"id": 704, "email": "staff.record@example.com"},
         policy_config={},
         step_config={
             "disable_sign_in": False,
@@ -2142,6 +2147,9 @@ async def test_run_offboarding_step_sets_forwarding_via_exchange_not_graph(
 
     forwarding_mock.assert_awaited_once_with(
         9, "offboard.user@example.com", "manager@example.com", object_id="user-2"
+    )
+    cancel_scheduled.assert_awaited_once_with(
+        9, ["offboard.user@example.com", "staff.record@example.com"]
     )
     graph_patch.assert_awaited_once()
     patch_body = graph_patch.await_args.args[2]

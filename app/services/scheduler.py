@@ -512,6 +512,9 @@ class SchedulerService:
             self._add_shared_interval_job(self._run_service_status_ai_lookup, "service-status-ai-lookup", seconds=60)
         if not self._scheduler.get_job("ticket-shipment-watch-runner"):
             self._add_shared_interval_job(self._run_ticket_shipment_watch_runner, "ticket-shipment-watch-runner", seconds=60)
+        # Send scheduled out-of-office replies to Microsoft 365 as each one starts.
+        if not self._scheduler.get_job("m365-out-of-office"):
+            self._add_shared_interval_job(self._run_m365_out_of_office, "m365-out-of-office", seconds=60)
         # Run M365 credential renewal check daily at 03:00
         if not self._scheduler.get_job("m365-credential-renewal"):
             self._scheduler.add_job(
@@ -1038,6 +1041,20 @@ class SchedulerService:
                     log_info("Ticket shipment watch runner completed", **result)
             except Exception as exc:  # pragma: no cover - defensive logging
                 log_error("Ticket shipment watch runner failed", error=str(exc))
+
+    async def _run_m365_out_of_office(self) -> None:
+        """Send due scheduled out-of-office replies with a distributed lock."""
+        from app.services import m365_oof_schedules
+
+        async with db.acquire_lock("m365_out_of_office", timeout=1) as lock_acquired:
+            if not lock_acquired:
+                return
+            try:
+                result = await m365_oof_schedules.process_due()
+                if any(result.values()):
+                    log_info("Scheduled out-of-office replies processed", **result)
+            except Exception as exc:  # pragma: no cover - defensive logging
+                log_error("Scheduled out-of-office replies failed", error=str(exc))
 
     async def _run_subscription_renewals(self) -> None:
         """Run subscription renewal reminders and invoicing with a distributed lock."""

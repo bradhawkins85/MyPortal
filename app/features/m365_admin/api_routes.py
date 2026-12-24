@@ -8,10 +8,16 @@ from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.database import require_database
 from app.repositories import m365_spam_purge as purge_repo
 from app.schemas.m365_spam_purge import SpamPurgeRequestCreate, SpamPurgeRequestResponse
-from app.schemas.m365_out_of_office import OutOfOfficeCreate, OutOfOfficeDisable, OutOfOfficeResult
+from app.schemas.m365_out_of_office import (
+    OutOfOfficeCreate,
+    OutOfOfficeDisable,
+    OutOfOfficeResult,
+    OutOfOfficeSchedule,
+)
 from app.security.session import session_manager
 from app.services import m365 as m365_service
 from app.services import m365_spam_purge as purge_service
+from app.services import m365_oof_schedules as schedule_service
 from app.services import m365_out_of_office as oof_service
 
 
@@ -89,6 +95,95 @@ async def disable_out_of_office(payload: OutOfOfficeDisable, request: Request, u
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except m365_service.M365Error as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@oof_router.get(
+    "/scheduled", response_model=list[OutOfOfficeSchedule],
+    summary="List replies MyPortal will send to Microsoft 365 later",
+)
+async def list_scheduled_replies(request: Request, user: dict = Depends(get_current_user)):
+    """Includes replies with people who could not be updated and need attention."""
+    await _require_oof_access(request, user)
+    return await schedule_service.list_schedules(await _company_id(request))
+
+
+@oof_router.post(
+    "/scheduled", response_model=OutOfOfficeSchedule, status_code=status.HTTP_201_CREATED,
+    summary="Schedule a reply for later",
+)
+async def create_scheduled_reply(
+    payload: OutOfOfficeCreate, request: Request, user: dict = Depends(get_current_user)
+):
+    """Keep a reply in MyPortal and set it in Microsoft 365 when it starts.
+
+    Until then each mailbox keeps the reply it has. When it starts it replaces
+    that reply, and when it ends automatic replies stay off.
+    """
+    await _require_oof_access(request, user, write=True)
+    try:
+        return await schedule_service.create_schedule(
+            await _company_id(request), int(user["id"]), payload, request=request
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@oof_router.get("/scheduled/{schedule_id}", response_model=OutOfOfficeSchedule, summary="Get a scheduled reply")
+async def get_scheduled_reply(schedule_id: int, request: Request, user: dict = Depends(get_current_user)):
+    await _require_oof_access(request, user)
+    try:
+        return await schedule_service.get_schedule(await _company_id(request), schedule_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Scheduled reply not found") from exc
+
+
+@oof_router.put(
+    "/scheduled/{schedule_id}", response_model=OutOfOfficeSchedule,
+    summary="Change a scheduled reply before it starts",
+)
+async def update_scheduled_reply(
+    schedule_id: int, payload: OutOfOfficeCreate, request: Request, user: dict = Depends(get_current_user)
+):
+    await _require_oof_access(request, user, write=True)
+    try:
+        return await schedule_service.update_schedule(
+            await _company_id(request), int(user["id"]), schedule_id, payload, request=request
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Scheduled reply not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@oof_router.delete(
+    "/scheduled/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Cancel a scheduled reply"
+)
+async def cancel_scheduled_reply(schedule_id: int, request: Request, user: dict = Depends(get_current_user)):
+    """Stops the parts not yet sent; people who already have the reply keep it."""
+    await _require_oof_access(request, user, write=True)
+    try:
+        await schedule_service.cancel_schedule(
+            await _company_id(request), int(user["id"]), schedule_id, request=request
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Scheduled reply not found") from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@oof_router.post(
+    "/scheduled/{schedule_id}/retry", response_model=OutOfOfficeSchedule,
+    summary="Try again for people who could not be updated",
+)
+async def retry_scheduled_reply(schedule_id: int, request: Request, user: dict = Depends(get_current_user)):
+    await _require_oof_access(request, user, write=True)
+    try:
+        return await schedule_service.retry_schedule(
+            await _company_id(request), int(user["id"]), schedule_id, request=request
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Scheduled reply not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/requests", response_model=list[SpamPurgeRequestResponse])

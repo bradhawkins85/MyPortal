@@ -184,6 +184,18 @@
       showAll.addEventListener('change', applyFilter);
     }
 
+    const schedules = (data.schedules || []).map((item) => ({
+      ...item, startDate: new Date(item.start), endDate: new Date(item.end),
+    }));
+    document.querySelectorAll('[data-oof-schedule-cancel]').forEach((node) => {
+      node.addEventListener('submit', (event) => {
+        if (node.dataset.oofScheduleCancel !== 'dismiss'
+          && !window.confirm('Cancel this scheduled reply? Anyone it has not been set for keeps their current reply.')) {
+          event.preventDefault();
+        }
+      });
+    });
+
     const modal = document.getElementById('oof-modal');
     if (!data.canWrite || !modal) {
       return;
@@ -237,6 +249,10 @@
     const endOut = modal.querySelector('[data-oof-out="end"]');
     const internal = modal.querySelector('[data-oof-internal]');
     const counter = modal.querySelector('[data-oof-counter]');
+    const modeInputs = Array.from(modal.querySelectorAll('[data-oof-mode]'));
+    const scheduleId = modal.querySelector('[data-oof-schedule-id]');
+    const notes = modal.querySelector('[data-oof-notes]');
+    const presets = Array.from(modal.querySelectorAll('[data-oof-preset]'));
     const audienceInputs = Array.from(modal.querySelectorAll('[data-oof-audience]'));
     const externalWrap = modal.querySelector('[data-oof-external-wrap]');
     const same = modal.querySelector('[data-oof-same]');
@@ -265,6 +281,21 @@
       const checked = audienceInputs.find((input) => input.checked);
       return checked ? checked.value : 'none';
     }
+    function isLater() {
+      return modeInputs.some((input) => input.checked && input.value === 'later');
+    }
+    // The reply Microsoft 365 holds for a mailbox, unless it is off or over.
+    function currentReply(mailbox) {
+      const record = byMailbox.get(normalize(mailbox));
+      const setting = record && record.setting;
+      if (!setting || !setting.status || setting.status === 'disabled') {
+        return null;
+      }
+      const always = setting.status === 'alwaysEnabled';
+      const start = always ? null : graphDate(setting.scheduledStartDateTime);
+      const end = always ? null : graphDate(setting.scheduledEndDateTime);
+      return end && end <= new Date() ? null : { start, end };
+    }
     function setError(name, message) {
       if (errors[name]) {
         errors[name].textContent = message || '';
@@ -272,7 +303,7 @@
       }
     }
     function serialize() {
-      return JSON.stringify([selectedMailboxes(), startInput.value, endInput.value, internal.value, external.value, same.checked, audience()]);
+      return JSON.stringify([selectedMailboxes(), startInput.value, endInput.value, internal.value, external.value, same.checked, audience(), isLater()]);
     }
 
     function nameFor(mailbox) {
@@ -305,11 +336,57 @@
         const hours = Math.round((end - start) / 36e5);
         const length = hours >= 48 ? `${Math.round(hours / 24)} days` : `${hours} hour${hours === 1 ? '' : 's'}`;
         rangeNote.textContent = end > start
-          ? `${formatWhen(start)} → ${formatWhen(end)} (${length}, ${timezone}). Saved to Microsoft 365 as ${start.toISOString().slice(0, 16).replace('T', ' ')} → ${end.toISOString().slice(0, 16).replace('T', ' ')} UTC.`
+          ? `${formatWhen(start)} → ${formatWhen(end)} (${length}, ${timezone}).`
           : '';
       } else {
         rangeNote.textContent = `Times are in ${timezone}.`;
       }
+    }
+
+    function people(mailboxes) {
+      return mailboxes.length > 2
+        ? `${mailboxes.length} of these people`
+        : mailboxes.map(nameFor).join(' and ');
+    }
+
+    // Say what this reply does to replies that are running or already lined up.
+    function renderNotes() {
+      const chosen = selectedMailboxes();
+      const start = fromLocalInput(startInput.value);
+      const end = fromLocalInput(endInput.value);
+      const later = isLater();
+      const messages = [];
+      const current = chosen.map((mailbox) => ({ mailbox, reply: currentReply(mailbox) })).filter((item) => item.reply);
+      if (start && end && end > start) {
+        if (later) {
+          const cut = current.filter(({ reply }) => (!reply.start || reply.start < start) && (!reply.end || reply.end > start));
+          if (cut.length) {
+            messages.push(`Takes over from the current reply for ${people(cut.map((item) => item.mailbox))}. When this one ends, replies stay off.`);
+          }
+        } else {
+          const lost = current.filter(({ reply }) => start > new Date() && (!reply.start || Math.abs(reply.start - start) >= 60000));
+          if (lost.length) {
+            messages.push(`This removes the current reply for ${people(lost.map((item) => item.mailbox))} as soon as you save, before this one starts. Choose “Schedule for later” to keep it running until then.`);
+          }
+        }
+        schedules.forEach((item) => {
+          const shared = chosen.filter((mailbox) => item.waiting.includes(normalize(mailbox)));
+          if (String(item.id) === scheduleId.value || !shared.length || item.startDate >= end || item.endDate <= start) {
+            return;
+          }
+          messages.push(item.startDate < start || (item.startDate - start === 0 && later)
+            ? `Takes over from the reply scheduled for ${formatWhen(item.startDate)} for ${people(shared)}.`
+            : `Another scheduled reply takes over for ${people(shared)} on ${formatWhen(item.startDate)}.`);
+        });
+      }
+      notes.textContent = '';
+      messages.forEach((text) => notes.append(el('li', { text })));
+      notes.hidden = !messages.length;
+    }
+
+    function latestCurrentEnd() {
+      const ends = selectedMailboxes().map(currentReply).filter((reply) => reply && reply.end).map((reply) => reply.end);
+      return ends.length ? new Date(Math.max(...ends)) : null;
     }
 
     function renderPreview() {
@@ -342,13 +419,28 @@
       });
     }
 
+    function renderMode() {
+      const later = isLater();
+      modeInputs.forEach((input) => input.closest('.scf-choice').classList.toggle('is-selected', input.checked));
+      disableButton.hidden = later;
+      modal.querySelector('[data-oof-off-help]').hidden = later;
+      saveButton.textContent = later ? (scheduleId.value ? 'Save changes' : 'Schedule reply') : 'Set reply';
+      // A scheduled reply cannot start this minute, so only offer dates that can.
+      presets.forEach((button) => {
+        const preset = button.dataset.oofPreset;
+        button.hidden = preset === 'after' ? !later || !latestCurrentEnd() : later && preset !== 'tomorrow';
+      });
+    }
+
     function refresh() {
       audienceInputs.forEach((input) => input.closest('.scf-choice').classList.toggle('is-selected', input.checked));
       externalWrap.hidden = audience() === 'none';
       externalField.hidden = same.checked;
       counter.textContent = `${internal.value.length} / ${MAX_MESSAGE}`;
       renderWho();
+      renderMode();
       renderRange();
+      renderNotes();
       renderPreview();
       if (form.dataset.submitted === 'true') {
         validate('schedule');
@@ -357,7 +449,7 @@
 
     [startInput, endInput, internal, external].forEach((input) => input.addEventListener('input', refresh));
     [startInput, endInput].forEach((input) => input.addEventListener('change', refresh));
-    audienceInputs.concat([same]).forEach((input) => input.addEventListener('change', refresh));
+    audienceInputs.concat(modeInputs, [same]).forEach((input) => input.addEventListener('change', refresh));
     mailboxInputs.forEach((input) => input.addEventListener('change', refresh));
 
     whoToggle.addEventListener('click', () => {
@@ -381,7 +473,7 @@
       endInput.value = toLocalInput(end);
       refresh();
     }
-    modal.querySelectorAll('[data-oof-preset]').forEach((button) => {
+    presets.forEach((button) => {
       button.addEventListener('click', () => {
         const base = new Date();
         base.setSeconds(0, 0);
@@ -396,7 +488,10 @@
           return copy;
         };
         const preset = button.dataset.oofPreset;
-        if (preset === 'today') {
+        if (preset === 'after') {
+          const start = latestCurrentEnd();
+          setRange(start, at(addDays(start, 8), 0));
+        } else if (preset === 'today') {
           setRange(base, at(addDays(base, 1), 0));
         } else if (preset === 'tomorrow') {
           setRange(at(addDays(base, 1), 0), at(addDays(base, 2), 0));
@@ -427,6 +522,9 @@
       } else if (end <= start) {
         setError('when', 'The end must be after the start.');
         problems.push(endInput);
+      } else if (isLater() && start <= new Date()) {
+        setError('when', 'Choose a start time in the future, or choose “Set now”.');
+        problems.push(startInput);
       }
       if (!internal.value.trim()) {
         setError('internal', 'Write the reply colleagues will get.');
@@ -439,7 +537,10 @@
       return problems;
     }
 
-    function load(mailboxes, setting) {
+    function load(mailboxes, setting, options) {
+      const { mode = 'now', id = '' } = options || {};
+      modeInputs.forEach((input) => { input.checked = input.value === mode; });
+      scheduleId.value = id;
       mailboxInputs.forEach((input) => {
         input.checked = mailboxes.some((mailbox) => normalize(mailbox) === normalize(input.value));
       });
@@ -458,10 +559,13 @@
       audienceInputs.forEach((input) => { input.checked = input.value === aud; });
       same.checked = !setting || !external.value.trim() || external.value.trim() === internal.value.trim();
       const status = setting && setting.status;
-      title.textContent = mailboxes.length === 1 && status && status !== 'disabled' ? 'Edit automatic reply' : 'Set automatic reply';
+      if (mode === 'later') {
+        title.textContent = id ? 'Edit scheduled reply' : 'Schedule a reply';
+      } else {
+        title.textContent = mailboxes.length === 1 && status && status !== 'disabled' ? 'Edit automatic reply' : 'Set automatic reply';
+      }
       form.dataset.submitted = 'false';
       saveButton.disabled = false;
-      saveButton.textContent = 'Save schedule';
       refresh();
     }
 
@@ -519,9 +623,30 @@
 
     document.querySelectorAll('[data-oof-new]').forEach((button) => {
       button.addEventListener('click', () => {
-        load(selectedFromList(), null);
+        load(selectedFromList(), null, { mode: button.dataset.oofNew });
         open(button);
       });
+    });
+    function openSchedule(button, id, edit) {
+      const item = schedules.find((entry) => String(entry.id) === id);
+      if (!item) {
+        return;
+      }
+      load(item.mailboxes, {
+        status: 'scheduled',
+        externalAudience: item.audience,
+        internalReplyMessage: item.internal,
+        externalReplyMessage: item.same ? '' : item.external,
+        scheduledStartDateTime: edit ? { dateTime: item.start, timeZone: 'UTC' } : null,
+        scheduledEndDateTime: edit ? { dateTime: item.end, timeZone: 'UTC' } : null,
+      }, { mode: 'later', id: edit ? id : '' });
+      open(button);
+    }
+    document.querySelectorAll('[data-oof-schedule-edit]').forEach((button) => {
+      button.addEventListener('click', () => openSchedule(button, button.dataset.oofScheduleEdit, true));
+    });
+    document.querySelectorAll('[data-oof-schedule-duplicate]').forEach((button) => {
+      button.addEventListener('click', () => openSchedule(button, button.dataset.oofScheduleDuplicate, false));
     });
     root.querySelectorAll('[data-oof-edit]').forEach((button) => {
       button.addEventListener('click', () => {
@@ -535,13 +660,17 @@
         open(button);
       });
     });
+    function turnOffQuestion(mailboxes) {
+      const queued = schedules.some((item) => mailboxes.some((mailbox) => item.waiting.includes(normalize(mailbox)) && item.startDate > new Date()));
+      return `Turn off automatic replies for ${mailboxes.length} mailbox${mailboxes.length === 1 ? '' : 'es'}? Their saved messages are kept.${queued ? ' Upcoming scheduled replies will still start.' : ''}`;
+    }
     root.querySelector('[data-oof-bulk-set]').addEventListener('click', (event) => {
       load(selectedFromList(), null);
       open(event.currentTarget);
     });
     root.querySelector('[data-oof-bulk-off]').addEventListener('click', () => {
       const chosen = selectedFromList();
-      if (!chosen.length || !window.confirm(`Turn off automatic replies for ${chosen.length} mailbox${chosen.length === 1 ? '' : 'es'}? Their saved messages are kept.`)) {
+      if (!chosen.length || !window.confirm(turnOffQuestion(chosen))) {
         return;
       }
       load(chosen, null);
@@ -563,8 +692,7 @@
         return;
       }
       if (intent === 'disable') {
-        const count = selectedMailboxes().length;
-        if (form.dataset.confirmed !== 'true' && !window.confirm(`Turn off automatic replies for ${count} mailbox${count === 1 ? '' : 'es'}? Their saved messages are kept.`)) {
+        if (form.dataset.confirmed !== 'true' && !window.confirm(turnOffQuestion(selectedMailboxes()))) {
           event.preventDefault();
           return;
         }
