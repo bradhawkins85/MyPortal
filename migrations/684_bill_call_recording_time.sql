@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 683: record call recording time as billed.
+-- Migration 684: record call recording time as billed.
 --
 -- Billed time could only point at a ticket reply, so billable time on a call
 -- recording was never invoiced. A billed entry can now point at a recording
