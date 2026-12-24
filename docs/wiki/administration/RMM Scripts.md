@@ -1021,6 +1021,20 @@ the device's **Actions** menu on **Assets**:
   the corner of the page follows the session until it opens.
 - **RMM agent and install history**: the device's Scripts card.
 
+### Finding devices by agent status
+
+Open the funnel in the **RMM agent** heading on **Assets** and tick one or more of:
+
+| Choice | Meaning |
+| --- | --- |
+| Online | The agent is connected now. |
+| Stale | The agent is installed but has not connected for over 14 days. |
+| Offline | The agent is installed but not connected, and was seen in the last 14 days. |
+| Not installed | The device has no RMM agent. |
+
+Every column heading has a filter. They apply to all assets, not only the page shown, and the
+filters in use are listed above the table with a button to remove each one.
+
 ### Bulk actions on the Assets list
 
 Super admins and technicians (helpdesk technicians with write access to assets) get a

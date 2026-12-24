@@ -368,6 +368,10 @@
       this.ownsColumnFilters = !table.hasAttribute('data-ticket-status-options');
       // The server filters and sorts these, across pages the browser never sees.
       this.serverSide = table.hasAttribute('data-table-server-side');
+      // A server-side table can name the form field its column filters are sent in.
+      this.serverFilterInput = this.serverSide
+        ? document.getElementById(table.getAttribute('data-table-server-filters') || '')
+        : null;
       this.persistedFilterState = this.serverSide ? {} : this.loadPersistedFilterState();
       this.page = 0;
       this.pageSize = 0;
@@ -427,7 +431,15 @@
         }
       }
 
-      this.restorePersistedFilters();
+      if (this.serverFilterInput) {
+        this.columnFilters = this.readServerColumnFilters();
+        // A page kept by the browser would come back showing the filter that left it.
+        window.addEventListener('pageshow', (event) => {
+          if (event.persisted) window.location.reload();
+        });
+      } else {
+        this.restorePersistedFilters();
+      }
       this.setupColumnFilters();
       this.updateFilterState();
       if (this.paginationElement) {
@@ -605,9 +617,35 @@
       }
     }
 
+    /** The filters the server applied, as it wrote them into the form field. */
+    readServerColumnFilters() {
+      try {
+        const filters = JSON.parse(this.serverFilterInput.value || '{}');
+        return filters && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
+      } catch (error) {
+        return {};
+      }
+    }
+
+    /** Apply the column filters: here, or by asking the server for the first matching page. */
+    commitColumnFilters() {
+      if (this.serverFilterInput) {
+        const submitted = Object.keys(this.columnFilters).length ? JSON.stringify(this.columnFilters) : '';
+        if (submitted !== this.serverFilterInput.value) {
+          this.serverFilterInput.value = submitted;
+          this.serverFilterInput.form.submit();
+        }
+        return;
+      }
+      this.page = 0;
+      this.updateFilterState();
+      this.persistFilterState();
+      this.render();
+    }
+
     /** Add the ticket-list filter popover to each usable column. */
     setupColumnFilters() {
-      if (!this.table || !this.table.tHead || this.serverSide || this.table.hasAttribute('data-table-column-filters-disabled')) {
+      if (!this.table || !this.table.tHead || (this.serverSide && !this.serverFilterInput) || this.table.hasAttribute('data-table-column-filters-disabled')) {
         return;
       }
       // The ticket workspace owns richer saved-view filters and builds these menus itself.
@@ -622,7 +660,7 @@
         if (header.matches('.table__actions, .table__select, [data-column-filter-disabled]') || header.querySelector('input, button')) {
           return;
         }
-        const label = (header.textContent || '').trim();
+        const label = (header.getAttribute('data-filter-label') || header.textContent || '').trim();
         if (!label) {
           return;
         }
@@ -644,7 +682,9 @@
         wrapper.dataset.tableColumnFilterMenu = key;
         const labelNode = document.createElement('span');
         labelNode.className = 'table-column-filter__label';
-        labelNode.textContent = label;
+        // Keep the link a server-side heading sorts with.
+        if (this.serverSide) labelNode.append(...header.childNodes);
+        else labelNode.textContent = label;
         const toggle = document.createElement('button');
         toggle.type = 'button';
         toggle.className = 'table-column-filter__toggle';
@@ -679,7 +719,8 @@
         optionsList.className = 'table-column-filter__options';
         // data-filter-values fixes the choices (a JSON list of labels, in order);
         // otherwise they are the distinct values in the column.
-        const fixedValues = type === 'multi' ? parseFilterValues(header.getAttribute('data-filter-values')) : null;
+        // A server-side table must list them, as its rows are only one page.
+        const fixedValues = parseFilterValues(header.getAttribute('data-filter-values')) || (this.serverSide ? [] : null);
         const optionValues = type !== 'multi' ? []
           : fixedValues || Array.from(new Set(Array.from(this.table.tBodies).flatMap((tbody) => (
             Array.from(tbody.rows).map((row) => (row.cells[index]?.textContent || '').trim()).filter(Boolean)
@@ -752,10 +793,7 @@
           if (isPresenceOperator(operator.value)) {
             this.columnFilters[key] = { type, operator: operator.value };
             wrapper.classList.add('table-column-filter--active');
-            this.page = 0;
-            this.updateFilterState();
-            this.persistFilterState();
-            this.render();
+            this.commitColumnFilters();
             close();
             return;
           }
@@ -764,21 +802,19 @@
             if (values.length) this.columnFilters[key] = { type, operator: 'any_of', values };
             else delete this.columnFilters[key];
             wrapper.classList.toggle('table-column-filter--active', values.length > 0);
-            this.page = 0;
-            this.updateFilterState();
-            this.persistFilterState();
-            this.render();
+            this.commitColumnFilters();
             close();
             return;
           }
           const value = valueInput.value.trim();
           if (value) this.columnFilters[key] = { type, operator: operator.value, value };
           else delete this.columnFilters[key];
+          // The server matches days as this viewer sees them.
+          if (value && type === 'date' && this.serverSide) {
+            this.columnFilters[key].tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          }
           wrapper.classList.toggle('table-column-filter--active', Boolean(value));
-          this.page = 0;
-          this.updateFilterState();
-          this.persistFilterState();
-          this.render();
+          this.commitColumnFilters();
           close();
         });
         // Reset this menu's controls; the active filter bar uses it too.
@@ -818,10 +854,7 @@
         });
         delete this.columnFilters[key];
       });
-      this.page = 0;
-      this.updateFilterState();
-      this.persistFilterState();
-      this.render();
+      this.commitColumnFilters();
     }
 
     clearAllColumnFilters() {
@@ -846,7 +879,7 @@
         .map(([key, filter]) => {
           const header = this.getColumnHeader(key);
           const labelNode = header ? header.querySelector('.table-column-filter__label') : null;
-          const label = ((labelNode || header)?.textContent || '').trim() || key;
+          const label = (header?.getAttribute('data-filter-label') || (labelNode || header)?.textContent || '').trim() || key;
           return {
             key,
             label,
@@ -921,7 +954,7 @@
     }
 
     updateFilterState() {
-      if (!this.rows.length) {
+      if (!this.rows.length || this.serverFilterInput) {
         return;
       }
       const term = this.filterTerm;
