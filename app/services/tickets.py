@@ -3453,7 +3453,7 @@ async def merge_tickets(
 ) -> tuple[TicketRecord | None, list[int], int]:
     """
     Merge multiple tickets into a target ticket.
-    All replies and time entries are moved to the target ticket.
+    All replies, call recordings and time entries are moved to the target ticket.
     Source tickets are marked as closed and merged.
     """
     if len(ticket_ids) < 2:

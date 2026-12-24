@@ -2192,7 +2192,7 @@ async def sync_billable_tickets(
             continue
             
         unbilled_reply_ids = await billed_time_repo.get_unbilled_reply_ids(ticket_id)
-        if unbilled_reply_ids:
+        if unbilled_reply_ids or await billed_time_repo.list_unbilled_call_recordings(ticket_id):
             billable_tickets.append(ticket)
     
     # Time on fixed-fee project tasks is billed by milestone, never as ticket time.
@@ -2217,11 +2217,16 @@ async def sync_billable_tickets(
                 return t
         return await tickets_repo.get_ticket(ticket_id)
     
+    # The recordings on the invoice, so a call added meanwhile is not marked billed.
+    invoiced_recordings: dict[int, list[dict[str, Any]]] = {}
+
     async def fetch_replies(ticket_id: int):
-        # Only return unbilled replies
+        # Only return unbilled time, from replies and call recordings
         unbilled_ids = await billed_time_repo.get_unbilled_reply_ids(ticket_id)
         all_replies = await tickets_repo.list_replies(ticket_id, include_internal=True)
-        return [r for r in all_replies if r.get("id") in unbilled_ids]
+        recordings = await billed_time_repo.list_unbilled_call_recordings(ticket_id)
+        invoiced_recordings[ticket_id] = recordings
+        return [r for r in all_replies if r.get("id") in unbilled_ids] + recordings
     
     async def fetch_company(cid: int):
         return await company_repo.get_company_by_id(cid)
@@ -2467,6 +2472,24 @@ async def sync_billable_tickets(
                             error=str(entry_exc),
                         )
                 
+                for recording in invoiced_recordings.get(ticket_id, []):
+                    try:
+                        await billed_time_repo.create_billed_time_entry(
+                            ticket_id=ticket_id,
+                            call_recording_id=recording["id"],
+                            xero_invoice_number=xero_invoice_number,
+                            minutes_billed=recording["minutes_spent"],
+                            labour_type_id=recording.get("labour_type_id"),
+                        )
+                        billed_count += 1
+                    except Exception as entry_exc:
+                        logger.error(
+                            "Failed to record billed time entry",
+                            ticket_id=ticket_id,
+                            call_recording_id=recording["id"],
+                            error=str(entry_exc),
+                        )
+
                 # Update ticket: mark as billed and move to the configured invoiced status.
                 invoiced_status = resolve_invoiced_ticket_status()
                 previous_status = await ticket_status_before_invoicing(ticket_id, invoiced_status)

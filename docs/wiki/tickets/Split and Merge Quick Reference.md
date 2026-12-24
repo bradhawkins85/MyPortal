@@ -85,7 +85,7 @@ curl -X POST "https://myportal.example.com/api/tickets/merge" \
 
 ### Notes
 - Tickets 124 and 125 will be closed and marked as merged into 123
-- All replies and time entries moved to ticket 123
+- All replies, call recordings and time entries moved to ticket 123
 - Future replies to 124 or 125 will be routed to 123
 
 ### Error Responses

@@ -10,19 +10,22 @@ from app.core.database import db
 async def create_billed_time_entry(
     *,
     ticket_id: int,
-    reply_id: int,
+    reply_id: int | None = None,
+    call_recording_id: int | None = None,
     xero_invoice_number: str,
     minutes_billed: int,
     labour_type_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Record a time entry as billed to prevent duplicate billing."""
+    """Record time on a reply or a call recording as billed to prevent duplicate billing."""
+    if (reply_id is None) == (call_recording_id is None):
+        raise ValueError("Provide either a reply or a call recording")
     entry_id = await db.execute_returning_lastrowid(
         """
         INSERT INTO ticket_billed_time_entries
-            (ticket_id, reply_id, xero_invoice_number, minutes_billed, labour_type_id)
-        VALUES (%s, %s, %s, %s, %s)
+            (ticket_id, reply_id, call_recording_id, xero_invoice_number, minutes_billed, labour_type_id)
+        VALUES (%s, %s, %s, %s, %s, %s)
         """,
-        (ticket_id, reply_id, xero_invoice_number, minutes_billed, labour_type_id),
+        (ticket_id, reply_id, call_recording_id, xero_invoice_number, minutes_billed, labour_type_id),
     )
     if entry_id:
         row = await db.fetch_one(
@@ -51,6 +54,35 @@ async def get_unbilled_reply_ids(ticket_id: int) -> set[int]:
         (ticket_id,),
     )
     return {int(row["id"]) for row in rows}
+
+
+async def list_unbilled_call_recordings(ticket_id: int) -> list[dict[str, Any]]:
+    """Return a ticket's billable call recording time that is not on an invoice yet.
+
+    An invoiced ticket accepts no more time, so its recordings are left out.
+    That also keeps calls on tickets invoiced before recordings were billed from
+    appearing on a new invoice. Un-billing the ticket makes them billable again.
+    """
+    rows = await db.fetch_all(
+        """
+        SELECT cr.id, cr.minutes_spent, cr.is_billable, cr.labour_type_id,
+               lt.name AS labour_type_name, lt.code AS labour_type_code, lt.rate AS labour_type_rate
+        FROM call_recordings cr
+        INNER JOIN tickets t ON t.id = cr.linked_ticket_id
+        LEFT JOIN ticket_labour_types lt ON lt.id = cr.labour_type_id
+        WHERE cr.linked_ticket_id = %s
+          AND cr.is_billable = 1
+          AND cr.minutes_spent > 0
+          AND COALESCE(TRIM(t.xero_invoice_number), '') = ''
+          AND NOT EXISTS (
+              SELECT 1 FROM ticket_billed_time_entries bte
+              WHERE bte.call_recording_id = cr.id
+          )
+        ORDER BY cr.call_date ASC, cr.id ASC
+        """,
+        (ticket_id,),
+    )
+    return [dict(row) for row in rows]
 
 
 async def mark_replies_billed(
@@ -177,5 +209,17 @@ async def delete_entries_for_replies(reply_ids: list[int]) -> int:
     placeholders = ", ".join(["%s"] * len(clean_ids))
     return await db.execute_rowcount(
         f"DELETE FROM ticket_billed_time_entries WHERE reply_id IN ({placeholders})",  # nosec B608
+        tuple(clean_ids),
+    )
+
+
+async def delete_entries_for_call_recordings(recording_ids: list[int]) -> int:
+    """Delete billed-time markers for the supplied call recordings and return affected rows."""
+    clean_ids = sorted({int(recording_id) for recording_id in recording_ids if recording_id})
+    if not clean_ids:
+        return 0
+    placeholders = ", ".join(["%s"] * len(clean_ids))
+    return await db.execute_rowcount(
+        f"DELETE FROM ticket_billed_time_entries WHERE call_recording_id IN ({placeholders})",  # nosec B608
         tuple(clean_ids),
     )

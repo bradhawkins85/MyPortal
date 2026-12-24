@@ -1,0 +1,7 @@
+{
+  "guid": "b936b2d7-2693-4cd0-a85a-21864e69226e",
+  "occurred_at": "2026-12-24T00:11Z",
+  "change_type": "Fix",
+  "summary": "Merging tickets now moves their call recordings to the ticket you keep, along with any billable time on them.",
+  "content_hash": "1f18b3d9a8036ddb466f7dc12541b7ff1bf06d0a173a9d4164e33d57541ba6c1"
+}

@@ -242,6 +242,9 @@ async def test_sync_company_uses_xero_item_rates(monkeypatch):
     monkeypatch.setattr(tickets_repo, "list_replies", fake_list_replies)
     monkeypatch.setattr(tickets_repo, "update_ticket", fake_update_ticket)
     monkeypatch.setattr(billed_time_repo, "get_unbilled_reply_ids", fake_get_unbilled_reply_ids)
+    monkeypatch.setattr(
+        billed_time_repo, "list_unbilled_call_recordings", AsyncMock(return_value=[])
+    )
     monkeypatch.setattr(billed_time_repo, "create_billed_time_entry", fake_create_billed_entry)
     monkeypatch.setattr(assets_repo, "count_active_assets", fake_count_assets)
     monkeypatch.setattr(assets_repo, "count_active_assets_by_type", fake_count_assets)

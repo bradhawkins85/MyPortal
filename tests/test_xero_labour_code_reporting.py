@@ -62,6 +62,7 @@ async def test_sync_billable_tickets_includes_labour_codes_in_success():
         mock_tickets_repo.update_ticket = AsyncMock()
         
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_billed_repo.create_billed_time_entry = AsyncMock()
         
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
@@ -145,6 +146,7 @@ async def test_sync_billable_tickets_includes_labour_codes_in_failure():
         ])
         
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
             "id": 1,
@@ -256,6 +258,7 @@ async def test_sync_company_includes_labour_codes_in_success():
         mock_tickets_repo.update_ticket = AsyncMock()
         
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_billed_repo.create_billed_time_entry = AsyncMock()
         
         # Mock fetch_xero_item_rates to return a rate

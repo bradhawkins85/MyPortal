@@ -332,6 +332,9 @@ async def generate_invoice(
         unbilled_reply_ids = await billed_time_repo.get_unbilled_reply_ids(ticket_id)
         if ticket_id in fixed_fee_ticket_ids:
             unbilled_reply_ids = set()
+            unbilled_recordings = []
+        else:
+            unbilled_recordings = await billed_time_repo.list_unbilled_call_recordings(ticket_id)
         unbilled_expenses = await expenses_repo.list_expenses(
             ticket_id, unbilled_only=True
         )
@@ -339,7 +342,7 @@ async def generate_invoice(
             (_to_decimal(expense.get("amount")) or Decimal("0"))
             for expense in unbilled_expenses
         )
-        if not unbilled_reply_ids and expense_total <= 0:
+        if not unbilled_reply_ids and not unbilled_recordings and expense_total <= 0:
             continue
 
         billable_tickets_found += 1
@@ -354,24 +357,27 @@ async def generate_invoice(
         labour_map: dict[tuple[str | None, str | None], dict[str, Any]] = {}
         billable_minutes = 0
         billed_replies: list[dict[str, Any]] = []
+        billed_recordings: list[dict[str, Any]] = []
 
-        for reply in unbilled_replies:
-            minutes = _coerce_minutes(reply.get("minutes_spent"))
+        time_entries = [(reply, billed_replies) for reply in unbilled_replies]
+        time_entries += [(recording, billed_recordings) for recording in unbilled_recordings]
+        for entry, billed_entries in time_entries:
+            minutes = _coerce_minutes(entry.get("minutes_spent"))
             if minutes <= 0:
                 continue
-            if not reply.get("is_billable"):
+            if not entry.get("is_billable"):
                 continue
             billable_minutes += minutes
-            billed_replies.append(
+            billed_entries.append(
                 {
-                    "id": int(reply["id"]),
+                    "id": int(entry["id"]),
                     "minutes": minutes,
-                    "labour_type_id": reply.get("labour_type_id"),
+                    "labour_type_id": entry.get("labour_type_id"),
                 }
             )
-            labour_code = str(reply.get("labour_type_code") or "").strip() or None
-            labour_name = str(reply.get("labour_type_name") or "").strip() or None
-            labour_rate = reply.get("labour_type_rate")
+            labour_code = str(entry.get("labour_type_code") or "").strip() or None
+            labour_name = str(entry.get("labour_type_name") or "").strip() or None
+            labour_rate = entry.get("labour_type_rate")
             key = (labour_code, labour_name)
             bucket = labour_map.get(key)
             if not bucket:
@@ -430,6 +436,7 @@ async def generate_invoice(
                 # reply added or edited while the invoice is being saved must
                 # not be marked as billed without appearing on an invoice line.
                 "billed_replies": billed_replies,
+                "billed_call_recordings": billed_recordings,
                 "expense_ids": [
                     int(expense["id"])
                     for expense in unbilled_expenses
@@ -606,24 +613,28 @@ async def generate_invoice(
         if not ticket_id:
             continue
 
-        for reply in ticket_ctx.get("billed_replies") or []:
-            reply_id = reply["id"]
-            minutes = reply["minutes"]
-            labour_type_id = reply.get("labour_type_id")
+        billed_entries = [
+            ({"reply_id": entry["id"]}, entry)
+            for entry in ticket_ctx.get("billed_replies") or []
+        ] + [
+            ({"call_recording_id": entry["id"]}, entry)
+            for entry in ticket_ctx.get("billed_call_recordings") or []
+        ]
+        for source, entry in billed_entries:
             try:
                 await billed_time_repo.create_billed_time_entry(
                     ticket_id=ticket_id,
-                    reply_id=reply_id,
+                    **source,
                     xero_invoice_number=invoice_number,
-                    minutes_billed=minutes,
-                    labour_type_id=labour_type_id,
+                    minutes_billed=entry["minutes"],
+                    labour_type_id=entry.get("labour_type_id"),
                 )
                 billed_count += 1
             except Exception as exc:
                 logger.error(
                     "Failed to record billed time entry",
                     ticket_id=ticket_id,
-                    reply_id=reply_id,
+                    **source,
                     error=str(exc),
                 )
 

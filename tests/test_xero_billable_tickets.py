@@ -34,6 +34,7 @@ async def test_sync_billable_tickets_filters_by_status():
 
         mock_tickets_repo.list_tickets = AsyncMock(return_value=tickets)
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
             "id": 1,
             "name": "Test Company",
@@ -89,6 +90,7 @@ async def test_sync_billable_tickets_accepts_string_statuses():
             {"id": 10, "minutes_spent": 60, "is_billable": True, "labour_type_id": None},
         ])
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_billed_repo.create_billed_time_entry = AsyncMock()
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
             "id": 1,
@@ -136,6 +138,7 @@ async def test_sync_billable_tickets_skips_without_unbilled_time():
         mock_tickets_repo.list_tickets = AsyncMock(return_value=tickets)
         # No unbilled reply IDs
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=set())
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         
         result = await xero_service.sync_billable_tickets(
             company_id=1,
@@ -322,6 +325,7 @@ async def test_sync_billable_tickets_closes_tickets_after_invoicing():
         mock_tickets_repo.update_ticket = AsyncMock()
         
         mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=unbilled_reply_ids)
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[])
         mock_billed_repo.create_billed_time_entry = AsyncMock()
         
         mock_company_repo.get_company_by_id = AsyncMock(return_value={
@@ -382,3 +386,57 @@ def test_resolve_invoiced_ticket_status_uses_env_override(monkeypatch):
     monkeypatch.setenv("TICKET_INVOICED_STATUS", "Billing Complete")
 
     assert xero_service.resolve_invoiced_ticket_status() == "billing_complete"
+
+
+@pytest.mark.anyio("asyncio")
+async def test_sync_billable_tickets_bills_call_recordings():
+    """A ticket whose only billable time is on a call is invoiced, and the call is marked billed."""
+    ticket = {"id": 1, "status": "resolved", "company_id": 1, "subject": "Phone support"}
+    call = {
+        "id": 10, "minutes_spent": 25, "is_billable": 1, "labour_type_id": 3,
+        "labour_type_name": "Remote", "labour_type_code": "REMOTE", "labour_type_rate": "2.00",
+    }
+    response = MagicMock(status_code=200, headers={}, text=json.dumps({"Invoices": [{"InvoiceNumber": "INV-7"}]}))
+
+    with patch("app.services.xero.tickets_repo") as mock_tickets_repo, \
+         patch("app.services.xero.billed_time_repo") as mock_billed_repo, \
+         patch("app.services.xero.company_repo") as mock_company_repo, \
+         patch("app.services.xero.webhook_monitor") as mock_webhook, \
+         patch("app.services.xero.resolve_ticket_requester", AsyncMock(return_value=("", ""))), \
+         patch("app.services.project_billing.fixed_fee_ticket_ids", AsyncMock(return_value=set())), \
+         patch("app.services.tickets.emit_ticket_closed_event", AsyncMock()), \
+         patch("app.services.xero.httpx.AsyncClient") as mock_client:
+        mock_tickets_repo.list_tickets = AsyncMock(return_value=[ticket])
+        mock_tickets_repo.get_ticket = AsyncMock(return_value=ticket)
+        # The reply shares the call's id but is not billable time.
+        mock_tickets_repo.list_replies = AsyncMock(return_value=[{"id": 10, "minutes_spent": None}])
+        mock_tickets_repo.update_ticket = AsyncMock()
+        mock_billed_repo.get_unbilled_reply_ids = AsyncMock(return_value=set())
+        mock_billed_repo.list_unbilled_call_recordings = AsyncMock(return_value=[call])
+        mock_billed_repo.create_billed_time_entry = AsyncMock()
+        mock_company_repo.get_company_by_id = AsyncMock(return_value={"id": 1, "name": "Acme", "xero_id": "x-1"})
+        mock_webhook.create_manual_event = AsyncMock(return_value={"id": 1})
+        mock_webhook.record_manual_success = AsyncMock()
+        client = mock_client.return_value.__aenter__.return_value
+        client.post = AsyncMock(return_value=response)
+
+        result = await xero_service.sync_billable_tickets(
+            company_id=1,
+            billable_statuses=["resolved"],
+            hourly_rate=Decimal("150"),
+            account_code="400",
+            tax_type=None,
+            line_amount_type="Exclusive",
+            reference_prefix="Support",
+            tenant_id="tenant-123",
+            access_token="access-token-123",
+            auto_create_products=False,
+        )
+
+    assert result["status"] == "succeeded"
+    payload = mock_webhook.create_manual_event.await_args.kwargs["payload"]
+    line = payload["Invoices"][0]["LineItems"][0]
+    assert (line["Quantity"], line["UnitAmount"], line["ItemCode"]) == (25, 2.0, "REMOTE")
+    mock_billed_repo.create_billed_time_entry.assert_awaited_once_with(
+        ticket_id=1, call_recording_id=10, xero_invoice_number="INV-7", minutes_billed=25, labour_type_id=3,
+    )

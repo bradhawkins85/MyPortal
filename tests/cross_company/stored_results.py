@@ -258,6 +258,74 @@ async def _website_checks(checks: Checks) -> None:
     }
 
 
+async def _call_recording_time(checks: Checks) -> None:
+    """Billable call time is totalled, invoiced once, and un-billed like time on a reply."""
+    from app.repositories import tickets
+    from app.services import invoice_generator, scheduled_task_preview, unbill_time_entries
+
+    os.environ["XERO_BILLABLE_STATUSES"] = "probe-billable"
+    labour = checks.add("INSERT INTO ticket_labour_types (code, name, rate) VALUES ('CALL', 'Phone support', 2)")
+    add_ticket = (
+        "INSERT INTO tickets (company_id, subject, status, priority, xero_invoice_number) "
+        "VALUES (%s, 'Calls', 'probe-billable', 'normal', %s)"
+    )
+    ticket = checks.add(add_ticket, (COMPANY_A, None))
+    invoiced_ticket = checks.add(add_ticket, (COMPANY_A, "OLD-1"))
+    checks.add(
+        "INSERT INTO ticket_replies (ticket_id, author_id, body, minutes_spent, is_billable, labour_type_id) "
+        "VALUES (%s, %s, 'Work', 30, 1, %s)", (ticket, USER, labour),
+    )
+    calls = [
+        checks.add(
+            "INSERT INTO call_recordings (file_path, file_name, call_date, linked_ticket_id, minutes_spent, is_billable, "
+            "labour_type_id) VALUES ('/calls', %s, '2026-01-01', %s, %s, %s, %s)",
+            (f"{number}.wav", linked, minutes, billable, labour),
+        )
+        for number, (linked, minutes, billable) in enumerate([(ticket, 45, 1), (ticket, 10, 0), (invoiced_ticket, 20, 1)])
+    ]
+    totals = await checks.note("call_totals", tickets.get_time_totals_by_ticket_ids([ticket]))
+    checks.answers["call_totals"] = totals[ticket]
+    checks.answers["call_filter_minutes"] = (await tickets.get_automation_filter_context(ticket))["billable_minutes"]
+    preview = await scheduled_task_preview._preview_generate_invoice(COMPANY_A, {})
+    checks.answers["call_preview"] = [(item["id"] == ticket, item["minutes"]) for item in preview["items"]]
+    invoice = await checks.note("call_invoice", invoice_generator.generate_invoice(COMPANY_A))
+    checks.answers["call_invoice_quantity"] = checks.one(
+        "SELECT SUM(quantity) FROM invoice_lines WHERE invoice_id = %s", (invoice["invoice_id"],)
+    )
+    checks.answers["call_billed"] = checks.database.execute(
+        "SELECT minutes_billed, reply_id IS NOT NULL AS reply, call_recording_id = %s AS recording "
+        "FROM ticket_billed_time_entries WHERE ticket_id = %s ORDER BY id", (calls[0], ticket),
+    )
+    checks.database.execute(
+        "UPDATE tickets SET status = 'probe-billable', xero_invoice_number = NULL WHERE id = %s", (ticket,)
+    )
+    await checks.note("call_invoice_repeat", invoice_generator.generate_invoice(COMPANY_A))
+    target = checks.add(add_ticket, (COMPANY_B, None))
+    sources = [checks.add(add_ticket, (COMPANY_B, None)) for _number in range(2)]
+    checks.add(
+        "INSERT INTO ticket_replies (ticket_id, author_id, body, minutes_spent, is_billable) VALUES (%s, %s, 'Work', 5, 1)",
+        (sources[0], USER),
+    )
+    for number, (linked, minutes) in enumerate([(target, 1), (sources[0], 10), (sources[1], 20), (sources[1], None)]):
+        checks.add(
+            "INSERT INTO call_recordings (file_path, file_name, call_date, linked_ticket_id, minutes_spent, is_billable) "
+            "VALUES ('/calls', %s, '2026-01-02', %s, %s, 1)", (f"merge-{number}.wav", linked, minutes),
+        )
+    checks.answers["merge_time_entries"] = [await tickets.count_time_entries(source) for source in sources]
+    await tickets.merge_tickets([target, *sources], target)
+    totals = await tickets.get_time_totals_by_ticket_ids([target, *sources])
+    checks.answers["merge_totals"] = {"target": totals.pop(target), "sources": totals}
+    checks.answers["merge_calls"] = checks.one("SELECT COUNT(*) FROM call_recordings WHERE linked_ticket_id = %s", (target,))
+    await checks.note("call_unbill", unbill_time_entries.unbill_time_entries(COMPANY_A))
+    checks.answers["call_billable_left"] = [
+        checks.one(
+            "SELECT COUNT(*) FROM call_recordings cr JOIN tickets t ON t.id = cr.linked_ticket_id "
+            "WHERE cr.is_billable = 1 AND t.company_id = %s", (company,),
+        )
+        for company in (COMPANY_A, COMPANY_B)
+    ]
+
+
 async def _main(report: Path) -> None:
     from app.core.database import db
 
@@ -272,6 +340,7 @@ async def _main(report: Path) -> None:
     await _new_rows(checks)
     await _opt_outs(checks)
     await _website_checks(checks)
+    await _call_recording_time(checks)
     report.write_text(json.dumps(checks.answers, default=str))
 
 
