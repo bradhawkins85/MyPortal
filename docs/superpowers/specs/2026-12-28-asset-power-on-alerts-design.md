@@ -1,6 +1,6 @@
 # Asset power-on alerts
 
-Status: awaiting approval.
+Approved in conversation on 2026-12-28.
 
 ## Intent
 
@@ -68,7 +68,9 @@ A **Power-on alert** section on the asset page, in the *Asset* group after
 | ntfy | RECEPTION-PC (Acme) came online at 9:04 am after 3 days offline. |
 
 "Came online" is used rather than "powered on": waking from sleep or regaining
-internet looks the same. "Signed in" is left out when nobody is.
+internet looks the same. The alert waits up to 45 seconds for the device to report
+who is signed in now, because the stored name is from before it went off. Without a
+fresh report, or when nobody is signed in, that part is left out.
 
 **When MyPortal was down.** A device last seen around the start of an outage is
 treated as offline only from the end of it, so reconnecting devices stay quiet.
@@ -78,7 +80,7 @@ A device that was already off before the outage still alerts.
 
 1. **Send from the check-in that starts a new power session (chosen).** The
    check-in already works out that a device has returned. The alert goes within
-   about 15 seconds of the agent connecting and costs nothing for other devices.
+   about a minute of the agent connecting and costs nothing for other devices.
 2. Compare every watched device once a minute. Rejected: slower, and it repeats
    work the check-in has already done.
 3. Add a "device came online" trigger to Automations. Rejected: more flexible,
