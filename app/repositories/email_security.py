@@ -133,11 +133,12 @@ async def reported_dkim_selectors(company_id: int, since: datetime) -> dict[str,
 
 
 async def get_settings(company_id: int) -> dict[str, bool]:
+    """The company's choices. Both alerts are on until someone turns them off."""
     row = await db.fetch_one(
         "SELECT ticket_on_fail, watch_lookalikes FROM email_security_settings WHERE company_id = ?", (company_id,)
     )
     if not row:
-        return {"ticket_on_fail": True, "watch_lookalikes": False}
+        return {"ticket_on_fail": True, "watch_lookalikes": True}
     return {"ticket_on_fail": bool(row["ticket_on_fail"]), "watch_lookalikes": bool(row["watch_lookalikes"])}
 
 
@@ -163,13 +164,13 @@ async def save_settings(company_id: int, *, ticket_on_fail: bool, watch_lookalik
 
 
 async def watched_domains() -> dict[int, list[str]]:
-    """Email domains of the active companies that watch for lookalikes."""
+    """Email domains of the active companies that haven't turned lookalikes off."""
     rows = await db.fetch_all(
         """SELECT d.company_id, d.domain
            FROM company_email_domains d
            INNER JOIN companies c ON c.id = d.company_id
-           INNER JOIN email_security_settings s ON s.company_id = d.company_id
-           WHERE s.watch_lookalikes = 1 AND (c.archived = 0 OR c.archived IS NULL)
+           LEFT JOIN email_security_settings s ON s.company_id = d.company_id
+           WHERE (s.watch_lookalikes = 1 OR s.company_id IS NULL) AND (c.archived = 0 OR c.archived IS NULL)
            ORDER BY d.company_id, d.domain""",
         (),
     )

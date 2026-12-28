@@ -265,7 +265,7 @@ def test_scans_remember_ignore_and_forget(database, monkeypatch):
     database(work)
 
 
-def test_only_companies_that_asked_are_scanned_weekly(database, monkeypatch):
+def test_active_companies_are_scanned_weekly_unless_turned_off(database, monkeypatch):
     scanned = []
 
     async def scan(company_id, domain, own, resolver):
@@ -275,10 +275,10 @@ def test_only_companies_that_asked_are_scanned_weekly(database, monkeypatch):
     monkeypatch.setattr(lookalikes, "scan_domain", scan)
 
     async def work():
-        assert await repo.get_settings(1) == {"ticket_on_fail": True, "watch_lookalikes": False}
-        assert await lookalikes.run_due_scans() == 0
-        for company_id in (1, 2):
-            await repo.save_settings(company_id, ticket_on_fail=False, watch_lookalikes=True, now=NOW)
+        assert await repo.get_settings(1) == {"ticket_on_fail": True, "watch_lookalikes": True}
+        assert await repo.watched_domains() == {1: ["mail.morning.com", "morning.com"], 3: ["other.com"]}
+        await repo.save_settings(3, ticket_on_fail=True, watch_lookalikes=False, now=NOW)
+        await repo.save_settings(1, ticket_on_fail=False, watch_lookalikes=True, now=NOW)
         assert await repo.get_settings(1) == {"ticket_on_fail": False, "watch_lookalikes": True}
         assert await lookalikes.run_due_scans() == 1
         assert await lookalikes.run_due_scans() == 0

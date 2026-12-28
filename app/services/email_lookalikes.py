@@ -1,8 +1,9 @@
 """Find registered domains that look like a company's own.
 
 Criminals register near copies of a domain to send convincing fake invoices.
-For companies that turn this on, a weekly scan tries common misspellings and
-other endings of each email domain and keeps the ones someone has registered.
+A weekly scan tries common misspellings and other endings of each company's
+email domains and keeps the ones someone has registered, unless the company has
+turned it off.
 """
 
 from __future__ import annotations

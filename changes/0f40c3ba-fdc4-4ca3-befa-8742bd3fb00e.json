@@ -1,0 +1,7 @@
+{
+  "guid": "0f40c3ba-fdc4-4ca3-befa-8742bd3fb00e",
+  "occurred_at": "2026-12-28T11:54Z",
+  "change_type": "Improvement",
+  "summary": "MyPortal now watches for lookalike domains for every company, without needing to be turned on. You can turn it off for a company under Alert settings on the Email domain security page.",
+  "content_hash": "9c5fbab584c3da146fd4c4153d7e21a82badf0405980c781d472effe6718f7a8"
+}
