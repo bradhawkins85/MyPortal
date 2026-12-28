@@ -1,9 +1,9 @@
-# DMARC aggregate and forensic reporting operations
+# DMARC and SMTP TLS reporting operations
 
 ## DNS and mailbox setup
 
 Enable the feature by creating or editing an account on **Microsoft 365 Mail** and
-setting its import purpose to **DMARC aggregate and forensic reports**. DMARC mailbox
+choosing **File DMARC and TLS reports** for what to do with its emails. DMARC mailbox
 accounts are global and do not use a selected company. MyPortal reads each aggregate
 report's `policy_published/domain` value and matches it against configured
 `company_email_domains`, then stores the report under the matching company. Put the
@@ -30,10 +30,36 @@ recipient values the provider included. Aggregate (RUA) reports should still be
 treated as domain-level summaries because they do not reliably contain full
 message addresses.
 
+## SMTP TLS reports (TLS-RPT)
+
+TLS reports (RFC 8460) tell you whether other mail providers could make a secure
+connection when delivering email **to** your domains, and why it failed when they
+could not. They complement MTA-STS and DANE, and are useful without either.
+
+They use the same mailbox as DMARC reports. For each domain, publish a TXT record
+named `_smtp._tls`:
+
+```text
+_smtp._tls.customer.example.  TXT  "v=TLSRPTv1; rua=mailto:dmarc@reports.customer.example"
+```
+
+`GET /api/dmarc/rua` returns the ready-made value in `tls_rpt_record`. Unlike DMARC,
+no authorisation record is needed when the mailbox is on another domain.
+
+MyPortal recognises a TLS report by its content, matches each
+`policy-domain` against `company_email_domains`, and stores the result under the
+matching company. A report the provider sends again replaces the earlier copy. The
+`/dmarc` page then shows secure and failed connections by domain and organisation,
+and the causes of failure. `GET /api/dmarc/tls-reports/failures` lists each failure
+with the sending and receiving addresses.
+
+Only email delivery is supported. Reports sent to an `https:` address are not
+accepted.
+
 ## Formats, limits, and retention
 
-XML, gzip containing one XML document, and zip containing flat XML members are
-supported. Nested archives, traversal paths, malformed XML, and inputs exceeding
+XML (DMARC) and JSON (TLS) reports are supported, either plain, gzipped, or as flat
+members of a zip. Nested archives, traversal paths, malformed XML or JSON, and inputs exceeding
 the configured compressed, expanded, attachment, XML-depth, or record-count
 limits are quarantined. Keep quarantine long enough to diagnose sender problems.
 Processed data is retained for `DMARC_RETENTION_DAYS` (365 by default); operators
@@ -49,5 +75,6 @@ audit log, encrypt backups, and document the lawful purpose and retention period
 1. Confirm each domain's DNS uses one of the configured DMARC mailbox addresses for its `rua` and `ruf` value.
 2. Confirm the mailbox import purpose is DMARC and each reported policy domain exists in a company's email domains.
 3. Check scheduler health, IMAP authentication, message UID, and retry state.
-4. Inspect quarantine (not application logs) for safe failure reasons.
-5. Increase a limit only after checking the archive and expected sender volume.
+4. For TLS reports, confirm the record is at `_smtp._tls.<domain>`. Providers usually send one report a day, and only for days on which they sent email to the domain.
+5. Inspect quarantine (not application logs) for safe failure reasons.
+6. Increase a limit only after checking the archive and expected sender volume.

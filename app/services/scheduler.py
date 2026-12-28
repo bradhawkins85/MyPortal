@@ -666,7 +666,7 @@ class SchedulerService:
                 coalesce=True,
                 max_instances=1,
             )
-        # Prune DMARC aggregate (RUA) and forensic (RUF) report rows older than
+        # Prune DMARC (RUA and RUF) and SMTP TLS (TLS-RPT) report rows older than
         # DMARC_RETENTION_DAYS. Runs daily at 04:15 store-local time. No-op when
         # DMARC_RETENTION_DAYS<=0. Mirrors the audit-log prune job above.
         # Rebuild AI text lessons from technicians' 👎 reasons and prune stored
@@ -836,8 +836,8 @@ class SchedulerService:
     async def _run_dmarc_report_prune(self) -> None:
         """Prune expired DMARC report rows with a distributed lock.
 
-        Daily job that removes rows from ``dmarc_forensic_reports`` and
-        ``dmarc_reports`` older than ``DMARC_RETENTION_DAYS``.  Mirrors
+        Daily job that removes rows from ``dmarc_forensic_reports``,
+        ``dmarc_reports`` and ``tls_rpt_reports`` older than ``DMARC_RETENTION_DAYS``.  Mirrors
         ``_run_audit_log_prune`` so a single worker runs the prune across a
         multi-process deployment.
         """

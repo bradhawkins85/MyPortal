@@ -91,8 +91,9 @@ async def page(
     )
     range_start, range_end = _range(range_start, range_end)
     domains = await repo.policy_domains(company_id, range_start, range_end)
-    available_domains = {str(item["domain"]) for item in domains}
-    if policy_domain and policy_domain not in available_domains:
+    tls_domains = await repo.tls_policy_domains(company_id, range_start, range_end)
+    available_domains = {str(item["domain"]).lower() for item in [*domains, *tls_domains]}
+    if policy_domain and policy_domain.lower() not in available_domains:
         raise HTTPException(400, "Unknown policy domain for the selected date range")
     metrics = await repo.overview(company_id, range_start, range_end, policy_domain)
     organizations = await repo.organization_summary(
@@ -107,6 +108,15 @@ async def page(
         rejected_or_quarantined_only=True,
     )
     forensic_failures = [_serialize_forensic_failure(item) for item in forensic_failures]
+    tls_metrics = await repo.tls_overview(
+        company_id, range_start, range_end, policy_domain
+    )
+    tls_organizations = await repo.tls_organization_summary(
+        company_id, range_start, range_end, policy_domain
+    )
+    tls_failures = await repo.tls_failure_summary(
+        company_id, range_start, range_end, policy_domain
+    )
     return await _main()._render_template(
         "dmarc/index.html",
         request,
@@ -122,8 +132,35 @@ async def page(
             "policy_domain": policy_domain,
             "policy_domains": domains,
             "forensic_failures": forensic_failures,
+            "filter_domains": sorted(available_domains),
+            "tls_metrics": tls_metrics,
+            "tls_domains": [
+                {
+                    **item,
+                    "policy_label": dmarc.tls_policy_label(
+                        item["policy_type"], item["policy_mode"]
+                    ),
+                }
+                for item in tls_domains
+                if not policy_domain or item["domain"].lower() == policy_domain.lower()
+            ],
+            "tls_organizations": tls_organizations,
+            "tls_failures": [
+                {**item, "reason": dmarc.tls_failure_reason(item["result_type"])}
+                for item in tls_failures
+            ],
         },
     )
+
+
+def _reporting_destinations(addresses: list[str]) -> dict[str, object]:
+    destinations = ",".join(f"mailto:{address}" for address in addresses)
+    return {
+        "rua": destinations,
+        "ruf": destinations,
+        "tls_rpt_record": f"v=TLSRPTv1; rua={destinations}",
+        "addresses": addresses,
+    }
 
 
 def _serialize_forensic_failure(item: dict) -> dict:
@@ -182,8 +219,7 @@ async def rua(request: Request):
         raise HTTPException(
             409, "Configure an active Microsoft 365 DMARC reports mailbox first"
         )
-    destinations = ",".join(f"mailto:{address}" for address in addresses)
-    return {"rua": destinations, "ruf": destinations, "addresses": addresses}
+    return _reporting_destinations(addresses)
 
 
 @router.get("/api/dmarc/forensic-reports")
@@ -203,6 +239,75 @@ async def forensic_reports(
             end=end,
             limit=per_page,
             offset=(page - 1) * per_page,
+        ),
+        "page": page,
+        "per_page": per_page,
+    }
+
+
+@router.get("/api/dmarc/tls-reports/overview", summary="Summarise SMTP TLS reports")
+async def tls_overview(
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    policy_domain: str | None = None,
+):
+    _, company_id = await _context(request)
+    start, end = _range(start, end)
+    return await repo.tls_overview(company_id, start, end, policy_domain)
+
+
+@router.get(
+    "/api/dmarc/tls-reports/domains", summary="Summarise SMTP TLS reports by domain and policy"
+)
+async def tls_domains(
+    request: Request, start: datetime | None = None, end: datetime | None = None
+):
+    _, company_id = await _context(request)
+    start, end = _range(start, end)
+    return {"items": await repo.tls_policy_domains(company_id, start, end)}
+
+
+@router.get(
+    "/api/dmarc/tls-reports/organizations",
+    summary="Summarise SMTP TLS reports by reporting organisation",
+)
+async def tls_organizations(
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    policy_domain: str | None = None,
+):
+    _, company_id = await _context(request)
+    start, end = _range(start, end)
+    return {
+        "items": await repo.tls_organization_summary(
+            company_id, start, end, policy_domain
+        )
+    }
+
+
+@router.get(
+    "/api/dmarc/tls-reports/failures", summary="List failed connections from SMTP TLS reports"
+)
+async def tls_failures(
+    request: Request,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(50, ge=1, le=250),
+    policy_domain: str | None = None,
+):
+    _, company_id = await _context(request)
+    start, end = _range(start, end)
+    return {
+        "items": await repo.list_tls_failures(
+            company_id,
+            start=start,
+            end=end,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            policy_domain=policy_domain,
         ),
         "page": page,
         "per_page": per_page,
@@ -270,5 +375,4 @@ async def rotate(request: Request, company_id: int):
         entity_type="company",
         entity_id=company_id,
     )
-    destinations = ",".join(f"mailto:{address}" for address in addresses)
-    return {"rua": destinations, "ruf": destinations, "addresses": addresses}
+    return _reporting_destinations(addresses)

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import empty_state %}
 {% block title %}DMARC reporting{% endblock %}
 {% block header_title %}
   <div class="page-header-bar">
@@ -13,7 +14,7 @@
       <label class="page-header-toolbar__label" for="dmarc-end">To</label>
       <input class="form-input" id="dmarc-end" name="end" type="date" value="{{ filter_end.isoformat() if filter_end else '' }}">
       <label class="visually-hidden" for="dmarc-policy-domain">Policy domain</label>
-      <select class="form-input page-header-toolbar__select" id="dmarc-policy-domain" name="policy_domain"><option value="">All domains</option>{% for item in policy_domains %}<option value="{{ item.domain }}" {% if policy_domain == item.domain %}selected{% endif %}>{{ item.domain }}</option>{% endfor %}</select>
+      <select class="form-input page-header-toolbar__select" id="dmarc-policy-domain" name="policy_domain"><option value="">All domains</option>{% for domain in filter_domains %}<option value="{{ domain }}" {% if policy_domain and policy_domain|lower == domain %}selected{% endif %}>{{ domain }}</option>{% endfor %}</select>
       <button class="button button--ghost button--compact" type="submit">Apply</button>
       <a class="button button--ghost button--compact" href="/dmarc">Reset</a>
     </form>
@@ -104,5 +105,63 @@
   <div class="empty-state"><p>No DMARC reports were received in this date range.</p></div>
   {% endif %}
 </section>
+<section class="card card--panel" aria-labelledby="tls-reports-title">
+  <header class="card__header"><div><h2 class="card__title" id="tls-reports-title">Encrypted delivery (TLS reports)</h2><p class="card__subtitle">Whether other mail providers could make a secure connection when sending email to your domains.</p></div></header>
+  {% if tls_metrics.reports %}
+  {{ counter_strip([
+    {'label': 'Secure', 'value': tls_metrics.successful_sessions, 'variant': 'success'},
+    {'label': 'Failed', 'value': tls_metrics.failed_sessions, 'variant': 'danger'},
+    {'label': 'Reports received', 'value': tls_metrics.reports, 'variant': 'neutral'},
+  ], total=tls_metrics.total_sessions, total_label='Connections') }}
+  <div class="table-wrapper"><table class="table table--stack-mobile">
+    <caption class="visually-hidden">Connections to each of your domains</caption>
+    <thead><tr><th scope="col">Domain</th><th scope="col">Security policy</th><th scope="col">Secure</th><th scope="col">Failed</th><th scope="col">Secure rate</th></tr></thead>
+    <tbody>{% for item in tls_domains %}
+      <tr>
+        <td data-label="Domain" data-mobile-title>{{ item.domain }}</td>
+        <td data-label="Security policy">{{ item.policy_label }}</td>
+        <td data-label="Secure">{{ item.successful_sessions }}</td>
+        <td data-label="Failed">{{ item.failed_sessions }}</td>
+        <td data-label="Secure rate">{{ '%.1f%%'|format(item.secure_rate) if item.secure_rate is not none else 'No connections' }}</td>
+      </tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}
+  {{ empty_state("No TLS reports in this date range", "To receive them, add a DNS TXT record named _smtp._tls to your domain with the value v=TLSRPTv1; rua=mailto: followed by the mailbox that receives your DMARC reports. Providers usually send one report a day.") }}
+  {% endif %}
+</section>
+{% if tls_failures %}
+<section class="card card--panel" aria-labelledby="tls-failures-title">
+  <header class="card__header"><div><h2 class="card__title" id="tls-failures-title">Why secure connections failed</h2><p class="card__subtitle">The most common causes first. With an enforced policy, email is held or returned to the sender until the problem is fixed.</p></div></header>
+  <div class="table-wrapper"><table class="table table--stack-mobile">
+    <thead><tr><th scope="col">Cause</th><th scope="col">Domain</th><th scope="col">Your mail server</th><th scope="col">Failed</th><th scope="col">Reported by</th><th scope="col">Last reported</th></tr></thead>
+    <tbody>{% for item in tls_failures %}
+      <tr>
+        <td data-label="Cause" data-mobile-title>{{ item.reason }}<span class="table__meta">{{ item.result_type }}</span></td>
+        <td data-label="Domain">{{ item.domain }}</td>
+        <td data-label="Your mail server">{{ item.receiving_mx_hostname or 'Not provided' }}</td>
+        <td data-label="Failed">{{ item.failed_sessions }}</td>
+        <td data-label="Reported by">{{ item.reporters }} {{ 'organisation' if item.reporters == 1 else 'organisations' }}</td>
+        <td data-label="Last reported">{{ local_time(item.last_reported_at, "date") }}</td>
+      </tr>{% endfor %}
+    </tbody></table></div>
+</section>
+{% endif %}
+{% if tls_organizations %}
+<section class="card card--panel" aria-labelledby="tls-organisations-title">
+  <header class="card__header"><div><h2 class="card__title" id="tls-organisations-title">TLS reports by organisation</h2></div></header>
+  <div class="table-wrapper"><table class="table table--stack-mobile">
+    <thead><tr><th scope="col">Organisation</th><th scope="col">Reports</th><th scope="col">Connections</th><th scope="col">Secure</th><th scope="col">Failed</th><th scope="col">Secure rate</th></tr></thead>
+    <tbody>{% for organization in tls_organizations %}
+      <tr>
+        <td data-label="Organisation" data-mobile-title>{{ organization.organization }}</td>
+        <td data-label="Reports">{{ organization.reports }}</td>
+        <td data-label="Connections">{{ organization.total_sessions }}</td>
+        <td data-label="Secure">{{ organization.successful_sessions }}</td>
+        <td data-label="Failed">{{ organization.failed_sessions }}</td>
+        <td data-label="Secure rate">{{ '%.1f%%'|format(organization.secure_rate) if organization.secure_rate is not none else 'No connections' }}</td>
+      </tr>{% endfor %}
+    </tbody></table></div>
+</section>
+{% endif %}
 </div>
 {% endblock %}

@@ -1,7 +1,7 @@
-"""Tenant-scoped persistence for DMARC reporting."""
+"""Tenant-scoped persistence for DMARC and SMTP TLS reporting."""
 
 from __future__ import annotations
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from app.core.database import db
 
@@ -362,18 +362,192 @@ async def get_record(company_id: int, record_id: int) -> dict[str, Any] | None:
     )
 
 
+def _utc_naive(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+async def save_tls_report(company_id: int, import_id: int, report: dict[str, Any]) -> int:
+    """Store a TLS report, replacing an earlier copy the provider resent."""
+    await db.execute(
+        "DELETE FROM tls_rpt_reports WHERE company_id=? AND reporter=? AND report_id=?",
+        (company_id, report["reporter"], report["report_id"]),
+    )
+    report_pk = await db.execute_returning_lastrowid(
+        """INSERT INTO tls_rpt_reports
+        (company_id,import_id,reporter,report_id,date_begin,date_end,content_sha256)
+        VALUES (?,?,?,?,?,?,?)""",
+        (
+            company_id,
+            import_id,
+            report["reporter"],
+            report["report_id"],
+            _utc_naive(report["date_begin"]),
+            _utc_naive(report["date_end"]),
+            report["content_sha256"],
+        ),
+    )
+    for policy in report["policies"]:
+        policy_pk = await db.execute_returning_lastrowid(
+            """INSERT INTO tls_rpt_policies
+            (report_id,domain,policy_type,policy_mode,successful_sessions,failed_sessions)
+            VALUES (?,?,?,?,?,?)""",
+            (
+                report_pk,
+                policy["domain"],
+                policy["policy_type"],
+                policy["policy_mode"],
+                policy["successful_sessions"],
+                policy["failed_sessions"],
+            ),
+        )
+        for failure in policy["failures"]:
+            await db.execute(
+                """INSERT INTO tls_rpt_failures
+                (policy_id,result_type,failed_sessions,sending_mta_ip,receiving_mx_hostname,
+                 receiving_mx_helo,receiving_ip,failure_reason_code,additional_information)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    policy_pk,
+                    failure["result_type"],
+                    failure["failed_sessions"],
+                    failure["sending_mta_ip"],
+                    failure["receiving_mx_hostname"],
+                    failure["receiving_mx_helo"],
+                    failure["receiving_ip"],
+                    failure["failure_reason_code"],
+                    failure["additional_information"],
+                ),
+            )
+    return report_pk
+
+
+def _with_secure_rate(row: dict[str, Any]) -> dict[str, Any]:
+    successful = int(row.get("successful_sessions") or 0)
+    failed = int(row.get("failed_sessions") or 0)
+    total = successful + failed
+    return {
+        **row,
+        "reports": int(row.get("reports") or 0),
+        "successful_sessions": successful,
+        "failed_sessions": failed,
+        "total_sessions": total,
+        "secure_rate": successful / total * 100 if total else None,
+    }
+
+
+async def tls_overview(
+    company_id: int, start: Any, end: Any, policy_domain: str | None = None
+) -> dict[str, Any]:
+    row = await db.fetch_one(
+        """SELECT COUNT(DISTINCT r.id) reports,
+        COALESCE(SUM(p.successful_sessions),0) successful_sessions,
+        COALESCE(SUM(p.failed_sessions),0) failed_sessions
+        FROM tls_rpt_reports r JOIN tls_rpt_policies p ON p.report_id=r.id
+        WHERE r.company_id=? AND r.date_begin < ? AND r.date_end >= ?
+          AND (? IS NULL OR p.domain=?)""",
+        (company_id, end, start, policy_domain, policy_domain),
+    )
+    return _with_secure_rate(dict(row or {}))
+
+
+async def tls_policy_domains(company_id: int, start: Any, end: Any) -> list[dict[str, Any]]:
+    """Summarise connections for each domain and the policy senders applied."""
+    rows = await db.fetch_all(
+        """SELECT p.domain,p.policy_type,p.policy_mode,COUNT(DISTINCT r.id) reports,
+        COALESCE(SUM(p.successful_sessions),0) successful_sessions,
+        COALESCE(SUM(p.failed_sessions),0) failed_sessions
+        FROM tls_rpt_reports r JOIN tls_rpt_policies p ON p.report_id=r.id
+        WHERE r.company_id=? AND r.date_begin < ? AND r.date_end >= ?
+        GROUP BY p.domain,p.policy_type,p.policy_mode
+        ORDER BY p.domain,p.policy_type,p.policy_mode""",
+        (company_id, end, start),
+    )
+    return [_with_secure_rate(dict(row)) for row in rows]
+
+
+async def tls_organization_summary(
+    company_id: int, start: Any, end: Any, policy_domain: str | None = None
+) -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        """SELECT r.reporter organization,COUNT(DISTINCT r.id) reports,
+        COALESCE(SUM(p.successful_sessions),0) successful_sessions,
+        COALESCE(SUM(p.failed_sessions),0) failed_sessions
+        FROM tls_rpt_reports r JOIN tls_rpt_policies p ON p.report_id=r.id
+        WHERE r.company_id=? AND r.date_begin < ? AND r.date_end >= ?
+          AND (? IS NULL OR p.domain=?)
+        GROUP BY r.reporter ORDER BY r.reporter""",
+        (company_id, end, start, policy_domain, policy_domain),
+    )
+    return [_with_secure_rate(dict(row)) for row in rows]
+
+
+async def tls_failure_summary(
+    company_id: int,
+    start: Any,
+    end: Any,
+    policy_domain: str | None = None,
+    *,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """Group failed connections by cause and mail server, worst first."""
+    rows = await db.fetch_all(
+        """SELECT f.result_type,p.domain,f.receiving_mx_hostname,
+        COALESCE(SUM(f.failed_sessions),0) failed_sessions,
+        COUNT(DISTINCT r.reporter) reporters,MAX(r.date_end) last_reported_at
+        FROM tls_rpt_reports r JOIN tls_rpt_policies p ON p.report_id=r.id
+        JOIN tls_rpt_failures f ON f.policy_id=p.id
+        WHERE r.company_id=? AND r.date_begin < ? AND r.date_end >= ?
+          AND (? IS NULL OR p.domain=?)
+        GROUP BY f.result_type,p.domain,f.receiving_mx_hostname
+        ORDER BY failed_sessions DESC,p.domain,f.result_type LIMIT ?""",
+        (company_id, end, start, policy_domain, policy_domain, min(max(limit, 1), 250)),
+    )
+    return [{**row, "failed_sessions": int(row["failed_sessions"])} for row in rows]
+
+
+async def list_tls_failures(
+    company_id: int,
+    *,
+    start: Any,
+    end: Any,
+    limit: int = 50,
+    offset: int = 0,
+    policy_domain: str | None = None,
+) -> list[dict[str, Any]]:
+    return await db.fetch_all(
+        """SELECT f.id,r.reporter,r.report_id,r.date_begin,r.date_end,
+        p.domain,p.policy_type,p.policy_mode,f.result_type,f.failed_sessions,
+        f.sending_mta_ip,f.receiving_mx_hostname,f.receiving_mx_helo,f.receiving_ip,
+        f.failure_reason_code,f.additional_information
+        FROM tls_rpt_reports r JOIN tls_rpt_policies p ON p.report_id=r.id
+        JOIN tls_rpt_failures f ON f.policy_id=p.id
+        WHERE r.company_id=? AND r.date_begin < ? AND r.date_end >= ?
+          AND (? IS NULL OR p.domain=?)
+        ORDER BY r.date_begin DESC,f.id DESC LIMIT ? OFFSET ?""",
+        (
+            company_id,
+            end,
+            start,
+            policy_domain,
+            policy_domain,
+            min(max(limit, 1), 250),
+            max(offset, 0),
+        ),
+    )
+
+
 _PRUNE_BATCH_SIZE = 5000
 
 
 async def prune_reports(*, retention_days: int) -> int:
-    """Delete DMARC report rows older than ``retention_days`` days.
+    """Delete DMARC and TLS report rows older than ``retention_days`` days.
 
-    Removes expired rows from the two report roots: ``dmarc_forensic_reports``
-    (RUF) and ``dmarc_reports`` (RUA aggregate).  ``dmarc_records`` and
-    ``dmarc_auth_results`` are removed automatically through their
-    ``ON DELETE CASCADE`` foreign keys, matching how :func:`save_report`
-    replaces a resent aggregate report.  Age is measured from ``created_at``
-    (the ingestion timestamp present on both roots).
+    Removes expired rows from the three report roots: ``dmarc_forensic_reports``
+    (RUF), ``dmarc_reports`` (RUA aggregate) and ``tls_rpt_reports`` (TLS-RPT).
+    Their detail rows are removed automatically through ``ON DELETE CASCADE``
+    foreign keys, matching how :func:`save_report` replaces a resent aggregate
+    report.  Age is measured from ``created_at`` (the ingestion timestamp
+    present on every root).
 
     Deletes in batches of ``_PRUNE_BATCH_SIZE`` rows so a first run on a large
     table does not hold a table-level lock for an extended period.  Returns
@@ -403,6 +577,17 @@ async def prune_reports(*, retention_days: int) -> int:
         WHERE id IN (
             SELECT id FROM (
                 SELECT id FROM dmarc_reports
+                WHERE created_at < %s
+                ORDER BY created_at ASC
+                LIMIT %s
+            ) AS _batch
+        )
+        """,
+        """
+        DELETE FROM tls_rpt_reports
+        WHERE id IN (
+            SELECT id FROM (
+                SELECT id FROM tls_rpt_reports
                 WHERE created_at < %s
                 ORDER BY created_at ASC
                 LIMIT %s

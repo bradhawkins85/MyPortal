@@ -9,7 +9,7 @@
   const help = form.querySelector('[data-company-help]');
   const usualHelp = help.textContent;
 
-  // DMARC reports name the domain they are about, so they need no company.
+  // DMARC and TLS reports name the domain they are about, so they need no company.
   function syncPurpose() {
     const dmarc = form.elements.importPurpose.value === 'dmarc';
     company.disabled = dmarc;

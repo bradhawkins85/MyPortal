@@ -55,7 +55,7 @@
 {% block content %}
 <div class="admin-grid">
   <section class="card card--panel admin-grid__full" aria-label="Mailboxes">
-    <p class="card__subtitle">MyPortal checks these mailboxes and turns new emails into tickets, or files DMARC reports. Sign in to each one so MyPortal can read it.</p>
+    <p class="card__subtitle">MyPortal checks these mailboxes and turns new emails into tickets, or files DMARC and TLS reports. Sign in to each one so MyPortal can read it.</p>
     {% if accounts %}
     <div class="table-wrapper">
       <table class="table table--stack-mobile" id="m365-mail-accounts-table" data-table data-page-size="50" data-table-id="m365-mail-accounts">
@@ -84,7 +84,7 @@
             </td>
             <td data-label="Mailbox" data-column-key="mailbox">
               {{ account.user_principal_name }}
-              <div class="table__meta">{{ 'Shared mailbox' if account.mailbox_type == 'shared' else 'User mailbox' }}, {{ 'DMARC reports' if account.import_purpose == 'dmarc' else 'support tickets' }}</div>
+              <div class="table__meta">{{ 'Shared mailbox' if account.mailbox_type == 'shared' else 'User mailbox' }}, {{ 'DMARC and TLS reports' if account.import_purpose == 'dmarc' else 'support tickets' }}</div>
             </td>
             <td data-label="Folder" data-column-key="folder">{{ account.folder }}</td>
             <td data-label="How often" data-column-key="schedule"><span data-cron-text="{{ account.schedule_cron }}">{{ account.schedule_cron }}</span></td>
@@ -153,7 +153,7 @@
         <legend class="form-label">What to do with its emails</legend>
         <div class="scf-choice-list">
           <label class="scf-choice"><input type="radio" name="importPurpose" value="support_ticket" data-import-purpose {% if not is_editing or editing_account.import_purpose != 'dmarc' %}checked{% endif %}><span><strong>Create tickets</strong><span class="text-muted">New emails become tickets or replies.</span></span></label>
-          <label class="scf-choice"><input type="radio" name="importPurpose" value="dmarc" data-import-purpose {% if is_editing and editing_account.import_purpose == 'dmarc' %}checked{% endif %}><span><strong>File DMARC reports</strong><span class="text-muted">Report attachments go to the company that owns the domain. No tickets are created.</span></span></label>
+          <label class="scf-choice"><input type="radio" name="importPurpose" value="dmarc" data-import-purpose {% if is_editing and editing_account.import_purpose == 'dmarc' %}checked{% endif %}><span><strong>File DMARC and TLS reports</strong><span class="text-muted">Report attachments go to the company that owns the domain. No tickets are created.</span></span></label>
         </div>
       </fieldset>
       <div class="form-grid">

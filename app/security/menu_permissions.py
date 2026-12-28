@@ -100,7 +100,7 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
         "menu.dmarc",
         "DMARC reports",
         "Reporting",
-        "View DMARC aggregate reports; write access allows reporting-address management.",
+        "View DMARC and TLS reports; write access allows reporting-address management.",
         ("dmarc.view", "dmarc.manage"),
     ),
     MenuPermission("menu.compliance_checks", "Compliance Checks", "Compliance", "View assigned compliance checks.", ("compliance_checks.access",), "can_view_compliance_checks"),
