@@ -6,7 +6,7 @@ Covers:
 - retention_days <= 0 skips pruning
 - The distributed lock short-circuits when not acquired
 - prune_reports is a no-op for retention_days <= 0
-- prune_reports drains both report roots in batches and returns the total
+- prune_reports drains every report root in batches and returns the total
 """
 from __future__ import annotations
 
@@ -160,7 +160,7 @@ async def _run_prune_negative_case():
 
 
 def test_prune_reports_deletes_single_batch_per_table():
-    """prune_reports prunes both report roots, one batch each when under the limit."""
+    """prune_reports prunes every report root, one batch each when under the limit."""
     asyncio.run(_run_prune_single_batch_case())
 
 
@@ -172,14 +172,15 @@ async def _run_prune_single_batch_case():
 
         result = await dmarc.prune_reports(retention_days=365)
 
-    # One batch per root (forensic + aggregate); each returned fewer than the
+    # One batch per root (forensic, aggregate and TLS); each returned fewer than the
     # batch size so the per-table loop breaks after a single call.
-    assert result == 200
-    assert mock_db.execute_rowcount.await_count == 2
+    assert result == 300
+    assert mock_db.execute_rowcount.await_count == 3
     first_sql = mock_db.execute_rowcount.call_args_list[0][0][0]
     second_sql = mock_db.execute_rowcount.call_args_list[1][0][0]
     assert "dmarc_forensic_reports" in first_sql
     assert "dmarc_reports" in second_sql
+    assert "tls_rpt_reports" in mock_db.execute_rowcount.call_args_list[2][0][0]
     assert "LIMIT %s" in first_sql
     params = mock_db.execute_rowcount.call_args[0][1]
     assert isinstance(params[0], datetime)
@@ -197,7 +198,10 @@ async def _run_prune_multiple_batches_case():
     counts = defaultdict(int)
 
     async def fake_execute_rowcount(sql, params):
-        key = "forensic" if "dmarc_forensic_reports" in sql else "reports"
+        key = next(
+            name for name in ("dmarc_forensic_reports", "dmarc_reports", "tls_rpt_reports")
+            if f"DELETE FROM {name}" in sql
+        )
         counts[key] += 1
         return _PRUNE_BATCH_SIZE if counts[key] == 1 else 50
 
@@ -207,9 +211,8 @@ async def _run_prune_multiple_batches_case():
         result = await dmarc.prune_reports(retention_days=365)
 
     # Each root fills one full batch, then a partial batch breaks its loop.
-    assert result == 2 * _PRUNE_BATCH_SIZE + 100
-    assert counts["forensic"] == 2
-    assert counts["reports"] == 2
+    assert result == 3 * _PRUNE_BATCH_SIZE + 150
+    assert counts == {"dmarc_forensic_reports": 2, "dmarc_reports": 2, "tls_rpt_reports": 2}
 
 
 def test_prune_reports_cutoff_date_is_correct():

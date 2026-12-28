@@ -1,0 +1,7 @@
+{
+  "guid": "d0a58441-6903-4864-bf20-63ca68ef6770",
+  "occurred_at": "2026-12-28T06:18Z",
+  "change_type": "Feature",
+  "summary": "The DMARC reporting page now also shows SMTP TLS reports (TLS-RPT): how often other mail providers could connect securely when emailing your domains, and why connections failed. Send them to the same mailbox as your DMARC reports and MyPortal files each one under the right company.",
+  "content_hash": "67038620d02128fce766856f965e5ebb71c4db955a027d54a68d71c2fde81c2c"
+}

@@ -1,8 +1,9 @@
-"""Defensive DMARC aggregate (RUA) and forensic (RUF) report ingestion."""
+"""Defensive DMARC aggregate (RUA), forensic (RUF) and SMTP TLS (TLS-RPT) report ingestion."""
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import secrets
 import zipfile
@@ -16,6 +17,25 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from defusedxml import ElementTree as ET
+
+_REPORT_EXTENSIONS = (".xml", ".json")
+_MAX_SESSION_COUNT = 2**63 - 1
+
+# RFC 8460 section 4.3 result types, worded for people who run a business
+# rather than a mail server.
+TLS_FAILURE_REASONS = {
+    "starttls-not-supported": "The mail server did not offer encryption",
+    "certificate-host-mismatch": "The certificate is for a different server name",
+    "certificate-expired": "The certificate has expired",
+    "certificate-not-trusted": "The certificate is not from a trusted issuer",
+    "validation-failure": "The secure connection could not be verified",
+    "tlsa-invalid": "The DANE (TLSA) record does not match the certificate",
+    "dnssec-invalid": "The DNSSEC check failed",
+    "dane-required": "The sender requires DANE, but no valid record was found",
+    "sts-policy-fetch-error": "The MTA-STS policy file could not be downloaded",
+    "sts-policy-invalid": "The MTA-STS policy file is not valid",
+    "sts-webpki-invalid": "The MTA-STS policy website certificate is not valid",
+}
 
 CODE_RE = re.compile(r"(?i)^DMARC\+([A-Za-z0-9_-]{16,32})@([A-Za-z0-9.-]+)$")
 
@@ -133,7 +153,7 @@ def unpack_attachment(filename: str, payload: bytes, limits: IngestionLimits | N
     if len(payload) > limits.compressed_bytes:
         raise DmarcInputError("Compressed attachment exceeds limit")
     lower = filename.lower()
-    if lower.endswith(".xml"):
+    if lower.endswith(_REPORT_EXTENSIONS):
         return [(filename, _safe_xml(payload, limits))]
     if lower.endswith((".gz", ".gzip")):
         data = _bounded_gunzip(payload, limits.expanded_bytes)
@@ -153,8 +173,8 @@ def unpack_attachment(filename: str, payload: bytes, limits: IngestionLimits | N
                     path = PurePosixPath(item.filename.replace("\\", "/"))
                     if path.is_absolute() or ".." in path.parts or len(path.parts) != 1:
                         raise DmarcInputError("Unsafe archive path")
-                    if not item.filename.lower().endswith(".xml"):
-                        raise DmarcInputError("Nested/non-XML archive member")
+                    if not item.filename.lower().endswith(_REPORT_EXTENSIONS):
+                        raise DmarcInputError("Archive member is not an XML or JSON report")
                     data = archive.read(item)
                     if data.startswith((b"PK\x03\x04", b"\x1f\x8b")):
                         raise DmarcInputError("Nested archives are not accepted")
@@ -162,7 +182,7 @@ def unpack_attachment(filename: str, payload: bytes, limits: IngestionLimits | N
         except zipfile.BadZipFile as exc:
             raise DmarcInputError("Invalid zip attachment") from exc
         return output
-    raise DmarcInputError("Only XML, gzip, and zip attachments are accepted")
+    raise DmarcInputError("Only XML, JSON, gzip, and zip attachments are accepted")
 
 
 def _text(node: Any, path: str, *, required: bool = False) -> str | None:
@@ -226,6 +246,132 @@ def parse_aggregate_xml(data: bytes, limits: IngestionLimits | None = None) -> d
                         "result": _text(result, "result", required=True), "human_result": _text(result, "human_result")})
         parsed["records"].append(item)
     return parsed
+
+
+def is_tls_report(data: bytes) -> bool:
+    """TLS reports are JSON objects; DMARC aggregate reports are XML."""
+    return data.removeprefix(b"\xef\xbb\xbf").lstrip()[:1] == b"{"
+
+
+def _tls_object(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise DmarcInputError(f"Missing or invalid TLS report field: {name}")
+    return value
+
+
+def _tls_list(value: Any, name: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise DmarcInputError(f"Missing or invalid TLS report field: {name}")
+    return value
+
+
+def _tls_text(source: dict[str, Any], name: str, limit: int, *, required: bool = False) -> str | None:
+    value = source.get(name)
+    value = value.strip()[:limit] if isinstance(value, str) else None
+    if required and not value:
+        raise DmarcInputError(f"Missing or invalid TLS report field: {name}")
+    return value or None
+
+
+def _tls_count(source: dict[str, Any], name: str) -> int:
+    value = source.get(name)
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value):
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _MAX_SESSION_COUNT:
+        raise DmarcInputError(f"Missing or invalid TLS report field: {name}")
+    return value
+
+
+def _tls_datetime(source: dict[str, Any], name: str) -> datetime:
+    value = _tls_text(source, name, 64, required=True)
+    try:
+        parsed = datetime.fromisoformat(str(value))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        raise DmarcInputError(f"Missing or invalid TLS report field: {name}") from exc
+
+
+def _sts_policy_mode(policy_string: Any) -> str | None:
+    lines = policy_string if isinstance(policy_string, list) else str(policy_string or "").splitlines()
+    for line in lines:
+        key, _, value = str(line).partition(":")
+        if key.strip().lower() == "mode" and value.strip().lower() in {"enforce", "testing", "none"}:
+            return value.strip().lower()
+    return None
+
+
+def parse_tls_report(data: bytes, limits: IngestionLimits | None = None) -> dict[str, Any]:
+    """Parse an RFC 8460 SMTP TLS report."""
+    limits = limits or IngestionLimits()
+    _safe_xml(data, limits)
+    try:
+        root = json.loads(data.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as exc:
+        raise DmarcInputError("Malformed TLS report JSON") from exc
+    root = _tls_object(root, "report")
+    date_range = _tls_object(root.get("date-range"), "date-range")
+    entries = _tls_list(root.get("policies"), "policies")
+    if not entries:
+        raise DmarcInputError("TLS report has no policies")
+    policies: list[dict[str, Any]] = []
+    records = len(entries)
+    for entry in entries:
+        entry = _tls_object(entry, "policies")
+        policy = _tls_object(entry.get("policy"), "policy")
+        summary = _tls_object(entry.get("summary"), "summary")
+        details = _tls_list(entry.get("failure-details") or [], "failure-details")
+        records += len(details)
+        if records > limits.records:
+            raise DmarcInputError("Record count exceeds limit")
+        policy_type = str(_tls_text(policy, "policy-type", 32, required=True)).lower()
+        failures = []
+        for detail in details:
+            detail = _tls_object(detail, "failure-details")
+            failures.append({
+                "result_type": str(_tls_text(detail, "result-type", 64, required=True)).lower(),
+                "failed_sessions": _tls_count(detail, "failed-session-count"),
+                "sending_mta_ip": _tls_text(detail, "sending-mta-ip", 45),
+                "receiving_mx_hostname": _tls_text(detail, "receiving-mx-hostname", 255),
+                "receiving_mx_helo": _tls_text(detail, "receiving-mx-helo", 255),
+                "receiving_ip": _tls_text(detail, "receiving-ip", 45),
+                "failure_reason_code": _tls_text(detail, "failure-reason-code", 255),
+                "additional_information": _tls_text(detail, "additional-information", 1000),
+            })
+        policies.append({
+            "domain": str(_tls_text(policy, "policy-domain", 255, required=True)).lower().rstrip("."),
+            "policy_type": policy_type,
+            "policy_mode": _sts_policy_mode(policy.get("policy-string")) if policy_type == "sts" else None,
+            "successful_sessions": _tls_count(summary, "total-successful-session-count"),
+            "failed_sessions": _tls_count(summary, "total-failure-session-count"),
+            "failures": failures,
+        })
+    return {
+        "reporter": _tls_text(root, "organization-name", 255, required=True),
+        "report_id": _tls_text(root, "report-id", 255, required=True),
+        "date_begin": _tls_datetime(date_range, "start-datetime"),
+        "date_end": _tls_datetime(date_range, "end-datetime"),
+        "policies": policies,
+        "content_sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def tls_failure_reason(result_type: str) -> str:
+    """Return a plain-language reason, or a readable form of an unknown type."""
+    known = TLS_FAILURE_REASONS.get(result_type)
+    return known or result_type.replace("-", " ").capitalize()
+
+
+def tls_policy_label(policy_type: str, policy_mode: str | None = None) -> str:
+    if policy_type == "sts":
+        mode = {"enforce": "enforced", "testing": "testing only", "none": "turned off"}.get(policy_mode or "")
+        return f"MTA-STS, {mode}" if mode else "MTA-STS"
+    if policy_type == "tlsa":
+        return "DANE"
+    if policy_type == "no-policy-found":
+        return "No policy published"
+    return policy_type
 
 
 def parse_forensic_report(data: bytes, limits: IngestionLimits | None = None) -> dict[str, Any]:
@@ -311,7 +457,7 @@ async def ingest_attachment(*, recipient: str, message_id: str, filename: str, p
                             company_id: int | None = None) -> list[int]:
     """Persist then process one delivery; unresolved/malformed input is quarantined.
 
-    Company assignment prefers DMARC report domains matched against configured
+    Company assignment prefers report domains matched against configured
     company email domains. Recipient routing hints or mailbox-level company
     values are used only as fallback identifiers.
     """
@@ -352,8 +498,35 @@ async def ingest_attachment(*, recipient: str, message_id: str, filename: str, p
                 )
             )
         else:
-            for _, xml in unpack_attachment(filename, payload, limits):
-                report = parse_aggregate_xml(xml, limits)
+            for _, content in unpack_attachment(filename, payload, limits):
+                if is_tls_report(content):
+                    tls_report = parse_tls_report(content, limits)
+                    # A report normally covers one domain, but nothing stops a
+                    # provider listing several, so never store one company's
+                    # policy under another. Resolve them all before saving any.
+                    policies_by_company: dict[int, list[dict[str, Any]]] = {}
+                    for tls_policy in tls_report["policies"]:
+                        target_company_id = _select_target_company_id(
+                            resolved_company_id=await _resolve_company_id_from_domain(
+                                tls_policy["domain"]
+                            ),
+                            routed_company_id=routed_company_id,
+                            mailbox_company_id=mailbox_company_id,
+                        )
+                        if target_company_id is None:
+                            raise DmarcInputError("Policy domain could not be assigned")
+                        policies_by_company.setdefault(target_company_id, []).append(tls_policy)
+                    for target_company_id, tls_policies in policies_by_company.items():
+                        assigned_company_ids.add(target_company_id)
+                        created.append(
+                            await repo.save_tls_report(
+                                target_company_id,
+                                import_id,
+                                {**tls_report, "policies": tls_policies},
+                            )
+                        )
+                    continue
+                report = parse_aggregate_xml(content, limits)
                 resolved_company_id = await _resolve_company_id_from_domain(
                     report.get("domain")
                 )
