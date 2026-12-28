@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% macro copy_button(value, what) -%}
+  <button type="button" class="button button--ghost button--small" data-eds-copy="{{ value }}" aria-label="Copy {{ what }}" hidden>Copy</button>
+{%- endmacro %}
+{% macro state_pill(state) -%}
+  <span class="status status--{{ record_states[state][1] }}">{{ record_states[state][0] }}</span>
+{%- endmacro %}
+{% block title %}{{ item.domain }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/email_security.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar page-header-bar--record">
+    <span class="header__title-text">{{ item.domain }}</span>
+    <span class="status status--{{ status_variants.get(item.status, 'neutral') }}">{{ item.status_label }}</span>
+    {% if item.checked_at %}<span class="page-header-bar__meta">Checked <span data-utc="{{ item.checked_at }}">{{ item.checked_at }}</span></span>{% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% set actions = [{"label": "All domains", "type": "link", "href": "/email-security"}] %}
+  {% if can_check %}{% set _ = actions.insert(0, {"label": "Check now", "type": "form", "action": "/email-security/" ~ item.domain ~ "/check", "method": "post", "variant": "primary"}) %}{% endif %}
+  {{ page_header_actions(actions) }}
+{% endblock %}
+{% block content %}
+<div class="eds-page">
+  <p class="visually-hidden" role="status" aria-live="polite" data-eds-copy-status></p>
+  {% if not item.checks %}
+  <section class="card card--panel"><p>This domain hasn't been checked yet. {{ "Choose Check now, or wait for the daily check." if can_check else "It's checked daily, so come back later." }}</p></section>
+  {% else %}
+  <section class="card card--panel" aria-labelledby="eds-results-title">
+    <header class="card__header"><div><h2 class="card__title" id="eds-results-title">Results</h2></div></header>
+    <ul class="eds-list">
+      {% for check in item.checks %}
+      <li class="eds-check">
+        <div class="eds-domain__heading">
+          <h3 class="eds-domain__name">{{ check.name }}</h3>
+          <span class="status status--{{ status_variants[check.status] }}">{{ check.label }}</span>
+          <span class="eds-check__purpose">{{ check_purposes[check.key] }}</span>
+        </div>
+        <p class="eds-check__summary">{{ check.summary }}</p>
+        {% if check.details %}<ul class="eds-check__details">{% for detail in check.details %}<li>{{ detail }}</li>{% endfor %}</ul>{% endif %}
+        {% if check.found %}
+        <details class="eds-found">
+          <summary>Published now</summary>
+          {% for value in check.found %}<code class="eds-code">{{ value }}</code>{% endfor %}
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if records %}
+  <section class="card card--panel" aria-labelledby="eds-records-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="eds-records-title">DNS records</h2>
+      <p class="card__subtitle">{% if records_to_do %}{{ records_to_do }} to publish or fix.{% else %}Nothing to fix.{% endif %} Most DNS hosts ask for the short name and add the domain for you.</p>
+    </div></header>
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile eds-records">
+        <caption class="visually-hidden">DNS records for {{ item.domain }}</caption>
+        <thead><tr><th scope="col">What to do</th><th scope="col">Type</th><th scope="col">Name</th><th scope="col">Value</th></tr></thead>
+        <tbody>
+          {% for record in records %}
+          <tr>
+            <td data-label="What to do">{{ state_pill(record.state) }}<span class="table__meta">{{ record.check }}</span></td>
+            <td data-label="Type">{{ record.type }}</td>
+            <td data-label="Name">
+              <div class="eds-copy"><code>{{ record.host }}</code>{{ copy_button(record.host, "name for " ~ record.check) }}</div>
+              <span class="table__meta">{{ record.name }}</span>
+            </td>
+            <td data-label="Value">
+              {% if record.type == "A or CNAME" %}{{ record.value }}{% else %}
+              <div class="eds-copy"><code>{{ record.value }}</code>{{ copy_button(record.value, "value for " ~ record.check) }}</div>{% endif %}
+              {% if record.note %}<span class="table__meta">{{ record.note }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if item.policy %}
+  <section class="card card--panel" aria-labelledby="eds-policy-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="eds-policy-title">MTA-STS policy file {{ state_pill(item.policy.state) }}</h2>
+      <p class="card__subtitle">Host this file at <code>{{ item.policy.url }}</code></p>
+    </div></header>
+    <pre class="eds-code eds-policy" tabindex="0" aria-label="Policy file content">{{ item.policy.text }}</pre>
+    <div class="eds-actions">
+      {{ copy_button(item.policy.text, "policy file") }}
+      <a class="button button--ghost button--small" href="/email-security/{{ item.domain }}/mta-sts.txt" download="mta-sts.txt">Download</a>
+    </div>
+    {% if item.policy.state != "published" %}
+    <ol class="eds-steps">
+      <li>Point <code>mta-sts.{{ item.domain }}</code> to a web server with a trusted certificate for that name.</li>
+      <li>Upload the file so it opens at the address above, without a redirect.</li>
+      <li>Add or change the <code>_mta-sts</code> record in the table.</li>
+      {% if item.policy.mode == "testing" %}<li>Once TLS reports show no failures, change the mode to <code>enforce</code> and check again for the new record.</li>{% endif %}
+    </ol>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/email_security.js') }}" defer></script>{% endblock %}

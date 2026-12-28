@@ -1,0 +1,22 @@
+"""Email domain security feature pack.
+
+Owns ``/email-security``: whether each of the selected company's email domains
+has working MX, SPF, DKIM, DMARC, MTA-STS and TLS-RPT, and the DNS records and
+MTA-STS policy file to publish. Its background job checks every domain daily.
+"""
+
+from __future__ import annotations
+
+from app.core.features import FeaturePack
+from app.services import email_security as email_security_service
+
+from .routes import router
+
+PACK = FeaturePack(
+    slug="email_security",
+    version="1.0.0",
+    routers=(router,),
+    background_jobs=(email_security_service.schedule_job,),
+)
+
+__all__ = ["PACK"]

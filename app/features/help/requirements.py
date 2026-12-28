@@ -51,6 +51,7 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "api-reference/Orders API": ("pack:orders",),
     "api-reference/Staff Onboarding Requests API": ("pack:staff",),
     # Compliance
+    "compliance/Email Domain Security": ("pack:email_security",),
     "compliance/Essential 8 Requirements": ("pack:essential8",),
     "compliance/SMB1001": ("pack:smb1001",),
     # Getting started

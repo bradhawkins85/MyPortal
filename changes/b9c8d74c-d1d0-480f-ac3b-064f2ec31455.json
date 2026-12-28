@@ -1,0 +1,7 @@
+{
+  "guid": "b9c8d74c-d1d0-480f-ac3b-064f2ec31455",
+  "occurred_at": "2026-12-28T06:56Z",
+  "change_type": "Feature",
+  "summary": "New Email domain security page under Security & Compliance: see whether each of a company's email domains passes MX, SPF, DKIM, DMARC, MTA-STS and TLS-RPT, and copy the exact DNS records and MTA-STS policy file to publish.",
+  "content_hash": "7931c5814a2457587263d1890020ffffbf988a490f4fd15f0bbf7ca21fd287fe"
+}

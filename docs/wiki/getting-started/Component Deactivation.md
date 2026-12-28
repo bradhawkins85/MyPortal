@@ -71,7 +71,7 @@ lives in `app/features/help/requirements.py`.
 
 `api_keys`, `assets`, `automations`, `backups`, `call_recordings`, `calls`,
 `cart`, `chat`, `chatgpt_mcp`, `client_onboarding`, `companies`, `compliance`,
-`continuity`, `dmarc`, `help`, `hudu`, `huntress`, `imap`, `invoices`, `issue_tracker`,
+`continuity`, `dmarc`, `email_security`, `help`, `hudu`, `huntress`, `imap`, `invoices`, `issue_tracker`,
 `knowledge_base`, `m365_admin`, `m365_mail`, `marketing`, `marketing_assistant`,
 `matrix_chat_assign`,
 `message_templates`, `notifications`, `ntfy`, `ollama`, `orders`,

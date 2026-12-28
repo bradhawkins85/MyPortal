@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import empty_state %}
+{% block title %}Email domain security{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/email_security.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Email domain security</span>
+    {% if domains %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="eds-search">Find a domain</label>
+      <input id="eds-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find a domain" data-eds-search />
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% if can_check and domains %}
+  {{ page_header_actions([{"label": "Check all now", "type": "form", "action": "/email-security/check", "method": "post", "variant": "primary"}]) }}
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="eds-page"{% if checking_since %} data-eds-checking="{{ checking_since }}"{% endif %}>
+  {% if domains %}
+  {% set unchecked = domains | length - totals.fail - totals.warning - totals["pass"] %}
+  {{ counter_strip([
+    {"label": "Fail", "value": totals.fail, "variant": "danger"},
+    {"label": "Needs attention", "value": totals.warning, "variant": "warning"},
+    {"label": "Pass", "value": totals["pass"], "variant": "success"},
+  ] + ([{"label": "Not checked", "value": unchecked, "variant": "neutral"}] if unchecked else []), total=domains | length, total_label="Domains") }}
+  {% endif %}
+  <p class="eds-progress" role="status" aria-live="polite" data-eds-progress></p>
+  <section class="card card--panel" aria-labelledby="eds-list-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="eds-list-title">Email domains</h2>
+      <p class="card__subtitle">Whether each domain is protected against faked and intercepted email. Checked daily. Open a domain to see what to publish.</p>
+    </div></header>
+    {% if domains %}
+    <ul class="eds-list" data-eds-list>
+      {% for item in domains %}
+      <li class="eds-domain" data-eds-item="{{ item.domain }}">
+        <div class="eds-domain__heading">
+          <h3 class="eds-domain__name"><a href="/email-security/{{ item.domain }}">{{ item.domain }}</a></h3>
+          <span class="status status--{{ status_variants.get(item.status, 'neutral') }}">{{ item.status_label }}</span>
+          {% if item.checked_at %}<span class="eds-domain__checked">Checked <span data-utc="{{ item.checked_at }}">{{ item.checked_at }}</span></span>{% endif %}
+        </div>
+        {% if item.checks %}
+        <ul class="eds-chips" aria-label="Checks for {{ item.domain }}">
+          {% for check in item.checks %}<li class="status status--{{ status_variants[check.status] }}" title="{{ check.summary }}">{{ check.name }}: {{ check.label }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="eds-no-results" data-eds-no-results hidden>No domains match your search.</p>
+    {% elif is_super_admin %}
+    {{ empty_state("No email domains yet", "Add this company's email domains to check them here.") }}
+    <p class="eds-empty-action"><a class="button button--primary" href="/admin/companies/{{ company_id }}/edit">Add email domains</a></p>
+    {% else %}
+    {{ empty_state("No email domains yet", "Your administrator can add them to your company's details.") }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/email_security.js') }}" defer></script>{% endblock %}
