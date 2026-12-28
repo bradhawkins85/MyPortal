@@ -35,6 +35,14 @@ def test_overall_is_the_worst_result_and_ignores_not_needed():
     assert rules.overall([{"status": "warning"}, {"status": "fail"}]) == "fail"
 
 
+def test_advice_never_counts_against_a_domain_unless_something_is_wrong():
+    spf = {"key": "spf", "status": "pass"}
+    assert rules.overall([spf, {"key": "dnssec", "status": "advice"}]) == "pass"
+    assert rules.overall([spf, {"key": "expiry", "status": "unknown"}]) == "pass"
+    assert rules.overall([spf, {"key": "expiry", "status": "fail"}]) == "fail"
+    assert rules.overall([{"key": "spf", "status": "unknown"}]) == "unknown"
+
+
 def test_host_is_what_a_dns_control_panel_asks_for():
     assert rules.host_label("example.com", "example.com") == "@"
     assert rules.host_label("_dmarc.example.com", "example.com") == "_dmarc"
@@ -192,8 +200,9 @@ def test_dkim_uses_microsoft_365():
 # ------------------------------------------------------------------------ DMARC
 
 
-def dmarc(answer, inherited=None, addresses=(), authorisations=None, domain=DOMAIN):
-    return rules.check_dmarc(domain, answer, inherited, addresses=list(addresses), authorisations=authorisations or {})
+def dmarc(answer, inherited=None, addresses=(), authorisations=None, domain=DOMAIN, **options):
+    return rules.check_dmarc(
+        domain, answer, inherited, addresses=list(addresses), authorisations=authorisations or {}, **options)
 
 
 @pytest.mark.parametrize("record,status", [
@@ -202,6 +211,8 @@ def dmarc(answer, inherited=None, addresses=(), authorisations=None, domain=DOMA
     ("v=DMARC1; p=none", "warning"),
     ("v=DMARC1; p=reject; pct=50", "warning"),
     ("v=DMARC1; p=reject; t=y", "warning"),
+    ("v=DMARC1; p=reject; sp=none", "warning"),
+    ("v=DMARC1; p=reject; np=none", "warning"),
     ("v=DMARC1; rua=mailto:a@b.test", "fail"),
     ("v=DMARC1; p=block", "fail"),
     ("v=dmarc1; p=reject", "fail"),
@@ -234,6 +245,26 @@ def test_passing_dmarc_only_suggests_the_mailbox():
     assert inside["records"][0]["state"] == "published"
     outside = dmarc(found("v=DMARC1; p=reject; rua=mailto:x@other.test"), addresses=[MAILBOX])
     assert (outside["status"], outside["records"][0]["state"]) == ("pass", "optional")
+
+
+def test_quarantine_passes_and_suggests_reject():
+    result = dmarc(found("v=DMARC1; p=quarantine; sp=quarantine; adkim=s"))
+    assert result["status"] == "pass"
+    assert [(item["state"], item["value"]) for item in result["records"]] == [
+        ("optional", "v=DMARC1; p=reject; sp=reject; adkim=s")]
+    outside = dmarc(found("v=DMARC1; p=quarantine; rua=mailto:x@other.test"), addresses=[MAILBOX])
+    assert MAILBOX in outside["records"][0]["value"]
+
+
+def test_open_subdomains_are_closed():
+    result = dmarc(found("v=DMARC1; p=reject; sp=none; np=none"))
+    assert "sp=none, np=none" in result["summary"]
+    assert result["records"][0]["value"] == "v=DMARC1; p=reject"
+
+
+def test_domains_that_never_send_go_straight_to_reject():
+    assert dmarc(ABSENT, sends_mail=False)["records"][0]["value"] == "v=DMARC1; p=reject"
+    assert dmarc(found("v=DMARC1; p=none"), sends_mail=False)["records"][0]["value"] == "v=DMARC1; p=reject"
 
 
 def test_duplicate_dmarc_records_fail_and_lookup_errors_do_not():

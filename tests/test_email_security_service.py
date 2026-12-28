@@ -19,14 +19,29 @@ from app.services.email_security_rules import ABSENT, LOOKUP_ERROR, Answer, Poli
 
 ROOT = Path(__file__).resolve().parent.parent
 MX = "0 example-com.mail.protection.outlook.com."
+REGISTRATION = {"status": "available", "statuses": ["active"], "expires_at": datetime(2099, 1, 1)}
 POLICY = "version: STSv1\nmode: enforce\nmx: *.mail.protection.outlook.com\nmax_age: 604800\n"
 
 
-class FakeDns:
-    """Answers DNS-over-HTTPS requests from ``zone`` ((name, type) -> values)."""
+@pytest.fixture(autouse=True)
+def registration(monkeypatch):
+    """No test asks a real registry."""
+    async def lookup(domain):
+        return dict(REGISTRATION)
 
-    def __init__(self, zone=None, *, rcode=None, broken_hosts=()):
+    monkeypatch.setattr(service.website_monitoring, "lookup_domain_expiry", lookup)
+
+
+class FakeDns:
+    """Answers DNS-over-HTTPS requests from ``zone`` ((name, type) -> values).
+
+    ``signed`` marks every answer as verified; ``bogus`` names only resolve
+    with validation off.
+    """
+
+    def __init__(self, zone=None, *, rcode=None, broken_hosts=(), signed=False, bogus=()):
         self.zone, self.rcode, self.broken_hosts, self.asked = zone or {}, rcode, broken_hosts, []
+        self.signed, self.bogus = signed, bogus
 
     def __call__(self, request):
         if request.url.host in self.broken_hosts:
@@ -36,7 +51,11 @@ class FakeDns:
         name, kind = question.name.to_text().rstrip("."), dns.rdatatype.to_text(question.rdtype)
         self.asked.append((name, kind))
         response = dns.message.make_response(query)
-        if self.rcode is not None:
+        if self.signed and query.flags & dns.flags.AD:
+            response.flags |= dns.flags.AD
+        if name in self.bogus and not query.flags & dns.flags.CD:
+            response.set_rcode(dns.rcode.SERVFAIL)
+        elif self.rcode is not None:
             response.set_rcode(self.rcode)
         elif (name, "CNAME") in self.zone:
             target = self.zone[(name, "CNAME")]
@@ -158,7 +177,8 @@ def test_policy_host_missing_or_unknown(monkeypatch):
 def run_domain(fake, context=None, domain="example.com"):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
-            return await service.check_domain(domain, context or CompanyContext(), Resolver(client))
+            return await service.check_domain(
+                domain, context or CompanyContext(), Resolver(client), service.Registry())
 
     return asyncio.run(run())
 
@@ -173,7 +193,9 @@ def test_bare_microsoft_365_domain():
     context = CompanyContext(addresses=["dmarc@msp.test"], microsoft={}, selectors={"example.com": ["custom", "bad name"]})
     result = run_domain(fake, context)
     assert statuses(result) == {"mx": "pass", "spf": "fail", "dkim": "fail", "dmarc": "fail",
-                                "mta_sts": "fail", "tls_rpt": "fail"}
+                                "mta_sts": "fail", "tls_rpt": "fail", "dnssec": "advice", "dane": "advice",
+                                "expiry": "pass", "bimi": "advice"}
+    assert result["lockdown"] is None
     assert result["status"] == "fail"
     assert "mx: example-com.mail.protection.outlook.com" in result["policy"]["text"]
     assert ("custom._domainkey.example.com", "TXT") in fake.asked
@@ -182,7 +204,60 @@ def test_bare_microsoft_365_domain():
 
 def test_domain_is_unknown_not_failed_when_dns_is_down():
     result = run_domain(FakeDns(rcode=dns.rcode.SERVFAIL))
-    assert set(statuses(result).values()) == {"unknown"} and result["status"] == "unknown"
+    assert statuses(result).pop("expiry") == "pass"
+    assert {status for key, status in statuses(result).items() if key != "expiry"} == {"unknown"}
+    assert result["status"] == "unknown" and result["lockdown"] is None
+
+
+def test_signed_domain_with_dane():
+    host = "mx.example.com"
+    zone = {("example.com", "MX"): [f"0 {host}."], (host, "A"): ["203.0.113.1"],
+            ("example.com", "DS"): ["1 13 2 " + "a" * 64], (f"_25._tcp.{host}", "TLSA"): ["3 1 1 " + "b" * 64]}
+    signed = statuses(run_domain(FakeDns(zone, signed=True)))
+    assert (signed["dnssec"], signed["dane"]) == ("pass", "pass")
+    unsigned = statuses(run_domain(FakeDns(zone)))
+    assert (unsigned["dnssec"], unsigned["dane"]) == ("warning", "advice")
+
+
+def test_broken_signatures_are_a_fail_not_a_lookup_problem():
+    zone = {("example.com", "SOA"): ["ns1.example.com. admin.example.com. 1 2 3 4 5"],
+            ("example.com", "DS"): ["1 13 2 " + "a" * 64]}
+    result = run_domain(FakeDns(zone, bogus=("example.com",)))
+    assert statuses(result)["dnssec"] == "fail" and result["status"] == "fail"
+
+
+def test_registry_faults_only_leave_the_date_unknown(monkeypatch):
+    async def fail(domain):
+        raise RuntimeError("odd answer")
+
+    monkeypatch.setattr(service.website_monitoring, "lookup_domain_expiry", fail)
+
+    async def run():
+        return await service.Registry().lookup("example.com")
+
+    assert asyncio.run(run()) is None
+
+
+def test_registry_lookups_are_spaced_out_and_not_repeated(monkeypatch):
+    asked, waits = [], []
+
+    async def lookup(domain):
+        asked.append(domain)
+        return dict(REGISTRATION)
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    async def run():
+        registry = service.Registry()
+        monkeypatch.setattr(service.asyncio, "sleep", sleep)
+        for domain in ("a.test", "a.test", "b.test"):
+            await registry.lookup(domain)
+
+    monkeypatch.setattr(service.website_monitoring, "lookup_domain_expiry", lookup)
+    asyncio.run(run())
+    assert asked == ["a.test", "b.test"]
+    assert waits[0] == 0 and 0 < waits[1] <= service.REGISTRATION_SPACING
 
 
 # --------------------------------------------------------------- stored results
@@ -272,7 +347,7 @@ def test_due_domains_skip_archived_companies_and_recent_checks(database):
 def test_one_failing_domain_does_not_stop_the_others(monkeypatch):
     saved = {}
 
-    async def check(domain, context, resolver):
+    async def check(domain, context, resolver, registry):
         if domain == "bad.test":
             raise RuntimeError("boom")
         return {"status": "pass", "checks": [], "policy": None}
@@ -283,11 +358,15 @@ def test_one_failing_domain_does_not_stop_the_others(monkeypatch):
     async def context(company_id):
         return CompanyContext()
 
+    async def no_results(company_id):
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(service.repo, "list_domains", no_results)
     monkeypatch.setattr(service, "check_domain", check)
     monkeypatch.setattr(service, "_load_context", context)
     monkeypatch.setattr(service.repo, "save_result", save)
     assert asyncio.run(service.check_company(7, ["bad.test", "good.test"])) == 2
-    assert saved == {"bad.test": (7, "unknown", 6), "good.test": (7, "pass", 0)}
+    assert saved == {"bad.test": (7, "unknown", 10), "good.test": (7, "pass", 0)}
 
 
 def test_missing_sources_only_mean_fewer_hints(monkeypatch):

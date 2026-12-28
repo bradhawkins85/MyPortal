@@ -1,4 +1,4 @@
-"""Latest email security result for each company email domain.
+"""Email security results, alert settings and lookalike domains of each company.
 
 Domains are matched in Python, not with a join: the two tables can have
 different collations, which MySQL refuses to compare.
@@ -7,6 +7,7 @@ different collations, which MySQL refuses to compare.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -124,3 +125,150 @@ async def reported_dkim_selectors(company_id: int, since: datetime) -> dict[str,
     for row in rows or []:
         selectors.setdefault(str(row["domain"]).rstrip(".").lower(), []).append(str(row["selector"]).lower())
     return selectors
+
+
+# --------------------------------------------------------------------------- #
+# Alert settings
+# --------------------------------------------------------------------------- #
+
+
+async def get_settings(company_id: int) -> dict[str, bool]:
+    row = await db.fetch_one(
+        "SELECT ticket_on_fail, watch_lookalikes FROM email_security_settings WHERE company_id = ?", (company_id,)
+    )
+    if not row:
+        return {"ticket_on_fail": True, "watch_lookalikes": False}
+    return {"ticket_on_fail": bool(row["ticket_on_fail"]), "watch_lookalikes": bool(row["watch_lookalikes"])}
+
+
+async def save_settings(company_id: int, *, ticket_on_fail: bool, watch_lookalikes: bool, now: datetime) -> None:
+    values = (int(ticket_on_fail), int(watch_lookalikes), now, company_id)
+    if await db.fetch_one("SELECT company_id FROM email_security_settings WHERE company_id = ?", (company_id,)):
+        await db.execute(
+            "UPDATE email_security_settings SET ticket_on_fail = ?, watch_lookalikes = ?, updated_at = ? "
+            "WHERE company_id = ?",
+            values,
+        )
+        return
+    await db.execute(
+        "INSERT INTO email_security_settings (ticket_on_fail, watch_lookalikes, updated_at, company_id) "
+        "VALUES (?, ?, ?, ?)",
+        values,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Lookalike domains
+# --------------------------------------------------------------------------- #
+
+
+async def watched_domains() -> dict[int, list[str]]:
+    """Email domains of the active companies that watch for lookalikes."""
+    rows = await db.fetch_all(
+        """SELECT d.company_id, d.domain
+           FROM company_email_domains d
+           INNER JOIN companies c ON c.id = d.company_id
+           INNER JOIN email_security_settings s ON s.company_id = d.company_id
+           WHERE s.watch_lookalikes = 1 AND (c.archived = 0 OR c.archived IS NULL)
+           ORDER BY d.company_id, d.domain""",
+        (),
+    )
+    domains: dict[int, list[str]] = {}
+    for row in rows or []:
+        domains.setdefault(int(row["company_id"]), []).append(str(row["domain"]))
+    return domains
+
+
+async def recent_scans(company_id: int, since: datetime) -> set[str]:
+    rows = await db.fetch_all(
+        "SELECT domain FROM email_lookalike_scans WHERE company_id = ? AND scanned_at >= ?", (company_id, since)
+    )
+    return {str(row["domain"]) for row in rows or []}
+
+
+async def last_scan(company_id: int) -> datetime | str | None:
+    row = await db.fetch_one(
+        "SELECT MAX(scanned_at) AS scanned_at FROM email_lookalike_scans WHERE company_id = ?", (company_id,)
+    )
+    return row["scanned_at"] if row else None
+
+
+async def was_scanned(company_id: int, domain: str) -> bool:
+    return bool(await db.fetch_one(
+        "SELECT id FROM email_lookalike_scans WHERE company_id = ? AND domain = ?", (company_id, domain)
+    ))
+
+
+async def record_scan(company_id: int, domain: str, now: datetime) -> None:
+    if await was_scanned(company_id, domain):
+        await db.execute(
+            "UPDATE email_lookalike_scans SET scanned_at = ? WHERE company_id = ? AND domain = ?",
+            (now, company_id, domain),
+        )
+        return
+    await db.execute(
+        "INSERT INTO email_lookalike_scans (company_id, domain, scanned_at) VALUES (?, ?, ?)",
+        (company_id, domain, now),
+    )
+
+
+async def list_company_lookalikes(company_id: int) -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        """SELECT id, domain, lookalike, receives_mail, ignored, first_seen_at
+           FROM email_lookalike_domains WHERE company_id = ?
+           ORDER BY domain, ignored, receives_mail DESC, lookalike""",
+        (company_id,),
+    )
+    return [dict(row) for row in rows or []]
+
+
+async def list_lookalikes(company_id: int, domain: str) -> list[dict[str, Any]]:
+    return [row for row in await list_company_lookalikes(company_id) if row["domain"] == domain]
+
+
+async def add_lookalike(company_id: int, domain: str, lookalike: str, *, receives_mail: bool, now: datetime) -> None:
+    await db.execute(
+        """INSERT INTO email_lookalike_domains (company_id, domain, lookalike, receives_mail, first_seen_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (company_id, domain, lookalike, int(receives_mail), now),
+    )
+
+
+async def set_lookalike_mail(lookalike_id: int, receives_mail: bool) -> None:
+    await db.execute(
+        "UPDATE email_lookalike_domains SET receives_mail = ? WHERE id = ?", (int(receives_mail), lookalike_id)
+    )
+
+
+async def set_lookalike_ignored(company_id: int, lookalike_id: int, ignored: bool) -> str | None:
+    """Return the lookalike's name, or ``None`` when it isn't the company's."""
+    row = await db.fetch_one(
+        "SELECT lookalike FROM email_lookalike_domains WHERE id = ? AND company_id = ?", (lookalike_id, company_id)
+    )
+    if not row:
+        return None
+    await db.execute(
+        "UPDATE email_lookalike_domains SET ignored = ? WHERE id = ? AND company_id = ?",
+        (int(ignored), lookalike_id, company_id),
+    )
+    return str(row["lookalike"])
+
+
+async def delete_lookalike(lookalike_id: int) -> None:
+    await db.execute("DELETE FROM email_lookalike_domains WHERE id = ?", (lookalike_id,))
+
+
+async def prune_lookalikes(registrable: Callable[[str], str]) -> None:
+    """Forget scans of domains that no longer belong to the company."""
+    current = {
+        (int(row["company_id"]), registrable(str(row["domain"]).lower()))
+        for row in await db.fetch_all("SELECT company_id, domain FROM company_email_domains", ()) or []
+    }
+    for row in await db.fetch_all("SELECT id, company_id, domain FROM email_lookalike_scans", ()) or []:
+        if _key(row) in current:
+            continue
+        await db.execute(
+            "DELETE FROM email_lookalike_domains WHERE company_id = ? AND domain = ?",
+            (row["company_id"], row["domain"]),
+        )
+        await db.execute("DELETE FROM email_lookalike_scans WHERE id = ?", (row["id"],))

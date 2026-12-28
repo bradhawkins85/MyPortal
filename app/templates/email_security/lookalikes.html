@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state %}
+{% macro lookalike_list(items) %}
+    <ul class="eds-list">
+      {% for item in items %}
+      <li class="eds-domain" data-eds-item="{{ item.lookalike }} {{ item.domain }}">
+        <div class="eds-lookalike">
+          <div>
+            <div class="eds-domain__heading">
+              <h3 class="eds-domain__name">{{ item.lookalike }}</h3>
+              <span class="status status--{{ 'warning' if item.receives_mail else 'neutral' }}">{{ "Can receive email" if item.receives_mail else "Registered" }}</span>
+            </div>
+            <p class="eds-domain__checked">Looks like {{ item.domain }}. First seen <span data-utc="{{ item.first_seen_at }}">{{ item.first_seen_at }}</span></p>
+          </div>
+          {% if can_edit %}
+          <form method="post" action="/email-security/lookalikes/{{ item.id }}">
+            {% include "partials/csrf.html" %}
+            <input type="hidden" name="ignored" value="{{ 0 if item.ignored else 1 }}">
+            <button type="submit" class="button button--ghost button--small" aria-label="{{ 'Stop ignoring' if item.ignored else 'Ignore' }} {{ item.lookalike }}">{{ "Stop ignoring" if item.ignored else "Ignore" }}</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+{% endmacro %}
+{% block title %}Lookalike domains{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/email_security.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Lookalike domains</span>
+    {% if scanned_at %}<span class="page-header-bar__meta">Scanned <span data-utc="{{ scanned_at }}">{{ scanned_at }}</span></span>{% endif %}
+    {% if items %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="eds-search">Find a domain</label>
+      <input id="eds-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find a domain" data-eds-search />
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% set actions = [{"label": "All domains", "type": "link", "href": "/email-security"}] %}
+  {% if can_edit %}{% set _ = actions.insert(0, {"label": "Alert settings", "type": "button", "attrs": {"data-modal-open": "eds-settings-modal", "aria-haspopup": "dialog", "aria-controls": "eds-settings-modal"}}) %}{% endif %}
+  {{ page_header_actions(actions) }}
+{% endblock %}
+{% block content %}
+<div class="eds-page">
+  <section class="card card--panel" aria-labelledby="eds-lookalikes-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="eds-lookalikes-title">Lookalikes found</h2>
+      <p class="card__subtitle">These could be mistaken for your domains, for example in a fake invoice. Many have honest owners, so check who runs each one, and ignore those you own or trust.</p>
+    </div></header>
+    {% if not settings.watch_lookalikes %}<p class="eds-progress">Watching is off, so this list isn't updated.</p>{% endif %}
+    {% if active_items %}
+    {{ lookalike_list(active_items) }}
+    {% elif not settings.watch_lookalikes %}
+    {{ empty_state("Lookalike domains aren't watched", "Turn on watching to look weekly for registered domains that could be mistaken for yours.") }}
+    {% if can_edit %}<p class="eds-empty-action"><button type="button" class="button button--primary" data-modal-open="eds-settings-modal" aria-haspopup="dialog" aria-controls="eds-settings-modal">Turn on watching</button></p>{% endif %}
+    {% elif not scanned_at %}
+    {{ empty_state("The first scan hasn't finished", "It starts within about an hour. Come back later to see the results.") }}
+    {% else %}
+    {{ empty_state("No lookalikes to review", "Nobody has registered the misspellings and endings that were tried, or you have ignored them all.") }}
+    {% endif %}
+    <p class="eds-no-results" data-eds-no-results hidden>No domains match your search.</p>
+  </section>
+  {% if ignored_items %}
+  <section class="card card--panel" aria-labelledby="eds-ignored-title">
+    <header class="card__header"><div><h2 class="card__title" id="eds-ignored-title">Ignored</h2></div></header>
+    {{ lookalike_list(ignored_items) }}
+  </section>
+  {% endif %}
+</div>
+{% if can_edit %}{% include "email_security/_settings_modal.html" %}{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/email_security.js') }}" defer></script>{% endblock %}

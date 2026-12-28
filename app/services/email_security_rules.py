@@ -2,7 +2,8 @@
 
 Turns DNS answers into a result per protection (MX, SPF, DKIM, DMARC, MTA-STS
 and TLS-RPT) and the DNS records to publish. Nothing here touches the network
-or the database; :mod:`app.services.email_security` gathers the answers.
+or the database; :mod:`app.services.email_security` gathers the answers. The
+advisory checks are in :mod:`app.services.email_security_advice`.
 
 Every check returns a dict with ``key``, ``name``, ``status``, ``label``,
 ``summary``, ``details`` (list of sentences), ``found`` (what is published now)
@@ -30,6 +31,7 @@ WARNING = "warning"
 FAIL = "fail"
 UNKNOWN = "unknown"
 NOT_NEEDED = "na"
+NOT_SET_UP = "advice"
 
 STATUS_LABELS = {
     PASS: "Pass",
@@ -37,8 +39,9 @@ STATUS_LABELS = {
     FAIL: "Fail",
     UNKNOWN: "Couldn't check",
     NOT_NEEDED: "Not needed",
+    NOT_SET_UP: "Not set up",
 }
-# Worst first; "not needed" never affects a domain's overall result.
+# Worst first. "Not needed" and "not set up" never affect the overall result.
 _SEVERITY = (FAIL, WARNING, UNKNOWN, PASS)
 
 CHECK_NAMES = {
@@ -48,7 +51,17 @@ CHECK_NAMES = {
     "dmarc": "DMARC",
     "mta_sts": "MTA-STS",
     "tls_rpt": "TLS-RPT",
+    "dnssec": "DNSSEC",
+    "dane": "DANE",
+    "expiry": "Domain renewal",
+    "bimi": "BIMI",
 }
+# Extras on top of the core checks: a failed lookup for one doesn't count
+# against the domain.
+ADVISORY_CHECKS = frozenset({"dnssec", "dane", "expiry", "bimi"})
+# Raise this when a rule changes, so the new result isn't reported as a change
+# to the domain.
+RULES_VERSION = 2
 
 SPF_LOOKUP_LIMIT = 10
 DEFAULT_POLICY_MAX_AGE = 604_800
@@ -63,6 +76,7 @@ class Answer:
     status: str  # "found", "absent" or "error"
     values: tuple[str, ...] = ()
     alias: str | None = None
+    secure: bool = False  # DNSSEC proved the answer is genuine.
 
     @property
     def failed(self) -> bool:
@@ -150,7 +164,10 @@ def _result(
 
 def overall(checks: Iterable[Mapping[str, Any]]) -> str:
     """Return the worst status among ``checks``."""
-    statuses = {check["status"] for check in checks}
+    statuses = {
+        check["status"] for check in checks
+        if not (check["status"] == UNKNOWN and check.get("key") in ADVISORY_CHECKS)
+    }
     return next((status for status in _SEVERITY if status in statuses), UNKNOWN)
 
 
@@ -438,7 +455,11 @@ async def check_spf(
     ending = "rejected" if qualifier == "-" else "treated as suspicious"
     return _result(
         "spf", PASS, f"Email from unlisted senders is {ending}.",
-        details=[f"Uses {state.lookups} of {SPF_LOOKUP_LIMIT} allowed DNS lookups."],
+        details=[
+            f"Uses {state.lookups} of {SPF_LOOKUP_LIMIT} allowed DNS lookups.",
+            "" if qualifier == "-" else
+            "The Australian Government's ISM asks for a hard fail (-all). Only change to it once every sender is listed, because some forwarded email may then be rejected.",
+        ],
         found=records, records=published,
     )
 
@@ -616,8 +637,16 @@ def check_dmarc(
     *,
     addresses: list[str],
     authorisations: Mapping[str, Answer],
+    sends_mail: bool = True,
 ) -> dict[str, Any]:
-    """Check ``_dmarc.<domain>``, or the parent domain's record for a subdomain."""
+    """Check ``_dmarc.<domain>``, or the parent domain's record for a subdomain.
+
+    With ``sends_mail`` off there is no genuine email to lose, so the strictest
+    policy is suggested straight away.
+    """
+    careful = "Only publish this once DMARC reports show that your own email passes."
+    if not sends_mail:
+        careful = "The SPF record says nothing sends email for this domain, so this is safe to publish now."
     name = f"_dmarc.{domain}"
     if answer.failed:
         return _result("dmarc", UNKNOWN, "The DMARC record couldn't be looked up.", details=[TRY_AGAIN])
@@ -645,13 +674,14 @@ def check_dmarc(
         source = organisational_domain(domain) if records else ""
 
     if not records:
-        value = _join_tags(_with_reports({"v": "DMARC1", "p": "none"}, addresses))
+        value = _join_tags(_with_reports({"v": "DMARC1", "p": "none" if sends_mail else "reject"}, addresses))
         return _result(
             "dmarc", FAIL, "No DMARC record is published, so receivers don't act on faked email.",
             details=["" if addresses else "Set up a DMARC reports mailbox in MyPortal to get this domain's reports here."],
             records=[_record(
                 domain, "TXT", name, value, "add",
-                "Starts by monitoring only, so no email is blocked. Move to p=quarantine, then p=reject, once reports show that your own email passes.",
+                "Starts by monitoring only, so no email is blocked. Move to p=quarantine, then p=reject, once reports show that your own email passes."
+                if sends_mail else careful,
             ), *extra],
         )
     if len(records) > 1:
@@ -685,40 +715,48 @@ def check_dmarc(
         details.append("No mailbox receives the reports, so you can't see who sends as this domain.")
     elif missing_mailbox:
         details.append("Reports go elsewhere, so they don't appear in MyPortal.")
-    if not source and tags.get("sp", "").lower() == "none" and policy != "none":
-        details.append("Subdomains aren't protected (sp=none).")
+    open_tags = [] if source else [tag for tag in ("sp", "np") if tags.get(tag, "").lower() == "none"]
 
     percentage = tags.get("pct", "100")
     partial = percentage.isdigit() and int(percentage) < 100
-    if policy == "none" or partial or tags.get("t", "").lower() == "y":
+    testing = tags.get("t", "").lower() == "y"
+    if policy == "none" or partial or testing or open_tags:
         summary = (
             "DMARC is only monitoring, so faked email is still delivered." if policy == "none"
             else f"The policy only applies to {percentage}% of email." if partial
-            else "The policy is marked as a test, so receivers may not act on it."
+            else "The policy is marked as a test, so receivers may not act on it." if testing
+            else "Email that pretends to come from a subdomain is still delivered "
+                 f"({', '.join(f'{tag}=none' for tag in open_tags)})."
         )
-        stronger = {key: value for key, value in tags.items() if key not in {"pct", "t"}}
-        stronger["p"] = "quarantine" if policy == "none" else tags["p"]
-        if stronger.get("sp", "").lower() == "none":
-            del stronger["sp"]
+        if partial:
+            details.append("The newer DMARC standard drops the percentage (pct), so some receivers ignore it.")
+        stronger = {key: value for key, value in tags.items() if key not in {"pct", "t", *open_tags}}
+        stronger["p"] = ("quarantine" if policy == "none" else tags["p"]) if sends_mail else "reject"
         return _result(
             "dmarc", WARNING, summary, details=details, found=records,
             records=[_record(
                 domain, "TXT", name, _join_tags(_with_reports(stronger, addresses)),
-                "add" if source else "change",
-                "Only publish this once DMARC reports show that your own email passes.",
+                "add" if source else "change", careful,
             ), *extra],
         )
 
     suggestions: list[dict[str, Any]] = []
     if not source:
         suggestions.append(_record(domain, "TXT", name, record, "published"))
-        if missing_mailbox:
+        if missing_mailbox or policy == "quarantine":
+            reports = "reports also sent to MyPortal"
+            stronger = {**tags, "p": "reject"}
+            if stronger.get("sp", "").lower() == "quarantine":
+                stronger["sp"] = "reject"
             suggestions = [_record(
-                domain, "TXT", name, _join_tags(_with_reports(tags, addresses)), "optional",
-                "Your current record, with reports also sent to MyPortal.",
-            ), *extra]
+                domain, "TXT", name, _join_tags(_with_reports(stronger, addresses)), "optional",
+                f"Your current record, with {reports}." if policy == "reject" else
+                f"Your current record, with the strongest policy{f' and {reports}' if missing_mailbox else ''}. {careful}",
+            ), *(extra if addresses else [])]
         elif addresses:
             suggestions.extend(extra)
+    if policy == "quarantine":
+        details.append("Reject is stronger: receivers then refuse faked email instead of putting it in junk.")
     action = "rejected" if policy == "reject" else "sent to junk"
     return _result(
         "dmarc", PASS, f"Email that fails the checks is {action}.",

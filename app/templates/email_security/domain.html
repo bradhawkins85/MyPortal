@@ -6,6 +6,32 @@
 {% macro state_pill(state) -%}
   <span class="status status--{{ record_states[state][1] }}">{{ record_states[state][0] }}</span>
 {%- endmacro %}
+{% macro records_table(records, caption) -%}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile eds-records">
+        <caption class="visually-hidden">{{ caption }}</caption>
+        <thead><tr><th scope="col">What to do</th><th scope="col">Type</th><th scope="col">Name</th><th scope="col">Value</th></tr></thead>
+        <tbody>
+          {% for record in records %}
+          {% set what = record.check or record.name %}
+          <tr>
+            <td data-label="What to do">{{ state_pill(record.state) }}{% if record.check %}<span class="table__meta">{{ record.check }}</span>{% endif %}</td>
+            <td data-label="Type">{{ record.type }}</td>
+            <td data-label="Name">
+              <div class="eds-copy"><code>{{ record.host }}</code>{{ copy_button(record.host, "name for " ~ what) }}</div>
+              <span class="table__meta">{{ record.name }}</span>
+            </td>
+            <td data-label="Value">
+              {% if record.type == "A or CNAME" %}{{ record.value }}{% else %}
+              <div class="eds-copy"><code>{{ record.value }}</code>{{ copy_button(record.value, "value for " ~ what) }}</div>{% endif %}
+              {% if record.note %}<span class="table__meta">{{ record.note }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+{%- endmacro %}
 {% block title %}{{ item.domain }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/email_security.css') }}">{% endblock %}
 {% block header_title %}
@@ -49,35 +75,31 @@
     </ul>
   </section>
 
+  {% if item.lockdown %}
+  <section class="card card--panel" aria-labelledby="eds-lockdown-title">
+    <header class="card__header"><div>
+      {% if item.lockdown.complete %}
+      <h2 class="card__title" id="eds-lockdown-title">Not used for email</h2>
+      <p class="card__subtitle">This domain is locked down: it tells receivers that all email from it is fake.</p>
+      {% elif item.lockdown.declared %}
+      <h2 class="card__title" id="eds-lockdown-title">Finish locking down this domain</h2>
+      <p class="card__subtitle">It says that it isn't used for email. Publish these together so receivers refuse anything sent in its name.</p>
+      {% else %}
+      <h2 class="card__title" id="eds-lockdown-title">Is this domain used for email?</h2>
+      <p class="card__subtitle">It has no mail servers or SPF record. If nothing sends or receives email with it, publish these{{ " instead of the records below" if records }} so nobody can fake it.</p>
+      {% endif %}
+    </div></header>
+    {{ records_table(item.lockdown.records, "Records that lock down " ~ item.domain) }}
+  </section>
+  {% endif %}
+
   {% if records %}
   <section class="card card--panel" aria-labelledby="eds-records-title">
     <header class="card__header"><div>
       <h2 class="card__title" id="eds-records-title">DNS records</h2>
       <p class="card__subtitle">{% if records_to_do %}{{ records_to_do }} to publish or fix.{% else %}Nothing to fix.{% endif %} Most DNS hosts ask for the short name and add the domain for you.</p>
     </div></header>
-    <div class="table-wrapper">
-      <table class="table table--stack-mobile eds-records">
-        <caption class="visually-hidden">DNS records for {{ item.domain }}</caption>
-        <thead><tr><th scope="col">What to do</th><th scope="col">Type</th><th scope="col">Name</th><th scope="col">Value</th></tr></thead>
-        <tbody>
-          {% for record in records %}
-          <tr>
-            <td data-label="What to do">{{ state_pill(record.state) }}<span class="table__meta">{{ record.check }}</span></td>
-            <td data-label="Type">{{ record.type }}</td>
-            <td data-label="Name">
-              <div class="eds-copy"><code>{{ record.host }}</code>{{ copy_button(record.host, "name for " ~ record.check) }}</div>
-              <span class="table__meta">{{ record.name }}</span>
-            </td>
-            <td data-label="Value">
-              {% if record.type == "A or CNAME" %}{{ record.value }}{% else %}
-              <div class="eds-copy"><code>{{ record.value }}</code>{{ copy_button(record.value, "value for " ~ record.check) }}</div>{% endif %}
-              {% if record.note %}<span class="table__meta">{{ record.note }}</span>{% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {{ records_table(records, "DNS records for " ~ item.domain) }}
   </section>
   {% endif %}
 

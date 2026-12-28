@@ -10,6 +10,7 @@ from starlette.requests import Request
 
 from app.features.email_security import PACK, routes
 from app.services import email_security_rules as rules
+from app.services.email_security_advice import lockdown
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = rules.build_sts_policy("testing", ["mx.example.com"])
@@ -30,6 +31,12 @@ ROWS = [
      ], "policy": {"url": rules.policy_url("bad.test"), "text": POLICY, "state": "add", "mode": "testing"}}},
     {"domain": "new.test", "status": None, "checked_at": None, "result": None},
 ]
+LOOKALIKES = [
+    {"id": 5, "domain": "good.test", "lookalike": "g00d.test", "receives_mail": 1, "ignored": 0,
+     "first_seen_at": "2026-12-28 06:00:00"},
+    {"id": 6, "domain": "good.test", "lookalike": "goood.test", "receives_mail": 0, "ignored": 1,
+     "first_seen_at": datetime(2026, 12, 28, 6, 0)},
+]
 
 
 def _request(path="/email-security", query=""):
@@ -42,7 +49,8 @@ def portal(monkeypatch):
     """The real pages and permission rules, with the signed-in user and data faked."""
     import app.main as main
 
-    state = {"access": "write", "user": {"id": 7, "company_id": 42, "is_super_admin": False}, "checked": [], "audit": []}
+    state = {"access": "write", "user": {"id": 7, "company_id": 42, "is_super_admin": False}, "checked": [], "audit": [],
+             "settings": {"ticket_on_fail": True, "watch_lookalikes": True}, "scanned": "2026-12-28 06:00:00"}
 
     async def authenticated(request):
         return state["user"], None
@@ -68,6 +76,23 @@ def portal(monkeypatch):
     monkeypatch.setattr(main, "_require_authenticated_user", authenticated)
     monkeypatch.setattr(main, "_get_effective_company_membership", membership)
     monkeypatch.setattr(main, "_build_base_context", base_context)
+    async def get_settings(company_id):
+        return dict(state["settings"])
+
+    async def save_settings(company_id, *, now, **settings):
+        state["settings"] = settings
+
+    async def list_company_lookalikes(company_id):
+        return [dict(row) for row in LOOKALIKES] if company_id == 42 and state["scanned"] else []
+
+    async def last_scan(company_id):
+        return state["scanned"]
+
+    async def set_lookalike_ignored(company_id, lookalike_id, ignored):
+        return next((row["lookalike"] for row in LOOKALIKES if company_id == 42 and row["id"] == lookalike_id), None)
+
+    for function in (get_settings, save_settings, list_company_lookalikes, last_scan, set_lookalike_ignored):
+        monkeypatch.setattr(routes.repo, function.__name__, function)
     monkeypatch.setattr(routes.repo, "list_domains", list_domains)
     monkeypatch.setattr(routes.service, "check_company", check_company)
     monkeypatch.setattr(routes.service, "start_company_check",
@@ -174,6 +199,88 @@ async def test_api_lists_results(portal):
     assert [item["domain"] for item in items] == ["good.test", "bad.test", "new.test"]
     assert items[1]["checked_at"] == items[0]["checked_at"] == "2026-12-28T06:00:00Z"
     json.dumps(items)
+
+
+def _form(path, **fields):
+    request = _request(path)
+    request._form = fields
+    return request
+
+
+@pytest.mark.asyncio
+async def test_alert_settings_are_saved_and_audited(portal):
+    html = (await routes.domains_page(_request())).body.decode()
+    assert 'data-modal-open="eds-settings-modal"' in html and 'action="/email-security/settings"' in html
+    await routes.save_settings(_form("/email-security/settings", watch_lookalikes="on"))
+    assert portal["settings"] == {"ticket_on_fail": False, "watch_lookalikes": True}
+    assert portal["audit"] == [("email_security.settings", 42, portal["settings"])]
+    assert (await routes.api_settings(_request())).model_dump() == portal["settings"]
+
+
+@pytest.mark.asyncio
+async def test_lookalikes_page(portal):
+    html = (await routes.lookalikes_page(_request("/email-security/lookalikes"))).body.decode()
+    assert html.index("g00d.test") < html.index("Ignored</h2>") < html.index("goood.test")
+    assert "Can receive email" in html and 'action="/email-security/lookalikes/5"' in html
+    portal["scanned"] = None
+    assert "The first scan hasn" in (await routes.lookalikes_page(_request())).body.decode()
+    portal["settings"]["watch_lookalikes"] = False
+    assert "Turn on watching" in (await routes.lookalikes_page(_request())).body.decode()
+
+
+@pytest.mark.asyncio
+async def test_lookalikes_can_be_ignored_only_by_their_own_company(portal):
+    response = await routes.update_lookalike(_form("/x", ignored="1"), 5)
+    assert response.headers["location"] == "/email-security/lookalikes"
+    assert portal["audit"] == [("email_security.lookalike", 42, {"lookalike": "g00d.test", "ignored": True})]
+    portal["user"]["company_id"] = 43
+    for call in (routes.update_lookalike(_form("/x", ignored="1"), 5),
+                 routes.api_update_lookalike(_request(), 5, routes.LookalikeUpdate(ignored=True))):
+        with pytest.raises(HTTPException) as error:
+            await call
+        assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_read_access_cannot_change_settings_or_lookalikes(portal):
+    portal["access"] = "read"
+    html = (await routes.lookalikes_page(_request())).body.decode()
+    assert "/email-security/settings" not in html and "/email-security/lookalikes/5" not in html
+    settings = routes.AlertSettings(ticket_on_fail=False, watch_lookalikes=False)
+    for call in (routes.save_settings(_form("/x")), routes.update_lookalike(_form("/x"), 5),
+                 routes.api_save_settings(_request(), settings),
+                 routes.api_update_lookalike(_request(), 5, routes.LookalikeUpdate(ignored=True))):
+        with pytest.raises(HTTPException) as error:
+            await call
+        assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_lockdown_records_are_listed_once(portal, monkeypatch):
+    spf = rules._record("park.test", "TXT", "park.test", "v=spf1 -all", "add", "Note")
+    dmarc = rules._record("park.test", "TXT", "_dmarc.park.test", "v=DMARC1; p=none", "add", "Note")
+    parked = lockdown("park.test", rules.ABSENT, rules.ABSENT, rules.ABSENT, None, rules.ABSENT, addresses=[])
+
+    async def list_domains(company_id):
+        return [{"domain": "park.test", "status": "fail", "checked_at": None,
+                 "result": {"checks": [_check("spf", "fail", [spf]), _check("dmarc", "fail", [dmarc])], "policy": None, "lockdown": parked}}]
+
+    monkeypatch.setattr(routes.repo, "list_domains", list_domains)
+    html = (await routes.domain_page(_request("/email-security/park.test"), "park.test")).body.decode()
+    assert "Is this domain used for email?" in html
+    assert html.count("<code>v=spf1 -all</code>") == 1
+    # It may still be in use, so the gentler policy is offered too.
+    assert "instead of the records below" in html and "<code>v=DMARC1; p=none</code>" in html
+    parked["declared"] = True
+    html = (await routes.domain_page(_request("/email-security/park.test"), "park.test")).body.decode()
+    assert "Finish locking down" in html and "DNS records</h2>" not in html
+
+
+def test_fixed_paths_come_before_the_domain_path():
+    paths = [(method, route.path) for route in routes.router.routes for method in route.methods]
+    for prefix, names in (("/email-security", ("lookalikes",)), ("/api/email-security", ("lookalikes", "settings"))):
+        for name in names:
+            assert paths.index(("GET", f"{prefix}/{name}")) < paths.index(("GET", f"{prefix}/{{domain}}"))
 
 
 def test_progress_only_follows_a_check_that_just_started():

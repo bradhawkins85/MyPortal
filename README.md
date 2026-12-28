@@ -317,7 +317,8 @@ Each asset shows its agent's status, version and install history, and has a one-
 - **Business continuity planning (BCP):** plans, a readiness dashboard, business impact analysis, and an
   assessment library.
 - **[Email domain security](docs/wiki/compliance/Email%20Domain%20Security.md):** pass or fail for SPF, DKIM, DMARC,
-  MTA-STS and TLS-RPT on each company's email domains, with the DNS records and policy file to publish.
+  MTA-STS and TLS-RPT on each company's email domains, with the DNS records and policy file to publish. Also covers
+  DNSSEC, DANE, renewal dates and BIMI, opens tickets when protection fails, and can watch for lookalike domains.
 - **[Internet exposure](docs/wiki/integrations/Shodan.md):** open ports, services and known CVEs on each company's public
   addresses from Shodan, with optional tickets when something new appears.
 - **[Fail2ban](docs/wiki/getting-started/Fail2ban%20Setup.md):** see which addresses were blocked from your portal and why,

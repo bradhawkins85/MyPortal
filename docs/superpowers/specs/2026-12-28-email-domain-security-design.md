@@ -38,7 +38,8 @@ Suggested records keep existing SPF senders, use the customer's DMARC mailbox,
 and start new DMARC and MTA-STS set-ups in monitoring or testing mode.
 
 Not included: a list across all customers, changing DNS, hosting the MTA-STS
-file, BIMI, DNSSEC and DANE.
+file, BIMI, DNSSEC and DANE. (BIMI, DNSSEC and DANE were added later: see
+[More checks, alerts and lookalike domains](2026-12-28-email-security-monitoring-design.md).)
 
 ## Approaches
 
