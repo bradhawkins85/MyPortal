@@ -1,0 +1,7 @@
+{
+  "guid": "265cfe53-347a-40e3-b10f-860da72b7804",
+  "occurred_at": "2026-12-28T11:31Z",
+  "change_type": "Feature",
+  "summary": "Email domain security now opens a ticket when a domain's protection starts failing, checks DNSSEC, DANE, domain renewal and BIMI, helps lock down domains that aren't used for email, and can watch for lookalike domains.",
+  "content_hash": "a3cfa56bebcea96cd3ac5fed30daaa594803414a9881b61248307bf7e9778936"
+}

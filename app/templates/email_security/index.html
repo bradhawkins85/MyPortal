@@ -16,8 +16,13 @@
   </div>
 {% endblock %}
 {% block header_actions %}
-  {% if can_check and domains %}
-  {{ page_header_actions([{"label": "Check all now", "type": "form", "action": "/email-security/check", "method": "post", "variant": "primary"}]) }}
+  {% if domains %}
+  {% set actions = [{"label": "Lookalike domains", "type": "link", "href": "/email-security/lookalikes"}] %}
+  {% if can_check %}
+  {% set _ = actions.insert(0, {"label": "Check all now", "type": "form", "action": "/email-security/check", "method": "post", "variant": "primary"}) %}
+  {% set _ = actions.append({"label": "Alert settings", "type": "button", "attrs": {"data-modal-open": "eds-settings-modal", "aria-haspopup": "dialog", "aria-controls": "eds-settings-modal"}}) %}
+  {% endif %}
+  {{ page_header_actions(actions) }}
   {% endif %}
 {% endblock %}
 {% block content %}
@@ -62,5 +67,6 @@
     {% endif %}
   </section>
 </div>
+{% if can_check and domains %}{% include "email_security/_settings_modal.html" %}{% endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ static_url('/static/js/email_security.js') }}" defer></script>{% endblock %}

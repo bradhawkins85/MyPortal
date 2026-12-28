@@ -154,3 +154,15 @@
 .eds-empty-action {
   text-align: center;
 }
+
+.eds-lookalike {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
+.eds-lookalike p {
+  margin: var(--space-gap-tight) 0 0;
+}

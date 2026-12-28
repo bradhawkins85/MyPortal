@@ -245,6 +245,36 @@ DEFAULT_NOTIFICATION_EVENTS: dict[str, dict[str, object]] = {
         "is_user_visible": True,
         "module_actions": [],
     },
+    "email_security.check_dropped": {
+        "display_name": "Email security: a domain got worse",
+        "description": (
+            "Sent to super admins when an email domain security check gets worse and no ticket was opened for it."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": False,
+        "default_channel_in_app": True,
+        "default_channel_email": False,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
+    "email_security.lookalike_found": {
+        "display_name": "Email security: new lookalike domain",
+        "description": (
+            "Sent to super admins when someone registers a domain that looks like a company's own and can receive email."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": False,
+        "default_channel_in_app": True,
+        "default_channel_email": False,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
     "security.rmm_volume": {
         "display_name": "Security: unusual RMM activity",
         "description": (

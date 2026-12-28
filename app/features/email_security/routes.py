@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel
 
 from app.repositories import email_security as repo
 from app.security.flash import flash_redirect
@@ -30,6 +31,7 @@ STATUS_VARIANTS = {
     rules.FAIL: "danger",
     rules.UNKNOWN: "neutral",
     rules.NOT_NEEDED: "neutral",
+    rules.NOT_SET_UP: "info",
 }
 CHECK_PURPOSES = {
     "mx": "Where email for this domain is delivered.",
@@ -38,6 +40,10 @@ CHECK_PURPOSES = {
     "dmarc": "What receivers do with email that fails SPF and DKIM.",
     "mta_sts": "Makes other mail servers use a secure connection when they deliver here.",
     "tls_rpt": "Asks other providers to report problems with secure delivery.",
+    "dnssec": "Proves that DNS answers for this domain are genuine.",
+    "dane": "Lets other mail servers verify yours before they deliver. Needs DNSSEC.",
+    "expiry": "When the domain's registration ends.",
+    "bimi": "Shows your logo beside your email in some apps.",
 }
 # What to do with a suggested record, in the order to show them.
 RECORD_STATES = {
@@ -77,20 +83,54 @@ async def _context(
     return user, company_id, can_check
 
 
+class AlertSettings(BaseModel):
+    ticket_on_fail: bool
+    watch_lookalikes: bool
+
+
+class LookalikeUpdate(BaseModel):
+    ignored: bool
+
+
+def _utc(value: datetime | str | None) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat() + "Z"
+    return str(value).replace(" ", "T") + "Z" if value else None
+
+
 def _present(row: dict[str, Any]) -> dict[str, Any]:
     result = row.get("result") or {}
-    checked_at = row.get("checked_at")
-    if isinstance(checked_at, datetime):
-        checked_at = checked_at.isoformat() + "Z"
-    elif checked_at:
-        checked_at = str(checked_at).replace(" ", "T") + "Z"
     return {
         "domain": row["domain"],
         "status": row.get("status"),
         "status_label": rules.STATUS_LABELS.get(row.get("status") or "", "Not checked yet"),
-        "checked_at": checked_at or None,
+        "checked_at": _utc(row.get("checked_at")),
         "checks": result.get("checks") or [],
         "policy": result.get("policy"),
+        "lockdown": result.get("lockdown"),
+    }
+
+
+def _in_lockdown(record: dict[str, Any], lockdown: dict[str, Any] | None) -> bool:
+    """Whether the lockdown card already lists ``record``.
+
+    A domain that may still be in use keeps suggestions that differ from it.
+    """
+    return lockdown is not None and record["state"] != "remove" and any(
+        (record["type"], record["name"]) == (other["type"], other["name"])
+        and (lockdown["declared"] or record["value"] == other["value"])
+        for other in lockdown["records"]
+    )
+
+
+def _present_lookalike(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "domain": row["domain"],
+        "lookalike": row["lookalike"],
+        "receives_mail": bool(row["receives_mail"]),
+        "ignored": bool(row["ignored"]),
+        "first_seen_at": _utc(row["first_seen_at"]),
     }
 
 
@@ -130,7 +170,79 @@ async def domains_page(request: Request):
             "company_id": company_id,
             "status_variants": STATUS_VARIANTS,
             "checking_since": _checking_since(request),
+            "settings": await repo.get_settings(company_id),
         },
+    )
+
+
+@router.get(f"{PAGE_PATH}/lookalikes", response_class=HTMLResponse, summary="Registered domains that look like yours")
+async def lookalikes_page(request: Request):
+    context = await _context(request)
+    if isinstance(context, RedirectResponse):
+        return context
+    user, company_id, can_edit = context
+    items = [_present_lookalike(row) for row in await repo.list_company_lookalikes(company_id)]
+    return await _main()._render_template(
+        "email_security/lookalikes.html", request, user,
+        extra={
+            "title": "Lookalike domains",
+            "items": items,
+            "active_items": [item for item in items if not item["ignored"]],
+            "ignored_items": [item for item in items if item["ignored"]],
+            "settings": await repo.get_settings(company_id),
+            "scanned_at": _utc(await repo.last_scan(company_id)),
+            "can_edit": can_edit,
+        },
+    )
+
+
+async def _save_settings(request: Request, user: dict[str, Any], company_id: int, settings: AlertSettings) -> None:
+    await repo.save_settings(
+        company_id, ticket_on_fail=settings.ticket_on_fail, watch_lookalikes=settings.watch_lookalikes,
+        now=datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0),
+    )
+    await audit_service.record(
+        action="email_security.settings", request=request, user_id=int(user["id"]),
+        entity_type="company", entity_id=company_id, metadata=settings.model_dump(),
+    )
+
+
+@router.post(f"{PAGE_PATH}/settings", summary="Save the company's email security alert settings")
+async def save_settings(request: Request):
+    context = await _context(request, write=True)
+    if isinstance(context, RedirectResponse):
+        return context
+    user, company_id, _ = context
+    form = await request.form()
+    await _save_settings(request, user, company_id, AlertSettings(
+        ticket_on_fail=form.get("ticket_on_fail") == "on", watch_lookalikes=form.get("watch_lookalikes") == "on",
+    ))
+    return flash_redirect(PAGE_PATH, "Alert settings saved.", "success")
+
+
+async def _set_ignored(
+    request: Request, user: dict[str, Any], company_id: int, lookalike_id: int, ignored: bool
+) -> str:
+    name = await repo.set_lookalike_ignored(company_id, lookalike_id, ignored)
+    if name is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Lookalike domain not found")
+    await audit_service.record(
+        action="email_security.lookalike", request=request, user_id=int(user["id"]),
+        entity_type="company", entity_id=company_id, metadata={"lookalike": name, "ignored": ignored},
+    )
+    return name
+
+
+@router.post(f"{PAGE_PATH}/lookalikes/{{lookalike_id}}", summary="Ignore a lookalike domain, or stop ignoring it")
+async def update_lookalike(request: Request, lookalike_id: int):
+    context = await _context(request, write=True)
+    if isinstance(context, RedirectResponse):
+        return context
+    user, company_id, _ = context
+    ignored = (await request.form()).get("ignored") == "1"
+    name = await _set_ignored(request, user, company_id, lookalike_id, ignored)
+    return flash_redirect(
+        f"{PAGE_PATH}/lookalikes", f"{name} is {'now ignored' if ignored else 'back on the list'}.", "success"
     )
 
 
@@ -162,7 +274,10 @@ async def domain_page(request: Request, domain: str):
         return context
     user, company_id, can_check = context
     item = await _domain(company_id, domain)
-    records = [{**record, "check": check["name"]} for check in item["checks"] for record in check["records"]]
+    records = [
+        {**record, "check": check["name"]} for check in item["checks"] for record in check["records"]
+        if not _in_lockdown(record, item["lockdown"])
+    ]
     states = list(RECORD_STATES)
     records.sort(key=lambda record: states.index(record["state"]))
     return await _main()._render_template(
@@ -211,6 +326,32 @@ async def download_policy(request: Request, domain: str):
 async def api_domains(request: Request):
     _, company_id, _ = await _context(request, api=True)
     return {"items": [_present(row) for row in await repo.list_domains(company_id)]}
+
+
+@router.get("/api/email-security/settings", summary="Get the company's email security alert settings")
+async def api_settings(request: Request) -> AlertSettings:
+    _, company_id, _ = await _context(request, api=True)
+    return AlertSettings(**await repo.get_settings(company_id))
+
+
+@router.put("/api/email-security/settings", summary="Change the company's email security alert settings")
+async def api_save_settings(request: Request, payload: AlertSettings) -> AlertSettings:
+    user, company_id, _ = await _context(request, write=True, api=True)
+    await _save_settings(request, user, company_id, payload)
+    return payload
+
+
+@router.get("/api/email-security/lookalikes", summary="List registered domains that look like the company's own")
+async def api_lookalikes(request: Request):
+    _, company_id, _ = await _context(request, api=True)
+    return {"items": [_present_lookalike(row) for row in await repo.list_company_lookalikes(company_id)]}
+
+
+@router.put("/api/email-security/lookalikes/{lookalike_id}", summary="Ignore a lookalike domain, or stop ignoring it")
+async def api_update_lookalike(request: Request, lookalike_id: int, payload: LookalikeUpdate):
+    user, company_id, _ = await _context(request, write=True, api=True)
+    await _set_ignored(request, user, company_id, lookalike_id, payload.ignored)
+    return {"id": lookalike_id, "ignored": payload.ignored}
 
 
 @router.get("/api/email-security/{domain}", summary="Get the latest result for one email domain")

@@ -1,0 +1,32 @@
+<div class="modal" id="eds-settings-modal" role="dialog" aria-modal="true" aria-labelledby="eds-settings-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/email-security/settings">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="eds-settings-modal-title">Alert settings</h2>
+        <p class="text-muted">Choose what happens when something changes on this company's domains.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close alert settings"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-checkbox" for="eds-ticket-on-fail">
+          <input id="eds-ticket-on-fail" name="ticket_on_fail" type="checkbox" aria-describedby="eds-ticket-on-fail-help"{% if settings.ticket_on_fail %} checked{% endif %}>
+          <span>Open a ticket when a check starts failing</span>
+        </label>
+        <p class="form-help" id="eds-ticket-on-fail-help">One ticket per domain. Super admins get a notification instead when this is off, and for smaller changes.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-checkbox" for="eds-watch-lookalikes">
+          <input id="eds-watch-lookalikes" name="watch_lookalikes" type="checkbox" aria-describedby="eds-watch-lookalikes-help"{% if settings.watch_lookalikes %} checked{% endif %}>
+          <span>Watch for lookalike domains</span>
+        </label>
+        <p class="form-help" id="eds-watch-lookalikes-help">Looks weekly for registered domains that could be mistaken for yours. The first scan starts within about an hour.</p>
+      </div>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save settings</button>
+    </footer>
+  </form>
+</div>

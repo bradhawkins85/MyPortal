@@ -32,7 +32,10 @@ from app.core.logging import log_info, log_warning
 from app.repositories import companies as companies_repo
 from app.repositories import email_security as repo
 from app.services import dmarc as dmarc_service
+from app.services import email_security_advice as advice
+from app.services import email_security_alerts as alerts
 from app.services import email_security_rules as rules
+from app.services import website_monitoring
 from app.services.email_security_rules import ABSENT, LOOKUP_ERROR, Answer, PolicyFetch
 
 DOH_URLS = ("https://dns.google/dns-query", "https://cloudflare-dns.com/dns-query")
@@ -44,6 +47,8 @@ MAX_REPORTED_SELECTORS = 10
 MAX_MX_HOSTS = 20
 POLICY_TIMEOUT = 15.0
 MAX_POLICY_BYTES = 64 * 1024
+REGISTRATION_TIMEOUT = 20.0
+REGISTRATION_SPACING = 1.0
 
 CHECK_INTERVAL = timedelta(hours=24)
 JOB_INTERVAL_SECONDS = 60 * 60
@@ -82,8 +87,9 @@ def _value(rdata: Any) -> str:
 
 def _parse_answer(response: dns.message.Message, record_type: str) -> Answer:
     code = response.rcode()
+    secure = bool(response.flags & dns.flags.AD)
     if code == dns.rcode.NXDOMAIN:
-        return ABSENT
+        return Answer("absent", secure=secure)
     if code != dns.rcode.NOERROR:
         return LOOKUP_ERROR
     wanted = dns.rdatatype.from_text(record_type)
@@ -95,8 +101,8 @@ def _parse_answer(response: dns.message.Message, record_type: str) -> Answer:
         elif rrset.rdtype == dns.rdatatype.CNAME and alias is None:
             alias = rrset[0].target.to_text().rstrip(".").lower()
     if not values:
-        return Answer("absent", alias=alias)
-    return Answer("found", tuple(dict.fromkeys(values)), alias)
+        return Answer("absent", alias=alias, secure=secure)
+    return Answer("found", tuple(dict.fromkeys(values)), alias, secure)
 
 
 class Resolver:
@@ -113,12 +119,22 @@ class Resolver:
             self._cache[key] = asyncio.ensure_future(self._query(*key))
         return await self._cache[key]
 
-    async def _query(self, name: str, record_type: str) -> Answer:
+    async def signatures_broken(self, name: str) -> bool:
+        """Whether ``name`` only resolves when DNSSEC validation is off."""
+        if not (await self.lookup(name, "SOA")).failed:
+            return False
+        if (await self._query(name, "SOA", validate=False)).failed:
+            return False
+        # DNS is reachable, so a second failure isn't a passing fault.
+        return (await self._query(name, "SOA")).failed
+
+    async def _query(self, name: str, record_type: str, *, validate: bool = True) -> Answer:
         try:
-            query = dns.message.make_query(name, record_type)
+            query = dns.message.make_query(name, record_type, want_dnssec=True)
         except (dns.exception.DNSException, UnicodeError):
             return ABSENT  # Not a name that DNS can hold.
         query.id = 0
+        query.flags |= dns.flags.AD if validate else dns.flags.CD
         body = query.to_wire()
         for url in DOH_URLS:
             try:
@@ -194,6 +210,39 @@ async def fetch_policy(domain: str, answers: Iterable[Answer]) -> PolicyFetch:
 
 
 # --------------------------------------------------------------------------- #
+# Domain registration
+# --------------------------------------------------------------------------- #
+
+
+class Registry:
+    """Registration lookups for one run, one at a time and spaced out.
+
+    They all go through one public service, which refuses callers in a hurry.
+    """
+
+    def __init__(self) -> None:
+        self._turn = asyncio.Lock()
+        self._next = 0.0
+        self._cache: dict[str, dict[str, Any] | None] = {}
+
+    async def lookup(self, domain: str) -> dict[str, Any] | None:
+        """The registry's record of ``domain``, or ``None`` if it can't be read."""
+        async with self._turn:
+            if domain not in self._cache:
+                await asyncio.sleep(max(0.0, self._next - asyncio.get_running_loop().time()))
+                self._cache[domain] = await self._fetch(domain)
+                self._next = asyncio.get_running_loop().time() + REGISTRATION_SPACING
+            return self._cache[domain]
+
+    async def _fetch(self, domain: str) -> dict[str, Any] | None:
+        try:
+            return await asyncio.wait_for(website_monitoring.lookup_domain_expiry(domain), REGISTRATION_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - registries answer in many broken ways
+            log_info("Email security: domain registration unavailable", domain=domain, error=str(exc))
+            return None
+
+
+# --------------------------------------------------------------------------- #
 # What MyPortal already knows
 # --------------------------------------------------------------------------- #
 
@@ -253,14 +302,20 @@ def _selectors(domain: str, context: CompanyContext) -> list[str]:
     return list(dict.fromkeys([*reported[:MAX_REPORTED_SELECTORS], *rules.COMMON_SELECTORS]))
 
 
-async def check_domain(domain: str, context: CompanyContext, resolver: Resolver) -> dict[str, Any]:
+async def check_domain(
+    domain: str, context: CompanyContext, resolver: Resolver, registry: Registry
+) -> dict[str, Any]:
     """Run every check for ``domain`` and return the result to store."""
     domain = domain.strip().rstrip(".").lower()
     organisation = rules.organisational_domain(domain)
+    is_subdomain = organisation != domain
     selectors = _selectors(domain, context)
     report_hosts = rules.report_authorisation_domains(domain, context.addresses)
 
-    mx, root, dmarc, inherited, sts, tls, web_a, web_aaaa = await asyncio.gather(
+    (
+        mx, root, dmarc, inherited, sts, tls, web_a, web_aaaa, bimi, inherited_bimi, wildcard_key,
+        ds, dnskey, probe, broken, registration,
+    ) = await asyncio.gather(
         resolver.lookup(domain, "MX"),
         resolver.lookup(domain),
         resolver.lookup(f"_dmarc.{domain}"),
@@ -269,16 +324,25 @@ async def check_domain(domain: str, context: CompanyContext, resolver: Resolver)
         resolver.lookup(f"_smtp._tls.{domain}"),
         resolver.lookup(f"mta-sts.{domain}", "A"),
         resolver.lookup(f"mta-sts.{domain}", "AAAA"),
+        resolver.lookup(f"default._bimi.{domain}"),
+        resolver.lookup(f"default._bimi.{organisation}"),
+        resolver.lookup(f"*._domainkey.{domain}"),
+        resolver.lookup(organisation, "DS"),
+        resolver.lookup(organisation, "DNSKEY"),
+        resolver.lookup(domain, "SOA"),
+        resolver.signatures_broken(domain),
+        registry.lookup(organisation),
     )
     hosts = rules.mx_hosts(mx)
     provider = rules.mail_provider(hosts)
 
-    keys, authorisations, host_addresses, policy = await asyncio.gather(
+    keys, authorisations, host_addresses, tlsa, policy = await asyncio.gather(
         asyncio.gather(*(resolver.lookup(f"{name}._domainkey.{domain}") for name in selectors)),
         asyncio.gather(*(
             resolver.lookup(rules.report_authorisation_name(domain, host)) for host in report_hosts
         )),
         asyncio.gather(*(_host_address(resolver, host) for host in hosts[:MAX_MX_HOSTS])),
+        asyncio.gather(*(resolver.lookup(advice.tlsa_name(host), "TLSA") for host in hosts[:MAX_MX_HOSTS])),
         fetch_policy(domain, (web_a, web_aaaa)) if hosts else _no_policy(),
     )
 
@@ -289,23 +353,39 @@ async def check_domain(domain: str, context: CompanyContext, resolver: Resolver)
         domain, sts, policy, hosts=hosts, mx_known=not mx.failed,
         web_host_found=bool(web_a.values or web_aaaa.values),
     )
+    sends_mail = not rules.sends_no_mail(root)
+    dmarc_check = rules.check_dmarc(
+        domain, dmarc, inherited if is_subdomain else None,
+        addresses=context.addresses, authorisations=dict(zip(report_hosts, authorisations)), sends_mail=sends_mail,
+    )
     checks = [
         rules.check_mx(domain, mx, _pad_hosts(hosts, host_addresses)),
         await rules.check_spf(domain, root, resolver.lookup, provider=provider, receives_mail=bool(hosts)),
         rules.check_dkim(
             domain, dict(zip(selectors, keys)), provider=provider, microsoft=microsoft,
-            sends_mail=not rules.sends_no_mail(root),
+            sends_mail=sends_mail,
         ),
-        rules.check_dmarc(
-            domain, dmarc, inherited if organisation != domain else None,
-            addresses=context.addresses, authorisations=dict(zip(report_hosts, authorisations)),
-        ),
+        dmarc_check,
         sts_check,
         rules.check_tls_rpt(
             domain, tls, addresses=context.addresses, receives_mail=bool(hosts), mx_known=not mx.failed,
         ),
+        advice.check_dnssec(domain, ds, dnskey, probe, broken=broken),
+        advice.check_dane(domain, mx, _pad_hosts(hosts, tlsa), provider=provider),
+        advice.check_expiry(domain, registration, _utcnow()),
+        advice.check_bimi(
+            domain, bimi, inherited_bimi if is_subdomain else None,
+            dmarc_status=dmarc_check["status"], sends_mail=sends_mail,
+        ),
     ]
-    return {"status": rules.overall(checks), "checks": checks, "policy": policy_file}
+    return {
+        "status": rules.overall(checks),
+        "checks": checks,
+        "policy": policy_file,
+        "lockdown": advice.lockdown(
+            domain, mx, root, dmarc, inherited if is_subdomain else None, wildcard_key, addresses=context.addresses,
+        ),
+    }
 
 
 async def _no_policy() -> PolicyFetch:
@@ -342,12 +422,17 @@ def _failed_result() -> dict[str, Any]:
     }
 
 
-async def check_company(company_id: int, domains: Iterable[str] | None = None) -> int:
+async def check_company(
+    company_id: int, domains: Iterable[str] | None = None, *, registry: Registry | None = None
+) -> int:
     """Check and store ``domains``, or all of the company's email domains."""
     names = list(domains) if domains is not None else await companies_repo.get_email_domains_for_company(company_id)
     if not names:
         return 0
     context = await _load_context(company_id)
+    previous = await _previous_results(company_id)
+    drops: dict[str, list[dict[str, Any]]] = {}
+    registry = registry or Registry()
     limit = asyncio.Semaphore(MAX_CONCURRENT_DOMAINS)
 
     async with httpx.AsyncClient(timeout=DNS_TIMEOUT) as client:
@@ -356,15 +441,28 @@ async def check_company(company_id: int, domains: Iterable[str] | None = None) -
         async def run(domain: str) -> None:
             async with limit:
                 try:
-                    result = await check_domain(domain, context, resolver)
+                    result = await check_domain(domain, context, resolver, registry)
                 except Exception as exc:  # noqa: BLE001 - one domain must not stop the others
                     log_warning("Email domain check failed", company_id=company_id, domain=domain, error=str(exc))
                     result = _failed_result()
                 status = result.pop("status")
+                result["known"], dropped = alerts.compare(previous.get(domain.lower()), result["checks"])
+                if dropped:
+                    drops[domain] = dropped
                 await repo.save_result(company_id, domain, status=status, result=result, checked_at=_utcnow())
 
         await asyncio.gather(*(run(domain) for domain in names))
+    for domain, dropped in drops.items():
+        await alerts.report_drops(company_id, domain, dropped)
     return len(names)
+
+
+async def _previous_results(company_id: int) -> dict[str, dict[str, Any]]:
+    try:
+        return {row["domain"].lower(): row["result"] or {} for row in await repo.list_domains(company_id)}
+    except Exception as exc:  # noqa: BLE001 - only alerts depend on it
+        log_warning("Email security: previous results unavailable", company_id=company_id, error=str(exc))
+        return {}
 
 
 def start_company_check(company_id: int) -> bool:
@@ -394,15 +492,17 @@ async def run_due_checks() -> int:
     for row in await repo.due_domains(_utcnow() - CHECK_INTERVAL):
         due.setdefault(int(row["company_id"]), []).append(str(row["domain"]))
     checked = 0
+    registry = Registry()
     for company_id, domains in due.items():
         try:
-            checked += await check_company(company_id, domains)
+            checked += await check_company(company_id, domains, registry=registry)
         except Exception as exc:  # noqa: BLE001 - one company must not stop the others
             log_warning("Email domain checks failed", company_id=company_id, error=str(exc))
     return checked
 
 
 async def schedule_job() -> None:
+    from app.services import email_lookalikes as lookalikes
     from app.services.singleton_jobs import singleton_run
 
     @singleton_run("email_security_checks", ttl_seconds=JOB_INTERVAL_SECONDS)
@@ -410,6 +510,9 @@ async def schedule_job() -> None:
         checked = await run_due_checks()
         if checked:
             log_info("Email domains checked", domains=checked)
+        scanned = await lookalikes.run_due_scans()
+        if scanned:
+            log_info("Lookalike domains scanned", domains=scanned)
 
     await asyncio.sleep(JOB_STARTUP_DELAY_SECONDS)
     while True:
