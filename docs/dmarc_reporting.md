@@ -2,6 +2,9 @@
 
 ## DNS and mailbox setup
 
+To see the exact DMARC and TLS-RPT records each company's domains need, use
+[Email domain security](wiki/compliance/Email%20Domain%20Security.md).
+
 Enable the feature by creating or editing an account on **Microsoft 365 Mail** and
 choosing **File DMARC and TLS reports** for what to do with its emails. DMARC mailbox
 accounts are global and do not use a selected company. MyPortal reads each aggregate

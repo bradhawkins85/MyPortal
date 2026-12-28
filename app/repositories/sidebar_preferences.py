@@ -148,6 +148,7 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
             "/defender",
             "/shodan",
             "/dmarc",
+            "/email-security",
         ),
     ),
     (

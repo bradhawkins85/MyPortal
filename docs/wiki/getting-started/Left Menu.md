@@ -16,7 +16,7 @@ person is not shown.
 | Assets & Network | Assets, Applications, Network Devices, IPAM, Racks, Network map, Backups, Websites, Expirations |
 | Monitoring | Remote monitoring pages and Health checks |
 | Company | Staff, Processes, Talk contacts, Shared credentials, Voice Monitor |
-| Security & Compliance | Compliance, Compliance Checks, Continuity, Windows Defender, Shodan, DMARC reports |
+| Security & Compliance | Compliance, Compliance Checks, Continuity, Windows Defender, Shodan, DMARC reports, Email domain security |
 | Reports | Reports, Reporting, Backup Summary |
 | — | My Profile |
 | Administration | Companies, Tags, Client onboarding, Users, Roles, Sessions, Impersonation, Anonymisation, Approvals, Custom forms, API Keys, Modules, Feature Packs, System updates, Fail2ban, Shodan settings, Environment check, Tray |

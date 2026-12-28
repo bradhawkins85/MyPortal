@@ -25,7 +25,7 @@ manages the DNS exactly what to publish.
 |---|---|---|---|
 | MX | Mail servers found, or a null MX | Some hosts don't resolve, or no MX | No host resolves |
 | SPF | One valid record ending `-all` or `~all` | – | Missing, duplicated, invalid, too permissive, over 10 lookups |
-| DKIM | A valid key found | Key published but signing off in Microsoft 365 | Microsoft 365 is connected and no key is published, or only revoked keys |
+| DKIM | A valid key found | None found (shown as *Not found*), or signing off in Microsoft 365 | Microsoft 365 is connected and no key is published, or only revoked keys |
 | DMARC | `p=quarantine` or `p=reject` | `p=none`, or only part of the mail | Missing, duplicated or invalid |
 | MTA-STS | Valid record and file, `enforce`, covering every MX | `testing` | Missing, invalid, or an MX not covered |
 | TLS-RPT | One valid record | – | Missing, duplicated or invalid |

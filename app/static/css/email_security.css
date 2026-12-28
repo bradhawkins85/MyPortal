@@ -1,0 +1,156 @@
+/* Email domain security: /email-security and /email-security/<domain>. */
+
+.eds-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-roomy);
+}
+
+.eds-page [hidden],
+.eds-progress:empty {
+  display: none;
+}
+
+.eds-progress,
+.eds-no-results {
+  margin: 0;
+}
+
+.eds-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eds-domain,
+.eds-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-roomy) 0;
+}
+
+.eds-list > li + li {
+  border-top: 1px solid var(--hf-line-soft);
+}
+
+.eds-domain__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight) var(--space-gap-base);
+}
+
+.eds-domain__name {
+  margin: 0;
+  font-size: var(--font-size-md, 1rem);
+  overflow-wrap: anywhere;
+}
+
+.eds-domain__checked,
+.eds-check__purpose {
+  font-size: var(--font-size-sm, 0.875rem);
+  color: var(--hf-muted);
+}
+
+.eds-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eds-check__summary {
+  margin: 0;
+}
+
+.eds-check__details {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--hf-muted);
+  overflow-wrap: anywhere;
+}
+
+.eds-found summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.eds-code {
+  display: block;
+  margin: var(--space-gap-tight) 0 0;
+  padding: var(--space-gap-base);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+  color: var(--hf-copy);
+  overflow-wrap: anywhere;
+}
+
+.eds-policy {
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.eds-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+  margin-top: var(--space-gap-base);
+}
+
+.eds-steps {
+  margin: var(--space-gap-roomy) 0 0;
+  padding-left: 1.25rem;
+}
+
+.eds-copy {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+}
+
+.eds-copy .button {
+  flex: none;
+}
+
+.eds-copy code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.eds-records td {
+  vertical-align: top;
+}
+
+@media (min-width: 769px) {
+  .eds-records td:last-child {
+    width: 50%;
+  }
+}
+
+/* Stacked on phones: give long names and values the full width. */
+@media (max-width: 768px) {
+  .eds-records.table--stack-mobile tbody td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    text-align: left;
+  }
+
+  .eds-records.table--stack-mobile tbody td[data-label] > * {
+    grid-column: 1;
+    text-align: left;
+  }
+
+  .eds-records .eds-copy {
+    width: 100%;
+  }
+}
+
+.eds-empty-action {
+  text-align: center;
+}
