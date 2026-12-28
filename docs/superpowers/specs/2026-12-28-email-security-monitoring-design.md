@@ -18,8 +18,8 @@ checks more usefully, and cover the standards the page left out.
   notification. So does a fail when tickets are off for the company.
 - *Couldn't check* is never a drop, and the first result for a domain or a new
   check never alerts.
-- **Alert settings** on the page turns tickets off, or lookalike watching on,
-  for the selected company.
+- **Alert settings** on the page turns tickets or lookalike watching off for the
+  selected company.
 
 **Existing checks.**
 
@@ -41,10 +41,11 @@ checks more usefully, and cover the standards the page left out.
 *Not set up* never affects a domain's overall result, and neither does a failed
 lookup for these four: they are advice on top of the core six.
 
-**Lookalike domains.** Off by default for each company. When on, a weekly scan
-tries common misspellings and other endings, and lists the ones someone has
-registered, with those that can receive email first. A new one sends a
-notification, except on the first scan. **Ignore** hides one that is known.
+**Lookalike domains.** On by default, at the user's request after first shipping
+off. A weekly scan tries common misspellings and other endings, and lists the
+ones someone has registered, with those that can receive email first. A new one
+sends a notification, except on the first scan. **Ignore** hides one that is
+known.
 
 ## Approaches
 

@@ -84,9 +84,9 @@ alert. To get notifications instead of tickets for a company, choose
 ## Lookalike domains
 
 Criminals register near copies of a domain, such as `m0rning.com`, to send fake
-invoices. Turn on **Watch for lookalike domains** in **Alert settings**, and
-MyPortal looks weekly for registered domains that could be mistaken for the
-company's. **Actions → Lookalike domains** lists them.
+invoices. MyPortal looks weekly for registered domains that could be mistaken
+for the company's, and **Actions → Lookalike domains** lists them. To stop this
+for a company, turn off **Watch for lookalike domains** in **Alert settings**.
 
 - **Can receive email** marks the ones to look at first. Super admins get a
   notification when a new one appears after the first scan.
