@@ -11,6 +11,7 @@ in are kept, never what anyone did.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -25,6 +26,14 @@ SESSION_GAP = timedelta(minutes=5)
 # Extending a stretch rewrites its row at most this often.
 WRITE_INTERVAL = timedelta(seconds=30)
 HISTORY_DAYS = 7
+
+
+@dataclass(frozen=True)
+class Return:
+    """A device checking in again after being off or offline (times are UTC)."""
+
+    last_seen: datetime | None  # None when it has no earlier check-in on record
+    seen: datetime
 
 
 def retention_days() -> int:
@@ -61,9 +70,14 @@ def signed_in_user(console_user: Any, console_user_active: Any) -> str:
     return user[:255]
 
 
-async def record_check_in(asset_id: int, seen_at: datetime | None, console_user: str) -> None:
-    """Extend or start the asset's power stretch for a check-in at ``seen_at``."""
+async def record_check_in(asset_id: int, seen_at: datetime | None, console_user: str) -> Return | None:
+    """Extend or start the asset's power stretch for a check-in at ``seen_at``.
+
+    Returns a :class:`Return` when the device had been away until now.
+    """
     seen = _naive_utc(seen_at)
+    ended: datetime | None = None
+    returned = True
     latest = await db.fetch_one(
         "SELECT id, started_at, ended_at, console_user FROM asset_power_sessions "
         "WHERE asset_id = ? ORDER BY ended_at DESC, id DESC LIMIT 1",
@@ -72,7 +86,7 @@ async def record_check_in(asset_id: int, seen_at: datetime | None, console_user:
     if latest:
         ended = _parse(latest.get("ended_at"))
         if ended is not None and seen <= ended:
-            return
+            return None
         if ended is not None and seen - ended <= SESSION_GAP:
             if str(latest.get("console_user") or "") == console_user:
                 if seen - ended >= WRITE_INTERVAL:
@@ -80,8 +94,9 @@ async def record_check_in(asset_id: int, seen_at: datetime | None, console_user:
                         "UPDATE asset_power_sessions SET ended_at = ? WHERE id = ?",
                         (seen, latest["id"]),
                     )
-                return
+                return None
             # Someone signed in or out: close this stretch and start the next.
+            returned = False
             await db.execute(
                 "UPDATE asset_power_sessions SET ended_at = ? WHERE id = ?",
                 (seen, latest["id"]),
@@ -97,6 +112,7 @@ async def record_check_in(asset_id: int, seen_at: datetime | None, console_user:
             "DELETE FROM asset_power_sessions WHERE asset_id = ? AND ended_at < ?",
             (asset_id, seen - timedelta(days=retention)),
         )
+    return Return(last_seen=ended, seen=seen) if returned else None
 
 
 async def prune(now: datetime | None = None) -> int:
@@ -115,7 +131,10 @@ async def prune(now: datetime | None = None) -> int:
 
 
 async def record_tray_check_in(device_id: int, seen_at: datetime | None = None) -> None:
-    """Record a tray agent check-in in its asset's power history. Best effort."""
+    """Record a tray agent check-in in its asset's power history. Best effort.
+
+    A device that was away also raises its power-on alert, if it has one.
+    """
     try:
         device = await db.fetch_one(
             "SELECT asset_id, console_user, console_user_active FROM tray_devices "
@@ -124,13 +143,21 @@ async def record_tray_check_in(device_id: int, seen_at: datetime | None = None) 
         )
         if not device or not device.get("asset_id"):
             return
-        await record_check_in(
+        returned = await record_check_in(
             int(device["asset_id"]),
             seen_at,
             signed_in_user(device.get("console_user"), device.get("console_user_active")),
         )
     except Exception as exc:  # noqa: BLE001 - history must never fail a check-in
         log_warning("Could not record asset power history", device_id=device_id, error=str(exc))
+        return
+    if returned:
+        from app.services import asset_power_alerts
+
+        try:
+            await asset_power_alerts.device_returned(int(device["asset_id"]), device_id, returned)
+        except Exception as exc:  # noqa: BLE001 - an alert must never fail a check-in
+            log_warning("Could not raise the power-on alert", device_id=device_id, error=str(exc))
 
 
 async def list_sessions(

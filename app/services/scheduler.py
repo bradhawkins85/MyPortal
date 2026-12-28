@@ -470,6 +470,8 @@ class SchedulerService:
             return
         if not self._scheduler.get_job("webhook-monitor"):
             self._add_shared_interval_job(self._run_webhook_monitor, "webhook-monitor", seconds=60)
+        if not self._scheduler.get_job("portal-uptime-tick"):
+            self._add_shared_interval_job(self._run_portal_uptime_tick, "portal-uptime-tick", seconds=60)
         if not self._scheduler.get_job("rustdesk-conversion"):
             self._add_shared_interval_job(self._run_rustdesk_conversion, "rustdesk-conversion", minutes=5)
         if not self._scheduler.get_job("webhook-cleanup"):
@@ -860,6 +862,15 @@ class SchedulerService:
                     )
             except Exception as exc:  # pragma: no cover - defensive logging
                 log_error("DMARC report prune failed", error=str(exc))
+
+    async def _run_portal_uptime_tick(self) -> None:
+        """Note that MyPortal is running (see power-on alerts)."""
+        from app.repositories import asset_power_alerts
+
+        try:
+            await asset_power_alerts.record_tick()
+        except Exception as exc:  # noqa: BLE001 - try again next minute
+            log_error("Could not record the portal uptime tick", error=str(exc))
 
     async def _run_webhook_monitor(self) -> None:
         """Run webhook monitoring with distributed lock to prevent duplicate execution."""
