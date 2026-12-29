@@ -119,7 +119,7 @@ def build_messages(
     )
 
 
-def _zone() -> tzinfo:
+def portal_zone() -> tzinfo:
     try:
         return ZoneInfo(str(get_settings().default_timezone or "UTC"))
     except Exception:  # noqa: BLE001 - an unknown zone name must not stop the alert
@@ -233,6 +233,27 @@ async def eligible_contacts(company_id: int) -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: (item["name"].lower(), item["id"]))
 
 
+async def describe_recipients(rows: Iterable[Mapping[str, Any]], company_id: int) -> dict[str, Any]:
+    """Saved recipients for display, and how many can no longer be told."""
+    users, contacts, typed, gone = [], [], [], 0
+    for row in rows:
+        if row.get("user_id"):
+            user = await users_repo.get_user_by_id(int(row["user_id"]))
+            if await _user_can_open(user, company_id):
+                users.append(_user_option(user))
+            else:
+                gone += 1
+        elif row.get("staff_id"):
+            contact = await staff_repo.get_staff_by_id(int(row["staff_id"]))
+            if _contact_ok(contact, company_id):
+                contacts.append(_user_option(contact))
+            else:
+                gone += 1
+        else:
+            typed.append({key: row.get(key) or "" for key in ("name", "email", "mobile")})
+    return {"users": users, "contacts": contacts, "typed": typed, "gone": gone}
+
+
 # --------------------------------------------------------------------------- #
 # Checking what was entered
 # --------------------------------------------------------------------------- #
@@ -318,6 +339,8 @@ async def parse(payload: Mapping[str, Any], *, company_id: int) -> dict[str, Any
         }
         if not any(reaches[key] for key in working):
             raise AlertError("recipients", "Nobody chosen can be reached on the chosen channels.")
+        if (staff_ids or typed) and not {"email", "sms"} & set(channels):
+            raise AlertError("channels", "Outside contacts are only told by email or SMS. Choose one, or remove them.")
     return {
         "mode": mode,
         "min_offline_minutes": minutes,
@@ -428,7 +451,7 @@ async def deliver(asset_id: int, device_id: int, *, seen: datetime, offline_sinc
         seen=seen,
         offline_since=offline_since,
         signed_in=_one_line(await _signed_in(device_id, seen)),
-        zone=_zone(),
+        zone=portal_zone(),
     )
     link = _link(asset_id)
     staff, outside = await _people(asset_id, company_id)

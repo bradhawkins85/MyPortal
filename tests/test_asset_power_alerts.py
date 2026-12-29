@@ -171,6 +171,19 @@ async def test_time_offline_leaves_out_when_myportal_was_down(conn):
     assert await repo.offline_since(at(899)) == at(970)
 
 
+@pytest.mark.anyio
+async def test_the_uptime_tick_is_scheduled_and_never_raises(monkeypatch):
+    source = (ROOT / "app" / "services" / "scheduler.py").read_text(encoding="utf-8")
+    assert '_run_portal_uptime_tick, "portal-uptime-tick", seconds=60' in source
+    from app.services.scheduler import SchedulerService
+
+    async def broken():
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(repo, "record_tick", broken)
+    await SchedulerService._run_portal_uptime_tick(None)
+
+
 # --------------------------------------------------------------------------- #
 # Deciding and delivering
 # --------------------------------------------------------------------------- #
@@ -245,7 +258,7 @@ def sent(conn, monkeypatch):
     monkeypatch.setattr(service.modules_service, "trigger_module", trigger_module)
     monkeypatch.setattr(service, "channel_status", channel_status)
     monkeypatch.setattr(service, "_link", lambda asset_id: f"https://portal.example.com/assets/{asset_id}")
-    monkeypatch.setattr(service, "_zone", lambda: ZoneInfo("Australia/Brisbane"))
+    monkeypatch.setattr(service, "portal_zone", lambda: ZoneInfo("Australia/Brisbane"))
     monkeypatch.setattr(service, "USER_WAIT", timedelta(0))
 
     async def record(**kwargs):
@@ -480,6 +493,7 @@ async def test_parse_tidies_what_was_entered(sent):
         ({"user_ids": []}, "recipients"),
         ({"channels": ["sms"], "user_ids": [5]}, "recipients"),  # nobody has a mobile
         ({"channels": ["in_app"], "user_ids": [], "staff_ids": [7]}, "recipients"),
+        ({"channels": ["in_app", "ntfy"], "staff_ids": [7]}, "channels"),  # Jo would never hear
         ({"user_ids": [99]}, "recipients"),
         ({"staff_ids": [99]}, "recipients"),
         ({"contacts": [{"name": "Pat"}]}, "contacts"),

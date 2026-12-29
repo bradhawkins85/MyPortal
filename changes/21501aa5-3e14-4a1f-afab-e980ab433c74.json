@@ -1,0 +1,7 @@
+{
+  "guid": "21501aa5-3e14-4a1f-afab-e980ab433c74",
+  "occurred_at": "2026-12-29T00:05Z",
+  "change_type": "Feature",
+  "summary": "You can now set a power-on alert on an asset's page to tell portal staff and outside contacts by in-app notification, email, SMS or ntfy when the device comes online, just once or every time.",
+  "content_hash": "1ea343c81d1098903089ce522a4efd2319bc3bdc1f0a5011ba1c21670b0b994d"
+}

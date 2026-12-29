@@ -87,6 +87,13 @@ CREATE TABLE email_tracking_events (
   tracking_id VARCHAR(64) NOT NULL,
   ip_address VARCHAR(45) NULL
 );
+CREATE TABLE asset_power_on_alert_recipients (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INT NULL,
+  staff_id INT NULL,
+  email VARCHAR(255) NULL,
+  mobile VARCHAR(32) NULL
+);
 CREATE TABLE chat_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id INT NOT NULL,
@@ -196,6 +203,9 @@ async def _seed(database: Database) -> None:
         INSERT INTO chat_messages (room_id, sender_matrix_id, sender_user_id, sender_display_name, body)
         VALUES (1, '@jane:matrix', 7, 'Jane Doe', 'My number is {PHONE}'),
                (1, '@ada:matrix', 1, 'Ada Admin', 'Thanks');
+        INSERT INTO asset_power_on_alert_recipients (user_id, staff_id, email, mobile)
+        VALUES (7, NULL, NULL, NULL), (NULL, 3, NULL, NULL), (NULL, NULL, '{EMAIL}', NULL),
+               (NULL, NULL, NULL, '{PHONE}'), (NULL, 4, NULL, NULL), (NULL, NULL, 'other@example.com', NULL);
         INSERT INTO chat_user_links (user_id, email, matrix_user_id) VALUES (7, '{EMAIL}', '@jane:matrix');
         INSERT INTO sms_ticket_links (ticket_id, from_number, from_number_normalized)
         VALUES (10, '{PHONE}', '{PHONE}'), (12, '+61499999999', '+61499999999');
@@ -388,6 +398,10 @@ async def test_approve_anonymises_every_table(sqlite_db, monkeypatch):
         assert await _rows(sqlite_db, "SELECT * FROM " + table + " WHERE user_id = 7") == [], table
     assert len(await _rows(sqlite_db, "SELECT * FROM user_sessions WHERE user_id = 1")) == 1
 
+    # They stop getting power-on alerts, however they were chosen.
+    kept = await _rows(sqlite_db, "SELECT staff_id, email FROM asset_power_on_alert_recipients ORDER BY id")
+    assert [(row["staff_id"], row["email"]) for row in kept] == [(4, None), (None, "other@example.com")]
+
     staff = {row["id"]: row for row in await _rows(sqlite_db, "SELECT * FROM staff")}
     assert staff[3]["first_name"] == "Anonymised"
     assert staff[3]["email"] == "anonymised+staff3@invalid"
@@ -565,6 +579,7 @@ async def test_full_name_is_redacted_from_ticket_text(sqlite_db, monkeypatch):
 
 _ALL_TABLES = (
     "users", "staff", "tickets", "ticket_replies", "ticket_attachments", "email_tracking_events",
+    "asset_power_on_alert_recipients",
     "chat_messages", "chat_user_links", "sms_ticket_links", "call_recordings", "user_sessions",
     "user_totp_authenticators", "user_passkeys", "passkey_challenges", "password_tokens",
     "account_verification_tokens", "marketing_email_opt_outs", "account_anonymisation_requests",

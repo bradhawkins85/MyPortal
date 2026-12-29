@@ -27605,3 +27605,114 @@ body.hol-modal-open {
   color: var(--hf-muted);
   font-size: 0.8125rem;
 }
+
+/* Asset page: Power-on alert */
+.form.asset-alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-roomy);
+}
+
+.asset-alert .scf-choice-list {
+  margin-bottom: 0;
+}
+
+.form .asset-alert__offline {
+  width: auto;
+  min-width: 12rem;
+  align-self: flex-start;
+}
+
+.asset-alert .form-help-text {
+  margin: 0;
+}
+
+.asset-alert .form-actions {
+  align-items: center;
+}
+
+.asset-alert [data-alert-add-contact] {
+  width: auto;
+  align-self: flex-start;
+}
+
+.asset-alert__channel--off {
+  border-style: dashed;
+}
+
+.asset-alert__people,
+.asset-alert__contacts,
+.asset-alert__last ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-base) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asset-alert__people:empty,
+.asset-alert__contacts:not(:has(li)) {
+  display: none;
+}
+
+.asset-alert__person span {
+  overflow-wrap: anywhere;
+}
+
+.asset-alert__add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-gap-tight);
+  max-width: 28rem;
+  margin-bottom: var(--space-gap-base);
+}
+
+.asset-alert__add[hidden] {
+  display: none;
+}
+
+.asset-alert__contact {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-gap-base);
+}
+
+.asset-alert__preview {
+  padding: var(--space-gap-base);
+  border: 1px solid var(--hf-line-strong);
+  border-radius: var(--hf-radius-md);
+}
+
+.asset-alert__preview dl {
+  display: grid;
+  gap: var(--space-gap-base);
+  margin: 0;
+}
+
+.asset-alert__preview dt {
+  color: var(--hf-muted);
+  font-size: 0.8125rem;
+}
+
+.asset-alert__preview dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.asset-alert__last ul {
+  flex-flow: row wrap;
+}
+
+@media (max-width: 720px) {
+  .asset-alert__contact {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: var(--space-gap-base);
+    border-bottom: 1px solid var(--hf-line-strong);
+  }
+
+  .asset-alert__contact .button {
+    justify-self: start;
+  }
+}

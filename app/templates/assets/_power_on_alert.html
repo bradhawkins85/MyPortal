@@ -1,0 +1,86 @@
+{% set pa = power_alert %}
+{% macro person_row(name, person, note) %}<li class="asset-alert__person"><label class="checkbox"><input type="checkbox" name="{{ name }}" value="{{ person.id }}" checked><span><strong>{{ person.name }}</strong> <span class="text-muted">{{ note }}</span></span></label></li>{% endmacro %}
+{% macro reach(person) %}{% set parts = [] %}{% if person.email and person.email != person.name %}{% set _ = parts.append(person.email) %}{% endif %}{% set _ = parts.append("has a mobile" if person.mobile else "no mobile number") %}{{ parts | join(", ") }}{% endmacro %}
+{% macro contact_row(contact) %}<li class="asset-alert__contact" data-alert-contact>
+            <label class="form-field"><span class="form-label">Name</span><input class="form-input" type="text" name="contact_name" value="{{ contact.name }}" maxlength="255" autocomplete="off"></label>
+            <label class="form-field"><span class="form-label">Email</span><input class="form-input" type="email" name="contact_email" value="{{ contact.email }}" maxlength="255" autocomplete="off"></label>
+            <label class="form-field"><span class="form-label">Mobile</span><input class="form-input" type="tel" name="contact_mobile" value="{{ contact.mobile }}" maxlength="32" autocomplete="off"></label>
+            <button type="button" class="button button--ghost button--small" data-alert-remove hidden>Remove</button>
+          </li>{% endmacro %}
+<section class="card card--panel ce-section" id="power-on-alert" data-asset-edit-section="power-alert" aria-labelledby="asset-power-alert-heading">
+    <header class="ce-section__header"><div class="ce-section__heading">
+      <h2 class="card__title" id="asset-power-alert-heading">Power-on alert</h2>
+      <p class="card__subtitle">Tell people when this device comes online: when it is turned on, wakes up or gets its connection back.</p>
+    </div><span class="status status--{{ 'neutral' if pa.mode == 'off' else 'success' }}" data-alert-state>{{ pa.mode_label }}</span></header>
+    <div class="ce-section__body">
+      {% if not pa.has_agent %}<div class="alert alert--warning" role="status">This device has no tray agent, so MyPortal cannot tell when it comes online. Alerts start once the tray agent is installed and connected.</div>{% endif %}
+      {% if pa.gone %}<div class="alert alert--info" role="status" data-alert-gone>{{ pa.gone }} {{ 'person' if pa.gone == 1 else 'people' }} chosen earlier can no longer be told and will be removed when you save.</div>{% endif %}
+      <form class="form asset-alert" method="post" action="/assets/{{ asset.id }}/power-on-alert" data-asset-alert data-alert-api="/api/assets/{{ asset.id }}/power-on-alert" data-alert-max="{{ pa.max_contacts }}">
+        {% include "partials/csrf.html" %}
+        <fieldset class="form-field scf-fieldset">
+          <legend class="form-label">When to alert</legend>
+          {% set mode_help = {"off": "No alerts for this device.", "once": "Send one alert, then turn off.", "always": "Send an alert each time it comes back."} %}
+          <div class="scf-choice-list ce-choice-list">{% for key, label in pa.modes.items() %}
+            <label class="scf-choice"><input type="radio" name="mode" value="{{ key }}"{% if key == pa.mode %} checked{% endif %}><span><strong>{{ label }}</strong><span class="text-muted">{{ mode_help[key] }}</span></span></label>{% endfor %}
+          </div>
+          <p class="scf-error" role="alert" data-alert-error="mode" hidden></p>
+        </fieldset>
+
+        <div class="form-field">
+          <label class="form-label" for="asset-alert-offline">Only after it has been offline for</label>
+          <select class="form-input asset-alert__offline" id="asset-alert-offline" name="min_offline_minutes" aria-describedby="asset-alert-offline-help">{% for value, label in pa.offline_choices.items() %}<option value="{{ value }}"{% if value == pa.minutes %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          <span class="form-help-text" id="asset-alert-offline-help">Shorter gaps, such as a restart or a dropped connection, are ignored.</span>
+          <p class="scf-error" role="alert" data-alert-error="min_offline_minutes" hidden></p>
+        </div>
+
+        <fieldset class="form-field scf-fieldset">
+          <legend class="form-label">Send by</legend>
+          {% set channel_help = {"in_app": "Portal staff only.", "email": "Everyone below with an email address.", "sms": "Everyone below with a mobile number.", "ntfy": "One post to your ntfy topic."} %}
+          <div class="scf-choice-list ce-choice-list">{% for channel in pa.channels %}
+            <label class="scf-choice{% if not channel.available %} asset-alert__channel--off{% endif %}"><input type="checkbox" name="channels" value="{{ channel.key }}"{% if channel.checked %} checked{% elif not channel.available %} disabled{% endif %}><span><strong>{{ channel.label }}</strong><span class="text-muted">{{ channel_help[channel.key] if channel.available else channel.reason }}</span></span></label>{% endfor %}
+          </div>
+          <p class="scf-error" role="alert" data-alert-error="channels" hidden></p>
+        </fieldset>
+
+        <fieldset class="form-field scf-fieldset">
+          <legend class="form-label">Portal staff</legend>
+          <p class="form-help-text">They are told on every channel chosen above, whatever their own notification settings. Untick someone to remove them.</p>
+          <ul class="asset-alert__people" role="list" data-alert-people="user_ids">{% for person in pa.users %}{{ person_row("user_ids", person, reach(person)) }}{% endfor %}</ul>
+          <label class="asset-alert__add" data-alert-add="user_ids"{% if pa.add_users is none %} hidden{% endif %}><span class="form-label">Add a person</span>
+            <select class="form-input" name="user_ids"><option value="">Choose someone…</option>{% for person in pa.add_users or [] %}<option value="{{ person.id }}">{{ person.name }}{% if person.email != person.name %} ({{ person.email }}){% endif %}</option>{% endfor %}</select></label>
+          <p class="scf-error" role="alert" data-alert-error="recipients" hidden></p>
+        </fieldset>
+
+        <fieldset class="form-field scf-fieldset">
+          <legend class="form-label">Outside contacts <span class="text-muted">optional, up to {{ pa.max_contacts }}</span></legend>
+          <p class="form-help-text">They get a shorter message by email and SMS, without the company, who is signed in or a link to the portal.</p>
+          <ul class="asset-alert__people" role="list" data-alert-people="staff_ids">{% for person in pa.contacts %}{{ person_row("staff_ids", person, reach(person)) }}{% endfor %}</ul>
+          <label class="asset-alert__add" data-alert-add="staff_ids"{% if pa.add_contacts is none %} hidden{% endif %}><span class="form-label">Add a company contact</span>
+            <select class="form-input" name="staff_ids"><option value="">Choose a contact…</option>{% for person in pa.add_contacts or [] %}<option value="{{ person.id }}">{{ person.name }}{% if person.email != person.name %} ({{ person.email }}){% endif %}</option>{% endfor %}</select></label>
+          <ul class="asset-alert__contacts" role="list" data-alert-contacts>
+          {% for contact in pa.typed %}{{ contact_row(contact) }}{% endfor %}
+          </ul>
+          <noscript><ul class="asset-alert__contacts" role="list">{{ contact_row({"name": "", "email": "", "mobile": ""}) }}</ul></noscript>
+          <template data-alert-contact-template>{{ contact_row({"name": "", "email": "", "mobile": ""}) }}</template>
+          <button type="button" class="button button--secondary button--small" data-alert-add-contact hidden>+ Add someone else</button>
+          <p class="scf-error" role="alert" data-alert-error="contacts" hidden></p>
+        </fieldset>
+        {% if pa.add_users is none %}<noscript><p><a href="/assets/{{ asset.id }}?power_alert_people=1#power-on-alert">Choose from portal staff and company contacts</a></p></noscript>{% endif %}
+
+        <section class="asset-alert__preview" aria-labelledby="asset-alert-preview-heading">
+          <h3 class="scf-group__title" id="asset-alert-preview-heading">What they'll see</h3>
+          <dl>
+            <div><dt>Portal staff</dt><dd>{{ pa.example.staff }}</dd></div>
+            <div><dt>Outside contacts</dt><dd>{{ pa.example.outside }}</dd></div>
+          </dl>
+        </section>
+        {% if pa.last %}<div class="asset-alert__last">
+          <h3 class="scf-group__title">Last alert</h3>
+          <p><span data-utc="{{ pa.last.at }}">{{ pa.last.at }}</span></p>
+          {% if pa.last.channels %}<ul role="list" aria-label="How the last alert was sent">{% for item in pa.last.channels %}<li><span class="status status--{{ 'success' if item.ok else 'warning' }}">{{ item.label }}: {{ item.text }}</span></li>{% endfor %}</ul>{% endif %}
+        </div>{% endif %}
+
+        <div class="form-actions"><button type="submit" class="button button--primary" data-alert-save>Save alert</button><span class="text-muted" role="status" aria-live="polite" data-alert-status></span></div>
+      </form>
+    </div>
+  </section>
