@@ -1728,6 +1728,17 @@ def test_library_folders_are_collapsed_except_those_holding_the_open_script():
     assert open_paths == ["Common", "Common/disk"]
 
 
+def test_library_search_ignores_the_script_type():
+    def script(script_id, name):
+        return {"id": script_id, "name": name, "path": f"rmm/Common/{name}.ps1", "language": "powershell",
+                "language_label": "PowerShell", "description": "", "parameter_count": 0, "env_count": 0}
+
+    html = _render_library(script_groups=[{"folder": "Common", "scripts": [script(7, "Check-Disk"), script(8, "Set-Power-Plan")]}])
+    terms = re.findall(r'data-rmm-script-item data-search="([^"]*)"', html)
+    assert len(terms) == 2
+    assert [term for term in terms if "power" in term] == [next(term for term in terms if "set-power-plan" in term)]
+
+
 @pytest.mark.anyio
 async def test_tray_menu_item_runs_its_script_with_the_admins_values(sqlite_db, monkeypatch):
     await _sync(monkeypatch, {"rmm/Common/Check-Disk.ps1": POWERSHELL, "rmm/Companies/Contoso/only.ps1": "Write-Output 2\n"})

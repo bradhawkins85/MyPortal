@@ -1,0 +1,7 @@
+{
+  "guid": "613eaa35-e386-4265-a75e-a6bb2c230fe3",
+  "occurred_at": "2026-12-29T00:01Z",
+  "change_type": "Fix",
+  "summary": "Searching for a script to run on a device no longer matches the script type, so typing \"Power\" finds your power scripts instead of every PowerShell script.",
+  "content_hash": "068ccbba94b099adab9f067a80d36f240915f389d53aa966b1aa54ccac2df3e9"
+}

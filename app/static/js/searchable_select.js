@@ -12,6 +12,8 @@
  *   would otherwise have to scroll to find a value.
  * - Opt out with data-searchable="off"; force with data-searchable="on";
  *   tune per element with data-searchable-threshold="N".
+ * - An <option data-search-text="…"> is matched on that text instead of its
+ *   visible label; data-search-terms="…" adds words to whichever is used.
  *
  * The native <select> stays in the DOM (visually hidden) and remains the
  * source of truth, so form submission, FormData, existing scripts reading
@@ -429,7 +431,7 @@
       if (!tokens.length) {
         return true;
       }
-      const haystack = normalise(`${optionLabel(option)} ${option.value} ${groupLabel} ${option.dataset.searchTerms || ''}`);
+      const haystack = normalise(`${option.dataset.searchText ?? optionLabel(option)} ${option.value} ${groupLabel} ${option.dataset.searchTerms || ''}`);
       return tokens.every((token) => haystack.includes(token));
     }
 

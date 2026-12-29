@@ -391,7 +391,8 @@ The Scripts page is laid out like **Edit company**. The list on the left shows t
 as a tree (for example **Common** › **disk**), each with the number of scripts inside. Folders
 start collapsed, apart from the ones holding the open script; select a folder to expand or
 collapse it, or use **Expand all** and **Collapse all**. Typing in **Find a script** opens the
-folders with matching scripts and hides the rest; clearing it (or pressing Esc) puts the folders
+folders with matching scripts and hides the rest. It looks at each script's name, path and
+description, not its type, so "power" doesn't list every PowerShell script. Clearing it (or pressing Esc) puts the folders
 back as they were. On wide screens the list stays in place while the script details scroll. **Overview** shows the totals, recent
 runs and the devices with the RMM agent. Choose a script to see, on the right:
 
