@@ -35,7 +35,7 @@ def mount(browser):
     contexts = []
     errors = []
 
-    def create(status="failed", *, can_run=True, picked_up=False, width=1280, result_status=None, finished=False, queued_runs=None):
+    def create(status="failed", *, can_run=True, picked_up=False, width=1280, result_status=None, finished=False, queued_runs=None, scripts=None):
         run = {
             "id": 4, "script_id": 7, "asset_id": 10, "script_name": "Check disk",
             "script_path": "Common/check.ps1", "asset_name": "PC-01", "status": status,
@@ -68,7 +68,8 @@ def mount(browser):
             'window.__toasts.push([message, options.variant]), hide() {} };</script>'
             '<div data-rmm-page><div class="table-wrapper"><table class="table"><tbody>' + str(rows) + '</tbody></table></div></div>'
             '<script type="application/json" id="rmm-config">' + json.dumps({"can_run": can_run, "asset_id": 11}) + '</script>'
-            + modal + '<script src="/static/js/rmm_scripts.js"></script>'
+            + '<button type="button" data-rmm-run-open>Run script</button>'
+            + modal + '<script src="/static/js/searchable_select.js"></script><script src="/static/js/rmm_scripts.js"></script>'
         )
         context = browser.new_context(viewport={"width": width, "height": 900})
         contexts.append(context)
@@ -81,8 +82,8 @@ def mount(browser):
             if path == "/fixture":
                 route.fulfill(content_type="text/html", body=html)
                 return
-            if path == "/static/js/rmm_scripts.js":
-                route.fulfill(content_type="application/javascript", body=(ROOT / "app/static/js/rmm_scripts.js").read_text())
+            if path in ("/static/js/rmm_scripts.js", "/static/js/searchable_select.js"):
+                route.fulfill(content_type="application/javascript", body=(ROOT / "app" / path.lstrip("/")).read_text())
                 return
             if path in ("/static/css/app.css", "/static/css/rmm.css"):
                 route.fulfill(content_type="text/css", body=(ROOT / "app" / path.lstrip("/")).read_text())
@@ -104,7 +105,7 @@ def mount(browser):
                     run["status"] = result_status
                 response = {"run": run}
             elif path == "/api/rmm/scripts":
-                response = {"scripts": [detail["script"]]}
+                response = {"scripts": scripts or [detail["script"]]}
             elif path == "/api/rmm/scripts/7":
                 response = detail
             elif path == "/api/rmm/scripts/7/runs":
@@ -269,3 +270,26 @@ def test_running_on_several_devices_confirms_and_closes_the_editor(mount):
     assert variant == "success"
     expect(page.locator('[data-rmm-run-modal]')).to_be_hidden()
     assert page.evaluate("window.sessionStorage.length") == 0
+
+
+def test_script_search_ignores_the_script_type(mount):
+    from playwright.sync_api import expect
+
+    scripts = [
+        {"id": 20 + index, "name": f"Tool {index}", "folder": "Common", "language": "powershell", "language_label": "PowerShell"}
+        for index in range(12)
+    ]
+    scripts.append({"id": 40, "name": "Set Power Plan", "folder": "Common/energy", "language": "powershell", "language_label": "PowerShell"})
+    page, _posts = mount(scripts=scripts)
+    page.locator("[data-rmm-run-open]").click()
+    picker = page.locator("[data-rmm-script-picker]")
+    # The plain dropdown becomes a search box once the scripts have loaded.
+    search = picker.locator("input[role=combobox]")
+    options = page.locator(".ss__option:visible")
+
+    search.press_sequentially("power")
+    # The type still shows on the option; it just isn't searched.
+    expect(options).to_have_text(["Common/energy / Set Power Plan (PowerShell)"])
+
+    search.fill("energy")
+    expect(options).to_have_count(1)

@@ -192,6 +192,9 @@ Each column in the `columns` list passed to `data_table` / `table_column_picker`
   - `data-searchable="on"` forces enhancement, `data-searchable="off"` opts
     out, `data-searchable-threshold="N"` changes the option threshold and
     `data-searchable-placeholder="…"` sets the search prompt.
+  - `data-search-text="…"` on an `<option>` is searched instead of its visible
+    label, for labels that carry detail people don't search for;
+    `data-search-terms="…"` adds extra words to search.
 
 ### 7.1 Pages with multiple settings or sections
 

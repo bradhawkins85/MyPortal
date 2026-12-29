@@ -199,7 +199,7 @@
 {#- The Scripts page's folder navigation. Folders are collapsed, except the ones
     holding the open script; each folder shows how many scripts it holds. -#}
 {% macro script_link(script, selected_id) -%}
-  <li class="rmm-tree__item" data-rmm-script-item data-search="{{ (script.name ~ ' ' ~ script.path ~ ' ' ~ script.description ~ ' ' ~ script.language_label) | lower }}">
+  <li class="rmm-tree__item" data-rmm-script-item data-search="{{ (script.name ~ ' ' ~ script.path ~ ' ' ~ script.description) | lower }}">
     <a class="ce-nav__link rmm-tree__script" href="/rmm/scripts?script={{ script.id }}" data-rmm-nav-link data-rmm-script-link="{{ script.id }}"{% if selected_id == script.id %} aria-current="true"{% endif %} title="{{ script.path }}">
       <span class="ce-nav__label">{{ script.name }}</span>
       <span class="rmm-chip rmm-chip--{{ script.language }} rmm-nav__language" title="{{ script.language_label }}">{{ {"powershell": "PS1", "bash": "SH", "zsh": "ZSH"}.get(script.language, script.language_label) }}</span>

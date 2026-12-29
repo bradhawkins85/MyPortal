@@ -713,8 +713,9 @@
     const data = await api(forAsset('/api/rmm/scripts'));
     Array.from(scriptSelect.options).forEach((option) => { if (option.value) { option.remove(); } });
     (data.scripts || []).forEach((script) => {
-      const label = (script.folder ? script.folder + ' / ' : '') + script.name + ' (' + script.language_label + ')';
-      scriptSelect.append(el('option', { value: script.id }, label));
+      const name = (script.folder ? script.folder + ' / ' : '') + script.name;
+      // Search the name only: "power" would otherwise match every PowerShell script.
+      scriptSelect.append(el('option', { value: script.id, 'data-search-text': name }, name + ' (' + script.language_label + ')'));
     });
     state.scriptsLoaded = true;
     state.scriptsAsset = config.asset_id;
