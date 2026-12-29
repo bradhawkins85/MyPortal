@@ -2664,6 +2664,10 @@ async def asset_detail_page(
         not integration_enabled["tacticalrmm"] and record.get("provenance") != "manual"
     )
     tray_device = (await tray_repo.list_active_devices_by_asset_ids([asset_id])).get(asset_id) or {}
+    from app.features.assets import power_alert_routes
+
+    power_alert = await power_alert_routes.section_context(
+        request, record, user, has_agent=bool(tray_device)) if can_manage else None
     asset_view = dict(record)
     if tray_sets_status:
         asset_view["status"] = _status_without_tactical(
@@ -2740,6 +2744,7 @@ async def asset_detail_page(
             "health_check": health_check_context,
             "minidumps": minidumps_context,
             "power_history": power_history,
+            "power_alert": power_alert,
             "asset_tags": tags_context,
             "logged_on_user": logged_on_user,
             "logged_on_user_is_last": logged_on_user_is_last,

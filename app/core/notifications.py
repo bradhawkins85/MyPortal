@@ -94,6 +94,22 @@ DEFAULT_NOTIFICATION_EVENTS: dict[str, dict[str, object]] = {
         "is_user_visible": True,
         "module_actions": [],
     },
+    "assets.power_on": {
+        "display_name": "Device came online",
+        "description": (
+            "Sent when a device with a power-on alert comes back online. "
+            "Who is told, and how, is chosen on each asset's page, not here."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": True,
+        "default_channel_in_app": True,
+        "default_channel_email": False,
+        "default_channel_sms": False,
+        "is_user_visible": False,
+        "module_actions": [],
+    },
     "tickets.created": {
         "display_name": "Ticket created",
         "description": "Sent to the requester when a new support ticket is opened.",

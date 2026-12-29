@@ -50,3 +50,8 @@ and from *View as customer*.
   Gaps: off or offline.
 - Hover or focus a bar for its times and user. *Sessions* lists every session
   with its start, end, duration and user.
+
+## See also
+
+- [Asset Power-on Alerts](Asset%20Power-on%20Alerts.md): be told when a device
+  comes online.

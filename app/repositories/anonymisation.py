@@ -29,6 +29,7 @@ from typing import Any, AsyncIterator, Iterable, Mapping, Sequence
 from loguru import logger
 
 from app.core.database import db
+from app.core.phone_utils import normalize_to_e164
 
 
 STATUS_PENDING = "pending"
@@ -523,6 +524,7 @@ _PER_USER_DELETES = {
     "user_click_to_call_settings": "DELETE FROM user_click_to_call_settings WHERE user_id = ?",
     # The Matrix link stores the user's email and an access token.
     "chat_user_links": "DELETE FROM chat_user_links WHERE user_id = ?",
+    "asset_power_on_alert_recipients": "DELETE FROM asset_power_on_alert_recipients WHERE user_id = ?",
 }
 
 
@@ -590,6 +592,24 @@ async def anonymise_user(
                 "requested_by_email = NULL WHERE id = ?",
                 (staff_id,),
                 "staff.extended",
+            )
+            await w.optional(
+                "DELETE FROM asset_power_on_alert_recipients WHERE staff_id = ?",
+                (staff_id,),
+                "asset_power_on_alert_recipients.staff",
+            )
+        # Power-on alerts sent to their typed address or number.
+        if email_lower:
+            await w.optional(
+                "DELETE FROM asset_power_on_alert_recipients WHERE LOWER(email) = ?",
+                (email_lower,),
+                "asset_power_on_alert_recipients.email",
+            )
+        for mobile in {number for number in map(normalize_to_e164, phones) if number}:
+            await w.optional(
+                "DELETE FROM asset_power_on_alert_recipients WHERE mobile = ?",
+                (mobile,),
+                "asset_power_on_alert_recipients.mobile",
             )
 
         # Ticket replies they wrote (by account or by email address).
