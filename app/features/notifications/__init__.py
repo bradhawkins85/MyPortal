@@ -19,7 +19,7 @@ from .routes import router as notifications_router
 
 PACK = FeaturePack(
     slug="notifications",
-    version="1.0.1",
+    version="1.1.0",
     routers=(notifications_router,),
 )
 

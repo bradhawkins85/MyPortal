@@ -189,6 +189,9 @@
             </td>
             <td class="table__actions">
               <div class="table__action-buttons">
+                {% if notification.page_path %}
+                <a class="button button--primary button--small" href="{{ notification.page_path }}" aria-label="Open the page for notification {{ notification.id }}">Open</a>
+                {% endif %}
                 {% if notification.event_type == 'staff.onboarding.approval_requested' and notification.raw_metadata.get('staff_id') %}
                 <button
                   type="button"

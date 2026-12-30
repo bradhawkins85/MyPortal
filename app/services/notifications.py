@@ -22,6 +22,17 @@ from app.services import value_templates
 _EMAIL_DELIVERY_MODULES: frozenset[str] = frozenset({"smtp2go", "smtp"})
 
 
+def page_path(metadata: Any) -> str | None:
+    """The MyPortal page a notification is about, if it names one.
+
+    Only paths on this portal count, so a link never leads to another site.
+    """
+    url = metadata.get("url") if isinstance(metadata, Mapping) else None
+    if not isinstance(url, str) or not url.startswith("/") or url.startswith("//"):
+        return None
+    return url if "\\" not in url and url.isprintable() else None
+
+
 async def emit_notification(
     *,
     event_type: str,
@@ -208,6 +219,12 @@ async def emit_notification(
             subject = f"{subject_base}: {message_preview}"
             text_body = final_message
             html_body = f"<p>{escape(final_message)}</p>"
+            path = page_path(metadata_payload)
+            portal_url = str(get_settings().portal_url or "").rstrip("/")
+            if path and portal_url:
+                link, label = f"{portal_url}{path}", f"Open in {get_settings().app_name}"
+                text_body = f"{text_body}\n\n{label}: {link}"
+                html_body += f'<p><a href="{escape(link)}">{escape(label)}</a></p>'
             
             # Extract ticket reply ID from metadata if present, to enable email tracking
             enable_tracking = False

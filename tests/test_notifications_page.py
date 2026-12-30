@@ -136,6 +136,21 @@ def patched_dependencies(monkeypatch):
     yield
 
 
+@pytest.mark.parametrize("url,linked", [
+    ("/m365/sign-in-alerts?company=1", True), ("https://other.example.com/", False), ("javascript:alert(1)", False),
+])
+def test_notifications_open_the_page_they_are_about(patched_dependencies, monkeypatch, url, linked):
+    async def fake_list_notifications(**kwargs):
+        return [{"id": 42, "event_type": "Test", "message": "Two things to review", "metadata": {"url": url},
+                 "created_at": None, "read_at": None, "user_id": 1}]
+
+    monkeypatch.setattr(notifications_repo, "list_notifications", fake_list_notifications)
+    with TestClient(app) as client:
+        response = client.get("/notifications")
+    assert response.status_code == 200
+    assert (f'href="{url}"' in response.text) is linked
+
+
 def test_notifications_page_returns_html(patched_dependencies):
     with TestClient(app) as client:
         response = client.get("/notifications")

@@ -16,6 +16,7 @@ from app.repositories import notification_preferences as notification_preference
 from app.repositories import notifications as notifications_repo
 from app.services import modules as modules_service
 from app.services import notification_event_settings as event_settings_service
+from app.services import notifications as notifications_service
 
 
 router = APIRouter(tags=["Notifications"])
@@ -178,6 +179,7 @@ async def notifications_dashboard(request: Request):
                 "message": record.get("message"),
                 "metadata_items": metadata_items,
                 "raw_metadata": raw_metadata,
+                "page_path": notifications_service.page_path(raw_metadata),
                 "created_iso": created_iso,
                 "read_iso": read_iso,
                 "is_unread": is_unread,

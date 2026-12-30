@@ -15,7 +15,7 @@ from .routes import router
 
 PACK = FeaturePack(
     slug="m365_sign_in_alerts",
-    version="1.0.0",
+    version="1.1.0",
     routers=(router,),
     background_jobs=(service.schedule_job,),
 )
