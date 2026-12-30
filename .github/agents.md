@@ -169,6 +169,56 @@ Rules:
 - Keep the agents' installation, versions, updates, and runtime lifecycles independent. Deploying the RMM agent does not make its monitoring or management runtime part of the Tray Agent.
 - Make deployment safe to retry: detect existing installations, expose progress and actionable errors, and audit deployment actions using existing MyPortal conventions.
 
+### Tray Agent Releases
+
+Tray devices can only update to a published GitHub release, so merged tray
+code reaches nobody until a new version is released. Any change to the tray
+agent code must therefore be followed by a release. This is a standing
+instruction: publish it without asking first.
+
+- **What counts**: any change under `tray/` (service, UI, chat shell,
+  installers, sensor bundle, dependencies), except changes only to `*.md` or
+  `*_test.go` files, which do not alter what is installed.
+- **When**: straight after the pull request merges into `main`, never from an
+  unmerged branch. Say in the pull request description that a tray release
+  follows the merge, and stay with the pull request until it is merged.
+- **Check first** whether a release is still needed. This also catches a tray
+  change that an earlier session merged but did not release, so run it at the
+  start of any tray work too:
+
+  ```bash
+  latest=$(gh api repos/bradhawkins85/MyPortal/releases/latest --jq .tag_name)
+  git fetch --tags origin main
+  git log --oneline "$latest"..origin/main -- tray ':(exclude)tray/*.md' ':(exclude)tray/*_test.go'
+  ```
+
+  No output means every tray change is already released: do not release again.
+- **Version**: the tag is the version; there is no version file to edit. Use
+  `vMAJOR.MINOR.PATCH`, one patch above the latest release (`v0.12.24` →
+  `v0.12.25`). Raise the minor or major version only when the user asks.
+- **Publish** a full release (not a draft or pre-release) from `main`, once
+  the checks on its latest commit have passed:
+
+  ```bash
+  gh api -X POST repos/bradhawkins85/MyPortal/releases \
+    -f tag_name=vX.Y.Z -f name=vX.Y.Z \
+    -f target_commitish="$(git rev-parse origin/main)" \
+    -F generate_release_notes=true
+  ```
+
+  Publish with the user's GitHub access, not from a workflow using
+  `GITHUB_TOKEN`: releases made with that token do not start the build
+  workflows. The release covers everything on `main`, including the portal's
+  Docker image and the RMM agent.
+- **Follow through**: confirm *Build MSI*, *Build macOS Installer*, *Build
+  Linux Tray* and *Build RMM agent* succeed for the tag. Fix a failed build in
+  a new pull request and patch release; never move or reuse a published tag.
+- **Hand over**: tell the user the version and the two steps that stay with
+  them: approving the **Sign release** run, then publishing the version under
+  **Tray > Versions**. Never approve the signing run on their behalf.
+- If you cannot publish the release (no permission, or the session ends before
+  the merge), say so plainly and give the user the version to release.
+
 ### Design Continuity
 
 - All RMM pages and components must follow the UI and Frontend Guidelines below and the canonical Design Guidelines. RMM does not introduce a separate design system or a redesign of MyPortal.

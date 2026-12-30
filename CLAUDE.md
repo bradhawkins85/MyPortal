@@ -16,3 +16,5 @@ The project rules live in `.github/agents.md` and apply to every change:
   normal local run.
 - The `rmm/` and `tray/` agents are Go modules with their own build lifecycle;
   see their READMEs before changing them.
+- Any change to the tray agent code needs a new release once it is merged,
+  without asking first. Follow *Tray Agent Releases* in `.github/agents.md`.
