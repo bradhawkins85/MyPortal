@@ -56,6 +56,16 @@ function Add-Administrator([string]$Account) {
         }
     }
 }
+function Hide-Account([string]$Account) {
+    # Keep it off the sign-in screen's list. It can still sign in where the name is typed.
+    [Microsoft.Win32.Registry]::SetValue('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList', $Account, 0, 'DWord')
+    # A hidden account is missing from the list "Run as administrator" may offer, so have it ask for a name.
+    # A choice already made by policy is left alone.
+    $prompt = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\CredUI'
+    if ($null -eq [Microsoft.Win32.Registry]::GetValue($prompt, 'EnumerateAdministrators', $null)) {
+        [Microsoft.Win32.Registry]::SetValue($prompt, 'EnumerateAdministrators', 0, 'DWord')
+    }
+}
 #endregion
 
 try {
@@ -81,7 +91,11 @@ try {
         Set-AccountPassword $result.account
     }
     $result.status = 'set'
-    if ($name) { Add-Administrator $name }
+    if ($name) {
+        try { Hide-Account $name }
+        catch { $result.message = "The account could not be hidden from the sign-in screen: $($_.Exception.GetBaseException().Message.Trim())" }
+        Add-Administrator $name
+    }
 } catch {
     $result.message = $_.Exception.GetBaseException().Message.Trim()
 }
