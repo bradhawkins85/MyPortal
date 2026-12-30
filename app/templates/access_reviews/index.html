@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import data_table, empty_state %}
+{% block title %}Access reviews{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/access_reviews.css') }}">{% endblock %}
+{% set settings_attrs = {"data-modal-open": "acr-settings-modal", "aria-haspopup": "dialog", "aria-controls": "acr-settings-modal"} %}
+{% set start_attrs = {"data-modal-open": "acr-start-modal", "aria-haspopup": "dialog", "aria-controls": "acr-start-modal"} %}
+{% set columns = [
+  {"key": "started", "label": "Started", "sort_type": "date", "mobile_priority": "essential", "filterable": false},
+  {"key": "reviewer", "label": "Reviewer", "mobile_priority": "supporting"},
+  {"key": "status", "label": "Status", "mobile_priority": "essential"},
+  {"key": "checked", "label": "Lists checked", "sortable": false, "mobile_priority": "supporting", "filterable": false},
+  {"key": "remove", "label": "To remove", "sort_type": "number", "mobile_priority": "supporting", "filterable": false},
+  {"key": "actions", "label": "Actions", "mobile_priority": "essential", "sortable": false, "filterable": false},
+] %}
+{% block header_title %}<div class="page-header-bar"><span class="header__title-text">Access reviews</span></div>{% endblock %}
+{% block header_actions %}
+  {% if can_edit and (reviews or reviewer) %}
+  {% set actions = [{"label": "Settings", "type": "button", "attrs": settings_attrs}] %}
+  {% if reviewer and not active %}{% set _ = actions.insert(0, {"label": "Start a review", "type": "button", "variant": "primary", "attrs": start_attrs}) %}{% endif %}
+  {{ page_header_actions(actions, menu_id="access-review-actions") }}
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="admin-grid"{% if active and active.status == "preparing" %} data-acr-preparing{% endif %}>
+  <section class="card card--panel admin-grid__full" aria-labelledby="acr-title">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="acr-title">Reviews</h2>
+      <p class="card__subtitle">Someone at the company confirms who should still have access. You get a ticket with what to remove.</p>
+      {% if reviews or reviewer %}
+      <ul class="acr-chips" aria-label="How reviews are set up">
+        <li class="acr-chip">{% if settings.enabled and next_on %}Next review: {{ next_on }}{% else %}Not scheduled{% endif %}</li>
+        {% if settings.enabled %}<li class="acr-chip">{{ {3: "Every 3 months", 6: "Every 6 months", 12: "Every year"}[settings.months] }}</li>{% endif %}
+        <li class="acr-chip">{% if reviewer %}Reviewer: {{ reviewer.name }}{% else %}No reviewer{% endif %}</li>
+      </ul>
+      {% endif %}
+    </div></div>
+    {% if settings.enabled and not reviewer %}
+    <p class="alert alert--warning">The reviewer has left or has no email address, so the next review can't start. Choose someone else in Settings.</p>
+    {% endif %}
+    {% if reviews %}
+    {% call data_table([], table_id="access-reviews", columns=columns, aria_label="Access reviews") %}
+      {% for item in reviews %}
+      <tr>
+        <td data-column-key="started" data-label="Started" data-value="{{ item.started_at }}"><span data-utc="{{ item.started_at }}">{{ item.started_at }}</span></td>
+        <td data-column-key="reviewer" data-label="Reviewer">{{ item.reviewer or "None" }}</td>
+        <td data-column-key="status" data-label="Status"><span class="status status--{{ item.status_variant }}">{{ item.status_label }}</span></td>
+        <td data-column-key="checked" data-label="Lists checked">{% if item.section_count %}{{ item.checked_count }} of {{ item.section_count }}{% else %}<span class="text-muted">None yet</span>{% endif %}</td>
+        <td data-column-key="remove" data-label="To remove" data-value="{{ item.removal_count }}">{% if item.status == "completed" and item.removal_count %}{{ item.removal_count }}, {{ item.done_count }} done{% else %}{{ item.removal_count }}{% endif %}</td>
+        <td data-column-key="actions" data-label="Actions"><a class="button button--ghost button--small" href="/access-reviews/{{ item.id }}">Open<span class="visually-hidden"> the review started {{ item.started_at }}</span></a></td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% else %}
+    {{ empty_state("Find access people no longer need" if not reviewer else "No reviews yet",
+      "Accounts, group memberships and shared mailboxes build up as people change jobs or leave. Choose someone at the company to check them every few months. Each finished review is kept as evidence.") }}
+    {% if can_edit %}
+    <p class="acr-empty-action">
+      {% if reviewers %}<button type="button" class="button button--primary" data-modal-open="{{ 'acr-start-modal' if reviewer else 'acr-settings-modal' }}" aria-haspopup="dialog" aria-controls="{{ 'acr-start-modal' if reviewer else 'acr-settings-modal' }}">{{ "Start a review" if reviewer else "Set up access reviews" }}</button>
+      {% else %}<a class="button button--primary" href="/staff">Add staff first</a>{% endif %}
+    </p>
+    {% endif %}
+    {% endif %}
+  </section>
+</div>
+{% if can_edit %}
+{% include "access_reviews/_settings_modal.html" %}
+{% if reviewer and not active %}
+<div class="modal" id="acr-start-modal" role="dialog" aria-modal="true" aria-labelledby="acr-start-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/access-reviews/start">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="acr-start-modal-title">Start a review</h2>
+        <p class="text-muted">{{ reviewer.name }} will be emailed at {{ reviewer.email }}.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close start a review"></button>
+    </header>
+    <div class="modal__body">
+      <ol class="acr-steps">
+        <li>MyPortal lists {% if connected %}the company's Microsoft 365 accounts{% if settings.include_groups %}, group members{% endif %}{% if settings.include_mailboxes %} and shared mailbox access{% endif %}{% else %}the company's current staff{% endif %}.</li>
+        <li>{{ reviewer.name }} gets a link, ticks anyone who should lose access, and has 14 days to finish.</li>
+        <li>You get a ticket with what to remove. Nothing is removed automatically.</li>
+      </ol>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Start and email</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+<script src="{{ static_url('/static/js/access_reviews.js') }}" defer></script>
+{% endblock %}

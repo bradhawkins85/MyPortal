@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Access review: {{ company_name }}</title>
+<style>
+  @page { size: A4; margin: 15mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; color: #64748b; } }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; font-size: 9pt; }
+  h1 { font-size: 16pt; margin: 0 0 1mm; }
+  h2 { font-size: 11.5pt; margin: 7mm 0 1mm; break-after: avoid; }
+  p { margin: 0 0 2mm; }
+  .muted { color: #475569; }
+  .facts { margin: 4mm 0; }
+  .facts th { width: 38mm; background: none; border: 0; padding: .8mm 0; color: #475569; font-weight: 400; }
+  .facts td { border: 0; padding: .8mm 0; }
+  .comment { white-space: pre-line; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  th { text-align: left; background: #f1f5f9; border-bottom: .3mm solid #cbd5e1; padding: 1.5mm 2mm; }
+  td { border-bottom: .2mm solid #e2e8f0; padding: 1.3mm 2mm; vertical-align: top; overflow-wrap: anywhere; }
+  tr { break-inside: avoid; }
+  .answer { width: 34mm; }
+  .date { width: 32mm; }
+  .remove { font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>Access review: {{ company_name }}</h1>
+<table class="facts"><tbody>
+  <tr><th scope="row">Status</th><td>{{ review.status_label }}</td></tr>
+  <tr><th scope="row">Reviewer</th><td>{{ review.reviewer }}{% if review.reviewer_email %} ({{ review.reviewer_email }}){% endif %}</td></tr>
+  <tr><th scope="row">Lists taken</th><td>{{ day(review.started_at) }}</td></tr>
+  {% if review.completed_at %}<tr><th scope="row">Finished</th><td>{{ day(review.completed_at) }}, confirmed with a code emailed to the reviewer</td></tr>{% endif %}
+  <tr><th scope="row">Lists checked</th><td>{{ review.checked_count }} of {{ review.section_count }}</td></tr>
+  <tr><th scope="row">Access to remove</th><td>{{ review.removal_count }}{% if review.removal_count %} ({{ review.done_count }} done){% endif %}</td></tr>
+  {% if review.ticket_id %}<tr><th scope="row">Ticket</th><td>#{{ review.ticket_id }}</td></tr>{% endif %}
+</tbody></table>
+{% for note in review.notes %}<p class="muted">{{ note }}</p>{% endfor %}
+{% if review.comment %}<h2>Comment from the reviewer</h2><p class="comment">{{ review.comment }}</p>{% endif %}
+{% for section in lists %}
+<h2>{{ section.name }}</h2>
+<p class="muted">{% if section.detail %}{{ section.detail }} · {% endif %}{% if section.checked_at %}Checked {{ day(section.checked_at) }}{% else %}Not checked{% endif %}</p>
+<table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Account</th>{% if section.kind == "accounts" %}<th scope="col" class="date">Last sign-in</th>{% endif %}<th scope="col" class="answer">Answer</th></tr></thead>
+  <tbody>
+  {% for person in section.people %}
+  <tr><td>{{ person.name }}{% if person.details %}<br><span class="muted">{{ person.details }}</span>{% endif %}</td><td>{{ person.account or "" }}</td>
+    {% if section.kind == "accounts" %}<td>{{ day(person.last_sign_in_at) or "Not known" }}</td>{% endif %}
+    <td{% if person.remove %} class="remove"{% endif %}>{% if person.remove %}Remove{% if person.done_at %}, done {{ day(person.done_at) }}{% endif %}{% elif section.checked_at %}Keep{% else %}No answer{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+</body>
+</html>

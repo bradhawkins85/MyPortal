@@ -607,6 +607,17 @@ async def anonymise_user(
                 "DELETE FROM m365_sign_in_countries WHERE LOWER(principal_name) = ?",
                 (email_lower,), "m365_sign_in_countries",
             )
+        # Past access reviews stay as evidence, without their name.
+        if email_lower:
+            await w.optional(
+                "UPDATE access_review_people SET name = ?, account = NULL, details = NULL WHERE LOWER(account) = ?",
+                (ANON_DISPLAY_NAME, email_lower), "access_review_people",
+            )
+            await w.optional(
+                "UPDATE access_reviews SET reviewer_name = ?, reviewer_email = NULL, completed_ip = NULL "
+                "WHERE LOWER(reviewer_email) = ?",
+                (ANON_DISPLAY_NAME, email_lower), "access_reviews",
+            )
         # Power-on alerts sent to their typed address or number.
         if email_lower:
             await w.optional(

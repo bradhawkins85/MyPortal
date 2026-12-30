@@ -1,0 +1,160 @@
+/* Access reviews: the portal pages, and the reviewer's pages (on top of public_booking.css). Shared tokens only. */
+
+.acr-chips,
+.acr-people,
+.acr-lists {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base);
+  margin-block-start: var(--space-gap-roomy);
+}
+
+.acr-chip {
+  padding: var(--space-gap-tight) var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: 999px;
+  font-size: var(--font-size-sm);
+  color: var(--hf-copy);
+}
+
+.acr-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-gap-base);
+}
+
+.acr-include {
+  display: grid;
+  gap: var(--space-gap-base);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.acr-steps {
+  display: grid;
+  gap: var(--space-gap-roomy);
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.acr-empty-action {
+  display: flex;
+  justify-content: center;
+}
+
+.acr-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-base) calc(var(--space-gap-base) * 3);
+  margin: 0;
+}
+
+.acr-facts dt { color: var(--hf-muted); }
+.acr-facts dd { margin: 0; }
+
+.acr-heading {
+  margin: calc(var(--space-gap-roomy) * 1.5) 0 var(--space-gap-tight);
+  font-size: var(--font-size-md);
+}
+
+.acr-comment {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.acr-person,
+.acr-lists__item,
+.acr-list > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-roomy);
+  padding: var(--space-gap-roomy) var(--space-gap-base);
+  border-bottom: 1px solid var(--hf-line-soft);
+}
+
+.acr-person__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acr-person__name,
+.acr-list__name {
+  font-weight: 600;
+  color: var(--hf-copy-strong);
+}
+
+.acr-person__meta {
+  font-size: var(--font-size-sm);
+  color: var(--hf-muted);
+}
+
+.acr-list > summary {
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+
+.acr-list > summary .status { margin-inline-start: auto; }
+.acr-list > .acr-people { padding-inline-start: calc(var(--space-gap-roomy) * 1.5); }
+
+.acr-lists__item {
+  color: inherit;
+  text-decoration: none;
+}
+
+.acr-lists__item:hover,
+.acr-person--choice:hover { background: var(--hf-accent-soft); }
+
+.acr-person--choice { cursor: pointer; }
+
+.acr-choice {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-base) var(--space-gap-roomy);
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  color: var(--hf-muted);
+}
+
+.acr-choice:has(input:checked) {
+  border-color: var(--hf-danger);
+  background: color-mix(in srgb, var(--hf-danger) 14%, transparent);
+  color: var(--hf-copy-strong);
+  font-weight: 600;
+}
+
+.acr-code { max-width: 14rem; }
+
+.acr-code .form-input {
+  font-size: var(--font-size-xl);
+  letter-spacing: 0.25em;
+}
+
+.acr-notice--error {
+  border-left-color: var(--hf-danger);
+  background: color-mix(in srgb, var(--hf-danger) 14%, transparent);
+}
+
+/* Long lists: the button stays in reach. */
+.acr-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--hf-bg-sunken);
+}
+
+.pb-card__footer .button { justify-content: center; text-align: center; }
+.acr-code + .pb-muted { margin-block-start: var(--space-gap-roomy); }
+.pb-lead + .form-field { margin-block-start: var(--space-gap-roomy); }

@@ -283,6 +283,7 @@
           {% set can_access_reporting = feature_pack_available('reporting') and ((can_access_reporting | default(false)) or is_super_admin or menu_access.get('menu.reporting') in ['read', 'write']) %}
           {% set can_access_dmarc = feature_pack_available('dmarc') and (is_super_admin or menu_access.get('menu.dmarc') in ['read', 'write']) %}
           {% set can_access_email_security = feature_pack_available('email_security') and (is_super_admin or menu_access.get('menu.email_security') in ['read', 'write']) %}
+          {% set can_access_access_reviews = feature_pack_available('access_reviews') and (is_super_admin or menu_access.get('menu.access_reviews') in ['read', 'write']) %}
           {% set can_access_m365_configuration = is_super_admin or menu_access.get('menu.m365.configuration') in ['read', 'write'] %}
           {% set can_access_m365_licenses = is_super_admin or menu_access.get('menu.m365.licenses') in ['read', 'write'] %}
           {% set can_access_m365_signatures = is_super_admin or menu_access.get('menu.m365.signatures') in ['read', 'write'] %}
@@ -354,7 +355,7 @@
             {% set can_view_m365_user_mailboxes = false %}
             {% set can_view_m365_shared_mailboxes = false %}
           {% endif %}
-          {% set has_company_section = can_access_tickets or can_manage_issues or can_access_marketing or can_access_shop or can_access_cart or can_access_orders or can_access_forms or can_manage_assets or can_access_network_devices or can_manage_licenses or can_manage_subscriptions or can_access_voice_monitor or can_manage_invoices or can_manage_staff or can_view_compliance or can_view_bcp or can_view_m365_best_practices or can_view_compliance_checks or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts %}
+          {% set has_company_section = can_access_tickets or can_manage_issues or can_access_marketing or can_access_shop or can_access_cart or can_access_orders or can_access_forms or can_manage_assets or can_access_network_devices or can_manage_licenses or can_manage_subscriptions or can_access_voice_monitor or can_manage_invoices or can_manage_staff or can_view_compliance or can_access_access_reviews or can_view_bcp or can_view_m365_best_practices or can_view_compliance_checks or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts %}
           {% set is_company_admin = can_access_admin_company %}
           {% set has_admin_access = is_super_admin or can_access_admin_company or can_access_admin_profile or can_access_admin_backup_summary %}
           {% if can_access_dashboard %}
@@ -1201,6 +1202,16 @@
                 <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zM7 8h10v1l-5 3.2L7 9zm0 3.2 5 3.2 5-3.2V16H7z" fill-rule="evenodd"/></svg>
               </span>
               <span class="menu__label">Email domain security</span>
+            </a>
+          </li>
+          {% endif %}
+          {% if can_access_access_reviews %}
+          <li class="menu__item">
+            <a href="/access-reviews" {% if current_path.startswith('/access-reviews') %}aria-current="page"{% endif %}>
+              <span class="menu__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false"><path d="M9 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c3.3 0 6 1.8 6 4v2H1v-2c0-2.200 4.700-4 8-4zm8.200 1.200-3-3 1.400-1.400 1.600 1.600 4-4 1.400 1.400z" transform="translate(1 0)"/></svg>
+              </span>
+              <span class="menu__label">Access reviews</span>
             </a>
           </li>
           {% endif %}

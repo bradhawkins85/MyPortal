@@ -289,6 +289,22 @@ DEFAULT_NOTIFICATION_EVENTS: dict[str, dict[str, object]] = {
         "is_user_visible": True,
         "module_actions": [],
     },
+    "access_review.update": {
+        "display_name": "Access review: update",
+        "description": (
+            "Sent to super admins when a customer's access review is overdue, couldn't start, or finished with nothing "
+            "to remove. Anything to remove opens a ticket instead."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": False,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
     "m365_sign_in.alert": {
         "display_name": "Microsoft 365: sign-in alert",
         "description": (

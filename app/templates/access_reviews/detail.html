@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state %}
+{% block title %}Access review{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/access_reviews.css') }}">{% endblock %}
+{% macro person_text(person) %}
+  <span class="acr-person__name">{{ person.name }}</span>
+  {% if person.account and person.account != person.name %}<span class="acr-person__meta">{{ person.account }}</span>{% endif %}
+  {% if person.details %}<span class="acr-person__meta">{{ person.details }}</span>{% endif %}
+  {% if person.last_sign_in_at %}<span class="acr-person__meta">Last sign-in <span data-utc="{{ person.last_sign_in_at }}">{{ person.last_sign_in_at }}</span></span>{% endif %}
+{% endmacro %}
+{% block header_title %}<div class="page-header-bar"><span class="header__title-text">Access review</span></div>{% endblock %}
+{% block header_actions %}
+  {% set actions = [] %}
+  {% if review.status not in ["preparing", "failed"] %}{% set _ = actions.append({"label": "Download PDF", "type": "link", "href": "/access-reviews/" ~ review.id ~ "/report.pdf", "variant": "primary"}) %}{% endif %}
+  {% if can_edit and review.status == "open" %}{% set _ = actions.append({"label": "Email the link again", "type": "form", "action": "/access-reviews/" ~ review.id ~ "/send"}) %}{% endif %}
+  {% if can_edit and review.status in ["open", "preparing"] %}{% set _ = actions.append({"label": "Cancel review", "type": "form", "action": "/access-reviews/" ~ review.id ~ "/cancel", "variant": "danger", "confirm": "Cancel this review? The reviewer's link stops working, and their answers so far are kept."}) %}{% endif %}
+  {% set _ = actions.append({"label": "All reviews", "type": "link", "href": "/access-reviews"}) %}
+  {{ page_header_actions(actions, menu_id="access-review-detail-actions") }}
+{% endblock %}
+{% block content %}
+<div class="admin-grid"{% if review.status == "preparing" %} data-acr-preparing{% endif %}>
+  <section class="card card--panel admin-grid__full" aria-labelledby="acr-summary-title">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="acr-summary-title">{{ review.reviewer or "No reviewer" }}</h2>
+      {% if review.reviewer_email %}<p class="card__subtitle">{{ review.reviewer_email }}</p>{% endif %}
+    </div><span class="status status--{{ review.status_variant }}">{{ review.status_label }}</span></div>
+    {% if review.problem %}<p class="alert alert--{{ 'error' if review.status == 'failed' else 'warning' }}">{{ review.problem }}{% if review.status == "preparing" %} It is tried again automatically.{% endif %}</p>
+    {% elif review.status == "preparing" %}<p class="alert alert--info" role="status">Reading who has access. The reviewer is emailed when this is done, usually within a few minutes.</p>
+    {% elif review.status == "open" and not review.emailed_at %}<p class="alert alert--warning">The reviewer hasn't been emailed yet. It is tried again automatically.</p>{% endif %}
+    <dl class="acr-facts">
+      <div><dt>Started</dt><dd><span data-utc="{{ review.started_at }}">{{ review.started_at }}</span></dd></div>
+      {% if review.completed_at %}<div><dt>Finished</dt><dd><span data-utc="{{ review.completed_at }}">{{ review.completed_at }}</span></dd></div>
+      {% elif review.due_at %}<div><dt>Due</dt><dd><span data-utc="{{ review.due_at }}">{{ review.due_at }}</span></dd></div>{% endif %}
+      {% if lists %}<div><dt>Lists checked</dt><dd>{{ review.checked_count }} of {{ review.section_count }}</dd></div>
+      <div><dt>To remove</dt><dd>{{ review.removal_count }}{% if review.status == "completed" and review.removal_count %} ({{ review.done_count }} done){% endif %}</dd></div>{% endif %}
+      {% if review.ticket_id %}<div><dt>Ticket</dt><dd><a href="/tickets/{{ review.ticket_id }}">#{{ review.ticket_id }}</a></dd></div>{% endif %}
+    </dl>
+    {% if review.comment %}<h3 class="acr-heading">Comment from the reviewer</h3><p class="acr-comment">{{ review.comment }}</p>{% endif %}
+    {% for note in review.notes %}<p class="text-muted">{{ note }}</p>{% endfor %}
+  </section>
+
+  {% if lists and (review.removal_count or review.status == "completed") %}
+  <section class="card card--panel admin-grid__full" id="to-remove" aria-labelledby="acr-remove-title">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="acr-remove-title">To remove</h2>
+      <p class="card__subtitle">{% if review.status == "completed" %}MyPortal doesn't remove access itself. Mark each one as done once you have.{% else %}What the reviewer has ticked so far. They can still change it.{% endif %}</p>
+    </div></div>
+    {% if not review.removal_count %}{{ empty_state("Everyone keeps their access", "The reviewer checked every list and ticked nobody.") }}{% endif %}
+    {% for section in lists %}
+    {% set removals = section.people | selectattr("remove") | list %}
+    {% if removals %}
+    <h3 class="acr-heading">{{ section.to_do }}</h3>
+    <ul class="acr-people">
+      {% for person in removals %}
+      <li class="acr-person">
+        <div class="acr-person__text">{{ person_text(person) }}</div>
+        {% if person.done_at %}<span class="status status--success">Done</span>{% endif %}
+        {% if can_edit and review.status == "completed" %}
+        <form method="post" action="/access-reviews/{{ review.id }}/people/{{ person.id }}/done">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="done" value="{{ 0 if person.done_at else 1 }}">
+          <button type="submit" class="button button--ghost button--small">{{ "Undo" if person.done_at else "Mark as done" }}<span class="visually-hidden">: {{ person.name }}, {{ section.name }}</span></button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if lists %}
+  <section class="card card--panel admin-grid__full" aria-labelledby="acr-lists-title">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="acr-lists-title">Lists</h2>
+      <p class="card__subtitle">Who had access when this review started.</p>
+    </div></div>
+    {% for section in lists %}
+    <details class="acr-list">
+      <summary><span class="acr-list__name">{{ section.name }}</span>
+        <span class="acr-person__meta">{{ section.detail or "" }} · {{ section.people | length }} {{ "person" if section.people | length == 1 else "people" }}</span>
+        <span class="status status--{{ 'success' if section.checked_at else 'neutral' }}">{{ "Checked" if section.checked_at else "Not checked" }}</span></summary>
+      <ul class="acr-people">
+        {% for person in section.people %}
+        <li class="acr-person"><div class="acr-person__text">{{ person_text(person) }}</div>
+          {% if person.remove %}<span class="status status--danger">Remove</span>{% elif section.checked_at %}<span class="status status--neutral">Keep</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/access_reviews.js') }}" defer></script>{% endblock %}

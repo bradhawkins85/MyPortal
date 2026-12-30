@@ -882,6 +882,9 @@ endpoint_limiter.add_limit("/quotes/magic/", "GET", limit=240, window_seconds=60
                            key_func=path_segment_key("/quotes/magic/"))
 endpoint_limiter.add_limit("/quotes/magic/", "POST", limit=30, window_seconds=3600, prefix=True,
                            key_func=path_segment_key("/quotes/magic/"))
+# Access review links: one POST per list, so allow many. The service limits codes and tries per review.
+endpoint_limiter.add_limit("/access-reviews/link/", "GET", limit=600, window_seconds=600, prefix=True)
+endpoint_limiter.add_limit("/access-reviews/link/", "POST", limit=600, window_seconds=3600, prefix=True)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=5, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)
