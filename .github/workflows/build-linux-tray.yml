@@ -4,15 +4,13 @@
 # "Update Tray Icon Installer" task caches it under /static/tray/ for installs
 # and tray self-updates.
 #
-# Triggered by: publishing a new GitHub release (any tag), or manually via workflow_dispatch.
+# Triggered by: the Release workflow, or manually via workflow_dispatch.
 # Runner:       ubuntu-latest (every binary is pure Go, CGO=0).
 
 name: Build Linux Tray
 
 on:
-  release:
-    types: [published]
-  # Tray release calls this for the releases it publishes.
+  # The Release workflow calls this when the tray app or RMM agent changed.
   workflow_call:
     inputs:
       tag_name:
@@ -61,15 +59,15 @@ jobs:
 
       - name: Build Linux package
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
           # make expands $(...) in command-line variables; accept plain tags only.
           [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]{0,127}$ ]] || { echo "Invalid tag: $RELEASE_TAG" >&2; exit 1; }
           make package-linux VERSION="$RELEASE_TAG"
 
       - name: Upload Linux package to release
-        if: github.event_name == 'release' || inputs.tag_name != ''
+        if: inputs.tag_name != ''
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: ${{ github.event.release.tag_name || inputs.tag_name }}
+          tag_name: ${{ inputs.tag_name }}
           files: tray/dist/linux/myportal-tray-linux.tar.gz

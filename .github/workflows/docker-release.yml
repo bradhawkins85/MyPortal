@@ -4,7 +4,8 @@
 #
 # scripts/myportal-docker.sh installs and upgrades Docker deployments from
 # these release images (falling back to building the release's source
-# locally), so publishing a release is all that is needed to ship an update.
+# locally), so running the Release workflow is all that is needed to ship an
+# update.
 #
 # One-time setup: after the first run, make the "myportal" package public
 # (GitHub → Packages → myportal → Package settings → Change visibility) so
@@ -15,9 +16,7 @@
 name: Docker image
 
 on:
-  release:
-    types: [published]
-  # Tray release calls this for the releases it publishes.
+  # The Release workflow calls this when the portal changed.
   workflow_call:
     inputs:
       tag_name:
@@ -50,7 +49,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-image-${{ github.event.release.tag_name || inputs.tag_name || github.ref }}
+  group: docker-image-${{ inputs.tag_name || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -64,9 +63,8 @@ jobs:
       - name: Resolve release
         id: release
         env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag_name || format('pr-{0}', github.event.pull_request.number) }}
-          # True for a published full release, or when Tray release asks for it.
-          LATEST: ${{ inputs.latest || (github.event_name == 'release' && !github.event.release.prerelease) }}
+          TAG: ${{ inputs.tag_name || format('pr-{0}', github.event.pull_request.number) }}
+          LATEST: ${{ inputs.latest }}
           OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
@@ -89,7 +87,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag_name || github.sha }}
+          ref: ${{ inputs.tag_name || github.sha }}
 
       - name: Check the installer script
         run: |
@@ -152,7 +150,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag_name || github.sha }}
+          ref: ${{ inputs.tag_name || github.sha }}
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

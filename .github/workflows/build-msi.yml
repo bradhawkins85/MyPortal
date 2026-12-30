@@ -1,7 +1,7 @@
 # Build the MyPortal Tray MSI installer on Windows and upload it to the
 # GitHub release that triggered this workflow, or the release selected manually.
 #
-# Triggered by: publishing a new GitHub release (any tag), or manually via workflow_dispatch.
+# Triggered by: the Release workflow, or manually via workflow_dispatch.
 # Runner:       windows-latest (required — WiX v7 only works on Windows)
 #
 # The MSI is built with WiX v7 (installed as a .NET global tool).
@@ -11,11 +11,7 @@
 name: Build MSI
 
 on:
-  release:
-    # Build installers when a release is published. Using only `created` misses
-    # common flows where a draft release is created first and published later.
-    types: [published]
-  # Tray release calls this for the releases it publishes.
+  # The Release workflow calls this when the tray app or RMM agent changed.
   workflow_call:
     inputs:
       tag_name:
@@ -89,7 +85,7 @@ jobs:
       - name: Build Windows binaries
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
           $env:GOOS      = "windows"
           $env:GOARCH    = "amd64"
@@ -198,7 +194,7 @@ jobs:
       - name: Build MSI
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
           $binDir = (Resolve-Path dist\windows).Path
           $version = $env:RELEASE_TAG
@@ -248,7 +244,7 @@ jobs:
       - name: Upload MSI to release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          tag_name: ${{ github.event.release.tag_name || inputs.tag_name || github.ref_name }}
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
           files: |
             tray/dist/windows/myportal-tray.msi
             tray/dist/windows/myportal-tray-chat-windows.zip

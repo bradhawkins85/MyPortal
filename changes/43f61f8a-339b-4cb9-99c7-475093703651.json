@@ -1,0 +1,7 @@
+{
+  "guid": "43f61f8a-339b-4cb9-99c7-475093703651",
+  "occurred_at": "2026-12-30T10:49Z",
+  "change_type": "Improvement",
+  "summary": "Updating MyPortal no longer creates a new tray app version when the tray app has not changed, so devices are not asked to download an update they do not need.",
+  "content_hash": "d99a90fe11a9697cdc312bcd912fabfc62df581a0ca139dedc8fbf565e27be9d"
+}

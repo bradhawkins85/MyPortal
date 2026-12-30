@@ -165,25 +165,12 @@ def _release_assets(release: dict[str, Any]) -> dict[str, dict[str, Any]]:
 async def _find_agent_release(client: httpx.AsyncClient, repo: str, headers: dict[str, str]) -> dict[str, Any] | None:
     """The newest published release carrying agent builds.
 
-    The agent is uploaded to the same releases as the tray installers, but a
-    release can be published before (or without) its agent upload, so look a
-    few releases back rather than only at the latest.
+    Releases that only update the portal have none, and a release can be
+    published before its agent upload, so look back rather than only at the
+    latest.
     """
 
-    response = await client.get(
-        f"https://api.github.com/repos/{repo}/releases", params={"per_page": 10}, headers=headers, timeout=15.0
-    )
-    if response.status_code in (403, 404, 429):
-        log_warning("Could not list releases for the RMM agent", repo=repo, status=response.status_code)
-        return None
-    response.raise_for_status()
-    for release in response.json() or []:
-        if release.get("draft") or release.get("prerelease"):
-            continue
-        names = _release_assets(release)
-        if any(file_name(os_name, arch) in names for os_name, arch in PLATFORMS):
-            return release
-    return None
+    return await tray_installer.find_release_with_assets(client, repo, headers, _FILE_NAMES.values())
 
 
 async def _download(client: httpx.AsyncClient, url: str, headers: dict[str, str], dest: Path) -> str:

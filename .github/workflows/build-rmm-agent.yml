@@ -14,9 +14,7 @@ on:
     paths: ['rmm/**', '.github/workflows/build-rmm-agent.yml']
   pull_request:
     paths: ['rmm/**', '.github/workflows/build-rmm-agent.yml']
-  release:
-    types: [published]
-  # Tray release calls this for the releases it publishes.
+  # The Release workflow calls this when the tray app or RMM agent changed.
   workflow_call:
     inputs:
       tag_name:
@@ -83,7 +81,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
-          VERSION: ${{ github.event.release.tag_name || inputs.tag_name || github.sha }}
+          VERSION: ${{ inputs.tag_name || github.sha }}
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'; then
             echo "Invalid version: $VERSION" >&2
@@ -102,7 +100,7 @@ jobs:
   release:
     name: Upload to release
     needs: build
-    if: github.event_name == 'release' || inputs.tag_name != ''
+    if: inputs.tag_name != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -115,5 +113,5 @@ jobs:
       - name: Upload binaries
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+          TAG: ${{ inputs.tag_name }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
