@@ -210,9 +210,11 @@ jobs:
     name: Ask for signing
     needs: [plan, release, windows, macos, linux, rmm]
     # The builds this release does not need are skipped, which would skip this
-    # job too without the first two conditions.
+    # job too without the first two conditions. Those miss a build that never
+    # got a runner: it ends as cancelled, but the run does not.
     if: >-
-      !cancelled() && !failure()
+      !cancelled() && !failure() && !contains(needs.*.result, 'cancelled')
+      && needs.release.result == 'success'
       && (needs.plan.outputs.tray == 'true' || needs.plan.outputs.rmm == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
