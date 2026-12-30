@@ -271,9 +271,11 @@ def test_signing_is_requested_after_the_builds_but_still_needs_approval():
     called = _called(jobs)
     assert set(jobs["sign"]["needs"]) == {"plan", "release"} | {called[f] for f in AGENT_BUILDS}
     # Runs when only one agent was built and the other's jobs were skipped, but
-    # not when a build failed.
+    # not when a build failed or never got a runner (which counts as cancelled).
     assert jobs["sign"]["if"].split() == (
-        "!cancelled() && !failure() && (needs.plan.outputs.tray == 'true' || needs.plan.outputs.rmm == 'true')"
+        "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+        " && needs.release.result == 'success'"
+        " && (needs.plan.outputs.tray == 'true' || needs.plan.outputs.rmm == 'true')"
     ).split()
     assert "gh workflow run sign-release.yml" in str(jobs["sign"]["steps"])
     # The key stays behind the release-signing environment in sign-release.yml.
