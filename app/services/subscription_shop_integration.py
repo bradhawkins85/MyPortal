@@ -1,6 +1,7 @@
 """Service for integrating subscriptions with the shop/cart system."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -27,6 +28,7 @@ async def create_subscriptions_from_order(
     company_id: int,
     user_id: int,
     cart_items: list[dict[str, Any]] | None = None,
+    unit_prices: Mapping[int, Decimal] | None = None,
 ) -> list[dict[str, Any]]:
     """Create subscriptions for all eligible products in an order.
     
@@ -36,7 +38,9 @@ async def create_subscriptions_from_order(
         order_number: The order number
         company_id: The customer company ID
         user_id: The user who placed the order
-        
+        unit_prices: Agreed prices by product ID (from an accepted quote), used
+            instead of the current shop price
+
     Returns:
         List of created subscriptions
     """
@@ -87,7 +91,9 @@ async def create_subscriptions_from_order(
         
         quantity = int(item.get("quantity", 1))
         is_vip = bool(int(item.get("is_vip") or 0) == 1)
-        unit_price = shop_service.get_product_price(product, is_vip=is_vip)
+        unit_price = (unit_prices or {}).get(product_id)
+        if unit_price is None:
+            unit_price = shop_service.get_product_price(product, is_vip=is_vip)
         
         # Newer products leave the legacy commitment_type column empty and set
         # only the price option they offer, so use the effective billing plan.

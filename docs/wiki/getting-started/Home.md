@@ -27,6 +27,7 @@ Welcome to the MyPortal documentation wiki. MyPortal is a Python-first customer 
 
 ### Shop and Orders
 - [Orders API](Orders-API)
+- [Quotes](Quotes)
 - [Shop Packages](Shop-Packages)
 - [Shop Category Nesting](Shop-Category-Nesting)
 

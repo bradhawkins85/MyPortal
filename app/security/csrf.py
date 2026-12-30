@@ -30,6 +30,7 @@ DEFAULT_EXEMPT_PREFIXES = (
     "/api/knowledge-base/search",
     "/public/forms/",  # Bearer link only; these endpoints never use a session identity.
     "/public/book/",  # Ticket booking link; a signed per-render form nonce stands in for session CSRF.
+    "/quotes/magic/",  # Quote link: the secret token in the path is the credential, no session is used.
 )
 
 

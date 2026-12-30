@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/quotes", tags=["Quotes"])
 
 def _build_quote_magic_url(request: Request, token: str) -> str:
     """Build an HTTPS URL for a quote token that may leave the application."""
-    route_url = request.url_for("download_quote_magic_pdf", token=token)
+    route_url = request.url_for("public_quote_page", token=token)
     public_base = str(get_settings().public_base_url or "").strip().rstrip("/")
     if public_base:
         if "://" not in public_base:

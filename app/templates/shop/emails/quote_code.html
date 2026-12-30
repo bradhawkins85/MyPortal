@@ -1,0 +1,5 @@
+<p>Hi {{ name }},</p>
+<p>Enter this code to accept quote {{ quote_number }}{% if company_name %} for {{ company_name }}{% endif %}, for a total of <strong>${{ "{:,.2f}".format(total) }}</strong>:</p>
+<p style="font-size: 28px; font-weight: 700; letter-spacing: 6px;">{{ code }}</p>
+<p>The code works for {{ minutes }} minutes. Accepting the quote places the order.</p>
+<p>If you didn't ask for this, ignore this email and don't share the code. Nothing is ordered without it.</p>

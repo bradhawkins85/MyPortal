@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from starlette.requests import Request
 
-from app.features.quotes.routes import _build_quote_pdf_html
+from app.features.quotes.routes import build_quote_pdf_html
 
 
 def _request() -> Request:
@@ -30,7 +30,7 @@ def test_quote_pdf_includes_product_image_but_removes_description_images(tmp_pat
 
     monkeypatch.setattr("app.features.quotes.routes._main", lambda: FakeMain)
 
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=_request(),
         company={"name": "Example Co"},
         quote={"quote_number": "Q-1", "name": "Refresh"},
@@ -65,7 +65,7 @@ def test_quote_pdf_includes_product_image_but_removes_description_images(tmp_pat
 
 
 def test_quote_pdf_omits_image_card_when_store_image_is_unavailable():
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=_request(),
         company={"name": "Example Co"},
         quote={"quote_number": "Q-2", "name": "Refresh"},
@@ -96,7 +96,7 @@ def test_quote_pdf_omits_unreadable_private_upload_instead_of_showing_alt_text(m
 
     monkeypatch.setattr("app.features.quotes.routes._main", lambda: FakeMain)
 
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=_request(),
         company={"name": "Example Co"},
         quote={"quote_number": "Q-3", "name": "Refresh"},
@@ -119,7 +119,7 @@ def test_quote_pdf_omits_unreadable_private_upload_instead_of_showing_alt_text(m
 
 
 def test_quote_pdf_shows_current_stock_status_and_out_of_stock_warning():
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=_request(),
         company={"name": "Example Co"},
         quote={"quote_number": "Q-4", "name": "Stock check"},
@@ -157,7 +157,7 @@ def test_quote_pdf_shows_current_stock_status_and_out_of_stock_warning():
 
 
 def test_quote_pdf_includes_estimated_freight_as_last_line_item_and_in_total():
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=_request(),
         company={"name": "Example Co"},
         quote={"quote_number": "Q-5", "name": "Freight quote"},

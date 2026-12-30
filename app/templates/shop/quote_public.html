@@ -1,0 +1,218 @@
+<!doctype html>
+{#- The page behind a quote's link (app/features/quotes/public_routes.py). Reached without signing in, so it
+    never names anyone at the company or shows its address. Works without JavaScript: the buttons are links
+    that reload the page with the chosen form open. Shares the booking page's card (public_booking.css). -#}
+{% macro money(value) %}${{ "{:,.2f}".format(value) }}{% endmacro %}
+{% macro field(name, label, type="text", optional=false, help="", autocomplete="", maxlength=255, required=true, inputmode="") %}
+  {% set error = errors.get(name) %}
+  <div class="form-field">
+    <label class="form-label" for="qp-{{ name }}">{{ label }}{% if optional %} <span class="pb-optional">optional</span>{% endif %}</label>
+    <input class="form-input" id="qp-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ values.get(name, '') }}" maxlength="{{ maxlength }}"
+      {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
+      {%- if inputmode %} inputmode="{{ inputmode }}"{% endif %}
+      {%- if required and not optional %} required{% endif %}
+      {%- if error %} aria-invalid="true"{% endif %}
+      {%- if error or help %} aria-describedby="{% if error %}qp-{{ name }}-error{% endif %}{% if help %} qp-{{ name }}-help{% endif %}"{% endif %}>
+    {% if help %}<p class="form-help" id="qp-{{ name }}-help">{{ help }}</p>{% endif %}
+    {% if error %}<p class="pb-error" id="qp-{{ name }}-error">{{ error }}</p>{% endif %}
+  </div>
+{% endmacro %}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ title }}{% if app_name %} - {{ app_name }}{% endif %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/public_booking.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/quote_public.css') }}">
+</head>
+<body class="theme-default">
+<main class="pb-shell" aria-labelledby="qp-title">
+  <div class="pb-brand">
+    <img class="pb-brand__logo" src="/static/logo.svg" alt="" width="56" height="56">
+    {% if app_name %}<span class="pb-brand__name">{{ app_name }}</span>{% endif %}
+  </div>
+{% if not view %}
+  <section class="pb-card">
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">Quote</p>
+      <h1 id="qp-title" class="pb-title">This quote link isn't valid</h1>
+      <p class="pb-subtitle">Check you used the whole link from the message, or ask us to send it again.</p>
+    </header>
+  </section>
+{% else %}
+  <section class="pb-card">
+    <header class="pb-card__header qp-header">
+      <div>
+        <p class="pb-eyebrow">Quote {{ view.number }}</p>
+        <h1 id="qp-title" class="pb-title">{{ view.quote.name or ("Quote for " ~ view.company.name) }}</h1>
+        <p class="pb-subtitle">{% if view.quote.name %}For {{ view.company.name }} · {% endif %}{% if view.expired %}Expired{% else %}Expires{% endif %} {{ expires_on }}</p>
+      </div>
+      {% if view.accepted %}<span class="status status--success">Accepted</span>
+      {% elif view.expired %}<span class="status status--warning">Expired</span>
+      {% elif view.declined %}<span class="status status--neutral">Declined</span>{% endif %}
+    </header>
+
+    {% if notice or view.accepted or view.expired or view.declined or errors.form %}
+    <div class="pb-card__notices">
+      {% if errors.form %}<p class="pb-notice qp-notice--error" role="alert">{{ errors.form }}</p>{% endif %}
+      {% if notice %}<p class="pb-notice" role="status">{{ notice }}</p>{% endif %}
+      {% if view.accepted %}
+        <p class="pb-notice" role="status">Thank you. This quote was accepted on {{ answered_on }}. We've emailed a confirmation to the person who accepted it, and we'll be in touch about the order.</p>
+      {% elif view.expired %}
+        <p class="pb-notice">This quote has expired, so it can't be accepted. Ask us for an updated one.</p>
+      {% elif view.declined %}
+        <p class="pb-notice" role="status">This quote was declined on {{ answered_on }}. If you've changed your mind, you can still accept it until {{ expires_on }}.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="pb-card__body">
+      <table class="qp-items">
+        <caption class="visually-hidden">What this quote includes</caption>
+        <thead>
+          <tr><th scope="col">Item</th><th scope="col" class="qp-num">Qty</th><th scope="col" class="qp-num">Each</th><th scope="col" class="qp-num">Total</th></tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td>
+              <span class="qp-items__name">{{ item.product_name }}</span>
+              {% if item.sku %}<span class="qp-items__meta">SKU {{ item.sku }}</span>{% endif %}
+              {% if not item.available and not view.accepted %}<span class="qp-items__meta">Not enough in stock right now, so this may take longer</span>{% endif %}
+            </td>
+            <td class="qp-num" data-label="Qty">{{ item.quantity }}</td>
+            <td class="qp-num" data-label="Each">{{ money(item.price) }}</td>
+            <td class="qp-num" data-label="Total">{{ money(item.line_total) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          {% if view.needs_delivery %}
+          <tr><th scope="row" colspan="3">Freight <span class="pb-optional">estimate</span></th><td class="qp-num">{{ money(view.freight) }}</td></tr>
+          {% endif %}
+          <tr class="qp-items__total"><th scope="row" colspan="3">Total</th><td class="qp-num">{{ money(view.total) }}</td></tr>
+        </tfoot>
+      </table>
+    </div>
+
+    {% if form == "accept" %}
+    <form class="pb-form" method="post" action="{{ base }}/accept" aria-labelledby="qp-form-title" id="answer">
+      <div class="pb-card__body qp-form">
+        <div class="pb-intro">
+          <h2 class="pb-intro__title" id="qp-form-title">Accept this quote</h2>
+          <p class="pb-muted">Accepting places the order at the prices above. We'll email you a code first, to check it's you.</p>
+        </div>
+        <div class="qp-grid">
+          {{ field("name", "Your name", autocomplete="name") }}
+          {{ field("email", "Work email", type="email", autocomplete="email", help="Use the address we have on file for you.") }}
+          {{ field("po_number", "PO number", optional=not view.requires_po, maxlength=100, help="We'll put it on the invoice.") }}
+        </div>
+        {% if view.needs_delivery %}
+        <fieldset class="pb-section">
+          <legend class="pb-section__legend">Delivery</legend>
+          <div class="pb-segmented">
+            <label class="pb-segmented__option"><input type="radio" name="shipping_option" value="specific_address" {% if values.get("shipping_option") != "local_pickup" %}checked{% endif %}><span>Deliver it</span></label>
+            <label class="pb-segmented__option"><input type="radio" name="shipping_option" value="local_pickup" {% if values.get("shipping_option") == "local_pickup" %}checked{% endif %}><span>We'll pick it up</span></label>
+          </div>
+          <div class="qp-grid qp-address">
+            {{ field("street", "Street address", autocomplete="street-address", required=false) }}
+            {{ field("city", "Suburb or city", autocomplete="address-level2", maxlength=100, required=false) }}
+            {{ field("state", "State", autocomplete="address-level1", maxlength=100, optional=true) }}
+            {{ field("postcode", "Postcode", autocomplete="postal-code", maxlength=20, required=false) }}
+            {{ field("country", "Country", autocomplete="country-name", maxlength=100, optional=true) }}
+          </div>
+        </fieldset>
+        {% endif %}
+        <div class="form-field">
+          <label class="checkbox"><input type="checkbox" name="agree" value="1" required {% if values.get("agree") == "1" %}checked{% endif %}> <span>I can approve this order for {{ view.company.name }}</span></label>
+          {% if errors.agree %}<p class="pb-error">{{ errors.agree }}</p>{% endif %}
+        </div>
+      </div>
+      <div class="pb-card__footer">
+        <a class="button button--ghost" href="{{ base }}">Back</a>
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--primary">Email me a code</button>
+      </div>
+    </form>
+
+    {% elif form == "confirm" %}
+    <form class="pb-form" method="post" action="{{ base }}/confirm" aria-labelledby="qp-form-title" id="answer">
+      <input type="hidden" name="reference" value="{{ reference }}">
+      <div class="pb-card__body qp-form">
+        <div class="pb-intro">
+          <h2 class="pb-intro__title" id="qp-form-title">Enter your code</h2>
+          <p class="pb-muted">If {{ pending.email if pending else "that address" }} belongs to a current {{ view.company.name }} staff member or portal user, we've emailed a 6-digit code to it. The code works for {{ code_minutes }} minutes.</p>
+        </div>
+        <div class="qp-code">
+          {{ field("code", "6-digit code", autocomplete="one-time-code", inputmode="numeric", maxlength=12) }}
+        </div>
+        {% if pending %}<p class="pb-lead">You're accepting a total of <strong>{{ money(pending.total) }}</strong>.</p>{% endif %}
+        <p class="pb-muted">No email? Check your junk folder, <a href="{{ base }}?do=accept">try another address</a>, or <a href="{{ base }}?do=ask">ask us for help</a>.</p>
+      </div>
+      <div class="pb-card__footer">
+        <a class="button button--ghost" href="{{ base }}">Cancel</a>
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--primary">Accept and place order</button>
+      </div>
+    </form>
+
+    {% elif form == "ask" %}
+    <form class="pb-form" method="post" action="{{ base }}/ask" aria-labelledby="qp-form-title" id="answer">
+      <div class="pb-card__body qp-form">
+        <h2 class="pb-intro__title" id="qp-form-title">Ask a question</h2>
+        <div class="qp-grid">
+          {{ field("name", "Your name", autocomplete="name") }}
+          {{ field("email", "Email", type="email", autocomplete="email", help="We'll reply to this address.") }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="qp-question">Your question</label>
+          <textarea class="form-input" id="qp-question" name="question" rows="4" maxlength="4000" required{% if errors.question %} aria-invalid="true" aria-describedby="qp-question-error"{% endif %}>{{ values.get("question", "") }}</textarea>
+          {% if errors.question %}<p class="pb-error" id="qp-question-error">{{ errors.question }}</p>{% endif %}
+        </div>
+      </div>
+      <div class="pb-card__footer">
+        <a class="button button--ghost" href="{{ base }}">Back</a>
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--primary">Send question</button>
+      </div>
+    </form>
+
+    {% elif form == "decline" %}
+    <form class="pb-form" method="post" action="{{ base }}/decline" aria-labelledby="qp-form-title" id="answer">
+      <div class="pb-card__body qp-form">
+        <div class="pb-intro">
+          <h2 class="pb-intro__title" id="qp-form-title">Decline this quote</h2>
+          <p class="pb-muted">We'll let the person who prepared it know. You can still accept it later, until it expires.</p>
+        </div>
+        <div class="qp-grid">{{ field("name", "Your name", autocomplete="name", optional=true) }}</div>
+        <div class="form-field">
+          <label class="form-label" for="qp-reason">What didn't suit? <span class="pb-optional">optional</span></label>
+          <textarea class="form-input" id="qp-reason" name="reason" rows="3" maxlength="2000">{{ values.get("reason", "") }}</textarea>
+        </div>
+      </div>
+      <div class="pb-card__footer">
+        <a class="button button--ghost" href="{{ base }}">Back</a>
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--danger">Decline quote</button>
+      </div>
+    </form>
+
+    {% else %}
+    <div class="pb-card__footer">
+      <a class="button button--ghost" href="{{ base }}/pdf">Download PDF</a>
+      <span class="pb-card__spacer"></span>
+      {% if not view.accepted and not view.expired and not view.declined %}<a class="button button--ghost" href="{{ base }}?do=decline#answer">Decline</a>{% endif %}
+      <a class="button button--ghost" href="{{ base }}?do=ask#answer">Ask a question</a>
+      {% if not view.accepted and not view.expired %}<a class="button button--primary" href="{{ base }}?do=accept#answer">Accept quote</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+{% endif %}
+</main>
+</body>
+</html>
