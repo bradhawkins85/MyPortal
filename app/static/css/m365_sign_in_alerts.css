@@ -1,0 +1,120 @@
+/* Microsoft 365 sign-in alerts: /m365/sign-in-alerts. */
+
+.msa-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-roomy);
+}
+
+.msa-page [hidden],
+.msa-countries [hidden],
+.msa-progress:empty {
+  display: none;
+}
+
+.msa-page p {
+  margin: 0;
+}
+
+.msa-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.msa-list > li + li {
+  border-top: 1px solid var(--hf-line-soft);
+}
+
+.msa-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-roomy) 0;
+}
+
+.msa-alert__body {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.msa-alert__body,
+.msa-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-tight);
+  overflow-wrap: anywhere;
+}
+
+.msa-source {
+  padding: var(--space-gap-base) 0;
+}
+
+.msa-alert__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight) var(--space-gap-base);
+}
+
+.msa-alert__person {
+  margin: 0;
+  font-size: var(--font-size-md, 1rem);
+}
+
+.msa-muted,
+.msa-facts {
+  font-size: var(--font-size-sm, 0.875rem);
+  color: var(--hf-muted);
+}
+
+.msa-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight) var(--space-gap-roomy);
+  margin: 0;
+}
+
+.msa-facts div {
+  display: flex;
+  gap: var(--space-gap-tight);
+  min-width: 0;
+}
+
+.msa-facts dd {
+  margin: 0;
+  color: var(--hf-copy);
+}
+
+.msa-empty-action {
+  text-align: center;
+}
+
+.msa-countries {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.msa-countries legend {
+  padding: 0;
+}
+
+.msa-countries .form-help {
+  margin: var(--space-gap-tight) 0 var(--space-gap-base);
+}
+
+.msa-countries__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-gap-tight);
+  max-height: 14rem;
+  margin: var(--space-gap-base) 0 0;
+  padding: var(--space-gap-base);
+  overflow-y: auto;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  list-style: none;
+}

@@ -598,6 +598,15 @@ async def anonymise_user(
                 (staff_id,),
                 "asset_power_on_alert_recipients.staff",
             )
+        # Microsoft 365 sign-in alerts, and the countries they signed in from.
+        if email_lower:
+            await w.optional(
+                "DELETE FROM m365_sign_in_alerts WHERE LOWER(principal_name) = ?", (email_lower,), "m365_sign_in_alerts",
+            )
+            await w.optional(
+                "DELETE FROM m365_sign_in_countries WHERE LOWER(principal_name) = ?",
+                (email_lower,), "m365_sign_in_countries",
+            )
         # Power-on alerts sent to their typed address or number.
         if email_lower:
             await w.optional(

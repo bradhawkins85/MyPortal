@@ -1,0 +1,43 @@
+<div class="modal" id="msa-settings-modal" role="dialog" aria-modal="true" aria-labelledby="msa-settings-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/m365/sign-in-alerts/settings">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="msa-settings-modal-title">Alert settings</h2>
+        <p class="text-muted">Choose what this company is told about.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close alert settings"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-checkbox" for="msa-enabled">
+          <input id="msa-enabled" name="enabled" type="checkbox" aria-describedby="msa-enabled-help"{% if settings.enabled %} checked{% endif %}>
+          <span>Watch for account takeovers</span>
+        </label>
+        <p class="form-help" id="msa-enabled-help">Reads this company's Microsoft 365 logs every 15 minutes.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-checkbox" for="msa-open-tickets">
+          <input id="msa-open-tickets" name="open_tickets" type="checkbox" aria-describedby="msa-open-tickets-help"{% if settings.open_tickets %} checked{% endif %}>
+          <span>Open a ticket for new alerts</span>
+        </label>
+        <p class="form-help" id="msa-open-tickets-help">One ticket per person. Super admins get a notification instead when this is off.</p>
+      </div>
+      <fieldset class="msa-countries">
+        <legend>Expected countries</legend>
+        <p class="form-help">These never count as a new country. Choose where your people work or often travel. Countries already in use are listed first.</p>
+        <label class="visually-hidden" for="msa-country-search">Find a country</label>
+        <input id="msa-country-search" type="search" class="form-input" placeholder="Find a country" data-msa-country-search hidden>
+        <ul class="msa-countries__list" tabindex="0" aria-label="Countries">
+          {% for code, name in countries %}
+          <li data-msa-country="{{ name }}"><label class="form-checkbox"><input type="checkbox" name="expected_countries" value="{{ code }}"{% if code in settings.expected_countries %} checked{% endif %}><span>{{ name }}</span></label></li>
+          {% endfor %}
+        </ul>
+      </fieldset>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save settings</button>
+    </footer>
+  </form>
+</div>
