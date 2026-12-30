@@ -9,10 +9,6 @@ from typing import Any, Iterable
 from app.core.database import db
 
 _LOOKUP_CHUNK = 500
-_COLUMNS = (
-    "ip_address, ip_version, status, range_start, range_end, registry, server, summary_json, "
-    "source_ip, error, looked_up_at"
-)
 
 
 def _row(row: dict[str, Any], *, with_raw: bool = False) -> dict[str, Any]:

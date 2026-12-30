@@ -1601,9 +1601,6 @@ def _default_module_setting(slug: str, key: str, fallback: str) -> str:
 
 
 _DEFAULT_OLLAMA_MODEL = _default_module_setting("ollama", "model", "llama3")
-_DEFAULT_OLLAMA_BASE_URL = _default_module_setting(
-    "ollama", "base_url", "http://127.0.0.1:11434"
-)
 
 # Map module slugs to the setting fields that can be sourced from environment
 # variables. When FORCE_ENV_MODULE_SETTINGS=true, these fields are resolved from

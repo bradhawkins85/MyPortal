@@ -415,7 +415,7 @@ def test_invoke_ollama_uses_default_model_when_blank(monkeypatch):
 
     assert result["status"] == "succeeded"
     assert client_factory.captured_kwargs["json"]["model"] == modules._DEFAULT_OLLAMA_MODEL
-    assert client_factory.captured_kwargs["url"] == f"{modules._DEFAULT_OLLAMA_BASE_URL}/api/generate"
+    assert client_factory.captured_kwargs["url"] == "http://127.0.0.1:11434/api/generate"
 
 
 def test_invoke_ollama_supports_openai_chat_completions(monkeypatch):
