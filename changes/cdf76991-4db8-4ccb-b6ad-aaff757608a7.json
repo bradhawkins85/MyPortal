@@ -1,7 +1,0 @@
-{
-  "guid": "cdf76991-4db8-4ccb-b6ad-aaff757608a7",
-  "occurred_at": "2026-12-30T11:36Z",
-  "change_type": "Security",
-  "summary": "Updated the tar package used to build the tray chat app to a version without its published security problems.",
-  "content_hash": "6a917592c05d7dc12ccec7880685d29d848541da9b8782107454e7de97233c52"
-}
