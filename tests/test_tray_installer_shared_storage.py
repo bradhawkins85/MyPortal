@@ -47,8 +47,8 @@ async def test_failed_download_raises_instead_of_reporting_success(monkeypatch, 
     monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(200, json=RELEASE)
+        if request.url.path.endswith("/releases"):
+            return httpx.Response(200, json=[RELEASE])
         return httpx.Response(500)
 
     _patch_client(monkeypatch, handler)
@@ -62,8 +62,8 @@ async def test_successful_download_is_cached(monkeypatch, tmp_path):
     monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(200, json=RELEASE)
+        if request.url.path.endswith("/releases"):
+            return httpx.Response(200, json=[RELEASE])
         return httpx.Response(200, content=b"msi")
 
     _patch_client(monkeypatch, handler)
@@ -86,8 +86,8 @@ async def test_failed_download_keeps_previous_installer(monkeypatch, tmp_path):
     _cache_previous_msi(tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(200, json=RELEASE)
+        if request.url.path.endswith("/releases"):
+            return httpx.Response(200, json=[RELEASE])
         return httpx.Response(500)
 
     _patch_client(monkeypatch, handler)
@@ -99,16 +99,61 @@ async def test_failed_download_keeps_previous_installer(monkeypatch, tmp_path):
 
 @pytest.mark.anyio
 async def test_release_without_msi_yet_keeps_previous_installer(monkeypatch, tmp_path):
-    # A new release is "latest" before its Windows build has uploaded the MSI.
+    # A new release is listed before its Windows build has uploaded the MSI.
     monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
     _cache_previous_msi(tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"id": 2, "tag_name": "v0.9.0", "assets": []})
+        return httpx.Response(200, json=[{"id": 2, "tag_name": "v0.9.0", "assets": []}])
 
     _patch_client(monkeypatch, handler)
     results = await tray_installer.fetch_latest_tray_installers(repo="owner/repo")
     assert results["myportal-tray.msi"] is False
+    assert (tmp_path / "myportal-tray.msi").read_bytes() == b"old"
+
+
+def _portal_only(number: int) -> dict:
+    return {"id": 100 + number, "tag_name": f"v0.9.{number}", "assets": [{"id": number, "name": "myportal-docker.sh"}]}
+
+
+@pytest.mark.anyio
+async def test_releases_that_only_update_the_portal_offer_no_new_tray_version(monkeypatch, tmp_path):
+    monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
+    # More portal releases than fit on one page, plus releases nobody should get.
+    listing = [
+        {**RELEASE, "id": 90, "tag_name": "v1.0.0", "draft": True},
+        {**RELEASE, "id": 91, "tag_name": "v1.0.0-rc1", "prerelease": True},
+        *(_portal_only(n) for n in range(40, 0, -1)),
+        RELEASE,
+    ]
+    downloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/releases"):
+            size, page = int(request.url.params["per_page"]), int(request.url.params["page"])
+            return httpx.Response(200, json=listing[(page - 1) * size : page * size])
+        downloads.append(request.url.path)
+        return httpx.Response(200, content=b"msi")
+
+    _patch_client(monkeypatch, handler)
+    await tray_installer.fetch_latest_tray_installers(repo="owner/repo")
+    assert tray_installer.get_cached_latest_release_info()["version"] == "0.8.1"
+
+    # Another portal release changes nothing for devices.
+    listing.insert(2, _portal_only(41))
+    results = await tray_installer.fetch_latest_tray_installers(repo="owner/repo")
+    assert not any(results.values())
+    assert tray_installer.get_cached_latest_release_info()["version"] == "0.8.1"
+    assert downloads == ["/myportal-tray.msi"]
+
+
+@pytest.mark.anyio
+async def test_a_refused_release_list_keeps_previous_installer(monkeypatch, tmp_path):
+    monkeypatch.setattr(tray_installer, "_TRAY_STATIC_DIR", tmp_path)
+    _cache_previous_msi(tmp_path)
+    _patch_client(monkeypatch, lambda request: httpx.Response(403))
+    results = await tray_installer.fetch_latest_tray_installers(repo="owner/repo")
+    assert not any(results.values())
     assert (tmp_path / "myportal-tray.msi").read_bytes() == b"old"
 
 

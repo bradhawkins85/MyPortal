@@ -1,6 +1,6 @@
 # Running MyPortal with Docker
 
-MyPortal ships a container image for every GitHub release, plus a single
+MyPortal ships a container image for every portal release, plus a single
 installer/upgrader script. You don't need to clone the repository: download
 the script and run it. If you prefer a VM, LXC container or bare-metal server,
 see [Setup and Installation](Setup-and-Installation).
@@ -257,8 +257,20 @@ These environment variables change the script's behaviour:
 
 ## Maintainers: publishing images
 
-Publishing a GitHub release runs `.github/workflows/docker-release.yml`. The
-workflow:
+To ship what is on `main` to Docker hosts, run the **Release** workflow
+(`.github/workflows/release.yml`) from the Actions tab. It publishes the next
+patch version and builds only what changed since the last release: the Docker
+image, the tray app and RMM agent, or both. A release without tray changes
+leaves devices on the tray version they have.
+
+- A release that only updates the tray app has no Docker image and is not
+  marked as the latest, so Docker hosts are not asked to upgrade.
+- Changes only to documentation, tests or the change log do not start a
+  release. They ship with the next one.
+- For a new minor or major version, publish a GitHub release by hand. It
+  always gets a Docker image.
+
+The image is built by `.github/workflows/docker-release.yml`, which:
 
 - builds the image
 - smoke-tests it against MariaDB (readiness, first-user registration, PDF

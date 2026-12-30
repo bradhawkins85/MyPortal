@@ -704,31 +704,41 @@ scripts' output.
 
 ### Automatic releases
 
-When a change to the tray app is merged into `main`, the **Tray release**
-workflow (`.github/workflows/tray-release.yml`) tests it, publishes the next
-patch version as a GitHub release, builds every installer, the RMM agent and
-the Docker image, and then starts **Sign release**. Changes only to
-documentation or Go tests are not released.
+When a change to the tray app is merged into `main`, the **Release** workflow
+(`.github/workflows/release.yml`) tests it, publishes the next patch version as
+a GitHub release, builds every installer and the RMM agent, and then starts
+**Sign release**. Changes only to documentation, Go tests or the Windows build
+server's scripts are not released.
 
 Two steps are left for a maintainer: approve the **Sign release** run, then
 publish the version on the **Tray > Versions** page.
 
+Releases that only update MyPortal itself contain no tray installers. MyPortal
+keeps offering the newest release that has them, so devices have nothing to
+download, company installers are not rebuilt and there is nothing to sign. The
+tray app's version can therefore be lower than MyPortal's.
+
+- The RMM agent is released together with the tray app, because the tray app
+  keeps it at its own version. A change to only the RMM agent goes out with the
+  next release, as a new version of both.
 - If a build fails, use **Re-run failed jobs** on the run. The release is
   kept, and signing starts once the builds pass.
-- If a run was cancelled before it published anything, start **Tray release**
-  from the Actions tab. It does nothing when the latest release already has
-  the current tray app.
+- If a run was cancelled before it published anything, start **Release** from
+  the Actions tab. It does nothing when nothing has changed.
+- To release the tray app again without a change to it, for example after
+  renewing the code-signing certificate, start **Release** with *Release a new
+  tray app and RMM agent even if they have not changed* ticked.
 - For a new minor or major version, publish the release by hand. The builds
-  start on their own, and automatic releases count on from that version.
+  start on their own, for the tray app only if it changed, and later releases
+  count on from that version.
 
 ### Release signing
 
 Every release asset the tray app installs (the tray MSI, pkg and Linux
 tarball, the Windows and macOS chat apps, and the six RMM agent builds) is signed by the **Sign release**
-workflow (`.github/workflows/sign-release.yml`). The workflow starts when
-each release build (MSI, macOS installer, Linux tray, RMM agent) finishes, so
-it never takes a runner the builds need. Once the last build has uploaded its
-files, it asks a maintainer to approve the
+workflow (`.github/workflows/sign-release.yml`). **Release** starts it once
+every tray and RMM agent build has uploaded its files, and it asks a
+maintainer to approve the
 `release-signing` environment, which holds the Ed25519 private key as the
 `RELEASE_SIGNING_KEY` secret. It uploads an `<asset>.sig` file next to each
 asset.
@@ -746,7 +756,7 @@ older release.
 
 What this means in practice:
 
-- Approve the **Sign release** run for each release. Devices do not update
+- Approve the **Sign release** run for each tray release. Devices do not update
   to a release until its signatures are uploaded, and the **Update tray icon
   installer** scheduled task picks them up on its next run (run it from
   **Scheduled tasks** to do it straight away). The **Installers on this

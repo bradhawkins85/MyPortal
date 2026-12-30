@@ -49,8 +49,8 @@ def _fetch(
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/releases/latest"):
-            return httpx.Response(200, json=release)
+        if request.url.path.endswith("/releases"):
+            return httpx.Response(200, json=[release])
         return httpx.Response(200, content=b"c2ln\n" if request.url.path.endswith(".sig") else body)
 
     @contextlib.asynccontextmanager

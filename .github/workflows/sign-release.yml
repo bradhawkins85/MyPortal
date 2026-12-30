@@ -21,19 +21,11 @@
 
 name: Sign release
 
-# Runs when a release build finishes rather than when the release is
-# published, so it never holds a runner while the builds it signs are still
-# queued. Each finished build checks the release; the one that completes the
-# set of assets starts the signing job. A release whose build failed is
-# signed by running this workflow by hand for the tag once it is uploaded.
+# Release starts this once every tray and RMM agent build of a release is
+# uploaded, so it never holds a runner the builds need. Releases that only
+# update the portal have nothing to sign. If a build failed, run this by hand
+# for the tag once the missing files are uploaded.
 on:
-  workflow_run:
-    workflows:
-      - Build MSI
-      - Build macOS Installer
-      - Build Linux Tray
-      - Build RMM agent
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag_name:
@@ -44,15 +36,13 @@ on:
 permissions:
   contents: read
 
-# One signing run per tag at a time; a later run then sees the signatures
-# and skips instead of asking for a second approval.
+# One signing run per tag at a time.
 concurrency:
-  group: sign-release-${{ github.event.workflow_run.head_branch || inputs.tag_name }}
+  group: sign-release-${{ inputs.tag_name }}
   cancel-in-progress: false
 
 env:
-  # For a build started by a release, head_branch is the release tag.
-  TAG: ${{ github.event.workflow_run.head_branch || inputs.tag_name }}
+  TAG: ${{ inputs.tag_name }}
   ASSETS: >-
     myportal-tray.msi
     myportal-tray-chat-windows.zip
@@ -69,62 +59,8 @@ env:
     myportal-rmm-linux-arm64
 
 jobs:
-  check:
-    name: Check the release builds
-    # Builds of pushes and pull requests have no release to sign.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      ready: ${{ steps.check.outputs.ready }}
-    steps:
-      - name: Check every build is uploaded
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'; then
-            echo "Invalid tag: $TAG" >&2
-            exit 1
-          fi
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            # Run by hand: sign whatever is uploaded now.
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          listing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
-            --jq '.assets[] | [.name, .updated_at] | @tsv')
-          updated() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' <<<"$listing"; }
-          missing=""
-          stale=""
-          for name in $ASSETS; do
-            asset_time=$(updated "$name")
-            if [ -z "$asset_time" ]; then
-              missing="$missing $name"
-              continue
-            fi
-            sig_time=$(updated "$name.sig")
-            # ISO 8601 UTC times compare correctly as strings.
-            if [ -z "$sig_time" ] || [[ "$sig_time" < "$asset_time" ]]; then
-              stale="$stale $name"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::notice::Not signing $TAG yet, still waiting for:$missing. The build that uploads the last of them starts signing."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          elif [ -z "$stale" ]; then
-            echo "::notice::Every build of $TAG is already signed."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "All builds of $TAG are uploaded; to sign:$stale"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
   sign:
     name: Sign
-    needs: check
-    if: needs.check.outputs.ready == 'true'
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -138,6 +74,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'; then
+            echo "Invalid tag: $TAG" >&2
+            exit 1
+          fi
           if [ -z "$RELEASE_SIGNING_KEY" ]; then
             echo "The release-signing environment has no RELEASE_SIGNING_KEY secret." >&2
             exit 1
@@ -148,8 +88,8 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
 
-          # Run from a finished build, this workflow runs on the default
-          # branch, so read the key and source from the commit the tag names.
+          # This workflow runs on the default branch, so read the key and
+          # source from the commit the tag names.
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           if ! printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "Could not resolve $TAG to a commit." >&2

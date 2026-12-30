@@ -1,0 +1,220 @@
+# Releases MyPortal, building only what changed since it was last released:
+#
+#   portal (anything outside tray/ and rmm/) -> Docker image
+#   tray/ or rmm/                            -> tray installers and RMM agent
+#
+# So an update to the portal leaves the tray app at the version devices already
+# have, and a change to only the tray app does not ask Docker hosts to upgrade.
+# scripts/plan_release.py decides.
+#
+# It runs when:
+#   - a change to the tray app reaches main;
+#   - a maintainer runs it from the Actions tab, the usual way to ship portal
+#     changes;
+#   - a maintainer publishes a release by hand, for a new minor or major
+#     version. Later releases count on from it.
+#
+# A release made with GITHUB_TOKEN does not start other workflows, so this one
+# calls each build. They must not run on `release` themselves: that would build
+# every part for every release. If a build fails, use "Re-run failed jobs": the
+# release is kept and signing follows once the builds pass.
+#
+# For a new tray version two steps stay with a maintainer: approving the Sign
+# release run, and publishing the version under Tray > Versions in MyPortal.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # Documentation, Go tests and the Windows build server's scripts are not
+    # part of what devices install.
+    paths:
+      - 'tray/**'
+      - '!tray/build-agent/**'
+      - '!tray/**/*.md'
+      - '!tray/**/*_test.go'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      rebuild_agents:
+        description: 'Release a new tray app and RMM agent even if they have not changed'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# One release at a time. Changes merged meanwhile go out together in the next.
+# A release published by hand has its own group, because a waiting run is
+# dropped when a newer one joins its group.
+concurrency:
+  group: release-${{ github.event.release.tag_name || 'next' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Work out what changed
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      app: ${{ steps.plan.outputs.app }}
+      agents: ${{ steps.plan.outputs.agents }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the last releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED_TAG: ${{ github.event.release.tag_name }}
+          REBUILD_AGENTS: ${{ inputs.rebuild_agents }}
+        run: python3 scripts/plan_release.py
+
+  # Always runs, skipping its steps instead: a skipped job would also skip
+  # every job after it.
+  test:
+    name: Test the tray app
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tray
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.plan.outputs.agents == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        if: needs.plan.outputs.agents == 'true'
+        with:
+          go-version-file: tray/go.mod
+          cache-dependency-path: tray/go.sum
+      - name: Vet and test
+        if: needs.plan.outputs.agents == 'true'
+        run: |
+          go vet ./service ./internal/...
+          go vet -tags nowebview ./ui
+          go test ./service ./internal/...
+
+  release:
+    name: Publish the release
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ needs.plan.outputs.tag }}
+    steps:
+      # Docker hosts upgrade to the latest release, so one without a Docker
+      # image is not marked as the latest. MyPortal finds new tray versions in
+      # any release.
+      - name: Publish
+        if: github.event_name != 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          APP: ${{ needs.plan.outputs.app }}
+          AGENTS: ${{ needs.plan.outputs.agents }}
+        run: |
+          set -euo pipefail
+          case "$APP/$AGENTS" in
+            true/true) includes="MyPortal, the tray app and the RMM agent." ;;
+            true/false) includes="MyPortal only. The tray app and RMM agent have not changed." ;;
+            *) includes="the tray app and RMM agent only. MyPortal has not changed." ;;
+          esac
+          url=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" -f name="$TAG" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f make_latest="$APP" \
+            -f body="This release updates $includes" \
+            -F generate_release_notes=true --jq .html_url)
+          echo "Published [$TAG]($url). It updates $includes" >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows installer
+    needs: [plan, release]
+    if: needs.plan.outputs.agents == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-msi.yml
+    with:
+      tag_name: ${{ needs.release.outputs.tag }}
+    secrets:
+      WINDOWS_SIGNING_CERTIFICATE_PFX: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PFX }}
+      WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+
+  macos:
+    name: macOS installers
+    needs: [plan, release]
+    if: needs.plan.outputs.agents == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-macos-installer.yml
+    with:
+      tag_name: ${{ needs.release.outputs.tag }}
+
+  linux:
+    name: Linux package
+    needs: [plan, release]
+    if: needs.plan.outputs.agents == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-linux-tray.yml
+    with:
+      tag_name: ${{ needs.release.outputs.tag }}
+
+  rmm:
+    name: RMM agent
+    needs: [plan, release]
+    if: needs.plan.outputs.agents == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-rmm-agent.yml
+    with:
+      tag_name: ${{ needs.release.outputs.tag }}
+
+  docker:
+    name: Docker image
+    needs: [plan, release]
+    if: needs.plan.outputs.app == 'true'
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/docker-release.yml
+    with:
+      tag_name: ${{ needs.release.outputs.tag }}
+      latest: ${{ !github.event.release.prerelease }}
+
+  # Only asks for signing. The key stays in the release-signing environment,
+  # where a maintainer approves each run.
+  sign:
+    name: Ask for signing
+    needs: [plan, release, windows, macos, linux, rmm]
+    if: needs.plan.outputs.agents == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the Sign release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run sign-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag_name="$TAG"
+          {
+            echo "Every tray and RMM agent build of $TAG is uploaded. To get it to devices:"
+            echo "1. Approve the [Sign release](https://github.com/$GITHUB_REPOSITORY/actions/workflows/sign-release.yml) run."
+            echo "2. Publish the version in MyPortal under Tray > Versions."
+          } >> "$GITHUB_STEP_SUMMARY"

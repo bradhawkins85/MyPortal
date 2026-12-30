@@ -169,36 +169,48 @@ Rules:
 - Keep the agents' installation, versions, updates, and runtime lifecycles independent. Deploying the RMM agent does not make its monitoring or management runtime part of the Tray Agent.
 - Make deployment safe to retry: detect existing installations, expose progress and actionable errors, and audit deployment actions using existing MyPortal conventions.
 
-### Tray Agent Releases
+### Releases
 
-Tray devices can only update to a published GitHub release, so any change to
-the tray agent code must be followed by one. The **Tray release** workflow
-(`.github/workflows/tray-release.yml`) does this when a change under `tray/`
-reaches `main`: it publishes the next patch version, runs every release build
-and asks for signing. Changes only to `*.md` or `*_test.go` files are not
-released, because they do not alter what is installed.
+A release builds only what changed since that part was last released. The
+**Release** workflow (`.github/workflows/release.yml`) decides, using
+`scripts/plan_release.py`:
 
-- **Do not publish the release yourself**; that would release twice. There is
-  no version file to edit: the tag is the version.
-- **Say so in the pull request**: note in the description that merging it
-  releases a new tray version. The release covers everything on `main`,
-  including the portal's Docker image and the RMM agent.
-- **Follow through** after the merge: stay with the pull request until the
-  *Tray release* run finishes, and check that it published a version and that
-  every build passed. If a build failed for a passing reason, use *Re-run
+| Part | Changed when | Built |
+| --- | --- | --- |
+| Portal | anything outside `tray/` and `rmm/` that the portal runs | Docker image, marked as the latest release |
+| Tray app and RMM agent | `tray/` or `rmm/`, except `*.md`, `*_test.go` and `tray/build-agent/` | installers and RMM agent, then signing |
+
+Versions are shared, so the tray app stays on its version while the portal
+moves on. The two agents are one part because the tray app only installs the
+RMM agent published under its own version.
+
+- **Portal changes** are released by running **Release** from the Actions tab,
+  when the user asks. Devices are not offered an update.
+- **Tray changes** are released automatically when they reach `main`, because
+  devices can only update to a published release. Changes only to `rmm/` go out
+  with the next release.
+- **Do not publish a tray release yourself**; that would release twice. There
+  is no version file to edit: the tag is the version.
+- **Say so in the pull request**: when it changes the tray app, note in the
+  description that merging it releases a new tray version. Portal changes
+  waiting on `main` go out in the same release.
+- **Follow through** after merging a tray change: stay with the pull request
+  until the *Release* run finishes, and check that it published a version and
+  that every build passed. If a build failed for a passing reason, use *Re-run
   failed jobs*. If the code is at fault, fix it in a new pull request, which
   releases the next version. Never move or reuse a published tag.
-- **Catch up**: at the start of any tray work, check that the last *Tray
-  release* run succeeded. If it left a tray change unreleased, run the
-  workflow by hand from `main`; it does nothing when there is nothing to
-  release.
-- **Hand over**: tell the user the version and the two steps that stay with
-  them: approving the **Sign release** run, then publishing the version under
-  **Tray > Versions**. Never approve the signing run on their behalf.
+- **Catch up**: at the start of any tray work, check that the last *Release*
+  run succeeded. If it left a tray change unreleased, run the workflow by hand
+  from `main`; it does nothing when there is nothing to release.
+- **Hand over**: tell the user the tray version and the two steps that stay
+  with them: approving the **Sign release** run, then publishing the version
+  under **Tray > Versions**. Never approve the signing run on their behalf.
 - **Minor or major versions** are published by hand, and only when the user
-  asks. Automatic releases count on from them.
-- A new workflow that runs on a published release must also be called from
-  `tray-release.yml`. Releases made with `GITHUB_TOKEN` do not start it.
+  asks. Later releases count on from them. They also build only what changed,
+  and always a Docker image.
+- **Never add an `on: release` trigger to a build workflow.** It would build
+  that part for every release. Call it from `release.yml`, for the part it
+  belongs to.
 
 ### Design Continuity
 

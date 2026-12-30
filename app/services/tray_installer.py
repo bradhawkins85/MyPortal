@@ -3,14 +3,15 @@
 Scheduled and administrator-triggered actions call
 :func:`fetch_latest_tray_installers`, which:
 
-1. Queries the GitHub Releases API for the latest release of the configured
-   repository.
+1. Finds the newest release of the configured repository that carries tray
+   installers. A release that only updates the portal has none, so devices are
+   not offered a new tray version for it.
 2. Finds the supported tray installer release assets.
 3. Downloads those assets to ``app/static/tray`` so they are immediately served
    by the existing ``/static`` mount.
 
 The download is skipped per asset when:
-* The GitHub API returns no release or no matching installer asset.
+* No recent release has a matching installer asset.
 * The release asset metadata matches the cached metadata stored alongside the
   file, meaning the file is already current.
 * Any network or I/O error occurs.  Each failure is logged, the remaining
@@ -26,6 +27,7 @@ import hashlib
 import json
 import re
 import zipfile
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -37,6 +39,9 @@ from app.services.monitored_http import monitored_client
 from app.core.logging import log_error, log_info, log_warning
 
 _GITHUB_API_BASE = "https://api.github.com"
+# How far back to look for a release that carries agent builds.
+_RELEASES_PER_PAGE = 30
+_RELEASE_PAGES = 10
 _INSTALLER_NAMES = ("myportal-tray.msi", "myportal-tray.dmg", "myportal-tray.pkg", "myportal-tray-linux.tar.gz")
 # The chat app by device OS and processor. The installers leave it out because
 # of its size, and the tray service downloads it here when chat is enabled.
@@ -218,29 +223,55 @@ def _build_headers(github_token: str | None) -> dict[str, str]:
     return headers
 
 
-async def _get_latest_release(
+async def find_release_with_assets(
+    client: httpx.AsyncClient,
+    repo: str,
+    headers: dict[str, str],
+    names: Collection[str],
+) -> dict[str, Any] | None:
+    """Return the newest full release carrying any of ``names``, or ``None``.
+
+    Each release only carries what changed in it, so many portal releases can
+    sit between two that carry agent builds.
+    """
+
+    for page in range(1, _RELEASE_PAGES + 1):
+        response = await client.get(
+            f"{_GITHUB_API_BASE}/repos/{repo}/releases",
+            params={"per_page": _RELEASES_PER_PAGE, "page": page},
+            headers=headers,
+            timeout=15.0,
+        )
+        if response.status_code in (403, 404, 429):
+            log_warning(
+                "GitHub refused the release list", repo=repo, status=response.status_code
+            )
+            return None
+        response.raise_for_status()
+        releases = response.json() or []
+        for release in releases:
+            if release.get("draft") or release.get("prerelease"):
+                continue
+            if any(asset.get("name") in names for asset in release.get("assets") or []):
+                return release
+        if len(releases) < _RELEASES_PER_PAGE:
+            break
+    return None
+
+
+async def _get_tray_release(
     client: httpx.AsyncClient,
     repo: str,
     headers: dict[str, str],
 ) -> dict[str, Any] | None:
-    url = f"{_GITHUB_API_BASE}/repos/{repo}/releases/latest"
     try:
-        resp = await client.get(url, headers=headers, timeout=15.0)
-        if resp.status_code == 404:
-            log_warning("No releases found for tray installer repo", repo=repo)
-            return None
-        if resp.status_code in (403, 429):
-            log_warning(
-                "GitHub API rate-limited or forbidden when checking tray installers",
-                status=resp.status_code,
-                repo=repo,
-            )
-            return None
-        resp.raise_for_status()
-        return resp.json()
+        release = await find_release_with_assets(client, repo, headers, _ASSET_NAMES)
     except httpx.HTTPStatusError as exc:
         log_error("GitHub releases API error", repo=repo, error=str(exc))
         return None
+    if release is None:
+        log_warning("No release carries the tray installers", repo=repo)
+    return release
 
 
 def _find_assets(release: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -382,7 +413,7 @@ async def _fetch(
     results = {asset_name: False for asset_name in _ASSET_NAMES}
 
     async with monitored_client(httpx.AsyncClient, follow_redirects=True) as client:
-        release = await _get_latest_release(client, repo, headers)
+        release = await _get_tray_release(client, repo, headers)
         if release is None:
             return results
 
@@ -393,7 +424,7 @@ async def _fetch(
         ]
         if missing_assets:
             log_warning(
-                "Latest release does not contain all tray installer assets",
+                "Release does not contain all tray installer assets",
                 repo=repo,
                 release=tag_name,
                 missing=missing_assets,

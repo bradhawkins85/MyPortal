@@ -598,8 +598,8 @@ version-aware package API and verifies that download too. Deployment commands
 also install the tray's matching version. Missing agents still follow the company's RMM
 deployment policy.
 
-Publish the RMM binaries alongside the tray installers under the same release
-tag. Keep the portal's version-aware package API available for fallback downloads.
+The Release workflow publishes the RMM binaries alongside the tray installers
+under the same release tag, whenever either agent changed. Keep the portal's version-aware package API available for fallback downloads.
 The portal caches requested releases separately so gradual tray rollouts continue
 to receive matching RMM builds. The **Update Tray Icon Installer** scheduled task
 downloads both tray installers and RMM builds. It retains each downloaded RMM
