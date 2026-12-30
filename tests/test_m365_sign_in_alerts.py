@@ -375,7 +375,8 @@ def test_admins_are_told_when_there_is_no_ticket(portal, off):
     portal.run(work)
     note, = portal.notes
     assert note["message"] == "ann@example.com at Acme: Given an administrator role."
-    assert note["event_type"] in DEFAULT_NOTIFICATION_EVENTS and note["metadata"]["url"] == "/m365/sign-in-alerts"
+    assert note["event_type"] in DEFAULT_NOTIFICATION_EVENTS
+    assert note["metadata"]["url"] == "/m365/sign-in-alerts?company=1"
 
 
 def test_an_alert_stored_before_a_crash_is_still_reported(portal, monkeypatch):
