@@ -18,7 +18,7 @@
   <span class="header__title-meta">{{ asset_display_name }}</span>
 {% endblock %}
 {% block title %}{{ asset.name or ('Asset ' ~ asset.id) }}{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/network_map.css') }}">{% if rmm %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/vulnerabilities.css') }}">{% if rmm.recovery_keys %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_recovery_keys.css') }}">{% endif %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}">{% endif %}{% if asset_tags is not none %}<link rel="stylesheet" href="{{ static_url('/static/css/tags.css') }}">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/network_map.css') }}">{% if rmm %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/vulnerabilities.css') }}">{% if rmm.recovery_keys %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_vault.css') }}">{% endif %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_maintenance.css') }}">{% endif %}{% if asset_tags is not none %}<link rel="stylesheet" href="{{ static_url('/static/css/tags.css') }}">{% endif %}{% endblock %}
 {% block header_actions %}
     {% import "assets/_action_icons.html" as action_icons %}
     {%- set icons = {} -%}
@@ -143,6 +143,7 @@
           ("software", "software", "Software", rmm.inventory.software | length if rmm and rmm.inventory and rmm.inventory.software else "", rmm and rmm.inventory),
           ("printers", "printers", "Printers", rmm.printers.counts.total or "" if rmm and rmm.printers else "", rmm and rmm.printers),
           ("recovery-keys", "recovery-keys", "Recovery keys", "", rmm and rmm.recovery_keys),
+          ("admin-password", "admin-password", "Admin password", "", rmm and rmm.admin_password),
           ("windows-updates", "windows-updates", "Windows updates", rmm.windows_updates.counts.missing or "" if rmm and rmm.windows_updates else "", rmm and rmm.windows_updates),
           ("vulnerabilities", "vulnerabilities", "Vulnerabilities", rmm.vulnerabilities.summary.software or "" if rmm and rmm.vulnerabilities else "", rmm and rmm.vulnerabilities),
           ("scripts", "scripts", "Scripts", "", rmm),
@@ -398,6 +399,7 @@
   {% if rmm and rmm.inventory %}{% include "rmm/_asset_inventory.html" %}{% include "rmm/_asset_software.html" %}{% endif %}
   {% if rmm and rmm.printers %}{% include "rmm/_asset_printers.html" %}{% endif %}
   {% if rmm and rmm.recovery_keys %}{% include "rmm/_asset_recovery_keys.html" %}{% endif %}
+  {% if rmm and rmm.admin_password %}{% include "rmm/_asset_admin_password.html" %}{% endif %}
   {% if rmm and rmm.windows_updates %}{% include "rmm/_asset_windows_updates.html" %}{% endif %}
   {% if rmm and rmm.vulnerabilities %}{% include "rmm/_asset_vulnerabilities.html" %}{% endif %}
 

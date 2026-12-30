@@ -701,7 +701,7 @@
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">
-              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/disk-space') and not current_path.startswith('/rmm/recovery-keys') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
+              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/disk-space') and not current_path.startswith('/rmm/recovery-keys') and not current_path.startswith('/rmm/admin-passwords') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 4v10h14V8zm1.5 2.5 1-1L11 13l-3.5 3.5-1-1L9 13zM12 15h5v1.5h-5z"/></svg></span>
                 <span class="menu__label">Scripts</span>
               </a>
@@ -764,6 +764,12 @@
               <a href="/rmm/recovery-keys" {% if current_path.startswith('/rmm/recovery-keys') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 7a5 5 0 1 0 4.6 7H15v3h3v-3h3v-4h-9.4A5 5 0 0 0 7 7zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z" fill-rule="evenodd"/></svg></span>
                 <span class="menu__label">Recovery keys</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="/rmm/admin-passwords" {% if current_path.startswith('/rmm/admin-passwords') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v3h2v12H5V10h2V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3zm-1 10v4h2v-4z" fill-rule="evenodd"/></svg></span>
+                <span class="menu__label">Admin passwords</span>
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">
