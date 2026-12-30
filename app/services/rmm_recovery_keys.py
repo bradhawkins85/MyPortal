@@ -79,14 +79,22 @@ def is_windows(agent: Mapping[str, Any] | None) -> bool:
 # --------------------------------------------------------------------------- #
 
 
-async def vault_problem(company_id: int) -> str | None:
-    """Why keys can't be saved: ``server`` (the vault isn't set up), ``company`` (it's off here), or None."""
+def vault_ready() -> bool:
+    """Whether this server has a credential vault to keep keys in."""
 
     if not get_component_availability().feature_pack_available("shared_credentials"):
-        return "server"
+        return False
     try:
         vault_crypto.ensure_configured()
     except vault_crypto.VaultConfigurationError:
+        return False
+    return True
+
+
+async def vault_problem(company_id: int) -> str | None:
+    """Why keys can't be saved: ``server`` (the vault isn't set up), ``company`` (it's off here), or None."""
+
+    if not vault_ready():
         return "server"
     return None if await credential_features.is_enabled(company_id) else "company"
 
@@ -274,9 +282,9 @@ async def queue_scan(agent: Mapping[str, Any] | None, *, user_id: int | None = N
 
 
 async def tick() -> None:
-    """Scan connected Windows devices once a day, in companies that save recovery keys."""
+    """Scan connected Windows devices once a day, except in companies that stopped saving keys."""
 
-    if not await repo.any_enabled():
+    if not vault_ready():
         return
     now = utcnow()
     agents = await repo.list_agents_due(

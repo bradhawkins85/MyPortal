@@ -12,12 +12,9 @@ from app.core.database import db
 
 
 async def is_enabled(company_id: int) -> bool:
+    """Every company saves its keys, unless someone stopped it."""
     row = await db.fetch_one("SELECT is_enabled FROM rmm_recovery_key_settings WHERE company_id = %s", (company_id,))
-    return bool(row and row["is_enabled"])
-
-
-async def any_enabled() -> bool:
-    return await db.fetch_one("SELECT company_id FROM rmm_recovery_key_settings WHERE is_enabled = 1 LIMIT 1") is not None
+    return bool(row["is_enabled"]) if row else True
 
 
 async def set_enabled(company_id: int, enabled: bool, *, user_id: int | None, now: datetime) -> None:
@@ -37,14 +34,14 @@ async def set_enabled(company_id: int, enabled: bool, *, user_id: int | None, no
 
 async def list_agents_due(*, run_source: str, received_before: datetime, requested_before: datetime,
                           seen_after: datetime, limit: int) -> list[dict[str, Any]]:
-    """Connected Windows agents to scan, in companies that save recovery keys and have their vault on."""
+    """Connected Windows agents to scan, except in companies that stopped saving keys or have their vault off."""
 
     rows = await db.fetch_all(
         "SELECT g.* FROM rmm_agents g JOIN companies c ON c.id = g.company_id "
-        "JOIN rmm_recovery_key_settings k ON k.company_id = g.company_id AND k.is_enabled = 1 "
-        "JOIN company_credential_features f ON f.company_id = g.company_id AND f.enabled = 1 "
         "LEFT JOIN rmm_recovery_scans s ON s.agent_id = g.id AND s.company_id = g.company_id "
         "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+        "AND NOT EXISTS (SELECT 1 FROM rmm_recovery_key_settings k WHERE k.company_id = g.company_id AND k.is_enabled = 0) "
+        "AND NOT EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = g.company_id AND f.enabled = 0) "
         "AND g.last_seen_utc >= %s "
         "AND (s.received_at IS NULL OR s.received_at < %s) "
         "AND (s.scan_requested_at IS NULL OR s.scan_requested_at < %s) "

@@ -8,7 +8,13 @@ one device's password, it won't open any other, and it stops working soon after.
 
 1. In **Admin passwords**, find the device and choose **Show password**. The asset page's **Admin
    password** section has the same button.
-2. On the device, sign in as the account shown, such as `.\MyPortalAdmin`.
+2. On the device, choose **Run as administrator** and type the account shown, such as
+   `.\MyPortalAdmin`, and its password. You can also sign in with it over Remote Desktop, if the device
+   allows that.
+
+An account MyPortal creates isn't listed on the Windows sign-in screen. Where the screen offers **Other
+user**, as on domain-joined devices, you can type its name there. Other devices may have no way to
+sign in with it at that screen.
 
 The password changes 8 hours after someone views it, unless you choose another time. A device that's
 offline then changes it when it next connects.
@@ -17,8 +23,8 @@ offline then changes it when it next connects.
 
 It's off until you set it up for each company.
 
-1. Turn on the company's credential vault, in **Edit company → Credential vault**. The server needs
-   `VAULT_KEYS` and `VAULT_ACTIVE_KEY_ID` set first.
+1. Check that the server has `VAULT_KEYS` and `VAULT_ACTIVE_KEY_ID` set. The company's credential
+   vault is on unless someone turned it off in **Edit company → Credential vault**.
 2. Open **Admin passwords** and choose **Set up admin passwords**.
 3. Choose the account, how often passwords change, and whether to include servers.
 
@@ -31,7 +37,7 @@ devices first.
 
 | Account | What happens |
 | --- | --- |
-| **An account MyPortal creates** (recommended) | MyPortal adds a local administrator, `MyPortalAdmin` unless you choose another name. If a device already has an account with that name, MyPortal leaves it alone and says so |
+| **An account MyPortal creates** (recommended) | MyPortal adds a local administrator, `MyPortalAdmin` unless you choose another name. If a device already has an account with that name, MyPortal leaves it alone and says so. The account is hidden from the Windows sign-in screen |
 | **The built-in Administrator** | MyPortal changes its password, even if it's been renamed. If Windows has the account disabled, it stays disabled, so you can't sign in with it until you enable it |
 
 If you change the account or its name later, the previous account stays on each device with its last
@@ -76,6 +82,17 @@ device may not have yet, and viewing it there doesn't bring the next change forw
   MyPortal doesn't.
 * The password travels over the RMM agent's encrypted connection. It isn't written to the device's
   disk, PowerShell's logs or MyPortal's script output.
+
+## Hiding the account
+
+MyPortal hides the account it creates each time it sets the password, so an account made by an earlier
+version is hidden at its next change. Windows may keep showing it until the device restarts.
+
+* So the account still works with **Run as administrator**, MyPortal also turns off the Windows policy
+  **Enumerate administrator accounts on elevation**. Windows then asks for a user name and password
+  instead of listing administrators. If the policy is already set on the device, MyPortal doesn't change it.
+* Some security software reports hidden accounts. If yours does, allow this one.
+* The built-in Administrator isn't hidden, because MyPortal didn't create it.
 
 ## Limits
 

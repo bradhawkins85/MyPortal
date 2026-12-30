@@ -110,7 +110,7 @@ async def _feature_status(company_id: int) -> dict:
     if not await company_repo.get_company_by_id(company_id):
         raise HTTPException(status_code=404, detail="Company not found")
     feature = await feature_repo.get(company_id)
-    enabled = bool(feature and feature.get("enabled"))
+    enabled = await feature_repo.is_enabled(company_id)
     diagnostics: list[str] = []
     try:
         vault_crypto.ensure_configured()

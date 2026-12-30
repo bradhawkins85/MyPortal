@@ -387,7 +387,7 @@ async def reveal(company_id: int, account_id: int, *, user_id: int) -> dict[str,
         "confirmed": account.get("confirmed_version") is not None, "changing": managed and account.get("agent_id") in changing,
         "account_id": account_id, "device": account.get("asset_name") or account["device_name"],
         "account": account["account_name"], "passwords": passwords, "is_disabled": bool(account["is_disabled"]),
-        "change_after": _iso(account["change_after"]) if managed else None,
+        "is_hidden": account["account_key"] != "builtin", "change_after": _iso(account["change_after"]) if managed else None,
         "asset_id": account.get("asset_id") if account.get("asset_name") else None,
         "credential_id": int(account["credential_id"]),
     }

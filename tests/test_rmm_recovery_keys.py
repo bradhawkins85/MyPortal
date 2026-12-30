@@ -237,6 +237,36 @@ async def test_daily_scan_only_where_its_on(portal, monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_every_company_saves_keys_unless_it_was_turned_off(portal, monkeypatch):
+    await portal.db.execute("DELETE FROM company_credential_features", ())
+    await portal.db.execute("DELETE FROM rmm_recovery_key_settings", ())
+    await portal.db.execute("UPDATE rmm_agents SET os = 'windows', last_seen_utc = %s", (NOW,))
+    queued = []
+
+    async def queue(agent, **options):
+        queued.append(agent["id"])
+
+    monkeypatch.setattr(service, "queue_scan", queue)
+    assert await service.is_on(1) and await credential_features.is_enabled(1)
+    keys, portal.settings.vault_keys = portal.settings.vault_keys, ""
+    await service.tick()  # The server has nowhere to keep keys.
+    assert queued == []
+    portal.settings.vault_keys = keys
+    await service.tick()
+    assert queued == [portal.agent["id"]]
+    await service.set_enabled(1, False, user_id=None)
+    await service.tick()
+    assert len(queued) == 1 and not await service.is_on(1)
+
+
+@pytest.mark.anyio
+async def test_page_without_server_keys_says_what_to_set(portal, pages):
+    portal.settings.vault_keys = ""
+    page = (await routes.recovery_keys_page(request())).body.decode()
+    assert "VAULT_KEYS" in page and "No drives scanned yet" not in page
+
+
+@pytest.mark.anyio
 async def test_turning_on_needs_the_vault(portal):
     await service.set_enabled(1, False, user_id=None)
     with pytest.raises(RunRequestError, match=""):
