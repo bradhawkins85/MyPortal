@@ -1,5 +1,8 @@
 import asyncio
 from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
 
 from app.core.notifications import DEFAULT_NOTIFICATION_EVENTS
 
@@ -139,3 +142,57 @@ def test_emit_notification_skips_in_app_for_excluded_event_type(monkeypatch):
     )
 
     assert captured["created"] is False
+
+
+def _emailed(monkeypatch, *, url, portal_url="https://portal.example.com/", message="Two things to review"):
+    """The email sent for a notification about the page at ``url``."""
+    sent: list[dict[str, object]] = []
+
+    async def preference(user_id, event_type):
+        return {"channel_in_app": False, "channel_email": True, "channel_sms": False}
+
+    async def not_excluded(user_id, event_type, text):
+        return False
+
+    async def user(user_id):
+        return {"id": user_id, "email": "user@example.com"}
+
+    async def send_email(**kwargs):
+        sent.append(kwargs)
+        return True, {"id": 1}
+
+    async def event_setting(event_type):
+        return {**deepcopy(DEFAULT_NOTIFICATION_EVENTS["m365_sign_in.alert"]), "event_type": event_type}
+
+    monkeypatch.setattr(notifications.preferences_repo, "get_preference", preference)
+    monkeypatch.setattr(notifications.exclusions_repo, "is_notification_excluded", not_excluded)
+    monkeypatch.setattr(notifications.user_repo, "get_user_by_id", user)
+    monkeypatch.setattr(notifications.email_service, "send_email", send_email)
+    monkeypatch.setattr(notifications.notification_event_settings, "get_event_setting", event_setting)
+    monkeypatch.setattr(
+        notifications, "get_settings", lambda: SimpleNamespace(app_name="MyPortal", portal_url=portal_url)
+    )
+    asyncio.run(notifications.emit_notification(
+        event_type="m365_sign_in.alert", message=message, user_id=5, metadata={"url": url},
+    ))
+    email, = sent
+    return email
+
+
+def test_emails_link_to_the_page_the_notification_is_about(monkeypatch):
+    email = _emailed(monkeypatch, url="/m365/sign-in-alerts?company=1&x=2")
+    link = "https://portal.example.com/m365/sign-in-alerts?company=1&x=2"
+    assert email["text_body"] == f"Two things to review\n\nOpen in MyPortal: {link}"
+    assert f'<a href="{link.replace("&", "&amp;")}">Open in MyPortal</a>' in email["html_body"]
+
+
+@pytest.mark.parametrize("url,portal_url", [
+    ("/m365/sign-in-alerts", None),
+    ("https://other.example.com/", "https://portal.example.com"),
+    ("//other.example.com/", "https://portal.example.com"),
+    ("/\\other.example.com/", "https://portal.example.com"),
+    (None, "https://portal.example.com"),
+])
+def test_emails_have_no_link_without_a_portal_page(monkeypatch, url, portal_url):
+    email = _emailed(monkeypatch, url=url, portal_url=portal_url)
+    assert email["text_body"] == "Two things to review" and "<a " not in email["html_body"]

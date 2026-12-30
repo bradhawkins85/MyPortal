@@ -417,7 +417,7 @@ async def _notify(company_id: int, message: str) -> None:
         try:
             await notifications.emit_notification(
                 event_type=ALERT_EVENT, message=message, user_id=admin_id,
-                metadata={"company_id": company_id, "url": PAGE_PATH},
+                metadata={"company_id": company_id, "url": f"{PAGE_PATH}?company={company_id}"},
             )
         except Exception as exc:  # noqa: BLE001 - the others are still told
             log_warning("Could not send a sign-in alert notification", user_id=admin_id, error=str(exc))

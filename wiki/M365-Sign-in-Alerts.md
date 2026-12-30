@@ -28,7 +28,9 @@ domains or the company's **Email domains**.
 The first check looks back 7 days to learn which countries people sign in from,
 so it doesn't report countries. Anything else it finds, such as forwarding that
 was already there, is listed for you to review. You get one notification and no
-tickets.
+tickets. To review them, follow the link in the email, or choose **Open** next to
+the notification in MyPortal. If you have another company selected, you are asked
+to switch first.
 
 After that, sign-ins and administrator changes are checked every 15 minutes,
 Microsoft's risk ratings every hour, and forwarding every 6 hours. Microsoft can

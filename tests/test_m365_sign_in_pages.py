@@ -120,6 +120,37 @@ async def test_empty_states(portal, changes, text):
     assert text in (await _html()).replace("isn't", "isn&#39;t").replace("hasn't", "hasn&#39;t")
 
 
+@pytest.fixture
+def companies(monkeypatch):
+    async def accessible(user):
+        return [{"company_id": 42, "company_name": "Acme"}, {"company_id": 43, "company_name": "Other <b>Co</b>"}]
+
+    monkeypatch.setattr(routes.company_access, "list_accessible_companies", accessible)
+
+
+@pytest.mark.asyncio
+async def test_a_link_for_another_company_offers_to_switch(portal, companies):
+    html = await _html("company=43")
+    assert "These alerts are for Other &lt;b&gt;Co&lt;/b&gt;" in html and "Switch to Other &lt;b&gt;Co&lt;/b&gt;" in html
+    assert 'action="/switch-company"' in html and 'name="companyId" value="43"' in html
+    assert f'name="returnUrl" value="{PAGE}"' in html and 'name="_csrf"' in html
+    # Nothing of the selected company, which isn't the one the link is about.
+    assert "Mark reviewed" not in html and f'action="{PAGE}/check"' not in html and "ann@example.com" not in html
+
+
+@pytest.mark.asyncio
+async def test_a_link_for_the_selected_company_opens_its_alerts(portal, companies):
+    response = await routes.alerts_page(_request("company=42"))
+    assert response.status_code == 303 and response.headers["location"] == PAGE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["company=99", "company=x", "company="])
+async def test_a_link_for_an_unknown_company_shows_the_selected_one(portal, companies, query):
+    html = await _html(query)
+    assert "Mark reviewed" in html and "These alerts are for" not in html
+
+
 @pytest.mark.asyncio
 async def test_read_access_views_but_cannot_change(portal):
     portal["access"] = "read"

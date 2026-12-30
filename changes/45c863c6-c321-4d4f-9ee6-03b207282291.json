@@ -1,0 +1,7 @@
+{
+  "guid": "45c863c6-c321-4d4f-9ee6-03b207282291",
+  "occurred_at": "2026-12-30T21:52Z",
+  "change_type": "Improvement",
+  "summary": "Notifications now link to the page they are about, in the email and in the notifications list, and Microsoft 365 sign-in alerts open for the right company.",
+  "content_hash": "e56f8dde4dca1b8d00ad36f13cc3ab7ff4b2f010e2c2d232753a8505d8bc4393"
+}

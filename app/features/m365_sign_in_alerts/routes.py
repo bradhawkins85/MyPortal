@@ -18,6 +18,7 @@ from app.core.countries import country_name, country_names
 from app.repositories import m365_sign_in_alerts as repo
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
+from app.services import company_access
 from app.services import m365_sign_in_alerts as service
 from app.services import m365_sign_in_rules as rules
 
@@ -136,12 +137,29 @@ def _checking_since(request: Request) -> str | None:
     return started.strftime("%Y-%m-%dT%H:%M:%SZ") if 0 <= age < CHECK_TIMEOUT_SECONDS else None
 
 
+async def _linked_company(request: Request, user: dict[str, Any]) -> dict[str, Any] | None:
+    """The company a notification's link is about, if this person can open it."""
+    wanted = request.query_params.get("company")
+    if not wanted:
+        return None
+    companies = await company_access.list_accessible_companies(user)
+    return next((company for company in companies if str(company["company_id"]) == wanted), None)
+
+
 @router.get(PAGE_PATH, response_class=HTMLResponse, summary="Microsoft 365 sign-in alerts of the company")
 async def alerts_page(request: Request):
     context = await _context(request)
     if isinstance(context, RedirectResponse):
         return context
     user, company_id, can_edit = context
+    if linked := await _linked_company(request, user):
+        if int(linked["company_id"]) == company_id:
+            return RedirectResponse(PAGE_PATH, status.HTTP_303_SEE_OTHER)
+        # Opening a link never changes the selected company by itself.
+        return await _main()._render_template(
+            "m365/sign_in_alerts_switch.html", request, user,
+            extra={"title": "Sign-in alerts", "linked_company": linked, "page_path": PAGE_PATH},
+        )
     settings = await repo.get_settings(company_id)
     open_alerts = [_present(row) for row in await repo.list_alerts(company_id, reviewed=False)]
     counts = {kind: sum(1 for item in open_alerts if item["kind"] == kind) for kind in rules.KIND_LABELS}

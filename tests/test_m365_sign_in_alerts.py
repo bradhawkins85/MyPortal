@@ -207,6 +207,7 @@ def test_the_first_check_opens_no_tickets(portal):
     assert {alert["kind"] for alert in alerts} == {rules.NEW_ADMIN, rules.FORWARDING}
     assert portal.tickets == [] and len(portal.notes) == 1
     assert "found 2 things to review" in portal.notes[0]["message"]
+    assert portal.notes[0]["metadata"]["url"] == "/m365/sign-in-alerts?company=1"
 
 
 def test_a_log_that_is_refused_does_not_hide_the_others(portal):
