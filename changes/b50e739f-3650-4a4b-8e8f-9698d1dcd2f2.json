@@ -1,0 +1,7 @@
+{
+  "guid": "b50e739f-3650-4a4b-8e8f-9698d1dcd2f2",
+  "occurred_at": "2026-12-30T07:11Z",
+  "change_type": "Feature",
+  "summary": "Monitoring has a Disk space page that shows when each drive will be full, and disk space checks can alert you a number of days before that happens.",
+  "content_hash": "dece350c0ccac48b714c681130a0b13a9dc5046c7959c17d2ee3921af67c742e"
+}

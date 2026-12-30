@@ -12,7 +12,7 @@ gathers signals from every company's RMM data:
   device's software with what it had at the previous analysis, and event
   spikes that started on the devices where a program changed
 * stats and hardware: devices whose CPU or memory runs well above devices of
-  the same spec, nearly full system drives, long uptimes, agents that stopped
+  the same spec, nearly full system drives, drives that fill up soon, long uptimes, agents that stopped
   checking in and checks failing across many devices
 
 Fixed rules turn the clearest signals into findings, so the page is useful
@@ -48,6 +48,7 @@ from app.core.stats_database import stats_db
 from app.repositories import rmm_findings as repo
 from app.services import ai_prompt_security
 from app.services import dedicated_llm
+from app.services import rmm_disk_forecasts
 from app.services import singleton_jobs
 from app.services import tray as tray_service
 
@@ -923,6 +924,19 @@ def health_findings(signals: Mapping[str, Sequence[Mapping[str, Any]]], failing_
             recommendation="Free space before updates start failing: clear temporary files and old updates, or add storage.",
             evidence=[f"{devices.label(item['agent_id'])}: {_gb(item['free_bytes'])} free" for item in low_disk[:10]],
         ))
+    filling = [item for item in signals.get("filling_disks") or [] if devices.get(item["agent_id"])]
+    if filling:
+        count = len({int(item["agent_id"]) for item in filling})
+        findings.append(_finding(
+            "health:filling-disks", category="health", severity="medium",
+            title=f"{_plural(count, 'device')} will run out of disk space within {rmm_disk_forecasts.SOON_DAYS} days",
+            devices=devices, agent_ids=[item["agent_id"] for item in filling],
+            summary=(f"At the rate {_plural(len(filling), 'drive')} filled up lately, "
+                     f"{'it has' if len(filling) == 1 else 'they have'} no space left within "
+                     f"{rmm_disk_forecasts.SOON_DAYS} days."),
+            recommendation="Find what is growing, such as logs, backups or a mailbox, before adding storage.",
+            evidence=[f"{devices.label(item['agent_id'])}: {item['text']}" for item in filling[:10]],
+        ))
     long_uptime = signals.get("long_uptime") or []
     if long_uptime:
         findings.append(_finding(
@@ -1352,6 +1366,7 @@ async def analyse(run_id: int) -> dict[str, Any]:
         problems.append("The stats database is not connected, so performance was not compared.")
 
     health = health_signals(devices, now=now)
+    health["filling_disks"] = await rmm_disk_forecasts.filling_soon()
     failing = [dict(check) for check in await repo.failing_checks()]
     for check in failing:
         check["agents"] = await repo.list_failing_agents(int(check["id"]))

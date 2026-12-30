@@ -1,0 +1,32 @@
+/* Disk space forecasts (/rmm/disk-space). Shared tokens only. */
+
+.dsk-used {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-gap-base);
+  white-space: nowrap;
+}
+
+.dsk-meter {
+  appearance: none;
+  width: 6rem;
+  height: 0.5rem;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-line);
+  overflow: hidden;
+}
+
+.dsk-meter::-webkit-meter-bar {
+  height: 100%;
+  border: 0;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-line);
+}
+
+.dsk-meter::-webkit-meter-optimum-value { background: var(--hf-accent); }
+.dsk-meter::-moz-meter-bar { background: var(--hf-accent); }
+
+@media (max-width: 640px) {
+  .dsk-meter { width: 4rem; }
+}

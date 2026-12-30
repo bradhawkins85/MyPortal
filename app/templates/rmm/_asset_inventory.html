@@ -35,12 +35,14 @@
     <h3 class="rmm-inventory__heading">Volumes</h3>
     <div class="table-wrapper"><table class="table">
       <caption class="visually-hidden">Volumes on this device</caption>
-      <thead><tr><th scope="col">Volume</th><th scope="col">File system</th><th scope="col">Size</th><th scope="col">Free</th></tr></thead>
+      <thead><tr><th scope="col">Volume</th><th scope="col">File system</th><th scope="col">Size</th><th scope="col">Free</th><th scope="col">Fills up</th></tr></thead>
       <tbody>{% for disk in inv.details.disks %}<tr>
         <td data-label="Volume">{{ disk.name }}{% if disk.label and disk.label != disk.name %} <span class="text-muted">{{ disk.label }}</span>{% endif %}{% if disk.system %} <span class="status status--info">System</span>{% endif %}</td>
         <td data-label="File system">{{ disk.file_system or '—' }}</td>
         <td data-label="Size">{{ size(disk.size_bytes) or '—' }}</td>
         <td data-label="Free">{{ size(disk.free_bytes) or '0 B' }}{% if disk.size_bytes %} <span class="text-muted">({{ ((disk.free_bytes / disk.size_bytes) * 100) | round | int }}%)</span>{% endif %}</td>
+        {% set forecast = hw.disk_forecasts.get(disk.name) %}
+        <td data-label="Fills up">{% if forecast %}<span class="status status--{{ forecast.variant }}">{{ forecast.label }}</span>{% if forecast.full_on_label or forecast.learning %} <span class="text-muted">{{ forecast.full_on_label or forecast.learning }}</span>{% endif %}{% else %}—{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}

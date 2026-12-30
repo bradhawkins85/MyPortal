@@ -11,7 +11,7 @@ started and when it was last checked.
 
 | Check | Fails when | Measured by |
 |-------|------------|-------------|
-| **Disk space** | A drive's free space is below (or above) a number of GB or a percentage. Use a drive letter such as `C:`, a mount point such as `/var`, or `*` for every fixed drive. | Agent |
+| **Disk space** | A drive's free space is below (or above) a number of GB or a percentage. Use a drive letter such as `C:`, a mount point such as `/var`, or `*` for every fixed drive. It can also fail a number of days before the drive is full (see [Disk Space Forecasts](Disk%20Space%20Forecasts.md)). | Agent |
 | **Ping** | Pinging a host or IP address loses at least the chosen share of its four packets (100% by default, so only when nothing answers), or the average reply takes longer than the chosen time. | Agent |
 | **CPU load** | CPU use is over a percentage, for example over 80% for 30 minutes. | Agent |
 | **Free memory** | Free memory is below a number of GB or a percentage. | Agent |

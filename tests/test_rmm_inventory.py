@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.database import Database
+from app.repositories import rmm_disk_forecasts as disk_forecasts_repo
 from app.repositories import rmm_inventory as inventory_repo
 from app.repositories import network_map as network_map_repo
 from app.services import rmm_inventory as inventory
@@ -28,6 +29,9 @@ async def inventory_db(sqlite_db, monkeypatch):
     sql = (ROOT / "migrations" / "501_rmm_asset_interfaces.sql").read_text()
     await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql))
     monkeypatch.setattr(network_map_repo, "db", sqlite_db)
+    sql = (ROOT / "migrations" / "692_rmm_disk_forecasts.sql").read_text()
+    await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql))
+    monkeypatch.setattr(disk_forecasts_repo, "db", sqlite_db)
 
     async def execute_many(sql, rows):
         await sqlite_db.conn.executemany(sqlite_db._sql(sql), list(rows))

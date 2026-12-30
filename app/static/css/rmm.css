@@ -1239,6 +1239,7 @@ body.navigation--top .rmm-library {
 .rmm-input-group { display: flex; min-width: 0; }
 .rmm-input-group > .form-input:first-child { flex: 1 1 auto; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .rmm-input-group > select.form-input:last-child { flex: 0 0 5rem; width: 5rem; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.rmm-input-group.rmm-input-group--wide-unit > select.form-input:last-child { flex-basis: 9.5rem; width: 9.5rem; }
 
 .rmm-check-form [aria-invalid="true"] { border-color: var(--hf-danger); }
 .rmm-check-form .rmm-field-error { color: var(--hf-danger); font-weight: 600; }
