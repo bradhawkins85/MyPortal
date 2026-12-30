@@ -285,7 +285,8 @@ These environment variables change the script's behaviour:
 
 ## Maintainers: publishing images
 
-Publishing a GitHub release runs `.github/workflows/docker-release.yml`. The
+Publishing a GitHub release runs `.github/workflows/docker-release.yml`, and so
+does the **Tray release** workflow for the releases it publishes. The
 workflow:
 
 - builds the image

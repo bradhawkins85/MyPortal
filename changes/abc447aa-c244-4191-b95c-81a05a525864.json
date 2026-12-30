@@ -1,0 +1,7 @@
+{
+  "guid": "abc447aa-c244-4191-b95c-81a05a525864",
+  "occurred_at": "2026-12-30T10:38Z",
+  "change_type": "Improvement",
+  "summary": "A new tray app release is now published and built automatically whenever a tray app change is merged, so updates are ready to approve and send to devices without anyone having to remember to create the release.",
+  "content_hash": "4ad95397357285e256a3955e76c4b5c2b6571cc0b29320aab8b6d8742bbb26c4"
+}

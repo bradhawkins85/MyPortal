@@ -702,6 +702,25 @@ to the service log (`/Library/Logs/MyPortal/tray` on macOS) and replaced by
 each update. On macOS it holds the `installer` output, including the package
 scripts' output.
 
+### Automatic releases
+
+When a change to the tray app is merged into `main`, the **Tray release**
+workflow (`.github/workflows/tray-release.yml`) tests it, publishes the next
+patch version as a GitHub release, builds every installer, the RMM agent and
+the Docker image, and then starts **Sign release**. Changes only to
+documentation or Go tests are not released.
+
+Two steps are left for a maintainer: approve the **Sign release** run, then
+publish the version on the **Tray > Versions** page.
+
+- If a build fails, use **Re-run failed jobs** on the run. The release is
+  kept, and signing starts once the builds pass.
+- If a run was cancelled before it published anything, start **Tray release**
+  from the Actions tab. It does nothing when the latest release already has
+  the current tray app.
+- For a new minor or major version, publish the release by hand. The builds
+  start on their own, and automatic releases count on from that version.
+
 ### Release signing
 
 Every release asset the tray app installs (the tray MSI, pkg and Linux

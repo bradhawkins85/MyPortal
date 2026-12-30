@@ -12,6 +12,13 @@ on:
     # Build installers when a release is published. Using only `created` misses
     # common flows where a draft release is created first and published later.
     types: [published]
+  # Tray release calls this for the releases it publishes.
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Release tag to build for'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag_name:

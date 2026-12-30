@@ -171,53 +171,34 @@ Rules:
 
 ### Tray Agent Releases
 
-Tray devices can only update to a published GitHub release, so merged tray
-code reaches nobody until a new version is released. Any change to the tray
-agent code must therefore be followed by a release. This is a standing
-instruction: publish it without asking first.
+Tray devices can only update to a published GitHub release, so any change to
+the tray agent code must be followed by one. The **Tray release** workflow
+(`.github/workflows/tray-release.yml`) does this when a change under `tray/`
+reaches `main`: it publishes the next patch version, runs every release build
+and asks for signing. Changes only to `*.md` or `*_test.go` files are not
+released, because they do not alter what is installed.
 
-- **What counts**: any change under `tray/` (service, UI, chat shell,
-  installers, sensor bundle, dependencies), except changes only to `*.md` or
-  `*_test.go` files, which do not alter what is installed.
-- **When**: straight after the pull request merges into `main`, never from an
-  unmerged branch. Say in the pull request description that a tray release
-  follows the merge, and stay with the pull request until it is merged.
-- **Check first** whether a release is still needed. This also catches a tray
-  change that an earlier session merged but did not release, so run it at the
-  start of any tray work too:
-
-  ```bash
-  latest=$(gh api repos/bradhawkins85/MyPortal/releases/latest --jq .tag_name)
-  git fetch --tags origin main
-  git log --oneline "$latest"..origin/main -- tray ':(exclude)tray/*.md' ':(exclude)tray/*_test.go'
-  ```
-
-  No output means every tray change is already released: do not release again.
-- **Version**: the tag is the version; there is no version file to edit. Use
-  `vMAJOR.MINOR.PATCH`, one patch above the latest release (`v0.12.24` →
-  `v0.12.25`). Raise the minor or major version only when the user asks.
-- **Publish** a full release (not a draft or pre-release) from `main`, once
-  the checks on its latest commit have passed:
-
-  ```bash
-  gh api -X POST repos/bradhawkins85/MyPortal/releases \
-    -f tag_name=vX.Y.Z -f name=vX.Y.Z \
-    -f target_commitish="$(git rev-parse origin/main)" \
-    -F generate_release_notes=true
-  ```
-
-  Publish with the user's GitHub access, not from a workflow using
-  `GITHUB_TOKEN`: releases made with that token do not start the build
-  workflows. The release covers everything on `main`, including the portal's
-  Docker image and the RMM agent.
-- **Follow through**: confirm *Build MSI*, *Build macOS Installer*, *Build
-  Linux Tray* and *Build RMM agent* succeed for the tag. Fix a failed build in
-  a new pull request and patch release; never move or reuse a published tag.
+- **Do not publish the release yourself**; that would release twice. There is
+  no version file to edit: the tag is the version.
+- **Say so in the pull request**: note in the description that merging it
+  releases a new tray version. The release covers everything on `main`,
+  including the portal's Docker image and the RMM agent.
+- **Follow through** after the merge: stay with the pull request until the
+  *Tray release* run finishes, and check that it published a version and that
+  every build passed. If a build failed for a passing reason, use *Re-run
+  failed jobs*. If the code is at fault, fix it in a new pull request, which
+  releases the next version. Never move or reuse a published tag.
+- **Catch up**: at the start of any tray work, check that the last *Tray
+  release* run succeeded. If it left a tray change unreleased, run the
+  workflow by hand from `main`; it does nothing when there is nothing to
+  release.
 - **Hand over**: tell the user the version and the two steps that stay with
   them: approving the **Sign release** run, then publishing the version under
   **Tray > Versions**. Never approve the signing run on their behalf.
-- If you cannot publish the release (no permission, or the session ends before
-  the merge), say so plainly and give the user the version to release.
+- **Minor or major versions** are published by hand, and only when the user
+  asks. Automatic releases count on from them.
+- A new workflow that runs on a published release must also be called from
+  `tray-release.yml`. Releases made with `GITHUB_TOKEN` do not start it.
 
 ### Design Continuity
 
