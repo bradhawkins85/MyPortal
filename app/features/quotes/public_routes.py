@@ -79,10 +79,10 @@ def _render(
     return response
 
 
-def _redirect(token: str, query: str = "") -> RedirectResponse:
-    return RedirectResponse(
-        f"/quotes/magic/{quote(token, safe='')}{query}", status_code=status.HTTP_303_SEE_OTHER
-    )
+def _redirect(view: quote_acceptance.QuoteView, query: str = "") -> RedirectResponse:
+    """Back to the quote's page, by its stored token rather than the one in the request."""
+    token = quote(str(view.quote["magic_link_token"]), safe="")
+    return RedirectResponse(f"/quotes/magic/{token}{query}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _not_found(request: Request, token: str) -> HTMLResponse:
@@ -152,7 +152,7 @@ async def request_acceptance_code(request: Request, token: str):
         reference = await quote_acceptance.request_code(view, posted)
     except quote_acceptance.FormError as exc:
         return _form_error(request, token, view, "accept", posted, exc)
-    return _redirect(token, f"?confirm={reference}")
+    return _redirect(view, f"?confirm={reference}")
 
 
 @router.post(PATH + "/confirm", response_class=HTMLResponse, include_in_schema=False)
@@ -180,7 +180,7 @@ async def confirm_acceptance(request: Request, token: str):
                 pending=await quote_acceptance.pending(view, reference), status_code=status.HTTP_400_BAD_REQUEST,
             )
         return _form_error(request, token, await quote_acceptance.load(token) or view, "accept", {}, exc)
-    return _redirect(token)
+    return _redirect(view)
 
 
 @router.post(PATH + "/ask", response_class=HTMLResponse, include_in_schema=False)
@@ -193,7 +193,7 @@ async def ask_about_quote(request: Request, token: str):
         await quote_acceptance.ask(view, posted)
     except quote_acceptance.FormError as exc:
         return _form_error(request, token, view, "ask", posted, exc)
-    return _redirect(token, "?sent=1")
+    return _redirect(view, "?sent=1")
 
 
 @router.post(PATH + "/decline", response_class=HTMLResponse, include_in_schema=False)
@@ -206,7 +206,7 @@ async def decline_quote(request: Request, token: str):
         await quote_acceptance.decline(view, posted, ip=get_client_ip(request), request=request)
     except quote_acceptance.FormError as exc:
         return _form_error(request, token, view, "decline", posted, exc)
-    return _redirect(token)
+    return _redirect(view)
 
 
 def _form_error(
