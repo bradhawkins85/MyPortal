@@ -1,0 +1,7 @@
+<p>Hi {{ name }},</p>
+{% if overdue %}<p>The access review for {{ company_name }} was due on {{ due_on }}. It still works, so you can finish it now.</p>
+{% elif reminder %}<p>This is a reminder about the access review for {{ company_name }}. Please finish it by {{ due_on }}.</p>
+{% else %}<p>Please check who can use {{ company_name }}'s accounts, groups and shared mailboxes. Tick anyone who has left or no longer needs access, and we'll remove it. Please finish by {{ due_on }}.</p>{% endif %}
+<p><a href="{{ link }}">Start the access review</a></p>
+<p>We'll email you a code when you open it, to check it's you. Your answers are saved as you go.</p>
+<p>If someone else should do this, reply and tell us who.</p>

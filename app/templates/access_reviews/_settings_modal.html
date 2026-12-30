@@ -1,0 +1,55 @@
+<div class="modal" id="acr-settings-modal" role="dialog" aria-modal="true" aria-labelledby="acr-settings-modal-title" hidden>
+  <form class="modal__panel" method="post" action="/access-reviews/settings">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="acr-settings-modal-title">Access review settings</h2>
+        <p class="text-muted">Choose who is asked, and how often.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close access review settings"></button>
+    </header>
+    <div class="modal__body">
+      <div class="form-field">
+        <label class="form-label" for="acr-reviewer">Reviewer</label>
+        <select class="form-input" id="acr-reviewer" name="reviewer_staff_id" aria-describedby="acr-reviewer-help">
+          <option value="">Choose a person</option>
+          {% for person in reviewers %}
+          <option value="{{ person.id }}"{% if person.id == settings.reviewer_staff_id %} selected{% endif %}>{{ person.name }} ({{ person.email }})</option>
+          {% endfor %}
+        </select>
+        <p class="form-help" id="acr-reviewer-help">Someone at the company who knows who works there, such as the owner or office manager. They don't need a portal login.</p>
+      </div>
+      <div class="form-field">
+        <label class="form-checkbox" for="acr-enabled">
+          <input id="acr-enabled" name="enabled" type="checkbox" aria-describedby="acr-enabled-help"{% if settings.enabled %} checked{% endif %}>
+          <span>Start reviews automatically</span>
+        </label>
+        <p class="form-help" id="acr-enabled-help">The reviewer is emailed on the date below. When this is off, a review only starts when you press Start a review.</p>
+      </div>
+      <div class="acr-when">
+        <div class="form-field">
+          <label class="form-label" for="acr-next">Next review</label>
+          <input class="form-input" id="acr-next" name="next_on" type="date" min="{{ today.isoformat() }}" value="{{ (settings.next_on or today).isoformat() }}">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="acr-months">Then</label>
+          <select class="form-input" id="acr-months" name="months">
+            {% for months, label in [(3, "Every 3 months"), (6, "Every 6 months"), (12, "Every year")] %}
+            <option value="{{ months }}"{% if settings.months == months %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <fieldset class="acr-include">
+        <legend class="form-label">What to review</legend>
+        <p class="form-help">{% if connected %}Everyone who can sign in to Microsoft 365 is always included.{% else %}Microsoft 365 isn't connected, so the review lists the company's current staff.{% endif %}</p>
+        <label class="form-checkbox"><input type="checkbox" name="include_groups"{% if settings.include_groups %} checked{% endif %}><span>Members of each group{% if not connected %} (once Microsoft 365 is connected){% endif %}</span></label>
+        <label class="form-checkbox"><input type="checkbox" name="include_mailboxes"{% if settings.include_mailboxes %} checked{% endif %}><span>Who can open each shared mailbox{% if not connected %} (once Microsoft 365 is connected){% endif %}</span></label>
+      </fieldset>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save settings</button>
+    </footer>
+  </form>
+</div>

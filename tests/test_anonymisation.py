@@ -96,6 +96,12 @@ CREATE TABLE asset_power_on_alert_recipients (
 );
 CREATE TABLE m365_sign_in_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, principal_name VARCHAR(320) NOT NULL);
 CREATE TABLE m365_sign_in_countries (id INTEGER PRIMARY KEY AUTOINCREMENT, principal_name VARCHAR(320) NOT NULL);
+CREATE TABLE access_review_people (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, account TEXT NULL, details TEXT NULL
+);
+CREATE TABLE access_reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, reviewer_name TEXT NULL, reviewer_email TEXT NULL, completed_ip TEXT NULL
+);
 CREATE TABLE chat_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id INT NOT NULL,
@@ -207,6 +213,10 @@ async def _seed(database: Database) -> None:
                (1, '@ada:matrix', 1, 'Ada Admin', 'Thanks');
         INSERT INTO m365_sign_in_alerts (principal_name) VALUES ('{EMAIL}'), ('other@example.com');
         INSERT INTO m365_sign_in_countries (principal_name) VALUES ('{EMAIL}'), ('other@example.com');
+        INSERT INTO access_review_people (name, account, details)
+        VALUES ('Jane Doe', '{EMAIL}', 'Owner'), ('Other', 'other@example.com', 'Clerk');
+        INSERT INTO access_reviews (reviewer_name, reviewer_email, completed_ip)
+        VALUES ('Jane Doe', '{EMAIL}', '203.0.113.9'), ('Other', 'other@example.com', '203.0.113.8');
         INSERT INTO asset_power_on_alert_recipients (user_id, staff_id, email, mobile)
         VALUES (7, NULL, NULL, NULL), (NULL, 3, NULL, NULL), (NULL, NULL, '{EMAIL}', NULL),
                (NULL, NULL, NULL, '{PHONE}'), (NULL, 4, NULL, NULL), (NULL, NULL, 'other@example.com', NULL);
@@ -406,6 +416,13 @@ async def test_approve_anonymises_every_table(sqlite_db, monkeypatch):
     for table in ("m365_sign_in_alerts", "m365_sign_in_countries"):
         rows = await _rows(sqlite_db, "SELECT principal_name FROM " + table)
         assert [row["principal_name"] for row in rows] == ["other@example.com"], table
+
+    # Past access reviews keep their answers, without the name.
+    rows = await _rows(sqlite_db, "SELECT name, account, details FROM access_review_people ORDER BY id")
+    assert [tuple(row.values()) for row in rows] == [("Anonymised user", None, None), ("Other", "other@example.com", "Clerk")]
+    rows = await _rows(sqlite_db, "SELECT reviewer_name, reviewer_email, completed_ip FROM access_reviews ORDER BY id")
+    assert [tuple(row.values()) for row in rows] == [
+        ("Anonymised user", None, None), ("Other", "other@example.com", "203.0.113.8")]
 
     # They stop getting power-on alerts, however they were chosen.
     kept = await _rows(sqlite_db, "SELECT staff_id, email FROM asset_power_on_alert_recipients ORDER BY id")

@@ -1,0 +1,152 @@
+<!doctype html>
+{#- The reviewer's pages (app/features/access_reviews/reviewer_routes.py), reached from an emailed link. Before the
+    code is entered they show only the company's name. Works without JavaScript. Shares the booking page's card. -#}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <title>Access review{% if app_name %} - {{ app_name }}{% endif %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="stylesheet" href="{{ static_url('/static/css/app.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/public_booking.css') }}">
+  <link rel="stylesheet" href="{{ static_url('/static/css/access_reviews.css') }}">
+  {% if view == "list" %}<script src="{{ static_url('/static/js/access_reviews.js') }}" defer></script>{% endif %}
+</head>
+<body class="theme-default">
+<main class="pb-shell" aria-labelledby="acr-title">
+  <div class="pb-brand">
+    <img class="pb-brand__logo" src="/static/logo.svg" alt="" width="56" height="56">
+    {% if app_name %}<span class="pb-brand__name">{{ app_name }}</span>{% endif %}
+  </div>
+  <section class="pb-card">
+{% if view == "invalid" %}
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">Access review</p>
+      <h1 id="acr-title" class="pb-title">This link doesn't work any more</h1>
+      <p class="pb-subtitle">The review may have been cancelled, or sent to someone else. Use the link in the latest email, or ask us for help.</p>
+    </header>
+{% elif view == "finished" %}
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">Access review for {{ company_name }}</p>
+      <h1 id="acr-title" class="pb-title">All done, thank you</h1>
+      <p class="pb-subtitle">This review was finished on {{ day(review.completed_at) }}. We'll take care of anything that needs removing. If you missed something, just let us know.</p>
+    </header>
+{% elif view in ["start", "code"] %}
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">Access review</p>
+      <h1 id="acr-title" class="pb-title">{{ "Enter your code" if view == "code" else "Who should still have access at " ~ company_name ~ "?" }}</h1>
+      <p class="pb-subtitle">{% if view == "code" %}We've emailed a 6-digit code to the address this review was sent to. It works for {{ code_minutes }} minutes.{% else %}The next page lists people's names, so first we'll email a code to the address this review was sent to.{% endif %}</p>
+    </header>
+    {% if error %}<div class="pb-card__notices"><p class="pb-notice acr-notice--error" role="alert">{{ error }}</p></div>{% endif %}
+    {% if view == "code" %}
+    <form class="pb-form" method="post" action="{{ base }}/confirm">
+      <div class="pb-card__body">
+        <div class="form-field acr-code">
+          <label class="form-label" for="acr-code">6-digit code</label>
+          <input class="form-input" id="acr-code" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="12" required autofocus>
+        </div>
+        <p class="pb-muted">No email? Check your junk folder.</p>
+      </div>
+      <div class="pb-card__footer">
+        <button type="submit" class="button button--ghost" form="acr-new-code">Email a new code</button>
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--primary">Continue</button>
+      </div>
+    </form>
+    <form id="acr-new-code" method="post" action="{{ base }}/code"></form>
+    {% else %}
+    <form class="pb-form" method="post" action="{{ base }}/code">
+      <div class="pb-card__footer"><span class="pb-card__spacer"></span><button type="submit" class="button button--primary">Email me a code</button></div>
+    </form>
+    {% endif %}
+{% elif view == "overview" %}
+    {% set waiting = lists | rejectattr("checked_at") | list %}
+    {% set removals = lists | sum(attribute="removal_count") %}
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">Access review for {{ company_name }}</p>
+      <h1 id="acr-title" class="pb-title">{{ "Ready to finish" if not waiting else "Who should still have access?" }}</h1>
+      <p class="pb-subtitle">{% if waiting %}Check {{ "each list" if lists | length > 1 else "the list" }} and tick anyone who has left or no longer needs it. Your answers are saved as you go. Due {{ due_on }}.{% else %}You've checked every list. You can still open one to change it.{% endif %}</p>
+    </header>
+    {% if review.note %}<div class="pb-card__notices">{% for note in review.note.splitlines() %}<p class="pb-notice">{{ note }}</p>{% endfor %}</div>{% endif %}
+    <div class="pb-card__body">
+      <ul class="acr-lists">
+        {% for section in lists %}
+        <li><a class="acr-lists__item" href="{{ base }}/lists/{{ section.id }}">
+          <span class="acr-person__text"><span class="acr-person__name">{{ section.name }}</span>
+            <span class="acr-person__meta">{% if section.detail %}{{ section.detail }} · {% endif %}{{ section.people_count }} {{ "person" if section.people_count == 1 else "people" }}</span></span>
+          {% if not section.checked_at %}<span class="status status--warning">To check</span>
+          {% elif section.removal_count %}<span class="status status--danger">Remove {{ section.removal_count }}</span>
+          {% else %}<span class="status status--success">Everyone stays</span>{% endif %}
+        </a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% if waiting %}
+    {% set checked_count = (lists | length) - (waiting | length) %}
+    <div class="pb-card__footer">
+      <span class="pb-muted">{{ checked_count }} of {{ lists | length }} checked</span>
+      <span class="pb-card__spacer"></span>
+      <a class="button button--primary" href="{{ base }}/lists/{{ waiting[0].id }}">{{ "Continue" if checked_count else "Start" }}</a>
+    </div>
+    {% else %}
+    <form class="pb-form" method="post" action="{{ base }}/finish" id="finish">
+      <div class="pb-card__body">
+        <p class="pb-lead">{% if removals %}You've asked us to remove access in <strong>{{ removals }} {{ "place" if removals == 1 else "places" }}</strong>.{% else %}Everyone keeps their access.{% endif %}</p>
+        <div class="form-field">
+          <label class="form-label" for="acr-comment">Anything else we should know? <span class="pb-optional">optional</span></label>
+          <textarea class="form-input" id="acr-comment" name="comment" rows="3" maxlength="4000"></textarea>
+          <p class="form-help">For example, someone who is missing from a list, or a date to remove access.</p>
+        </div>
+      </div>
+      <div class="pb-card__footer">
+        <span class="pb-card__spacer"></span>
+        <button type="submit" class="button button--primary">Finish review</button>
+      </div>
+    </form>
+    {% endif %}
+{% else %}
+    <header class="pb-card__header">
+      <p class="pb-eyebrow">List {{ position }} of {{ total }}{% if section.detail %} · {{ section.detail }}{% endif %}</p>
+      <h1 id="acr-title" class="pb-title">{{ section.name }}</h1>
+      <p class="pb-subtitle">Tick anyone who {{ {"accounts": "has left or shouldn't be able to sign in", "mailbox": "shouldn't be able to open this mailbox"}.get(section.kind, "shouldn't be in this group") }}. Everyone else stays.</p>
+    </header>
+    <form class="pb-form" method="post" action="{{ base }}/lists/{{ section.id }}" data-acr-list>
+      <div class="pb-card__body">
+        {% if section.people | length > 12 %}
+        <label class="visually-hidden" for="acr-search">Find a person</label>
+        <input id="acr-search" type="search" class="form-input" placeholder="Find a person" data-acr-search hidden>
+        {% endif %}
+        <ul class="acr-people">
+          {% for person in section.people %}
+          <li data-acr-person="{{ person.name }} {{ person.account or '' }} {{ person.details or '' }}">
+            <label class="acr-person acr-person--choice">
+              <span class="acr-person__text">
+                <span class="acr-person__name">{{ person.name }}</span>
+                {% if person.account and person.account != person.name %}<span class="acr-person__meta">{{ person.account }}</span>{% endif %}
+                {% if person.details %}<span class="acr-person__meta">{{ person.details }}</span>{% endif %}
+                {% if person.last_sign_in_at %}<span class="acr-person__meta">Last sign-in {{ day(person.last_sign_in_at) }}</span>{% endif %}
+                {% if section.kind != "accounts" and person.account and person.account | lower in leaving %}<span class="acr-person__meta">You've asked us to turn off this account</span>{% endif %}
+              </span>
+              <span class="acr-choice"><input type="checkbox" name="remove" value="{{ person.id }}"{% if person.remove_access %} checked{% endif %}><span>Remove</span></span>
+            </label>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="pb-muted" data-acr-no-results hidden>Nobody matches your search.</p>
+      </div>
+      <div class="pb-card__footer acr-footer">
+        <a class="button button--ghost" href="{{ base ~ '/lists/' ~ previous.id if previous else base }}">Back</a>
+        <a class="acr-all" href="{{ base }}">All lists</a>
+        <span class="pb-card__spacer"></span>
+        <span class="pb-muted" role="status" aria-live="polite" data-acr-count></span>
+        <button type="submit" class="button button--primary">{{ "Save and finish" if position == total else "Save and continue" }}</button>
+      </div>
+    </form>
+{% endif %}
+  </section>
+</main>
+</body>
+</html>

@@ -57,6 +57,7 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # Compliance
     "compliance/Email Domain Security": ("pack:email_security",),
     "compliance/Essential 8 Requirements": ("pack:essential8",),
+    "compliance/Access Reviews": ("pack:access_reviews",),
     "compliance/SMB1001": ("pack:smb1001",),
     # Getting started
     "getting-started/Tray App": ("pack:tray",),

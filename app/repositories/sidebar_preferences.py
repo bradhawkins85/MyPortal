@@ -147,6 +147,7 @@ _DEFAULT_LAYOUT: tuple[tuple[str, ...] | tuple[str, str, str, tuple[str, ...]], 
         (
             "/compliance",
             "/compliance-checks",
+            "/access-reviews",
             "/bcp",
             "/defender",
             "/shodan",

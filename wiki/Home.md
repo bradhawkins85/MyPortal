@@ -77,6 +77,7 @@ Welcome to the MyPortal documentation wiki. MyPortal is a Python-first customer 
 - [BCP BIA UI Documentation](BCP-BIA-UI-DOCUMENTATION)
 
 ### Security and Compliance
+- [Access Reviews](Access-Reviews)
 - [Microsoft 365 Sign-in Alerts](M365-Sign-in-Alerts)
 - [Fail2ban Integration](Fail2ban)
 - [Honeypot and Bot Blocking](Honeypot-and-Bot-Blocking)

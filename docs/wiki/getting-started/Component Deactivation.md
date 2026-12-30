@@ -69,7 +69,7 @@ lives in `app/features/help/requirements.py`.
 
 ### Valid feature-pack slugs
 
-`api_keys`, `assets`, `automations`, `backups`, `call_recordings`, `calls`,
+`access_reviews`, `api_keys`, `assets`, `automations`, `backups`, `call_recordings`, `calls`,
 `cart`, `chat`, `chatgpt_mcp`, `client_onboarding`, `companies`, `compliance`,
 `continuity`, `dmarc`, `email_security`, `help`, `hudu`, `huntress`, `imap`, `invoices`, `issue_tracker`,
 `knowledge_base`, `m365_admin`, `m365_mail`, `m365_sign_in_alerts`, `marketing`, `marketing_assistant`,
