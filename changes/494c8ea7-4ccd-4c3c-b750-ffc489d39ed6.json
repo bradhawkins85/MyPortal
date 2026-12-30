@@ -1,0 +1,7 @@
+{
+  "guid": "494c8ea7-4ccd-4c3c-b750-ffc489d39ed6",
+  "occurred_at": "2026-12-30T06:58Z",
+  "change_type": "Feature",
+  "summary": "Office 365 has a Sign-in alerts page that opens a ticket when a Microsoft 365 account looks taken over, such as a sign-in from a new country, many wrong passwords, a new administrator, MFA being removed, or email being forwarded outside the company.",
+  "content_hash": "0b77163c5f91f5c9b52dd853e7d08b864b47c78a4a3920ae6d6b3d45665c143c"
+}

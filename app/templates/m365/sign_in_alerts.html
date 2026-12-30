@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import empty_state %}
+{% macro alert_list(items, reviewed) %}
+    <ul class="msa-list">
+      {% for item in items %}
+      <li class="msa-alert" data-msa-item="{{ item.person }} {{ item.account }} {{ item.kind_label }} {{ item.summary }}">
+        <div class="msa-alert__body">
+          <div class="msa-alert__heading">
+            <h3 class="msa-alert__person">{{ item.person }}</h3>
+            <span class="status status--{{ 'neutral' if reviewed else kind_variants.get(item.kind, 'neutral') }}">{{ item.kind_label }}</span>
+            {% if item.ended_at %}<span class="status status--neutral">No longer there</span>{% endif %}
+          </div>
+          {% if item.account and item.account != item.person %}<p class="msa-muted">{{ item.account }}</p>{% endif %}
+          <p>{{ item.summary }}</p>
+          <dl class="msa-facts">
+            {% for name, value in item.details.items() %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+            <div><dt>{{ "Found" if item.kind == "forwarding" else "When" }}</dt><dd><span data-utc="{{ item.occurred_at }}">{{ item.occurred_at }}</span></dd></div>
+            {% if item.ticket_id %}<div><dt>Ticket</dt><dd><a href="/tickets/{{ item.ticket_id }}">#{{ item.ticket_id }}</a></dd></div>{% endif %}
+            {% if item.reviewed_at %}<div><dt>Reviewed</dt><dd><span data-utc="{{ item.reviewed_at }}">{{ item.reviewed_at }}</span></dd></div>{% endif %}
+          </dl>
+        </div>
+        {% if can_edit %}
+        <form method="post" action="/m365/sign-in-alerts/{{ item.id }}/review">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="reviewed" value="{{ 0 if reviewed else 1 }}">
+          <button type="submit" class="button button--ghost button--small" aria-label="{{ 'Undo review of' if reviewed else 'Mark reviewed:' }} {{ item.kind_label }}, {{ item.person }}">{{ "Undo review" if reviewed else "Mark reviewed" }}</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+{% endmacro %}
+{% block title %}Sign-in alerts{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/m365_sign_in_alerts.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Sign-in alerts</span>
+    {% if open_alerts or reviewed_alerts %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="msa-search">Find an alert</label>
+      <input id="msa-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find a person or alert" data-msa-search />
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% if can_edit and connected %}
+  {% set actions = [{"label": "Alert settings", "type": "button", "attrs": {"data-modal-open": "msa-settings-modal", "aria-haspopup": "dialog", "aria-controls": "msa-settings-modal"}}] %}
+  {% if settings.enabled %}{% set _ = actions.insert(0, {"label": "Check now", "type": "form", "action": "/m365/sign-in-alerts/check", "method": "post", "variant": "primary"}) %}{% endif %}
+  {{ page_header_actions(actions) }}
+  {% endif %}
+{% endblock %}
+{% block content %}
+<div class="msa-page"{% if checking_since %} data-msa-checking="{{ checking_since }}"{% endif %}>
+  {% if open_alerts %}
+  {% set tiles = [] %}
+  {% for kind, label in kind_labels.items() if counts[kind] %}{% set _ = tiles.append({"label": label, "value": counts[kind], "variant": kind_variants[kind]}) %}{% endfor %}
+  {{ counter_strip(tiles, total=open_alerts | length, total_label="To review") }}
+  {% endif %}
+  <p class="msa-progress" role="status" aria-live="polite" data-msa-progress></p>
+  <section class="card card--panel" aria-labelledby="msa-open-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="msa-open-title">To review</h2>
+      <p class="card__subtitle">Signs that someone may have taken over a Microsoft 365 account. Ask the person if it was them, by phone and not by email.</p>
+    </div></header>
+    {% if not connected %}
+    {{ empty_state("Microsoft 365 isn't connected", "Connect this company's Microsoft 365 to watch for account takeovers." if is_super_admin else "Your administrator can connect it.") }}
+    {% if is_super_admin %}<p class="msa-empty-action"><a class="button button--primary" href="/m365">Connect Microsoft 365</a></p>{% endif %}
+    {% else %}
+    {% if not settings.enabled %}<p class="msa-off">Sign-in alerts are off for this company, so nothing new is added here.</p>{% endif %}
+    {% if open_alerts %}
+    {{ alert_list(open_alerts, false) }}
+    {% elif not settings.enabled %}
+    {{ empty_state("Sign-in alerts are off", "Turn them on to hear about sign-ins from new countries, MFA being removed, and email being forwarded outside the company.") }}
+    {% if can_edit %}<p class="msa-empty-action"><button type="button" class="button button--primary" data-modal-open="msa-settings-modal" aria-haspopup="dialog" aria-controls="msa-settings-modal">Turn on alerts</button></p>{% endif %}
+    {% elif not sources | selectattr("checked_at") | list %}
+    {{ empty_state("The first check hasn't finished", "It starts within about 15 minutes, and learns which countries people normally sign in from.") }}
+    {% else %}
+    {{ empty_state("Nothing to review", "New alerts appear here and open a ticket." if settings.open_tickets else "New alerts appear here and notify your super admins.") }}
+    {% endif %}
+    <p class="msa-no-results" data-msa-no-results hidden>No alerts match your search.</p>
+    {% endif %}
+  </section>
+  {% if connected %}
+  <section class="card card--panel" aria-labelledby="msa-sources-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="msa-sources-title">What is checked</h2>
+      <p class="card__subtitle">{% if expected_names %}Expected countries, which never count as new: {{ expected_names | join(", ") }}.{% else %}No countries are set as expected, so each person's first sign-in from another country raises an alert.{% endif %}</p>
+    </div></header>
+    <ul class="msa-list">
+      {% for source in sources %}
+      <li class="msa-source">
+        <div class="msa-alert__heading">
+          <h3 class="msa-alert__person">{{ source.name }}</h3>
+          <span class="status status--{{ source.variant }}">{{ source.label }}</span>
+          {% if source.checked_at %}<span class="msa-muted">Checked <span data-utc="{{ source.checked_at }}">{{ source.checked_at }}</span></span>{% endif %}
+        </div>
+        <p class="msa-muted">{{ source.purpose }}</p>
+        {% if source.help %}<p>{{ source.help }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if reviewed_alerts %}
+  <section class="card card--panel" aria-labelledby="msa-reviewed-title">
+    <header class="card__header"><div>
+      <h2 class="card__title" id="msa-reviewed-title">Reviewed</h2>
+      <p class="card__subtitle">Alerts are deleted after 90 days. Forwarding stays listed while it is still there.</p>
+    </div></header>
+    {{ alert_list(reviewed_alerts, true) }}
+  </section>
+  {% endif %}
+</div>
+{% if can_edit and connected %}{% include "m365/_sign_in_alert_settings_modal.html" %}{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/m365_sign_in_alerts.js') }}" defer></script>{% endblock %}

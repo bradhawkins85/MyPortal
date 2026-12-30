@@ -12,7 +12,7 @@ person is not shown.
 | Support | Tickets, Service catalog, Issue tracker, SMS, Satisfaction, Service status, Knowledge base, Downloads, Documentation search, Forms, Help |
 | Scheduling & Projects | Schedule, On call, Projects, Changes, Utilisation |
 | Sales & Billing | Shop, Quotes, Orders, Invoices, Prepaid hours, Subscriptions, Agreements, Marketing |
-| Office 365 | Office 365 tools (unchanged) |
+| Office 365 | Office 365 tools, including Sign-in alerts |
 | Assets & Network | Assets, Applications, Network Devices, IPAM, Racks, Network map, Backups, Websites, Expirations |
 | Monitoring | Remote monitoring pages and Health checks |
 | Company | Staff, Processes, Talk contacts, Shared credentials, Voice Monitor |

@@ -57,6 +57,8 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "compliance/SMB1001": ("pack:smb1001",),
     # Getting started
     "getting-started/Tray App": ("pack:tray",),
+    # Microsoft 365
+    "m365/Sign-in Alerts": ("pack:m365_sign_in_alerts",),
     # Integrations
     "integrations/ChatGPT MCP": ("module:chatgpt-mcp",),
     "integrations/Matrix Chat": ("pack:chat",),

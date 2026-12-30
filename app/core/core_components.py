@@ -70,7 +70,7 @@ CORE_COMPONENTS: tuple[CoreComponent, ...] = (
         "Office 365",
         "Office 365 configuration, best practices, mailboxes, signatures, "
         "licenses, diagnostics, out of office and spam purge.",
-        ("/m365", "/licenses", "/api/licenses"),
+        ("/m365", "/licenses", "/api/licenses", "/api/m365/sign-in-alerts"),
     ),
     CoreComponent(
         "shared_credentials",

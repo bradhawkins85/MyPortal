@@ -94,6 +94,8 @@ CREATE TABLE asset_power_on_alert_recipients (
   email VARCHAR(255) NULL,
   mobile VARCHAR(32) NULL
 );
+CREATE TABLE m365_sign_in_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, principal_name VARCHAR(320) NOT NULL);
+CREATE TABLE m365_sign_in_countries (id INTEGER PRIMARY KEY AUTOINCREMENT, principal_name VARCHAR(320) NOT NULL);
 CREATE TABLE chat_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id INT NOT NULL,
@@ -203,6 +205,8 @@ async def _seed(database: Database) -> None:
         INSERT INTO chat_messages (room_id, sender_matrix_id, sender_user_id, sender_display_name, body)
         VALUES (1, '@jane:matrix', 7, 'Jane Doe', 'My number is {PHONE}'),
                (1, '@ada:matrix', 1, 'Ada Admin', 'Thanks');
+        INSERT INTO m365_sign_in_alerts (principal_name) VALUES ('{EMAIL}'), ('other@example.com');
+        INSERT INTO m365_sign_in_countries (principal_name) VALUES ('{EMAIL}'), ('other@example.com');
         INSERT INTO asset_power_on_alert_recipients (user_id, staff_id, email, mobile)
         VALUES (7, NULL, NULL, NULL), (NULL, 3, NULL, NULL), (NULL, NULL, '{EMAIL}', NULL),
                (NULL, NULL, NULL, '{PHONE}'), (NULL, 4, NULL, NULL), (NULL, NULL, 'other@example.com', NULL);
@@ -397,6 +401,11 @@ async def test_approve_anonymises_every_table(sqlite_db, monkeypatch):
                   "password_tokens", "account_verification_tokens", "chat_user_links"):
         assert await _rows(sqlite_db, "SELECT * FROM " + table + " WHERE user_id = 7") == [], table
     assert len(await _rows(sqlite_db, "SELECT * FROM user_sessions WHERE user_id = 1")) == 1
+
+    # What Microsoft 365 showed about their sign-ins goes too.
+    for table in ("m365_sign_in_alerts", "m365_sign_in_countries"):
+        rows = await _rows(sqlite_db, "SELECT principal_name FROM " + table)
+        assert [row["principal_name"] for row in rows] == ["other@example.com"], table
 
     # They stop getting power-on alerts, however they were chosen.
     kept = await _rows(sqlite_db, "SELECT staff_id, email FROM asset_power_on_alert_recipients ORDER BY id")
