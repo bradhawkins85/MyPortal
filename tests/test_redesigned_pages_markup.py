@@ -85,8 +85,9 @@ def test_fixed_page_size_tables_have_a_pager() -> None:
     for path in TEMPLATES.rglob("*.html"):
         html = path.read_text(encoding="utf-8")
         for table in re.findall(r"<table\b[^>]*\bdata-page-size=[^>]*>", html):
-            table_id = re.search(r'\bid="([\w-]+)"', table).group(1)
-            assert f'table_pager("{table_id}")' in html, f"{path.name}: {table_id}"
+            literal, variable = re.search(r'\sid="(?:([\w-]+)|\{\{ (\w+) \}\})"', table).groups()
+            argument = f'"{literal}"' if literal else variable
+            assert f"table_pager({argument})" in html, f"{path.name}: {argument}"
 
 
 def test_ticket_card_headings_hold_no_buttons() -> None:

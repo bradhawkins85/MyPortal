@@ -11,6 +11,16 @@ campaign, custom form, client onboarding and register features. Entries are
 inserted with `INSERT IGNORE` on the slug, so an administrator's edits to an
 existing entry are never overwritten.
 
+## Report results
+
+Run a report from **Reporting** and use the header search to match any column,
+click a column heading to sort, or use a heading's filter to narrow the
+results. Number and date columns offer comparisons such as *At least* and
+*Before*. **Columns** hides columns you don't need. Results show 50 rows at a
+time, but searching, filtering and sorting cover every row the report returned.
+Your choices are remembered separately for each report. Exports always contain
+the full report, whatever is filtered on screen.
+
 ## Manage reports
 
 **Reporting → Manage reports** (`/admin/reporting`) lists every report with

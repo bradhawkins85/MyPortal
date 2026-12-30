@@ -13,7 +13,7 @@
         data-table-filter="reporting-reports"
       />
       {{ table_column_picker("reporting-reports", report_columns | default([])) }}
-      <span class="page-header-toolbar__info" data-table-info data-table-info-for="reporting-reports" aria-live="polite">{{ reports | length }} reports</span>
+      <span class="page-header-toolbar__info" data-table-info data-table-info-for="reporting-reports" data-table-info-noun="report" aria-live="polite">{{ reports | length }} reports</span>
     </div>
   </div>
 {% endblock %}
