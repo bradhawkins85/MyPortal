@@ -1,0 +1,7 @@
+{
+  "guid": "57ed48e3-28d8-4482-bde1-591589559aeb",
+  "occurred_at": "2026-12-30T11:38Z",
+  "change_type": "Security",
+  "summary": "Updated the tar and minimatch packages used to build the tray chat app to versions without their published security problems.",
+  "content_hash": "d376ec9d96dc5d13c3c1d9e4347ccef1d955a9102fa765ee82e8649858ea8bc4"
+}
