@@ -178,8 +178,8 @@ async def reveal_named(
 async def verify_external(token: str, code: str) -> int | None:
     row = await db.fetch_one(
         "SELECT g.id, g.verification_hash FROM credential_grants g "
-        "JOIN company_credential_features f ON f.company_id = g.company_id AND f.enabled = 1 "
-        "WHERE g.token_hash = %s AND g.recipient_user_id IS NULL AND g.verified_at IS NULL "
+        "WHERE NOT EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = g.company_id AND f.enabled = 0) "
+        "AND g.token_hash = %s AND g.recipient_user_id IS NULL AND g.verified_at IS NULL "
         "AND g.revoked_at IS NULL AND g.consumed_at IS NULL AND g.expires_at > CURRENT_TIMESTAMP",
         (digest(token),),
     )
@@ -188,7 +188,7 @@ async def verify_external(token: str, code: str) -> int | None:
     ):
         return None
     changed = await db.execute_rowcount(
-        "UPDATE credential_grants SET verified_at = CURRENT_TIMESTAMP, opened_at = COALESCE(opened_at, CURRENT_TIMESTAMP) WHERE id = %s AND verified_at IS NULL AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP AND EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = credential_grants.company_id AND f.enabled = 1)",
+        "UPDATE credential_grants SET verified_at = CURRENT_TIMESTAMP, opened_at = COALESCE(opened_at, CURRENT_TIMESTAMP) WHERE id = %s AND verified_at IS NULL AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP AND NOT EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = credential_grants.company_id AND f.enabled = 0)",
         (row["id"],),
     )
     return int(row["id"]) if changed else None
@@ -200,7 +200,7 @@ async def consume_external(token: str, code: str) -> tuple[dict[str, Any], str] 
     # The code is checked again at the one-time linearization point. A prior
     # verification therefore cannot authorize a different holder of the link.
     changed = await db.execute_rowcount(
-        "UPDATE credential_grants SET consumed_at = CURRENT_TIMESTAMP, revealed_at = CURRENT_TIMESTAMP WHERE token_hash = %s AND verification_hash = %s AND recipient_user_id IS NULL AND verified_at IS NOT NULL AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP AND EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = credential_grants.company_id AND f.enabled = 1)",
+        "UPDATE credential_grants SET consumed_at = CURRENT_TIMESTAMP, revealed_at = CURRENT_TIMESTAMP WHERE token_hash = %s AND verification_hash = %s AND recipient_user_id IS NULL AND verified_at IS NOT NULL AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP AND NOT EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = credential_grants.company_id AND f.enabled = 0)",
         (token_hash, verification_hash),
     )
     if changed != 1:

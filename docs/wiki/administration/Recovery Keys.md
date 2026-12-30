@@ -10,18 +10,18 @@ on the selected company's Windows devices, so you can unlock a drive when Window
 3. Choose **Show key** and check that the drive matches.
 4. Type or read out the 48 digits.
 
-## Turn it on
+## How keys are saved
 
-Saving keys is off until you turn it on for each company.
+MyPortal saves the keys of every company's Windows devices automatically, including new companies.
+Each connected device is scanned soon after its RMM agent connects, then once a day. **Scan now** on
+the asset page's **Recovery keys** section scans one device.
 
-1. Turn on the company's credential vault, in **Edit company → Credential vault**. The server needs
-   `VAULT_KEYS` and `VAULT_ACTIVE_KEY_ID` set first.
-2. Open **Recovery keys** and choose **Start saving keys**.
+The server needs `VAULT_KEYS` and `VAULT_ACTIVE_KEY_ID` set. Until then nothing is scanned, and the
+page says so.
 
-Connected devices are scanned within a few minutes, then once a day. **Scan now** on the asset
-page's **Recovery keys** section scans one device.
-
-**Stop saving keys**, in the page's **Actions** menu, stops new scans. Keys already saved are kept.
+To leave a company out, choose **Stop saving keys** in the page's **Actions** menu. Keys already saved
+are kept, and the button on the page turns it back on. Turning off the company's vault, in **Edit
+company → Credential vault**, also stops new keys and hides the saved ones until it's back on.
 
 > Back up your vault keys (`VAULT_KEYS`). Without them, nobody can read the saved recovery keys.
 

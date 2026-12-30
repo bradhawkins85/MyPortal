@@ -39,7 +39,7 @@
       <h2 class="card__title" id="recovery-keys-heading">BitLocker drives</h2>
       <p class="card__subtitle">If a device asks for a recovery key, find the first 8 characters of the key ID on its screen. Every view is recorded in the audit log.{% if report.rows and not can_view %} Showing a key needs edit access to the credential vault.{% endif %}</p>
     </div></div>
-    {% if report.enabled and report.vault_problem %}
+    {% if report.rows and report.enabled and report.vault_problem %}
     <p class="alert alert--warning">New keys aren't being saved because the credential vault is {{ "off for this company" if report.vault_problem == "company" else "not set up on this server" }}.</p>
     {% elif report.rows and not report.enabled %}
     <p class="alert alert--warning">New keys aren't being saved.</p>
@@ -54,7 +54,7 @@
       </tr>
       {% endfor %}
     {% endcall %}
-    {% elif report.enabled %}
+    {% elif report.enabled and not report.vault_problem %}
     {{ empty_state("No drives scanned yet", "Connected Windows devices are scanned within a few minutes, then once a day." if report.devices else "Drives appear here once this company has a Windows device with the RMM agent.") }}
     {% elif report.vault_problem == "server" %}
     {{ empty_state("The credential vault isn't set up", "Recovery keys are kept in the vault. Set VAULT_KEYS and VAULT_ACTIVE_KEY_ID on the server first.") }}
