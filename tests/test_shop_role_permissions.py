@@ -9,6 +9,7 @@ from app.features.cart import routes as cart_routes
 from app.features.quotes import routes as quote_routes
 from app.repositories import user_companies
 from app.security.menu_permissions import build_menu_access_map, normalize_menu_permissions
+from app.services import shop_orders
 from app.services.role_switching import _virtual_membership
 
 
@@ -127,7 +128,7 @@ async def test_shop_write_can_add_and_complete_checkout(monkeypatch):
     monkeypatch.setattr(main.subscription_shop_integration, 'create_subscriptions_from_order', AsyncMock())
     monkeypatch.setattr(freight_rules, 'list_rules', AsyncMock(return_value=[]))
     invoice = AsyncMock(return_value={'status': 'succeeded', 'xero_result': {'status': 'succeeded'}})
-    monkeypatch.setattr(cart_routes.invoice_generator_service, 'generate_order_invoice', invoice)
+    monkeypatch.setattr(shop_orders.invoice_generator_service, 'generate_order_invoice', invoice)
     monkeypatch.setattr(main.tickets_service, 'resolve_status_or_default', AsyncMock(return_value='open'))
     ticket = AsyncMock()
     monkeypatch.setattr(main.tickets_service, 'create_ticket', ticket)
