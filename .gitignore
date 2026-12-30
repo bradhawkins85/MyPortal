@@ -28,6 +28,7 @@ app/static/tray/*.pkg
 app/static/tray/*.zip
 # Release metadata the server caches beside the downloaded tray installers.
 app/static/tray/*.json
+app/static/tray/*.tar.gz
 tray/chat-shell/build/*.icns
 tray/chat-shell/build/*.iconset/
 tray/signing/
