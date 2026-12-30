@@ -16,6 +16,13 @@ on:
     paths: ['rmm/**', '.github/workflows/build-rmm-agent.yml']
   release:
     types: [published]
+  # Tray release calls this for the releases it publishes.
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Release tag to build for'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag_name:
@@ -95,7 +102,7 @@ jobs:
   release:
     name: Upload to release
     needs: build
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+    if: github.event_name == 'release' || inputs.tag_name != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write

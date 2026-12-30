@@ -169,6 +169,37 @@ Rules:
 - Keep the agents' installation, versions, updates, and runtime lifecycles independent. Deploying the RMM agent does not make its monitoring or management runtime part of the Tray Agent.
 - Make deployment safe to retry: detect existing installations, expose progress and actionable errors, and audit deployment actions using existing MyPortal conventions.
 
+### Tray Agent Releases
+
+Tray devices can only update to a published GitHub release, so any change to
+the tray agent code must be followed by one. The **Tray release** workflow
+(`.github/workflows/tray-release.yml`) does this when a change under `tray/`
+reaches `main`: it publishes the next patch version, runs every release build
+and asks for signing. Changes only to `*.md` or `*_test.go` files are not
+released, because they do not alter what is installed.
+
+- **Do not publish the release yourself**; that would release twice. There is
+  no version file to edit: the tag is the version.
+- **Say so in the pull request**: note in the description that merging it
+  releases a new tray version. The release covers everything on `main`,
+  including the portal's Docker image and the RMM agent.
+- **Follow through** after the merge: stay with the pull request until the
+  *Tray release* run finishes, and check that it published a version and that
+  every build passed. If a build failed for a passing reason, use *Re-run
+  failed jobs*. If the code is at fault, fix it in a new pull request, which
+  releases the next version. Never move or reuse a published tag.
+- **Catch up**: at the start of any tray work, check that the last *Tray
+  release* run succeeded. If it left a tray change unreleased, run the
+  workflow by hand from `main`; it does nothing when there is nothing to
+  release.
+- **Hand over**: tell the user the version and the two steps that stay with
+  them: approving the **Sign release** run, then publishing the version under
+  **Tray > Versions**. Never approve the signing run on their behalf.
+- **Minor or major versions** are published by hand, and only when the user
+  asks. Automatic releases count on from them.
+- A new workflow that runs on a published release must also be called from
+  `tray-release.yml`. Releases made with `GITHUB_TOKEN` do not start it.
+
 ### Design Continuity
 
 - All RMM pages and components must follow the UI and Frontend Guidelines below and the canonical Design Guidelines. RMM does not introduce a separate design system or a redesign of MyPortal.

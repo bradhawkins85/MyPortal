@@ -17,6 +17,18 @@ name: Docker image
 on:
   release:
     types: [published]
+  # Tray release calls this for the releases it publishes.
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Release tag to build for'
+        required: true
+        type: string
+      latest:
+        description: 'Also move the "latest" image tag to this release'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       tag_name:
@@ -53,7 +65,8 @@ jobs:
         id: release
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag_name || format('pr-{0}', github.event.pull_request.number) }}
-          PRERELEASE: ${{ github.event.release.prerelease || false }}
+          # True for a published full release, or when Tray release asks for it.
+          LATEST: ${{ inputs.latest || (github.event_name == 'release' && !github.event.release.prerelease) }}
           OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
@@ -65,7 +78,7 @@ jobs:
           tags="${image}:${TAG}"
           # "latest" follows the newest full release. The installer always
           # pins an exact release tag, so this is only a convenience.
-          if [[ "${{ github.event_name }}" == "release" && "$PRERELEASE" != "true" ]]; then
+          if [[ "$LATEST" == "true" ]]; then
             tags="${tags},${image}:latest"
           fi
           {

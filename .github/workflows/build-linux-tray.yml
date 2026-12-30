@@ -12,6 +12,13 @@ name: Build Linux Tray
 on:
   release:
     types: [published]
+  # Tray release calls this for the releases it publishes.
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Release tag to build for'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag_name:
