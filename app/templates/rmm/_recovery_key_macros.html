@@ -1,0 +1,8 @@
+{# Shared by the Recovery keys page and the asset page's section. #}
+{% macro key_cells(row, can_view, csrf_token) %}
+        <td data-column-key="drive" data-label="Drive">{{ row.drive }}</td>
+        <td data-column-key="status" data-label="Status"><span class="status status--{{ row.variant }}"{% if row.help %} title="{{ row.help }}"{% endif %}>{{ row.label }}</span></td>
+        <td data-column-key="id" data-label="Recovery key ID">{% if row.protector_id %}<code class="rky-id"><strong>{{ row.protector_id[:8] }}</strong>{{ row.protector_id[8:] }}</code>{% else %}—{% endif %}</td>
+        <td data-column-key="viewed" data-label="Last viewed" data-sort-value="{{ row.last_viewed_at or '' }}">{% if row.last_viewed_at %}<span data-utc="{{ row.last_viewed_at }}">{{ row.last_viewed_at }}</span>{% if row.last_viewed_by %} <span class="text-muted">by {{ row.last_viewed_by }}</span>{% endif %}{% elif row.key_id %}Never{% else %}—{% endif %}</td>
+        {% if can_view %}<td data-column-key="actions" data-label="">{% if row.key_id %}<form method="post" action="/rmm/recovery-keys/{{ row.key_id }}/show">{% include "partials/csrf.html" %}<button type="submit" class="button button--ghost button--small">Show key<span class="visually-hidden"> for {{ row.device }} {{ row.drive }}</span></button></form>{% endif %}</td>{% endif %}
+{% endmacro %}

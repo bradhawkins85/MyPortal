@@ -1,0 +1,7 @@
+{
+  "guid": "46e3d792-eb32-4106-87ac-e8dfcf9c68c0",
+  "occurred_at": "2026-12-30T07:21Z",
+  "change_type": "Feature",
+  "summary": "MyPortal can save each Windows device's BitLocker recovery keys in the credential vault and record every time someone views one.",
+  "content_hash": "6b47070450460a9c2f7399c54034e8e322dc7aeef8203d5686958a3595953e96"
+}
