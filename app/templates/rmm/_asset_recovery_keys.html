@@ -1,0 +1,23 @@
+{# The asset page's Recovery keys section (rmm.recovery_keys from app.features.rmm.recovery_key_routes). #}
+{% from "rmm/_recovery_key_macros.html" import key_cells %}
+{% set rk = rmm.recovery_keys %}
+<section class="card card--panel ce-section" id="recovery-keys" data-asset-edit-section="recovery-keys" aria-labelledby="asset-recovery-keys-heading">
+  <header class="ce-section__header">
+    <div class="ce-section__heading">
+      <h2 class="card__title" id="asset-recovery-keys-heading">Recovery keys</h2>
+      <p class="card__subtitle">{% if rk.scanned_at %}Scanned <span data-utc="{{ rk.scanned_at }}">{{ rk.scanned_at }}</span>. Every view of a key is recorded in the audit log.{% if not rk.can_view %} Showing a key needs edit access to the credential vault.{% endif %}{% else %}This device's BitLocker drives haven't been scanned yet. Connected devices are scanned once a day.{% endif %}{% if rk.pending %} <strong>A scan is waiting for the device.</strong>{% endif %}</p>
+    </div>
+    {% if rk.can_run %}<form method="post" action="/rmm/assets/{{ asset.id }}/recovery-keys/scan">{% include "partials/csrf.html" %}
+      <button type="submit" class="button button--ghost button--small"{% if rk.pending %} disabled{% endif %}>Scan now</button>
+    </form>{% endif %}
+  </header>
+  {% if rk.problem or rk.rows %}<div class="ce-section__body">
+    {% if rk.problem %}<p class="alert alert--warning">{{ rk.problem }}</p>{% endif %}
+    {% if rk.rows %}<div class="table-wrapper"><table class="table table--stack-mobile">
+      <caption class="visually-hidden">This device's drives and their recovery keys</caption>
+      <thead><tr><th scope="col">Drive</th><th scope="col">Status</th><th scope="col">Recovery key ID</th><th scope="col">Last viewed</th>{% if rk.can_view %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+      <tbody>{% for row in rk.rows %}<tr>{{ key_cells(row, rk.can_view, csrf_token) }}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% for row in rk.rows if row.help and row.status in ("missing", "paused", "unsaved") %}<p class="text-muted">{{ row.drive }} {{ row.help }}</p>{% endfor %}{% endif %}
+  </div>{% endif %}
+</section>

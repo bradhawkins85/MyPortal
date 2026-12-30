@@ -701,7 +701,7 @@
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">
-              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/disk-space') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
+              <a href="/rmm/scripts" {% if current_path.startswith('/rmm') and not current_path.startswith('/rmm/event-logs') and not current_path.startswith('/rmm/checks') and not current_path.startswith('/rmm/maintenance') and not current_path.startswith('/rmm/vulnerabilities') and not current_path.startswith('/rmm/findings') and not current_path.startswith('/rmm/patching') and not current_path.startswith('/rmm/remote-control') and not current_path.startswith('/rmm/software') and not current_path.startswith('/rmm/availability') and not current_path.startswith('/rmm/disk-space') and not current_path.startswith('/rmm/recovery-keys') and not current_path.startswith('/rmm/wallboard') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zm2 4v10h14V8zm1.5 2.5 1-1L11 13l-3.5 3.5-1-1L9 13zM12 15h5v1.5h-5z"/></svg></span>
                 <span class="menu__label">Scripts</span>
               </a>
@@ -758,6 +758,12 @@
               <a href="/rmm/disk-space" {% if current_path.startswith('/rmm/disk-space') %}aria-current="page"{% endif %}>
                 <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h12l3 11v7H3v-7zm1.5 2-2 8h13l-2-8zM5 15v4h14v-4zm10 1h2v2h-2z" fill-rule="evenodd"/></svg></span>
                 <span class="menu__label">Disk space</span>
+              </a>
+            </li>{% endif %}
+          {% if can_access_rmm_scripts %}<li class="menu__item">
+              <a href="/rmm/recovery-keys" {% if current_path.startswith('/rmm/recovery-keys') %}aria-current="page"{% endif %}>
+                <span class="menu__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 7a5 5 0 1 0 4.6 7H15v3h3v-3h3v-4h-9.4A5 5 0 0 0 7 7zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z" fill-rule="evenodd"/></svg></span>
+                <span class="menu__label">Recovery keys</span>
               </a>
             </li>{% endif %}
           {% if can_access_rmm_scripts %}<li class="menu__item">

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table, table_toolbar, empty_state %}
+{% from "rmm/_recovery_key_macros.html" import key_cells %}
+{% macro turn_on(label) %}<form method="post" action="/rmm/recovery-keys/settings">{% include "partials/csrf.html" %}<input type="hidden" name="enabled" value="1"><button type="submit" class="button button--primary">{{ label }}</button></form>{% endmacro %}
+{% block title %}Recovery keys{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_recovery_keys.css') }}">{% endblock %}
+{% set columns = [
+  {"key": "device", "label": "Device", "mobile_priority": "essential"},
+  {"key": "drive", "label": "Drive", "mobile_priority": "essential"},
+  {"key": "status", "label": "Status", "mobile_priority": "essential"},
+  {"key": "id", "label": "Recovery key ID", "mobile_priority": "essential", "filterable": false},
+  {"key": "viewed", "label": "Last viewed", "sort_type": "date", "filterable": false},
+] + ([{"key": "actions", "label": "Actions", "mobile_priority": "essential", "sortable": false, "filterable": false}] if can_view else []) %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Recovery keys</span>
+    {% if report.rows %}{{ table_toolbar("rmm-recovery-keys", search_placeholder="Find a key ID or device", columns=columns, header=True) }}{% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% if can_run and report.enabled %}{{ page_header_actions([
+    {"label": "Stop saving keys", "type": "form", "method": "post", "action": "/rmm/recovery-keys/settings", "confirm": "Stop saving new recovery keys for this company? Keys already saved are kept."},
+  ], menu_id="rmm-recovery-key-actions") }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="admin-grid">
+  {% if report.rows %}{{ counter_strip([
+    {"label": "Key saved", "value": report.counts.saved, "variant": "success"},
+    {"label": "No recovery key", "value": report.counts.missing + report.counts.unsaved, "variant": "danger", "title": "Encrypted drives MyPortal has no key for"},
+    {"label": "Protection off", "value": report.counts.paused, "variant": "warning", "title": "Encrypted, but BitLocker is suspended or not set up yet"},
+    {"label": "Not encrypted", "value": report.counts.off, "variant": "neutral"},
+  ], total=report.devices, total_label="Windows devices") }}{% endif %}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="recovery-keys-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="recovery-keys-heading">BitLocker drives</h2>
+      <p class="card__subtitle">If a device asks for a recovery key, find the first 8 characters of the key ID on its screen. Every view is recorded in the audit log.{% if report.rows and not can_view %} Showing a key needs edit access to the credential vault.{% endif %}</p>
+    </div></div>
+    {% if report.enabled and report.vault_problem %}
+    <p class="alert alert--warning">New keys aren't being saved because the credential vault is {{ "off for this company" if report.vault_problem == "company" else "not set up on this server" }}.</p>
+    {% elif report.rows and not report.enabled %}
+    <p class="alert alert--warning">New keys aren't being saved.</p>
+    {% if can_run and can_view %}{{ turn_on("Save new keys") }}{% endif %}
+    {% endif %}
+    {% if report.rows %}
+    {% call data_table([], table_id="rmm-recovery-keys", columns=columns, aria_label="Drives and their recovery keys") %}
+      {% for row in report.rows %}
+      <tr>
+        <td data-column-key="device" data-label="Device">{% if row.asset_id %}<a href="/assets/{{ row.asset_id }}#recovery-keys">{{ row.device }}</a>{% else %}{{ row.device }}{% endif %}</td>
+        {{ key_cells(row, can_view, csrf_token) }}
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% elif report.enabled %}
+    {{ empty_state("No drives scanned yet", "Connected Windows devices are scanned within a few minutes, then once a day." if report.devices else "Drives appear here once this company has a Windows device with the RMM agent.") }}
+    {% elif report.vault_problem == "server" %}
+    {{ empty_state("The credential vault isn't set up", "Recovery keys are kept in the vault. Set VAULT_KEYS and VAULT_ACTIVE_KEY_ID on the server first.") }}
+    {% elif report.vault_problem == "company" %}
+    {{ empty_state("The credential vault is off for this company", "Recovery keys are kept in the vault. Turn it on first." if is_super_admin else "Recovery keys are kept in the vault. Ask an administrator to turn it on.") }}
+    {% if is_super_admin and company %}<p class="rky-empty-action"><a class="button button--primary" href="/admin/companies/{{ company.id }}/edit#vault-rollout">Open vault settings</a></p>{% endif %}
+    {% else %}
+    {{ empty_state("Save this company's recovery keys", "MyPortal reads the BitLocker recovery key of each Windows device once a day and keeps it in the credential vault, so you can unlock a drive when Windows asks for the key.") }}
+    {% if can_run and can_view %}<div class="rky-empty-action">{{ turn_on("Start saving keys") }}</div>{% endif %}
+    {% endif %}
+    {% if report.problems %}<details class="rky-problems"><summary>{{ report.problems | length }} {{ "device" if report.problems | length == 1 else "devices" }} couldn't be fully read</summary>
+      <ul>{% for item in report.problems %}<li>{% if item.asset_id %}<a href="/assets/{{ item.asset_id }}#recovery-keys">{{ item.device }}</a>{% else %}{{ item.device }}{% endif %}: {{ item.problem }}</li>{% endfor %}</ul>
+    </details>{% endif %}
+    {% if report.enabled and report.rows and report.waiting %}<p class="text-muted">Not scanned yet: {{ report.waiting | join(", ") }}. They're scanned the next time they connect.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script>{% endblock %}

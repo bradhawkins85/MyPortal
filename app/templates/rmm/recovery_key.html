@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% block title %}Recovery key{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm_recovery_keys.css') }}">{% endblock %}
+{% block header_title %}Recovery key for {{ key.device }}{% endblock %}
+{% block header_actions %}{{ page_header_actions([{"label": "All recovery keys", "type": "link", "variant": "primary", "href": "/rmm/recovery-keys"}] + ([{"label": "Open device", "type": "link", "href": "/assets/" ~ key.asset_id ~ "#recovery-keys"}] if key.asset_id else []), menu_id="rmm-recovery-key-actions") }}{% endblock %}
+{% block content %}
+<section class="card card--panel" aria-labelledby="recovery-key-heading">
+  <div class="card__header"><div>
+    <h2 class="card__title" id="recovery-key-heading">Drive {{ key.drive }}</h2>
+    <p class="card__subtitle">Check that the key ID matches the one on the device's screen, then type or read out these 48 digits. This view has been recorded.</p>
+  </div>
+  <button type="button" class="button button--ghost" data-rky-copy hidden>Copy key</button></div>
+  {% if not key.is_current %}<p class="alert alert--warning">This drive or key is no longer on the device. The key still opens a removed disk or an old copy of it.</p>{% endif %}
+  <p class="rky-key" data-rky-key="{{ key.key }}">{% for group in key.key.split("-") %}<span>{{ group }}</span>{% endfor %}</p>
+  <dl class="rky-facts"><div><dt>Recovery key ID</dt><dd><code class="rky-id"><strong>{{ key.protector_id[:8] }}</strong>{{ key.protector_id[8:] }}</code></dd></div></dl>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/rmm_recovery_key.js') }}" defer></script>{% endblock %}

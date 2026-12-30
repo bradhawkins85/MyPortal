@@ -45,6 +45,9 @@
 * ``GET /rmm/availability`` monthly uptime report per company (also as a PDF):
   availability per device from five-minute samples, a day-by-day strip,
   Windows patch compliance and failing checks (:mod:`app.services.rmm_availability`)
+* ``GET /rmm/recovery-keys`` BitLocker recovery keys, kept in the credential vault
+  and collected by a built-in daily scan in companies that turn it on
+  (:mod:`app.services.rmm_recovery_keys`)
 * ``GET /rmm/disk-space`` when each drive on the company's devices fills up,
   from a free-space reading a day (:mod:`app.services.rmm_disk_forecasts`)
 * ``GET /rmm/wallboard`` a full-screen NOC board of failing checks, devices
@@ -77,11 +80,12 @@ from app.repositories import rmm as rmm_repo
 
 from app.services import (rmm_automation, rmm_availability, rmm_checks, rmm_disk_forecasts, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
                           rmm_scripts,
-                          rmm_patching, rmm_printers, rmm_software_updates, rmm_ticket_scripts,
+                          rmm_patching, rmm_printers, rmm_recovery_keys, rmm_software_updates, rmm_ticket_scripts,
                           rmm_vulnerability_patching, rmm_windows_updates, security_alerts, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
 from .availability_routes import router as availability_router
+from .recovery_key_routes import router as recovery_key_router
 from .automation_routes import router as automation_router
 from .check_routes import router as check_router
 from .disk_space_routes import router as disk_space_router
@@ -133,6 +137,8 @@ rmm_patching.register_job_check("manual_vulnerability", rmm_vulnerability_patchi
 rmm_automation.register_tick_job(rmm_windows_updates.tick)
 # Connected Windows devices report their installed printers once a day.
 rmm_automation.register_tick_job(rmm_printers.tick)
+# In companies that save recovery keys, connected Windows devices report their BitLocker drives once a day.
+rmm_automation.register_tick_job(rmm_recovery_keys.tick)
 # CVE downloads and device matching start on the tick once a day (or when asked)
 # and run in the background.
 rmm_automation.register_tick_job(vulnerabilities.tick)
@@ -157,11 +163,12 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.59.0",
+    version="1.60.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,
-             vulnerability_router, software_router, availability_router, wallboard_router, disk_space_router),
+             vulnerability_router, software_router, availability_router, wallboard_router, disk_space_router,
+             recovery_key_router),
     background_jobs=(rmm_scripts.folder_maintenance_loop, rmm_automation.automation_loop),
 )
 
