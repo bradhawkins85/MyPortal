@@ -2630,6 +2630,11 @@ async def asset_detail_page(
         rmm_context["recovery_keys"] = await rmm_recovery_key_routes.asset_recovery_keys_context(
             user, company_id, asset_id, can_run=can_run_scripts,
         )
+        from app.features.rmm import admin_password_routes as rmm_admin_password_routes
+
+        rmm_context["admin_password"] = await rmm_admin_password_routes.asset_admin_password_context(
+            user, company_id, asset_id, can_run=can_run_scripts,
+        )
     # The health check is an RMM option: it needs its pack and a deployed RMM agent.
     health_check_context = None
     if (rmm_context and rmm_context.get("agent")

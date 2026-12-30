@@ -1,0 +1,52 @@
+/* Device secrets kept in the vault: recovery keys and admin passwords. Shared tokens only. */
+
+.rmv-id { overflow-wrap: anywhere; }
+
+.rmv-key,
+.rmv-secret {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.75rem;
+  letter-spacing: 0.06em;
+}
+
+.rmv-key {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: var(--space-gap-base) calc(var(--space-gap-base) * 3);
+}
+
+.rmv-secret {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rmv-password {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-base) calc(var(--space-gap-base) * 3);
+}
+
+.rmv-facts dt { color: var(--hf-text-2); }
+.rmv-facts dd { margin: 0; }
+.rmv-problems { margin-block-start: var(--space-gap-base); }
+
+.rmv-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.rmv-empty-action {
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .rmv-key { grid-template-columns: repeat(2, max-content); }
+
+  .rmv-key,
+  .rmv-secret { font-size: 1.5rem; }
+}

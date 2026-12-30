@@ -1,0 +1,7 @@
+{
+  "guid": "07d4c141-149a-401e-80c3-227a449c5542",
+  "occurred_at": "2026-12-30T07:33Z",
+  "change_type": "Feature",
+  "summary": "MyPortal can give each Windows device its own local admin password, keep it in the credential vault, and change it on a schedule and after someone views it.",
+  "content_hash": "1b547967c3689167bb77e293d01f31ee2160ef0024416826719885212783caf9"
+}

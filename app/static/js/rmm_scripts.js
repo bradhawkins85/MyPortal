@@ -1090,6 +1090,8 @@
       source = ' · printer scan' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'recovery_scan') {
       source = ' · recovery key scan' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
+    } else if (run.run_source === 'admin_password') {
+      source = ' · admin password change' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'tray') {
       source = ' · tray menu';
     } else if (run.run_source === 'ticket') {

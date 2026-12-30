@@ -30,6 +30,7 @@ from app.services import audit as audit_service
 from app.services import rmm_recovery_keys
 from app.services.rmm_scripts import RunRequestError
 
+from . import vault_access
 from .inventory_routes import _company_agent
 from .routes import _assets_routes, _context
 
@@ -67,28 +68,10 @@ class RecoveryKey(BaseModel):
     key: str = Field(description="The 48-digit BitLocker recovery key.")
 
 
-def _no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = "no-store, private"
-    response.headers["Pragma"] = "no-cache"
-
-
-async def _can_view(user: dict, company_id: int) -> bool:
-    try:
-        await vault_routes._authorize(user, company_id, write=True)
-    except HTTPException:
-        return False
-    return True
-
-
 async def _reveal(request: Request, user: dict, company_id: int, key_id: int) -> dict[str, Any]:
     """Check permission, read the key and record who saw it."""
 
-    await vault_routes._authorize(user, company_id, write=True)
-    vault_routes._deny_impersonation(request)
-    allowed, retry_after = await _view_limiter.check(str(user["id"]))
-    if not allowed:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "You've viewed a lot of recovery keys. Try again in a few minutes.",
-                            headers={"Retry-After": str(int(retry_after or 60))})
+    await vault_access.require_view(request, user, company_id, _view_limiter)
     key = await rmm_recovery_keys.reveal(company_id, key_id, user_id=int(user["id"]))
     if key is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Recovery key not found")
@@ -109,7 +92,7 @@ async def recovery_keys_page(request: Request):
     user, company, company_id, can_run = context
     return await _assets_routes()._main()._render_template(
         "rmm/recovery_keys.html", request, user,
-        extra={"title": "Recovery keys", "company": company, "can_view": await _can_view(user, company_id),
+        extra={"title": "Recovery keys", "company": company, "can_view": await vault_access.can_view(user, company_id),
                "can_run": can_run, "report": await rmm_recovery_keys.company_report(company_id)},
     )
 
@@ -154,7 +137,7 @@ async def show_key(key_id: int, request: Request):
         "rmm/recovery_key.html", request, user,
         extra={"title": "Recovery key", "company": company, "key": await _reveal(request, user, company_id, key_id)},
     )
-    _no_store(response)
+    vault_access.no_store(response)
     return response
 
 
@@ -162,7 +145,7 @@ async def show_key(key_id: int, request: Request):
 async def reveal_key_api(key_id: int, request: Request, response: Response) -> RecoveryKey:
     user, _company, company_id, _can_run = await _context(request, api=True)
     key = await _reveal(request, user, company_id, key_id)
-    _no_store(response)
+    vault_access.no_store(response)
     return RecoveryKey.model_validate({name: key[name] for name in RecoveryKey.model_fields})
 
 
@@ -175,7 +158,7 @@ async def asset_recovery_keys_context(user: dict, company_id: int, asset_id: int
     section = await rmm_recovery_keys.for_device(agent, company_id)
     if section is None:
         return None
-    return {**section, "can_view": await _can_view(user, company_id),
+    return {**section, "can_view": await vault_access.can_view(user, company_id),
             "can_run": can_run and section["active"] and agent.get("status") == "active"}
 
 
