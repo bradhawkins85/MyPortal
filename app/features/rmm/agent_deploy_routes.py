@@ -9,6 +9,7 @@ Technician side (``menu.rmm_scripts`` with write access, current company):
 
 Tray side (the tray device's ``Authorization: Bearer`` token):
 
+* ``GET /api/rmm/agent/version`` which agent version the device should run
 * ``GET /api/rmm/agent/package`` the agent build for ``?os=&arch=``: version,
   SHA-256 and size
 * ``GET /api/rmm/agent/package/download`` the build itself
@@ -92,7 +93,7 @@ async def repair_agent(asset_id: int, request: Request):
     return {**result, "message": messages[result["status"]]}
 
 
-@router.post("/api/rmm/assets/{asset_id:int}/agent-upgrade", summary="Upgrade a device's agents to the latest release")
+@router.post("/api/rmm/assets/{asset_id:int}/agent-upgrade", summary="Upgrade a device's agents to their latest versions")
 async def upgrade_agent(asset_id: int, request: Request):
     user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
     asset = await assets_repo.get_asset_by_id(asset_id)
@@ -103,25 +104,28 @@ async def upgrade_agent(asset_id: int, request: Request):
     except deploy.AgentDeployError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     latest = result["latest_version"]
+    rmm_version = result["rmm_version"]
     if result["command_id"]:
         await audit_service.record(
             action="rmm.agent.upgrade", request=request, user_id=user.get("id"),
             entity_type="asset", entity_id=asset_id,
             metadata={"company_id": company_id, "command_id": result["command_id"], "status": result["status"],
-                      "latest_version": latest},
+                      "latest_version": latest, "rmm_version": rmm_version},
         )
     if result["status"] == "updating_tray":
         message = (
-            f"Sent to the device. Its tray app is updating to {latest} and then upgrades the RMM agent to match."
+            f"Sent to the device. Its tray app is updating to {latest}."
             if result.get("delivered")
-            else f"Upgrade to {latest} queued until the device's tray app connects."
+            else f"Tray app upgrade to {latest} queued until the device connects."
         )
+        if rmm_version:
+            message += f" The RMM agent upgrade to {rmm_version} follows."
     else:
         message = {
-            "current": f"The agents on this device are already on the latest release ({latest}).",
+            "current": f"The agents on this device are already up to date (tray app {latest}).",
             "already_queued": "An upgrade is already queued for this device; it is sent when the tray app reconnects.",
-            "sent": f"Sent to the device. Its tray app is upgrading the RMM agent to {latest}.",
-            "queued": f"RMM agent upgrade to {latest} queued until the device's tray app connects.",
+            "sent": f"Sent to the device. Its tray app is upgrading the RMM agent to {rmm_version}.",
+            "queued": f"RMM agent upgrade to {rmm_version} queued until the device's tray app connects.",
         }[result["status"]]
     return {**result, "message": message}
 
@@ -154,6 +158,20 @@ async def _package(os_name: str, arch: str, version: str | None = None) -> dict:
     if not package:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No RMM agent build for this platform yet")
     return package
+
+
+@router.get("/api/rmm/agent/version", summary="The RMM agent version a tray device should run")
+async def agent_version(
+    os: str = Query(max_length=16),
+    arch: str = Query(max_length=16),
+    tray_device: dict = Depends(get_current_tray_device),
+):
+    """``version`` is published for this device: an older agent updates to it.
+
+    ``install_version`` is for a new install or a repair. Either is empty when
+    there is nothing to offer.
+    """
+    return await deploy.offered_versions(tray_device, *_platform(os, arch))
 
 
 @router.get("/api/rmm/agent/package", summary="The RMM agent build for a tray device's platform")

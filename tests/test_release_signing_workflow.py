@@ -33,7 +33,8 @@ def test_starts_only_when_asked():
 
 
 def test_signs_every_asset_the_agents_install():
-    assets = _workflow()["env"]["ASSETS"].split()
+    env = _workflow()["env"]
+    assets = [*env["TRAY_ASSETS"].split(), *env["RMM_ASSETS"].split()]
     assert {"myportal-tray.msi", "myportal-tray.pkg", "myportal-tray-linux.tar.gz"} <= set(assets)
     for os_name in ("windows", "darwin", "linux"):
         for arch in ("amd64", "arm64"):

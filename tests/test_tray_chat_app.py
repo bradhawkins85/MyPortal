@@ -127,7 +127,7 @@ def test_release_publishes_and_signs_the_chat_app():
     assert ASSET in steps[-1]["with"]["files"]
 
     signing = yaml.safe_load(Path(".github/workflows/sign-release.yml").read_text(encoding="utf-8"))
-    assert {ASSET, *MAC_ASSETS} <= set(signing["env"]["ASSETS"].split())
+    assert {ASSET, *MAC_ASSETS} <= set(signing["env"]["TRAY_ASSETS"].split())
 
     mac = yaml.safe_load(Path(".github/workflows/build-macos-installer.yml").read_text(encoding="utf-8"))
     published = mac["jobs"]["build-macos-installer"]["steps"][-1]["with"]["files"]

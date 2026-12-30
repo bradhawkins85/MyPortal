@@ -706,8 +706,7 @@ scripts' output.
 
 When a change to the tray app is merged into `main`, the **Release** workflow
 (`.github/workflows/release.yml`) tests it, publishes the next patch version as
-a GitHub release, builds every installer and the RMM agent, and then starts
-**Sign release**. Changes only to documentation, Go tests or the Windows build
+a GitHub release, builds every installer, and then starts **Sign release**. Changes only to documentation, Go tests or the Windows build
 server's scripts are not released.
 
 Two steps are left for a maintainer: approve the **Sign release** run, then
@@ -718,26 +717,47 @@ keeps offering the newest release that has them, so devices have nothing to
 download, company installers are not rebuilt and there is nothing to sign. The
 tray app's version can therefore be lower than MyPortal's.
 
-- The RMM agent is released together with the tray app, because the tray app
-  keeps it at its own version. A change to only the RMM agent goes out with the
-  next release, as a new version of both.
+- The RMM agent is built only when it has changed, and keeps its own version. A
+  change to only the RMM agent waits for the next release, or start **Release**
+  from the Actions tab to ship it without a new tray app. See [RMM agent
+  versions](#rmm-agent-versions-get-apirmmagentversion).
 - If a build fails, use **Re-run failed jobs** on the run. The release is
   kept, and signing starts once the builds pass.
 - If a run was cancelled before it published anything, start **Release** from
   the Actions tab. It does nothing when nothing has changed.
 - To release the tray app again without a change to it, for example after
   renewing the code-signing certificate, start **Release** with *Release a new
-  tray app and RMM agent even if they have not changed* ticked.
+  tray app even if it has not changed* ticked. The RMM agent has the same
+  option.
 - For a new minor or major version, publish the release by hand. The builds
-  start on their own, for the tray app only if it changed, and later releases
+  start on their own, for each agent only if it changed, and later releases
   count on from that version.
+
+### RMM agent versions (`GET /api/rmm/agent/version`)
+
+The RMM agent has its own version. Updating the tray app does not change it, and
+a new RMM agent does not need a new tray app.
+
+Super admins publish it under **RMM agent** on the **Tray > Versions** page, from
+the signed builds on this server, to every device or a share of them first
+(*Rollout %*). At startup and every two hours the tray service asks which version
+is published for the device:
+
+- An older agent is updated to it. An agent is never moved to an older version.
+- Until a version is published, installed agents stay on the version they have.
+- New installs and repairs use the published version or, when there is none, the
+  newest signed build on this server. A repair keeps an agent that is already
+  newer on its own version.
+
+Tray apps released before the RMM agent had its own version keep the agent at
+the tray app's version. Update the tray app on those devices first.
 
 ### Release signing
 
 Every release asset the tray app installs (the tray MSI, pkg and Linux
 tarball, the Windows and macOS chat apps, and the six RMM agent builds) is signed by the **Sign release**
 workflow (`.github/workflows/sign-release.yml`). **Release** starts it once
-every tray and RMM agent build has uploaded its files, and it asks a
+every build of the release has uploaded its files, and it asks a
 maintainer to approve the
 `release-signing` environment, which holds the Ed25519 private key as the
 `RELEASE_SIGNING_KEY` secret. It uploads an `<asset>.sig` file next to each
@@ -756,7 +776,7 @@ older release.
 
 What this means in practice:
 
-- Approve the **Sign release** run for each tray release. Devices do not update
+- Approve the **Sign release** run for each tray or RMM agent release. Devices do not update
   to a release until its signatures are uploaded, and the **Update tray icon
   installer** scheduled task picks them up on its next run (run it from
   **Scheduled tasks** to do it straight away). The **Installers on this

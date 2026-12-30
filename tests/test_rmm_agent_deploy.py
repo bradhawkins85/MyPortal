@@ -13,6 +13,18 @@ from tests.test_rmm_scripts import _enrol, _environment, anyio_backend, sqlite_d
 BINARY = b"MZ fake agent"
 
 
+def _cache_release(storage, version, *, signed=True, platforms=(("windows", "amd64"),)):
+    """An agent release kept on this server, as the scheduled download leaves it."""
+    for os_name, arch in platforms:
+        name = deploy.file_name(os_name, arch)
+        (storage / version).mkdir(exist_ok=True)
+        (storage / version / name).write_bytes(BINARY)
+        metadata = {"sha256": hashlib.sha256(BINARY).hexdigest(), "version": version}
+        if signed:
+            metadata["signature"] = "c2ln"
+        (storage / version / f"{name}.json").write_text(json.dumps(metadata))
+
+
 @pytest.fixture
 def storage(tmp_path, monkeypatch):
     monkeypatch.setattr(deploy, "_STORAGE_DIR", tmp_path)
@@ -641,25 +653,127 @@ async def test_upgrade_uses_the_newer_cached_release(sqlite_db, storage, sent, m
     await sqlite_db.execute("INSERT INTO tray_versions (version, download_url) VALUES ('1.2.0', 'https://x/a.msi')")
     monkeypatch.setattr(deploy.tray_installer, "get_cached_latest_release_info", lambda: {"version": "v1.4.0"})
     await _device(sqlite_db, asset_id=10, version="1.2.0")
-    assert await deploy.latest_agent_version("windows") == (1, 4, 0)
+    assert await deploy.latest_tray_version("windows") == (1, 4, 0)
     result = await deploy.upgrade_asset(10, company_id=1, user_id=9)
     assert result["status"] == "updating_tray" and result["latest_version"] == "1.4.0"
 
 
 @pytest.mark.anyio
-async def test_upgrade_reinstalls_a_lagging_rmm_agent(sqlite_db, storage, sent, no_cached_release):
+async def test_upgrade_reinstalls_a_lagging_rmm_agent_at_its_own_version(
+    sqlite_db, storage, sent, no_cached_release
+):
+    messages, live = sent
+    live["on"] = True
     _cache(storage)
+    _cache_release(storage, "1.4.0")
+    _cache_release(storage, "1.5.0", signed=False)
     await sqlite_db.execute("INSERT INTO tray_versions (version, download_url) VALUES ('1.3.0', 'https://x/a.msi')")
     await _device(sqlite_db, asset_id=10, version="1.3.0")
     await _enrol(sqlite_db, tray_id=5, asset_id=10)
     await sqlite_db.execute("UPDATE rmm_agents SET agent_version = '1.2.0'")
 
     result = await deploy.upgrade_asset(10, company_id=1, user_id=9)
-    assert result["status"] == "queued" and result["command_id"]
-    rows = await _commands(sqlite_db)
-    assert [row["command"] for row in rows] == ["install_rmm_agent"]
+    assert result["status"] == "sent" and result["rmm_version"] == "1.4.0"
+    assert messages == [
+        ("uid-5", {"type": "install_rmm_agent", "command_id": result["command_id"], "version": "1.4.0"})
+    ]
     history = await deploy.asset_install_history(10)
     assert history[0]["source"] == "upgrade" and history[0]["source_label"] == "Technician upgrade"
+
+
+@pytest.mark.anyio
+async def test_upgrade_of_both_agents_installs_the_rmm_agent_after_the_tray_app(
+    sqlite_db, storage, sent, no_cached_release
+):
+    from app.services import tray as tray_service
+
+    messages, live = sent
+    live["on"] = True
+    _cache(storage)
+    _cache_release(storage, "1.4.0")
+    await sqlite_db.execute("INSERT INTO tray_versions (version, download_url) VALUES ('1.3.0', 'https://x/a.msi')")
+    device = await _device(sqlite_db, asset_id=10, version="1.2.0")
+    await _enrol(sqlite_db, tray_id=5, asset_id=10)
+    await sqlite_db.execute("UPDATE rmm_agents SET agent_version = '1.2.0'")
+
+    result = await deploy.upgrade_asset(10, company_id=1, user_id=9)
+    assert result["status"] == "updating_tray" and result["rmm_version"] == "1.4.0"
+    assert [payload["type"] for _uid, payload in messages] == ["update"]
+    # Reconnecting before the update finished does not start the install.
+    messages.clear()
+    await tray_service.deliver_queued_commands(device)
+    assert messages == []
+    await sqlite_db.execute("UPDATE tray_devices SET agent_version = 'v1.3.0' WHERE id = 5")
+    await tray_service.deliver_queued_commands(device)
+    assert [(p["type"], p["version"]) for _uid, p in messages] == [("install_rmm_agent", "1.4.0")]
+
+
+@pytest.mark.anyio
+async def test_a_newer_tray_app_does_not_make_the_rmm_agent_outdated(sqlite_db, storage, sent, no_cached_release):
+    _cache_release(storage, "1.2.0")
+    await sqlite_db.execute("INSERT INTO tray_versions (version, download_url) VALUES ('1.3.0', 'https://x/a.msi')")
+    await _device(sqlite_db, asset_id=10, version="1.3.0")
+    await _enrol(sqlite_db, tray_id=5, asset_id=10)
+    await sqlite_db.execute("UPDATE rmm_agents SET agent_version = '1.2.0'")
+    assert (await deploy.upgrade_asset(10, company_id=1, user_id=9))["status"] == "current"
+
+
+@pytest.mark.anyio
+async def test_installed_agents_are_only_offered_a_published_version(sqlite_db, storage):
+    device = await _device(sqlite_db)
+    assert await deploy.offered_versions(device, "windows", "amd64") == {"version": "", "install_version": ""}
+    _cache_release(storage, "1.4.0")
+    _cache_release(storage, "1.10.0")
+    _cache_release(storage, "1.11.0", signed=False)
+    # New installs do not wait for a version to be published.
+    assert await deploy.offered_versions(device, "windows", "amd64") == {"version": "", "install_version": "1.10.0"}
+    await deploy.publish_version("v1.4.0", rollout_percent=100, user_id=9)
+    assert await deploy.offered_versions(device, "windows", "amd64") == {
+        "version": "1.4.0", "install_version": "1.4.0"
+    }
+
+
+@pytest.mark.anyio
+async def test_a_staged_agent_version_reaches_only_its_share_of_devices(sqlite_db, storage, monkeypatch):
+    device = await _device(sqlite_db)
+    _cache_release(storage, "1.3.0")
+    _cache_release(storage, "1.4.0")
+    await deploy.publish_version("1.3.0", rollout_percent=100, user_id=9)
+    await deploy.publish_version("1.4.0", rollout_percent=10, user_id=9)
+    monkeypatch.setattr(deploy.tray_service, "rollout_bucket", lambda _uid: 9)
+    assert (await deploy.offered_versions(device, "windows", "amd64"))["version"] == "1.4.0"
+    monkeypatch.setattr(deploy.tray_service, "rollout_bucket", lambda _uid: 10)
+    assert (await deploy.offered_versions(device, "windows", "amd64"))["version"] == "1.3.0"
+    newest = (await deploy.deploy_repo.list_agent_versions())[0]
+    await deploy.deploy_repo.set_agent_version_rollout(newest["id"], 11)
+    assert (await deploy.offered_versions(device, "windows", "amd64"))["version"] == "1.4.0"
+
+
+@pytest.mark.anyio
+async def test_only_a_signed_build_on_this_server_can_be_published(sqlite_db, storage):
+    _cache_release(storage, "1.4.0", signed=False)
+    for version, reason in (("latest", "such as"), ("../1.2.3", "such as"), ("1.3.0", "not on this server"),
+                            ("1.4.0", "not signed")):
+        with pytest.raises(deploy.AgentDeployError, match=reason):
+            await deploy.publish_version(version, rollout_percent=100, user_id=9)
+    assert await deploy.deploy_repo.list_agent_versions() == []
+    assert deploy.server_agent_builds() == [{"version": "1.4.0", "platforms": 1, "signed": False}]
+
+
+@pytest.mark.anyio
+async def test_version_route_checks_the_platform(sqlite_db, storage):
+    from fastapi import HTTPException
+
+    from app.features.rmm import agent_deploy_routes as routes
+
+    device = await _device(sqlite_db)
+    _cache_release(storage, "1.4.0")
+    assert await routes.agent_version(os="Windows", arch="amd64", tray_device=device) == {
+        "version": "", "install_version": "1.4.0"
+    }
+    with pytest.raises(HTTPException) as exc:
+        await routes.agent_version(os="plan9", arch="amd64", tray_device=device)
+    assert exc.value.status_code == 400
 
 
 @pytest.mark.anyio
@@ -669,7 +783,7 @@ async def test_upgrade_leaves_current_agents_alone(sqlite_db, storage, sent, no_
     await _enrol(sqlite_db, tray_id=5, asset_id=10)
     await sqlite_db.execute("UPDATE rmm_agents SET agent_version = '1.3.0'")
     assert await deploy.upgrade_asset(10, company_id=1, user_id=9) == {
-        "status": "current", "command_id": None, "latest_version": "1.3.0"
+        "status": "current", "command_id": None, "latest_version": "1.3.0", "rmm_version": None
     }
     assert await _commands(sqlite_db) == []
 

@@ -178,22 +178,26 @@ A release builds only what changed since that part was last released. The
 | Part | Changed when | Built |
 | --- | --- | --- |
 | Portal | anything outside `tray/` and `rmm/` that the portal runs | Docker image, marked as the latest release |
-| Tray app and RMM agent | `tray/` or `rmm/`, except `*.md`, `*_test.go` and `tray/build-agent/` | installers and RMM agent, then signing |
+| Tray app | `tray/`, except `*.md`, `*_test.go` and `tray/build-agent/` | installers and chat apps, then signing |
+| RMM agent | `rmm/`, except `*.md` and `*_test.go` | the RMM agent, then signing |
 
-Versions are shared, so the tray app stays on its version while the portal
-moves on. The two agents are one part because the tray app only installs the
-RMM agent published under its own version.
+Release numbers are shared, so each part stays on the version it was last
+released with while the others move on. Never make one part expect another at
+its own version: the tray app asks MyPortal which RMM agent to install
+(`GET /api/rmm/agent/version`).
 
 - **Portal changes** are released by running **Release** from the Actions tab,
   when the user asks. Devices are not offered an update.
 - **Tray changes** are released automatically when they reach `main`, because
-  devices can only update to a published release. Changes only to `rmm/` go out
-  with the next release.
+  devices can only update to a published release.
+- **RMM agent changes** go out with the next release, or on their own by
+  running **Release** when the user asks. The tray app is not released for
+  them.
 - **Do not publish a tray release yourself**; that would release twice. There
   is no version file to edit: the tag is the version.
 - **Say so in the pull request**: when it changes the tray app, note in the
-  description that merging it releases a new tray version. Portal changes
-  waiting on `main` go out in the same release.
+  description that merging it releases a new tray version. Portal and RMM
+  agent changes waiting on `main` go out in the same release.
 - **Follow through** after merging a tray change: stay with the pull request
   until the *Release* run finishes, and check that it published a version and
   that every build passed. If a build failed for a passing reason, use *Re-run
@@ -202,9 +206,10 @@ RMM agent published under its own version.
 - **Catch up**: at the start of any tray work, check that the last *Release*
   run succeeded. If it left a tray change unreleased, run the workflow by hand
   from `main`; it does nothing when there is nothing to release.
-- **Hand over**: tell the user the tray version and the two steps that stay
-  with them: approving the **Sign release** run, then publishing the version
-  under **Tray > Versions**. Never approve the signing run on their behalf.
+- **Hand over**: tell the user the tray and RMM agent versions released and the
+  two steps that stay with them: approving the **Sign release** run, then
+  publishing each under **Tray > Versions**, where the RMM agent has its own
+  list. Never approve the signing run on their behalf.
 - **Minor or major versions** are published by hand, and only when the user
   asks. Later releases count on from them. They also build only what changed,
   and always a Docker image.

@@ -92,11 +92,50 @@ async def get_install_command(command_id: int, device_id: int) -> dict[str, Any]
     )
 
 
+async def set_command_payload(command_id: int, payload_json: str) -> None:
+    await db.execute("UPDATE tray_command_log SET payload_json = %s WHERE id = %s", (payload_json, command_id))
+
+
 async def set_command_status(command_id: int, status: str, *, error: str | None = None) -> None:
     await db.execute(
         "UPDATE tray_command_log SET status = %s, error = %s, delivered_at = COALESCE(delivered_at, %s) "
         "WHERE id = %s",
         (status, error, _utcnow(), command_id),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Published agent versions (migration 696)
+# --------------------------------------------------------------------------- #
+
+
+async def publish_agent_version(version: str, *, rollout_percent: int, user_id: int | None) -> int:
+    last_id = await db.execute_returning_lastrowid(
+        "INSERT INTO rmm_agent_versions (version, rollout_percent, published_by_user_id, published_at) "
+        "VALUES (%s, %s, %s, %s)",
+        (version, rollout_percent, user_id, _utcnow()),
+    )
+    return int(last_id or 0)
+
+
+async def list_agent_versions(limit: int = 20) -> list[dict[str, Any]]:
+    """Published agent versions, newest first."""
+
+    rows = await db.fetch_all("SELECT * FROM rmm_agent_versions ORDER BY id DESC LIMIT %s", (limit,))
+    return [dict(row) for row in rows or []]
+
+
+async def published_agent_version(*, rollout_above: int = 0) -> dict[str, Any] | None:
+    """The newest published version offered to more than ``rollout_above`` percent of devices."""
+
+    return await db.fetch_one(
+        "SELECT * FROM rmm_agent_versions WHERE rollout_percent > %s ORDER BY id DESC LIMIT 1", (rollout_above,)
+    )
+
+
+async def set_agent_version_rollout(version_id: int, rollout_percent: int) -> None:
+    await db.execute(
+        "UPDATE rmm_agent_versions SET rollout_percent = %s WHERE id = %s", (rollout_percent, version_id)
     )
 
 

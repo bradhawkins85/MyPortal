@@ -3,12 +3,12 @@
   <header class="ce-section__header">
     <div class="ce-section__heading">
       <h2 class="card__title" id="tray-versions-title">Installer versions</h2>
-      <p class="card__subtitle">Versions offered to tray apps by the auto-update check (<code>GET /api/tray/version</code>). The newest enabled entry wins for each platform. Use <strong>Rollout %</strong> to stage a release: each device is placed in a fixed group from its device UID, and only devices inside the percentage update until you widen it.</p>
+      <p class="card__subtitle">Versions offered to tray apps by the auto-update check (<code>GET /api/tray/version</code>). The newest enabled entry wins for each platform. Use <strong>Rollout %</strong> to stage a release: each device is placed in a fixed group from its device UID, and only devices inside the percentage update until you widen it. The RMM agent's versions are further down.</p>
     </div>
   </header>
   <div class="ce-section__body">
     <div class="ce-subsection" aria-labelledby="tray-version-new-title">
-      <h3 id="tray-version-new-title">Publish a version</h3>
+      <h3 id="tray-version-new-title">Publish a tray app version</h3>
       <form method="post" action="/admin/tray/versions" class="form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
         <div class="ce-form-grid">
@@ -85,7 +85,7 @@
     {% endif %}
 
     <div class="ce-subsection" aria-labelledby="tray-version-list-title">
-      <h3 id="tray-version-list-title">Published versions</h3>
+      <h3 id="tray-version-list-title">Published tray app versions</h3>
       {% if ver.versions %}
         <div class="table-wrapper">
         <table class="data-table">
@@ -125,6 +125,81 @@
         </div>
       {% else %}
         <p class="text-muted">No versions published yet. Publish one above, or publish an installer cached on this server.</p>
+      {% endif %}
+    </div>
+
+    <div class="ce-subsection" aria-labelledby="rmm-version-title">
+      <h3 id="rmm-version-title">RMM agent</h3>
+      <p class="form-help">The RMM agent has its own version. Publishing one updates the RMM agent on devices that already have an older one and leaves the tray app alone. Devices never move to an older version. New installs and repairs use the published version or, until you publish one, the newest signed build on this server.</p>
+      {% if ver.rmm_builds %}
+        <div class="table-wrapper">
+        <table class="data-table">
+          <caption class="visually-hidden">RMM agent builds cached on this server</caption>
+          <thead>
+            <tr><th scope="col">Version</th><th scope="col">Platforms</th><th scope="col">Signature</th><th scope="col" class="data-table__col--actions">Actions</th></tr>
+          </thead>
+          <tbody>
+            {% for build in ver.rmm_builds %}
+              <tr>
+                <td><strong>{{ build.version }}</strong></td>
+                <td>{{ build.platforms }}</td>
+                <td>
+                  {% if build.signed %}
+                    <span class="status status--success">Signed</span>
+                  {% else %}
+                    <span class="status status--warning" title="Approve the Sign release run on GitHub; the next installer download picks the signature up.">Not signed yet</span>
+                  {% endif %}
+                </td>
+                <td class="data-table__col--actions">
+                  {% if build.signed %}
+                  <form method="post" action="/admin/tray/rmm-versions" class="inline-form tray-rollout-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                    <input type="hidden" name="version" value="{{ build.version }}" />
+                    <label for="rmm-publish-{{ loop.index }}">Rollout %</label>
+                    <input id="rmm-publish-{{ loop.index }}" type="number" name="rollout_percent" value="100" min="1" max="100" class="form-input form-input--sm" aria-label="Rollout % for RMM agent {{ build.version }}" />
+                    <button type="submit" class="button button--ghost button--small" aria-label="Publish RMM agent {{ build.version }}">Publish</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      {% else %}
+        <p class="text-muted">No RMM agent builds on this server yet. The <strong>Update tray icon installer</strong> scheduled task downloads them.</p>
+      {% endif %}
+    </div>
+
+    <div class="ce-subsection" aria-labelledby="rmm-version-list-title">
+      <h3 id="rmm-version-list-title">Published RMM agent versions</h3>
+      {% if ver.rmm_versions %}
+        <div class="table-wrapper">
+        <table class="data-table">
+          <caption class="visually-hidden">Published RMM agent versions</caption>
+          <thead><tr><th scope="col">Version</th><th scope="col">Rollout</th><th scope="col">Published</th></tr></thead>
+          <tbody>
+            {% for v in ver.rmm_versions %}
+              <tr>
+                <td><strong>{{ v.version }}</strong></td>
+                <td>
+                  <strong>{{ v.rollout_percent }}%</strong> eligible
+                  {% if v.rollout_percent < 100 %}
+                  <form method="post" action="/admin/tray/rmm-versions/{{ v.id }}/rollout" class="inline-form tray-rollout-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                    <input id="rmm-rollout-{{ v.id }}" type="number" name="rollout_percent" value="{{ v.rollout_percent }}" min="1" max="100" class="form-input form-input--sm" aria-label="Rollout percentage for RMM agent {{ v.version }}" />
+                    <button type="submit" class="button button--ghost button--small">Update</button>
+                  </form>
+                  {% endif %}
+                </td>
+                <td><span data-utc="{{ v.published_at }}">{{ v.published_at }}</span></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      {% else %}
+        <p class="text-muted">No RMM agent version published yet, so installed agents stay on the version they have.</p>
       {% endif %}
     </div>
   </div>

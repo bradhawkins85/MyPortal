@@ -895,14 +895,17 @@ bring it back to optimal performance. It needs RMM scripts write access, like **
 ### Upgrading an asset's agent
 
 Choose **Upgrade agent** under **Agent maintenance** in an asset's Actions menu (on the asset
-page or the Assets list). MyPortal compares the device with the latest release: the newer of the
-version published under **Admin > Tray > Versions** and the tray release cached on the server.
+page or the Assets list). MyPortal compares each agent with its own latest version: the newer of the
+version published under **Admin > Tray > Versions** and the signed build on the server.
 
-- When the tray app is behind, it is sent an update. After restarting it upgrades the RMM agent to
-  its own version.
-- When the tray app is current but the RMM agent is behind, the RMM agent is reinstalled at the
-  tray app's version, the same way as a repair.
+- When the tray app is behind, it is sent an update. An RMM agent that is also behind is upgraded
+  once the updated tray app reconnects.
+- When only the RMM agent is behind, it is reinstalled at its latest version, the same way as a
+  repair.
 - When both are current, nothing is sent and MyPortal says so.
+
+To update the RMM agent on every device, publish its version instead: see *RMM agent versions* in
+[Tray App](../getting-started/Tray%20App.md).
 
 Offline devices collect the queued upgrade when their tray app reconnects. Upgrades appear in the
 audit trail, and RMM agent reinstalls also appear in the asset's install history.
@@ -916,22 +919,19 @@ An active MyPortal tray registration on Windows or macOS and RMM Scripts write
 access are required. Offline devices collect the queued repair when their tray
 app reconnects. Repair attempts appear in the asset's install history and audit trail.
 
-The tray downloads the RMM release matching its own version and checks its SHA-256
-before replacing anything. It reinstalls the service, refreshes enrolment using the
+The tray downloads the published RMM agent version (or, when none is published, the newest
+signed build on the server), or keeps the installed version when that is newer. It checks the
+build's signature and SHA-256 before replacing anything. It reinstalls the service, refreshes enrolment using the
 tray's token, and checks that the service is running and an authenticated check-in
 reaches MyPortal. A failed repair reports the error; when an old binary exists,
 the installer restores it and attempts to restart its service.
 
-Tray restarts, including those after updates, check the RMM version immediately
-and retry every 30 minutes. Previously enrolled agents whose binary has disappeared
-are restored from the matching release. Devices without saved RMM enrolment remain
+Tray restarts, including those after updates, check the published RMM
+agent version immediately, and then every two hours. Previously enrolled agents whose binary has disappeared
+are restored. Devices without saved RMM enrolment remain
 subject to the company's automatic deployment setting or a manual push.
 
-Deploy the portal change together with tray and RMM builds from the same release.
-The new tray build provides refreshed enrolment and verification; the matching RMM
-build provides the `verify` command. Older tray builds perform their existing install
-behavior until updated. Publish matching RMM assets and checksums alongside the tray
-installers; unavailable or mismatched releases are rejected and retried.
+Older tray builds install the RMM agent at their own version until they are updated.
 
 ### Uninstalling the agents
 

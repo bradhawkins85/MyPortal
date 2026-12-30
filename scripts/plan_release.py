@@ -4,15 +4,15 @@
 A release only carries the parts that changed since the last release that
 carried them:
 
-* ``app``    - the Docker image and ``myportal-docker.sh``
-* ``agents`` - the tray app and the RMM agent. They are one part because the
-  tray app only installs the RMM agent published under its own version.
+* ``app``  - the Docker image and ``myportal-docker.sh``
+* ``tray`` - the tray app's installers and chat apps
+* ``rmm``  - the RMM agent
 
 What a release carries is read from its uploaded files, so a release whose
 builds failed does not count and the next one builds that part again.
 
-Writes ``tag`` (empty when there is nothing to release), ``app`` and
-``agents`` to ``$GITHUB_OUTPUT``.
+Writes ``tag`` (empty when there is nothing to release), ``app``, ``tray`` and
+``rmm`` to ``$GITHUB_OUTPUT``.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import sys
 from typing import Any
 
 APP_ASSETS = {"myportal-docker.sh"}
-AGENT_ASSETS = {
+TRAY_ASSETS = {
     "myportal-tray.msi",
     "myportal-tray.pkg",
     "myportal-tray.dmg",
@@ -33,6 +33,8 @@ AGENT_ASSETS = {
     "myportal-tray-chat-windows.zip",
     "myportal-tray-chat-darwin-amd64.zip",
     "myportal-tray-chat-darwin-arm64.zip",
+}
+RMM_ASSETS = {
     "myportal-rmm-windows-amd64.exe",
     "myportal-rmm-windows-arm64.exe",
     "myportal-rmm-darwin-amd64",
@@ -43,13 +45,8 @@ AGENT_ASSETS = {
 
 # Git pathspecs. Documentation, Go tests and the Windows build server's scripts
 # are not part of what devices install.
-AGENT_PATHS = (
-    "tray",
-    "rmm",
-    ":(exclude)tray/build-agent",
-    ":(exclude)*.md",
-    ":(exclude)*_test.go",
-)
+TRAY_PATHS = ("tray", ":(exclude)tray/build-agent", ":(exclude)*.md", ":(exclude)*_test.go")
+RMM_PATHS = ("rmm", ":(exclude)*.md", ":(exclude)*_test.go")
 # Everything else is the portal, apart from files that alone are no reason to
 # upgrade one. They still ship with the next image.
 APP_PATHS = (
@@ -131,7 +128,6 @@ def main() -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
     published_tag = os.environ.get("PUBLISHED_TAG", "")
-    rebuild_agents = os.environ.get("REBUILD_AGENTS") == "true"
     if published_tag and not _TAG.fullmatch(published_tag):
         raise SystemExit("::error::The release's tag has characters the builds do not accept.")
 
@@ -139,29 +135,35 @@ def main() -> int:
     if not releases and not published_tag:
         raise SystemExit("::error::No vMAJOR.MINOR.PATCH release to count from. Publish the first one by hand.")
 
-    agents_in = last_carrying(releases, AGENT_ASSETS)
-    app_in = last_carrying(releases, APP_ASSETS)
-    agents = rebuild_agents or changed_since(agents_in, sha, AGENT_PATHS)
-    # A release published by hand becomes the one Docker hosts upgrade to, so
-    # it always needs an image.
-    app = bool(published_tag) or changed_since(app_in, sha, APP_PATHS)
-    # A merge only releases by itself for the tray app and RMM agent. Portal
-    # changes wait for that, or for someone to run the workflow.
-    wanted = agents or (app and os.environ.get("GITHUB_EVENT_NAME") != "push")
+    carried = {
+        "app": last_carrying(releases, APP_ASSETS),
+        "tray": last_carrying(releases, TRAY_ASSETS),
+        "rmm": last_carrying(releases, RMM_ASSETS),
+    }
+    build = {
+        # A release published by hand becomes the one Docker hosts upgrade to,
+        # so it always needs an image.
+        "app": bool(published_tag) or changed_since(carried["app"], sha, APP_PATHS),
+        "tray": os.environ.get("REBUILD_TRAY") == "true" or changed_since(carried["tray"], sha, TRAY_PATHS),
+        "rmm": os.environ.get("REBUILD_RMM") == "true" or changed_since(carried["rmm"], sha, RMM_PATHS),
+    }
+    # A merge only releases by itself for the tray app. The rest waits for
+    # that, or for someone to run the workflow.
+    wanted = build["tray"] if os.environ.get("GITHUB_EVENT_NAME") == "push" else any(build.values())
     tag = published_tag
     if not tag and wanted:
         tag = next_tag(releases[0]["tag_name"])
     if not tag:
-        app = agents = False
+        build = dict.fromkeys(build, False)
 
-    if tag:
-        print(f"::notice::{tag}: Docker image: {'build' if app else f'unchanged since {app_in}'}. "
-              f"Tray app and RMM agent: {'build' if agents else f'unchanged since {agents_in}'}.")
-    else:
-        print("::notice::Nothing to release: "
-              f"the tray app and RMM agent are unchanged since {agents_in}.")
+    names = {"app": "Docker image", "tray": "Tray app", "rmm": "RMM agent"}
+    plan = " ".join(
+        f"{names[part]}: {'build' if build[part] else f'last built for {carried[part]}'}." for part in build
+    )
+    print(f"::notice::{tag or 'Nothing to release'}. {plan}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"tag={tag}\napp={str(app).lower()}\nagents={str(agents).lower()}\n")
+        output.write(f"tag={tag}\n")
+        output.writelines(f"{part}={str(wanted).lower()}\n" for part, wanted in build.items())
     return 0
 
 

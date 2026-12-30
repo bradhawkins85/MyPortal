@@ -50,10 +50,16 @@ type fakeAPI struct {
 	packageCalls     int
 	requestedVersion string
 	unsigned         bool
+	offered          api.RMMAgentVersion
+	versionErr       error
 }
 
 func (f *fakeAPI) BaseURL() string   { return "https://portal.example.com" }
 func (f *fakeAPI) AuthToken() string { return f.token }
+
+func (f *fakeAPI) GetRMMAgentVersion(_ context.Context, _, _ string) (*api.RMMAgentVersion, error) {
+	return &f.offered, f.versionErr
+}
 
 func (f *fakeAPI) GetRMMAgentPackage(_ context.Context, goos, goarch string, version ...string) (*api.RMMAgentPackage, error) {
 	f.goos, f.goarch = goos, goarch
@@ -77,6 +83,11 @@ func (f *fakeAPI) DownloadRMMAgent(_ context.Context, _ string, w io.Writer) err
 		return f.downloadErr
 	}
 	return err
+}
+
+// published is what MyPortal answers for a device it publishes version to.
+func published(version string) api.RMMAgentVersion {
+	return api.RMMAgentVersion{Version: version, InstallVersion: version}
 }
 
 type call struct {
@@ -186,9 +197,9 @@ func TestInstallReportsTheAgentsOutputWhenEnrolmentFails(t *testing.T) {
 	}
 }
 
-func TestEnsureVersionSkipsMissingAndMatchingAgents(t *testing.T) {
-	in, calls := newInstaller(t, &fakeAPI{token: "t"}, "")
-	if changed, err := in.EnsureVersion(context.Background(), "1.2.3"); changed || err != nil || len(*calls) != 0 {
+func TestSyncSkipsMissingAndMatchingAgents(t *testing.T) {
+	in, calls := newInstaller(t, &fakeAPI{token: "t", offered: published("1.2.3")}, "")
+	if changed, err := in.Sync(context.Background()); changed || err != nil || len(*calls) != 0 {
 		t.Fatalf("missing agent: changed=%v err=%v calls=%v", changed, err, *calls)
 	}
 	if err := os.WriteFile(filepath.Join(in.Dir, binaryName()), []byte("old"), 0o755); err != nil {
@@ -200,19 +211,19 @@ func TestEnsureVersionSkipsMissingAndMatchingAgents(t *testing.T) {
 		}
 		return []byte("v1.2.3\n"), nil
 	}
-	if changed, err := in.EnsureVersion(context.Background(), "1.2.3"); changed || err != nil {
+	if changed, err := in.Sync(context.Background()); changed || err != nil {
 		t.Fatalf("matching agent: changed=%v err=%v", changed, err)
 	}
 }
 
-func TestEnsureVersionUpgradesOldAgentWithoutReenrolling(t *testing.T) {
+func TestSyncUpgradesOldAgentWithoutReenrolling(t *testing.T) {
 	body := []byte("new")
-	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t"}, "")
+	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t", offered: published("1.2.3")}, "")
 	final := filepath.Join(in.Dir, binaryName())
 	if err := os.WriteFile(final, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := in.EnsureVersion(context.Background(), "v1.2.3"); !changed || err != nil {
+	if changed, err := in.Sync(context.Background()); !changed || err != nil {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
 	if len(*calls) != 3 || (*calls)[0].args[0] != "version" || (*calls)[1].args[0] != "uninstall" || (*calls)[2].args[0] != "install" {
@@ -346,9 +357,9 @@ func TestCancelledGitHubAttemptDoesNotTryPortal(t *testing.T) {
 	}
 }
 
-func TestEnsureVersionUsesGitHubWhilePortalPackageFails(t *testing.T) {
+func TestSyncUsesGitHubWhilePortalPackageFails(t *testing.T) {
 	body := []byte("new GitHub agent")
-	portal := &fakeAPI{token: "t", packageErr: errors.New("rmm agent package: HTTP 400")}
+	portal := &fakeAPI{token: "t", offered: published("1.2.3"), packageErr: errors.New("rmm agent package: HTTP 400")}
 	in, calls := newInstaller(t, portal, "")
 	github := &fakeAPI{body: body, sha: digest(body)}
 	in.GitHub = github
@@ -356,7 +367,7 @@ func TestEnsureVersionUsesGitHubWhilePortalPackageFails(t *testing.T) {
 	if err := os.WriteFile(final, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := in.EnsureVersion(context.Background(), "v1.2.3")
+	changed, err := in.Sync(context.Background())
 	if err != nil || !changed || portal.packageCalls != 0 {
 		t.Fatalf("changed=%v err=%v portal calls=%d", changed, err, portal.packageCalls)
 	}
@@ -460,12 +471,12 @@ func TestRepairUsesDownloadedBinaryWhenOldExecutableIsBroken(t *testing.T) {
 	}
 }
 
-func TestEnsureVersionRestoresPreviouslyEnrolledMissingBinary(t *testing.T) {
+func TestSyncRestoresPreviouslyEnrolledMissingBinary(t *testing.T) {
 	body := []byte("new")
-	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t"}, "")
+	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t", offered: published("1.2.3")}, "")
 	in.StateFile = filepath.Join(in.Dir, "rmm-state.json")
 	_ = os.WriteFile(in.StateFile, []byte("saved enrolment"), 0o600)
-	changed, err := in.EnsureVersion(context.Background(), "1.2.3")
+	changed, err := in.Sync(context.Background())
 	if !changed || err != nil {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
@@ -474,11 +485,11 @@ func TestEnsureVersionRestoresPreviouslyEnrolledMissingBinary(t *testing.T) {
 	}
 }
 
-func TestEnsureVersionRepairsAnUnreadableExecutable(t *testing.T) {
+func TestSyncRepairsAnUnreadableExecutable(t *testing.T) {
 	body := []byte("new")
-	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t"}, "version")
+	in, calls := newInstaller(t, &fakeAPI{body: body, sha: digest(body), token: "t", offered: published("1.2.3")}, "version")
 	_ = os.WriteFile(filepath.Join(in.Dir, binaryName()), []byte("broken"), 0o755)
-	if changed, err := in.EnsureVersion(context.Background(), "1.2.3"); !changed || err != nil {
+	if changed, err := in.Sync(context.Background()); !changed || err != nil {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
 	if len(*calls) != 5 || (*calls)[2].args[0] != "enrol" || (*calls)[4].args[0] != "verify" {
@@ -494,5 +505,58 @@ func TestInstallRefusesABuildWithoutTheReleaseSignature(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("an unsigned build was run: %v", *calls)
+	}
+}
+
+func TestSyncLeavesAnAgentThatIsNotBehindAlone(t *testing.T) {
+	for name, f := range map[string]*fakeAPI{
+		"nothing published":     {token: "t", offered: api.RMMAgentVersion{InstallVersion: "9.9.9"}},
+		"older version offered": {token: "t", offered: published("0.0.9")},
+		"unreadable version":    {token: "t", offered: published("latest")},
+		"portal offline":        {token: "t", versionErr: errors.New("offline")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, calls := newInstaller(t, f, "")
+			_ = os.WriteFile(filepath.Join(in.Dir, binaryName()), []byte("agent"), 0o755)
+			changed, err := in.Sync(context.Background())
+			if changed || (err != nil) != (f.versionErr != nil) {
+				t.Fatalf("changed=%v err=%v", changed, err)
+			}
+			if f.packageCalls != 0 || len(*calls) != 1 {
+				t.Fatalf("downloads=%d calls=%+v", f.packageCalls, *calls)
+			}
+		})
+	}
+}
+
+func TestReinstallPicksTheVersion(t *testing.T) {
+	body := []byte("agent")
+	for _, tc := range []struct {
+		name, requested, installed, want string
+		offered                          api.RMMAgentVersion
+	}{
+		{name: "the one asked for", requested: "1.2.3", installed: "0.1.0", want: "1.2.3", offered: published("1.0.0")},
+		{name: "the one offered", want: "1.2.3", offered: published("1.2.3")},
+		{name: "an older portal's build", want: "1.2.3"},
+		{name: "never older than installed", requested: "1.0.0", installed: "1.2.3", want: "1.2.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeAPI{body: body, sha: digest(body), token: "t", offered: tc.offered}
+			in, _ := newInstaller(t, f, "")
+			if tc.installed != "" {
+				_ = os.WriteFile(filepath.Join(in.Dir, binaryName()), []byte("old"), 0o755)
+				run := in.Run
+				in.Run = func(ctx context.Context, path string, args, env []string) ([]byte, error) {
+					if args[0] == "version" {
+						return []byte(tc.installed + "\n"), nil
+					}
+					return run(ctx, path, args, env)
+				}
+			}
+			got, err := in.Reinstall(context.Background(), tc.requested)
+			if err != nil || got != tc.want || f.requestedVersion != tc.want {
+				t.Fatalf("Reinstall = %q, %v (requested %q)", got, err, f.requestedVersion)
+			}
+		})
 	}
 }

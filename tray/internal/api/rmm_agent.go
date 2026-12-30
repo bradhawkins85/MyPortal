@@ -26,6 +26,15 @@ type RMMAgentPackage struct {
 	Signature string `json:"signature,omitempty"`
 }
 
+// RMMAgentVersion mirrors GET /api/rmm/agent/version. Empty fields mean
+// MyPortal has no version to offer.
+type RMMAgentVersion struct {
+	// Version is published for this device: an older agent updates to it.
+	Version string `json:"version"`
+	// InstallVersion is for a new install or a repair.
+	InstallVersion string `json:"install_version"`
+}
+
 // BaseURL returns the MyPortal address the client talks to.
 func (c *Client) BaseURL() string {
 	return c.baseURL
@@ -36,6 +45,28 @@ func (c *Client) AuthToken() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.authToken
+}
+
+// GetRMMAgentVersion asks which RMM agent version this device should run. A
+// MyPortal that predates the question offers none.
+func (c *Client) GetRMMAgentVersion(ctx context.Context, goos, goarch string) (*RMMAgentVersion, error) {
+	query := url.Values{"os": {goos}, "arch": {goarch}}
+	resp, err := c.get(ctx, "/api/rmm/agent/version?"+query.Encode())
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return &RMMAgentVersion{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("rmm agent version: HTTP %d", resp.StatusCode)
+	}
+	var out RMMAgentVersion
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetRMMAgentPackage asks which RMM agent build to install on goos/goarch.

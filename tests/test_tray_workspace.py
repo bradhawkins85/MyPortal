@@ -304,6 +304,40 @@ def test_server_installers_show_whether_they_are_signed():
     assert "Not signed yet" in html
 
 
+def test_rmm_agent_versions_are_published_on_their_own():
+    html = _render(versions={
+        "versions": [], "server_installers": [],
+        "rmm_builds": [{"version": "1.4.0", "platforms": 6, "signed": True},
+                       {"version": "1.5.0", "platforms": 6, "signed": False}],
+        "rmm_versions": [{"id": 7, "version": "1.4.0", "rollout_percent": 25, "published_at": "2026-01-01"}],
+    })
+
+    # An unsigned build is listed but cannot be published.
+    assert html.count('action="/admin/tray/rmm-versions"') == 1
+    assert 'name="version" value="1.4.0"' in html and 'name="version" value="1.5.0"' not in html
+    assert 'action="/admin/tray/rmm-versions/7/rollout"' in html
+
+
+@pytest.mark.anyio
+async def test_publishing_an_rmm_agent_version(monkeypatch):
+    from app.services import rmm_agent_deploy
+
+    calls = _FlashCalls(monkeypatch)
+    monkeypatch.setattr(main, "_require_super_admin_page", AsyncMock(return_value=({"id": 3}, None)))
+    publish = AsyncMock(return_value="1.4.0")
+    monkeypatch.setattr(rmm_agent_deploy, "publish_version", publish)
+    request = SimpleNamespace(form=AsyncMock(return_value={"version": "1.4.0", "rollout_percent": "500"}))
+
+    response = await main.admin_rmm_agent_version_publish(request)
+    assert response.headers["location"] == "/admin/tray#versions"
+    publish.assert_awaited_once_with("1.4.0", rollout_percent=100, user_id=3)
+    assert calls.flash == ("RMM agent 1.4.0 published.", "success") and len(calls.audit) == 1
+
+    publish.side_effect = rmm_agent_deploy.AgentDeployError("not signed yet")
+    await main.admin_rmm_agent_version_publish(request)
+    assert calls.flash == ("not signed yet", "error") and len(calls.audit) == 1
+
+
 def test_header_menu_offers_bulk_installer_rebuilds():
     html = _render()
 
