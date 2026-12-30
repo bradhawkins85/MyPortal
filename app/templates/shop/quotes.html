@@ -108,6 +108,16 @@
               <td data-label="PO Number">{{ quote.po_number or '—' }}</td>
               <td data-label="Status">
                 <span class="badge {{ quote.status_badge }}">{{ quote.status_label }}</span>
+                {% if quote.response %}
+                  <div class="text-muted">
+                    {% if quote.response.name %}{{ quote.response.name }}, {% endif %}<span data-utc="{{ quote.response.responded_at.isoformat() }}Z"></span>
+                  </div>
+                  {% if quote.is_accepted %}
+                    <div class="text-muted">{% if quote.response.order_number %}Order {{ quote.response.order_number }}{% else %}Not ordered yet, check its ticket{% endif %}</div>
+                  {% elif quote.response.reason %}
+                    <div class="text-muted">“{{ quote.response.reason | truncate(160) }}”</div>
+                  {% endif %}
+                {% endif %}
               </td>
               <td data-label="Assigned To">{{ quote.assigned_user_email or '—' }}</td>
               <td data-label="Created" data-value="{{ quote.created_at_iso or '' }}">
@@ -136,7 +146,7 @@
                       <span class="visually-hidden">Toggle row actions menu</span>
                     </summary>
                     <ul class="header-title-menu__list" role="menu">
-                      {% if not quote.is_expired %}
+                      {% if not quote.is_expired and not quote.is_accepted %}
                         <li class="header-title-menu__item" role="none">
                           <form action="/quotes/load/{{ quote.quote_number }}" method="post" style="display: contents;">
                             {% include "partials/csrf.html" %}
@@ -261,8 +271,8 @@
       </button>
       <h2 class="modal__title" id="modal-link-title">Quote Link</h2>
       <div class="modal__body">
-        <p class="text-muted">Send this magic link to the customer so they can download a PDF copy of their quote without signing in.</p>
-        <label class="form-label" for="quote-link-url">Magic link</label>
+        <p class="text-muted">Send this link to the customer. They can view the quote, download the PDF, accept it, ask a question or decline, without signing in. Accepting needs a code we email to someone at their company.</p>
+        <label class="form-label" for="quote-link-url">Quote link</label>
         <input id="quote-link-url" class="form-input" type="url" readonly value="">
         <div class="form-actions">
           <button type="button" class="button" id="copy-quote-link-button">Copy link</button>

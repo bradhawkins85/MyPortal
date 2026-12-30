@@ -1,0 +1,11 @@
+<p>Hi {{ name }},</p>
+<p>Thanks, we've received your acceptance of quote {{ quote_number }}{% if company_name %} for {{ company_name }}{% endif %}. We'll be in touch about delivery.</p>
+<table role="presentation" cellpadding="4" cellspacing="0">
+  {% for item in items %}
+  <tr><td>{{ item.quantity }} × {{ item.product_name }}</td><td align="right">${{ "{:,.2f}".format(item.line_total) }}</td></tr>
+  {% endfor %}
+  {% if freight %}<tr><td>Freight (estimate)</td><td align="right">${{ "{:,.2f}".format(freight) }}</td></tr>{% endif %}
+  <tr><td><strong>Total</strong></td><td align="right"><strong>${{ "{:,.2f}".format(total) }}</strong></td></tr>
+</table>
+{% if po_number %}<p>Your PO number: {{ po_number }}</p>{% endif %}
+{% if quote_url %}<p>View or download the quote: <a href="{{ quote_url }}">{{ quote_url }}</a></p>{% endif %}

@@ -40,6 +40,7 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "administration/RAG Relationship Candidate Selection": ("pack:rag_index",),
     "administration/RMM Live Tools": ("pack:rmm",),
     "administration/RMM Scripts": ("pack:rmm",),
+    "administration/Quotes": ("pack:quotes",),
     "administration/Service Status Dashboard": ("pack:service_status",),
     "administration/Shop Category Nesting": ("pack:shop",),
     "administration/Shop Packages": ("pack:shop",),

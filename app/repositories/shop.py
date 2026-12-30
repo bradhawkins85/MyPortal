@@ -3012,6 +3012,7 @@ async def create_quote(
     po_number: str | None,
     expires_at: datetime,
     name: str | None = None,
+    unit_price: Decimal | None = None,
 ) -> int:
     async with db.acquire() as conn:
         async with conn.cursor(aiomysql.DictCursor) as cursor:
@@ -3027,8 +3028,9 @@ async def create_quote(
                     notes,
                     po_number,
                     expires_at,
-                    name
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    name,
+                    unit_price
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     user_id,
@@ -3041,6 +3043,7 @@ async def create_quote(
                     po_number,
                     expires_at,
                     name,
+                    unit_price,
                 ),
             )
             quote_id = int(cursor.lastrowid)
@@ -3203,6 +3206,9 @@ async def assign_quote(
 
 
 async def delete_quote(quote_number: str, company_id: int) -> None:
+    from app.repositories import quote_responses
+
+    await quote_responses.delete_for_quote(company_id, quote_number)
     await db.execute(
         "DELETE FROM shop_quotes WHERE quote_number = %s AND company_id = %s",
         (quote_number, company_id),
@@ -3231,7 +3237,11 @@ async def list_quote_items(quote_number: str, company_id: int) -> list[dict[str,
             p.width,
             p.height,
             p.item_size,
-            IF(c.is_vip = 1 AND p.vip_price IS NOT NULL, p.vip_price, p.price) AS price
+            p.vendor_sku,
+            COALESCE(
+                q.unit_price,
+                IF(c.is_vip = 1 AND p.vip_price IS NOT NULL, p.vip_price, p.price)
+            ) AS price
         FROM shop_quotes AS q
         INNER JOIN shop_products AS p ON p.id = q.product_id
         INNER JOIN companies AS c ON c.id = q.company_id

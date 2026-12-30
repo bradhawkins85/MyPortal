@@ -9,9 +9,9 @@ from starlette.responses import HTMLResponse
 
 from app import main
 from app.core.database import db
-from app.features.cart import routes as cart_routes
 from app.repositories import freight_rules as freight_rules_repo
 from app.security.session import SessionData
+from app.services import shop_orders
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +191,7 @@ def _place_order_test(
     monkeypatch.setattr(main.shop_repo, "list_products_by_ids", fake_list_products_by_ids)
     monkeypatch.setattr(freight_rules_repo, "list_rules", fake_list_freight_rules)
     monkeypatch.setattr(
-        cart_routes.invoice_generator_service,
+        shop_orders.invoice_generator_service,
         "generate_order_invoice",
         fake_generate_order_invoice,
     )

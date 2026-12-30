@@ -875,6 +875,13 @@ endpoint_limiter.add_limit("/public/book/", "GET", limit=240, window_seconds=600
                            key_func=path_segment_key("/public/book/"))
 endpoint_limiter.add_limit("/public/book/", "POST", limit=20, window_seconds=3600, prefix=True,
                            key_func=path_segment_key("/public/book/"))
+# Quote links: accepting emails a code and asking opens a ticket, so limit each link as well as each address.
+endpoint_limiter.add_limit("/quotes/magic/", "GET", limit=120, window_seconds=600, prefix=True)
+endpoint_limiter.add_limit("/quotes/magic/", "POST", limit=30, window_seconds=3600, prefix=True)
+endpoint_limiter.add_limit("/quotes/magic/", "GET", limit=240, window_seconds=600, prefix=True,
+                           key_func=path_segment_key("/quotes/magic/"))
+endpoint_limiter.add_limit("/quotes/magic/", "POST", limit=30, window_seconds=3600, prefix=True,
+                           key_func=path_segment_key("/quotes/magic/"))
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/options", "POST", limit=5, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/authenticate/verify", "POST", limit=10, window_seconds=300)
 endpoint_limiter.add_limit("/auth/passkeys/register/options", "POST", limit=10, window_seconds=300)
@@ -1388,7 +1395,9 @@ class _ReleaseCacheHeaders:
                     else:
                         headers.setdefault("Cache-Control", "public, max-age=300, must-revalidate")
                 elif headers.get("content-type", "").startswith("text/html"):
-                    headers["Cache-Control"] = "no-cache, must-revalidate"
+                    # A page that asked not to be stored at all keeps that.
+                    if "no-store" not in headers.get("cache-control", ""):
+                        headers["Cache-Control"] = "no-cache, must-revalidate"
             await send(message)
 
         await self.app(scope, receive, send_with_cache_headers)

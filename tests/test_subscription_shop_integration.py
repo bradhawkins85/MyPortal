@@ -56,6 +56,17 @@ def test_create_subscriptions_from_order_applies_vip_pricing(monkeypatch):
     assert created_payload["quantity"] == 2
     assert created_payload["unit_price"] == Decimal("50.00")
 
+    # A price agreed on a quote wins over the shop's.
+    asyncio.run(
+        integration.create_subscriptions_from_order(
+            order_number="ORD-2",
+            company_id=99,
+            user_id=42,
+            unit_prices={1: Decimal("12.00")},
+        )
+    )
+    assert created_payload["unit_price"] == Decimal("12.00")
+
 
 def test_create_subscriptions_adopts_existing_recurring_item(monkeypatch):
     existing = {

@@ -57,6 +57,7 @@ async def test_load_quote_to_cart_appends_items():
          patch("app.features.quotes.routes.session_manager") as mock_session_manager, \
          patch("app.features.quotes.routes.shop_repo") as mock_shop_repo, \
          patch("app.features.quotes.routes.cart_repo") as mock_cart_repo, \
+         patch("app.features.quotes.routes.quote_responses_repo.get_response", AsyncMock(return_value=None)), \
          patch("app.features.quotes.routes.quote") as mock_quote:
         
         # Setup mocks
@@ -150,6 +151,7 @@ async def test_load_quote_to_cart_redirects_to_cart():
          patch("app.features.quotes.routes.session_manager") as mock_session_manager, \
          patch("app.features.quotes.routes.shop_repo") as mock_shop_repo, \
          patch("app.features.quotes.routes.cart_repo") as mock_cart_repo, \
+         patch("app.features.quotes.routes.quote_responses_repo.get_response", AsyncMock(return_value=None)), \
          patch("app.features.quotes.routes.quote") as mock_quote:
         
         # Setup mocks

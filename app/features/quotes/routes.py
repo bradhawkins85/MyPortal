@@ -7,7 +7,7 @@ import mimetypes
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 from functools import lru_cache
 from typing import Any
@@ -19,14 +19,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from app.core.config import get_settings
 from app.features.orders import routes as orders_routes
 from app.repositories import cart as cart_repo
-from app.repositories import companies as company_repo
-from app.repositories import freight_rules as freight_rules_repo
+from app.repositories import quote_responses as quote_responses_repo
 from app.security.commerce_permissions import commerce_scope, commerce_record_visible, require_commerce_record
 from app.repositories import shop as shop_repo
 from app.repositories import users as user_repo
 from app.security.menu_permissions import membership_menu_can
 from app.security.session import session_manager
-from app.services import freight_rules as freight_rules_service
+from app.services import quote_acceptance
+from app.services import shop as shop_service
 from app.services.sanitization import sanitize_rich_text
 
 router = APIRouter(tags=["Quotes"])
@@ -126,7 +126,7 @@ def _pdf_image_src(request: Request, url: str | None) -> str | None:
     return _absolute_asset_url(request, url)
 
 
-def _is_quote_expired(expires_at: datetime | str | None) -> bool:
+def is_quote_expired(expires_at: datetime | str | None) -> bool:
     if not expires_at:
         return False
     if isinstance(expires_at, str):
@@ -139,7 +139,7 @@ def _is_quote_expired(expires_at: datetime | str | None) -> bool:
     return expires_at < datetime.now(timezone.utc)
 
 
-def _build_quote_pdf_html(
+def build_quote_pdf_html(
     *,
     request: Request,
     company: dict[str, Any] | None,
@@ -331,30 +331,6 @@ def _build_quote_pdf_html(
 """
 
 
-async def _calculate_quote_freight(items: list[dict[str, Any]]) -> Decimal:
-    """Calculate the current estimated freight for a quote's physical items."""
-    product_lookup = {
-        int(item["product_id"]): item
-        for item in items
-        if item.get("product_id") is not None
-    }
-    freight_items = [
-        {
-            **item,
-            "unit_price": item.get("price"),
-            "line_total": Decimal(str(item.get("price") or "0"))
-            * int(item.get("quantity") or 0),
-        }
-        for item in items
-    ]
-    summary = freight_rules_service.calculate_cart_freight(
-        freight_items,
-        product_lookup,
-        await freight_rules_repo.list_rules(active_only=True),
-    )
-    return Decimal(str(summary["freight_total"]))
-
-
 @router.get("/quotes", response_class=HTMLResponse)
 async def quotes_page(
     request: Request,
@@ -383,6 +359,7 @@ async def quotes_page(
         return text if text else "Active"
 
     enriched_quotes: list[dict[str, Any]] = []
+    responses = await quote_responses_repo.list_responses(company_id)
 
     user_ids_to_fetch = set()
     for quote_record in quotes_raw:
@@ -396,14 +373,19 @@ async def quotes_page(
     }
 
     for quote_record in quotes_raw:
-        label = _label(quote_record.get("status"))
-        is_expired = _is_quote_expired(quote_record.get("expires_at"))
+        response = responses.get(str(quote_record.get("quote_number")))
+        label = _label(response["response"].title() if response else quote_record.get("status"))
+        is_expired = is_quote_expired(quote_record.get("expires_at"))
         if is_expired and label.lower() == "active":
             label = "Expired"
         record = dict(quote_record)
         record["status_label"] = label
         record["status_value"] = label.lower()
-        record["status_badge"] = orders_routes.normalise_status_badge(label)
+        record["status_badge"] = (
+            "badge--success" if label == "Accepted" else orders_routes.normalise_status_badge(label)
+        )
+        record["response"] = response
+        record["is_accepted"] = bool(response and response["response"] == quote_responses_repo.ACCEPTED)
         record["created_at_iso"] = quote_record.get("created_at")
         record["expires_at_iso"] = quote_record.get("expires_at")
         record["is_expired"] = is_expired
@@ -492,61 +474,13 @@ async def export_quote_pdf(
             status_code=status.HTTP_404_NOT_FOUND, detail="Quote not found"
         )
 
-    html = _build_quote_pdf_html(
+    html = build_quote_pdf_html(
         request=request,
         company=company,
         quote=quote_summary,
         items=quote_items,
         include_line_images=with_images,
-        freight_amount=await _calculate_quote_freight(quote_items),
-    )
-    from app.services.pdf_rendering import render_pdf
-
-    pdf_bytes = await render_pdf(html, base_url=str(request.base_url))
-    filename = f"{quote_number}-{'with-images' if with_images else 'no-images'}.pdf"
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-@router.get(
-    "/quotes/magic/{token}",
-    response_class=Response,
-    name="download_quote_magic_pdf",
-    include_in_schema=False,
-)
-async def download_quote_magic_pdf(
-    request: Request,
-    token: str,
-    with_images: bool = Query(True, alias="withImages"),
-) -> Response:
-    quote_summary = await shop_repo.get_quote_summary_by_magic_link_token(token)
-    if not quote_summary:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Quote link not found"
-        )
-
-    company_id = int(quote_summary["company_id"])
-    company = await company_repo.get_company_by_id(company_id)
-    quote_items = await shop_repo.list_quote_items(
-        str(quote_summary["quote_number"]), company_id
-    )
-    if not quote_items:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Quote not found"
-        )
-
-    quote_number = str(quote_summary.get("quote_number") or "quote")
-    html = _build_quote_pdf_html(
-        request=request,
-        company=company,
-        quote=quote_summary,
-        items=quote_items,
-        include_line_images=with_images,
-        freight_amount=await _calculate_quote_freight(quote_items),
-        watermark_expired=_is_quote_expired(quote_summary.get("expires_at")),
+        freight_amount=await quote_acceptance.freight_for(quote_items),
     )
     from app.services.pdf_rendering import render_pdf
 
@@ -589,6 +523,13 @@ async def load_quote_to_cart(request: Request, quote_number: str) -> RedirectRes
 
     quote_summary = await shop_repo.get_quote_summary(quote_number, company_id)
     require_commerce_record(user, commerce_scope(user, membership, "menu.quotes"), quote_summary or {}, "menu.quotes")
+    response = await quote_responses_repo.get_response(company_id, quote_number)
+    if response and response["response"] == quote_responses_repo.ACCEPTED:
+        message = quote("This quote has been accepted, so it is already being ordered.")
+        return RedirectResponse(
+            url=f"/quotes?quoteMessage={message}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     quote_items = await shop_repo.list_quote_items(quote_number, company_id)
     if not quote_items:
         message = quote("Quote not found or has no items.")
@@ -687,7 +628,22 @@ async def save_as_quote(request: Request) -> RedirectResponse:
         days=get_settings().quote_expiry_days
     )
 
+    # The quote keeps these prices, whatever the shop charges later.
+    products = {
+        int(product["id"]): product
+        for product in await shop_repo.list_products_by_ids(
+            [int(item["product_id"]) for item in items], company_id=company_id
+        )
+    }
+    is_vip = bool(int((company or {}).get("is_vip") or 0))
+
     for item in items:
+        product = products.get(int(item["product_id"]))
+        unit_price = (
+            shop_service.get_product_price(product, is_vip=is_vip)
+            if product
+            else Decimal(str(item.get("unit_price") or "0"))
+        )
         await shop_repo.create_quote(
             user_id=int(user["id"]),
             company_id=company_id,
@@ -698,6 +654,7 @@ async def save_as_quote(request: Request) -> RedirectResponse:
             po_number=po_number,
             expires_at=expires_at.replace(tzinfo=None),
             name=quote_name,
+            unit_price=unit_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
         )
 
     await cart_repo.clear_cart(session.id)

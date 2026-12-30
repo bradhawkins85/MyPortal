@@ -112,7 +112,7 @@ def _make_item(**overrides):
 def _request_for_host(host: str = "portal.example.test"):
     route_app = FastAPI()
     route_app.add_api_route(
-        "/quotes/magic/{token}", lambda: None, name="download_quote_magic_pdf"
+        "/quotes/magic/{token}", lambda: None, name="public_quote_page"
     )
     return Request(
         {

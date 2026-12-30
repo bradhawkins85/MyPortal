@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-import secrets
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote
@@ -14,40 +13,15 @@ from fastapi.datastructures import FormData
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import URL
 
-from app.services import invoice_generator as invoice_generator_service
+from app.services import shop_orders
 
 
 router = APIRouter(tags=["Cart"])
 
 
-def _quantize_money(value: Any) -> Decimal:
-    """Return *value* as a two-decimal Decimal for cart money calculations."""
-    if isinstance(value, Decimal):
-        raw = value
-    else:
-        try:
-            raw = Decimal(str(value or 0))
-        except (InvalidOperation, TypeError, ValueError):
-            raw = Decimal("0")
-    try:
-        return raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    except (InvalidOperation, TypeError, ValueError):
-        return Decimal("0.00")
-
-
-def _is_truthy(value: Any) -> bool:
-    """Return whether *value* should be treated as a checked/true form value."""
-    if isinstance(value, bool):
-        return value
-    return str(value or "").strip().lower() in {"1", "true", "on", "yes"}
-
-
-def _effective_cart_unit_price(item: Mapping[str, Any]) -> Decimal:
-    """Return the price that should be charged for a cart line item."""
-    coterm_price = item.get("coterm_price")
-    if _is_truthy(item.get("coterm_enabled")) and coterm_price is not None:
-        return _quantize_money(coterm_price)
-    return _quantize_money(item.get("unit_price"))
+_quantize_money = shop_orders.quantize_money
+_is_truthy = shop_orders.is_truthy
+_effective_cart_unit_price = shop_orders.effective_unit_price
 
 
 @lru_cache(maxsize=1)
@@ -1251,88 +1225,35 @@ async def place_order(request: Request) -> RedirectResponse:
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
-    order_number = "ORD" + "".join(secrets.choice("0123456789") for _ in range(12))
-
-    if main_module.settings.shop_webhook_url and main_module.settings.shop_webhook_api_key:
-        try:
-            shipping_payload: dict[str, Any] = {"option": shipping_option}
-            if shipping_option == "specific_address":
-                shipping_payload.update(
-                    {
-                        "street": shipping_street,
-                        "city": shipping_city,
-                        "state": shipping_state,
-                        "postcode": shipping_postcode,
-                        "country": shipping_country,
-                    }
-                )
-            await main_module.webhook_monitor.enqueue_event(
-                name="shop-order",
-                target_url=str(main_module.settings.shop_webhook_url),
-                payload={
-                    "cart": [
-                        {
-                            "productId": item.get("product_id"),
-                            "quantity": item.get("quantity"),
-                            "price": float(_effective_cart_unit_price(item)),
-                            "name": item.get("product_name"),
-                            "sku": item.get("product_sku"),
-                            "vendorSku": item.get("product_vendor_sku"),
-                        }
-                        for item in items
-                    ],
-                    "poNumber": po_number,
-                    "orderNumber": order_number,
-                    "companyId": company_id,
-                    "shipping": shipping_payload,
-                    "requestedBy": {
-                        "staffId": requested_by_staff_id,
-                        "name": requested_by_name,
-                        "email": requested_by_email,
-                    },
-                    "placedByUserId": user.get("id"),
-                },
-                headers={
-                    "x-api-key": main_module.settings.shop_webhook_api_key,
-                    "Content-Type": "application/json",
-                },
-                max_attempts=5,
-                backoff_seconds=300,
-                attempt_immediately=True,
-            )
-        except Exception as exc:  # pragma: no cover - webhook safety
-            main_module.log_error("Failed to enqueue shop webhook", error=str(exc))
-
-    for item in items:
-        try:
-            previous_stock, new_stock = await main_module.shop_repo.create_order(
-                user_id=int(user["id"]),
-                company_id=company_id,
-                product_id=int(item.get("product_id")),
-                quantity=int(item.get("quantity")),
-                order_number=order_number,
-                status="pending",
-                po_number=po_number,
-                shipping_option=shipping_option,
-                shipping_street=shipping_street,
-                shipping_city=shipping_city,
-                shipping_state=shipping_state,
-                shipping_postcode=shipping_postcode,
-                shipping_country=shipping_country,
-                requested_by_staff_id=requested_by_staff_id,
-                requested_by_name=requested_by_name,
-                requested_by_email=requested_by_email,
-            )
-        except ValueError as exc:
-            message = quote(str(exc))
-            return RedirectResponse(
-                url=f"{request.url_for('cart_page')}?orderMessage={message}",
-                status_code=status.HTTP_303_SEE_OTHER,
-            )
-        await main_module.shop_service.maybe_send_stock_notification_by_id(
-            int(item.get("product_id")),
-            previous_stock,
-            new_stock,
+    shipping = shop_orders.Shipping(
+        option=shipping_option,
+        street=shipping_street,
+        city=shipping_city,
+        state=shipping_state,
+        postcode=shipping_postcode,
+        country=shipping_country,
+    )
+    requester = shop_orders.Requester(
+        name=requested_by_name,
+        email=requested_by_email,
+        staff_id=requested_by_staff_id,
+        user_id=requester_portal_user_id,
+    )
+    order = {
+        "items": items,
+        "company_id": company_id,
+        "user_id": int(user["id"]),
+        "po_number": po_number,
+        "shipping": shipping,
+        "requester": requester,
+    }
+    try:
+        order_number = await shop_orders.create_order_records(**order)
+    except shop_orders.OrderFailed as exc:
+        message = quote(str(exc))
+        return RedirectResponse(
+            url=f"{request.url_for('cart_page')}?orderMessage={message}",
+            status_code=status.HTTP_303_SEE_OTHER,
         )
 
     await main_module.cart_repo.clear_cart(session.id)
@@ -1360,191 +1281,22 @@ async def place_order(request: Request) -> RedirectResponse:
             )
 
     try:
-        await main_module.subscription_shop_integration.create_subscriptions_from_order(
-            order_number=order_number,
-            company_id=company_id,
-            user_id=int(user["id"]),
-            cart_items=items,
-        )
-    except Exception as exc:  # pragma: no cover - defensive logging
-        main_module.log_error(
-            "Failed to create subscriptions from order",
-            order_number=order_number,
-            company_id=company_id,
-            error=str(exc),
-        )
-
-    user_name: str | None = None
-    try:
-        user_record = await main_module.user_repo.get_user_by_id(int(user["id"]))
-        if user_record:
-            first_name = user_record.get("first_name", "").strip()
-            last_name = user_record.get("last_name", "").strip()
-            if first_name or last_name:
-                user_name = f"{first_name} {last_name}".strip()
-            elif user_record.get("email"):
-                user_name = str(user_record["email"])
-
-        # Recalculate from current catalog data at checkout. The freight
-        # service excludes subscriptions while retaining physical products in
-        # mixed carts.
-        from app.repositories import freight_rules as freight_rules_repo
-        from app.services import freight_rules as freight_rules_service
-
-        product_ids = [int(item.get("product_id") or 0) for item in items]
-        products = await main_module.shop_repo.list_products_by_ids(
-            product_ids, company_id=company_id
-        )
-        product_lookup = {int(product["id"]): product for product in products}
-        freight_summary = freight_rules_service.calculate_cart_freight(
-            items,
-            product_lookup,
-            await freight_rules_repo.list_rules(active_only=True),
-        )
-        freight_amount = (
-            Decimal("0.00")
-            if shipping_option == "local_pickup"
-            else _quantize_money(freight_summary["freight_total"])
-        )
-
-        physical_items = [
-            item
-            for item in items
-            if (product_lookup.get(int(item.get("product_id") or 0)) or {}).get(
-                "subscription_category_id"
-            )
-            is None
-        ]
-
-        invoice_result = await invoice_generator_service.generate_order_invoice(
-            order_number=order_number,
-            created_by=int(user["id"]),
-            company_id=company_id,
-            user_name=requested_by_name if on_behalf_of is not None else user_name,
-            order_items=physical_items,
-            freight_amount=freight_amount,
-        )
-        invoice_status = str((invoice_result or {}).get("status") or "")
-        if invoice_status == "succeeded":
-            xero_result = invoice_result.get("xero_result") or {}
-            if str(xero_result.get("status") or "") != "succeeded":
-                main_module.log_error(
-                    "Cart order invoice created locally but not synced to Xero",
-                    order_number=order_number,
-                    company_id=company_id,
-                    invoice_id=invoice_result.get("invoice_id"),
-                    xero_status=xero_result.get("status"),
-                    reason=xero_result.get("reason") or xero_result.get("error"),
-                )
-        elif invoice_status != "skipped" or physical_items:
-            main_module.log_error(
-                "Cart order invoice was not generated",
-                order_number=order_number,
-                company_id=company_id,
-                status=invoice_status,
-                reason=(invoice_result or {}).get("reason"),
-                error=(invoice_result or {}).get("error"),
-            )
-    except Exception as exc:  # pragma: no cover - defensive logging
-        main_module.log_error(
-            "Failed to generate local invoice for cart order",
-            order_number=order_number,
-            company_id=company_id,
-            error=str(exc),
-        )
-
-    try:
-        line_items: list[str] = []
-        order_total = Decimal("0.00")
-        for index, item in enumerate(items, start=1):
-            quantity = int(item.get("quantity") or 0)
-            unit_price = _effective_cart_unit_price(item)
-            line_total = (unit_price * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            order_total += line_total
-            coterm_note = ""
-            if _is_truthy(item.get("coterm_enabled")) and item.get("coterm_end_date"):
-                coterm_note = f" | Co-term renewal: {item.get('coterm_end_date')}"
-            line_items.append(
-                (
-                    f"{index}. {item.get('product_name') or 'Unnamed product'}"
-                    f" | Product ID: {item.get('product_id')}"
-                    f" | SKU: {item.get('product_sku') or 'N/A'}"
-                    f" | Vendor SKU: {item.get('product_vendor_sku') or 'N/A'}"
-                    f" | Quantity: {quantity}"
-                    f" | Unit price: ${unit_price}"
-                    f" | Line total: ${line_total}"
-                    f"{coterm_note}"
-                )
-            )
-
-        shipping_label = {
-            "specific_address": "Specific address",
-            "local_pickup": "Local pickup",
-        }.get(shipping_option, shipping_option)
-
-        placed_by_label = user_name or f"User #{user.get('id')}"
-        requested_by_label = requested_by_name or requested_by_email or placed_by_label
-        if requested_by_email and requested_by_email != requested_by_label:
-            requested_by_label = f"{requested_by_label} ({requested_by_email})"
-        if on_behalf_of is not None:
-            requested_by_label = f"{requested_by_label} (placed on their behalf)"
-
-        description_lines = [
-            "## Cart Order Submitted",
-            "",
-            f"- Order number: {order_number}",
-            f"- Company ID: {company_id}",
-            f"- User ID: {user.get('id')}",
-            f"- Placed by: {placed_by_label}",
-            f"- Requested by: {requested_by_label}",
-            f"- PO number: {po_number or 'Not provided'}",
-            f"- Shipping option: {shipping_label}",
-            f"- Order total: ${order_total}",
-            "",
-            "### Items",
-            *line_items,
-        ]
-        if shipping_option == "specific_address":
-            description_lines.extend(
-                [
-                    "",
-                    "### Shipping address",
-                    f"- Street: {shipping_street or ''}",
-                    f"- City: {shipping_city or ''}",
-                    f"- State: {shipping_state or ''}",
-                    f"- Postcode: {shipping_postcode or ''}",
-                    f"- Country: {shipping_country or ''}",
-                ]
-            )
-
-        resolved_ticket_status = await main_module.tickets_service.resolve_status_or_default(None)
-        ticket_description_html = main_module.sanitize_rich_text("\n".join(description_lines)).html
-        await main_module.tickets_service.create_ticket(
-            subject=f"Cart order {order_number} requires processing",
-            description=ticket_description_html,
-            requester_id=(
-                requester_portal_user_id
-                if requester_portal_user_id is not None
-                else int(user["id"])
-            ),
-            requester_staff_id=requested_by_staff_id,
-            company_id=company_id,
-            assigned_user_id=None,
-            priority="normal",
-            status=resolved_ticket_status,
-            category="shop-order",
-            module_slug="shop",
-            external_reference=order_number,
-            trigger_automations=True,
-            initial_reply_author_id=int(user["id"]),
-        )
-    except Exception as exc:  # pragma: no cover - defensive logging
-        main_module.log_error(
-            "Order placed but failed to create cart order ticket; review order in shop admin and create follow-up ticket manually",
-            order_number=order_number,
-            company_id=company_id,
-            error=str(exc),
-        )
+        placing_user = await main_module.user_repo.get_user_by_id(int(user["id"])) or {}
+    except Exception as exc:  # noqa: BLE001 - only the name shown on the order
+        main_module.log_error("Could not look up who placed an order", order_number=order_number, error=str(exc))
+        placing_user = {}
+    placed_by = (
+        f"{placing_user.get('first_name') or ''} {placing_user.get('last_name') or ''}".strip()
+        or placing_user.get("email")
+        or None
+    )
+    await shop_orders.finish_order(
+        **order,
+        order_number=order_number,
+        placed_by=placed_by,
+        invoice_name=requested_by_name if on_behalf_of is not None else placed_by,
+        on_behalf=on_behalf_of is not None,
+    )
 
     return RedirectResponse(
         url=f"{request.url_for('order_placed_page')}?orderNumber={quote(order_number)}",
