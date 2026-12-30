@@ -85,10 +85,11 @@
       </ul>
     </div>
     {% if waiting %}
+    {% set checked_count = (lists | length) - (waiting | length) %}
     <div class="pb-card__footer">
-      <span class="pb-muted">{{ lists | length - waiting | length }} of {{ lists | length }} checked</span>
+      <span class="pb-muted">{{ checked_count }} of {{ lists | length }} checked</span>
       <span class="pb-card__spacer"></span>
-      <a class="button button--primary" href="{{ base }}/lists/{{ waiting[0].id }}">{{ "Start" if waiting | length == lists | length else "Continue" }}</a>
+      <a class="button button--primary" href="{{ base }}/lists/{{ waiting[0].id }}">{{ "Continue" if checked_count else "Start" }}</a>
     </div>
     {% else %}
     <form class="pb-form" method="post" action="{{ base }}/finish" id="finish">
