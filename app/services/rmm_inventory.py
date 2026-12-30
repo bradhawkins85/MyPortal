@@ -26,7 +26,8 @@ from typing import Any, Iterable, Mapping
 from app.core.logging import log_info, log_warning
 from app.repositories import rmm_inventory as repo
 from app.repositories import network_map as network_map_repo
-from app.services import rmm_proxmox, cpu_catalog, vulnerabilities
+from app.services import cpu_catalog, rmm_disk_forecasts, rmm_proxmox, vulnerabilities
+from app.services.rmm_disk_trend import normalise_drive
 
 REFRESH_INTERVAL = timedelta(hours=24)
 POLL_SECONDS = 120
@@ -298,6 +299,10 @@ async def ingest(agent: Mapping[str, Any], payload: Mapping[str, Any]) -> dict[s
             int(agent["company_id"]), int(agent["asset_id"]), details["network_adapters"],
         )
     log_info("RMM inventory received", agent_id=agent.get("id"), software=len(software))
+    try:
+        await rmm_disk_forecasts.record_snapshot(int(agent["id"]), details["disks"], collected_at)
+    except Exception as exc:  # noqa: BLE001 - the snapshot is saved; tomorrow's reading tries again
+        log_warning("Disk space forecasts could not be updated", agent_id=agent["id"], error=str(exc))
     # An app updated or removed since the last snapshot leaves the vulnerable apps list now.
     try:
         await vulnerabilities.match_findings(agent_id=int(agent["id"]))
@@ -335,6 +340,14 @@ def format_bytes(value: Any) -> str:
             return f"{size:.0f} {unit}" if unit in ("B", "KB") or size >= 100 else f"{size:.1f} {unit}"
         size /= 1024
     return ""
+
+
+async def _disk_forecasts(agent_id: int, inventory: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each volume's forecast, by the name the snapshot gives it."""
+
+    forecasts = await rmm_disk_forecasts.for_device(agent_id)
+    names = [str(disk.get("name") or "") for disk in (inventory.get("details") or {}).get("disks") or []]
+    return {name: forecasts[drive] for name in names if (drive := normalise_drive(name)) in forecasts}
 
 
 async def asset_inventory_context(agent: Mapping[str, Any] | None, *, can_refresh: bool) -> dict[str, Any] | None:
@@ -377,6 +390,7 @@ async def asset_inventory_context(agent: Mapping[str, Any] | None, *, can_refres
         "software_apps": sorted(apps.values(), key=lambda item: item["name"].casefold()),
         "refresh_pending": requested is not None and (received is None or requested > received),
         "can_refresh": can_refresh,
+        "disk_forecasts": await _disk_forecasts(int(agent["id"]), inventory) if received else {},
         # Chocolatey installs run through patch jobs, which need an active Windows agent.
         "can_install_apps": can_refresh and agent.get("status") == "active"
         and str(agent.get("os") or "").lower() == "windows",

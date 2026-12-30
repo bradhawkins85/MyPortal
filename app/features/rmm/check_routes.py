@@ -4,8 +4,8 @@ Technician side (company scoped, ``menu.rmm_scripts``; changing checks needs
 write access, and checks for every company need a super admin):
 
 * ``GET /rmm/checks`` the checks reaching the company's devices; ``?check={id}``
-  edits one, ``?new=1`` (optionally ``&asset_id={id}`` and ``&type={type}``) adds
-  one, and ``?new=1&asset_id={id}&from={check}`` copies a check as the device's
+  edits one, ``?new=1`` (optionally ``&asset_id={id}`` and ``&type={type}``, and
+  ``&metric=days_left`` for a disk space forecast) adds one, and ``?new=1&asset_id={id}&from={check}`` copies a check as the device's
   own, which replaces it on that device
 * ``POST /rmm/checks`` and ``/rmm/checks/{id}`` save a check and return to the
   list, or stay on it while a newly chosen script's values need filling in
@@ -180,13 +180,15 @@ def form_values(check: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _blank_check(asset_id: int | None, check_type: str | None) -> dict[str, Any]:
+def _blank_check(asset_id: int | None, check_type: str | None, metric: str | None = None) -> dict[str, Any]:
     kind = check_type if check_type in rmm_checks.CHECK_TYPES else "disk"
     return {
         **form_values({"check_type": kind, "is_enabled": True, "asset_id": asset_id,
                        "scope": "asset" if asset_id else "company"}),
         # A new check has no settings yet, so start from the defaults rather than zeros.
         **FORM_DEFAULTS,
+        **({"disk_metric": "days_left", "disk_threshold": str(rmm_checks.DEFAULT_DAYS_LEFT)}
+           if kind == "disk" and metric == "days_left" else {}),
         "duration_minutes": DEFAULT_DURATIONS.get(kind, 0),
         "target_mode": "all", "target_rules": {"operator": "and", "children": []},
     }
@@ -446,6 +448,7 @@ async def checks_page(
     asset_id: int | None = Query(default=None, ge=1),
     check_type: str | None = Query(default=None, alias="type", max_length=16),
     copy_of: int | None = Query(default=None, alias="from", ge=1),
+    metric: str | None = Query(default=None, max_length=16),
 ):
     context = await _load(request)
     if isinstance(context, RedirectResponse):
@@ -461,7 +464,7 @@ async def checks_page(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Check not found")
         editing = form_values({**original, "id": None, "asset_id": asset_id})
     elif can_edit and new:
-        editing = _blank_check(asset_id, check_type)
+        editing = _blank_check(asset_id, check_type, metric)
     return await _render(request, user=user, company=company, company_id=company_id, can_edit=can_edit, editing=editing)
 
 

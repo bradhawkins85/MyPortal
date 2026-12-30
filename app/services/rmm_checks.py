@@ -22,6 +22,9 @@ How each type is checked:
   running with a name. A Proxmox VE check watches a Proxmox VE host: a guest
   that should be running, storage filling up, ZFS pool health, the latest
   backup job, cluster quorum or an offline node (:mod:`app.services.rmm_proxmox`).
+* A **Disk space** check on days until full compares the drive's forecast,
+  worked out on the server from a reading a day (:mod:`app.services.rmm_disk_forecasts`),
+  each time the agent reports.
 * **SNMP** checks are polled by the device's RMM agent too: it asks a switch,
   firewall, UPS, printer or other network device on its network for one OID
   (SNMP v1, v2c or v3) and the server compares the value (:func:`evaluate`).
@@ -72,11 +75,13 @@ from app.core.stats_database import stats_db
 from app.repositories import assets as assets_repo
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_checks as repo
+from app.repositories import rmm_disk_forecasts as disk_forecasts_repo
 from app.repositories import rmm_stats as stats_repo
 from app.repositories import rmm_targeting as targeting_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import rmm_action_steps, rmm_actions, rmm_automation, rmm_commands, rmm_scripts, rmm_targeting
-from app.services import rmm_proxmox
+from app.services import rmm_disk_trend, rmm_proxmox
+from app.services.rmm_disk_trend import normalise_drive
 from app.services.rmm_scripts import RunRequestError
 from app.services.rmm_stats import sample_time as _sample_time
 
@@ -175,7 +180,9 @@ _SNMP_USER = re.compile(r"^[^\x00-\x1f]{1,64}$")
 VERSION_OPERATORS = {"none": "Any version", "eq": "Equals", "ne": "Does not equal",
                      "lt": "Less than", "le": "At most", "gt": "Greater than", "ge": "At least"}
 
-DISK_METRICS = {"free_percent": "free space (%)", "free_gb": "free space (GB)"}
+DISK_METRICS = {"free_percent": "free space (%)", "free_gb": "free space (GB)",
+                "days_left": "days until full"}
+DEFAULT_DAYS_LEFT = 14
 MEMORY_METRICS = {"free_percent": "free memory (%)", "free_gb": "free memory (GB)"}
 COMPARISONS = {"below": "is below", "above": "is above"}
 NETWORK_DIRECTIONS = {"in": "received", "out": "sent", "total": "received and sent"}
@@ -226,7 +233,6 @@ CHECK_VARIABLES = (
 _HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.:_-]{0,252})$")
 _SERVICE = re.compile(r"^[A-Za-z0-9_.$@][A-Za-z0-9 _.$@()+-]{0,255}$")
 _INTERFACE = re.compile(r"^[^\x00-\x1f]{0,255}$")
-_DRIVE_LETTER = re.compile(r"^([A-Za-z]):?\\?$")
 _MOUNT = re.compile(r"^/[^\x00-\x1f]{0,254}$")
 # An absolute path: C:\..., \\server\share, /... or one starting with %NAME%.
 _PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\[^\\/\x00-\x1f]|/|%[A-Za-z0-9_()]+%)[^\x00-\x1f]{0,253}$")
@@ -281,23 +287,14 @@ def _round(value: float) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def normalise_drive(value: Any) -> str:
-    """``c``, ``C:`` and ``C:\\`` are all drive ``C:``; mount points stay as given."""
-
-    text = str(value or "").strip()
-    match = _DRIVE_LETTER.match(text)
-    if match:
-        return match.group(1).upper() + ":"
-    if len(text) > 1:
-        text = text.rstrip("/") or "/"
-    return text
-
-
 def override_key(check: Mapping[str, Any]) -> tuple[str, str]:
     kind, target = str(check.get("check_type")), str(check.get("target") or "").casefold()
     if kind == "proxmox":
         # Different conditions on the same name (storage "local", guest "local") are different things.
         target = f"{(check.get('settings') or {}).get('condition') or ''}:{target}"
+    elif kind == "disk" and (check.get("settings") or {}).get("metric") == "days_left":
+        # A forecast for a drive does not replace a limit on its free space.
+        target = f"days:{target}"
     elif kind == "snmp":
         # Each OID on a network device is its own thing.
         settings = check.get("settings") or {}
@@ -427,6 +424,9 @@ def describe(check: Mapping[str, Any]) -> str:
     lasting = f" for {duration} minute{'s' if duration != 1 else ''}" if duration and kind != "offline" else ""
     if kind == "disk":
         drive = "any drive" if target in ("", "*") else target
+        if settings.get("metric") == "days_left":
+            days = int(float(settings.get("threshold") or DEFAULT_DAYS_LEFT))
+            return f"{drive[:1].upper()}{drive[1:]} fills up within {days} day{'s' if days != 1 else ''}{lasting}"
         percent = settings.get("metric") == "free_percent"
         limit = _round(float(settings.get("threshold") or 0)) + ("%" if percent else " GB")
         return f"Free space on {drive} {COMPARISONS.get(settings.get('operator'), 'is below')} {limit}{lasting}"
@@ -584,12 +584,16 @@ def parse_settings(check_type: str, form: Mapping[str, Any]) -> tuple[str, dict[
             errors["disk_drive"] = "Enter a drive letter such as C:, a mount point such as /var, or * for every drive."
         metric = str(form.get("disk_metric") or "free_percent")
         if metric not in DISK_METRICS:
-            errors["disk_metric"] = "Choose percent or GB."
+            errors["disk_metric"] = "Choose percent, GB or days until full."
         operator = str(form.get("disk_operator") or "below")
         if operator not in COMPARISONS:
             errors["disk_operator"] = "Choose below or above."
-        settings = {"metric": metric, "operator": operator, "threshold": threshold(
-            "disk_threshold", high=100 if metric == "free_percent" else None, label="the free space")}
+        if metric == "days_left":
+            settings = {"metric": metric, "operator": "below", "threshold": threshold(
+                "disk_threshold", low=1, high=rmm_disk_trend.HORIZON_DAYS, label="a number of days")}
+        else:
+            settings = {"metric": metric, "operator": operator, "threshold": threshold(
+                "disk_threshold", high=100 if metric == "free_percent" else None, label="the free space")}
     elif check_type == "ping":
         target = str(form.get("ping_target") or "").strip()
         if not _HOST.match(target) or ".." in target:
@@ -1512,6 +1516,29 @@ def _certificate_result(check: Mapping[str, Any], reports: list[Mapping[str, Any
     return days < warn_days, text
 
 
+def _disk_forecast_result(target: str, settings: Mapping[str, Any],
+                          forecasts: Iterable[Mapping[str, Any]]) -> tuple[bool, str] | None:
+    """Whether a drive fills up within the check's days. None until there are readings."""
+
+    today = _utcnow().date()
+    if target not in ("", "*"):
+        forecasts = [item for item in forecasts if _disk_name(item.get("drive")) == target.casefold()]
+    limit = float(settings.get("threshold") or DEFAULT_DAYS_LEFT)
+    results = []
+    for item in forecasts:
+        days = rmm_disk_trend.days_left(item, today)
+        results.append((days if days is not None else math.inf, rmm_disk_trend.describe(item, today)))
+    if not results:
+        return None
+    bad = sorted(item for item in results if item[0] <= limit)
+    if bad:
+        return True, "; ".join(text for _days, text in bad)
+    soonest = min(results, key=lambda item: item[0])
+    if len(results) == 1 or soonest[0] != math.inf:
+        return False, soonest[1] if len(results) == 1 else f"Soonest: {soonest[1]}"
+    return False, f"No drive is filling up within {rmm_disk_trend.HORIZON_DAYS} days"
+
+
 def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool, str] | None:
     """Whether a report shows a problem for the check, and the result in words.
 
@@ -1524,6 +1551,8 @@ def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool,
     def compare(value: float, operator: str, limit: float) -> bool:
         return value < limit if operator == "below" else value > limit
 
+    if kind == "disk" and settings.get("metric") == "days_left":
+        return _disk_forecast_result(target, settings, report.get("disk_forecasts") or [])
     if kind == "disk":
         disks = [disk for disk in report.get("disks") or [] if float(disk.get("total_bytes") or 0) > 0]
         if target not in ("", "*"):
@@ -1709,6 +1738,9 @@ async def ingest_report(agent: Mapping[str, Any], report: Mapping[str, Any]) -> 
     checks = await checks_for_agent(agent, with_secrets=True)
     states = await repo.list_states_for_agent(int(agent["id"]))
     results = {"checked": 0, "failing": 0, "stored": 0}
+    if any(check["check_type"] == "disk" and (check.get("settings") or {}).get("metric") == "days_left"
+           for check in checks):
+        report = {**report, "disk_forecasts": await disk_forecasts_repo.list_for_agent(int(agent["id"]))}
     for check in checks:
         if check["check_type"] not in AGENT_TYPES:
             continue

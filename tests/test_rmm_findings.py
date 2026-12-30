@@ -9,6 +9,7 @@ import pytest
 
 from app.core.event_log_database import EventLogDatabase
 from app.core.stats_database import StatsDatabase
+from app.repositories import rmm_disk_forecasts as disk_forecasts_repo
 from app.repositories import rmm_findings as repo
 from app.services import rmm_findings as findings
 from tests.test_rmm_scripts import _environment, anyio_backend, sqlite_db  # noqa: F401 - fixtures
@@ -269,8 +270,9 @@ def test_llm_config_prefers_findings_settings(monkeypatch):
 async def platform(sqlite_db, monkeypatch):
     from app.core.database import Database
 
-    sql = Database()._adapt_sql_for_sqlite((ROOT / "migrations" / "481_rmm_findings.sql").read_text())
-    await sqlite_db.conn.executescript(sql)
+    for name in ("481_rmm_findings.sql", "692_rmm_disk_forecasts.sql"):
+        sql = Database()._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text())
+        await sqlite_db.conn.executescript(sql)
     await sqlite_db.conn.executescript("""
         INSERT INTO companies (id, name) VALUES (3, 'Third');
         INSERT INTO assets (id, company_id, name) VALUES (12, 1, 'DC01'), (30, 3, 'THIRD-PC');
@@ -294,6 +296,7 @@ async def platform(sqlite_db, monkeypatch):
             (agent_id,),
         )
     monkeypatch.setattr(repo, "db", sqlite_db)
+    monkeypatch.setattr(disk_forecasts_repo, "db", sqlite_db)
 
     events = EventLogDatabase(sqlite_path=":memory:")
     stats = StatsDatabase(sqlite_path=":memory:")

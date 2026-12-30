@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import data_table, table_toolbar %}
+{% block title %}Disk space{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/rmm.css') }}"><link rel="stylesheet" href="{{ static_url('/static/css/rmm_disk_space.css') }}">{% endblock %}
+{% set columns = [
+  {"key": "device", "label": "Device", "mobile_priority": "essential"},
+  {"key": "drive", "label": "Drive", "mobile_priority": "essential"},
+  {"key": "forecast", "label": "Fills up", "sort_type": "number", "mobile_priority": "essential", "filterable": false},
+  {"key": "rate", "label": "Filling by", "sort_type": "number", "filterable": false},
+  {"key": "used", "label": "Used", "sort_type": "number", "filterable": false},
+  {"key": "free", "label": "Free", "sort_type": "number", "filterable": false},
+] %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Disk space</span>
+    {% if report.drives %}{{ table_toolbar("rmm-disk-space", search_placeholder="Find a device or drive", columns=columns, header=True) }}{% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% if can_edit %}{{ page_header_actions([
+    {"label": "+ Add an alert", "type": "link", "variant": "primary", "href": "/rmm/checks?new=1&type=disk&metric=days_left#rmm-check-form"},
+  ], menu_id="rmm-disk-space-actions") }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="admin-grid">
+  {{ counter_strip([
+    {"label": "Full within " ~ report.soon_days ~ " days", "value": report.soon, "variant": "danger"},
+    {"label": "Full within " ~ report.horizon_days ~ " days", "value": report.filling, "variant": "warning"},
+    {"label": "Still learning", "value": report.learning, "variant": "neutral", "title": "Drives that need more daily readings before they have a forecast"},
+  ], total=report.drives | length, total_label="Drives") }}
+
+  <section class="card card--panel admin-grid__full" aria-labelledby="disk-space-heading">
+    <div class="card__header"><div>
+      <h2 class="card__title" id="disk-space-heading">Drives</h2>
+      <p class="card__subtitle">When each drive runs out of space at the rate it has been filling up. Forecasts need {{ report.min_readings }} days of readings and update once a day.</p>
+    </div></div>
+    {% if report.drives %}
+    {% call data_table([], table_id="rmm-disk-space", columns=columns, aria_label="Drives and when they fill up") %}
+      {% for item in report.drives %}
+      <tr>
+        <td data-column-key="device" data-label="Device">{% if item.asset_id %}<a href="/assets/{{ item.asset_id }}#hardware">{{ item.device }}</a>{% else %}{{ item.device }}{% endif %}</td>
+        <td data-column-key="drive" data-label="Drive">{{ item.drive }}</td>
+        <td data-column-key="forecast" data-label="Fills up" data-sort-value="{{ item.days_left if item.days_left is not none else 99999 }}"><span class="status status--{{ item.variant }}">{{ item.label }}</span>{% if item.full_on_label or item.learning %} <span class="text-muted">{{ item.full_on_label or item.learning }}</span>{% endif %}</td>
+        <td data-column-key="rate" data-label="Filling by" data-sort-value="{{ item.daily_loss_bytes or 0 }}">{{ item.daily_loss_label or "—" }}</td>
+        <td data-column-key="used" data-label="Used" data-sort-value="{{ item.used_percent }}"><span class="dsk-used"><meter class="dsk-meter" min="0" max="100" value="{{ item.used_percent }}" aria-hidden="true"></meter> {{ item.used_percent }}%</span></td>
+        <td data-column-key="free" data-label="Free" data-sort-value="{{ item.free_bytes }}">{{ item.free_label }} <span class="text-muted">of {{ item.total_label }}</span></td>
+      </tr>
+      {% endfor %}
+    {% endcall %}
+    {% else %}
+    <p class="empty-state">No drives yet. This page shows when each drive will run out of space, so you can act before it does. Devices appear here once their RMM agent has sent its first daily snapshot.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_url('/static/js/tables.js') }}" defer></script>{% endblock %}

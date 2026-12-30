@@ -38,6 +38,7 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "administration/Message Templates": ("pack:message_templates",),
     "administration/Network Map": ("pack:network_map",),
     "administration/RAG Relationship Candidate Selection": ("pack:rag_index",),
+    "administration/Disk Space Forecasts": ("pack:rmm",),
     "administration/RMM Live Tools": ("pack:rmm",),
     "administration/RMM Scripts": ("pack:rmm",),
     "administration/Quotes": ("pack:quotes",),

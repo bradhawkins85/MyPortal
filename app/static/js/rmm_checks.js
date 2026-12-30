@@ -80,6 +80,7 @@
     switch (type) {
       case 'disk': {
         const drive = value('disk_drive');
+        if (value('disk_metric') === 'days_left') return 'Disk filling up' + (drive && drive !== '*' ? ' on ' + drive : '');
         return 'Low disk space' + (drive && drive !== '*' ? ' on ' + drive : '');
       }
       case 'ping': return value('ping_target') ? 'Ping ' + value('ping_target') : 'Ping';
@@ -111,6 +112,10 @@
     switch (type) {
       case 'disk': {
         const drive = !value('disk_drive') || value('disk_drive') === '*' ? 'any drive' : value('disk_drive');
+        if (value('disk_metric') === 'days_left') {
+          const days = value('disk_threshold') || '0';
+          return drive.charAt(0).toUpperCase() + drive.slice(1) + ' fills up within ' + days + ' day' + (days === '1' ? '' : 's') + lasting + '.';
+        }
         return 'Free space on ' + drive + ' is ' + (value('disk_operator') || 'below') + ' ' + (value('disk_threshold') || '0') + unit('disk_metric') + lasting + '.';
       }
       case 'ping': {
@@ -246,6 +251,9 @@
     form.querySelectorAll('[data-rmm-snmp-level-show]').forEach((element) => {
       element.hidden = element.getAttribute('data-rmm-snmp-level-show').split(',').indexOf(snmpLevel) === -1;
     });
+    // "Above 14 days until full" means nothing, so that unit has no comparison.
+    const diskOperator = form.querySelector('[data-rmm-disk-operator]');
+    if (diskOperator) diskOperator.hidden = value('disk_metric') === 'days_left';
     const snmpValue = form.querySelector('[data-rmm-snmp-value-field]');
     if (snmpValue) snmpValue.hidden = value('snmp_condition') === 'responds';
     // The agent can only start, restart or stop a service, not install or remove one.
@@ -301,7 +309,7 @@
 
   form.addEventListener('change', (event) => {
     const target = event.target;
-    if (target.matches('[data-rmm-check-type], [data-rmm-service-expected], [data-rmm-program-expected], [data-rmm-program-operator], [data-rmm-proxmox-condition], [data-rmm-snmp-version], [data-rmm-snmp-level], [data-rmm-snmp-condition]')) update();
+    if (target.matches('[data-rmm-check-type], [data-rmm-service-expected], [data-rmm-program-expected], [data-rmm-program-operator], [data-rmm-proxmox-condition], [data-rmm-snmp-version], [data-rmm-snmp-level], [data-rmm-snmp-condition], [name="disk_metric"]')) update();
     if (target.matches('[data-rmm-snmp-preset]')) {
       // A preset fills in its OID, condition and limit; "Another OID" keeps what was typed.
       const option = target.selectedOptions[0];

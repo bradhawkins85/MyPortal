@@ -133,7 +133,7 @@
             <p class="form-help" id="rmm-check-disk-drive-help"><code>C:</code>, <code>/var</code>, or <code>*</code> for every fixed drive.</p>
             {{ field_error("disk_drive") }}
           </div>
-          <div class="form-field">
+          <div class="form-field" data-rmm-disk-operator>
             <label class="form-label" for="rmm-check-disk-operator">Fails when free space is</label>
             <select class="form-input" id="rmm-check-disk-operator" name="disk_operator"{{ invalid("disk_operator") }}>
               {% for key, label in comparisons.items() %}<option value="{{ key }}" {% if e.disk_operator == key %}selected{% endif %}>{{ key | capitalize }}</option>{% endfor %}
@@ -142,13 +142,15 @@
           </div>
           <div class="form-field">
             <label class="form-label" for="rmm-check-disk-threshold">Limit</label>
-            <div class="rmm-input-group">
+            <div class="rmm-input-group rmm-input-group--wide-unit">
               <input class="form-input" id="rmm-check-disk-threshold" name="disk_threshold" type="number" inputmode="decimal" min="0" step="any" value="{{ e.disk_threshold }}"{{ invalid("disk_threshold") }}>
               <select class="form-input" id="rmm-check-disk-metric" name="disk_metric" aria-label="Disk limit unit"{{ invalid("disk_metric") }}>
                 <option value="free_percent" {% if e.disk_metric == "free_percent" %}selected{% endif %}>%</option>
                 <option value="free_gb" {% if e.disk_metric == "free_gb" %}selected{% endif %}>GB</option>
+                <option value="days_left" {% if e.disk_metric == "days_left" %}selected{% endif %}>days until full</option>
               </select>
             </div>
+            <p class="form-help">Days until full uses how fast the drive has been filling up. It needs a week of readings first.</p>
             {{ field_error("disk_threshold") }}{{ field_error("disk_metric") }}
           </div>
         </div>
