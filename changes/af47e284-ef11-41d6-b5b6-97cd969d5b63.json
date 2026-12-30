@@ -1,0 +1,7 @@
+{
+  "guid": "af47e284-ef11-41d6-b5b6-97cd969d5b63",
+  "occurred_at": "2026-12-30T10:29Z",
+  "change_type": "Feature",
+  "summary": "Hide the local administrator account MyPortal creates from the Windows sign-in screen.",
+  "content_hash": "939c2849767a7189b99799782429654fb96696d6bf29857d7fbeb0c403234a47"
+}

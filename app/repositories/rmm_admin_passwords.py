@@ -50,10 +50,10 @@ async def list_agents_due(*, run_source: str, now: datetime, seen_after: datetim
     rows = await db.fetch_all(
         "SELECT g.* FROM rmm_agents g JOIN companies c ON c.id = g.company_id "
         "JOIN rmm_admin_password_settings s ON s.company_id = g.company_id AND s.is_enabled = 1 "
-        "JOIN company_credential_features f ON f.company_id = g.company_id AND f.enabled = 1 "
         "LEFT JOIN rmm_admin_accounts a ON a.agent_id = g.id AND a.company_id = g.company_id "
         "AND a.account_key = CASE WHEN s.account_kind = 'builtin' THEN 'builtin' ELSE LOWER(s.account_name) END "
         "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+        "AND NOT EXISTS (SELECT 1 FROM company_credential_features f WHERE f.company_id = g.company_id AND f.enabled = 0) "
         "AND g.last_seen_utc >= %s "
         "AND (a.change_after IS NULL OR a.change_after <= %s) "
         "AND (a.next_try_at IS NULL OR a.next_try_at <= %s) "

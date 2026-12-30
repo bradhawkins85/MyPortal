@@ -1,0 +1,7 @@
+{
+  "guid": "d9389900-3df3-4b60-946c-d081747f8332",
+  "occurred_at": "2026-12-30T10:24Z",
+  "change_type": "Feature",
+  "summary": "Turn on the credential vault and save BitLocker recovery keys for every company automatically, unless they were turned off for that company.",
+  "content_hash": "731d50c06549400a2a32584c62067c1f320d677487877729720ac9893df3712d"
+}

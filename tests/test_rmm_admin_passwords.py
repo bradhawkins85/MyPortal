@@ -380,6 +380,7 @@ async def test_viewing_is_checked_recorded_and_not_cached(portal, pages):
     account_id = (await account())["id"]
     path = f"/rmm/admin-passwords/{account_id}/show"
     response = await routes.show_password(account_id, request(path, "POST"))
+    assert "isn't listed on the Windows sign-in screen" in response.body.decode()
     html = response.body.decode()
     assert password in html and response.headers["cache-control"] == "no-store, private" and "didn't confirm" not in html
     [entry] = pages["audit"]
@@ -481,4 +482,7 @@ def test_registered():
     assert {"/rmm/admin-passwords", "/api/rmm/admin-passwords/{account_id:int}/reveal"} <= paths
     script = (ROOT / "app/services/rmm_builtin/admin_password.ps1").read_text()
     assert service.MARKER in script and "MYPORTAL_ADMIN_PASSWORD" in script
+    # Only the account MyPortal creates is hidden from the sign-in screen.
+    assert "SpecialAccounts\\UserList', $Account, 0" in script
+    assert script.index("if ($name) {\n") < script.index("try { Hide-Account $name }") and script.count("Hide-Account $") == 1
     assert vault_access.require_view

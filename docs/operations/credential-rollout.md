@@ -1,8 +1,9 @@
 # Credential vault security validation and staged rollout
 
-This is the release gate for **ITDOC 18/18**. The vault remains dark by
-default: migration 414 creates no enabled company rows. Disabling the UI or a
-company flag never deletes credentials, versions, grants, or audit history.
+This is the release gate for **ITDOC 18/18**. The vault is on for
+every company once the server has `VAULT_KEYS` and `VAULT_ACTIVE_KEY_ID`, unless
+a super admin turned it off for that company (`enabled = 0`). Disabling the UI or
+a company flag never deletes credentials, versions, grants, or audit history.
 
 ## Threat model and evidence checklist
 
@@ -48,16 +49,9 @@ their source systems and create new encrypted versions.
 
 ## Canary and promotion
 
-After migrations and the rehearsal, enable one non-production or approved low-
-risk company with a parameterised administrative statement:
-
-```sql
-INSERT INTO company_credential_features
-  (company_id, enabled, enabled_at, enabled_by_user_id)
-VALUES (?, 1, CURRENT_TIMESTAMP, ?)
-ON DUPLICATE KEY UPDATE enabled = 1, enabled_at = CURRENT_TIMESTAMP,
-  enabled_by_user_id = VALUES(enabled_by_user_id);
-```
+Setting the vault keys turns the vault on for every company at once. To hold a
+company back, turn it off in **Edit company → Credential vault** first. Start
+with one non-production or approved low-risk company.
 
 Record approval outside the SQL transcript; never paste secrets into a terminal.
 Run technician creation → manager-approved grant → employee one-time reveal,

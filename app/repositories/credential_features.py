@@ -19,9 +19,10 @@ _TABLE_PROBE_SQL = {
 
 
 async def is_enabled(company_id: int) -> bool:
-    """Fail closed unless the credential vault is explicitly enabled for a company."""
+    """The vault is on for every company, unless a super admin turned it off. Unknown companies have none."""
     row = await db.fetch_one(
-        "SELECT enabled FROM company_credential_features WHERE company_id = %s",
+        "SELECT COALESCE(f.enabled, 1) AS enabled FROM companies c "
+        "LEFT JOIN company_credential_features f ON f.company_id = c.id WHERE c.id = %s",
         (company_id,),
     )
     return bool(row and row.get("enabled"))

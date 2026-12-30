@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.database import db
+from app.repositories import credential_features
 from app.security import vault
 
 _METADATA_COLUMNS = (
@@ -63,11 +64,7 @@ async def get_workflow_credential(
 
 
 async def credential_feature_enabled(company_id: int) -> bool:
-    row = await db.fetch_one(
-        "SELECT enabled FROM company_credential_features WHERE company_id = %s",
-        (company_id,),
-    )
-    return bool(row and row.get("enabled"))
+    return await credential_features.is_enabled(company_id)
 
 
 async def create_credential(

@@ -6,17 +6,23 @@ from fastapi import HTTPException
 
 from app.api.routes import vault as routes
 from app.repositories import credential_features
+from tests.test_rmm_scripts import anyio_backend, sqlite_db  # noqa: F401 - fixtures
 
 
 @pytest.mark.anyio
-async def test_company_feature_flag_is_dark_by_default(monkeypatch):
-    monkeypatch.setattr(
-        credential_features.db, "fetch_one", AsyncMock(return_value=None)
+async def test_the_vault_is_on_unless_a_company_turned_it_off(sqlite_db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(credential_features, "db", sqlite_db)
+    await sqlite_db.conn.executescript(
+        "DROP TABLE IF EXISTS companies; CREATE TABLE companies (id INTEGER PRIMARY KEY);"
+        "INSERT INTO companies VALUES (1), (2);"
+        "CREATE TABLE IF NOT EXISTS company_credential_features (company_id INT PRIMARY KEY, enabled INT, "
+        "enabled_at DATETIME, enabled_by_user_id INT, updated_at DATETIME);"
     )
-    assert await credential_features.is_enabled(91) is False
-    sql, params = credential_features.db.fetch_one.await_args.args
-    assert "company_id = %s" in sql
-    assert params == (91,)
+    await credential_features.set_enabled(2, enabled=False, actor_id=7)
+    # Company 3 doesn't exist, so it has no vault.
+    assert [await credential_features.is_enabled(i) for i in (1, 2, 3)] == [True, False, False]
+    await credential_features.set_enabled(2, enabled=True, actor_id=7)
+    assert await credential_features.is_enabled(2)
 
 
 @pytest.mark.anyio
@@ -37,7 +43,8 @@ async def test_rollout_status_blocks_enablement_without_safe_prerequisites(monke
     monkeypatch.setattr(
         routes.company_repo, "get_company_by_id", AsyncMock(return_value={"id": 91})
     )
-    monkeypatch.setattr(routes.feature_repo, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes.feature_repo, "get", AsyncMock(return_value={"enabled": 0}))
+    monkeypatch.setattr(routes.feature_repo, "is_enabled", AsyncMock(return_value=False))
     monkeypatch.setattr(
         routes.feature_repo,
         "missing_prerequisite_tables",
@@ -61,7 +68,8 @@ async def test_rollout_status_reports_ready_without_exposing_key_material(monkey
     monkeypatch.setattr(
         routes.company_repo, "get_company_by_id", AsyncMock(return_value={"id": 91})
     )
-    monkeypatch.setattr(routes.feature_repo, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes.feature_repo, "get", AsyncMock(return_value={"enabled": 0}))
+    monkeypatch.setattr(routes.feature_repo, "is_enabled", AsyncMock(return_value=False))
     monkeypatch.setattr(
         routes.feature_repo, "missing_prerequisite_tables", AsyncMock(return_value=[])
     )
