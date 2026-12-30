@@ -1,0 +1,7 @@
+{
+  "guid": "c1f4be15-ae6b-4adf-89fb-9901a5776706",
+  "occurred_at": "2026-12-30T04:53Z",
+  "change_type": "Fix",
+  "summary": "The Printers table on the asset page, and other paged tables, no longer jump back to the first page when you press Next or Previous.",
+  "content_hash": "f64926d8aa2a0e01a616895103b0c8118251bfe61b88f5ddd9a264b99ed0c2e8"
+}

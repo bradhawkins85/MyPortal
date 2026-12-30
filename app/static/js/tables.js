@@ -398,6 +398,7 @@
         : null;
       this.resizeObserver = null;
       this.resizeFrame = null;
+      this.wrapperWidth = null;
       this.handleResize = this.handleResize.bind(this);
       this.externalRefreshListener = () => {
         this.refreshRows();
@@ -1112,7 +1113,8 @@
       }
 
       // Normal pagination flow for desktop view
-      if (!this.pageSize) {
+      // Rows added after loading give the first chance to measure one.
+      if (!this.pageSize || !this.rowHeight) {
         this.recalculatePageSize();
       }
 
@@ -1169,6 +1171,11 @@
         endDisplay: displayEnd,
       });
       this.applyMobileLayout();
+      // Showing other rows can add or remove the page's scrollbar; that change
+      // of width is ours, not a resize to answer with a new page size.
+      if (this.resizeObserver) {
+        this.wrapperWidth = this.measureWrapperWidth();
+      }
     }
 
     dispatchRenderEvent(detail) {
@@ -1230,11 +1237,25 @@
       window.addEventListener('resize', this.handleResize);
       const wrapper = this.table.closest('.table-wrapper');
       if (window.ResizeObserver && wrapper) {
+        // Only a new width matters (0 while the section is hidden). The height
+        // follows from the rows shown, so answering it would undo a page turn.
         this.resizeObserver = new ResizeObserver(() => {
-          this.handleResize();
+          const width = this.measureWrapperWidth();
+          if (width === this.wrapperWidth) {
+            return;
+          }
+          this.wrapperWidth = width;
+          if (width > 0) {
+            this.handleResize();
+          }
         });
         this.resizeObserver.observe(wrapper);
       }
+    }
+
+    measureWrapperWidth() {
+      const wrapper = this.table.closest('.table-wrapper');
+      return wrapper ? wrapper.getBoundingClientRect().width : 0;
     }
 
     computeAvailableHeight() {
@@ -1309,11 +1330,10 @@
         cancelAnimationFrame(this.resizeFrame);
       }
       this.resizeFrame = window.requestAnimationFrame(() => {
-        const previousSize = this.pageSize;
+        const firstRow = this.page * this.pageSize;
         this.recalculatePageSize();
-        if (this.pageSize !== previousSize) {
-          this.page = 0;
-        }
+        // Stay on the page that holds the first row on show.
+        this.page = Math.floor(firstRow / Math.max(this.pageSize, 1));
         this.render();
       });
     }
