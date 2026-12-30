@@ -327,7 +327,7 @@ Each asset shows its agent's status, version and install history, and has a one-
   addresses from Shodan, with optional tickets when something new appears.
 - **[Fail2ban](docs/wiki/getting-started/Fail2ban%20Setup.md):** see which addresses were blocked from your portal and why,
   with their network and country.
-- **Windows Defender** health and detections through the tray agent, **DMARC** and SMTP TLS reporting, and backup job
+- **Windows Defender** health and detections through the tray agent, **DMARC** and SMTP TLS reporting with PDF export, and backup job
   history and daily summaries.
 - **Privacy and legal:** a Privacy Policy, Acceptable Use Policy and Terms that users must accept when they change,
   a per-user opt-out from AI processing, an account anonymisation workflow, and a blocklist of email domains that
