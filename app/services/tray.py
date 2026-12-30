@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import uuid
+import zlib
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 from weakref import WeakValueDictionary
@@ -1316,7 +1317,7 @@ async def deliver_queued_commands(device: dict[str, Any]) -> dict[str, int]:
             # the device reports a tray version that handles it.
             from app.services import rmm_agent_deploy
 
-            if not await rmm_agent_deploy.ready_for_install(int(device["id"])):
+            if not await rmm_agent_deploy.ready_for_install(int(device["id"]), payload):
                 continue
 
         if command.get("command") == "health_check":
@@ -1362,6 +1363,12 @@ async def dispatch_device_event(device_id: int, event: str, *, initiated_by_user
     if delivered:
         await tray_repo.mark_command_delivered(command_id)
     return delivered
+
+
+def rollout_bucket(device_uid: str) -> int:
+    """A fixed number in [0, 100) for a device, deciding when a staged rollout reaches it."""
+
+    return zlib.crc32(device_uid.encode("utf-8")) % 100
 
 
 async def dispatch_update_command(

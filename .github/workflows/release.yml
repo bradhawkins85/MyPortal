@@ -1,7 +1,8 @@
 # Releases MyPortal, building only what changed since it was last released:
 #
 #   portal (anything outside tray/ and rmm/) -> Docker image
-#   tray/ or rmm/                            -> tray installers and RMM agent
+#   tray/                                    -> tray installers and chat apps
+#   rmm/                                     -> RMM agent
 #
 # So an update to the portal leaves the tray app at the version devices already
 # have, and a change to only the tray app does not ask Docker hosts to upgrade.
@@ -10,7 +11,7 @@
 # It runs when:
 #   - a change to the tray app reaches main;
 #   - a maintainer runs it from the Actions tab, the usual way to ship portal
-#     changes;
+#     and RMM agent changes;
 #   - a maintainer publishes a release by hand, for a new minor or major
 #     version. Later releases count on from it.
 #
@@ -19,8 +20,9 @@
 # every part for every release. If a build fails, use "Re-run failed jobs": the
 # release is kept and signing follows once the builds pass.
 #
-# For a new tray version two steps stay with a maintainer: approving the Sign
-# release run, and publishing the version under Tray > Versions in MyPortal.
+# For a new tray app or RMM agent two steps stay with a maintainer: approving
+# the Sign release run, and publishing the version under Tray > Versions in
+# MyPortal, where each has its own list.
 
 name: Release
 
@@ -38,8 +40,13 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
-      rebuild_agents:
-        description: 'Release a new tray app and RMM agent even if they have not changed'
+      rebuild_tray:
+        description: 'Release a new tray app even if it has not changed'
+        required: false
+        default: false
+        type: boolean
+      rebuild_rmm:
+        description: 'Release a new RMM agent even if it has not changed'
         required: false
         default: false
         type: boolean
@@ -63,7 +70,8 @@ jobs:
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       app: ${{ steps.plan.outputs.app }}
-      agents: ${{ steps.plan.outputs.agents }}
+      tray: ${{ steps.plan.outputs.tray }}
+      rmm: ${{ steps.plan.outputs.rmm }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,7 +82,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISHED_TAG: ${{ github.event.release.tag_name }}
-          REBUILD_AGENTS: ${{ inputs.rebuild_agents }}
+          REBUILD_TRAY: ${{ inputs.rebuild_tray }}
+          REBUILD_RMM: ${{ inputs.rebuild_rmm }}
         run: python3 scripts/plan_release.py
 
   # Always runs, skipping its steps instead: a skipped job would also skip
@@ -90,16 +99,16 @@ jobs:
         working-directory: tray
     steps:
       - uses: actions/checkout@v7
-        if: needs.plan.outputs.agents == 'true'
+        if: needs.plan.outputs.tray == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-go@v7
-        if: needs.plan.outputs.agents == 'true'
+        if: needs.plan.outputs.tray == 'true'
         with:
           go-version-file: tray/go.mod
           cache-dependency-path: tray/go.sum
       - name: Vet and test
-        if: needs.plan.outputs.agents == 'true'
+        if: needs.plan.outputs.tray == 'true'
         run: |
           go vet ./service ./internal/...
           go vet -tags nowebview ./ui
@@ -124,26 +133,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           APP: ${{ needs.plan.outputs.app }}
-          AGENTS: ${{ needs.plan.outputs.agents }}
+          TRAY: ${{ needs.plan.outputs.tray }}
+          RMM: ${{ needs.plan.outputs.rmm }}
         run: |
           set -euo pipefail
-          case "$APP/$AGENTS" in
-            true/true) includes="MyPortal, the tray app and the RMM agent." ;;
-            true/false) includes="MyPortal only. The tray app and RMM agent have not changed." ;;
-            *) includes="the tray app and RMM agent only. MyPortal has not changed." ;;
-          esac
+          includes=""
+          if [ "$APP" = true ]; then includes="MyPortal"; fi
+          if [ "$TRAY" = true ]; then includes="${includes:+$includes, }the tray app"; fi
+          if [ "$RMM" = true ]; then includes="${includes:+$includes, }the RMM agent"; fi
           url=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$TAG" -f name="$TAG" \
             -f target_commitish="$GITHUB_SHA" \
             -f make_latest="$APP" \
-            -f body="This release updates $includes" \
+            -f body="This release updates: $includes. Anything else keeps its version." \
             -F generate_release_notes=true --jq .html_url)
-          echo "Published [$TAG]($url). It updates $includes" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published [$TAG]($url). It updates: $includes." >> "$GITHUB_STEP_SUMMARY"
 
   windows:
     name: Windows installer
     needs: [plan, release]
-    if: needs.plan.outputs.agents == 'true'
+    if: needs.plan.outputs.tray == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/build-msi.yml
@@ -156,7 +165,7 @@ jobs:
   macos:
     name: macOS installers
     needs: [plan, release]
-    if: needs.plan.outputs.agents == 'true'
+    if: needs.plan.outputs.tray == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/build-macos-installer.yml
@@ -166,7 +175,7 @@ jobs:
   linux:
     name: Linux package
     needs: [plan, release]
-    if: needs.plan.outputs.agents == 'true'
+    if: needs.plan.outputs.tray == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/build-linux-tray.yml
@@ -176,7 +185,7 @@ jobs:
   rmm:
     name: RMM agent
     needs: [plan, release]
-    if: needs.plan.outputs.agents == 'true'
+    if: needs.plan.outputs.rmm == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/build-rmm-agent.yml
@@ -200,7 +209,11 @@ jobs:
   sign:
     name: Ask for signing
     needs: [plan, release, windows, macos, linux, rmm]
-    if: needs.plan.outputs.agents == 'true'
+    # The builds this release does not need are skipped, which would skip this
+    # job too without the first two conditions.
+    if: >-
+      !cancelled() && !failure()
+      && (needs.plan.outputs.tray == 'true' || needs.plan.outputs.rmm == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -214,7 +227,7 @@ jobs:
           set -euo pipefail
           gh workflow run sign-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag_name="$TAG"
           {
-            echo "Every tray and RMM agent build of $TAG is uploaded. To get it to devices:"
+            echo "Every device build of $TAG is uploaded. To get it to devices:"
             echo "1. Approve the [Sign release](https://github.com/$GITHUB_REPOSITORY/actions/workflows/sign-release.yml) run."
             echo "2. Publish the version in MyPortal under Tray > Versions."
           } >> "$GITHUB_STEP_SUMMARY"

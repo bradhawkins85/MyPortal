@@ -21,9 +21,9 @@
 
 name: Sign release
 
-# Release starts this once every tray and RMM agent build of a release is
-# uploaded, so it never holds a runner the builds need. Releases that only
-# update the portal have nothing to sign. If a build failed, run this by hand
+# Release starts this once every tray or RMM agent build of a release is
+# uploaded, so it never holds a runner the builds need. A release can carry
+# either or both; one that only updates the portal has nothing to sign. If a build failed, run this by hand
 # for the tag once the missing files are uploaded.
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ concurrency:
 
 env:
   TAG: ${{ inputs.tag_name }}
-  ASSETS: >-
+  TRAY_ASSETS: >-
     myportal-tray.msi
     myportal-tray-chat-windows.zip
     myportal-tray-chat-darwin-amd64.zip
@@ -51,6 +51,7 @@ env:
     myportal-tray.pkg
     myportal-tray.dmg
     myportal-tray-linux.tar.gz
+  RMM_ASSETS: >-
     myportal-rmm-windows-amd64.exe
     myportal-rmm-windows-arm64.exe
     myportal-rmm-darwin-amd64
@@ -110,7 +111,18 @@ jobs:
           present=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           signed=""
           missing=""
-          for name in $ASSETS; do
+          # A release carries the tray app, the RMM agent or both, but each
+          # only as a whole.
+          assets=""
+          for group in "$TRAY_ASSETS" "$RMM_ASSETS"; do
+            for name in $group; do
+              if grep -Fxq "$name" <<<"$present"; then
+                assets="$assets $group"
+                break
+              fi
+            done
+          done
+          for name in $assets; do
             if ! grep -Fxq "$name" <<<"$present"; then
               missing="$missing $name"
               continue

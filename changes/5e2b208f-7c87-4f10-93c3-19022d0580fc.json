@@ -1,0 +1,7 @@
+{
+  "guid": "5e2b208f-7c87-4f10-93c3-19022d0580fc",
+  "occurred_at": "2026-12-30T11:43Z",
+  "change_type": "Improvement",
+  "summary": "The RMM agent now has its own version. Publish it under Tray > Versions, to all devices or a share of them first, without releasing a new tray app; publishing a tray app version no longer updates the RMM agent.",
+  "content_hash": "9b40e30b4d17fb706daf5495e83d5a511bfca7e40e00ca8447910151d179ac72"
+}

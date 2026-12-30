@@ -24,7 +24,7 @@
     const prompts = {
       install: 'Install the RMM agent on ' + name + '?',
       repair: 'Reinstall and reconnect the RMM agent on ' + name + '? This also installs it if missing.',
-      upgrade: 'Upgrade the agents on ' + name + ' to the latest release? Nothing changes if they are already up to date.',
+      upgrade: 'Upgrade the agents on ' + name + ' to their latest versions? Nothing changes if they are already up to date.',
     };
     if (button.disabled || !assetId || !window.confirm(prompts[kind])) {
       return;

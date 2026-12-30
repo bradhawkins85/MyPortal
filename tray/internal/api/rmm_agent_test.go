@@ -55,3 +55,28 @@ func TestRMMAgentPackageRequestsMatchingRelease(t *testing.T) {
 		t.Fatalf("package = %+v, %v", pkg, err)
 	}
 }
+
+func TestRMMAgentVersionToleratesAnOlderPortal(t *testing.T) {
+	status, body := http.StatusOK, `{"version":"1.2.3","install_version":"1.2.4"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/rmm/agent/version" || r.URL.RawQuery != "arch=amd64&os=linux" {
+			t.Errorf("asked for %s", r.URL)
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	got, err := c.GetRMMAgentVersion(context.Background(), "linux", "amd64")
+	if err != nil || got.Version != "1.2.3" || got.InstallVersion != "1.2.4" {
+		t.Fatalf("version = %+v, %v", got, err)
+	}
+	status, body = http.StatusNotFound, `{"detail":"Not Found"}`
+	if got, err = c.GetRMMAgentVersion(context.Background(), "linux", "amd64"); err != nil || *got != (RMMAgentVersion{}) {
+		t.Fatalf("older portal: %+v, %v", got, err)
+	}
+	status = http.StatusBadGateway
+	if _, err = c.GetRMMAgentVersion(context.Background(), "linux", "amd64"); err == nil {
+		t.Fatal("a failing portal was taken as having no version")
+	}
+}

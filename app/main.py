@@ -10894,14 +10894,20 @@ async def admin_tray_diagnostics_download(diag_id: int, request: Request):
 
 
 async def _tray_versions_context(request: Request) -> dict[str, Any]:
+    from app.repositories import rmm_agent_deploy as rmm_agent_deploy_repo
     from app.repositories import tray as tray_repo
-    from app.services import tray_deployment, tray_installer
+    from app.services import rmm_agent_deploy, tray_deployment, tray_installer
 
     versions = await tray_repo.list_tray_versions()
     server_installers = tray_installer.cached_server_installers(
         tray_deployment.resolve_portal_url(request)
     )
-    return {"versions": versions, "server_installers": server_installers}
+    return {
+        "versions": versions,
+        "server_installers": server_installers,
+        "rmm_versions": await rmm_agent_deploy_repo.list_agent_versions(),
+        "rmm_builds": await asyncio.to_thread(rmm_agent_deploy.server_agent_builds),
+    }
 
 
 @app.get("/admin/tray/versions", response_class=HTMLResponse)
@@ -10956,6 +10962,52 @@ async def admin_tray_version_rollout_update(version_id: int, request: Request):
         rollout_percent = 100
     await tray_repo.update_tray_version_rollout(version_id, rollout_percent=rollout_percent)
     return RedirectResponse(url="/admin/tray#versions", status_code=303)
+
+
+def _rollout_percent(value: Any) -> int:
+    try:
+        return max(1, min(100, int(value or 100)))
+    except (TypeError, ValueError):
+        return 100
+
+
+@app.post("/admin/tray/rmm-versions", response_class=HTMLResponse)
+async def admin_rmm_agent_version_publish(request: Request):
+    current_user, redirect = await _require_super_admin_page(request)
+    if redirect:
+        return redirect
+    from app.services import rmm_agent_deploy
+
+    form = await request.form()
+    rollout_percent = _rollout_percent(form.get("rollout_percent"))
+    try:
+        version = await rmm_agent_deploy.publish_version(
+            str(form.get("version", "")), rollout_percent=rollout_percent, user_id=int(current_user["id"])
+        )
+    except rmm_agent_deploy.AgentDeployError as exc:
+        return flash_redirect("/admin/tray#versions", str(exc), "error")
+    await audit_service.record(
+        action="rmm.agent_version.publish", request=request, user_id=int(current_user["id"]),
+        entity_type="rmm_agent_version", metadata={"version": version, "rollout_percent": rollout_percent},
+    )
+    return flash_redirect("/admin/tray#versions", f"RMM agent {version} published.", "success")
+
+
+@app.post("/admin/tray/rmm-versions/{version_id}/rollout", response_class=HTMLResponse)
+async def admin_rmm_agent_version_rollout_update(version_id: int, request: Request):
+    current_user, redirect = await _require_super_admin_page(request)
+    if redirect:
+        return redirect
+    from app.repositories import rmm_agent_deploy as rmm_agent_deploy_repo
+
+    form = await request.form()
+    rollout_percent = _rollout_percent(form.get("rollout_percent"))
+    await rmm_agent_deploy_repo.set_agent_version_rollout(version_id, rollout_percent)
+    await audit_service.record(
+        action="rmm.agent_version.rollout", request=request, user_id=int(current_user["id"]),
+        entity_type="rmm_agent_version", entity_id=version_id, metadata={"rollout_percent": rollout_percent},
+    )
+    return flash_redirect("/admin/tray#versions", "RMM agent rollout updated.", "success")
 
 
 # ---------------------------------------------------------------------------

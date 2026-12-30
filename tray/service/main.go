@@ -415,7 +415,7 @@ func (d *daemon) run() {
 	defer cancelUpdate()
 	d.updater = updater.New(d.client, d.cfg.AutoUpdate)
 	go d.updater.Run(updateCtx)
-	go d.rmmVersionLoop(updateCtx)
+	go d.rmmSyncLoop(updateCtx)
 	go d.minidumpLoop(updateCtx)
 	go d.chatAppLoop(updateCtx)
 
@@ -1066,9 +1066,10 @@ func (d *daemon) dispatchWSMessage(msgType string, msg map[string]json.RawMessag
 	}
 }
 
-// rmmVersionLoop runs after every tray restart (including installer updates).
-// Retry while offline or while release assets are still being published.
-func (d *daemon) rmmVersionLoop(ctx context.Context) {
+// rmmSyncLoop keeps the RMM agent running and on the version MyPortal publishes
+// for it. It retries while offline or while release assets are still being
+// published.
+func (d *daemon) rmmSyncLoop(ctx context.Context) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return
 	}
@@ -1077,13 +1078,13 @@ func (d *daemon) rmmVersionLoop(ctx context.Context) {
 	for {
 		d.rmmInstallMu.Lock()
 		checkCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-		changed, err := rmminstall.New(d.client).EnsureVersion(checkCtx, updater.AgentVersion)
+		changed, err := rmminstall.New(d.client).Sync(checkCtx)
 		cancel()
 		d.rmmInstallMu.Unlock()
 		if err != nil && ctx.Err() == nil {
-			logger.Warn("RMM version sync: %v; will retry", err)
+			logger.Warn("RMM agent sync: %v; will retry", err)
 		} else if changed {
-			logger.Info("RMM agent updated to match tray version %s", updater.AgentVersion)
+			logger.Info("RMM agent updated or restored")
 		}
 		select {
 		case <-ctx.Done():
@@ -1104,12 +1105,17 @@ func (d *daemon) handleInstallRMMAgent(msg map[string]json.RawMessage) {
 		logger.Warn("install_rmm_agent: ignoring command without a command id")
 		return
 	}
+	// Set only when a technician upgrades the device to a particular version.
+	var wanted string
+	if t, ok := msg["version"]; ok {
+		_ = json.Unmarshal(t, &wanted)
+	}
 	d.rmmInstallMu.Lock()
 	defer d.rmmInstallMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	version, err := rmminstall.New(d.client).RepairVersion(ctx, updater.AgentVersion)
+	version, err := rmminstall.New(d.client).Reinstall(ctx, wanted)
 	message := fmt.Sprintf("Installed and verified the MyPortal RMM agent %s.", version)
 	if err != nil {
 		logger.Error("install_rmm_agent: %v", err)

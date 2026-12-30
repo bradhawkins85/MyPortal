@@ -33,12 +33,14 @@ import (
 	"github.com/bradhawkins85/myportal-tray/internal/api"
 	"github.com/bradhawkins85/myportal-tray/internal/logger"
 	"github.com/bradhawkins85/myportal-tray/internal/release"
+	"github.com/bradhawkins85/myportal-tray/internal/updater"
 )
 
 // API is the part of the MyPortal client the installer uses.
 type API interface {
 	BaseURL() string
 	AuthToken() string
+	GetRMMAgentVersion(ctx context.Context, goos, goarch string) (*api.RMMAgentVersion, error)
 	GetRMMAgentPackage(ctx context.Context, goos, goarch string, version ...string) (*api.RMMAgentPackage, error)
 	DownloadRMMAgent(ctx context.Context, downloadPath string, w io.Writer) error
 }
@@ -122,9 +124,11 @@ func (in *Installer) Install(ctx context.Context) (string, error) {
 	return in.InstallVersion(ctx, "")
 }
 
-// EnsureVersion upgrades an existing agent to the tray version. Missing agents
-// without saved enrolment are left to the portal's deployment policy.
-func (in *Installer) EnsureVersion(ctx context.Context, version string) (bool, error) {
+// Sync keeps an installed agent running and brings it up to the version
+// MyPortal publishes for this device, which is separate from the tray app's own
+// version. It never moves an agent to an older version. Missing agents without
+// saved enrolment are left to the portal's deployment policy.
+func (in *Installer) Sync(ctx context.Context) (bool, error) {
 	final := filepath.Join(in.Dir, binaryName())
 	if _, err := os.Stat(final); errors.Is(err, os.ErrNotExist) {
 		// Restore previously enrolled agents without enabling deployment on
@@ -137,29 +141,81 @@ func (in *Installer) EnsureVersion(ctx context.Context, version string) (bool, e
 		} else if stateErr != nil {
 			return false, stateErr
 		}
-		if strings.TrimSpace(version) == "" || strings.Contains(version, "dev") {
-			return false, errors.New("the tray has no release version to match")
-		}
-		_, repairErr := in.RepairVersion(ctx, version)
-		return repairErr == nil, repairErr
+		return in.restore(ctx)
 	} else if err != nil {
 		return false, err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	out, err := in.Run(probeCtx, final, []string{"version"}, nil)
-	cancel()
-	if err == nil && sameVersion(string(out), version) {
-		return in.ensureService(ctx, final)
-	}
-	if strings.TrimSpace(version) == "" || strings.Contains(version, "dev") {
-		return false, errors.New("the tray has no release version to match")
-	}
+	installed, err := in.installedVersion(ctx, final)
 	if err != nil {
-		_, err = in.RepairVersion(ctx, version)
-	} else {
-		_, err = in.InstallVersion(ctx, version)
+		return in.restore(ctx)
 	}
+	offered, offerErr := in.API.GetRMMAgentVersion(ctx, runtime.GOOS, runtime.GOARCH)
+	if offerErr == nil && updater.IsNewer(offered.Version, installed) {
+		_, err := in.InstallVersion(ctx, offered.Version)
+		return err == nil, err
+	}
+	changed, err := in.ensureService(ctx, final)
+	if offerErr != nil {
+		err = errors.Join(err, fmt.Errorf("check the published version: %w", offerErr))
+	}
+	return changed, err
+}
+
+// Reinstall repairs or installs the agent for an install_rmm_agent command.
+// An empty version means the one MyPortal offers. An agent that is already
+// newer is reinstalled at its own version.
+func (in *Installer) Reinstall(ctx context.Context, version string) (string, error) {
+	if version == "" {
+		var err error
+		if version, err = in.offeredVersion(ctx); err != nil {
+			return "", err
+		}
+	}
+	installed, err := in.installedVersion(ctx, filepath.Join(in.Dir, binaryName()))
+	if err == nil && updater.IsNewer(installed, version) {
+		version = installed
+	}
+	return in.RepairVersion(ctx, version)
+}
+
+// restore replaces an agent whose binary is missing or does not run.
+func (in *Installer) restore(ctx context.Context) (bool, error) {
+	version, err := in.offeredVersion(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, err = in.RepairVersion(ctx, version)
 	return err == nil, err
+}
+
+// offeredVersion is the version MyPortal wants installed on this device.
+func (in *Installer) offeredVersion(ctx context.Context) (string, error) {
+	offered, err := in.API.GetRMMAgentVersion(ctx, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return "", fmt.Errorf("check the RMM agent version: %w", err)
+	}
+	if offered.InstallVersion != "" {
+		return offered.InstallVersion, nil
+	}
+	// An older MyPortal only says which build it holds.
+	pkg, err := in.API.GetRMMAgentPackage(ctx, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return "", fmt.Errorf("find the agent build: %w", err)
+	}
+	if pkg == nil || pkg.Version == "" {
+		return "", errors.New("MyPortal has no RMM agent version to install")
+	}
+	return pkg.Version, nil
+}
+
+func (in *Installer) installedVersion(ctx context.Context, path string) (string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := in.Run(probeCtx, path, []string{"version"}, nil)
+	return strings.TrimSpace(string(out)), err
 }
 
 func sameVersion(a, b string) bool {
@@ -260,7 +316,7 @@ func (in *Installer) installVersion(ctx context.Context, version string, repair 
 	defer func() {
 		if repair && !hadAgent && !success {
 			// Do not leave a failed first repair looking like a matching install:
-			// the version loop must be able to retry restoring a missing binary.
+			// the sync loop must be able to retry restoring a missing binary.
 			recoveryCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			if _, err := os.Stat(final); err == nil {
@@ -346,7 +402,7 @@ func (in *Installer) downloadPackage(ctx context.Context, source PackageSource, 
 		return nil, "", errors.New("missing agent package")
 	}
 	if version != "" && !sameVersion(pkg.Version, version) {
-		return nil, "", fmt.Errorf("RMM package version %q does not match tray version %q", pkg.Version, version)
+		return nil, "", fmt.Errorf("RMM package version %q does not match the requested version %q", pkg.Version, version)
 	}
 	expected := strings.ToLower(strings.TrimSpace(pkg.Sha256))
 	decoded, err := hex.DecodeString(expected)

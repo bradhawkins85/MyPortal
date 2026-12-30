@@ -288,10 +288,10 @@ These environment variables change the script's behaviour:
 To ship what is on `main` to Docker hosts, run the **Release** workflow
 (`.github/workflows/release.yml`) from the Actions tab. It publishes the next
 patch version and builds only what changed since the last release: the Docker
-image, the tray app and RMM agent, or both. A release without tray changes
+image, the tray app, the RMM agent, or any mix of them. A release without tray changes
 leaves devices on the tray version they have.
 
-- A release that only updates the tray app has no Docker image and is not
+- A release that only updates the tray app or RMM agent has no Docker image and is not
   marked as the latest, so Docker hosts are not asked to upgrade.
 - Changes only to documentation, tests or the change log do not start a
   release. They ship with the next one.

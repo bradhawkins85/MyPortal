@@ -44,7 +44,7 @@
     },
     upgrade: {
       done: 'Agent upgrade sent',
-      confirm: (n) => 'Upgrade the agents on ' + n + ' to the latest release? Nothing changes on devices that are already up to date.',
+      confirm: (n) => 'Upgrade the agents on ' + n + ' to their latest versions? Nothing changes on devices that are already up to date.',
       send: (id) => request('POST', '/api/rmm/assets/' + encodeURIComponent(id) + '/agent-upgrade', {}),
     },
     repair: {

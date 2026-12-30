@@ -5,11 +5,17 @@ managed Windows, macOS and Linux device (Linux servers run its service only) and
 with. A push queues an ``install_rmm_agent`` tray command (see
 :mod:`app.repositories.rmm_agent_deploy`); the tray app then
 
-1. tries the matching GitHub release's platform binary and published SHA-256,
+1. asks ``GET /api/rmm/agent/version`` which version to install and tries that
+   GitHub release's platform binary and published SHA-256,
 2. falls back to ``GET /api/rmm/agent/package`` and
    ``/api/rmm/agent/package/download`` if GitHub fails, checking SHA-256 either way,
 3. runs ``myportal-rmm enrol`` with its own token and ``myportal-rmm install``,
 4. reports the outcome to ``POST /api/rmm/agent/install-result``.
+
+The agent has its own version: super admins publish one under ``Admin > Tray >
+Versions``, optionally to a share of devices first, and tray apps update older
+agents to it. Tray apps from before that existed keep the agent at their own
+version until they are updated.
 
 Only tray apps from :data:`MIN_TRAY_VERSION` on understand the command. An
 older tray app would silently ignore it, so its install stays queued and
@@ -152,6 +158,84 @@ def cached_package(os_name: str, arch: str, version: str | None = None) -> dict[
         "size": path.stat().st_size,
         "signature": metadata.get("signature"),
     }
+
+
+def _cached_versions() -> list[str]:
+    """Agent releases kept on this server, newest first."""
+
+    try:
+        names = [path.name for path in _STORAGE_DIR.iterdir() if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", path.name)]
+    except OSError:
+        return []
+    return sorted(names, key=lambda name: parse_version(name) or (0, 0, 0), reverse=True)
+
+
+def newest_signed_version(os_name: str, arch: str | None = None) -> tuple[int, int, int] | None:
+    """The newest build on this server that a device would accept (devices refuse unsigned ones)."""
+
+    found = [
+        parse_version(package.get("version"))
+        for platform_os, platform_arch in PLATFORMS
+        if platform_os == os_name and arch in (None, platform_arch)
+        for version in (None, *_cached_versions())
+        if (package := cached_package(platform_os, platform_arch, version)) and package.get("signature")
+    ]
+    return max((version for version in found if version is not None), default=None)
+
+
+def server_agent_builds(limit: int = 5) -> list[dict[str, Any]]:
+    """The agent releases on this server for the versions page, newest first."""
+
+    builds = []
+    for version in _cached_versions():
+        packages = [package for os_name, arch in PLATFORMS if (package := cached_package(os_name, arch, version))]
+        if packages:
+            builds.append({
+                "version": version,
+                "platforms": len(packages),
+                "signed": all(package.get("signature") for package in packages),
+            })
+        if len(builds) == limit:
+            break
+    return builds
+
+
+async def publish_version(version: str, *, rollout_percent: int, user_id: int | None) -> str:
+    """Offer an agent release to devices; it must be on this server and signed."""
+
+    try:
+        version = release_version(version)
+    except ValueError as exc:
+        raise AgentDeployError("Choose an RMM agent version such as 1.2.3.") from exc
+    packages = [package for os_name, arch in PLATFORMS if (package := cached_package(os_name, arch, version))]
+    if not packages:
+        raise AgentDeployError(f"RMM agent {version} is not on this server.")
+    if not all(package.get("signature") for package in packages):
+        raise AgentDeployError(f"RMM agent {version} is not signed yet, so devices would refuse it.")
+    await deploy_repo.publish_agent_version(version, rollout_percent=rollout_percent, user_id=user_id)
+    return version
+
+
+async def offered_versions(device: Mapping[str, Any], os_name: str, arch: str) -> dict[str, str]:
+    """What ``GET /api/rmm/agent/version`` tells a device's tray app.
+
+    ``version`` is published for the device, so its tray app updates an older
+    agent to it. ``install_version`` is for a new install or a repair: the same
+    one or, when none is published for the device, the newest signed build here.
+    """
+
+    row = await deploy_repo.published_agent_version()
+    if row and int(row["rollout_percent"]) <= tray_service.rollout_bucket(str(device.get("device_uid") or "")):
+        row = await deploy_repo.published_agent_version(rollout_above=99)
+    published = str(row["version"]) if row else ""
+    if published:
+        package = await ensure_package(os_name, arch, published)
+        if not package or not package.get("signature"):
+            published = ""
+    if published:
+        return {"version": published, "install_version": published}
+    newest = newest_signed_version(os_name, arch)
+    return {"version": "", "install_version": version_label(newest) if newest else ""}
 
 
 def has_any_package(os_name: str) -> bool:
@@ -412,18 +496,25 @@ async def _request_tray_update(device: dict[str, Any], *, user_id: int | None) -
     return delivered
 
 
-async def ready_for_install(device_id: int) -> bool:
+async def ready_for_install(device_id: int, payload: Mapping[str, Any] | None = None) -> bool:
     """Whether a queued install may go to this device now (read fresh from the database,
-    because the tray app reports its new version after it reconnects)."""
+    because the tray app reports its new version after it reconnects).
+
+    An install queued with ``after_tray`` waits for that tray version, so the
+    tray app's own update does not interrupt it."""
 
     device = await deploy_repo.get_tray_device(device_id)
-    return bool(device) and tray_can_install(device)
+    if not device or not tray_can_install(device):
+        return False
+    after_tray = parse_version((payload or {}).get("after_tray"))
+    return after_tray is None or tray_version_at_least(device, after_tray)
 
 
-async def _send(device: dict[str, Any], command_id: int) -> bool:
-    delivered = await tray_service.send_to_device(
-        str(device.get("device_uid") or ""), {"type": INSTALL_COMMAND, "command_id": command_id}
-    )
+async def _send(device: dict[str, Any], command_id: int, version: str | None = None) -> bool:
+    message = {"type": INSTALL_COMMAND, "command_id": command_id}
+    if version:
+        message["version"] = version
+    delivered = await tray_service.send_to_device(str(device.get("device_uid") or ""), message)
     if delivered:
         await deploy_repo.set_command_status(command_id, "delivered")
     return delivered
@@ -459,7 +550,8 @@ async def _record_attempt(
 
 
 async def push_to_device(
-    device: dict[str, Any], *, user_id: int | None, send: bool = True, source: str = "manual", repair: bool = False
+    device: dict[str, Any], *, user_id: int | None, send: bool = True, source: str = "manual", repair: bool = False,
+    version: str | None = None, after_tray: str | None = None,
 ) -> dict[str, Any]:
     """Queue (and try to deliver) an agent install on one tray device.
 
@@ -470,14 +562,18 @@ async def push_to_device(
     and gets the install once it reports the new version).
 
     ``repair=True`` bypasses the server's existing agent record, so a missing
-    or broken endpoint agent can be re-pushed.
+    or broken endpoint agent can be re-pushed. ``version`` installs that
+    version instead of the one offered to the device, and ``after_tray`` holds
+    the install until the tray app reports that version.
 
     Every call is kept in the asset's install history (``source`` says who
     started it); one MyPortal refuses is kept with the reason.
     """
 
     try:
-        result = await _push_to_device(device, user_id=user_id, send=send, repair=repair)
+        result = await _push_to_device(
+            device, user_id=user_id, send=send and not after_tray, repair=repair, version=version, after_tray=after_tray
+        )
     except AgentDeployError as exc:
         await _record_attempt(device, source=source, user_id=user_id, outcome="rejected", message=str(exc))
         raise
@@ -498,7 +594,10 @@ _ATTEMPT_MESSAGES = {
 }
 
 
-async def _push_to_device(device: dict[str, Any], *, user_id: int | None, send: bool, repair: bool = False) -> dict[str, Any]:
+async def _push_to_device(
+    device: dict[str, Any], *, user_id: int | None, send: bool, repair: bool = False,
+    version: str | None = None, after_tray: str | None = None,
+) -> dict[str, Any]:
     if str(device.get("status") or "") != "active":
         raise AgentDeployError("The tray app on this device is not active.")
     os_name = str(device.get("os") or "").lower()
@@ -523,12 +622,18 @@ async def _push_to_device(device: dict[str, Any], *, user_id: int | None, send: 
                 "so devices update, then push again."
             )
 
+    payload = {"type": INSTALL_COMMAND}
+    if version:
+        payload["version"] = version
+    if after_tray:
+        payload["after_tray"] = after_tray
     latest = await deploy_repo.latest_install_command(int(device["id"]))
     if latest and latest.get("status") == "queued":
         command_id = int(latest["id"])
+        await deploy_repo.set_command_payload(command_id, json.dumps(payload))
     else:
         command_id = await deploy_repo.create_install_command(
-            int(device["id"]), user_id=user_id, payload_json=json.dumps({"type": INSTALL_COMMAND})
+            int(device["id"]), user_id=user_id, payload_json=json.dumps(payload)
         )
     if not tray_ready:
         # The install stays queued (the drain holds it back) until the
@@ -543,7 +648,7 @@ async def _push_to_device(device: dict[str, Any], *, user_id: int | None, send: 
                 )
         log_info("Queued RMM agent install behind a tray update", device_id=device.get("id"), command_id=command_id)
         return {"status": "updating_tray", "command_id": command_id}
-    delivered = await _send(device, command_id) if send else False
+    delivered = await _send(device, command_id, version) if send else False
     log_info(
         "Queued RMM agent install", device_id=device.get("id"), command_id=command_id, delivered=delivered, user_id=user_id
     )
@@ -562,12 +667,11 @@ async def push_to_asset(asset_id: int, *, company_id: int, user_id: int | None, 
     return await push_to_device(device, user_id=user_id, repair=repair, source="repair" if repair else "manual")
 
 
-async def latest_agent_version(os_name: str) -> tuple[int, int, int] | None:
+async def latest_tray_version(os_name: str) -> tuple[int, int, int] | None:
     """The newest release a pushed tray ``update`` installs on this platform.
 
     That is the newer of the version published under Admin > Tray > Versions
     and the tray release cached on this server (see ``GET /api/tray/version``).
-    The RMM agent follows the tray app's version.
     """
 
     row = await tray_repo.get_latest_tray_version(os_name)
@@ -581,15 +685,23 @@ async def latest_agent_version(os_name: str) -> tuple[int, int, int] | None:
     return max(found) if found else None
 
 
-async def upgrade_asset(asset_id: int, *, company_id: int, user_id: int | None) -> dict[str, Any]:
-    """Bring a device's tray app and RMM agent up to the latest release.
+async def latest_rmm_version(os_name: str) -> tuple[int, int, int] | None:
+    """The newest agent a technician's upgrade installs: published, or signed and on this server."""
 
-    Returns ``{"status": ..., "command_id": ..., "latest_version": ...}`` where
-    status is ``current`` (both already on the latest release), ``updating_tray``
-    (the tray app was asked to update itself; on restart it brings the RMM
-    agent to its own version), ``already_queued`` (a tray update is waiting for
-    the device) or, when only the RMM agent lags, ``sent``/``queued`` for its
-    reinstall at the tray app's version.
+    row = await deploy_repo.published_agent_version()
+    candidates = [parse_version(row["version"]) if row else None, newest_signed_version(os_name)]
+    return max((version for version in candidates if version is not None), default=None)
+
+
+async def upgrade_asset(asset_id: int, *, company_id: int, user_id: int | None) -> dict[str, Any]:
+    """Bring a device's tray app and RMM agent up to their latest versions.
+
+    Returns ``{"status": ..., "command_id": ..., "latest_version": ...,
+    "rmm_version": ...}``. ``rmm_version`` is set when the RMM agent is behind.
+    Status is ``current`` (nothing to do), ``updating_tray`` (the tray app was
+    asked to update itself; an RMM agent that is behind follows once it has),
+    ``already_queued`` (a tray update is waiting for the device) or, when only
+    the RMM agent lags, ``sent``/``queued`` for its reinstall.
     """
 
     device = await deploy_repo.get_asset_tray_device(asset_id)
@@ -598,13 +710,20 @@ async def upgrade_asset(asset_id: int, *, company_id: int, user_id: int | None) 
     os_name = str(device.get("os") or "").lower()
     if os_name not in TRAY_PLATFORMS:
         raise AgentDeployError("The RMM agent can only be upgraded on Windows, macOS and Linux devices.")
-    latest = await latest_agent_version(os_name)
+    latest = await latest_tray_version(os_name)
     if latest is None:
         raise AgentDeployError(
             "MyPortal does not know the latest release yet. Publish a tray version under Admin > Tray > Versions "
             "or let the tray installer download finish, then try again."
         )
     label = version_label(latest)
+    agent = await rmm_repo.get_asset_agent(asset_id)
+    agent_version = parse_version(agent.get("agent_version")) if agent else None
+    latest_rmm = await latest_rmm_version(os_name) if agent else None
+    rmm_label = None
+    if latest_rmm is not None and (agent_version is None or agent_version < latest_rmm):
+        rmm_label = version_label(latest_rmm)
+
     tray_version = parse_version(device.get("agent_version"))
     if tray_version is None or tray_version < latest:
         command_id, delivered = await tray_service.dispatch_update_command(
@@ -613,17 +732,26 @@ async def upgrade_asset(asset_id: int, *, company_id: int, user_id: int | None) 
             extra_payload={"latest_tray_version": label, "current_agent_version": device.get("agent_version")},
         )
         if command_id is None:
-            return {"status": "already_queued", "command_id": None, "latest_version": label}
-        log_info("Requested an agent upgrade through a tray update", device_id=device.get("id"), delivered=delivered)
-        return {"status": "updating_tray", "command_id": command_id, "latest_version": label, "delivered": delivered}
+            return {"status": "already_queued", "command_id": None, "latest_version": label, "rmm_version": rmm_label}
+        log_info("Requested a tray app upgrade", device_id=device.get("id"), delivered=delivered)
+        if rmm_label:
+            try:
+                await push_to_device(
+                    device, user_id=user_id, repair=True, source="upgrade", version=rmm_label, after_tray=label
+                )
+            except AgentDeployError as exc:
+                # The tray app is updating already; the reason is in the install history.
+                log_warning("RMM agent upgrade not queued", device_id=device.get("id"), reason=str(exc))
+                rmm_label = None
+        return {
+            "status": "updating_tray", "command_id": command_id, "latest_version": label,
+            "rmm_version": rmm_label, "delivered": delivered,
+        }
 
-    agent = await rmm_repo.get_asset_agent(asset_id)
-    agent_version = parse_version(agent.get("agent_version")) if agent else None
-    if agent is None or (agent_version is not None and agent_version >= tray_version):
-        return {"status": "current", "command_id": None, "latest_version": label}
-    # The tray app is current but its RMM agent lags: reinstalling installs the tray's version.
-    result = await push_to_device(device, user_id=user_id, repair=True, source="upgrade")
-    return {**result, "latest_version": label}
+    if rmm_label is None:
+        return {"status": "current", "command_id": None, "latest_version": label, "rmm_version": None}
+    result = await push_to_device(device, user_id=user_id, repair=True, source="upgrade", version=rmm_label)
+    return {**result, "latest_version": label, "rmm_version": rmm_label}
 
 
 async def upgrade_new_device(device: dict[str, Any]) -> int | None:
@@ -642,7 +770,7 @@ async def upgrade_new_device(device: dict[str, Any]) -> int | None:
     current = parse_version(reported)
     if current is None or "dev" in reported.lower():
         return None
-    latest = await latest_agent_version(os_name)
+    latest = await latest_tray_version(os_name)
     if latest is None or current >= latest:
         return None
     command_id, _delivered = await tray_service.dispatch_update_command(

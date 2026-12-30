@@ -14,7 +14,7 @@ import (
 func TestMatchingVersionRestoresMissingOrStoppedServiceWithoutDownload(t *testing.T) {
 	for _, scenario := range []string{"missing", "stopped", "running", "access denied"} {
 		t.Run(scenario, func(t *testing.T) {
-			api := &fakeAPI{token: "t", packageErr: errors.New("offline")}
+			api := &fakeAPI{token: "t", packageErr: errors.New("offline"), offered: published("1.2.3")}
 			in, calls := newInstaller(t, api, "")
 			final := filepath.Join(in.Dir, binaryName())
 			if err := os.WriteFile(final, []byte("existing agent"), 0o755); err != nil {
@@ -44,7 +44,7 @@ func TestMatchingVersionRestoresMissingOrStoppedServiceWithoutDownload(t *testin
 				running = true
 				return nil, nil
 			}
-			changed, err := in.EnsureVersion(context.Background(), "1.2.3")
+			changed, err := in.Sync(context.Background())
 			wantChange := scenario == "missing" || scenario == "stopped"
 			if changed != wantChange || (err != nil) != (scenario == "access denied") {
 				t.Fatalf("changed=%v err=%v", changed, err)

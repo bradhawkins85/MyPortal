@@ -22,7 +22,6 @@ import html as _html
 import json
 import ipaddress
 import secrets
-import zlib
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -2668,10 +2667,8 @@ async def _attach_room_to_device(room_id: int, device_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-# _rollout_bucket returns a deterministic integer in [0, 100) for a given
-# device identifier, used to assign a device to a rollout cohort.
-def _rollout_bucket(device_uid: str) -> int:
-    return zlib.crc32(device_uid.encode("utf-8")) % 100
+# Assigns a device to a rollout cohort.
+_rollout_bucket = tray_service.rollout_bucket
 
 
 # An update pushed from the portal is honoured by the version check the
