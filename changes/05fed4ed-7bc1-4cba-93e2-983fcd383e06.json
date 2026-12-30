@@ -1,0 +1,7 @@
+{
+  "guid": "05fed4ed-7bc1-4cba-93e2-983fcd383e06",
+  "occurred_at": "2026-12-30T23:03Z",
+  "change_type": "Security",
+  "summary": "Updated the glob and js-yaml packages used to build the tray chat app to versions without their published security problems.",
+  "content_hash": "57586d9b8a8a82487ede01afb159d9d2407e02c94b10564a4548ee1a1bf8ddc9"
+}

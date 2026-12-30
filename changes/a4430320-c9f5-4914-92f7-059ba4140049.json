@@ -1,0 +1,7 @@
+{
+  "guid": "a4430320-c9f5-4914-92f7-059ba4140049",
+  "occurred_at": "2026-12-30T23:03Z",
+  "change_type": "Security",
+  "summary": "The Out of Office page now cleans existing Microsoft 365 replies before showing them as text.",
+  "content_hash": "0ac09eb027981bf9e4b07290ee18ac8378f7d141f2bd0ce2f531c374e9875e94"
+}

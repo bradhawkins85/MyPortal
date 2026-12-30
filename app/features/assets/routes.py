@@ -15,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from app.core.list_page import DEFAULT_PAGE_SIZE, ListPage
-from app.core.logging import log_info, log_warning
+from app.core.logging import log_info
 from app.features.assets import column_filters, list_view
 from app.repositories import asset_column_restrictions as asset_column_restrictions_repo
 from app.repositories import asset_custom_fields as asset_custom_fields_repo

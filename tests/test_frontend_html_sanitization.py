@@ -29,3 +29,12 @@ def test_admin_views_load_purify_for_rich_html_sanitization():
     assert "static/js/purify.min.js" in kb_editor
     assert "static/js/purify.min.js" in mt_list
     assert "static/js/purify.min.js" in mt_form
+
+
+def test_out_of_office_sanitizes_replies_before_reading_their_text():
+    script = Path("app/static/js/m365_out_of_office.js").read_text()
+    page = Path("app/templates/m365/out_of_office.html").read_text()
+
+    assert "window.DOMPurify.sanitize(text" in script
+    assert "DOMParser" not in script
+    assert page.index("static/js/purify.min.js") < page.index("static/js/m365_out_of_office.js")

@@ -87,13 +87,13 @@
   // Graph messages are HTML; edit them as plain text.
   function htmlToText(html) {
     const text = String(html || '');
-    if (!/<[a-z][\s\S]*>/i.test(text)) {
+    if (!window.DOMPurify || !/<[a-z][\s\S]*>/i.test(text)) {
       return text;
     }
-    const doc = new DOMParser().parseFromString(text, 'text/html');
-    doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-    doc.querySelectorAll('p, div, li').forEach((block) => block.append('\n'));
-    return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    const body = window.DOMPurify.sanitize(text, { USE_PROFILES: { html: true }, RETURN_DOM: true });
+    body.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    body.querySelectorAll('p, div, li').forEach((block) => block.append('\n'));
+    return (body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   function describeState(setting, now) {
