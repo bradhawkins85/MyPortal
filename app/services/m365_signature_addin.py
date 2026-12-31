@@ -89,6 +89,17 @@ def scope_uri(base_url: str, client_id: str) -> str:
     return f"{identifier_uri(base_url, client_id)}/{ADDIN_SCOPE_NAME}"
 
 
+def token_scope(client_id: str) -> str:
+    """The scope the add-in requests a token for, naming its API by app id.
+
+    Windows' account broker, which classic and new Outlook on Windows use for
+    nested app authentication, refuses an app's token for itself unless the
+    resource is the app's GUID (AADSTS90009); the api:// URI only works on
+    the web.  Both forms name the same scope and give the same v2 token.
+    """
+    return f"{client_id}/{ADDIN_SCOPE_NAME}"
+
+
 def nested_redirect_uri(base_url: str) -> str:
     return f"brk-multihub://{_host(base_url)}"
 
@@ -425,7 +436,7 @@ def build_launch_script(*, client_id: str, base_url: str) -> str:
     msal_source, handler_source = _script_assets()
     config = {
         "clientId": client_id,
-        "scope": scope_uri(base_url, client_id),
+        "scope": token_scope(client_id),
         "signatureUrl": f"{base_url}/api/outlook-addin/signature",
     }
     return (
