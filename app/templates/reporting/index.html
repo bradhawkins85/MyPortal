@@ -2,9 +2,11 @@
 {% from "macros/header.html" import page_header_actions %}
 
 {% block header_title %}
+  {% from "macros/tables.html" import table_column_picker %}
   <div class="page-header-bar">
     <span class="header__title-text">Reporting</span>
-    <form method="get" action="/reporting" class="page-header-toolbar" aria-label="Choose report">
+    <div class="page-header-toolbar">
+    <form method="get" action="/reporting" class="page-header-toolbar__group" aria-label="Choose report">
       <label class="visually-hidden" for="reporting-select">Report</label>
       <select id="reporting-select" name="report" class="form-input page-header-toolbar__select" {% if not available_reports %}disabled{% endif %}>
         <option value="">-- Select a report --</option>
@@ -14,6 +16,20 @@
       </select>
       <button type="submit" class="button button--primary button--compact" {% if not available_reports %}disabled{% endif %}>Run report</button>
     </form>
+    {% if selected_report and result.rows %}
+      {% set results_id = "reporting-results-" ~ selected_report.id %}
+      <label class="visually-hidden" for="{{ results_id }}-search">Search results</label>
+      <input
+        type="search"
+        id="{{ results_id }}-search"
+        class="form-input page-header-toolbar__search"
+        placeholder="Search results"
+        data-table-filter="{{ results_id }}"
+      />
+      {{ table_column_picker(results_id, result_columns) }}
+      <span class="page-header-toolbar__info" data-table-info data-table-info-for="{{ results_id }}" data-table-info-noun="row" aria-live="polite">{{ result.rows | length }} rows</span>
+    {% endif %}
+    </div>
   </div>
 {% endblock %}
 
@@ -67,35 +83,52 @@
           </p>
         </div>
       </header>
-      <div class="table-container">
-        <table class="data-table" role="table" aria-label="Report results">
+      {% if result.rows %}
+      {% from "macros/tables.html" import table_pager %}
+      {% set results_id = "reporting-results-" ~ selected_report.id %}
+      <div class="table-wrapper">
+        <table class="table" id="{{ results_id }}" role="table" aria-label="Report results"
+               data-table data-page-size="50" data-table-id="{{ results_id }}">
           <thead>
             <tr>
-              {% for column in result.columns %}
-                <th scope="col">{{ column }}</th>
+              {% for column in result_columns %}
+                <th scope="col" data-column-key="{{ column.key }}" data-sort="{{ column.sort }}" data-filter-type="{{ column.filter_type }}">{{ column.label }}</th>
               {% endfor %}
-              {% if not result.columns %}
-                <th scope="col">No columns</th>
-              {% endif %}
             </tr>
           </thead>
           <tbody>
             {% for row in result.rows %}
               <tr>
-                {% for column in result.columns %}
-                  {% set value = row.get(column) %}
-                  <td>{% if value is none %}<span class="text-muted">—</span>{% else %}{{ value }}{% endif %}</td>
+                {% for column in result_columns %}
+                  {% set value = row.get(column.key) %}
+                  {% if value is none %}
+                    <td data-column-key="{{ column.key }}"><span class="text-muted">—</span></td>
+                  {% elif column.sort == "date" %}
+                    {# Times without a timezone are UTC; say so, or day filters use the viewer's clock. #}
+                    {% set iso = value.isoformat() %}
+                    <td data-column-key="{{ column.key }}" data-value="{{ iso }}{% if 'T' in iso and not value.tzinfo %}Z{% endif %}">{{ value }}</td>
+                  {% else %}
+                    <td data-column-key="{{ column.key }}">{{ value }}</td>
+                  {% endif %}
                 {% endfor %}
-              </tr>
-            {% else %}
-              <tr>
-                <td class="table__empty" colspan="{{ result.columns|length or 1 }}">No rows returned.</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
+      {{ table_pager(results_id) }}
+      {% else %}
+      <p class="form-hint">No rows returned.</p>
+      {% endif %}
     </section>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  {% if selected_report and result.rows %}
+    <script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+    <script src="{{ static_url('/static/js/reporting_admin.js') }}" defer></script>
+  {% endif %}
 {% endblock %}

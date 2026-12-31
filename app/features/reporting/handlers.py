@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, Query, Request, Response, status
@@ -15,6 +16,8 @@ from app.core.logging import log_error
 from app.security.flash import flash_redirect
 
 _REPORTING_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# A number held as text. Leading zeros mark an identifier, such as a phone number.
+_NUMERIC_TEXT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 UNCATEGORISED = "Uncategorised"
 # Manage reports table columns: tables.js sorts on ``sort`` and offers a
 # multi-select filter for ``filter_options: multiple`` columns.
@@ -248,6 +251,36 @@ def _validate_reporting_input(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _result_columns(
+    columns: list[str], rows: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """Describe how tables.js sorts and filters each column of a report result.
+
+    A report can return any columns, so the kind comes from the values.
+    """
+    described = []
+    for column in columns:
+        values = [row[column] for row in rows if row.get(column) is not None]
+        sort, filter_type = "string", "text"
+        if values:
+            if all(
+                isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+                for value in values
+            ):
+                sort = filter_type = "number"
+            elif all(isinstance(value, date) for value in values):
+                sort = filter_type = "date"
+            elif all(
+                isinstance(value, str) and _NUMERIC_TEXT_RE.fullmatch(value)
+                for value in values
+            ):
+                sort = "number"
+        described.append(
+            {"key": column, "label": column, "sort": sort, "filter_type": filter_type}
+        )
+    return described
+
+
 async def reporting_page(
     request: Request,
     report: int | None = Query(default=None),
@@ -315,12 +348,13 @@ async def reporting_page(
                 log_error("Reporting query execution failed", error=str(exc))
                 error_message = f"Report failed to execute: {exc}"
 
+    result = result or {"columns": [], "rows": [], "row_count": 0, "truncated": False}
     extra = {
         "title": "Reporting",
         "available_reports": available_reports,
         "selected_report": selected_report,
-        "result": result
-        or {"columns": [], "rows": [], "row_count": 0, "truncated": False},
+        "result": result,
+        "result_columns": _result_columns(result["columns"], result["rows"]),
         "generated_at_iso": generated_at_iso,
         "max_rows": reporting_service.MAX_RESULT_ROWS,
         "error_message": error_message,
