@@ -332,9 +332,33 @@ def test_launch_script_bundles_msal_config_and_handlers():
     script = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
 
     assert script.startswith("/*! @azure/msal-browser v4.30.0")
-    assert f'"scope": "api://portal.example.com/{CLIENT}/access_as_user"' in script
+    assert f'"scope": "{CLIENT}/access_as_user"' in script
     assert f'"signatureUrl": "{BASE}/api/outlook-addin/signature"' in script
     assert script.endswith(addin.HANDLER_SCRIPT.read_text(encoding="utf-8"))
+
+
+def test_launch_script_names_its_own_api_by_app_id():
+    """Windows' account broker refuses an app's token for itself (AADSTS90009)
+    unless the resource is the app's GUID, not its api:// identifier URI.
+    Classic and new Outlook on Windows sign the add-in in through that broker.
+    """
+    script = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
+
+    assert "api://" not in script.split("var MYPORTAL_OUTLOOK_ADDIN = ", 1)[1].split(";", 1)[0]
+
+
+def test_launch_script_picks_up_a_changed_handler_without_a_restart(tmp_path, monkeypatch):
+    """An update that changes the handler file must not need a service restart."""
+    handler = tmp_path / "outlook_signature_addin.js"
+    handler.write_text("// first\n", encoding="utf-8")
+    monkeypatch.setattr(addin, "HANDLER_SCRIPT", handler)
+
+    first = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
+    handler.write_text("// second, longer\n", encoding="utf-8")
+    second = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
+
+    assert first.endswith("// first\n")
+    assert second.endswith("// second, longer\n")
 
 
 def test_launch_page_loads_office_js_and_the_bundle():

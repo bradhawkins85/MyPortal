@@ -1,0 +1,7 @@
+{
+  "guid": "4703a464-a663-42b4-bda4-77926c42d68c",
+  "occurred_at": "2026-12-31T04:31Z",
+  "change_type": "Improvement",
+  "summary": "Updates to the MyPortal Outlook signature add-in now reach Outlook without restarting MyPortal.",
+  "content_hash": "9266b2a618a860c1d5b282d1fe9f55dd6b5e0c2e17d4ffe920cbe95c3573cd80"
+}

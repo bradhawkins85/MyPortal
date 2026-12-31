@@ -89,6 +89,17 @@ def scope_uri(base_url: str, client_id: str) -> str:
     return f"{identifier_uri(base_url, client_id)}/{ADDIN_SCOPE_NAME}"
 
 
+def token_scope(client_id: str) -> str:
+    """The scope the add-in requests a token for, naming its API by app id.
+
+    Windows' account broker, which classic and new Outlook on Windows use for
+    nested app authentication, refuses an app's token for itself unless the
+    resource is the app's GUID (AADSTS90009); the api:// URI only works on
+    the web.  Both forms name the same scope and give the same v2 token.
+    """
+    return f"{client_id}/{ADDIN_SCOPE_NAME}"
+
+
 def nested_redirect_uri(base_url: str) -> str:
     return f"brk-multihub://{_host(base_url)}"
 
@@ -411,9 +422,25 @@ def build_launch_html(*, addin_id: str, base_url: str) -> str:
     )
 
 
+def _file_version(path: Path) -> tuple[Path, int, int]:
+    stat = path.stat()
+    return path, stat.st_mtime_ns, stat.st_size
+
+
 @lru_cache(maxsize=1)
+def _read_script_assets(
+    msal_version: tuple[Path, int, int], handler_version: tuple[Path, int, int]
+) -> tuple[str, str]:
+    return msal_version[0].read_text(encoding="utf-8"), handler_version[0].read_text(encoding="utf-8")
+
+
 def _script_assets() -> tuple[str, str]:
-    return MSAL_BUNDLE.read_text(encoding="utf-8"), HANDLER_SCRIPT.read_text(encoding="utf-8")
+    """MSAL.js and the handler source, read again whenever either file changes.
+
+    An update that only changes these files then takes effect without
+    restarting MyPortal.
+    """
+    return _read_script_assets(_file_version(MSAL_BUNDLE), _file_version(HANDLER_SCRIPT))
 
 
 def build_launch_script(*, client_id: str, base_url: str) -> str:
@@ -425,7 +452,7 @@ def build_launch_script(*, client_id: str, base_url: str) -> str:
     msal_source, handler_source = _script_assets()
     config = {
         "clientId": client_id,
-        "scope": scope_uri(base_url, client_id),
+        "scope": token_scope(client_id),
         "signatureUrl": f"{base_url}/api/outlook-addin/signature",
     }
     return (
