@@ -5,6 +5,9 @@
 {% set is_super_admin = current_user.is_super_admin %}
 {% set d = tray.devices %}
 {% set release = d.tray_release or {} %}
+{% set rollout_running = d.update_rollout and d.update_rollout.running %}
+{# The outdated count only covers the filtered list, but the update covers every device. #}
+{% set nothing_outdated = not d.outdated_device_count and not (d.filters.search or d.filters.status) %}
 
 {% block header_title %}<span class="header__title-text">Tray settings</span>{% endblock %}
 
@@ -13,6 +16,11 @@
     {{ page_header_actions([
       {"label": "New menu configuration", "type": "link", "variant": "primary", "href": "/admin/tray/configurations/new"},
       {"label": "Tray app documentation", "type": "link", "href": "/docs/tray_app"},
+      {"type": "section", "label": "Enrolled devices"},
+      {"label": "Update all outdated agents", "type": "form", "action": "/admin/tray/devices/bulk-update-outdated",
+       "confirm": "Update every non-revoked tray device whose agent is older than " ~ (release.version or "the server tray app release") ~ "? Devices are updated one at a time. Offline devices update when they reconnect.",
+       "attrs": {"disabled": true if nothing_outdated or rollout_running else false,
+                 "title": "An update is already running" if rollout_running else ("No tray devices are outdated" if nothing_outdated else none)}},
       {"type": "section", "label": "Deployment URL installers"},
       {"label": "Rebuild failed", "type": "form", "action": "/admin/tray/deployment-links/bulk-rebuild/failed"},
       {"label": "Rebuild outdated", "type": "form", "action": "/admin/tray/deployment-links/bulk-rebuild/outdated"},
@@ -32,6 +40,7 @@
         <ul class="scf-item__chips ce-overview__chips" aria-label="Tray summary">
           <li class="scf-chip">{{ 'Tray release ' ~ release.version if release.version else 'No tray release loaded' }}</li>
           <li class="scf-chip{% if not d.outdated_device_count %} scf-chip--muted{% endif %}">{{ d.outdated_device_count }} outdated agent{{ 's' if d.outdated_device_count != 1 }}</li>
+          {% if is_super_admin and rollout_running %}<li class="scf-chip scf-chip--logic">Updating agents: {{ d.update_rollout.processed }} of {{ d.update_rollout.total }} done</li>{% endif %}
           <li class="scf-chip{% if not d.matrix_enabled %} scf-chip--muted{% endif %}">{{ 'Tray chat available' if d.matrix_enabled else 'Tray chat off' }}</li>
           {% if is_super_admin %}
             <li class="scf-chip{% if not tray.branding.current_path %} scf-chip--muted{% endif %}">{{ 'Custom tray icon' if tray.branding.current_path else 'Default tray icon' }}</li>

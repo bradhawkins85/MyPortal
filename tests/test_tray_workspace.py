@@ -353,6 +353,41 @@ def test_technicians_do_not_see_bulk_rebuilds():
     assert "bulk-rebuild" not in _render(super_admin=False)
 
 
+def _update_all_button(html: str) -> str:
+    menu = html.split('id="tray-workspace-actions"', 1)[1]
+    form = menu.split('action="/admin/tray/devices/bulk-update-outdated"', 1)[1].split("</form>", 1)[0]
+    assert "data-confirm=" in form
+    assert "<span>Update all outdated agents</span>" in form
+    return re.search(r"<button[^>]*>", form).group(0)
+
+
+def _devices(**overrides: Any) -> dict[str, Any]:
+    return {**_tray()["devices"], **overrides}
+
+
+def test_update_all_outdated_agents_is_in_the_header_menu_only():
+    html = _render(devices=_devices(outdated_device_count=3))
+
+    assert "disabled" not in _update_all_button(html)
+    assert html.count("bulk-update-outdated") == 1
+    for removed in ("Server tray release", "Loaded installers", "Agent updates"):
+        assert removed not in html, removed
+    assert "bulk-update-outdated" not in _render(super_admin=False)
+
+
+def test_update_all_outdated_agents_is_disabled_when_there_is_nothing_to_start():
+    assert "disabled" in _update_all_button(_render())
+
+    rollout = SimpleNamespace(running=True, processed=2, total=5)
+    html = _render(devices=_devices(outdated_device_count=3, update_rollout=rollout))
+    assert "disabled" in _update_all_button(html)
+    assert "Updating agents: 2 of 5 done" in html
+
+    # A filter can hide the outdated devices, but the update still covers them.
+    filtered = _devices(filters={"search": "pc-1", "status": ""})
+    assert "disabled" not in _update_all_button(_render(devices=filtered))
+
+
 class _FlashCalls:
     def __init__(self, monkeypatch):
         self.flash: tuple[str, str] | None = None

@@ -1,0 +1,7 @@
+{
+  "guid": "fd604636-2e98-44b2-8645-7b635ce728cf",
+  "occurred_at": "2026-12-31T03:28Z",
+  "change_type": "Improvement",
+  "summary": "The Tray settings devices list starts higher on the page: the release and agent update details above it are gone, and Update all outdated agents is now in the page's Actions menu.",
+  "content_hash": "96f72e3c5352189eaa77ae513245ab65576c8b21a8640a5ab737475dac3468bb"
+}
