@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.repositories import staff
+from app.services.company_domains import is_onmicrosoft_address
 
 
 class _DummyStaffDB:
@@ -259,3 +261,42 @@ async def test_list_staff_without_exclude_package_staff_omits_sql_condition(monk
     await staff.list_staff(3, enabled=True, exclude_package_staff=False)
 
     assert "LOWER(SUBSTR(s.email, 1, 8))" not in (dummy_db.last_sql or "")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("domains", "current", "expected"),
+    [
+        # Someone with no address is not on another domain.
+        (["acme.test"], {}, [1, 4]),
+        # A ticket keeps the requester it already has.
+        (["acme.test"], {"current_staff_id": 2}, [1, 2, 4]),
+        (["acme.test"], {"current_user_id": 30}, [1, 3, 4]),
+        # With no domains to compare against, everyone can be chosen.
+        ([], {}, [1, 2, 3, 4]),
+    ],
+)
+async def test_ticket_requesters_are_on_the_company_email_domains(monkeypatch, domains, current, expected):
+    rows = [
+        {"staff_id": 1, "user_id": None, "email": "Ann@ACME.test"},
+        {"staff_id": 2, "user_id": None, "email": "bob@contractor.test"},
+        {"staff_id": 3, "user_id": 30, "email": "cat@acme.onmicrosoft.com"},
+        {"staff_id": 4, "user_id": None, "email": None},
+    ]
+    monkeypatch.setattr(staff, "db", _DummyStaffDB(rows))
+    monkeypatch.setattr(staff.companies_repo, "get_email_domains_for_company", AsyncMock(return_value=domains))
+
+    options = await staff.list_ticket_requester_options(3, **current)
+
+    assert [option["staff_id"] for option in options] == expected
+    chosen = await staff.get_enabled_staff_requester(3, 2)
+    assert (chosen is None) == bool(domains)
+
+
+@pytest.mark.parametrize(
+    ("email", "expected"),
+    [("a@acme.onmicrosoft.com", True), (" A@Acme.OnMicrosoft.com ", True), ("a@acme.test", False),
+     ("a@notonmicrosoft.com", False), (None, False)],
+)
+def test_onmicrosoft_addresses(email, expected):
+    assert is_onmicrosoft_address(email) is expected

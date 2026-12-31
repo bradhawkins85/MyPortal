@@ -1,0 +1,7 @@
+{
+  "guid": "a505eb3d-2812-412e-aec1-00a014ac36db",
+  "occurred_at": "2026-12-31T11:44Z",
+  "change_type": "Improvement",
+  "summary": "On a ticket, you can now only choose a requester whose email address is on the company's email domains. Watchers can be anyone except .onmicrosoft.com addresses.",
+  "content_hash": "01e9e1084b8f73889ce6a2a1e3f21a8982da36048ffe0ac4408bfb586961c626"
+}

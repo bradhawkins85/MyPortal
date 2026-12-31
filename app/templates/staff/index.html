@@ -237,6 +237,9 @@
   <section class="card card--panel admin-grid__full">
     {% if staff_members %}
       <p class="card__subtitle">Showing {{ '{:,}'.format(staff_paging.first) }}–{{ '{:,}'.format(staff_paging.last) }} of {{ '{:,}'.format(staff_paging.total) }} staff{% if staff_filters.q %} matching “{{ staff_filters.q }}”{% endif %}.</p>
+      {% if staff_members | selectattr('outside_email_domains') | first %}
+        <p class="staff-domain-legend"><span class="staff-domain-legend__swatch" aria-hidden="true"></span>Email address is outside the company's email domains</p>
+      {% endif %}
     {% endif %}
     <div class="table-wrapper">
       <table class="table table--stack-mobile" id="staff-table" data-table data-table-id="staff" data-table-server-side>
@@ -264,10 +267,10 @@
         </thead>
         <tbody>
           {% for member in staff_members %}
-            <tr data-staff-id="{{ member.id }}">
+            <tr data-staff-id="{{ member.id }}"{% if member.outside_email_domains %} class="staff-row--outside-domain"{% endif %}>
               <td data-label="First name" data-column="first-name">{{ member.first_name }}</td>
               <td data-label="Last name" data-column="last-name">{{ member.last_name }}</td>
-              <td data-label="Email" data-column="email">{{ member.email }}</td>
+              <td data-label="Email" data-column="email">{{ member.email }}{% if member.outside_email_domains %}<span class="visually-hidden"> (outside the company's email domains)</span>{% endif %}</td>
               {% set other_numbers = (member.phone_numbers or []) | rejectattr('is_primary') | list %}
               <td data-label="Phone" data-column="mobile">{{ member.mobile_phone or '—' }}{% if other_numbers %} <span class="text-muted" title="{% for number in other_numbers %}{{ number.label }}: {{ number.phone }}{% if not loop.last %}&#10;{% endif %}{% endfor %}">+{{ other_numbers | length }} more</span>{% endif %}</td>
               <td data-label="Verification code" data-column="code" class="verification-code">{{ member.verification_code or '—' }}</td>

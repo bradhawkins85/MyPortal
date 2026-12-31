@@ -5,7 +5,9 @@ from typing import Any, Iterable, List
 
 from app.core.database import db
 from app.repositories.email_match import email_match
+from app.repositories import companies as companies_repo
 from app.repositories import staff_custom_fields as staff_custom_fields_repo
+from app.services.company_domains import is_outside_email_domains
 
 
 def _staff_contact_changed() -> None:
@@ -369,10 +371,31 @@ async def list_enabled_staff_users(company_id: int) -> List[dict[str, Any]]:
     return _dedupe_by_normalized_email(results)
 
 
+async def list_ticket_requester_options(
+    company_id: int,
+    *,
+    current_staff_id: int | None = None,
+    current_user_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Return the enabled staff who can be chosen as a ticket's requester.
+
+    People outside the company's email domains cannot be chosen. A ticket's
+    current requester stays, so saving other changes never clears them.
+    """
+    email_domains = set(await companies_repo.get_email_domains_for_company(company_id))
+    return [
+        option
+        for option in await list_enabled_staff_users(company_id)
+        if not is_outside_email_domains(option.get("email"), email_domains)
+        or (current_staff_id is not None and option.get("staff_id") == current_staff_id)
+        or (current_user_id is not None and option.get("user_id") == current_user_id)
+    ]
+
+
 async def get_enabled_staff_requester(
     company_id: int, staff_id: int
 ) -> dict[str, Any] | None:
-    options = await list_enabled_staff_users(company_id)
+    options = await list_ticket_requester_options(company_id)
     for option in options:
         if option.get("staff_id") == staff_id:
             return option

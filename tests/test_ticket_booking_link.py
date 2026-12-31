@@ -74,6 +74,7 @@ async def _setup_ticket_detail_mocks(monkeypatch, ticket, user_lookup_override=N
         "list_users_with_permission",
         AsyncMock(return_value=[]),
     )
+    monkeypatch.setattr(main.staff_repo, "list_ticket_requester_options", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.staff_repo, "list_enabled_staff_users", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.assets_repo, "list_company_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(

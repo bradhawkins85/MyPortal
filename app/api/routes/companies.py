@@ -459,12 +459,13 @@ async def list_company_staff_users(
     """Get enabled staff members as users for the specified company.
     
     This endpoint returns user records (with user IDs) for enabled staff members,
-    which can be used for selecting requesters when creating tickets.
+    which can be used for selecting requesters when creating tickets. Staff
+    outside the company's email domains are left out.
     """
     company = await company_repo.get_company_by_id(company_id)
     if not company:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
-    users = await staff_repo.list_enabled_staff_users(company_id)
+    users = await staff_repo.list_ticket_requester_options(company_id)
     requester_options: list[StaffRequesterOption] = []
     for user in users:
         try:

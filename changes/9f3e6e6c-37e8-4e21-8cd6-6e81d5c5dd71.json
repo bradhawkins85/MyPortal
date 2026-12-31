@@ -1,0 +1,7 @@
+{
+  "guid": "9f3e6e6c-37e8-4e21-8cd6-6e81d5c5dd71",
+  "occurred_at": "2026-12-31T11:43Z",
+  "change_type": "Improvement",
+  "summary": "The Staff page now lists everyone in the company, including people whose email address is outside the company's email domains, such as .onmicrosoft.com, personal and contractor addresses. Their rows have a light red highlight so they stand out.",
+  "content_hash": "6250f4227497765397489e8a6b032cbc3e31ee91e2319ac1aed96c1a99c5355c"
+}

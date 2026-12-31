@@ -1362,18 +1362,18 @@ async def admin_create_ticket(request: Request):
             return await main_module._render_tickets_dashboard(
                 request,
                 current_user,
-                error_message="The selected requester is not an enabled staff member for the selected company.",
+                error_message="The selected requester is not an enabled staff member on the selected company's email domains.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
         requester_id = staff_member.get("user_id")
     elif requester_id and company_id and requester_id != current_user.get("id"):
-        allowed_requesters = await staff_repo.list_enabled_staff_users(company_id)
+        allowed_requesters = await staff_repo.list_ticket_requester_options(company_id)
         matched = next((option for option in allowed_requesters if option.get("user_id") == requester_id), None)
         if not matched:
             return await main_module._render_tickets_dashboard(
                 request,
                 current_user,
-                error_message="The selected requester is not an enabled staff member for the selected company.",
+                error_message="The selected requester is not an enabled staff member on the selected company's email domains.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
         requester_staff_id = matched.get("staff_id")
@@ -1977,7 +1977,11 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
                 error_message="Link the ticket to a company before selecting a requester.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
-        allowed_requesters = await staff_repo.list_enabled_staff_users(final_company_id)
+        allowed_requesters = await staff_repo.list_ticket_requester_options(
+            final_company_id,
+            current_staff_id=ticket.get("requester_staff_id"),
+            current_user_id=ticket.get("requester_id"),
+        )
         matched: dict[str, Any] | None = None
         if requester_kind == "staff":
             matched = next((option for option in allowed_requesters if option.get("staff_id") == requester_staff_id), None)
@@ -1988,7 +1992,7 @@ async def admin_update_ticket_details(ticket_id: int, request: Request):
                 request,
                 current_user,
                 ticket_id=ticket_id,
-                error_message="Select a requester from the linked company's enabled staff list.",
+                error_message="Select an enabled staff member on the linked company's email domains as the requester.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
         requester_id = matched.get("user_id")

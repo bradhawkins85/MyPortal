@@ -235,6 +235,7 @@ from app.services import change_log as change_log_service
 from app.services import cron_calendar as cron_calendar_service
 from app.services import scheduled_task_slots
 from app.services.cron_expression import validate as validate_cron_expression
+from app.services.company_domains import is_onmicrosoft_address
 from app.services import company_access
 from app.services import dashboard as dashboard_service
 from app.services import user_m365_contacts as user_m365_contacts_service
@@ -13300,11 +13301,18 @@ async def _render_ticket_detail(
         tickets_service.TICKET_ASSIGNEE_PERMISSION_KEY
     )
     requester_options: list[dict[str, Any]] = []
+    enabled_staff: list[dict[str, Any]] = []
     watcher_staff_options: list[dict[str, Any]] = []
     if ticket_company_id is not None:
-        requester_options = await staff_repo.list_enabled_staff_users(ticket_company_id)
-        # Get all enabled staff for the company as watcher options
-        watcher_staff_options = await staff_repo.list_enabled_staff_users(ticket_company_id)
+        requester_options = await staff_repo.list_ticket_requester_options(
+            ticket_company_id,
+            current_staff_id=ticket.get("requester_staff_id"),
+            current_user_id=ticket.get("requester_id"),
+        )
+        enabled_staff = await staff_repo.list_enabled_staff_users(ticket_company_id)
+        watcher_staff_options = [
+            option for option in enabled_staff if not is_onmicrosoft_address(option.get("email"))
+        ]
 
     try:
         ticket_approval_configurations = (
@@ -13323,7 +13331,7 @@ async def _render_ticket_detail(
             "label": _format_user_label(option) or str(option.get("email") or "").strip(),
             "email": str(option.get("email") or "").strip(),
         }
-        for option in watcher_staff_options
+        for option in enabled_staff
         if option.get("user_id") is not None
     ]
 

@@ -7048,6 +7048,47 @@ body:has(.stf-modal.is-visible) {
   overflow-wrap: anywhere;
 }
 
+/* Staff whose address is outside the company's email domains. */
+.staff-row--outside-domain,
+.staff-domain-legend {
+  --staff-outside-domain: color-mix(in srgb, var(--color-danger) 10%, transparent);
+}
+
+.staff-row--outside-domain td {
+  background: var(--staff-outside-domain);
+}
+
+.staff-domain-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-gap-tight);
+  margin: 0 0 var(--space-gap-base);
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.staff-domain-legend__swatch {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 40%, transparent);
+  border-radius: 2px;
+  background: var(--staff-outside-domain);
+}
+
+/* Each row is a card here, so tint the card rather than every line in it. */
+@media (max-width: 640px) {
+  .staff-row--outside-domain td {
+    background: none;
+  }
+
+  .table--stack-mobile .staff-row--outside-domain {
+    background:
+      linear-gradient(var(--staff-outside-domain), var(--staff-outside-domain)),
+      var(--hf-panel-gradient);
+  }
+}
+
 .stf-choice-card {
   position: relative;
   display: flex;

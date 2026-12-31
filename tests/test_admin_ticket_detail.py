@@ -169,8 +169,19 @@ async def test_render_ticket_detail_with_tactical_module_and_ai_tags(monkeypatch
     ]
     monkeypatch.setattr(
         main.staff_repo,
-        "list_enabled_staff_users",
+        "list_ticket_requester_options",
         AsyncMock(return_value=requester_staff_options),
+    )
+    monkeypatch.setattr(
+        main.staff_repo,
+        "list_enabled_staff_users",
+        AsyncMock(
+            return_value=[
+                *requester_staff_options,
+                {"staff_id": 7, "user_id": None, "email": "contractor@other.test"},
+                {"staff_id": 8, "user_id": None, "email": "sync@example.onmicrosoft.com"},
+            ]
+        ),
     )
     monkeypatch.setattr(main.assets_repo, "list_company_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(
@@ -218,6 +229,11 @@ async def test_render_ticket_detail_with_tactical_module_and_ai_tags(monkeypatch
     assert captured["extra"]["tacticalrmm_base_url"] == "https://tactical.example.com"
     assert captured["extra"]["ticket_mention_staff_options"] == [
         {"id": 2, "label": "Requester Example", "email": "requester@example.com"}
+    ]
+    # Requesters come from the company's domains; watchers can be anyone but .onmicrosoft.com.
+    assert [option["email"] for option in captured["extra"]["ticket_requester_options"]] == ["requester@example.com"]
+    assert [option["email"] for option in captured["extra"]["ticket_watcher_staff_options"]] == [
+        "requester@example.com", "contractor@other.test",
     ]
     assert captured["extra"]["ticket_requester_phone_display"] == "0412 345 678"
     assert captured["extra"]["ticket_company_phone_display"] == "02 9876 5432"
@@ -278,6 +294,7 @@ async def test_render_ticket_detail_includes_attachments(monkeypatch):
     monkeypatch.setattr(main.tickets_service, "list_status_definitions", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.company_repo, "list_companies", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.membership_repo, "list_users_with_permission", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main.staff_repo, "list_ticket_requester_options", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.staff_repo, "list_enabled_staff_users", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.assets_repo, "list_company_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.knowledge_base_repo, "find_relevant_articles_for_ticket", AsyncMock(return_value=[]))
@@ -410,6 +427,7 @@ async def test_render_ticket_detail_unifies_timeline_entries(monkeypatch, call_d
     monkeypatch.setattr(main.tickets_service, "list_status_definitions", AsyncMock(return_value=statuses))
     monkeypatch.setattr(main.company_repo, "list_companies", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.membership_repo, "list_users_with_permission", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main.staff_repo, "list_ticket_requester_options", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.staff_repo, "list_enabled_staff_users", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.assets_repo, "list_company_assets", AsyncMock(return_value=[]))
     monkeypatch.setattr(main.knowledge_base_repo, "find_relevant_articles_for_ticket", AsyncMock(return_value=[]))
