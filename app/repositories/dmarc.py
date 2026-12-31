@@ -191,6 +191,20 @@ async def organization_summary(
     return result
 
 
+async def message_counts_by_period(
+    company_id: int, start: Any, end: Any, policy_domain: str | None = None
+) -> list[dict[str, Any]]:
+    """Total the messages of aggregate reports that cover the same period."""
+    return await db.fetch_all(
+        """SELECT p.date_begin,p.date_end,COALESCE(SUM(r.message_count),0) messages
+        FROM dmarc_reports p JOIN dmarc_records r ON r.report_id=p.id
+        WHERE p.company_id=%s AND p.date_begin < %s AND p.date_end >= %s
+          AND (%s IS NULL OR p.domain=%s)
+        GROUP BY p.date_begin,p.date_end ORDER BY p.date_begin""",
+        (company_id, end, start, policy_domain, policy_domain),
+    )
+
+
 async def policy_domains(company_id: int, start: Any, end: Any) -> list[dict[str, Any]]:
     """Return the most recently reported policy for every domain in the range."""
     return await db.fetch_all(
