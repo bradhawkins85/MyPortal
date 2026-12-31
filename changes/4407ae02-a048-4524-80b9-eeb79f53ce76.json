@@ -1,0 +1,7 @@
+{
+  "guid": "4407ae02-a048-4524-80b9-eeb79f53ce76",
+  "occurred_at": "2026-12-30T23:14Z",
+  "change_type": "Feature",
+  "summary": "The DMARC reporting page has an Export to PDF button that downloads the report for the dates and domain you are viewing, laid out to fit the width of the page.",
+  "content_hash": "11f600e9751b41cf7fcd0f9fde32c60deffa3aa6243e766ea2dc829a3fa44b02"
+}

@@ -1,13 +1,17 @@
 from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
+import re
+from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
+from app.core.local_time import utc_iso
+from app.repositories import companies
 from app.repositories import dmarc as repo
 from app.repositories import user_companies as memberships
 from app.security.menu_permissions import menu_has_access
-from app.services import audit, dmarc, role_switching
+from app.services import audit, business_hours, dmarc, role_switching
 
 router = APIRouter(tags=["DMARC"])
 
@@ -70,14 +74,10 @@ def _range(start: datetime | None, end: datetime | None) -> tuple[datetime, date
     )
 
 
-@router.get("/dmarc", response_class=HTMLResponse)
-async def page(
-    request: Request,
-    start: date | None = None,
-    end: date | None = None,
-    policy_domain: str | None = None,
-):
-    user, company_id, _ = await _context_with_access(request)
+async def _report(
+    company_id: int, start: date | None, end: date | None, policy_domain: str | None
+) -> dict[str, Any]:
+    """Load everything the DMARC page and its PDF export show."""
     now = datetime.now(timezone.utc)
     range_end = (
         datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
@@ -117,38 +117,137 @@ async def page(
     tls_failures = await repo.tls_failure_summary(
         company_id, range_start, range_end, policy_domain
     )
+    return {
+        "metrics": metrics,
+        "organizations": organizations,
+        "range_start": range_start,
+        "range_end": range_end,
+        "filter_start": start,
+        "filter_end": end,
+        "policy_domain": policy_domain,
+        "policy_domains": domains,
+        "forensic_failures": forensic_failures,
+        "filter_domains": sorted(available_domains),
+        "tls_metrics": tls_metrics,
+        "tls_domains": [
+            {
+                **item,
+                "policy_label": dmarc.tls_policy_label(
+                    item["policy_type"], item["policy_mode"]
+                ),
+            }
+            for item in tls_domains
+            if not policy_domain or item["domain"].lower() == policy_domain.lower()
+        ],
+        "tls_organizations": tls_organizations,
+        "tls_failures": [
+            {**item, "reason": dmarc.tls_failure_reason(item["result_type"])}
+            for item in tls_failures
+        ],
+    }
+
+
+@router.get("/dmarc", response_class=HTMLResponse)
+async def page(
+    request: Request,
+    start: date | None = None,
+    end: date | None = None,
+    policy_domain: str | None = None,
+):
+    user, company_id, _ = await _context_with_access(request)
+    report = await _report(company_id, start, end, policy_domain)
     return await _main()._render_template(
         "dmarc/index.html",
         request,
         user,
-        extra={
-            "title": "DMARC reporting",
-            "metrics": metrics,
-            "organizations": organizations,
-            "range_start": range_start,
-            "range_end": range_end,
-            "filter_start": start,
-            "filter_end": end,
+        extra={"title": "DMARC reporting", **report},
+    )
+
+
+def _portal_local(value: Any) -> date | None:
+    text = utc_iso(value)
+    if not text:
+        return None
+    if len(text) == 10:
+        return date.fromisoformat(text)
+    return datetime.fromisoformat(text).astimezone(business_hours.resolve_zone(None))
+
+
+def _portal_day(value: Any) -> str:
+    """A stored time as a date in the portal's time zone; a PDF can't adapt to its viewer."""
+    local = _portal_local(value)
+    return f"{local.day} {local:%B %Y}" if local else ""
+
+
+def _portal_time(value: Any) -> str:
+    local = _portal_local(value)
+    return f"{_portal_day(value)} {local:%H:%M}" if isinstance(local, datetime) else _portal_day(value)
+
+
+@router.get(
+    "/dmarc/export.pdf",
+    response_class=Response,
+    summary="Download the DMARC report as a PDF",
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def export_pdf(
+    request: Request,
+    start: date | None = None,
+    end: date | None = None,
+    policy_domain: str | None = None,
+) -> Response:
+    """Download what the DMARC page shows for the same dates and domain."""
+    user, company_id, _ = await _context_with_access(request)
+    try:
+        from app.services.pdf_rendering import render_pdf
+    except (ImportError, OSError) as exc:  # pragma: no cover - depends on native libraries
+        raise HTTPException(503, "PDF export is temporarily unavailable") from exc
+
+    report = await _report(company_id, start, end, policy_domain)
+    if policy_domain:
+        report["policy_domains"] = [
+            item
+            for item in report["policy_domains"]
+            if item["domain"].lower() == policy_domain.lower()
+        ]
+    company = await companies.get_company_by_id(company_id) or {}
+    company_name = str(company.get("name") or f"Company {company_id}")
+    # Chosen dates are whole UTC days, so a start worked out from one is too.
+    first_day = start or (
+        report["range_start"].date() if end else _portal_local(report["range_start"])
+    )
+    last_day = end or _portal_local(report["range_end"])
+    html = _main().templates.env.get_template("dmarc/report_pdf.html").render(
+        **report,
+        company_name=company_name,
+        period=f"{_portal_day(first_day)} to {_portal_day(last_day)}",
+        generated_at=datetime.now(timezone.utc),
+        day=_portal_day,
+        time=_portal_time,
+    )
+    content = await render_pdf(html)
+    await audit.record(
+        action="dmarc.report.export",
+        request=request,
+        user_id=int(user["id"]),
+        entity_type="company",
+        entity_id=company_id,
+        metadata={
+            "company_id": company_id,
+            "format": "pdf",
+            "start": f"{first_day:%Y-%m-%d}",
+            "end": f"{last_day:%Y-%m-%d}",
             "policy_domain": policy_domain,
-            "policy_domains": domains,
-            "forensic_failures": forensic_failures,
-            "filter_domains": sorted(available_domains),
-            "tls_metrics": tls_metrics,
-            "tls_domains": [
-                {
-                    **item,
-                    "policy_label": dmarc.tls_policy_label(
-                        item["policy_type"], item["policy_mode"]
-                    ),
-                }
-                for item in tls_domains
-                if not policy_domain or item["domain"].lower() == policy_domain.lower()
-            ],
-            "tls_organizations": tls_organizations,
-            "tls_failures": [
-                {**item, "reason": dmarc.tls_failure_reason(item["result_type"])}
-                for item in tls_failures
-            ],
+        },
+    )
+    safe_name = re.sub(r"[^A-Za-z0-9]+", "-", company_name)[:60].strip("-") or "company"
+    filename = f"dmarc-{safe_name}-{first_day:%Y-%m-%d}-to-{last_day:%Y-%m-%d}.pdf"
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
         },
     )
 

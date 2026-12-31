@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DMARC report: {{ company_name }}</title>
+<style>
+  @page { size: A4 landscape; margin: 14mm 14mm 16mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; color: #64748b; } }
+  /* Nothing may be wider than the page: tables keep their column widths and long values wrap. */
+  body { font-family: "Helvetica Neue", Arial, "DejaVu Sans", sans-serif; font-size: 9pt; line-height: 1.35; color: #0f172a; margin: 0; overflow-wrap: anywhere; }
+  h1 { font-size: 16pt; line-height: 1.2; margin: 0 0 1mm; }
+  h2 { font-size: 11.5pt; margin: 7mm 0 1mm; break-after: avoid; }
+  p { margin: 0 0 2mm; }
+  h2 + p { break-after: avoid; }
+  .muted, .meta { color: #475569; }
+  .meta { display: block; font-size: 8pt; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 2mm 0 0; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { text-align: left; vertical-align: bottom; background: #f1f5f9; border-bottom: .3mm solid #cbd5e1; padding: 1.5mm 2mm; }
+  td { vertical-align: top; border-bottom: .2mm solid #e2e8f0; padding: 1.3mm 2mm; }
+  .num { text-align: right; }
+  .totals { margin: 2mm 0 3mm; }
+  .totals td { border: .2mm solid #cbd5e1; padding: 2.5mm 3mm; }
+  .totals b { display: block; font-size: 14pt; line-height: 1.2; }
+  .totals span { color: #475569; font-size: 8pt; }
+  .short { width: 60%; }
+</style>
+</head>
+<body>
+{% macro number(value) %}{{ "{:,}".format((value or 0) | int) }}{% endmacro %}
+{% macro percent(value, places=1) %}{{ ("%." ~ places ~ "f") | format(value) }}%{% endmacro %}
+{% macro match(value) %}{{ "Strict" if value == "s" else "Relaxed" if value == "r" else "Default (relaxed)" }}{% endmacro %}
+{% macro totals(items) %}<table class="totals"><tbody><tr>{% for label, value in items %}<td><b>{{ number(value) }}</b><span>{{ label }}</span></td>{% endfor %}</tr></tbody></table>{% endmacro %}
+{% macro columns(widths) %}<colgroup>{% for width in widths %}<col style="width: {{ width }}%">{% endfor %}</colgroup>{% endmacro %}
+
+<h1>DMARC report: {{ company_name }}</h1>
+<p class="muted">{{ period }} · {{ policy_domain or "All domains" }} · Created {{ time(generated_at) }}</p>
+
+<h2>Overview</h2>
+{{ totals([("Messages", metrics.total_messages), ("Passed DMARC", metrics.dmarc_pass), ("Rejected", metrics.disposition_reject), ("Quarantined", metrics.disposition_quarantine), ("Failure reports", metrics.forensic_reports)]) }}
+<p class="muted">{{ number(metrics.spf_pass) }} messages passed SPF and {{ number(metrics.dkim_pass) }} passed DKIM for the sending domain. A message passes DMARC when either one does.</p>
+
+<h2>Published policies</h2>
+<p class="muted">The latest policy other mail providers reported for each domain.</p>
+{% if policy_domains %}
+<table>
+  {{ columns([28, 12, 12, 11, 14, 14, 9]) }}
+  <thead><tr><th scope="col">Policy domain</th><th scope="col">DKIM match</th><th scope="col">SPF match</th><th scope="col">Policy</th><th scope="col">Subdomains</th><th scope="col">Made-up subdomains</th><th scope="col" class="num">Applies to</th></tr></thead>
+  <tbody>
+  {% for item in policy_domains %}
+  <tr><td>{{ item.domain }}</td><td>{{ match(item.adkim) }}</td><td>{{ match(item.aspf) }}</td><td>{{ item.policy | capitalize }}</td><td>{{ item.subdomain_policy | capitalize if item.subdomain_policy else "Inherits domain policy" }}</td><td>{{ item.nonexistent_policy | capitalize if item.nonexistent_policy else "Inherits subdomain policy" }}</td><td class="num">{{ item.percentage if item.percentage is not none else 100 }}%</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p>No published policies were reported in this date range.</p>{% endif %}
+
+{% if metrics.total_messages %}
+<h2>Disposition statistics</h2>
+<table class="short">
+  {{ columns([44, 32, 24]) }}
+  <thead><tr><th scope="col">Disposition</th><th scope="col" class="num">Message volume</th><th scope="col" class="num">Share</th></tr></thead>
+  <tbody>
+  {% for label, value in [("None", metrics.disposition_none), ("Quarantine", metrics.disposition_quarantine), ("Reject", metrics.disposition_reject), ("Other / unspecified", metrics.disposition_other)] %}
+  <tr><td>{{ label }}</td><td class="num">{{ number(value) }}</td><td class="num">{{ percent((value or 0) / metrics.total_messages * 100, 2) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Summary by organisation</h2>
+{% if organizations %}
+<table>
+  {{ columns([24, 11, 16, 12, 12, 9, 16]) }}
+  <thead><tr><th scope="col">Organisation</th><th scope="col" class="num">Messages</th><th scope="col">Passed DMARC</th><th scope="col">SPF</th><th scope="col">DKIM</th><th scope="col" class="num">Neither</th><th scope="col">What happened</th></tr></thead>
+  <tbody>
+  {% for item in organizations %}
+  <tr>
+    <td>{{ item.organization }}</td>
+    <td class="num">{{ number(item.volume) }}</td>
+    <td>{{ percent(item.compliance_rate) }}<span class="meta">{{ number(item.compliant) }} passed, {{ number(item.non_compliant) }} did not</span></td>
+    <td>{{ number(item.spf_pass) }} passed<span class="meta">{{ number(item.spf_fail) }} failed</span></td>
+    <td>{{ number(item.dkim_pass) }} passed<span class="meta">{{ number(item.dkim_fail) }} failed</span></td>
+    <td class="num">{{ number(item.unauthenticated) }}</td>
+    <td>{{ number(item.disposition_none) }} delivered<span class="meta">{{ number(item.disposition_quarantine) }} quarantined, {{ number(item.disposition_reject) }} rejected{% if item.disposition_other %}, {{ number(item.disposition_other) }} other{% endif %}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p>No DMARC reports were received in this date range.</p>{% endif %}
+
+{% if metrics.forensic_reports %}
+<h2>Forensic detail availability</h2>
+<p class="muted">How many DMARC forensic reports included each optional investigation detail.</p>
+<table class="short">
+  {{ columns([60, 40]) }}
+  <thead><tr><th scope="col">Detail</th><th scope="col" class="num">Reports with detail</th></tr></thead>
+  <tbody>
+  {% for label, value in [("Reported domain", metrics.forensic_with_reported_domain), ("Source IP", metrics.forensic_with_source_ip), ("Delivery result", metrics.forensic_with_delivery_result), ("Authentication results", metrics.forensic_with_authentication_results), ("Original mail from", metrics.forensic_with_original_mail_from), ("Original recipient", metrics.forensic_with_original_rcpt_to), ("DKIM domain/selector", metrics.forensic_with_dkim_details)] %}
+  <tr><td>{{ label }}</td><td class="num">{{ number(value) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if forensic_failures %}
+<h2>Recent rejected or quarantined forensic reports</h2>
+<p class="muted">Up to 25 of the most recent. Sender and recipient are only shown when the reporting provider included them.</p>
+<table>
+  {{ columns([13, 10, 16, 19, 19, 13, 10]) }}
+  <thead><tr><th scope="col">When</th><th scope="col">Result</th><th scope="col">Reported domain</th><th scope="col">Sender</th><th scope="col">Recipient</th><th scope="col">Source IP</th><th scope="col">Failure</th></tr></thead>
+  <tbody>
+  {% for item in forensic_failures %}
+  <tr><td>{{ time(item.occurred_at) or "Unknown" }}</td><td>{{ item.delivery_result | capitalize if item.delivery_result else "Unknown" }}</td><td>{{ item.reported_domain or "Unknown" }}</td><td>{{ item.original_mail_from or "Not provided" }}</td><td>{{ item.original_rcpt_to or "Not provided" }}</td><td>{{ item.source_ip or "Not provided" }}</td><td>{{ item.auth_failure or "Not provided" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Encrypted delivery (TLS reports)</h2>
+{% if tls_metrics.reports %}
+<p class="muted">Whether other mail providers could make a secure connection when sending email to these domains.</p>
+{{ totals([("Connections", tls_metrics.total_sessions), ("Secure", tls_metrics.successful_sessions), ("Failed", tls_metrics.failed_sessions), ("Reports received", tls_metrics.reports)]) }}
+{% if tls_domains %}
+<table>
+  {{ columns([36, 25, 13, 13, 13]) }}
+  <thead><tr><th scope="col">Domain</th><th scope="col">Security policy</th><th scope="col" class="num">Secure</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Secure rate</th></tr></thead>
+  <tbody>
+  {% for item in tls_domains %}
+  <tr><td>{{ item.domain }}</td><td>{{ item.policy_label }}</td><td class="num">{{ number(item.successful_sessions) }}</td><td class="num">{{ number(item.failed_sessions) }}</td><td class="num">{{ percent(item.secure_rate) if item.secure_rate is not none else "No connections" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% else %}<p>No TLS reports were received in this date range.</p>{% endif %}
+
+{% if tls_failures %}
+<h2>Why secure connections failed</h2>
+<p class="muted">Up to 25 causes, the most common first. With an enforced policy, email is held or returned to the sender until the problem is fixed.</p>
+<table>
+  {{ columns([26, 20, 20, 10, 12, 12]) }}
+  <thead><tr><th scope="col">Cause</th><th scope="col">Domain</th><th scope="col">Mail server</th><th scope="col" class="num">Failed</th><th scope="col">Reported by</th><th scope="col">Last reported</th></tr></thead>
+  <tbody>
+  {% for item in tls_failures %}
+  <tr><td>{{ item.reason }}<span class="meta">{{ item.result_type }}</span></td><td>{{ item.domain }}</td><td>{{ item.receiving_mx_hostname or "Not provided" }}</td><td class="num">{{ number(item.failed_sessions) }}</td><td>{{ item.reporters }} {{ "organisation" if item.reporters == 1 else "organisations" }}</td><td>{{ day(item.last_reported_at) or "Unknown" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if tls_organizations %}
+<h2>TLS reports by organisation</h2>
+<table>
+  {{ columns([35, 13, 13, 13, 13, 13]) }}
+  <thead><tr><th scope="col">Organisation</th><th scope="col" class="num">Reports</th><th scope="col" class="num">Connections</th><th scope="col" class="num">Secure</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Secure rate</th></tr></thead>
+  <tbody>
+  {% for item in tls_organizations %}
+  <tr><td>{{ item.organization }}</td><td class="num">{{ number(item.reports) }}</td><td class="num">{{ number(item.total_sessions) }}</td><td class="num">{{ number(item.successful_sessions) }}</td><td class="num">{{ number(item.failed_sessions) }}</td><td class="num">{{ percent(item.secure_rate) if item.secure_rate is not none else "No connections" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+</body>
+</html>

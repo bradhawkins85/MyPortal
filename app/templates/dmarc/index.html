@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros/counters.html" import counter_strip %}
+{% from "macros/header.html" import page_header_actions %}
 {% from "macros/tables.html" import empty_state %}
 {% block title %}DMARC reporting{% endblock %}
 {% block header_title %}
@@ -19,6 +20,15 @@
       <a class="button button--ghost button--compact" href="/dmarc">Reset</a>
     </form>
   </div>
+{% endblock %}
+{% block header_actions %}
+  {%- set export_filters = {} -%}
+  {%- if filter_start %}{% set _ = export_filters.update({"start": filter_start.isoformat()}) %}{% endif -%}
+  {%- if filter_end %}{% set _ = export_filters.update({"end": filter_end.isoformat()}) %}{% endif -%}
+  {%- if policy_domain %}{% set _ = export_filters.update({"policy_domain": policy_domain}) %}{% endif -%}
+  {{ page_header_actions([
+    {"label": "Export to PDF", "type": "link", "variant": "primary", "href": "/dmarc/export.pdf" ~ ("?" ~ (export_filters | urlencode) if export_filters else "")},
+  ]) }}
 {% endblock %}
 {% block content %}
 <div class="dmarc-page">
