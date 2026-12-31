@@ -109,7 +109,7 @@ async def prune_runs(agent_id: int, *, run_source: str, before_run_id: int, fail
 
     await db.execute(
         "DELETE FROM rmm_script_runs WHERE agent_id = %s AND run_source = %s AND id < %s "
-        "AND status NOT IN ('queued', 'dispatched', 'running') AND (status = 'succeeded' OR COALESCE(completed_at, queued_at) < %s)",
+        "AND status NOT IN ('queued', 'dispatched', 'running') AND (status = 'completed' OR COALESCE(completed_at, queued_at) < %s)",
         (agent_id, run_source, before_run_id, failed_before),
     )
 

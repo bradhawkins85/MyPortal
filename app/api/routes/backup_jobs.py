@@ -7,6 +7,7 @@ Two surfaces:
   the random ``job_id`` token — no user session is required, which is
   why the endpoint is exempted from CSRF in ``app.main``.
 * ``/api/backup-jobs`` — super-admin CRUD for managing jobs.
+* ``/api/backup-discovery`` — super-admin settings for jobs the RMM agent finds.
 """
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from app.api.dependencies.auth import require_super_admin
 from app.repositories import companies as company_repo
 from app.schemas.backup_jobs import (
+    BackupDiscoverySettings,
     BackupJobCreate,
+    BackupJobReplace,
     BackupJobResponse,
     BackupJobUpdate,
     BackupStatusReport,
@@ -26,8 +29,13 @@ from app.schemas.backup_jobs import (
 )
 from app.services import backup_jobs as backup_jobs_service
 from app.services import audit as audit_service
+from app.services import rmm_backups
 
 router = APIRouter(tags=["Backup History"])
+
+
+def _response(job: dict[str, Any]) -> BackupJobResponse:
+    return serialise_job(job, source=rmm_backups.describe(job))
 
 
 def _audit_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -36,7 +44,7 @@ def _audit_job(job: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value
         for key, value in job.items()
-        if key not in {"job_id", "token", "job_token"}
+        if key not in {"job_id", "token", "job_token", "source"}
     }
 
 
@@ -121,7 +129,7 @@ async def list_backup_jobs(
     jobs = await backup_jobs_service.list_jobs_with_latest(
         company_id=company_id, include_inactive=include_inactive
     )
-    return [serialise_job(job) for job in jobs]
+    return [_response(job) for job in jobs]
 
 
 @router.post(
@@ -155,7 +163,7 @@ async def create_backup_job(
         action="backup.job.create", request=request, user_id=int(user["id"]),
         entity_type="backup_job", entity_id=int(job["id"]), after=_audit_job(job),
     )
-    return serialise_job(job)
+    return _response(job)
 
 
 @router.put("/api/backup-jobs/{job_id}", response_model=BackupJobResponse)
@@ -200,7 +208,7 @@ async def update_backup_job(
         entity_type="backup_job", entity_id=job_id,
         before=_audit_job(existing or {}), after=_audit_job(updated),
     )
-    return serialise_job(updated)
+    return _response(updated)
 
 
 @router.post(
@@ -223,12 +231,13 @@ async def regenerate_backup_job_token(
         entity_type="backup_job", entity_id=job_id,
         metadata={"credential_recorded": False},
     )
-    return serialise_job(updated)
+    return _response(updated)
 
 
 @router.delete(
     "/api/backup-jobs/{job_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    responses={409: {"description": "The RMM agent still finds this job on its server. Disable it instead."}},
 )
 async def delete_backup_job(
     job_id: int,
@@ -236,9 +245,74 @@ async def delete_backup_job(
     user: dict[str, Any] = Depends(require_super_admin),
 ) -> None:
     existing = await backup_jobs_service.get_job(job_id)
-    await backup_jobs_service.delete_job(job_id)
+    try:
+        await backup_jobs_service.delete_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if existing:
         await audit_service.record_delete(
             action="backup.job.delete", request=request, user_id=int(user["id"]),
             entity_type="backup_job", entity_id=job_id, before=_audit_job(existing),
         )
+
+
+# ---------------------------------------------------------------------------
+# Jobs found by the RMM agent
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/api/backup-jobs/{job_id}/replace",
+    response_model=BackupJobResponse,
+    summary="Move a job the RMM agent found onto an existing one",
+)
+async def replace_backup_job(
+    job_id: int,
+    payload: BackupJobReplace,
+    request: Request,
+    user: dict[str, Any] = Depends(require_super_admin),
+) -> BackupJobResponse:
+    try:
+        job = await rmm_backups.replace_existing(job_id, payload.existing_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    await audit_service.record(
+        action="backup_job.replace", request=request, user_id=int(user["id"]),
+        entity_type="backup_job", entity_id=job["id"],
+        metadata={"company_id": job["company_id"], "name": job["name"], "found_job_id": job_id},
+    )
+    return _response(job)
+
+
+@router.get(
+    "/api/backup-discovery",
+    response_model=BackupDiscoverySettings,
+    summary="Settings for backup jobs the RMM agent finds",
+)
+async def get_backup_discovery(
+    _: dict[str, Any] = Depends(require_super_admin),
+) -> BackupDiscoverySettings:
+    return BackupDiscoverySettings(**await rmm_backups.get_settings())
+
+
+@router.put(
+    "/api/backup-discovery",
+    response_model=BackupDiscoverySettings,
+    summary="Change the settings for backup jobs the RMM agent finds",
+)
+async def update_backup_discovery(
+    payload: BackupDiscoverySettings,
+    request: Request,
+    user: dict[str, Any] = Depends(require_super_admin),
+) -> BackupDiscoverySettings:
+    before = await rmm_backups.get_settings()
+    after = await rmm_backups.save_settings(
+        enabled=payload.enabled, alert_no_success_days=payload.alert_no_success_days, user_id=int(user["id"]),
+    )
+    await audit_service.record(
+        action="backup_discovery.configure", request=request, user_id=int(user["id"]),
+        entity_type="backup_discovery", before=before, after=after,
+    )
+    return BackupDiscoverySettings(**after)

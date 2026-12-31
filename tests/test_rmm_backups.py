@@ -10,12 +10,21 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import urlencode
 
 import pytest
+from fastapi import HTTPException
+from fastapi.responses import RedirectResponse
+from jinja2 import Environment, FileSystemLoader
+from starlette.requests import Request
 
+from app.api.routes import backup_jobs as jobs_api
 from app.core.database import Database
+from app.features.backups import handlers
+from app.features.rmm import backup_routes
 from app.repositories import backup_jobs as jobs_repo, rmm as rmm_repo, rmm_backups as repo
-from app.repositories import tickets as tickets_repo
+from app.repositories import companies as companies_repo, tickets as tickets_repo
+from app.schemas.backup_jobs import BackupDiscoverySettings, BackupJobReplace, BackupStatusReport
 from app.services import backup_jobs, rmm_automation, rmm_backups as service, rmm_scripts
 from app.services import tickets as tickets_service
 from app.services.rmm_scripts import RunRequestError
@@ -449,7 +458,7 @@ async def test_servers_are_checked_every_hour(portal):
     await service.tick()
     await service.tick()
     assert await queued(portal) == [portal.agent["id"]]
-    await portal.db.execute("UPDATE rmm_script_runs SET status = 'succeeded'", ())
+    await portal.db.execute("UPDATE rmm_script_runs SET status = 'completed'", ())
     portal.clock.now += timedelta(minutes=59)
     await portal.db.execute("UPDATE rmm_agents SET last_seen_utc = %s", (portal.clock.now,))
     await service.tick()
@@ -457,7 +466,7 @@ async def test_servers_are_checked_every_hour(portal):
     portal.clock.now += timedelta(minutes=1)
     await service.tick()
     assert len(await queued(portal)) == 2
-    await portal.db.execute("UPDATE rmm_script_runs SET status = 'succeeded'", ())
+    await portal.db.execute("UPDATE rmm_script_runs SET status = 'completed'", ())
     portal.clock.now += timedelta(hours=1)
     await portal.db.execute("UPDATE rmm_agents SET last_seen_utc = %s", (portal.clock.now,))
     await service.save_settings(enabled=False, alert_no_success_days=3, user_id=None)
@@ -495,8 +504,8 @@ async def test_check_now(portal):
 async def test_script_history_isnt_filled_by_checks(portal):
     old, new = (portal.clock.now - timedelta(days=2)), portal.clock.now
     for number, (source, status, completed) in enumerate([
-            ("backup_scan", "succeeded", new), ("backup_scan", "failed", old), ("backup_scan", "failed", new),
-            ("backup_scan", "queued", None), ("command", "succeeded", old), ("backup_scan", "running", None)], 1):
+            ("backup_scan", "completed", new), ("backup_scan", "failed", old), ("backup_scan", "failed", new),
+            ("backup_scan", "queued", None), ("command", "completed", old), ("backup_scan", "running", None)], 1):
         await portal.db.execute(
             "INSERT INTO rmm_script_runs (id, agent_id, company_id, script_name, script_path, language, script_content, run_source, status, "
             "completed_at, queued_at, expires_at, timeout_seconds, content_sha256) "
@@ -507,11 +516,189 @@ async def test_script_history_isnt_filled_by_checks(portal):
 
 
 @pytest.mark.anyio
+async def test_a_check_from_the_device_and_back(portal):
+    """As the agent does it: collect the run, then send its output."""
+    await portal.db.execute("UPDATE rmm_agents SET last_seen_utc = %s, shells = 'powershell'", (portal.clock.now,))
+    runs = []
+    for _hour in range(3):
+        run_id = await service.queue_scan(portal.agent)
+        [sent] = await rmm_scripts.claim_jobs(await rmm_repo.get_agent(int(portal.agent["id"])))
+        assert sent["id"] == run_id and service.MARKER in sent["script"]
+        text = output(job(ended=ago(portal, hours=1)))
+        assert (await rmm_scripts.record_result(portal.agent, run_id, {"exit_code": 0, "stdout": text}))["status"] == "completed"
+        runs.append(run_id)
+    [run] = await rmm_repo.list_runs(company_id=1)
+    assert run["id"] == runs[-1] and service.MARKER not in (await rmm_repo.get_run(run["id"]))["stdout"]
+    assert await names() == ["SERVER01: System Image"]
+
+
+@pytest.mark.anyio
 async def test_devices_without_backups_show_no_section(portal):
     assert (await service.for_device(portal.agent))["jobs"] == []  # a server shows that nothing was found
     await portal.db.execute("UPDATE rmm_agents SET os_version = 'Windows 11'", ())
     assert await service.for_device(await rmm_repo.get_agent(int(portal.agent["id"]))) is None
     assert await service.for_device(None) is None
+
+
+# --------------------------------------------------------------------------- #
+# Pages and API
+# --------------------------------------------------------------------------- #
+
+
+def request(path="/admin/backup-jobs", method="GET", **form):
+    body = urlencode(form).encode()
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request({"type": "http", "method": method, "path": path, "query_string": b"", "state": {}, "scheme": "http",
+                    "headers": [(b"content-type", b"application/x-www-form-urlencoded"), (b"host", b"test")],
+                    "client": ("127.0.0.1", 1), "server": ("test", 80)}, receive)
+
+
+@pytest.fixture
+def pages(portal, monkeypatch):
+    import app.main as main
+
+    state = SimpleNamespace(admin=True, can_run=True, company=1)
+    user = {"id": 9, "email": "tech@example.com", "is_super_admin": True}
+
+    async def super_admin(_request):
+        return (user, None) if state.admin else (None, RedirectResponse("/", 303))
+
+    async def base_context(req, _user, *, extra=None):
+        values = await main._build_public_context(req, extra=extra)
+        values.update(current_user=user, user=user, is_super_admin=True, csrf_token="token", menu_access={}, active_company_id=1,
+                      current_path=req.url.path)
+        return values
+
+    async def context(_request, *, write=False, api=False, asset_id=None):
+        if write and not state.can_run:
+            raise HTTPException(403)
+        return user, {"id": state.company}, state.company, state.can_run
+
+    monkeypatch.setattr(main, "_require_super_admin_page", super_admin)
+    monkeypatch.setattr(main, "_build_base_context", base_context)
+    monkeypatch.setattr(companies_repo, "list_companies", AsyncMock(
+        return_value=[{"id": 1, "name": "Contoso"}, {"id": 2, "name": "Other"}]))
+    monkeypatch.setattr(backup_routes, "_context", context)
+    return state
+
+
+def flash(response):
+    cookie = response.headers["set-cookie"].split("_flash=", 1)[1].split(";", 1)[0].strip('"')
+    return base64.urlsafe_b64decode(cookie + "=" * (-len(cookie) % 4)).decode()
+
+
+@pytest.mark.anyio
+async def test_backup_history_page(portal, pages):
+    plain = await backup_jobs.create_job(company_id=1, name="Old <script>")
+    await portal.report(job("Nightly", "veeam", ended=ago(portal, minutes=1)))
+    html = (await handlers.admin_backup_jobs_page(request())).body.decode()
+    [found] = [item for item in await jobs_repo.list_jobs() if item["source"]]
+    assert "Veeam Backup &amp; Replication" in html and '<a href="/assets/10#backups">PC-01</a>' in html
+    # A job still on its server can be disabled, not deleted, and can replace the old one.
+    assert f"/admin/backup-jobs/{found['id']}/delete" not in html and f"/admin/backup-jobs/{plain['id']}/delete" in html
+    assert f"/admin/backup-jobs/{found['id']}/active" in html and html.count("data-backup-replace=") == 1
+    assert "Old <script>" not in html
+    await portal.report(products={"veeam": True})
+    html = (await handlers.admin_backup_jobs_page(request())).body.decode()
+    assert "No longer on this server" in html and f"/admin/backup-jobs/{found['id']}/delete" in html
+
+
+@pytest.mark.anyio
+async def test_disable_replace_and_delete_from_the_page(portal, pages):
+    old = await backup_jobs.create_job(company_id=1, name="Veeam nightly")
+    await portal.report(job("Backup Job 1", "veeam", ended=ago(portal, minutes=1)))
+    [found] = [item for item in await jobs_repo.list_jobs() if item["source"]]
+    assert "Disable it instead" in flash(await handlers.admin_delete_backup_job(request(method="POST"), found["id"]))
+    await handlers.admin_set_backup_job_active(request(method="POST", active="0"), found["id"])
+    assert not (await jobs_repo.get_job(found["id"]))["is_active"]
+    await handlers.admin_set_backup_job_active(request(method="POST", active="1"), found["id"])
+    assert (await jobs_repo.get_job(found["id"]))["is_active"]
+    for value in ("", "x", str(found["id"]), "999"):
+        await handlers.admin_replace_backup_job(request(method="POST", existing_id=value), found["id"])
+    assert len(await jobs_repo.list_jobs()) == 2
+    await handlers.admin_replace_backup_job(request(method="POST", existing_id=old["id"]), found["id"])
+    [left] = await jobs_repo.list_jobs()
+    assert left["id"] == old["id"] and left["source"]
+    actions = [call.kwargs["action"] for call in portal.audit.await_args_list]
+    assert actions[-3:] == ["backup_job.disable", "backup_job.enable", "backup_job.replace"]
+    await portal.report(products={"veeam": True})
+    await backup_jobs.delete_job(left["id"])
+    assert await jobs_repo.list_jobs() == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("form,expected", [
+    ({"enabled": "1", "alert_no_success_days": "5"}, (True, 5)), ({"alert_no_success_days": ""}, (False, None)),
+    ({"enabled": "1", "alert_no_success_days": "-2"}, (True, 3)), ({"alert_no_success_days": "9999"}, (True, 3))])
+async def test_discovery_settings_form(portal, pages, form, expected):
+    await handlers.admin_save_backup_discovery(request(method="POST", **form))
+    assert tuple((await service.get_settings()).values()) == expected
+
+
+@pytest.mark.anyio
+async def test_only_super_admins_change_jobs(portal, pages):
+    await portal.report(job())
+    [found] = await jobs_repo.list_jobs()
+    pages.admin = False
+    for call in (handlers.admin_set_backup_job_active(request(method="POST", active="0"), found["id"]),
+                 handlers.admin_replace_backup_job(request(method="POST", existing_id="1"), found["id"]),
+                 handlers.admin_save_backup_discovery(request(method="POST"))):
+        assert (await call).headers["location"] == "/"
+    assert (await jobs_repo.get_job(found["id"]))["is_active"] and (await service.get_settings())["enabled"]
+
+
+@pytest.mark.anyio
+async def test_asset_section_and_check_now(portal, pages):
+    await portal.report(job(ended=ago(portal, hours=1), result="failed", detail="Disk <full>"), products={"shadowprotect": True, "veeam": "No access"})
+    section = await backup_routes.asset_backups_context(1, 10, can_run=True)
+    environment = Environment(loader=FileSystemLoader(ROOT / "app" / "templates"), autoescape=True)
+    html = environment.get_template("rmm/_asset_backups.html").render(rmm={"backups": section}, asset={"id": 10}, csrf_token="t")
+    assert "System Image" in html and "Disk &lt;full&gt;" in html and "No access" in html and "/rmm/assets/10/backups/check" in html
+    assert await backup_routes.asset_backups_context(2, 10, can_run=True) is None
+    body = await backup_routes.device_backups(10, request())
+    assert (body.jobs[0].status, body.jobs[0].product) == ("fail", "ShadowProtect")
+
+    assert "Backup check queued" in flash(await backup_routes.check_backups(10, request(method="POST")))
+    assert portal.audit.await_args.kwargs["action"] == "rmm.backups.check"
+    assert "already waiting" in flash(await backup_routes.check_backups(10, request(method="POST")))
+    assert (await backup_routes.check_backups_api(10, request(method="POST"))).run_id is None
+    pages.company = 2
+    with pytest.raises(HTTPException) as refused:
+        await backup_routes.check_backups_api(10, request(method="POST"))
+    assert refused.value.status_code == 404
+    pages.can_run = False
+    with pytest.raises(HTTPException):
+        await backup_routes.check_backups(10, request(method="POST"))
+
+
+@pytest.mark.anyio
+async def test_jobs_api(portal):
+    user = {"id": 9}
+    old = await backup_jobs.create_job(company_id=1, name="Veeam nightly")
+    await portal.report(job("Backup Job 1", "veeam", ended=ago(portal, minutes=1)))
+    listed = {item.name: item for item in await jobs_api.list_backup_jobs(company_id=None, include_inactive=True, _=user)}
+    assert listed["Veeam nightly"].source is None and listed["SERVER01: Backup Job 1"].source.job_name == "Backup Job 1"
+    found_id = listed["SERVER01: Backup Job 1"].id
+    with pytest.raises(HTTPException) as refused:
+        await jobs_api.delete_backup_job(found_id, request(method="DELETE"), user)
+    assert refused.value.status_code == 409
+    replaced = await jobs_api.replace_backup_job(found_id, BackupJobReplace(existing_id=old["id"]), request(method="POST"), user)
+    assert replaced.id == old["id"] and replaced.source
+    settings = BackupDiscoverySettings(enabled=False, alert_no_success_days=4)
+    assert await jobs_api.update_backup_discovery(settings, request(method="PUT"), user) == settings
+    assert await jobs_api.get_backup_discovery(user) == settings
+
+
+@pytest.mark.anyio
+async def test_a_script_gets_an_answer_even_when_ignored(portal):
+    await portal.report(job(ended=ago(portal, days=2)))
+    [found] = await jobs_repo.list_jobs()
+    answer = await jobs_api.report_backup_status(request(method="POST"), BackupStatusReport(job_id=found["token"], status="pass"))
+    assert answer.status == "unknown" and "pass" in (await portal.events(found["id"])).values()
+    assert len(await portal.events(found["id"])) == 1
 
 
 def test_registered():

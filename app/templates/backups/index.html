@@ -82,6 +82,7 @@
               <td data-label="Job" data-column-key="name">
                 <strong>{{ row.name }}</strong>
                 {% if row.description %}<div class="table__meta">{{ row.description }}</div>{% endif %}
+                {% if row.found %}<div class="table__meta">{{ row.found.device }} · {{ row.found.product }}{% if row.found.note %} · {{ row.found.note }}{% endif %}</div>{% endif %}
               </td>
               <td data-label="Tracking" data-column-key="tracking">
                 {% if row.kind == 'tracked' %}

@@ -20,7 +20,7 @@ function Limit-Text([string]$Text, [int]$Length = 450) {
 }
 
 function Test-MyPortalService([string]$Pattern) {
-    @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Pattern }).Count -gt 0
+    @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Pattern -or $_.DisplayName -match $Pattern }).Count -gt 0
 }
 
 # Runs one product's reader, so a product that can't answer never hides another's jobs.
@@ -168,13 +168,20 @@ function Get-MyPortalEvents([hashtable]$Filter) {
     }
 }
 
+# The event's text, or its raw values when the product's message file isn't registered.
+function Get-EventText($Entry) {
+    $text = [string]$Entry.Message
+    if (-not $text.Trim()) { $text = @($Entry.Properties | ForEach-Object { [string]$_.Value }) -join ' ' }
+    $text
+}
+
 if (Test-MyPortalService '^VeeamEndpointBackupSvc$') {
     Read-Product 'veeam_agent' $false {
         param($product)
         # An agent managed by a Veeam server logs there instead, and that server reports its jobs.
         if (-not (Get-WinEvent -ListLog 'Veeam Agent' -ErrorAction SilentlyContinue)) { return }
         Add-EventJobs 'veeam_agent' 'Agent backup' @(foreach ($entry in Get-MyPortalEvents @{ LogName = 'Veeam Agent'; Id = 190 }) {
-            $text = [string]$entry.Message
+            $text = Get-EventText $entry
             $name = if ($text -match "'([^'\r\n]+)'") { $Matches[1] } else { 'Veeam Agent backup' }
             $result = if ($text -match 'finished with (Success|Warning|Error|Fail)') { $Matches[1] } else { '' }
             $result = switch ($result) { 'Success' { 'success' } 'Warning' { 'warning' } 'Error' { 'failed' } 'Fail' { 'failed' }
@@ -194,12 +201,12 @@ function Get-ShadowProtectJobName([string]$Text) {
     }
 }
 
-if (Test-MyPortalService 'ShadowProtect|^spx') {
+if (Test-MyPortalService 'ShadowProtect|^spx|(StorageCraft|Arcserve).*SPX') {
     Read-Product 'shadowprotect' $false {
         param($product)
         $providers = @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application' -ErrorAction SilentlyContinue |
             ForEach-Object { $_.PSChildName } | Where-Object { $_ -match 'ShadowProtect|^(StorageCraft|Arcserve)?\s*SPX' })
-        if (-not $providers.Count) { return }
+        if (-not $providers.Count) { throw 'ShadowProtect is installed, but it has no event source in the Application log.' }
         $unnamed = $null
         Add-EventJobs 'shadowprotect' 'Image backup' @(foreach ($entry in Get-MyPortalEvents @{ LogName = 'Application'; ProviderName = $providers }) {
             # SPX: 3 finished, 4 cancelled, 5 failed (1 and 2 are the service). Older versions: 1120 and 1121.
@@ -210,7 +217,7 @@ if (Test-MyPortalService 'ShadowProtect|^spx') {
                 default { $null }
             }
             if (-not $result) { continue }
-            $text = [string]$entry.Message
+            $text = Get-EventText $entry
             $name = Get-ShadowProtectJobName $text
             if (-not $name) {
                 $name = 'ShadowProtect backup'

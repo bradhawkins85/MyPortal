@@ -326,6 +326,58 @@ async def _call_recording_time(checks: Checks) -> None:
     ]
 
 
+async def _backup_discovery(checks: Checks) -> None:
+    """A server's hourly backup check, from asking for it to its jobs being listed, changed and replaced."""
+    import base64
+    import gzip
+
+    from app.repositories import backup_jobs as jobs_repo, rmm as rmm_repo, rmm_backups as repo
+    from app.services import backup_jobs, rmm_backups as service
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    agent_id = checks.add(
+        "INSERT INTO rmm_agents (agent_uid, company_id, asset_id, hostname, os, os_version, status, auth_token_hash, "
+        "auth_token_prefix, last_seen_utc) VALUES ('backup-agent', %s, %s, 'SERVER01', 'windows', 'Windows Server 2022', "
+        "'active', 'backup-agent', 'backup', %s)", (COMPANY_A, ASSET, now),
+    )
+    agent = await rmm_repo.get_agent(agent_id)
+
+    async def report(names: list[str], result: str) -> None:
+        run_id = await service.queue_scan(await rmm_repo.get_agent(agent_id), user_id=USER)
+        payload = {"products": [{"key": "veeam", "lists_all": True}], "jobs": [
+            {"product": "veeam", "id": name, "name": name, "run": {"ended": now.isoformat() + "Z", "result": result}} for name in names]}
+        line = service.MARKER + base64.b64encode(gzip.compress(json.dumps(payload).encode())).decode()
+        checks.answers.setdefault("backup_notes", []).append(
+            await service.capture(agent, {"id": run_id, "run_source": service.RUN_SOURCE}, line))
+        checks.database.execute("UPDATE rmm_script_runs SET status = 'completed', completed_at = %s WHERE id = %s", (now, run_id))
+
+    old = await backup_jobs.create_job(company_id=COMPANY_A, name="Script job")
+    await service.tick()
+    checks.answers["backup_queued"] = checks.one("SELECT COUNT(*) FROM rmm_script_runs WHERE run_source = 'backup_scan'")
+    checks.database.execute("UPDATE rmm_script_runs SET status = 'completed' WHERE run_source = 'backup_scan'")
+    await report(["Nightly", "Weekly"], "failed")
+    await report(["Nightly"], "success")
+    found = {job["name"]: job for job in await jobs_repo.list_jobs(company_id=COMPANY_A) if job["source"]}
+    checks.answers["backup_jobs"] = {
+        name: [job["source"]["last_result"], bool(job["source"]["missing_since"]), job["alert_no_success_days"]]
+        for name, job in found.items()
+    }
+    nightly = found["SERVER01: Nightly"]["id"]
+    for active in (False, True):
+        await backup_jobs.update_job(nightly, is_active=active)
+    replaced = await checks.note("backup_replace", service.replace_existing(nightly, old["id"]))
+    checks.answers["backup_replace"] = [replaced["name"], bool(replaced["source"])] if isinstance(replaced, dict) else replaced
+    checks.answers["backup_event"] = checks.one("SELECT status FROM backup_job_events WHERE backup_job_id = %s", (old["id"],))
+    await service.save_settings(enabled=True, alert_no_success_days=5, user_id=USER)
+    await service.save_settings(enabled=False, alert_no_success_days=None, user_id=USER)
+    checks.answers["backup_settings"] = await service.get_settings()
+    section = await service.for_device(await rmm_repo.get_agent(agent_id))
+    checks.answers["backup_section"] = [len(section["jobs"]), section["problems"]]
+    checks.answers["backup_runs_kept"] = checks.one("SELECT COUNT(*) FROM rmm_script_runs WHERE run_source = 'backup_scan'")
+    await repo.release_other_companies(agent_id, COMPANY_B, now)
+    checks.answers["backup_released"] = checks.one("SELECT COUNT(*) FROM backup_job_sources WHERE agent_id IS NULL")
+
+
 async def _main(report: Path) -> None:
     from app.core.database import db
 
@@ -341,6 +393,7 @@ async def _main(report: Path) -> None:
     await _opt_outs(checks)
     await _website_checks(checks)
     await _call_recording_time(checks)
+    await _backup_discovery(checks)
     report.write_text(json.dumps(checks.answers, default=str))
 
 

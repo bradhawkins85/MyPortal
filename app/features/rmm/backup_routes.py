@@ -73,7 +73,7 @@ async def _check(request: Request, user: dict, company_id: int, asset_id: int) -
 
 @router.get("/api/rmm/assets/{asset_id:int}/backups", response_model=DeviceBackups, summary="A device's backup jobs")
 async def device_backups(asset_id: int, request: Request) -> DeviceBackups:
-    _user, _company, company_id, _can_run = await _context(request, api=True)
+    _user, _company, company_id, _can_run = await _context(request, api=True, asset_id=asset_id)
     section = await rmm_backups.for_device(await _company_agent(company_id, asset_id))
     if section is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This device's backups aren't checked")
@@ -83,7 +83,7 @@ async def device_backups(asset_id: int, request: Request) -> DeviceBackups:
 @router.post("/api/rmm/assets/{asset_id:int}/backups/check", response_model=BackupCheckQueued,
              status_code=status.HTTP_202_ACCEPTED, summary="Check a device's backups now")
 async def check_backups_api(asset_id: int, request: Request) -> BackupCheckQueued:
-    user, _company, company_id, _can_run = await _context(request, write=True, api=True)
+    user, _company, company_id, _can_run = await _context(request, write=True, api=True, asset_id=asset_id)
     try:
         return BackupCheckQueued(run_id=await _check(request, user, company_id, asset_id))
     except RunRequestError as exc:
@@ -92,7 +92,7 @@ async def check_backups_api(asset_id: int, request: Request) -> BackupCheckQueue
 
 @router.post("/rmm/assets/{asset_id:int}/backups/check", summary="Check a device's backups now")
 async def check_backups(asset_id: int, request: Request):
-    context = await _context(request, write=True)
+    context = await _context(request, write=True, asset_id=asset_id)
     if isinstance(context, RedirectResponse):
         return context
     user, _company, company_id, _can_run = context

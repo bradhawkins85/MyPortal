@@ -144,6 +144,20 @@ def test_shadowprotect_event_without_a_job_name(tmp_path):
 
 
 @needs_powershell
+def test_shadowprotect_under_another_service_name(tmp_path):
+    services = "function Get-Service { param($ErrorAction) [pscustomobject]@{ Name = 'sbx'; DisplayName = 'Arcserve ShadowProtect SPX' } }\n"
+    payload, _result = run(tmp_path, extra=services + SPX_PROVIDER + r"""
+        function Get-WinEvent { param($FilterHashtable, $MaxEvents, $ErrorAction)
+            $entry = Entry 3 4 1 ''
+            $entry | Add-Member Properties @([pscustomobject]@{ Value = "Job 'System Image'" }, [pscustomobject]@{ Value = 'done' }) -PassThru }""")
+    assert by_name(payload)["System Image"]["run"]["detail"] == "Job 'System Image' done"
+    other = tmp_path / "other"
+    other.mkdir()
+    payload, _result = run(other, extra=services + "function Get-ChildItem { param($Path, $ErrorAction) }")
+    assert "no event source" in payload["products"][0]["problem"]
+
+
+@needs_powershell
 def test_no_matching_events_is_not_a_problem(tmp_path):
     payload, _result = run(tmp_path, services=["ShadowProtectSPX"], extra=SPX_PROVIDER + r"""
         function Get-WinEvent { [CmdletBinding()] param($FilterHashtable, $MaxEvents)

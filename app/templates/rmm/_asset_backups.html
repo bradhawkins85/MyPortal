@@ -16,10 +16,10 @@
       <caption class="visually-hidden">This device's backup jobs and how each last ran</caption>
       <thead><tr><th scope="col">Backup job</th><th scope="col">Last result</th><th scope="col">Finished</th><th scope="col">Details</th></tr></thead>
       <tbody>{% for job in backups.jobs %}<tr>
-        <td data-label="Backup job"><strong>{{ job.job_name }}</strong><br><span class="text-muted">{{ job.product }}{% if job.type %} · {{ job.type }}{% endif %}</span></td>
+        <td data-label="Backup job"><div><strong>{{ job.job_name }}</strong><br><span class="text-muted">{{ job.product }}{% if job.type %} · {{ job.type }}{% endif %}</span></div></td>
         <td data-label="Last result"><span class="status status--{{ job.variant }}">{{ job.label }}</span></td>
         <td data-label="Finished">{% if job.last_run_at %}<span data-utc="{{ job.last_run_at }}">{{ job.last_run_at }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
-        <td data-label="Details">{% if job.note %}<strong>{{ job.note }}.</strong> {% endif %}{% if not job.is_active %}<strong>Not monitored: disabled in Backup history.</strong> {% endif %}{{ job.problem or job.message or "" }}</td>
+        <td data-label="Details"><div>{% if job.note %}<strong>{{ job.note }}.</strong> {% endif %}{% if not job.is_active %}<strong>Not monitored: disabled in Backup history.</strong> {% endif %}{{ job.problem or job.message or "" }}</div></td>
       </tr>{% endfor %}</tbody>
     </table></div>
     {% elif backups.checked_at %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect and Windows Server Backup. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}

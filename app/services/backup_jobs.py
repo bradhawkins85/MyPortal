@@ -221,6 +221,12 @@ async def regenerate_token(job_id: int) -> dict[str, Any] | None:
 
 
 async def delete_job(job_id: int) -> None:
+    """Delete a job and its history. Raises ``ValueError`` while the RMM agent still finds it."""
+    job = await backup_jobs_repo.get_job(job_id)
+    if job and on_server(job):
+        raise ValueError(
+            f"This job is still on {job['source']['device']}, so the next check would add it again. Disable it instead."
+        )
     await backup_jobs_repo.delete_job(job_id)
     log_info("Backup job deleted", job_id=job_id)
 

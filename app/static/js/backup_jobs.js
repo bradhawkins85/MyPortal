@@ -38,8 +38,8 @@
       const unknownInput = document.getElementById('modal-backup-alert-unknown');
       if (unknownInput) unknownInput.value = jobData.alert_unknown_days || '';
 
-      // Show webhook instructions
-      if (jobData.token) {
+      // Show webhook instructions, unless the RMM agent checks this job
+      if (jobData.token && !jobData.checked_by_agent) {
         const token = jobData.token;
         if (webhookUrlEl) webhookUrlEl.textContent = backupStatusUrl;
         if (webhookBodyEl) webhookBodyEl.textContent = `{\n  "job_id": "${token}",\n  "status": "pass",\n  "message": "Optional human readable message"\n}`;
@@ -87,6 +87,27 @@
     if (tokenModal) tokenModal.hidden = true;
   }
 
+  // ── Automatic checks and replacing a job ───────────────────────────────────
+  const discoveryModal = document.getElementById('backup-discovery-modal');
+  const replaceModal = document.getElementById('backup-replace-modal');
+
+  function openReplaceModal(data) {
+    if (!replaceModal) return;
+    document.getElementById('backup-replace-form').action = `/admin/backup-jobs/${data.id}/replace`;
+    document.getElementById('backup-replace-name').textContent = data.name;
+    const select = document.getElementById('backup-replace-select');
+    select.replaceChildren(new Option('Choose a job…', ''), ...data.jobs.map((job) => new Option(job.name, job.id)));
+    replaceModal.hidden = false;
+    select.focus();
+  }
+
+  function closeModals() {
+    closeJobModal();
+    closeTokenModal();
+    if (discoveryModal) discoveryModal.hidden = true;
+    if (replaceModal) replaceModal.hidden = true;
+  }
+
   // ── Event delegation ───────────────────────────────────────────────────────
   document.addEventListener('click', function (e) {
     // Open add/edit modal
@@ -115,20 +136,36 @@
       return;
     }
 
-    // Close any modal
-    if (e.target.closest('[data-modal-close]')) {
-      closeJobModal();
-      closeTokenModal();
+    if (e.target.closest('[data-backup-discovery-open]')) {
+      e.preventDefault();
+      if (discoveryModal) {
+        discoveryModal.hidden = false;
+        discoveryModal.querySelector('input:not([type=hidden])').focus();
+      }
       return;
     }
+
+    const replaceBtn = e.target.closest('[data-backup-replace]');
+    if (replaceBtn) {
+      const details = replaceBtn.closest('details');
+      if (details) details.open = false;
+      openReplaceModal(JSON.parse(replaceBtn.dataset.backupReplace));
+      return;
+    }
+
+    // Close any modal
+    if (e.target.closest('[data-modal-close]')) {
+      closeModals();
+      return;
+    }
+    if (e.target === discoveryModal || e.target === replaceModal) { closeModals(); return; }
     if (e.target === jobModal) { closeJobModal(); return; }
     if (e.target === tokenModal) { closeTokenModal(); return; }
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
-      if (jobModal && !jobModal.hidden) { closeJobModal(); return; }
-      if (tokenModal && !tokenModal.hidden) closeTokenModal();
+      closeModals();
     }
   });
 

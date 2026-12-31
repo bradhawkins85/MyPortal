@@ -60,6 +60,7 @@ def _extract_backup_job_form(form: FormData) -> dict[str, Any]:
 async def admin_backup_jobs_page(request: Request):
     from app.repositories import companies as company_repo
     from app.services import backup_jobs as backup_jobs_service
+    from app.services import rmm_backups
 
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
@@ -77,8 +78,14 @@ async def admin_backup_jobs_page(request: Request):
     jobs = await backup_jobs_service.list_jobs_with_latest(
         company_id=company_filter, include_inactive=True
     )
+    # Jobs a found one can replace: those in its company the RMM agent doesn't check.
+    replaceable: dict[int, list[dict[str, Any]]] = {}
+    for job in jobs:
+        if not job.get("source"):
+            replaceable.setdefault(int(job["company_id"]), []).append({"id": job["id"], "name": job["name"]})
     if status_filter and status_filter in backup_jobs_service.KNOWN_STATUSES:
         jobs = [job for job in jobs if job.get("today_status") == status_filter]
+    jobs = [{**job, "found": rmm_backups.describe(job), "can_delete": not backup_jobs_service.on_server(job)} for job in jobs]
 
     summary = backup_jobs_service.summarise_jobs(jobs)
     companies = await company_repo.list_companies()
@@ -108,6 +115,9 @@ async def admin_backup_jobs_page(request: Request):
         "backup_status_filter": status_filter,
         "backup_editing_job": editing_job,
         "backup_status_url": _backup_status_webhook_url(request),
+        "backup_replaceable": replaceable,
+        "backup_discovery": await rmm_backups.get_settings(),
+        "backup_discovery_max_days": rmm_backups.MAX_ALERT_DAYS,
     }
     return await _main()._render_template("admin/backup_jobs.html", request, user, extra=extra)
 
@@ -304,3 +314,92 @@ async def admin_regenerate_backup_job_token(request: Request, job_id: int):
         request=request,
     )
     return flash_redirect(f"/admin/backup-jobs?jobId={int(job_id)}", "Token regenerated.", "success")
+
+
+async def admin_set_backup_job_active(request: Request, job_id: int):
+    from app.services import audit as audit_service
+    from app.services import backup_jobs as backup_jobs_service
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    active = (await request.form()).get("active") == "1"
+    before = await backup_jobs_service.get_job(job_id)
+    if not before:
+        return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
+    await backup_jobs_service.update_job(job_id, is_active=active)
+    await audit_service.record(
+        action="backup_job.enable" if active else "backup_job.disable",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="backup_job",
+        entity_id=job_id,
+        before={"is_active": before["is_active"]},
+        after={"is_active": active},
+        metadata={"company_id": before["company_id"], "name": before["name"]},
+    )
+    message = (
+        f"{before['name']} is monitored again." if active
+        else f"{before['name']} is disabled. Its history is kept, and it won't raise tickets."
+    )
+    return flash_redirect("/admin/backup-jobs", message, "success")
+
+
+async def admin_replace_backup_job(request: Request, job_id: int):
+    from app.services import audit as audit_service
+    from app.services import rmm_backups
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    raw = str((await request.form()).get("existing_id") or "")
+    if not raw.isdecimal():
+        return flash_redirect("/admin/backup-jobs", "Choose the job to replace.", "error")
+    try:
+        job = await rmm_backups.replace_existing(job_id, int(raw))
+    except (LookupError, ValueError) as exc:
+        return flash_redirect("/admin/backup-jobs", f"{exc}.", "error")
+    await audit_service.record(
+        action="backup_job.replace",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="backup_job",
+        entity_id=job["id"],
+        metadata={"company_id": job["company_id"], "name": job["name"], "found_job_id": job_id},
+    )
+    return flash_redirect(
+        "/admin/backup-jobs", f"{job['name']} is now checked by the RMM agent. You can remove its script.", "success"
+    )
+
+
+async def admin_save_backup_discovery(request: Request):
+    from app.services import audit as audit_service
+    from app.services import rmm_backups
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    days = str(form.get("alert_no_success_days") or "").strip()
+    before = await rmm_backups.get_settings()
+    try:
+        after = await rmm_backups.save_settings(
+            enabled=form.get("enabled") == "1",
+            alert_no_success_days=(int(days) if days.isdecimal() else 0) if days else None,
+            user_id=user.get("id"),
+        )
+    except ValueError as exc:
+        return flash_redirect("/admin/backup-jobs", f"{exc}.", "error")
+    await audit_service.record(
+        action="backup_discovery.configure",
+        request=request,
+        user_id=user.get("id"),
+        entity_type="backup_discovery",
+        before=before,
+        after=after,
+    )
+    message = (
+        "Automatic backup checks are on. Connected servers are checked every hour." if after["enabled"]
+        else "Automatic backup checks are off. The jobs already found stay in the list."
+    )
+    return flash_redirect("/admin/backup-jobs", message, "success")

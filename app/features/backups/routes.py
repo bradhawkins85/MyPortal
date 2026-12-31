@@ -46,6 +46,24 @@ router.add_api_route(
     methods=["POST"],
     response_class=HTMLResponse,
 )
+router.add_api_route(
+    "/admin/backup-jobs/{job_id}/active",
+    handlers.admin_set_backup_job_active,
+    methods=["POST"],
+    response_class=HTMLResponse,
+)
+router.add_api_route(
+    "/admin/backup-jobs/{job_id}/replace",
+    handlers.admin_replace_backup_job,
+    methods=["POST"],
+    response_class=HTMLResponse,
+)
+router.add_api_route(
+    "/admin/backup-discovery",
+    handlers.admin_save_backup_discovery,
+    methods=["POST"],
+    response_class=HTMLResponse,
+)
 
 
 __all__ = ["router"]
