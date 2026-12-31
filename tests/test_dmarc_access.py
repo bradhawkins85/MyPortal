@@ -64,6 +64,7 @@ def tls_reports(monkeypatch):
         ],
         "tls_organization_summary": [{**totals, "organization": "Receiver Inc"}],
         "tls_failure_summary": [TLS_FAILURE],
+        "message_counts_by_period": [],
     }
     for name, value in results.items():
         monkeypatch.setattr(routes.repo, name, AsyncMock(return_value=value))

@@ -99,6 +99,9 @@ async def _report(
     organizations = await repo.organization_summary(
         company_id, range_start, range_end, policy_domain
     )
+    message_counts = await repo.message_counts_by_period(
+        company_id, range_start, range_end, policy_domain
+    )
     forensic_failures = await repo.list_forensic_reports(
         company_id,
         start=range_start,
@@ -120,6 +123,9 @@ async def _report(
     return {
         "metrics": metrics,
         "organizations": organizations,
+        "daily_messages": dmarc.daily_message_chart(
+            message_counts, range_start, range_end
+        ),
         "range_start": range_start,
         "range_end": range_end,
         "filter_start": start,

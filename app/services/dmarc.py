@@ -9,7 +9,7 @@ import secrets
 import zipfile
 import zlib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.message import Message
 from email import policy
 from email.parser import BytesParser
@@ -372,6 +372,68 @@ def tls_policy_label(policy_type: str, policy_mode: str | None = None) -> str:
     if policy_type == "no-policy-found":
         return "No policy published"
     return policy_type
+
+
+def _naive_utc(value: Any) -> datetime:
+    """A stored time; MySQL returns a datetime and SQLite returns text."""
+    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+
+
+def _axis_ticks(peak: int) -> list[int]:
+    """Round axis values from zero to at least ``peak``, in at most five steps."""
+    power = 1
+    while True:
+        for size in (1, 2, 5):
+            step = size * power
+            if step * 5 >= peak:
+                return [step * index for index in range(-(-max(peak, 1) // step) + 1)]
+        power *= 10
+
+
+def daily_message_chart(
+    rows: list[dict[str, Any]], start: datetime, end: datetime
+) -> dict[str, Any]:
+    """Messages for each UTC day from ``start`` up to ``end`` (naive UTC, exclusive).
+
+    Reports give one total for the period they cover, usually a day, so each
+    counts towards the day in the middle of its period. Reports that only touch
+    the edge of the range are totalled in ``outside`` rather than shown on a
+    day they are not about.
+    """
+    first = start.date()
+    last = (end - timedelta(microseconds=1)).date()
+    counts: dict[date, int] = {
+        first + timedelta(days=offset): 0 for offset in range((last - first).days + 1)
+    }
+    outside = 0
+    for row in rows:
+        begin, finish = _naive_utc(row["date_begin"]), _naive_utc(row["date_end"])
+        day = (begin + (finish - begin) / 2).date()
+        messages = int(row["messages"] or 0)
+        if day in counts:
+            counts[day] += messages
+        else:
+            outside += messages
+    busiest = max(counts, key=lambda day: counts[day])
+    ticks = _axis_ticks(counts[busiest])
+    label_every = -(-len(counts) // 6)
+    return {
+        "days": [
+            {
+                "date": day,
+                "messages": messages,
+                "share": messages / ticks[-1],
+                "labelled": index % label_every == 0,
+                "minor": index % (label_every * 2) != 0,
+            }
+            for index, (day, messages) in enumerate(counts.items())
+        ],
+        "ticks": [{"value": tick, "share": tick / ticks[-1]} for tick in ticks],
+        "total": sum(counts.values()),
+        "busiest": {"date": busiest, "messages": counts[busiest]},
+        "outside": outside,
+    }
 
 
 def parse_forensic_report(data: bytes, limits: IngestionLimits | None = None) -> dict[str, Any]:

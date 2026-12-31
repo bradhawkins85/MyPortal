@@ -24,6 +24,8 @@
   .totals b { display: block; font-size: 14pt; line-height: 1.2; }
   .totals span { color: #475569; font-size: 8pt; }
   .short { width: 60%; }
+  .daily { break-inside: avoid; }
+  .daily svg { display: block; width: 100%; margin: 2mm 0; }
 </style>
 </head>
 <body>
@@ -39,6 +41,32 @@
 <h2>Overview</h2>
 {{ totals([("Messages", metrics.total_messages), ("Passed DMARC", metrics.dmarc_pass), ("Rejected", metrics.disposition_reject), ("Quarantined", metrics.disposition_quarantine), ("Failure reports", metrics.forensic_reports)]) }}
 <p class="muted">{{ number(metrics.spf_pass) }} messages passed SPF and {{ number(metrics.dkim_pass) }} passed DKIM for the sending domain. A message passes DMARC when either one does.</p>
+
+{% if daily_messages.total %}
+{# Drawn on a 1000 x 220 canvas: bars stand on y = 190 and reach up to y = 10. #}
+{% set left, width, base, height = 90, 850, 190, 180 %}
+{% set slot = width / (daily_messages.days | length) %}
+<div class="daily">
+<h2>Emails per day</h2>
+<p class="muted">Emails sent from these domains that other mail providers reported, by UTC day. Reports usually arrive a day later, so the latest days can be incomplete.</p>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 220" role="img" aria-label="Bar graph of emails per day">
+  {% for tick in daily_messages.ticks %}
+  {% set y = base - tick.share * height %}
+  <line x1="{{ left }}" x2="{{ left + width }}" y1="{{ y | round(2) }}" y2="{{ y | round(2) }}" stroke="{{ "#e2e8f0" if tick.value else "#94a3b8" }}" stroke-width="1"/>
+  <text x="{{ left - 8 }}" y="{{ (y + 3.5) | round(2) }}" text-anchor="end" font-size="10" fill="#475569">{{ number(tick.value) }}</text>
+  {% endfor %}
+  {% for item in daily_messages.days %}
+  {% set x = left + loop.index0 * slot %}
+  {% if item.messages %}
+  {% set bar = [item.share * height, 1] | max %}
+  <rect x="{{ (x + slot * 0.1) | round(2) }}" y="{{ (base - bar) | round(2) }}" width="{{ (slot * 0.8) | round(2) }}" height="{{ bar | round(2) }}" fill="#2563eb"/>
+  {% endif %}
+  {% if item.labelled %}<text x="{{ (x + slot / 2) | round(2) }}" y="208" text-anchor="middle" font-size="10" fill="#475569">{{ day(item.date) }}</text>{% endif %}
+  {% endfor %}
+</svg>
+<p class="muted">Busiest day: {{ day(daily_messages.busiest.date) }}, with {{ number(daily_messages.busiest.messages) }} {{ "email" if daily_messages.busiest.messages == 1 else "emails" }}.{% if daily_messages.outside %} {{ number(daily_messages.outside) }} more from reports that mostly cover days outside these dates {{ "is" if daily_messages.outside == 1 else "are" }} counted in the overview but not shown here.{% endif %}</p>
+</div>
+{% endif %}
 
 <h2>Published policies</h2>
 <p class="muted">The latest policy other mail providers reported for each domain.</p>

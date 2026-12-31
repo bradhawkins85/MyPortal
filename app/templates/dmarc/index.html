@@ -46,6 +46,30 @@
   ], total=metrics.total_messages or 0, total_label='Messages') }}
   <p class="text-muted">{{ metrics.spf_pass or 0 }} messages passed SPF and {{ metrics.dkim_pass or 0 }} passed DKIM for the sending domain. A message passes DMARC when either one does.</p>
 </section>
+{% if daily_messages.total %}
+<section class="card card--panel" aria-labelledby="dmarc-daily-title">
+  <header class="card__header"><div><h2 class="card__title" id="dmarc-daily-title">Emails per day</h2><p class="card__subtitle">Emails sent from your domains that other mail providers reported, by UTC day. Reports usually arrive a day later, so the latest days can be incomplete.</p></div></header>
+  <div class="dmarc-daily">
+    <div class="dmarc-daily__chart" role="img" aria-label="Bar graph of emails per day. The daily figures are in the table below." style="--dmarc-days: {{ daily_messages.days | length }}">
+      <div class="dmarc-daily__plot">
+        {% for tick in daily_messages.ticks %}<span class="dmarc-daily__tick" style="--dmarc-share: {{ '%.4f' | format(tick.share) }}"><span>{{ '{:,}'.format(tick.value) }}</span></span>{% endfor %}
+        <div class="dmarc-daily__bars">
+          {% for item in daily_messages.days %}<div class="dmarc-daily__day"{% if item.minor %} data-dmarc-minor{% endif %} title="{{ item.date.isoformat() }}: {{ '{:,}'.format(item.messages) }} {{ 'email' if item.messages == 1 else 'emails' }}">{% if item.messages %}<span class="dmarc-daily__bar" style="--dmarc-share: {{ '%.4f' | format(item.share) }}"></span>{% endif %}{% if item.labelled %}<span class="dmarc-daily__date">{{ local_time(item.date, "date") }}</span>{% endif %}</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="text-muted">Busiest day: {{ local_time(daily_messages.busiest.date, "date") }}, with {{ '{:,}'.format(daily_messages.busiest.messages) }} {{ 'email' if daily_messages.busiest.messages == 1 else 'emails' }}.{% if daily_messages.outside %} {{ '{:,}'.format(daily_messages.outside) }} more from reports that mostly cover days outside these dates {{ 'is' if daily_messages.outside == 1 else 'are' }} counted in the overview but not shown here.{% endif %}</p>
+  <details class="dmarc-daily__figures">
+    <summary>Show daily figures</summary>
+    <div class="table-wrapper"><table class="table">
+      <caption class="visually-hidden">Emails per day</caption>
+      <thead><tr><th scope="col">Day</th><th scope="col">Emails</th></tr></thead>
+      <tbody>{% for item in daily_messages.days %}<tr><td>{{ local_time(item.date, "date") }}</td><td>{{ '{:,}'.format(item.messages) }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+</section>
+{% endif %}
 {% if (metrics.total_messages or 0) > 0 %}
 <section class="card card--panel">
   <header class="card__header"><div><h2 class="card__title">Disposition statistics</h2></div></header>

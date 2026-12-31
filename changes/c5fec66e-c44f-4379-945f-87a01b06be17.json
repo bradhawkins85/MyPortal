@@ -1,0 +1,7 @@
+{
+  "guid": "c5fec66e-c44f-4379-945f-87a01b06be17",
+  "occurred_at": "2026-12-31T03:06Z",
+  "change_type": "Feature",
+  "summary": "The DMARC reporting page and its PDF export now show a bar graph of how many emails were sent each day.",
+  "content_hash": "2bee7d6ea8e02e2eb6f7669686e52409efd7cace279e7fa4a6f0e4d42ea92622"
+}

@@ -33,6 +33,10 @@ recipient values the provider included. Aggregate (RUA) reports should still be
 treated as domain-level summaries because they do not reliably contain full
 message addresses.
 
+The `/dmarc` page and its PDF export graph the emails reported for each UTC day.
+Aggregate reports give one total for the period they cover, usually a day, so each
+report counts towards the day in the middle of its period.
+
 ## SMTP TLS reports (TLS-RPT)
 
 TLS reports (RFC 8460) tell you whether other mail providers could make a secure

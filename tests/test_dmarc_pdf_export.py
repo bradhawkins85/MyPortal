@@ -69,6 +69,9 @@ def report(monkeypatch):
         "organization_summary": [
             {**organization, "organization": "O" * 255, "compliance_rate": 100.0} for _ in range(30)
         ],
+        "message_counts_by_period": [
+            {"date_begin": datetime(2026, 12, 3), "date_end": datetime(2026, 12, 3, 23, 59, 59), "messages": HUGE}
+        ],
         "list_forensic_reports": [
             {"arrival_at": datetime(2026, 12, 1, 9, 30), "delivery_result": "reject" * 10,
              "reported_domain": LONG_DOMAIN, "original_mail_from": LONG_EMAIL, "original_rcpt_to": LONG_EMAIL,
@@ -132,11 +135,12 @@ def test_export_uses_the_filters_and_company_of_the_page(report, monkeypatch):
     )
 
     expected = (42, datetime(2026, 12, 1), datetime(2026, 12, 31), LONG_DOMAIN)
-    for name in ("overview", "organization_summary", "tls_overview", "tls_failure_summary"):
+    for name in ("overview", "organization_summary", "tls_overview", "tls_failure_summary",
+                 "message_counts_by_period"):
         assert getattr(routes.repo, name).await_args.args == expected
     assert "1 December 2026 to 30 December 2026" in html
     assert "&lt;b&gt;" in html and "<b>W" not in html
-    for heading in ("Published policies", "Overview", "Disposition statistics", "Forensic detail availability",
+    for heading in ("Published policies", "Overview", "Emails per day", "Disposition statistics", "Forensic detail availability",
                     "Recent rejected or quarantined forensic reports", "Summary by organisation",
                     "Encrypted delivery (TLS reports)", "Why secure connections failed",
                     "TLS reports by organisation"):
@@ -209,7 +213,7 @@ def test_text_in_one_column_does_not_run_into_the_next(report, monkeypatch):
 
 def test_an_empty_report_still_renders(report, monkeypatch):
     for name in ("policy_domains", "organization_summary", "list_forensic_reports", "tls_policy_domains",
-                 "tls_organization_summary", "tls_failure_summary"):
+                 "tls_organization_summary", "tls_failure_summary", "message_counts_by_period"):
         monkeypatch.setattr(routes.repo, name, AsyncMock(return_value=[]))
     monkeypatch.setattr(routes.repo, "overview", AsyncMock(return_value={}))
     monkeypatch.setattr(routes.repo, "tls_overview", AsyncMock(return_value={"reports": 0}))
@@ -218,6 +222,21 @@ def test_an_empty_report_still_renders(report, monkeypatch):
     assert "No DMARC reports were received in this date range." in html
     assert "No TLS reports were received in this date range." in html
     assert "Disposition statistics" not in html
+    assert "Emails per day" not in html
+
+
+def test_export_draws_a_bar_for_each_day_with_email(report, monkeypatch):
+    period = routes.repo.message_counts_by_period.return_value[0]
+    monkeypatch.setattr(
+        routes.repo, "message_counts_by_period",
+        AsyncMock(return_value=[
+            {**period, "messages": 40},
+            {"date_begin": datetime(2026, 12, 9), "date_end": datetime(2026, 12, 10), "messages": 10},
+        ]),
+    )
+    html = _rendered_html(monkeypatch, start=date(2026, 12, 1), end=date(2026, 12, 30))
+    assert html.count("<rect ") == 2
+    assert "Busiest day: 3 December 2026, with 40 emails." in html
 
 
 def _page_export_link(**filters) -> str:
