@@ -347,6 +347,20 @@ def test_launch_script_names_its_own_api_by_app_id():
     assert "api://" not in script.split("var MYPORTAL_OUTLOOK_ADDIN = ", 1)[1].split(";", 1)[0]
 
 
+def test_launch_script_picks_up_a_changed_handler_without_a_restart(tmp_path, monkeypatch):
+    """An update that changes the handler file must not need a service restart."""
+    handler = tmp_path / "outlook_signature_addin.js"
+    handler.write_text("// first\n", encoding="utf-8")
+    monkeypatch.setattr(addin, "HANDLER_SCRIPT", handler)
+
+    first = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
+    handler.write_text("// second, longer\n", encoding="utf-8")
+    second = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
+
+    assert first.endswith("// first\n")
+    assert second.endswith("// second, longer\n")
+
+
 def test_launch_page_loads_office_js_and_the_bundle():
     html = addin.build_launch_html(addin_id="abc", base_url=BASE)
 

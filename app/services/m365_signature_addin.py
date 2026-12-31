@@ -422,9 +422,25 @@ def build_launch_html(*, addin_id: str, base_url: str) -> str:
     )
 
 
+def _file_version(path: Path) -> tuple[Path, int, int]:
+    stat = path.stat()
+    return path, stat.st_mtime_ns, stat.st_size
+
+
 @lru_cache(maxsize=1)
+def _read_script_assets(
+    msal_version: tuple[Path, int, int], handler_version: tuple[Path, int, int]
+) -> tuple[str, str]:
+    return msal_version[0].read_text(encoding="utf-8"), handler_version[0].read_text(encoding="utf-8")
+
+
 def _script_assets() -> tuple[str, str]:
-    return MSAL_BUNDLE.read_text(encoding="utf-8"), HANDLER_SCRIPT.read_text(encoding="utf-8")
+    """MSAL.js and the handler source, read again whenever either file changes.
+
+    An update that only changes these files then takes effect without
+    restarting MyPortal.
+    """
+    return _read_script_assets(_file_version(MSAL_BUNDLE), _file_version(HANDLER_SCRIPT))
 
 
 def build_launch_script(*, client_id: str, base_url: str) -> str:
