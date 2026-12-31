@@ -89,15 +89,17 @@ def scope_uri(base_url: str, client_id: str) -> str:
     return f"{identifier_uri(base_url, client_id)}/{ADDIN_SCOPE_NAME}"
 
 
-def token_scope(client_id: str) -> str:
-    """The scope the add-in requests a token for, naming its API by app id.
+def token_scopes(client_id: str) -> list[str]:
+    """Scopes the add-in asks for, in order, each naming its API by app id.
 
-    Windows' account broker, which classic and new Outlook on Windows use for
-    nested app authentication, refuses an app's token for itself unless the
-    resource is the app's GUID (AADSTS90009); the api:// URI only works on
-    the web.  Both forms name the same scope and give the same v2 token.
+    The add-in gets a token for the MyPortal app itself.  Windows' account
+    broker, which Outlook on Windows uses for nested app authentication,
+    refuses that unless the resource is the app's GUID (AADSTS90009), and
+    then only issues it for ``.default`` (AADSTS65001 for ``access_as_user``
+    even after admin consent).  ``access_as_user`` stays as a fallback, as
+    Outlook on the web has always accepted it.
     """
-    return f"{client_id}/{ADDIN_SCOPE_NAME}"
+    return [f"{client_id}/.default", f"{client_id}/{ADDIN_SCOPE_NAME}"]
 
 
 def nested_redirect_uri(base_url: str) -> str:
@@ -452,7 +454,7 @@ def build_launch_script(*, client_id: str, base_url: str) -> str:
     msal_source, handler_source = _script_assets()
     config = {
         "clientId": client_id,
-        "scope": token_scope(client_id),
+        "scopes": token_scopes(client_id),
         "signatureUrl": f"{base_url}/api/outlook-addin/signature",
     }
     return (
@@ -510,8 +512,12 @@ async def validate_addin_token(token: str) -> tuple[dict[str, Any], list[int]]:
     """Verify an add-in access token; return its claims and matching company ids.
 
     The token must be a v2 access token signed by the tenant, issued to the
-    company's MyPortal app for itself (``aud`` and ``azp`` are the app) with the
-    ``access_as_user`` scope, and its tenant must be the company's tenant.
+    company's MyPortal app for itself (``aud`` and ``azp`` are the app) on
+    behalf of a user (it has ``scp``), and its tenant must be the company's
+    tenant.  Only the MyPortal app can get a token whose ``aud`` and ``azp``
+    are both the app.  ``scp`` itself is not matched: a ``.default`` token
+    the app gets for itself lists the app's other delegated permissions there
+    rather than ``access_as_user``.
     """
     try:
         header = jwt.get_unverified_header(token)
@@ -548,8 +554,8 @@ async def validate_addin_token(token: str) -> tuple[dict[str, Any], list[int]]:
         raise AddinAuthError("Token failed validation") from exc
     if str(claims.get("azp") or "").lower() != client_id.lower():
         raise AddinAuthError("Token was issued to another app")
-    if ADDIN_SCOPE_NAME not in str(claims.get("scp") or "").split():
-        raise AddinAuthError("Token lacks the add-in scope")
+    if not str(claims.get("scp") or "").split():
+        raise AddinAuthError("Token is not a user token")
     return claims, company_ids
 
 
