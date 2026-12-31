@@ -1088,6 +1088,8 @@
       source = ' · Windows Update scan' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'printer_scan') {
       source = ' · printer scan' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
+    } else if (run.run_source === 'backup_scan') {
+      source = ' · backup check' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'recovery_scan') {
       source = ' · recovery key scan' + (run.requested_by_email ? ' by ' + run.requested_by_email : '');
     } else if (run.run_source === 'admin_password') {

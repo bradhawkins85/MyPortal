@@ -2625,6 +2625,11 @@ async def asset_detail_page(
         rmm_context["printers"] = await rmm_printer_routes.asset_printers_context(
             company_id, asset_id, can_run=can_run_scripts,
         )
+        from app.features.rmm import backup_routes as rmm_backup_routes
+
+        rmm_context["backups"] = await rmm_backup_routes.asset_backups_context(
+            company_id, asset_id, can_run=can_run_scripts,
+        )
         from app.features.rmm import recovery_key_routes as rmm_recovery_key_routes
 
         rmm_context["recovery_keys"] = await rmm_recovery_key_routes.asset_recovery_keys_context(

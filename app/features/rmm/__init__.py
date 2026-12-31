@@ -48,6 +48,8 @@
 * ``GET /rmm/recovery-keys`` BitLocker recovery keys, kept in the credential vault
   and collected by a built-in daily scan in companies that turn it on
   (:mod:`app.services.rmm_recovery_keys`)
+* ``POST /rmm/assets/{id}/backups/check`` checks a device's backup jobs now; every
+  server is checked hourly and its jobs kept in Backup history (:mod:`app.services.rmm_backups`)
 * ``GET /rmm/admin-passwords`` a unique local administrator password per Windows
   device, kept in the vault and changed on a schedule and after each view, in
   companies that turn it on (:mod:`app.services.rmm_admin_passwords`)
@@ -82,12 +84,13 @@ from app.core.features import FeaturePack
 from app.repositories import rmm as rmm_repo
 
 from app.services import (rmm_admin_passwords, rmm_automation, rmm_availability, rmm_checks, rmm_disk_forecasts, rmm_event_log_rules, rmm_findings, rmm_live, rmm_maintenance,
-                          rmm_scripts,
+                          rmm_scripts, rmm_backups,
                           rmm_patching, rmm_printers, rmm_recovery_keys, rmm_software_updates, rmm_ticket_scripts,
                           rmm_vulnerability_patching, rmm_windows_updates, security_alerts, vulnerabilities)
 
 from .agent_deploy_routes import router as agent_deploy_router
 from .availability_routes import router as availability_router
+from .backup_routes import router as backup_router
 from .recovery_key_routes import router as recovery_key_router
 from .admin_password_routes import router as admin_password_router
 from .automation_routes import router as automation_router
@@ -141,6 +144,8 @@ rmm_patching.register_job_check("manual_vulnerability", rmm_vulnerability_patchi
 rmm_automation.register_tick_job(rmm_windows_updates.tick)
 # Connected Windows devices report their installed printers once a day.
 rmm_automation.register_tick_job(rmm_printers.tick)
+# Connected servers, and PCs with backup software, report their backup jobs every hour.
+rmm_automation.register_tick_job(rmm_backups.tick)
 # In companies that save recovery keys, connected Windows devices report their BitLocker drives once a day.
 rmm_automation.register_tick_job(rmm_recovery_keys.tick)
 # In companies that manage admin passwords, change the ones that are due.
@@ -169,12 +174,12 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.62.0",
+    version="1.63.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,
              vulnerability_router, software_router, availability_router, wallboard_router, disk_space_router,
-             recovery_key_router, admin_password_router),
+             backup_router, recovery_key_router, admin_password_router),
     background_jobs=(rmm_scripts.folder_maintenance_loop, rmm_automation.automation_loop),
 )
 

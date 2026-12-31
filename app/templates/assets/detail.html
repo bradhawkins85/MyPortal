@@ -142,6 +142,7 @@
           ("hardware", "hardware", "Hardware", "", rmm and rmm.inventory),
           ("software", "software", "Software", rmm.inventory.software | length if rmm and rmm.inventory and rmm.inventory.software else "", rmm and rmm.inventory),
           ("printers", "printers", "Printers", rmm.printers.counts.total or "" if rmm and rmm.printers else "", rmm and rmm.printers),
+          ("backups", "backups", "Backups", rmm.backups.jobs | length or "" if rmm and rmm.backups else "", rmm and rmm.backups),
           ("recovery-keys", "recovery-keys", "Recovery keys", "", rmm and rmm.recovery_keys),
           ("admin-password", "admin-password", "Admin password", "", rmm and rmm.admin_password),
           ("windows-updates", "windows-updates", "Windows updates", rmm.windows_updates.counts.missing or "" if rmm and rmm.windows_updates else "", rmm and rmm.windows_updates),
@@ -398,6 +399,7 @@
   </section>{% endif %}
   {% if rmm and rmm.inventory %}{% include "rmm/_asset_inventory.html" %}{% include "rmm/_asset_software.html" %}{% endif %}
   {% if rmm and rmm.printers %}{% include "rmm/_asset_printers.html" %}{% endif %}
+  {% if rmm and rmm.backups %}{% include "rmm/_asset_backups.html" %}{% endif %}
   {% if rmm and rmm.recovery_keys %}{% include "rmm/_asset_recovery_keys.html" %}{% endif %}
   {% if rmm and rmm.admin_password %}{% include "rmm/_asset_admin_password.html" %}{% endif %}
   {% if rmm and rmm.windows_updates %}{% include "rmm/_asset_windows_updates.html" %}{% endif %}
