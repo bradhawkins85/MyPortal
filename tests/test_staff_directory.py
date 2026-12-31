@@ -120,8 +120,6 @@ def test_filters_choose_the_same_people_as_before(staff_db):
         assert await pick() == {1, 2, 5, 6, 7, 9}
         assert await pick(include_ex_staff=True) == {1, 2, 3, 4, 5, 6, 7, 9}
         assert await pick(enabled=False) == {2}
-        # An address must be on the domain itself; people with none stay listed.
-        assert await pick(email_domains=frozenset({"acme.test"})) == {1, 2, 6}
         assert await pick(department="SALES") == {1, 2}
         assert await pick(awaiting_offboarding_approval=True) == {6, 7}
 
@@ -194,11 +192,11 @@ def _returns(value):
 
 @pytest.fixture
 def staff_page(monkeypatch):
-    seen = {"lists": [], "own_department": None}
+    seen = {"lists": [], "own_department": None, "members": []}
 
-    def load(*, scope=3, super_admin=False, technician=False, total=120):
+    def load(*, scope=3, super_admin=False, technician=False, total=120, email_domains=("Acme.test",)):
         user = {"id": 10, "email": "me@acme.test", "company_id": 1, "is_super_admin": super_admin}
-        company = {"id": 1, "email_domains": ["Acme.test"]}
+        company = {"id": 1, "email_domains": list(email_domains)}
         context = (user, {"menu_permissions": {"menu.staff": "write"}, "staff_permission": scope}, company, scope, 1, None)
 
         async def count(filters):
@@ -207,7 +205,7 @@ def staff_page(monkeypatch):
 
         async def rows(filters, **window):
             seen["lists"].append((filters, window))
-            return []
+            return [dict(member) for member in seen["members"]]
 
         async def own_department(*_):
             return seen["own_department"]
@@ -226,6 +224,7 @@ def staff_page(monkeypatch):
             (handlers.company_repo, "get_company_by_id", _returns(company)),
             (handlers.staff_repo, "list_active_staff_for_offboarding", _returns([])),
             (handlers.m365_service, "get_credentials", _returns(None)),
+            (handlers.staff_phone_numbers_repo, "list_for_company", _returns({})),
             (handlers.staff_requests_repo, "list_requests", _returns([])),
         ):
             monkeypatch.setattr(target, name, value)
@@ -250,12 +249,43 @@ def test_page_loads_one_page_with_every_filter(staff_page):
     (filters, window), = seen["lists"]
     assert filters == seen["count"]
     assert (filters.search, filters.enabled, filters.department) == ("jo & co", True, "Sales")
-    assert filters.email_domains == {"acme.test"} and set(filters.custom_fields) == {"locker"}
+    assert set(filters.custom_fields) == {"locker"}
     assert window == {"limit": 25, "offset": 25, "sort": "custom-locker", "descending": True,
                       "include_portal_last_login": False}
     assert seen["extra"]["staff_list_query"] == (
         "q=jo+%26+co&enabled=1&department=Sales&sort=custom-locker&order=desc&page=2&page_size=25"
     )
+
+
+ADDRESSES = [
+    "Ann@ACME.test ", "", None, "bob@acme.onmicrosoft.com", "eve@notacme.test", "sam@mail.acme.test", "not-an-address",
+]
+
+
+@pytest.mark.parametrize(
+    ("email_domains", "outside"),
+    [
+        # Someone with no address at all is not on another domain.
+        (["Acme.test"], ADDRESSES[3:]),
+        # With no domains to compare against, nobody stands out.
+        ([], []),
+    ],
+)
+def test_page_lists_everyone_and_marks_addresses_outside_the_company(staff_page, email_domains, outside):
+    seen = staff_page(email_domains=email_domains)
+    seen["members"] = [{"email": email} for email in ADDRESSES]
+    _open()
+    members = seen["extra"]["staff_members"]
+    assert [member["email"] for member in members] == ADDRESSES
+    assert [member["email"] for member in members if member["outside_email_domains"]] == outside
+
+
+def test_template_explains_the_highlight_without_relying_on_colour():
+    template = open("app/templates/staff/index.html", encoding="utf-8").read()
+    row = template[template.index("{% for member in staff_members %}") :]
+    assert "staff-row--outside-domain" in row[: row.index("<td")]
+    assert "outside the company" in row[: row.index('data-column="mobile"')]
+    assert "selectattr('outside_email_domains')" in template
 
 
 @pytest.mark.parametrize(("super_admin", "sort"), [(False, "last-name"), (True, "portal-last-login")])

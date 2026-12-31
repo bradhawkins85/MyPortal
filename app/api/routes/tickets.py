@@ -105,6 +105,7 @@ from app.services import labour_types as labour_types_service
 from app.services import ticket_attachments as attachments_service
 from app.services import ticket_importer, tickets as tickets_service
 from app.services.audit_diff import summarise_reply_body
+from app.services.company_domains import is_onmicrosoft_address
 from app.services.sanitization import sanitize_rich_text
 
 router = APIRouter(prefix="/api/tickets", tags=["Tickets"])
@@ -802,7 +803,7 @@ async def create_ticket(
         and payload.requester_id is not None
         and company_id is not None
     ):
-        allowed_requesters = await staff_repo.list_enabled_staff_users(company_id)
+        allowed_requesters = await staff_repo.list_ticket_requester_options(company_id)
         allowed_ids = {
             int(option.get("id"))
             for option in allowed_requesters
@@ -811,7 +812,7 @@ async def create_ticket(
         if payload.requester_id not in allowed_ids:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Requester must be an enabled staff member for the linked company.",
+                detail="Requester must be an enabled staff member on the linked company's email domains.",
             )
 
     assigned_user_id = payload.assigned_user_id if has_helpdesk_access else None
@@ -2151,6 +2152,11 @@ async def add_watcher_by_email(
     if not email_normalized or "@" not in email_normalized:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email address"
+        )
+    if is_onmicrosoft_address(email_normalized):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Addresses ending in .onmicrosoft.com can't be added as watchers.",
         )
 
     await tickets_repo.add_watcher(ticket_id, email=email_normalized)

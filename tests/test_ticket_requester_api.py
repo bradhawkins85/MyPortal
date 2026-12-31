@@ -24,7 +24,7 @@ async def test_list_company_staff_users_returns_all_enabled_staff(monkeypatch):
         return None
 
     # Mock the staff users query - this returns users from the users table
-    async def fake_list_enabled_staff_users(company_id):
+    async def fake_list_ticket_requester_options(company_id):
         if company_id == 1:
             return [
                 {
@@ -59,7 +59,7 @@ async def test_list_company_staff_users_returns_all_enabled_staff(monkeypatch):
         return []
 
     monkeypatch.setattr(company_repo, "get_company_by_id", fake_get_company)
-    monkeypatch.setattr(staff_repo, "list_enabled_staff_users", fake_list_enabled_staff_users)
+    monkeypatch.setattr(staff_repo, "list_ticket_requester_options", fake_list_ticket_requester_options)
 
     # Test the endpoint function directly
     result = await companies.list_company_staff_users(
@@ -96,7 +96,7 @@ async def test_list_company_staff_users_omits_invalid_email_addresses(monkeypatc
     )
     monkeypatch.setattr(
         staff_repo,
-        "list_enabled_staff_users",
+        "list_ticket_requester_options",
         AsyncMock(
             return_value=[
                 {

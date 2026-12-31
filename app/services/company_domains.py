@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Iterable, List
+from typing import Collection, Iterable, List
 
 from app.core.config import get_settings
 from app.core.logging import log_info
@@ -44,6 +44,24 @@ def is_blocked_email_domain(
     return any(
         candidate == entry or candidate.endswith(f".{entry}") for entry in entries
     )
+
+
+def is_outside_email_domains(email: str | None, email_domains: Collection[str]) -> bool:
+    """Return whether an address is on none of a company's (lower-case) email domains.
+
+    Nobody is outside when there is no address, or no domain to compare with.
+    """
+
+    address = str(email or "").strip().lower()
+    if not address or not email_domains:
+        return False
+    return address.rpartition("@")[2] not in email_domains
+
+
+def is_onmicrosoft_address(email: str | None) -> bool:
+    """Return whether an address is on a Microsoft 365 ``.onmicrosoft.com`` domain."""
+
+    return str(email or "").strip().lower().endswith(".onmicrosoft.com")
 
 
 def normalise_email_domains(domains: Iterable[str]) -> list[str]:

@@ -32,6 +32,7 @@ from app.security.menu_permissions import normalize_menu_permissions
 from app.core.logging import log_warning
 from app.services import notifications as notifications_service
 from app.services import staff_workflow_scripts
+from app.services.company_domains import is_outside_email_domains
 
 from .helpers import (
     _company_email_domain_set,
@@ -547,9 +548,6 @@ async def staff_page(
             company_id=company_id,
             enabled=enabled_filter,
             include_ex_staff=show_ex_staff_flag,
-            email_domains=frozenset(
-                _company_email_domain_set(list((company or {}).get("email_domains") or []))
-            ),
             department=visible_department,
             search=q,
             custom_fields={str(item["name"]): item for item in custom_field_definitions},
@@ -574,6 +572,13 @@ async def staff_page(
             staff_members = await staff_directory.list_staff(
                 filters, **listing.window, include_portal_last_login=is_super_admin
             )
+            email_domains = _company_email_domain_set(
+                list((company or {}).get("email_domains") or [])
+            )
+            for member in staff_members:
+                member["outside_email_domains"] = is_outside_email_domains(
+                    member.get("email"), email_domains
+                )
         if can_approve_onboarding:
             # Approvals are listed in full, whichever page or search is showing below.
             staff_pending_offboarding_requests = await staff_directory.list_staff(

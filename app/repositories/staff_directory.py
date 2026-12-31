@@ -58,8 +58,6 @@ class StaffFilters:
     company_id: int
     enabled: bool | None = None
     include_ex_staff: bool = False
-    # Staff whose address is on another domain are left out; empty allows all.
-    email_domains: frozenset[str] = frozenset()
     department: str | None = None
     search: str = ""
     # Custom fields the viewer may see, by name. Only these are searched,
@@ -84,12 +82,6 @@ def _where(filters: StaffFilters) -> tuple[str, list[Any]]:
     if not filters.include_ex_staff:
         clauses.append("s.is_ex_staff = 0")
         clauses.append("LOWER(SUBSTR(COALESCE(s.email, ''), 1, 8)) <> 'package_'")
-    if filters.email_domains:
-        options = ["TRIM(COALESCE(s.email, '')) = ''"]
-        for domain in sorted(filters.email_domains):
-            options.append("SUBSTR(LOWER(TRIM(s.email)), ?) = ?")
-            params.extend([-(len(domain) + 1), "@" + domain])
-        clauses.append("(" + " OR ".join(options) + ")")
     if filters.department is not None:
         clauses.append("LOWER(TRIM(COALESCE(s.department, ''))) = ?")
         params.append(filters.department.strip().lower())

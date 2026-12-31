@@ -303,13 +303,13 @@
                   class="form-help"
                   data-ticket-requester-help
                   data-help-disabled="Link a company before selecting a requester."
-                  data-help-empty="No enabled staff members are available for the linked company."
+                  data-help-empty="No enabled staff on the linked company's email domains are available."
                   {% if ticket.company_id and ticket_requester_options %}hidden{% endif %}
                 >
                   {% if not ticket.company_id %}
                     Link a company before selecting a requester.
                   {% elif not ticket_requester_options %}
-                    No enabled staff members are available for the linked company.
+                    No enabled staff on the linked company's email domains are available.
                   {% endif %}
                 </p>
               </div>
@@ -523,7 +523,7 @@
                             </button>
                           </div>
                           <p class="form-help">
-                            Add company staff from the dropdown, or enter any email address to notify them about ticket updates.
+                            Add company staff from the dropdown, or enter any email address to notify them about ticket updates. Addresses ending in .onmicrosoft.com can't be added.
                           </p>
                         {% else %}
                           <p class="form-help">

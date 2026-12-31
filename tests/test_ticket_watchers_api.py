@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import status
+from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import auth as auth_dependencies
@@ -423,3 +423,18 @@ def test_remove_watcher_ticket_not_found(monkeypatch, active_session):
         assert response.status_code == status.HTTP_404_NOT_FOUND
     finally:
         _reset_overrides()
+
+
+def test_onmicrosoft_address_cannot_be_added_as_watcher(monkeypatch):
+    add_watcher = AsyncMock()
+    monkeypatch.setattr(tickets_repo, "get_ticket", AsyncMock(return_value={"id": 1}))
+    monkeypatch.setattr(tickets_repo, "add_watcher", add_watcher)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            ticket_routes.add_watcher_by_email(1, None, email="Sync@Acme.onmicrosoft.com", current_user={"id": 1})
+        )
+
+    assert error.value.status_code == status.HTTP_400_BAD_REQUEST
+    assert "onmicrosoft.com" in error.value.detail
+    add_watcher.assert_not_awaited()
