@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import jinja2
+import pytest
 
 TEMPLATES = Path("app/templates")
 
@@ -202,6 +203,45 @@ def test_signature_list_renders_cards_with_sandboxed_thumbnails():
     assert 'datetime="2026-12-01"' in html
     assert "No plain-text version" in html
     assert "strftime" not in (TEMPLATES / "m365/signatures.html").read_text()
+
+
+def _render_signature_workspace(**context) -> str:
+    template = {
+        "id": 1, "name": "Standard", "slug": "standard", "description": "", "status": "published",
+        "priority": 5, "is_default": True, "schedule_start_on": None, "schedule_end_on": None,
+        "html_content": "<p>Hi</p>", "text_content": "x", "updated_at": None, "audience": "Everyone",
+    }
+    values = {
+        "templates": [template], "current_primary": template, "schedule_timezone": "UTC",
+        "csrf_token": "t", "can_write": True, "delivery_mode": "exchange",
+        "portal_base_url": "https://portal.example.com", **context,
+    }
+    return _page_env().get_template("m365/signatures.html").render(**values)
+
+
+@pytest.mark.parametrize("delivery_mode", ["exchange", "addin"])
+def test_signature_page_uses_settings_workspace(delivery_mode):
+    html = _render_signature_workspace(delivery_mode=delivery_mode)
+
+    assert "data-ae-workspace" in html
+    assert "asset_edit_sections.js" in html
+    links = re.findall(r'href="#([^"]+)" data-ae-link="([^"]+)"', html)
+    sections = re.findall(r'<section [^>]*id="([^"]+)" data-ae-section="([^"]+)"', html)
+    assert links == sections
+    keys = [key for _, key in links]
+    assert keys[0] == "templates"
+    assert ("addin" in keys) is (delivery_mode == "addin")
+    assert html.count("<section") == html.count("</section>")
+    assert html.count("<div") == html.count("</div>")
+
+
+def test_signature_page_lists_each_signature_once_with_search_and_deploy():
+    html = _render_signature_workspace()
+
+    assert html.count("data-sig-item") == 1
+    assert html.count('action="/m365/signatures/1/clone"') == 1
+    assert html.count('href="/m365/signatures/1/deploy"') == 1
+    assert "data-sig-search " in html
 
 
 def test_signature_editor_renders_tabs_preview_and_delete_form():

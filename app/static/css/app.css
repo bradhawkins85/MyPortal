@@ -18179,17 +18179,6 @@ body.scf-modal-open {
   box-shadow: 0 0 0 1px var(--hf-accent);
 }
 
-.sig-addin {
-  margin-top: var(--space-gap-roomy);
-  padding-top: var(--space-gap-roomy);
-  border-top: 1px solid var(--hf-line);
-}
-
-.sig-addin__title {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-}
-
 .sig-addin__steps {
   display: grid;
   gap: var(--space-gap-base);

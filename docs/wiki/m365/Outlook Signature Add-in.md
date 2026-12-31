@@ -68,7 +68,7 @@ signature appears in the body. If it does not:
 
 - confirm a published, active signature applies to them and their address
   matches their staff record;
-- check *How signatures reach Outlook* shows the add-in setup as **Ready**;
+- check *Signature management → Outlook add-in setup* shows the app registration as **Ready**;
 - allow up to 24 hours after uploading the manifest for Outlook to load it;
 - in classic Outlook for Windows, turn on add-in runtime logging (create the
   registry key `HKCU\Software\Microsoft\Office\16.0\WEF\Developer\RuntimeLogging`
