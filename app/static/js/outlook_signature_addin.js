@@ -102,10 +102,22 @@
     return clientPromise;
   }
 
+  function requestToken(client, scopes) {
+    var scope = scopes[0];
+    log("requesting token for " + scope);
+    return withTimeout(client.acquireTokenSilent({ scopes: [scope] }), "sign-in")
+      .catch(function (error) {
+        if (scopes.length < 2) {
+          throw error;
+        }
+        log("token for " + scope + " was refused (" + describe(error) + "); trying the next scope");
+        return requestToken(client, scopes.slice(1));
+      });
+  }
+
   function getToken() {
     return getClient().then(function (client) {
-      log("requesting token");
-      return withTimeout(client.acquireTokenSilent({ scopes: [config.scope] }), "sign-in");
+      return requestToken(client, config.scopes || []);
     }).then(function (result) {
       log("token received");
       return result.accessToken;

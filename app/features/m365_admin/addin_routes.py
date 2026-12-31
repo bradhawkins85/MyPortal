@@ -111,7 +111,7 @@ async def addin_signature(request: Request) -> Response:
     """Return the caller's primary signature for the Outlook add-in to insert.
 
     Authenticate with ``Authorization: Bearer <token>``, a Microsoft v2 access
-    token for the company's MyPortal app carrying the ``access_as_user`` scope.
+    token the company's MyPortal app got for itself on behalf of the user.
     Returns 204 when the company does not deliver signatures through the
     add-in or no active signature applies to the user.
     """

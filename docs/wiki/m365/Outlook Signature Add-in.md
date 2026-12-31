@@ -47,9 +47,14 @@ the portal's public HTTPS address (Outlook loads the add-in from it).
 - On `OnNewMessageCompose` / `OnNewAppointmentOrganizer` the add-in gets a
   token silently with nested app authentication and calls
   `GET /api/outlook-addin/signature` with `Authorization: Bearer <token>`.
+  It asks for `<client id>/.default` first, because Outlook on Windows only
+  issues an app a token for itself for that scope, and falls back to
+  `<client id>/access_as_user`.
 - MyPortal checks the token signature against the tenant's published keys,
-  the issuer, audience and authorised party (the company's app), the
-  `access_as_user` scope, and that the tenant is the company's tenant. It maps
+  the issuer, audience and authorised party (both the company's app), that it
+  is a user token (it has `scp`), and that the tenant is the company's tenant.
+  A `.default` token lists the app's other delegated permissions in `scp`, not
+  `access_as_user`, so the scope list itself is not matched. It maps
   `preferred_username` to an active staff record on a company email domain
   and returns their primary signature, rendered like Classic Outlook sync.
 - `204` means there is nothing to insert (the company uses Exchange push, or
@@ -64,7 +69,14 @@ signature appears in the body. If it does not:
 - confirm a published, active signature applies to them and their address
   matches their staff record;
 - check *How signatures reach Outlook* shows the add-in setup as **Ready**;
-- allow up to 24 hours after uploading the manifest for Outlook to load it.
+- allow up to 24 hours after uploading the manifest for Outlook to load it;
+- in classic Outlook for Windows, turn on add-in runtime logging (create the
+  registry key `HKCU\Software\Microsoft\Office\16.0\WEF\Developer\RuntimeLogging`
+  with a log file path as its default value, then restart Outlook) and read
+  the `MyPortal signature:` lines, which name the step that failed;
+- for sign-in failures on Windows, Event Viewer's *Applications and Services
+  Logs → Microsoft → Windows → AAD → Operational* log holds Microsoft's
+  `AADSTS…` error for the request.
 
 Outlook on the web, the new Outlook for Windows and Outlook for Mac load the
 add-in from the portal's own origin. Classic Outlook for Windows runs it in a

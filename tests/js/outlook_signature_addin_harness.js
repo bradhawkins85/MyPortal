@@ -13,6 +13,7 @@ let pcaCreations = 0;
 let officeNeverReady = false;
 let bridgeHangs = false;
 let tokenHangs = false;
+let defaultScopeRefused = false;
 const never = () => new Promise(() => {});
 
 const sandbox = {
@@ -26,7 +27,7 @@ const sandbox = {
   // Time limits run 100x faster so hang scenarios finish quickly.
   setTimeout: (fn, ms) => setTimeout(fn, ms / 100),
   clearTimeout,
-  MYPORTAL_OUTLOOK_ADDIN: { clientId: "c", scope: "api://x/c/access_as_user", signatureUrl: "https://x/api/outlook-addin/signature" },
+  MYPORTAL_OUTLOOK_ADDIN: { clientId: "c", scopes: ["c/.default", "c/access_as_user"], signatureUrl: "https://x/api/outlook-addin/signature" },
   fetch: async () => ({ status: 200, json: async () => ({ html: "<p>sig</p>" }) }),
   msal: {
     createNestablePublicClientApplication: async () => {
@@ -34,8 +35,12 @@ const sandbox = {
       if (bridgeHangs) return never();
       const nested = bridgeReady;
       return {
-        acquireTokenSilent: async () => {
+        acquireTokenSilent: async (request) => {
+          trace.push(["scope", request.scopes.join(" ")]);
           if (tokenHangs) return never();
+          if (defaultScopeRefused && request.scopes[0].endsWith("/.default")) {
+            const e = new Error("consent_required"); e.errorCode = "consent_required"; throw e;
+          }
           if (!nested) { const e = new Error("no_account_error"); e.errorCode = "no_account_error"; throw e; }
           return { accessToken: "token" };
         },
@@ -93,6 +98,12 @@ function fire() {
   } else if (scenario === "bridge-never-answers") {
     // Outlook's sign-in bridge never answers MSAL's GetInitContext request.
     bridgeHangs = true;
+    resolveReady();
+    await fire();
+  } else if (scenario === "default-scope-refused") {
+    // Outlook on the web might refuse the .default token; access_as_user works there.
+    defaultScopeRefused = true;
+    bridgeReady = true;
     resolveReady();
     await fire();
   } else if (scenario === "token-never-answers") {

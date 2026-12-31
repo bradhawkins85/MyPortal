@@ -1,0 +1,7 @@
+{
+  "guid": "8611c4e8-6820-4353-95ab-b4937244904f",
+  "occurred_at": "2026-12-31T05:22Z",
+  "change_type": "Fix",
+  "summary": "The MyPortal Outlook signature add-in now adds signatures in classic Outlook for Windows, not only in Outlook on the web.",
+  "content_hash": "9f42acc57b89afb742f749956989bf7725caa6b78dfec0cfc4d7248dedb5bf09"
+}

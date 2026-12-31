@@ -89,16 +89,30 @@ async def test_valid_token_returns_claims_and_company(tenant, signing_key):
         {"tid": "99999999-2222-3333-4444-555555555555"},
         {"aud": "not-a-guid"},
         {"azp": "99999999-bbbb-cccc-dddd-eeeeeeeeeeee"},
-        {"scp": "User.Read"},
         {"scp": None},
+        {"scp": None, "roles": ["Signature.Read"], "idtyp": "app"},
         {"exp": int(time.time()) - 3600},
         {"iss": f"https://sts.windows.net/{TENANT}/"},
     ],
-    ids=["other-tenant", "bad-audience", "other-app", "wrong-scope", "no-scope", "expired", "v1-issuer"],
+    ids=["other-tenant", "bad-audience", "other-app", "no-scope", "app-only", "expired", "v1-issuer"],
 )
 async def test_tokens_that_must_be_rejected(tenant, signing_key, overrides):
     with pytest.raises(addin.AddinAuthError):
         await addin.validate_addin_token(_token(signing_key, **overrides))
+
+
+@pytest.mark.anyio
+async def test_token_the_app_got_for_itself_is_accepted(tenant, signing_key):
+    """Outlook on Windows can only get the add-in a ``.default`` token for the
+    app itself, and Entra lists the app's other delegated permissions in its
+    ``scp`` instead of ``access_as_user``.
+    """
+    token = _token(signing_key, scp="Calendars.Read Mail.Read User.Read")
+
+    claims, company_ids = await addin.validate_addin_token(token)
+
+    assert company_ids == [7]
+    assert claims["preferred_username"] == "ada@example.com"
 
 
 @pytest.mark.anyio
@@ -332,7 +346,7 @@ def test_launch_script_bundles_msal_config_and_handlers():
     script = addin.build_launch_script(client_id=CLIENT, base_url=BASE)
 
     assert script.startswith("/*! @azure/msal-browser v4.30.0")
-    assert f'"scope": "{CLIENT}/access_as_user"' in script
+    assert f'"scopes": ["{CLIENT}/.default", "{CLIENT}/access_as_user"]' in script
     assert f'"signatureUrl": "{BASE}/api/outlook-addin/signature"' in script
     assert script.endswith(addin.HANDLER_SCRIPT.read_text(encoding="utf-8"))
 
@@ -723,3 +737,22 @@ def test_handler_logs_each_stage_for_runtime_logging():
     logged = [message for level, message in outcome["trace"] if level == "log"]
 
     assert any("signature inserted" in m for m in logged)
+
+
+def _scopes_requested(outcome):
+    return [message for level, message in outcome["trace"] if level == "scope"]
+
+
+def test_handler_asks_for_the_default_scope_first():
+    """Outlook on Windows only issues the add-in a token for ``.default``."""
+    outcome = _run_handler("event-before-ready")
+
+    assert outcome["body"] == "<p>sig</p>"
+    assert _scopes_requested(outcome) == ["c/.default"]
+
+
+def test_handler_falls_back_to_access_as_user_when_default_is_refused():
+    outcome = _run_handler("default-scope-refused")
+
+    assert outcome["body"] == "<p>sig</p>"
+    assert _scopes_requested(outcome) == ["c/.default", "c/access_as_user"]
