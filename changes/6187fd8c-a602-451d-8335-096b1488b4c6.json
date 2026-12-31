@@ -1,0 +1,7 @@
+{
+  "guid": "6187fd8c-a602-451d-8335-096b1488b4c6",
+  "occurred_at": "2026-12-31T12:17Z",
+  "change_type": "Feature",
+  "summary": "Backup jobs on servers with the RMM agent are now found and checked every hour, with no script on the server. Veeam, ShadowProtect and Windows Server Backup are supported, and a job can be disabled in Backup history",
+  "content_hash": "b3b8ebb125ba43225a6e248aa8c40b45771125498ecdf85b37f5e61c9439879f"
+}

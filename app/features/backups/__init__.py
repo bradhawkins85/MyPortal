@@ -10,6 +10,10 @@ Owns the admin backup job page routes:
 * ``POST /admin/backup-jobs/{job_id}``
 * ``POST /admin/backup-jobs/{job_id}/delete``
 * ``POST /admin/backup-jobs/{job_id}/regenerate-token``
+* ``POST /admin/backup-jobs/{job_id}/active`` monitors a job or stops monitoring it
+* ``POST /admin/backup-jobs/{job_id}/replace`` moves a job the RMM agent found onto an existing one
+* ``POST /admin/backup-discovery`` settings for jobs the RMM agent finds
+  (:mod:`app.services.rmm_backups`)
 
 and the company backup register under Assets & Network (``register.py``):
 
@@ -35,7 +39,7 @@ from .routes import router as backups_router
 
 PACK = FeaturePack(
     slug="backups",
-    version="1.0.0",
+    version="1.1.0",
     routers=(backups_router, register_router),
 )
 

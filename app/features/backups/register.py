@@ -81,6 +81,8 @@ def _status_variant(value: str | None) -> str:
 
 @router.get("/backups", response_class=HTMLResponse, summary="Company backup register")
 async def backups_page(request: Request):
+    from app.services import rmm_backups
+
     context = await _context(request)
     if isinstance(context, RedirectResponse):
         return context
@@ -97,6 +99,7 @@ async def backups_page(request: Request):
             "kind": "tracked",
             "name": job["name"],
             "description": job.get("description"),
+            "found": rmm_backups.describe(job),
             "is_active": job.get("is_active"),
             "today_status": job.get("today_status"),
             "status_variant": _status_variant(job.get("today_status")),

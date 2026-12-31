@@ -91,6 +91,34 @@ class BackupJobUpdate(BaseModel):
     alert_unknown_days: int | None = Field(default=None, ge=1)
 
 
+class BackupJobSource(BaseModel):
+    """Where the RMM agent found a job, and its state there."""
+
+    device: str
+    asset_id: int | None = None
+    product: str
+    job_name: str = Field(description="The job's name in the backup software.")
+    type: str | None = None
+    note: str | None = Field(default=None, description="For example 'Running now' or 'No longer on this server'.")
+    problem: str | None = Field(default=None, description="Why the job's last run couldn't be read.")
+    missing: bool = Field(description="True when the job is no longer on the device.")
+    last_run_at: datetime | None = Field(default=None, description="When the last run finished, in UTC.")
+    status: str | None = None
+    message: str | None = None
+
+
+class BackupJobReplace(BaseModel):
+    existing_id: int = Field(gt=0, description="The job to replace. It keeps its name, history and alerts.")
+
+
+class BackupDiscoverySettings(BaseModel):
+    enabled: bool = Field(description="Check connected servers' backups every hour and add the jobs found.")
+    alert_no_success_days: int | None = Field(
+        ge=1, le=365,
+        description="New jobs raise a ticket after this many days without a successful backup. Null for no ticket.",
+    )
+
+
 class BackupJobResponse(BaseModel):
     id: int
     company_id: int
@@ -107,9 +135,12 @@ class BackupJobResponse(BaseModel):
     alert_no_success_days: int | None = None
     alert_fail_days: int | None = None
     alert_unknown_days: int | None = None
+    source: BackupJobSource | None = Field(
+        default=None, description="Set for a job the RMM agent checks; null for one its script reports."
+    )
 
 
-def serialise_job(job: dict[str, Any]) -> BackupJobResponse:
+def serialise_job(job: dict[str, Any], *, source: dict[str, Any] | None = None) -> BackupJobResponse:
     latest = job.get("latest_event") or {}
     return BackupJobResponse(
         id=int(job["id"]),
@@ -127,13 +158,17 @@ def serialise_job(job: dict[str, Any]) -> BackupJobResponse:
         alert_no_success_days=job.get("alert_no_success_days"),
         alert_fail_days=job.get("alert_fail_days"),
         alert_unknown_days=job.get("alert_unknown_days"),
+        source=BackupJobSource.model_validate(source) if source else None,
     )
 
 
 __all__ = [
+    "BackupDiscoverySettings",
     "BackupJobBase",
     "BackupJobCreate",
+    "BackupJobReplace",
     "BackupJobResponse",
+    "BackupJobSource",
     "BackupJobUpdate",
     "BackupStatusReport",
     "BackupStatusReportResponse",

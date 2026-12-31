@@ -1,0 +1,27 @@
+{# The asset page's Backups section (rmm.backups from app.features.rmm.backup_routes). #}
+{% set backups = rmm.backups %}
+<section class="card card--panel ce-section" id="backups" data-asset-edit-section="backups" aria-labelledby="asset-backups-heading">
+  <header class="ce-section__header">
+    <div class="ce-section__heading">
+      <h2 class="card__title" id="asset-backups-heading">Backups</h2>
+      <p class="card__subtitle">{% if not backups.enabled %}Hourly checks are turned off in Backup history.{% endif %}{% if backups.checked_at %} Last checked <span data-utc="{{ backups.checked_at }}">{{ backups.checked_at }}</span>.{% elif backups.enabled %} This device's backups haven't been checked yet. Connected servers are checked every hour.{% endif %}{% if backups.pending %} <strong>A check is waiting for the device.</strong>{% endif %}</p>
+    </div>
+    {% if backups.can_run %}<form method="post" action="/rmm/assets/{{ asset.id }}/backups/check">{% include "partials/csrf.html" %}
+      <button type="submit" class="button button--ghost button--small"{% if backups.pending %} disabled{% endif %}>Check now</button>
+    </form>{% endif %}
+  </header>
+  {% if backups.problems or backups.jobs or backups.checked_at %}<div class="ce-section__body">
+    {% for problem in backups.problems %}<p class="alert alert--warning">{{ problem }}</p>{% endfor %}
+    {% if backups.jobs %}<div class="table-wrapper"><table class="table table--stack-mobile">
+      <caption class="visually-hidden">This device's backup jobs and how each last ran</caption>
+      <thead><tr><th scope="col">Backup job</th><th scope="col">Last result</th><th scope="col">Finished</th><th scope="col">Details</th></tr></thead>
+      <tbody>{% for job in backups.jobs %}<tr>
+        <td data-label="Backup job"><div><strong>{{ job.job_name }}</strong><br><span class="text-muted">{{ job.product }}{% if job.type %} · {{ job.type }}{% endif %}</span></div></td>
+        <td data-label="Last result"><span class="status status--{{ job.variant }}">{{ job.label }}</span></td>
+        <td data-label="Finished">{% if job.last_run_at %}<span data-utc="{{ job.last_run_at }}">{{ job.last_run_at }}</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+        <td data-label="Details"><div>{% if job.note %}<strong>{{ job.note }}.</strong> {% endif %}{% if not job.is_active %}<strong>Not monitored: disabled in Backup history.</strong> {% endif %}{{ job.problem or job.message or "" }}</div></td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    {% elif backups.checked_at %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect and Windows Server Backup. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}
+  </div>{% endif %}
+</section>

@@ -145,6 +145,11 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
         fake_list_jobs_with_latest,
     )
     monkeypatch.setattr(main_module.company_repo, "list_companies", fake_list_companies)
+
+    async def fake_get_settings():
+        return {"enabled": True, "alert_no_success_days": 3}
+
+    monkeypatch.setattr("app.services.rmm_backups.get_settings", fake_get_settings)
     monkeypatch.setattr(main_module.backup_jobs_service, "get_job", fake_get_job)
     monkeypatch.setattr(
         main_module.backup_jobs_service,

@@ -33,6 +33,9 @@ def _normalise_job(row: dict[str, Any] | None) -> dict[str, Any] | None:
         job["company_id"] = int(job["company_id"])
     job["is_active"] = bool(int(job.get("is_active") or 0))
     job["pass_protection"] = bool(int(job.get("pass_protection") or 0))
+    # Where the RMM agent found the job, or None for one that only its script reports.
+    source = {key[7:]: job.pop(key) for key in [key for key in job if key.startswith("source_")]}
+    job["source"] = source if source.get("product") else None
     return job
 
 
@@ -60,20 +63,33 @@ async def list_jobs(
     clauses: list[str] = []
     params: list[Any] = []
     if company_id is not None:
-        clauses.append("company_id = %s")
+        clauses.append("j.company_id = %s")
         params.append(int(company_id))
     if not include_inactive:
-        clauses.append("is_active = 1")
+        clauses.append("j.is_active = 1")
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     rows = await db.fetch_all(
         f"""
-        SELECT id, company_id, name, description, token, is_active,
-               created_by, created_at, updated_at,
-               alert_no_success_days, alert_fail_days, alert_unknown_days,
-               pass_protection
-        FROM backup_jobs
+        SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
+               j.created_by, j.created_at, j.updated_at,
+               j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
+               j.pass_protection,
+               s.product AS source_product, s.job_name AS source_job_name,
+               s.job_type AS source_job_type, s.agent_id AS source_agent_id,
+               a.id AS source_asset_id,
+               COALESCE(a.name, s.device_name) AS source_device,
+               s.is_enabled AS source_is_enabled, s.is_running AS source_is_running,
+               s.awaiting_enable AS source_awaiting_enable, s.problem AS source_problem,
+               s.last_run_at AS source_last_run_at, s.last_result AS source_last_result,
+               s.last_message AS source_last_message,
+               s.last_success_at AS source_last_success_at,
+               s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
+               s.missing_since AS source_missing_since
+        FROM backup_jobs j
+        LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
+        LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id
         {where}
-        ORDER BY company_id, name
+        ORDER BY j.company_id, j.name
         """,  # nosec B608
         tuple(params),
     )
@@ -83,11 +99,25 @@ async def list_jobs(
 async def get_job(job_id: int) -> dict[str, Any] | None:
     row = await db.fetch_one(
         """
-        SELECT id, company_id, name, description, token, is_active,
-               created_by, created_at, updated_at,
-               alert_no_success_days, alert_fail_days, alert_unknown_days,
-               pass_protection
-        FROM backup_jobs WHERE id = %s
+        SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
+               j.created_by, j.created_at, j.updated_at,
+               j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
+               j.pass_protection,
+               s.product AS source_product, s.job_name AS source_job_name,
+               s.job_type AS source_job_type, s.agent_id AS source_agent_id,
+               a.id AS source_asset_id,
+               COALESCE(a.name, s.device_name) AS source_device,
+               s.is_enabled AS source_is_enabled, s.is_running AS source_is_running,
+               s.awaiting_enable AS source_awaiting_enable, s.problem AS source_problem,
+               s.last_run_at AS source_last_run_at, s.last_result AS source_last_result,
+               s.last_message AS source_last_message,
+               s.last_success_at AS source_last_success_at,
+               s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
+               s.missing_since AS source_missing_since
+        FROM backup_jobs j
+        LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
+        LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id
+        WHERE j.id = %s
         """,
         (int(job_id),),
     )
@@ -99,11 +129,25 @@ async def get_job_by_token(token: str) -> dict[str, Any] | None:
         return None
     row = await db.fetch_one(
         """
-        SELECT id, company_id, name, description, token, is_active,
-               created_by, created_at, updated_at,
-               alert_no_success_days, alert_fail_days, alert_unknown_days,
-               pass_protection
-        FROM backup_jobs WHERE token = %s
+        SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
+               j.created_by, j.created_at, j.updated_at,
+               j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
+               j.pass_protection,
+               s.product AS source_product, s.job_name AS source_job_name,
+               s.job_type AS source_job_type, s.agent_id AS source_agent_id,
+               a.id AS source_asset_id,
+               COALESCE(a.name, s.device_name) AS source_device,
+               s.is_enabled AS source_is_enabled, s.is_running AS source_is_running,
+               s.awaiting_enable AS source_awaiting_enable, s.problem AS source_problem,
+               s.last_run_at AS source_last_run_at, s.last_result AS source_last_result,
+               s.last_message AS source_last_message,
+               s.last_success_at AS source_last_success_at,
+               s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
+               s.missing_since AS source_missing_since
+        FROM backup_jobs j
+        LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
+        LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id
+        WHERE j.token = %s
         """,
         (token,),
     )
@@ -203,6 +247,13 @@ async def update_job(
         params.append(1 if pass_protection else 0)
     if not sets:
         return await get_job(job_id)
+    if is_active:
+        # Days without a success are counted from when the job was turned back on.
+        await db.execute(
+            "UPDATE backup_job_sources SET awaiting_enable = 0, watched_since = %s WHERE backup_job_id = %s "
+            "AND EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = %s AND j.is_active = 0)",
+            (datetime.now(timezone.utc).replace(tzinfo=None), int(job_id), int(job_id)),
+        )
     params.append(int(job_id))
     # The SET fragment is assembled only from fixed function arguments above; values remain bound.
     await db.execute(  # nosec B608

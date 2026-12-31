@@ -677,7 +677,7 @@ async def create_run(
 
 
 # Runs that only read from the device, or that MyPortal starts by itself.
-_READ_ONLY_RUN_SOURCES = ("check", "event_log", "printer_scan", "recovery_scan", "update_scan")
+_READ_ONLY_RUN_SOURCES = ("backup_scan", "check", "event_log", "printer_scan", "recovery_scan", "update_scan")
 
 
 async def busiest_requesters(*, window_seconds: int, min_devices: int) -> list[dict[str, Any]]:

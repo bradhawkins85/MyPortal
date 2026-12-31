@@ -30,6 +30,7 @@
 {% block header_actions %}
   {{ page_header_actions([
     {"label": "Add backup job", "type": "button", "variant": "primary", "attrs": {"data-backup-job-modal-open": "", "data-backup-job-mode": "create", "aria-haspopup": "dialog", "aria-controls": "backup-job-modal"}},
+    {"label": "Automatic checks", "type": "button", "attrs": {"data-backup-discovery-open": "", "aria-haspopup": "dialog", "aria-controls": "backup-discovery-modal"}},
     {"label": "View report", "type": "link", "href": "/reports/company-overview"},
     {"label": "API docs", "type": "link", "href": "/docs", "attrs": {"target": "_blank", "rel": "noopener"}}
   ]) }}
@@ -54,7 +55,8 @@
   <header class="card__header card__header--stacked">
     <div>
       <h2 class="card__title">Today's status</h2>
-      <p class="card__subtitle">Each active job receives an <em>Unknown</em> event automatically each day; the status reported by the backup script overrides it.</p>
+      <p class="card__subtitle">Each active job receives an <em>Unknown</em> event automatically each day; the status reported by the RMM agent or the backup script overrides it.
+        {% if backup_discovery.enabled %}Backup jobs on servers with the RMM agent are found and checked every hour.{% else %}Automatic checks are off.{% endif %}</p>
     </div>
     {% set strip_items = [] %}
     {% for definition in backup_status_definitions %}
@@ -102,7 +104,8 @@
               "alert_no_success_days": job.alert_no_success_days or "",
               "alert_fail_days": job.alert_fail_days or "",
               "alert_unknown_days": job.alert_unknown_days or "",
-              "token": job.token
+              "token": job.token,
+              "checked_by_agent": job.found is defined and job.found and not job.can_delete
             } %}
             <tr>
               <td data-label="Company" data-column-key="company">
@@ -112,6 +115,10 @@
                 <div><strong>{{ job.name }}</strong></div>
                 {% if job.description %}
                   <div class="table__meta">{{ job.description }}</div>
+                {% endif %}
+                {% if job.found %}
+                  <div class="table__meta">{% if job.found.asset_id and job.company_id == active_company_id %}<a href="/assets/{{ job.found.asset_id }}#backups">{{ job.found.device }}</a>{% else %}{{ job.found.device }}{% endif %} · {{ job.found.product }}</div>
+                  {% if job.found.note %}<div class="table__meta"><span class="status status--{{ 'info' if job.found.note == 'Running now' else 'warning' }}"{% if job.found.problem %} title="{{ job.found.problem }}"{% endif %}>{{ job.found.note }}</span></div>{% endif %}
                 {% endif %}
               </td>
               <td data-label="Today" data-column-key="today">
@@ -157,6 +164,25 @@
                       >Edit</button>
                     </li>
                     <li class="header-title-menu__item" role="none">
+                      <form action="/admin/backup-jobs/{{ job.id }}/active" method="post" class="inline-form">
+                        {% include "partials/csrf.html" %}
+                        <input type="hidden" name="active" value="{{ '0' if job.is_active else '1' }}" />
+                        <button type="submit" class="header-title-menu__link" role="menuitem">{{ 'Disable' if job.is_active else 'Enable' }}</button>
+                      </form>
+                    </li>
+                    {% if job.found and backup_replaceable.get(job.company_id) %}
+                    <li class="header-title-menu__item" role="none">
+                      <button
+                        type="button"
+                        class="header-title-menu__link"
+                        role="menuitem"
+                        aria-haspopup="dialog"
+                        aria-controls="backup-replace-modal"
+                        data-backup-replace="{{ {'id': job.id, 'name': job.name, 'jobs': backup_replaceable[job.company_id]} | tojson | forceescape }}"
+                      >Replace an existing job…</button>
+                    </li>
+                    {% endif %}
+                    <li class="header-title-menu__item" role="none">
                       <button
                         type="button"
                         class="header-title-menu__link"
@@ -173,18 +199,18 @@
                         <button type="submit" class="header-title-menu__link" role="menuitem">New token</button>
                       </form>
                     </li>
-                    <li class="header-title-menu__item" role="none">
+                    {% if job.can_delete %}<li class="header-title-menu__item" role="none">
                       <form action="/admin/backup-jobs/{{ job.id }}/delete" method="post" class="inline-form" data-confirm="Delete this backup job and all of its events?">
                         {% include "partials/csrf.html" %}
                         <button type="submit" class="header-title-menu__link header-title-menu__link--danger" role="menuitem">Delete</button>
                       </form>
-                    </li>
+                    </li>{% endif %}
                   </ul>
                 </details>
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="6" class="table__empty">No backup jobs match the current filters.</td></tr>
+            <tr><td colspan="6" class="table__empty">{% if backup_company_filter or backup_status_filter %}No backup jobs match the current filters.{% elif backup_discovery.enabled %}No backup jobs yet. Jobs on servers with the RMM agent appear here within an hour or so.{% else %}No backup jobs yet. Turn on automatic checks, or add a job and have its script report here.{% endif %}</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -301,7 +327,7 @@
         </div>
       </form>
 
-      <!-- Webhook instructions (shown when editing) -->
+      <!-- Webhook instructions (shown when editing a job the RMM agent doesn't check) -->
       <div id="backup-job-webhook" hidden>
         <h3 class="modal__section-title">Webhook</h3>
         <div class="webhook-instructions">
@@ -320,6 +346,59 @@
           </details>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Automatic checks -->
+<div class="modal" id="backup-discovery-modal" role="dialog" aria-modal="true" aria-labelledby="backup-discovery-title" hidden>
+  <div class="modal__content" role="document">
+    <button type="button" class="modal__close" data-modal-close><span class="visually-hidden">Close</span>&times;</button>
+    <h2 class="modal__title" id="backup-discovery-title">Automatic checks</h2>
+    <div class="modal__body">
+      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server and reports how they last ran.</p>
+      <form method="post" action="/admin/backup-discovery" class="form">
+        {% include "partials/csrf.html" %}
+        <div class="form-field form-field--checkbox">
+          <label class="form-checkbox">
+            <input type="checkbox" name="enabled" value="1"{% if backup_discovery.enabled %} checked{% endif %} />
+            <span>Check servers and add the backup jobs found</span>
+          </label>
+          <p class="form-help">To stop monitoring one job, choose Disable in its Actions menu.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="backup-discovery-days">Ticket after days without a successful backup <span class="text-muted">optional</span></label>
+          <input id="backup-discovery-days" name="alert_no_success_days" type="number" class="form-input form-input--short" min="1" max="{{ backup_discovery_max_days }}" value="{{ backup_discovery.alert_no_success_days or '' }}" />
+          <p class="form-help">Used for new jobs. The days count from the last success, or from when the job was found. Leave empty for no ticket. Edit a job to change it there.</p>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="button button--primary">Save</button>
+          <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Replace an existing job -->
+<div class="modal" id="backup-replace-modal" role="dialog" aria-modal="true" aria-labelledby="backup-replace-title" hidden>
+  <div class="modal__content" role="document">
+    <button type="button" class="modal__close" data-modal-close><span class="visually-hidden">Close</span>&times;</button>
+    <h2 class="modal__title" id="backup-replace-title">Replace an existing job</h2>
+    <div class="modal__body">
+      <p class="modal__subtitle text-muted">Choose the job that <strong id="backup-replace-name"></strong> was added alongside. That job keeps its name, history and alerts, and the RMM agent checks it from now on. The duplicate is removed.</p>
+      <form method="post" class="form" id="backup-replace-form">
+        {% include "partials/csrf.html" %}
+        <div class="form-field">
+          <label class="form-label" for="backup-replace-select">Existing job</label>
+          <select id="backup-replace-select" name="existing_id" class="form-input" required></select>
+          <p class="form-help">After this, its script's reports are ignored and you can remove the scheduled task.</p>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="button button--primary">Replace job</button>
+          <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+        </div>
+      </form>
     </div>
   </div>
 </div>

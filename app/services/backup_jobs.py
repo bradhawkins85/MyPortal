@@ -65,6 +65,8 @@ _STATUS_ALIASES: dict[str, str] = {
 
 _STATUS_MESSAGE_MAX = 1000
 _NAME_MAX = 200
+# After this long without an answer from the RMM agent, a job's script counts again.
+AGENT_REPORT_WINDOW = timedelta(hours=24)
 _DESCRIPTION_MAX = 2000
 
 
@@ -219,6 +221,12 @@ async def regenerate_token(job_id: int) -> dict[str, Any] | None:
 
 
 async def delete_job(job_id: int) -> None:
+    """Delete a job and its history. Raises ``ValueError`` while the RMM agent still finds it."""
+    job = await backup_jobs_repo.get_job(job_id)
+    if job and on_server(job):
+        raise ValueError(
+            f"This job is still on {job['source']['device']}, so the next check would add it again. Disable it instead."
+        )
     await backup_jobs_repo.delete_job(job_id)
     log_info("Backup job deleted", job_id=job_id)
 
@@ -258,16 +266,57 @@ async def record_status(
     if not job_token or not str(job_token).strip():
         raise ValueError("job_id is required")
     canonical_status = normalise_status(status)
-    cleaned_message: str | None = None
-    if message is not None:
-        cleaned_message = str(message).strip() or None
-        if cleaned_message and len(cleaned_message) > _STATUS_MESSAGE_MAX:
-            cleaned_message = cleaned_message[:_STATUS_MESSAGE_MAX]
     job = await backup_jobs_repo.get_job_by_token(str(job_token).strip())
     if job is None:
         raise LookupError("Unknown job_id")
     if not job.get("is_active"):
         raise PermissionError("Job is disabled")
+    if reported_by_agent(job):
+        # The RMM agent checks this job itself, so a leftover script no longer decides its status.
+        today = datetime.now(timezone.utc).date()
+        event = await backup_jobs_repo.get_event(int(job["id"]), today)
+        return {"job": job, "event": event or {"event_date": today, "status": DEFAULT_STATUS}}
+    return await record_run(job, status=canonical_status, message=message, source=source, when=when)
+
+
+def _utc(value: Any) -> datetime | None:
+    """A stored UTC time; SQLite returns it as text."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def on_server(job: Mapping[str, Any], *, now: datetime | None = None) -> bool:
+    """True while the RMM agent still finds this job on its server."""
+    source = job.get("source")
+    if not source or source.get("missing_since"):
+        return False
+    seen = _utc(source.get("last_seen_at"))
+    return bool(seen) and seen >= (now or datetime.now(timezone.utc)) - AGENT_REPORT_WINDOW
+
+
+def reported_by_agent(job: Mapping[str, Any]) -> bool:
+    """True while the RMM agent can say how this job last ran."""
+    source = job.get("source")
+    return on_server(job) and bool(source.get("last_run_at")) and not source.get("problem")
+
+
+async def record_run(
+    job: Mapping[str, Any],
+    *,
+    status: str,
+    message: str | None,
+    source: str | None,
+    when: datetime | None = None,
+) -> dict[str, Any]:
+    """Store a status on the UTC day of ``when``, keeping a protected Pass."""
+    canonical_status = normalise_status(status)
+    cleaned_message = str(message or "").strip()[:_STATUS_MESSAGE_MAX] or None
     when = when or datetime.now(timezone.utc)
     event_date = when.astimezone(timezone.utc).date()
 
@@ -344,6 +393,22 @@ async def seed_unknown_events_for_date(target_date: date | None = None) -> int:
 _ALERT_MODULE_SLUG = "backup-alerts"
 
 
+def _last_run_text(source: Mapping[str, Any] | None) -> str:
+    """What the RMM agent last saw, for a ticket about a job it found."""
+    if not source:
+        return ""
+    ended = _utc(source.get("last_run_at"))
+    if source.get("missing_since"):
+        text = "This job is no longer on the server."
+    elif not ended:
+        text = "The server has no finished run of this job."
+    else:
+        text = f"Last run: {status_label(source.get('last_result'))}, {ended:%d %b %Y %H:%M} UTC."
+        if source.get("last_message"):
+            text += f" {source['last_message']}"
+    return f"Server: {source.get('device')}\n\n{text}\n\n"
+
+
 async def check_backup_alerts() -> dict[str, int]:
     """Check all active backup jobs for alert conditions and create tickets.
 
@@ -405,6 +470,18 @@ async def check_backup_alerts() -> dict[str, int]:
             has_success = any(
                 status_by_date.get(d) == "pass" for d in window_dates
             )
+            source = job.get("source")
+            if source:
+                # The agent knows when the last success was, so whole days are counted, starting no earlier than when
+                # MyPortal began watching the job.
+                since = [
+                    moment
+                    for moment in (_utc(source.get("last_success_at")), _utc(source.get("watched_since")))
+                    if moment
+                ]
+                has_success = has_success or bool(since) and (
+                    datetime.now(timezone.utc) - max(since) < timedelta(days=alert_no_success)
+                )
             if not has_success:
                 created = await _maybe_create_alert_ticket(
                     tickets_repo=tickets_repo,
@@ -415,6 +492,7 @@ async def check_backup_alerts() -> dict[str, int]:
                     description=(
                         f"Backup job **{job_name}** has not reported a successful "
                         f"backup in the last {alert_no_success} day{'s' if alert_no_success != 1 else ''}.\n\n"
+                        f"{_last_run_text(source)}"
                         f"Please investigate the backup job and resolve any issues."
                     ),
                 )
