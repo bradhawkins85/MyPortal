@@ -665,3 +665,37 @@ def test_handler_does_not_reuse_a_client_after_sign_in_fails():
     assert outcome["body"] == "<p>sig</p>"
     assert outcome["pcaCreations"] == 2
     assert any(level == "error" for level, _ in outcome["trace"])
+
+
+def _errors(outcome):
+    return [message for level, message in outcome["trace"] if level == "error"]
+
+
+def test_handler_continues_when_office_never_reports_ready():
+    """Classic Outlook's event runtime may never settle Office.onReady."""
+    outcome = _run_handler("office-never-ready")
+
+    assert outcome["body"] == "<p>sig</p>"
+
+
+def test_handler_finishes_and_names_the_stage_when_sign_in_setup_hangs():
+    """MSAL waits on Outlook's sign-in bridge with no time limit of its own."""
+    outcome = _run_handler("bridge-never-answers")
+
+    assert outcome["body"] is None
+    assert any("stage=sign-in-setup" in m and "code=timeout" in m for m in _errors(outcome))
+
+
+def test_handler_finishes_and_names_the_stage_when_the_token_never_arrives():
+    outcome = _run_handler("token-never-answers")
+
+    assert outcome["body"] is None
+    assert any("stage=sign-in " in m and "code=timeout" in m for m in _errors(outcome))
+
+
+def test_handler_logs_each_stage_for_runtime_logging():
+    """Classic Outlook writes console.log lines to its add-in runtime log."""
+    outcome = _run_handler("event-before-ready")
+    logged = [message for level, message in outcome["trace"] if level == "log"]
+
+    assert any("signature inserted" in m for m in logged)

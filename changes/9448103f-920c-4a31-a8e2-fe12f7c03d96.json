@@ -1,0 +1,7 @@
+{
+  "guid": "9448103f-920c-4a31-a8e2-fe12f7c03d96",
+  "occurred_at": "2026-12-31T04:05Z",
+  "change_type": "Fix",
+  "summary": "The MyPortal Outlook signature add-in no longer stops without a word in classic Outlook: it gives up after a short wait and records which step failed in Outlook's add-in log.",
+  "content_hash": "d259f17642c150effd6092e344e085c0e5a20f5e9dbfc68a9551b1f1d115d2db"
+}

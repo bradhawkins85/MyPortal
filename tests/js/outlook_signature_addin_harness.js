@@ -10,19 +10,32 @@ const trace = [];
 let resolveReady;
 let bridgeReady = false;
 let pcaCreations = 0;
+let officeNeverReady = false;
+let bridgeHangs = false;
+let tokenHangs = false;
+const never = () => new Promise(() => {});
 
 const sandbox = {
-  console: { warn: (...a) => trace.push(["warn", String(a[0])]), error: (...a) => trace.push(["error", String(a[0])]), info() {}, log() {} },
+  console: {
+    warn: (...a) => trace.push(["warn", String(a[0])]),
+    error: (...a) => trace.push(["error", String(a[0])]),
+    info() {},
+    log: (...a) => trace.push(["log", String(a[0])]),
+  },
   Promise,
-  setTimeout,
+  // Time limits run 100x faster so hang scenarios finish quickly.
+  setTimeout: (fn, ms) => setTimeout(fn, ms / 100),
+  clearTimeout,
   MYPORTAL_OUTLOOK_ADDIN: { clientId: "c", scope: "api://x/c/access_as_user", signatureUrl: "https://x/api/outlook-addin/signature" },
   fetch: async () => ({ status: 200, json: async () => ({ html: "<p>sig</p>" }) }),
   msal: {
     createNestablePublicClientApplication: async () => {
       pcaCreations += 1;
+      if (bridgeHangs) return never();
       const nested = bridgeReady;
       return {
         acquireTokenSilent: async () => {
+          if (tokenHangs) return never();
           if (!nested) { const e = new Error("no_account_error"); e.errorCode = "no_account_error"; throw e; }
           return { accessToken: "token" };
         },
@@ -36,6 +49,7 @@ sandbox.Office = {
   AsyncResultStatus: { Succeeded: "succeeded" },
   CoercionType: { Html: "html" },
   onReady: (cb) => {
+    if (officeNeverReady) return never();
     const p = new Promise((r) => { resolveReady = r; }).then(() => { if (cb) cb(); });
     return p;
   },
@@ -70,6 +84,22 @@ function fire() {
     resolveReady();
     await fire();
     bridgeReady = true;
+    await fire();
+  } else if (scenario === "office-never-ready") {
+    // Classic Outlook's event runtime may never settle Office.onReady.
+    officeNeverReady = true;
+    bridgeReady = true;
+    await fire();
+  } else if (scenario === "bridge-never-answers") {
+    // Outlook's sign-in bridge never answers MSAL's GetInitContext request.
+    bridgeHangs = true;
+    resolveReady();
+    await fire();
+  } else if (scenario === "token-never-answers") {
+    // The bridge is set up but never answers the silent token request.
+    tokenHangs = true;
+    bridgeReady = true;
+    resolveReady();
     await fire();
   }
   process.stdout.write(JSON.stringify({ body, pcaCreations, trace }));
