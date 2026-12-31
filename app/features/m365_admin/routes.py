@@ -463,7 +463,7 @@ async def set_signature_delivery_mode(request: Request):
     )
     message = (
         "Roaming signatures are on and the MyPortal Outlook add-in now delivers signatures. "
-        "Finish the add-in setup below if you have not already."
+        "Finish the steps under Outlook add-in setup on the Signatures page if you have not already."
         if addin
         else "Roaming signatures are postponed and Deploy pushes signatures through Exchange Online. "
         "Outlook clients can take a few hours to pick up the change."

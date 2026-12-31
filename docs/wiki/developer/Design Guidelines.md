@@ -542,8 +542,9 @@ bubbling `ae:discarded` event the form receives after *Discard*.
 Pages built this way: the asset edit page (gold standard), Admin →
 Companies → Edit, **Tray settings** (`/admin/tray`, with the menu
 configuration editor), **Patch management** (`/rmm/patching`),
-**Checks** (`/rmm/checks`), **Microsoft 365** (`/m365`), **Integration
-modules** (`/admin/modules`), **Notification settings**
+**Checks** (`/rmm/checks`), **Microsoft 365** (`/m365`), **Signature
+management** (`/m365/signatures`), **Integration modules**
+(`/admin/modules`), **Notification settings**
 (`/notifications/settings`), **SMTP2Go** (`/admin/modules/smtp2go`),
 **Script automation** (`/rmm/automation`), **Event log rules**
 (`/rmm/event-logs/rules`), **Windows Defender** (`/defender`), **Scheduling settings**

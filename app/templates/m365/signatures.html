@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
 
 {% block title %}Signature management{% endblock %}
 {% block header_title %}Signature management{% endblock %}
@@ -13,48 +14,152 @@
 {% endblock %}
 
 {% block content %}
-  {% set sig_published = templates | selectattr('status', 'equalto', 'published') | list %}
-  {% set sig_drafts = templates | selectattr('status', 'equalto', 'draft') | list %}
-  {% set sig_disabled = templates | selectattr('status', 'equalto', 'disabled') | list %}
-  <section class="card card--panel sig" aria-labelledby="sig-list-title">
-    <header class="card__header card__header--stacked">
-      <div>
-        <h2 class="card__title" id="sig-list-title">Signature templates</h2>
-        <p class="card__subtitle">
-          Manage tenant-scoped HTML and plain-text signature templates, preview them against staff data,
-          publish them, then deploy published templates to Exchange Online mailboxes. Publishing alone does not change any mailbox; use Deploy to apply a signature.
-        </p>
+{% set sig_published = templates | selectattr('status', 'equalto', 'published') | list | length %}
+{% set sig_drafts = templates | selectattr('status', 'equalto', 'draft') | list | length %}
+{% set sig_disabled = templates | selectattr('status', 'equalto', 'disabled') | list | length %}
+{% set addin_mode = delivery_mode == 'addin' %}
+<div class="settings-workspace sig ce-workspace" data-ae-workspace data-ae-storage-key="myportal:m365-signatures:active-section" data-ae-default="templates">
+  <section class="ce-overview" aria-label="Signatures at a glance">
+    <div class="ce-overview__identity">
+      <span class="ce-overview__avatar" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18M5 15.5 15.5 5a2.1 2.1 0 0 1 3 3L8 18.5l-4 1 1-4Z"/></svg></span>
+      <div class="ce-overview__summary">
+        <ul class="scf-item__chips ce-overview__chips" aria-label="Signature summary">
+          <li class="scf-chip{% if not current_primary %} scf-chip--muted{% endif %}">{% if current_primary %}Primary for everyone: {{ current_primary.name }}{% else %}No primary signature in use{% endif %}</li>
+          <li class="scf-chip">{{ 'Outlook add-in' if addin_mode else 'Exchange push' }}</li>
+          <li class="scf-chip{% if not classic_outlook_enabled %} scf-chip--muted{% endif %}">Classic Outlook sync {{ 'on' if classic_outlook_enabled else 'off' }}</li>
+        </ul>
       </div>
-    </header>
-    <div class="card__body card__body--stacked">
-      <div class="alert alert--info" role="status">
-        <strong>Lifecycle:</strong> Draft templates are editable but inactive. Published means available for MyPortal use. A published template becomes scheduled or active according to its dates in <strong>{{ schedule_timezone }}</strong>. <strong>Outlook deployment:</strong> choose Deploy on a published template to apply it to selected mailboxes through Exchange Online. Deployment is a one-off push; redeploy after editing a template.
+    </div>
+    {{ counter_strip([
+      {"label": "Published", "value": sig_published, "variant": "success", "href": "#signatures-templates"},
+      {"label": "Drafts", "value": sig_drafts, "variant": "neutral", "href": "#signatures-templates"},
+      {"label": "Disabled", "value": sig_disabled, "variant": "neutral", "href": "#signatures-templates"},
+    ], class="ce-overview__stats") }}
+  </section>
+
+  <div class="ce-layout">
+    <nav class="ce-nav" aria-label="Signature sections" data-ae-nav>
+      <div class="ce-nav__search">
+        <label class="visually-hidden" for="signatures-nav-search">Find a signature setting</label>
+        <input type="search" id="signatures-nav-search" class="form-input" placeholder="Find a setting…" autocomplete="off" data-ae-search>
       </div>
-      <div class="card card--panel">
-        <div class="card__body">
-          <strong>Classic Outlook (tray agent):</strong>
-          {% if classic_outlook_enabled %}
-            Enabled — the MyPortal tray agent on Windows devices writes each signed-in user's signatures into Classic Outlook for their company mailboxes, makes their primary signature the default and adds their additional signatures to the signature picker, re-checking hourly.
-          {% else %}
-            Disabled — Classic Outlook signatures on devices are not managed.
-          {% endif %}
-          {% if can_write %}
-            <form method="post" action="/m365/signatures/classic-outlook" style="display:inline;">
-              {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
-              <input type="hidden" name="enabled" value="{{ '0' if classic_outlook_enabled else '1' }}" />
-              <button type="submit" class="button button--small {{ 'button--ghost' if classic_outlook_enabled else '' }}">{{ 'Disable' if classic_outlook_enabled else 'Enable' }}</button>
-            </form>
-          {% endif %}
+      {% set signature_groups = [
+        ("Signatures", [
+          ("templates", "Signature templates", templates | length, true),
+        ]),
+        ("Delivery", [
+          ("delivery", "Delivery method", "", true),
+          ("addin", "Outlook add-in setup", "", addin_mode),
+          ("classic", "Classic Outlook", "", true),
+        ]),
+        ("Help", [
+          ("help", "How signatures work", "", true),
+        ]),
+      ] %}
+      {% for group_label, items in signature_groups %}
+        <div class="ce-nav__group" data-ae-nav-group>
+          <p class="ce-nav__group-title" id="signatures-nav-group-{{ loop.index }}">{{ group_label }}</p>
+          <ul class="ce-nav__list" aria-labelledby="signatures-nav-group-{{ loop.index }}">
+            {% for key, label, count, visible in items if visible %}
+              <li><a class="ce-nav__link" href="#signatures-{{ key }}" data-ae-link="{{ key }}">
+                <span class="ce-nav__label">{{ label }}</span>
+                {% if count != "" %}<span class="ce-nav__count">{{ count }}</span>{% endif %}
+              </a></li>
+            {% endfor %}
+          </ul>
         </div>
-      </div>
-      <section class="card card--panel sig-delivery" aria-labelledby="sig-delivery-title">
-        <header class="card__header card__header--stacked">
-          <div>
-            <h2 class="card__title" id="sig-delivery-title">How signatures reach Outlook</h2>
-            <p class="card__subtitle">Applies to Outlook on the web, the new Outlook and Outlook for Mac in this company's Microsoft 365 tenant. Classic Outlook sync above works the same with either choice.</p>
+      {% endfor %}
+      <p class="ce-nav__empty" data-ae-search-empty hidden>No settings match your search.</p>
+    </nav>
+
+    <div class="ce-panels">
+      <section class="card card--panel ce-section" id="signatures-templates" data-ae-section="templates" aria-labelledby="signatures-templates-title">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="signatures-templates-title">Signature templates</h2>
+            <p class="card__subtitle">Design a signature once and MyPortal fills in each person's details. {% if addin_mode %}The Outlook add-in uses published signatures automatically.{% else %}Publish it, then choose Deploy to apply it to mailboxes.{% endif %}</p>
           </div>
         </header>
-        <div class="card__body">
+        <div class="ce-section__body">
+          {% if templates %}
+            <div class="scf-toolbar">
+              <input type="search" class="form-input scf-toolbar__search" placeholder="Search by name, description or audience" aria-label="Search signatures" autocomplete="off" data-sig-search />
+            </div>
+            {# The wrapper keeps the workspace's plain-list spacing off the card grid. #}
+            <div>
+              <ul class="sig-grid" data-sig-list>
+                {% for item in templates %}
+                  {% set is_primary = current_primary and current_primary.id == item.id %}
+                  {% set starts = item.schedule_start_on %}
+                  {% set ends = item.schedule_end_on %}
+                  {% if item.status == 'published' %}
+                    {% if is_primary %}{% set state, state_label = 'active', 'In use today' %}
+                    {% elif starts and schedule_today < starts %}{% set state, state_label = 'scheduled', 'Scheduled' %}
+                    {% elif ends and schedule_today > ends %}{% set state, state_label = 'ended', 'Ended' %}
+                    {% else %}{% set state, state_label = 'published', 'Published' %}{% endif %}
+                  {% elif item.status == 'disabled' %}{% set state, state_label = 'disabled', 'Disabled' %}
+                  {% else %}{% set state, state_label = 'draft', 'Draft' %}{% endif %}
+                  <li class="sig-card{% if item.status != 'published' %} sig-card--muted{% endif %}" data-sig-item data-sig-search-text="{{ [item.name, item.slug, item.description or '', item.audience] | join(' ') }}">
+                    <a class="sig-card__thumb" href="/m365/signatures/{{ item.id }}/edit" tabindex="-1" aria-hidden="true">
+                      {% if item.html_content %}
+                        <iframe class="sig-card__frame" sandbox="" loading="lazy" title="" srcdoc="<!doctype html><meta charset='utf-8'><style>body{margin:12px;font:13px/1.4 Arial,sans-serif;color:#1f2937;background:#fff}img{max-width:100%;height:auto}</style>{{ item.html_content }}"></iframe>
+                      {% else %}
+                        <span class="sig-card__empty">No HTML design yet</span>
+                      {% endif %}
+                    </a>
+                    <div class="sig-card__body">
+                      <div class="scf-item__heading">
+                        <a class="scf-item__label" href="/m365/signatures/{{ item.id }}/edit">{{ item.name }}</a>
+                        <code class="scf-item__key">{{ item.slug }}</code>
+                      </div>
+                      {% if item.description %}<p class="scf-item__help">{{ item.description }}</p>{% endif %}
+                      <ul class="scf-item__chips" aria-label="Signature summary">
+                        <li class="scf-chip sig-state sig-state--{{ state }}">{{ state_label }}</li>
+                        {% if item.is_default %}<li class="scf-chip scf-chip--logic">Default</li>{% endif %}
+                        {% if item.signature_role == 'additional' %}<li class="scf-chip">Additional</li>{% endif %}
+                        {% if item.audience %}<li class="scf-chip">{% if item.targeting_rules %}Applies when {% endif %}{{ item.audience }}</li>{% endif %}
+                        {% if item.priority %}<li class="scf-chip">Priority {{ item.priority }}</li>{% endif %}
+                        {% if starts or ends %}
+                          <li class="scf-chip">{% if starts %}<time datetime="{{ starts.isoformat() }}" data-sig-date>{{ starts.isoformat() }}</time>{% else %}Now{% endif %} → {% if ends %}<time datetime="{{ ends.isoformat() }}" data-sig-date>{{ ends.isoformat() }}</time>{% else %}no end{% endif %}</li>
+                        {% endif %}
+                        {% if not item.text_content %}<li class="scf-chip sif-chip--warning">No plain-text version</li>{% endif %}
+                      </ul>
+                      <div class="sig-card__foot">
+                        <span class="text-muted">{% if item.updated_at %}Updated <time data-utc="{{ item.updated_at.isoformat() }}">{{ item.updated_at.isoformat() }}</time>{% endif %}</span>
+                        <span class="sig-card__actions">
+                          <a class="button button--ghost button--small" href="/m365/signatures/{{ item.id }}/edit">Edit<span class="visually-hidden"> {{ item.name }}</span></a>
+                          {% if item.status == 'published' %}<a class="button button--ghost button--small" href="/m365/signatures/{{ item.id }}/deploy">Deploy<span class="visually-hidden"> {{ item.name }}</span></a>{% endif %}
+                          <form method="post" action="/m365/signatures/{{ item.id }}/clone" class="inline-form">
+                            {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+                            <button type="submit" class="button button--ghost button--small">Duplicate<span class="visually-hidden"> {{ item.name }}</span></button>
+                          </form>
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            </div>
+            <p class="scf-empty scf-empty--search" data-sig-no-results hidden>No signatures match your search.</p>
+            {% if current_primary %}<p class="form-help"><strong>{{ current_primary.name }}</strong> is the primary signature for everyone. Staff matched by a higher-priority targeted signature get that one instead.{% if current_primary.is_default %} The default is a fallback, so any other active signature that applies to someone takes its place.{% endif %}</p>{% endif %}
+          {% else %}
+            <div class="scf-empty">
+              <p class="scf-empty__title">No signatures yet</p>
+              <p class="text-muted">Create a signature once and MyPortal fills in each person's name, title, phone and company details for them.</p>
+              <a class="button" href="/m365/signatures/new">+ Create your first signature</a>
+            </div>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="card card--panel ce-section" id="signatures-delivery" data-ae-section="delivery" aria-labelledby="signatures-delivery-title">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="signatures-delivery-title">Delivery method</h2>
+            <p class="card__subtitle">How signatures reach Outlook on the web, the new Outlook and Outlook for Mac in this company's Microsoft 365 tenant. Classic Outlook sync works the same with either choice.</p>
+          </div>
+        </header>
+        <div class="ce-section__body">
           <form method="post" action="/m365/signatures/delivery-mode" data-sig-delivery-form>
             {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
             <input type="hidden" name="return_to" value="/m365/signatures" />
@@ -73,195 +178,126 @@
             </fieldset>
             {% if can_write %}
               <p class="form-help">Saving changes the roaming signatures setting for the whole Microsoft 365 tenant.</p>
-              <button type="submit" class="button button--small">Save delivery method</button>
+              <div class="form-actions"><button type="submit" class="button button--primary">Save delivery method</button></div>
             {% endif %}
           </form>
+          {% if addin_mode %}<p class="form-help"><a href="#signatures-addin">Open the Outlook add-in setup steps</a></p>{% endif %}
+        </div>
+      </section>
 
-          {% if delivery_mode == 'addin' %}
-            <div class="sig-addin" aria-labelledby="sig-addin-title">
-              <h3 class="sig-addin__title" id="sig-addin-title">Outlook add-in setup</h3>
-              {% if not portal_base_url %}
-                <div class="alert alert--warning" role="status">Set <code>PORTAL_URL</code> to this portal's HTTPS address. Outlook loads the add-in from there.</div>
+      {% if addin_mode %}
+      <section class="card card--panel ce-section" id="signatures-addin" data-ae-section="addin" aria-labelledby="signatures-addin-title">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="signatures-addin-title">Outlook add-in setup</h2>
+            <p class="card__subtitle">Three steps to get the MyPortal add-in adding signatures in everyone's Outlook.</p>
+          </div>
+        </header>
+        <div class="ce-section__body">
+          {% if not portal_base_url %}
+            <div class="alert alert--warning" role="status">Set <code>PORTAL_URL</code> to this portal's HTTPS address. Outlook loads the add-in from there.</div>
+          {% endif %}
+          <ol class="sig-addin__steps">
+            <li>
+              <strong>Prepare the app registration.</strong>
+              {% if addin_registration and addin_registration.ready %}
+                <span class="status status--success">Ready</span>
+              {% elif addin_registration and addin_registration.error %}
+                <span class="status status--warning">Unknown</span>
+                <br><small class="text-muted">Could not check the app registration: {{ addin_registration.error }}</small>
+              {% elif addin_registration %}
+                <span class="status status--warning">Needs: {{ addin_registration.missing | join(', ') }}</span>
               {% endif %}
-              <ol class="sig-addin__steps">
-                <li>
-                  <strong>Prepare the app registration.</strong>
-                  {% if addin_registration and addin_registration.ready %}
-                    <span class="status status--success">Ready</span>
-                  {% elif addin_registration and addin_registration.error %}
-                    <span class="status status--warning">Unknown</span>
-                    <br><small class="text-muted">Could not check the app registration: {{ addin_registration.error }}</small>
-                  {% elif addin_registration %}
-                    <span class="status status--warning">Needs: {{ addin_registration.missing | join(', ') }}</span>
-                  {% endif %}
-                  <br><small class="text-muted">Adds the add-in's sign-in scope and redirect addresses to this company's MyPortal app in Microsoft Entra.</small>
-                  {% if can_write %}
-                    <form method="post" action="/m365/signatures/addin/prepare" class="inline-form">
-                      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
-                      <button type="submit" class="button button--ghost button--small">Prepare app registration</button>
-                    </form>
-                  {% endif %}
-                </li>
-                <li>
-                  <strong>Grant admin consent.</strong>
-                  <br><small class="text-muted">Sign in as a Global Administrator so staff are never asked to approve the add-in themselves.</small>
-                  {% if can_write %}<br><a class="button button--ghost button--small" href="/m365/signatures/addin/grant-consent">Grant admin consent</a>{% endif %}
-                </li>
-                <li>
-                  <strong>Deploy the add-in.</strong>
-                  <br><small class="text-muted">In the Microsoft 365 admin centre open <em>Settings → Integrated apps → Upload custom apps</em>, choose <em>Office Add-in</em>, upload this manifest and assign it to everyone who should get MyPortal signatures. Outlook can take up to a day to show a newly deployed add-in.</small>
-                  {% if can_write %}<br><a class="button button--ghost button--small" href="/m365/signatures/addin/manifest.xml" download>Download manifest</a>{% endif %}
-                </li>
-              </ol>
-              <p class="form-help">To check it, open Outlook on the web as a staff member and start a new message: their signature appears in the body. The add-in has no ribbon button: it runs on its own when a message or meeting invite is started, and is listed under <em>Get Add-ins → Admin-managed</em>. If it does not, confirm a published signature applies to them and that their address matches their staff record.</p>
-            </div>
+              <br><small class="text-muted">Adds the add-in's sign-in scope and redirect addresses to this company's MyPortal app in Microsoft Entra.</small>
+              {% if can_write %}
+                <form method="post" action="/m365/signatures/addin/prepare" class="inline-form">
+                  {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+                  <button type="submit" class="button button--ghost button--small">Prepare app registration</button>
+                </form>
+              {% endif %}
+            </li>
+            <li>
+              <strong>Grant admin consent.</strong>
+              <br><small class="text-muted">Sign in as a Global Administrator so staff are never asked to approve the add-in themselves.</small>
+              {% if can_write %}<br><a class="button button--ghost button--small" href="/m365/signatures/addin/grant-consent">Grant admin consent</a>{% endif %}
+            </li>
+            <li>
+              <strong>Deploy the add-in.</strong>
+              <br><small class="text-muted">In the Microsoft 365 admin centre open <em>Settings → Integrated apps → Upload custom apps</em>, choose <em>Office Add-in</em>, upload this manifest and assign it to everyone who should get MyPortal signatures. Outlook can take up to a day to show a newly deployed add-in.</small>
+              {% if can_write %}<br><a class="button button--ghost button--small" href="/m365/signatures/addin/manifest.xml" download>Download manifest</a>{% endif %}
+            </li>
+          </ol>
+          <p class="form-help">To check it, open Outlook on the web as a staff member and start a new message: their signature appears in the body. The add-in has no ribbon button: it runs on its own when a message or meeting invite is started, and is listed under <em>Get Add-ins → Admin-managed</em>. If it does not, confirm a published signature applies to them and that their address matches their staff record.</p>
+        </div>
+      </section>
+      {% endif %}
+
+      <section class="card card--panel ce-section" id="signatures-classic" data-ae-section="classic" aria-labelledby="signatures-classic-title">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="signatures-classic-title">Classic Outlook</h2>
+            <p class="card__subtitle">The MyPortal tray agent keeps signatures up to date in Classic Outlook on Windows devices.</p>
+          </div>
+          <span class="status status--{{ 'success' if classic_outlook_enabled else 'neutral' }}">{{ 'Enabled' if classic_outlook_enabled else 'Disabled' }}</span>
+        </header>
+        <div class="ce-section__body">
+          {% if classic_outlook_enabled %}
+            <p>Each signed-in user's signatures are written into Classic Outlook for their company mailboxes and re-checked hourly. Their primary signature becomes the default, and additional signatures appear in the signature picker.</p>
+          {% else %}
+            <p>Classic Outlook signatures on devices are not managed. Turn this on to have the tray agent write each signed-in user's signatures into Classic Outlook for their company mailboxes and re-check them hourly.</p>
+          {% endif %}
+          {% if can_write %}
+            <form method="post" action="/m365/signatures/classic-outlook">
+              {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
+              <input type="hidden" name="enabled" value="{{ '0' if classic_outlook_enabled else '1' }}" />
+              <button type="submit" class="button {{ 'button--ghost' if classic_outlook_enabled else 'button--primary' }}">{{ 'Turn off' if classic_outlook_enabled else 'Turn on' }} Classic Outlook sync</button>
+            </form>
           {% endif %}
         </div>
       </section>
-      {% if current_primary %}
-        <div class="card card--panel">
-          <div class="card__body">
-            <strong>Primary for everyone:</strong> {{ current_primary.name }} <code>{{ current_primary.slug }}</code>
-            <br><small class="text-muted">Staff matched by a higher-priority targeted signature get that one as their primary instead.{% if current_primary.is_default %} The default is a fallback, so any other active signature that applies to someone takes its place.{% endif %}</small>
+
+      <section class="card card--panel ce-section" id="signatures-help" data-ae-section="help" aria-labelledby="signatures-help-title">
+        <header class="ce-section__header">
+          <div class="ce-section__heading">
+            <h2 class="card__title" id="signatures-help-title">How signatures work</h2>
+            <p class="card__subtitle">What each stage does, from draft to a signature in Outlook.</p>
+          </div>
+        </header>
+        <div class="ce-section__body">
+          <div class="ce-subsection">
+            <h3>From draft to active</h3>
+            <ul>
+              <li>Drafts can be edited but are not used. Publishing makes a signature available, and it becomes active or scheduled according to its dates in <strong>{{ schedule_timezone }}</strong>.</li>
+              <li>Preview uses live staff, company, custom-variable and automation-token data, so you can check a signature before publishing it.</li>
+              <li>The HTML and plain-text versions are stored separately, so each can be edited on its own.</li>
+              <li>Use <strong>When it's used</strong> on a signature to target staff by name, job title, department, site or custom field, and to make it a primary or additional signature.</li>
+            </ul>
+          </div>
+          <div class="ce-subsection">
+            <h3>Deploying with Exchange push</h3>
+            <ul>
+              <li>Deploy fills in the signature from each selected mailbox's staff record and applies it with the Exchange Online <code>Set-MailboxMessageConfiguration</code> cmdlet. This needs the Exchange.ManageAsApp permission and the Exchange Administrator role.</li>
+              <li>Deployment is a one-off push that replaces each selected mailbox's current signature. Deploy again after editing a template.</li>
+              <li>Exchange ignores deployed signatures while roaming signatures are active, so Deploy only works with <strong>Exchange push</strong>.</li>
+              <li>Outlook on the web and the new Outlook hold one MyPortal signature per mailbox, so additional signatures reach users through Classic Outlook sync.</li>
+            </ul>
+          </div>
+          <div class="ce-subsection">
+            <h3>Other ways signatures arrive</h3>
+            <ul>
+              <li>With the <strong>Outlook add-in</strong> there is nothing to deploy: the add-in fetches each person's current signature whenever they start a message.</li>
+              <li>Classic Outlook for Windows keeps signatures on each device. Turn on <a href="#signatures-classic">Classic Outlook sync</a> so the tray agent keeps them up to date.</li>
+            </ul>
           </div>
         </div>
-      {% endif %}
-      {% if templates %}
-        <div class="table-wrapper">
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Slug</th>
-                <th scope="col">MyPortal publication</th>
-                <th scope="col">Applies to</th>
-                <th scope="col">Priority</th>
-                <th scope="col">Schedule</th>
-                <th scope="col">Updated</th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for item in templates %}
-                <tr>
-                  <td>
-                    {{ item.name }}
-                    {% if current_primary and current_primary.id == item.id %}<span class="badge badge--success">Primary</span>{% endif %}
-                    {% if item.is_default %}<span class="badge badge--info">Default</span>{% endif %}
-                    {% if item.signature_role == 'additional' %}<span class="badge">Additional</span>{% endif %}
-                  </td>
-                  <td><code>{{ item.slug }}</code></td>
-                  <td>{{ item.status|replace('_', ' ')|title }}{% if item.status == 'published' %}<br><small class="text-muted">{{ 'Active for MyPortal' if current_primary and current_primary.id == item.id else 'Scheduled/available for MyPortal' }}</small>{% endif %}</td>
-                  <td>{{ item.audience }}</td>
-                  <td>{{ item.priority or 0 }}</td>
-                  <td>
-                    {% if item.schedule_start_on or item.schedule_end_on %}
-                      {{ item.schedule_start_on.isoformat() if item.schedule_start_on else 'Immediate' }} → {{ item.schedule_end_on.isoformat() if item.schedule_end_on else 'No end' }}
-                    {% else %}
-                      Always active when published
-                    {% endif %}
-                  </td>
-                  <td>{% if item.updated_at %}<time data-utc="{{ item.updated_at.isoformat() }}">{{ item.updated_at.isoformat() }}</time>{% else %}—{% endif %}</td>
-                  <td>
-                    <div class="button-group">
-                      <a class="button button--small" href="/m365/signatures/{{ item.id }}/edit">Edit</a>
-                      {% if item.status == 'published' %}<a class="button button--small" href="/m365/signatures/{{ item.id }}/deploy">Deploy</a>{% endif %}
-                      <form method="post" action="/m365/signatures/{{ item.id }}/clone" style="display:inline;">
-                        {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
-                        <button type="submit" class="button button--ghost button--small">Duplicate</button>
-                      </form>
-                    </div>
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-
-        <ul class="sig-grid" data-sig-list>
-          {% for item in templates %}
-            {% set is_primary = current_primary and current_primary.id == item.id %}
-            {% set starts = item.schedule_start_on %}
-            {% set ends = item.schedule_end_on %}
-            {% if item.status == 'published' %}
-              {% if is_primary %}{% set state, state_label = 'active', 'In use today' %}
-              {% elif starts and schedule_today < starts %}{% set state, state_label = 'scheduled', 'Scheduled' %}
-              {% elif ends and schedule_today > ends %}{% set state, state_label = 'ended', 'Ended' %}
-              {% else %}{% set state, state_label = 'published', 'Published' %}{% endif %}
-            {% elif item.status == 'disabled' %}{% set state, state_label = 'disabled', 'Disabled' %}
-            {% else %}{% set state, state_label = 'draft', 'Draft' %}{% endif %}
-            <li class="sig-card{% if item.status != 'published' %} sig-card--muted{% endif %}" data-sig-item data-sig-search-text="{{ [item.name, item.slug, item.description or '', item.audience] | join(' ') }}">
-              <a class="sig-card__thumb" href="/m365/signatures/{{ item.id }}/edit" tabindex="-1" aria-hidden="true">
-                {% if item.html_content %}
-                  <iframe class="sig-card__frame" sandbox="" loading="lazy" title="" srcdoc="<!doctype html><meta charset='utf-8'><style>body{margin:12px;font:13px/1.4 Arial,sans-serif;color:#1f2937;background:#fff}img{max-width:100%;height:auto}</style>{{ item.html_content }}"></iframe>
-                {% else %}
-                  <span class="sig-card__empty">No HTML design yet</span>
-                {% endif %}
-              </a>
-              <div class="sig-card__body">
-                <div class="scf-item__heading">
-                  <a class="scf-item__label" href="/m365/signatures/{{ item.id }}/edit">{{ item.name }}</a>
-                  <code class="scf-item__key">{{ item.slug }}</code>
-                </div>
-                {% if item.description %}<p class="scf-item__help">{{ item.description }}</p>{% endif %}
-                <ul class="scf-item__chips" aria-label="Signature summary">
-                  <li class="scf-chip sig-state sig-state--{{ state }}">{{ state_label }}</li>
-                  {% if item.is_default %}<li class="scf-chip scf-chip--logic">Default</li>{% endif %}
-                  {% if item.signature_role == 'additional' %}<li class="scf-chip">Additional</li>{% endif %}
-                  {% if item.targeting_rules %}<li class="scf-chip" title="{{ item.audience }}">Targeted: {{ item.targeting_rules | length }} condition{{ '' if item.targeting_rules | length == 1 else 's' }}</li>{% endif %}
-                  {% if item.priority %}<li class="scf-chip">Priority {{ item.priority }}</li>{% endif %}
-                  {% if starts or ends %}
-                    <li class="scf-chip">{% if starts %}<time datetime="{{ starts.isoformat() }}" data-sig-date>{{ starts.isoformat() }}</time>{% else %}Now{% endif %} → {% if ends %}<time datetime="{{ ends.isoformat() }}" data-sig-date>{{ ends.isoformat() }}</time>{% else %}no end{% endif %}</li>
-                  {% endif %}
-                  {% if not item.text_content %}<li class="scf-chip sif-chip--warning">No plain-text version</li>{% endif %}
-                </ul>
-                <div class="sig-card__foot">
-                  <span class="text-muted">{% if item.updated_at %}Updated <time data-utc="{{ item.updated_at.isoformat() }}">{{ item.updated_at.isoformat() }}</time>{% endif %}</span>
-                  <span class="sig-card__actions">
-                    <a class="button button--ghost button--small" href="/m365/signatures/{{ item.id }}/edit">Edit<span class="visually-hidden"> {{ item.name }}</span></a>
-                    <form method="post" action="/m365/signatures/{{ item.id }}/clone" class="inline-form">
-                      {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}" />{% endif %}
-                      <button type="submit" class="button button--ghost button--small">Duplicate<span class="visually-hidden"> {{ item.name }}</span></button>
-                    </form>
-                  </span>
-                </div>
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
-        <p class="scf-empty scf-empty--search" data-sig-no-results hidden>No signatures match your search.</p>
-      {% else %}
-        <div class="scf-empty">
-          <p class="scf-empty__title">No signatures yet</p>
-          <p class="text-muted">Create a signature once and MyPortal fills in each person's name, title, phone and company details for them.</p>
-          <a class="button" href="/m365/signatures/new">+ Create your first signature</a>
-        </div>
-      {% endif %}
-
-  <section class="card card--panel">
-    <header class="card__header card__header--stacked">
-      <div>
-        <h2 class="card__title">How deployment works</h2>
-        <p class="card__subtitle">
-          Deploy renders the template for each selected mailbox's staff record and applies it with the Exchange Online
-          <code>Set-MailboxMessageConfiguration</code> cmdlet. This needs the Exchange.ManageAsApp permission and the Exchange Administrator role.
-        </p>
-      </div>
-    </header>
-    <div class="card__body">
-      <ul class="list">
-        <li>HTML and TXT variants are stored separately so administrators can publish rich and plain-text versions independently.</li>
-        <li>Preview uses live staff, company, custom-variable, and automation-token data before publication.</li>
-        <li>Deployed signatures are used by Outlook on the web and the new Outlook. Classic Outlook for Windows keeps signatures on each device; enable Classic Outlook sync above so the MyPortal tray agent keeps them up to date. Outlook for Mac is not managed.</li>
-        <li>Exchange ignores deployed signatures while roaming signatures are active, so Deploy only works with <strong>Exchange push</strong>. With <strong>Outlook add-in</strong> there is nothing to deploy: the add-in fetches each person's current signature whenever they start a message.</li>
-        <li>Deploying replaces each selected mailbox's current signature. Outlook on the web and the new Outlook hold one MyPortal signature per mailbox, so additional signatures reach users through Classic Outlook sync.</li>
-        <li>Use <strong>When it's used</strong> on a signature to target staff by name, job title, department, site or custom field, and to make it a primary or additional signature.</li>
-      </ul>
+      </section>
     </div>
-  </section>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
   {{ super() }}
+  <script src="{{ static_url('/static/js/asset_edit_sections.js') }}" defer></script>
   <script src="{{ static_url('/static/js/m365_signatures.js') }}" defer></script>
 {% endblock %}
