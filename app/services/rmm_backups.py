@@ -50,6 +50,7 @@ PRODUCTS = {
     "veeam": "Veeam Backup & Replication",
     "veeam_agent": "Veeam Agent",
     "shadowprotect": "ShadowProtect",
+    "imagemanager": "StorageCraft ImageManager",
     "windows_backup": "Windows Server Backup",
     "proxmox": "Proxmox VE",
     "pbs": "Proxmox Backup Server",

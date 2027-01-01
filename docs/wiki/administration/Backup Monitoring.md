@@ -8,13 +8,14 @@ company's results on one page, open **Backup Summary**. **Automatic checks** set
 
 ## What is checked
 
-Every connected Windows server, Proxmox VE host and Proxmox Backup Server, and Windows PCs that have Veeam or ShadowProtect installed.
+Every connected Windows server, Proxmox VE host and Proxmox Backup Server, and Windows PCs that have Veeam, ShadowProtect or ImageManager installed.
 
 | Product | Jobs found | How a run is read |
 | --- | --- | --- |
 | Veeam Backup & Replication | Every job on the Veeam server | Veeam's own PowerShell module |
 | Veeam Agent | Jobs that ran in the last 31 days | The **Veeam Agent** event log, event 190 |
 | ShadowProtect and SPX | Jobs that ran in the last 31 days | The **Application** event log: 3, 4 and 5, or 1120 and 1121 |
+| StorageCraft ImageManager | Verification of each folder, and each replication job | ImageManager's own database, read-only |
 | Windows Server Backup | The scheduled backup | Windows' own backup commands |
 | Proxmox VE | Each virtual machine and container in a backup job | The host's backup task logs |
 | Proxmox Backup Server | Sync, verify and garbage collection jobs, and backups no other entry covers | The server's own job status and task logs |
@@ -23,6 +24,26 @@ Veeam 13 needs PowerShell 7 on the Veeam server. An agent managed by a Veeam ser
 
 The **Backups** section on the asset page shows the device's jobs, how each last ran, and any reason a
 check didn't work. **Check now** checks one device without waiting for the hour.
+
+## StorageCraft ImageManager
+
+Install the RMM agent on the computer that runs ImageManager. These appear within about an hour:
+
+| Entry | Pass | Warn | Fail |
+| --- | --- | --- | --- |
+| `BDR01: Verify SQL01` | Every image in the folder is verified | An image has waited over 24 hours to be verified, or no new image has arrived for 8 days | An image failed verification |
+| `BDR01: Replicate SQL01 to 203.0.113.10` | No image has waited over 24 hours | | An image has waited over 24 hours, and nothing was sent in that time |
+
+* These show how things stand at each check, so a healthy folder shows **Pass** every day.
+* Replication that is behind but still sending shows **Running now** and keeps its last result. You get a ticket if it
+  doesn't catch up within the usual 3 days.
+* A server that stopped sending images stays listed with a warning. Disable its entries if it was retired.
+* Old folders and old replication targets aren't added. A target you replace can stay listed for up to 35 days, so
+  disable its entry if it fails in the meantime.
+* If the ImageManager service is stopped, the asset page says so and the entries get no new results, so a ticket follows.
+
+Network, FTP and local replication are checked. HeadStart Restore, consolidation and retention aren't. This was
+made for ImageManager 7.9. If another version can't be read, the reason is on the asset page.
 
 ## Proxmox VE
 
@@ -101,7 +122,7 @@ A job that's off in the backup software when it's found is added disabled. It be
 turned on there. If an active job is turned off there later, it stays active and shows **Turned off on the
 server**, so you still get a ticket.
 
-A Veeam, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you disable
+A Veeam, ImageManager, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you disable
 or delete it.
 
 ## Tickets
