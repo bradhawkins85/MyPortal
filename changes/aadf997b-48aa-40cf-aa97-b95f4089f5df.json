@@ -1,0 +1,7 @@
+{
+  "guid": "aadf997b-48aa-40cf-aa97-b95f4089f5df",
+  "occurred_at": "2027-01-01T11:00Z",
+  "change_type": "Fix",
+  "summary": "The Subscriptions page opens again for companies with a pending licence change requested by someone whose account has since been deleted.",
+  "content_hash": "a6a60fa5c5df966896c09ec21623d40e899667d6267a628c4f517f18ec7f5d55"
+}

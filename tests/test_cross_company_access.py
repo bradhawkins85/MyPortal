@@ -40,16 +40,6 @@ MAY_CHANGE: dict[str, str] = {
 # these for company B's data, so fix the cause and remove the line.
 MAY_FAIL: dict[str, str] = {
     "GET /api/companies/{company_id}/sso/directory": "Asks Microsoft 365, and the probe has no network.",
-    "GET /subscriptions": "Crashes on a change whose requester was deleted.",
-    "DELETE /api/v1/subscriptions/change-requests/{change_request_id}": "Crashes on a change whose requester was deleted.",
-    "POST /api/staff/requests": "Crashes for an API key that sends no start date.",
-    "PUT /voice-monitor/preferences": "Crashes instead of asking a signed-out caller to sign in.",
-    "POST /api/tray/{device_uid}/notify": "Crashes on a body that is not JSON.",
-    "POST /bcp/bia": "Crashes on a choice that is not in the list.",
-    "POST /bcp/contacts": "Crashes on a choice that is not in the list.",
-    "POST /bcp/emergency-kit": "Crashes on a choice that is not in the list.",
-    "POST /bcp/incident/contacts": "Crashes on a choice that is not in the list.",
-    "POST /bcp/training": "Crashes on a choice that is not in the list.",
 }
 
 RUNS = [

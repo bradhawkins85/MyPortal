@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -41,6 +41,17 @@ def configure_page_rendering(
 
     global _page_rendering
     _page_rendering = (build_base_context, templates)
+
+
+# What the database columns accept.
+ContactKind = Literal["Internal", "External", "Other"]
+TrainingStatus = Literal["Scheduled", "Completed", "Cancelled"]
+ApprovalStatus = Literal["Draft", "InReview", "Approved", "ChangesRequested"]
+CollaboratorRole = Literal["Executor", "CoAuthor", "Reviewer", "Approver"]
+ActivityPriority = Literal["High", "Medium", "Low"]
+SupplierDependency = Literal["None", "Sole", "Major", "Many"]
+DependencyType = Literal["Vendor", "Resource"]
+EmergencyKitCategory = Literal["Document", "Equipment"]
 
 
 def _get_page_rendering() -> tuple[Callable[..., Awaitable[dict[str, Any]]], Any]:
@@ -774,6 +785,7 @@ async def bcp_incident(request: Request, tab: str = Query("checklist")):
     contacts = await bcp_repo.list_contacts(plan["id"])
     internal_contacts = [c for c in contacts if c["kind"] == "Internal"]
     external_contacts = [c for c in contacts if c["kind"] == "External"]
+    other_contacts = [c for c in contacts if c["kind"] not in ("Internal", "External")]
     
     # Get roles with assignments for contacts tab
     from app.repositories import users as user_repo
@@ -803,6 +815,7 @@ async def bcp_incident(request: Request, tab: str = Query("checklist")):
             "checklist_items": checklist_with_ticks,
             "internal_contacts": internal_contacts,
             "external_contacts": external_contacts,
+            "other_contacts": other_contacts,
             "roles": roles,
             "event_log": event_log,
             "active_tab": tab if tab in {"checklist", "contacts", "event-log", "after-action"} else "checklist",
@@ -957,7 +970,7 @@ async def bcp_contacts(request: Request):
 @router.post("/contacts", include_in_schema=False)
 async def create_contact_page(
     request: Request,
-    kind: str = Form(...),
+    kind: ContactKind = Form(...),
     person_or_org: str = Form(...),
     phones: str = Form(None),
     email: str = Form(None),
@@ -986,7 +999,7 @@ async def create_contact_page(
 async def update_contact_page(
     request: Request,
     contact_id: int,
-    kind: str = Form(...),
+    kind: ContactKind = Form(...),
     person_or_org: str = Form(...),
     phones: str = Form(None),
     email: str = Form(None),
@@ -1068,7 +1081,7 @@ async def create_training_item_endpoint(
     request: Request,
     training_date: str = Form(...),
     training_type: str = Form(None),
-    training_status: str = Form("Scheduled", alias="status"),
+    training_status: TrainingStatus = Form("Scheduled", alias="status"),
     participants_count: int = Form(None),
     score_percent: int = Form(None),
     comments: str = Form(None),
@@ -1126,7 +1139,7 @@ async def update_training_item_endpoint(
     training_id: int,
     training_date: str = Form(...),
     training_type: str = Form(None),
-    training_status: str = Form("Scheduled", alias="status"),
+    training_status: TrainingStatus = Form("Scheduled", alias="status"),
     participants_count: int = Form(None),
     score_percent: int = Form(None),
     comments: str = Form(None),
@@ -1213,7 +1226,7 @@ async def create_review_item_endpoint(
     request: Request,
     review_date: str = Form(...),
     version_label: str = Form(None),
-    review_approval_status: str = Form("Draft", alias="approval_status"),
+    review_approval_status: ApprovalStatus = Form("Draft", alias="approval_status"),
     reviewed_by_user_id: int = Form(None),
     approved_by_user_id: int = Form(None),
     reason: str = Form(None),
@@ -1270,7 +1283,7 @@ async def update_review_item_endpoint(
     review_id: int,
     review_date: str = Form(...),
     version_label: str = Form(None),
-    review_approval_status: str = Form("Draft", alias="approval_status"),
+    review_approval_status: ApprovalStatus = Form("Draft", alias="approval_status"),
     reviewed_by_user_id: int = Form(None),
     approved_by_user_id: int = Form(None),
     reason: str = Form(None),
@@ -1474,7 +1487,7 @@ async def assign_user_to_role(
     request: Request,
     role_id: int,
     user_id: int = Form(...),
-    collaborator_role: str = Form("Executor"),
+    collaborator_role: CollaboratorRole = Form("Executor"),
     is_alternate: bool = Form(False),
     contact_info: str = Form(None),
 ):
@@ -1508,7 +1521,7 @@ async def update_role_assignment_endpoint(
     request: Request,
     assignment_id: int,
     user_id: int = Form(...),
-    collaborator_role: str = Form("Executor"),
+    collaborator_role: CollaboratorRole = Form("Executor"),
     is_alternate: bool = Form(False),
     contact_info: str = Form(None),
 ):
@@ -2518,8 +2531,8 @@ async def create_critical_activity(
     request: Request,
     name: str = Form(...),
     description: str = Form(None),
-    priority: str = Form(None),
-    supplier_dependency: str = Form(None),
+    priority: ActivityPriority | None = Form(None),
+    supplier_dependency: SupplierDependency | None = Form(None),
     importance: int = Form(None),
     notes: str = Form(None),
     # Impact fields
@@ -2595,8 +2608,8 @@ async def update_critical_activity_endpoint(
     activity_id: int,
     name: str = Form(...),
     description: str = Form(None),
-    priority: str = Form(None),
-    supplier_dependency: str = Form(None),
+    priority: ActivityPriority | None = Form(None),
+    supplier_dependency: SupplierDependency | None = Form(None),
     importance: int = Form(None),
     notes: str = Form(None),
     # Impact fields
@@ -2751,7 +2764,7 @@ async def export_bia_csv(request: Request):
 async def create_dependency_mapping_endpoint(
     request: Request,
     critical_activity_id: int = Form(None),
-    dependency_type: str = Form(...),
+    dependency_type: DependencyType = Form(...),
     dependency_name: str = Form(...),
     owner_name: str = Form(None),
     rto_hours: int = Form(None),
@@ -3008,7 +3021,7 @@ async def toggle_checklist_item(
 @router.post("/incident/contacts", include_in_schema=False)
 async def create_contact_endpoint(
     request: Request,
-    kind: str = Form(...),
+    kind: ContactKind = Form(...),
     person_or_org: str = Form(...),
     phones: str = Form(None),
     email: str = Form(None),
@@ -3037,7 +3050,7 @@ async def create_contact_endpoint(
 async def update_contact_endpoint(
     request: Request,
     contact_id: int,
-    kind: str = Form(...),
+    kind: ContactKind = Form(...),
     person_or_org: str = Form(...),
     phones: str = Form(None),
     email: str = Form(None),
@@ -3498,7 +3511,7 @@ async def bcp_emergency_kit(request: Request, tab: str = Query("documents")):
 @router.post("/emergency-kit", include_in_schema=False)
 async def create_emergency_kit_item_endpoint(
     request: Request,
-    category: str = Form(...),
+    category: EmergencyKitCategory = Form(...),
     name: str = Form(...),
     notes: str = Form(None),
 ):
@@ -3525,7 +3538,7 @@ async def create_emergency_kit_item_endpoint(
 async def update_emergency_kit_item_endpoint(
     request: Request,
     item_id: int,
-    category: str = Form(...),
+    category: EmergencyKitCategory = Form(...),
     name: str = Form(...),
     notes: str = Form(None),
 ):
@@ -4705,7 +4718,7 @@ async def create_global_risk_endpoint(
 @router.post("/library/bia", include_in_schema=False)
 async def create_global_bia_endpoint(
     request: Request, name: str = Form(...), description: str = Form(None),
-    priority: str = Form(None), supplier_dependency: str = Form(None),
+    priority: ActivityPriority | None = Form(None), supplier_dependency: SupplierDependency | None = Form(None),
     importance: int = Form(None), notes: str = Form(None), losses_financial: str = Form(None),
     losses_staffing: str = Form(None), losses_reputation: str = Form(None),
     rto_hours: int = Form(None), company_ids: list[int] = Form(default=[]),
