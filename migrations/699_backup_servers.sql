@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 698: backups held by a Proxmox Backup Server. Both the server and a virtual machine's own host name the
+-- Migration 699: backups held by a Proxmox Backup Server. Both the server and a virtual machine's own host name the
 -- snapshot a backup made, which shows that they mean the same backup. Keys are SHA-256. Times are UTC.
 ALTER TABLE backup_job_sources
   ADD COLUMN IF NOT EXISTS stored_on VARCHAR(255) NULL DEFAULT NULL;

@@ -17,5 +17,5 @@
 ## Tasks
 
 - [x] **1. Check script:** PBS jobs and received backups, and the snapshot of each PVE run, in `app/services/rmm_builtin/backups_proxmox.sh`. Tests in `tests/test_rmm_backups_proxmox.py`.
-- [x] **2. Storing:** migration 698 (`stored_on`, `backup_job_snapshots` and `backup_server_links`), `app/services/rmm_backup_servers.py` for linking and schedules, device selection. Tests in `tests/test_rmm_backup_servers.py` and on MariaDB.
+- [x] **2. Storing:** migration 699 (`stored_on`, `backup_job_snapshots` and `backup_server_links`), `app/services/rmm_backup_servers.py` for linking and schedules, device selection. Tests in `tests/test_rmm_backup_servers.py` and on MariaDB.
 - [x] **3. Pages, API and docs.**
