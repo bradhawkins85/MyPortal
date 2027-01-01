@@ -1,0 +1,7 @@
+{
+  "guid": "daa761ce-0597-4ddb-ad38-9e2be9a8744d",
+  "occurred_at": "2027-01-01T12:00Z",
+  "change_type": "Improvement",
+  "summary": "Addresses reported by devices with the tray agent are now unblocked in Fail2ban every hour, so a few mistyped passwords no longer lock a customer out for long. Manual blocks stay until you remove them",
+  "content_hash": "0a6b2a57d757a61c0953b73718a2a93e68ed8ad2f5495fc1132bf88dc0d094a0"
+}

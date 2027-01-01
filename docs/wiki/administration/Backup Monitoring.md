@@ -1,7 +1,10 @@
 # Backup Monitoring
 
-**Logs & History → Backup History** (`/admin/backup-jobs`) shows super admins how every company's backups ran. The RMM agent
+**Logs & History → Backup History** (`/admin/backup-jobs`) shows super admins how the current company's backups ran. The RMM agent
 finds the backup jobs on each server and checks them every hour, so servers need no script.
+
+Switch company in the portal to see another company's jobs. New jobs are added to the current company. For every
+company's results on one page, open **Backup Summary**. **Automatic checks** settings apply to all companies.
 
 ## What is checked
 

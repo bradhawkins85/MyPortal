@@ -18,6 +18,12 @@ EXPECTED = {
     ("POST", "/admin/fail2ban/reputation"),
     ("GET", "/admin/fail2ban/whois"),
     ("POST", "/admin/fail2ban/whois"),
+    ("POST", "/admin/fail2ban/block/options"),
+    ("POST", "/admin/fail2ban/block"),
+    ("POST", "/admin/fail2ban/isps/block"),
+    ("POST", "/admin/fail2ban/isps/{isp_block_id:int}/stop"),
+    ("POST", "/admin/fail2ban/gateway/test"),
+    ("POST", "/admin/fail2ban/gateway/sync"),
 }
 
 
@@ -38,7 +44,7 @@ def test_fail2ban_pack_routes():
     assert PACK.version
     assert declared == EXPECTED
     assert fail2ban_routes.router.routes[0].endpoint == fail2ban_handlers.admin_fail2ban_page
-    assert [job.__name__ for job in PACK.background_jobs] == ["backfill_job"]
+    assert [job.__name__ for job in PACK.background_jobs] == ["backfill_job", "block_job", "gateway_job", "release_job"]
 
 
 def test_fail2ban_pack_loads_and_reloads_cleanly():

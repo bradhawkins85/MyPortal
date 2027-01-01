@@ -1,0 +1,7 @@
+{
+  "guid": "4c9c148e-f37c-4552-b472-397877b7a448",
+  "occurred_at": "2027-01-01T12:00Z",
+  "change_type": "Feature",
+  "summary": "Addresses blocked by Fail2ban, including Manual blocks, can now be blocked across your whole network by a UniFi Cloud Gateway. You choose whether the gateway unblocks them when Fail2ban does, and a new Block locations list shows whether each address is blocked on the server, the gateway or both",
+  "content_hash": "a54fc4ef7447a6e31d07ed6abb22b6e6d9747ee5e37991e0fb7614918a1be99d"
+}

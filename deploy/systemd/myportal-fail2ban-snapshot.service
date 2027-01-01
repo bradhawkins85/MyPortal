@@ -4,9 +4,12 @@ After=fail2ban.service
 
 [Service]
 Type=oneshot
-# Runs as root because Fail2ban's control socket is root-only. It only reads
-# from Fail2ban and writes /var/lib/myportal-fail2ban/status.json, which the
-# MyPortal web service (group myportal) may read but not change.
+# Runs as root because Fail2ban's control socket is root-only. It reads from
+# Fail2ban and writes /var/lib/myportal-fail2ban/status.json, which the
+# MyPortal web service (group myportal) may read but not change. It changes
+# Fail2ban in two ways, both asked for by the web service in a file: it blocks
+# what a super admin chose on the Fail2ban page (Manual blocks jail), and
+# unblocks known client addresses in every other jail.
 User=root
 NoNewPrivileges=true
 PrivateTmp=true
@@ -21,4 +24,4 @@ RestrictNamespaces=true
 LockPersonality=true
 # Resolve the current release at execution time so the script is always
 # the latest version without requiring a unit-file update per release.
-ExecStart=/bin/bash -c 'release="$(readlink -f /opt/myportal/current 2>/dev/null || true)"; [[ -n "$release" && -f "$release/scripts/fail2ban_snapshot.py" ]] || { echo "Error: cannot resolve the current MyPortal release." >&2; exit 1; }; exec /usr/bin/python3 -I "$release/scripts/fail2ban_snapshot.py"'
+ExecStart=/bin/bash -c 'release="$(readlink -f /opt/myportal/current 2>/dev/null || true)"; [[ -n "$release" && -f "$release/scripts/fail2ban_snapshot.py" ]] || { echo "Error: cannot resolve the current MyPortal release." >&2; exit 1; }; exec /usr/bin/python3 -I "$release/scripts/fail2ban_snapshot.py" --release-file /opt/myportal/shared/state/fail2ban_release.json --block-file /opt/myportal/shared/state/fail2ban_block.json'

@@ -1,4 +1,8 @@
-"""Handlers for the read-only Fail2ban status page."""
+"""Handlers for the Fail2ban page.
+
+Super admins can block addresses, ranges and ISPs here. Nothing in the web UI or
+API may unblock one: that is done on the server or in its ``.env`` file.
+"""
 
 from __future__ import annotations
 
@@ -8,8 +12,15 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app.core.logging import log_warning
+from app.repositories import fail2ban_blocks as blocks_repo
 from app.repositories import wan_ip_history
+from app.security.client_ip import get_client_ip
+from app.security.flash import flash_redirect
+from app.services import audit as audit_service
 
+from . import blocks
+from . import gateway
+from . import release
 from . import service
 from . import whois
 
@@ -19,6 +30,9 @@ KNOWN_LABELS = {
     wan_ip_history.KNOWN_UNKNOWN: "Unknown",
 }
 BLOCKED_LABEL = "Blocked"
+GATEWAY_SECTION = "/admin/fail2ban#f2b-gateway"
+BANS_SECTION = "/admin/fail2ban#f2b-bans-section"
+ISPS_SECTION = "/admin/fail2ban#f2b-isps-section"
 
 
 def _main():
@@ -108,11 +122,19 @@ async def admin_fail2ban_page(request: Request):
     if jail_filter not in jail_names:
         jail_filter = ""
     search = (request.query_params.get("q") or "").strip()[:100]
-    known_lookup_ok = await _annotate_known(overview["connections"])
+    gateway_view = await gateway.view(overview["bans"])
+    if overview["snapshot"]["fail2ban_running"]:
+        overview["health"].append(release.health_check(
+            getattr(settings, "fail2ban_release_known", True), overview["snapshot"]["release"]))
+    if gateway_check := gateway.health_check(gateway_view):
+        overview["health"].append(gateway_check)
+    activity = overview["activity"]
+    activity_rows = activity["top_blocked"] + activity["top_unblocked"] + activity["latest"]
+    known_lookup_ok = await _annotate_known(
+        overview["connections"] + overview["bans"] + gateway_view.get("locations", []) + activity_rows)
     shodan_state = await _annotate_reputation(overview["connections"])
-    whois_ok = await whois.annotate(
-        overview["connections"] + overview["activity"]["top_addresses"] + overview["activity"]["latest"]
-    )
+    whois_ok = await whois.annotate(overview["connections"] + activity_rows)
+    blocks_view = await blocks.view(overview["connections"], overview["bans"])
     connection_search = (request.query_params.get("conn_q") or "").strip()[:100]
 
     response = await main._render_template(
@@ -129,6 +151,8 @@ async def admin_fail2ban_page(request: Request):
             "f2b_known_lookup_ok": known_lookup_ok,
             "f2b_connection_search": connection_search,
             "f2b_shodan": shodan_state,
+            "f2b_gateway": gateway_view,
+            "f2b_blocks": blocks_view,
             "f2b_whois": {"enabled": whois.current_limits().enabled, "ok": whois_ok},
         },
     )
@@ -235,3 +259,115 @@ async def admin_fail2ban_whois_lookup(request: Request):
     response = JSONResponse({"ip": result["ip"], "saved": result})
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# --------------------------------------------------------------------------- #
+# Blocking
+# --------------------------------------------------------------------------- #
+
+
+async def _record(request: Request, user: dict, action: str, metadata: dict, entity_id: int | None = None) -> None:
+    await audit_service.record(
+        action=action, request=request, user_id=user.get("id"),
+        entity_type="fail2ban_block", entity_id=entity_id, metadata=metadata,
+    )
+
+
+def _own_ip(request: Request) -> str | None:
+    return get_client_ip(request, default=None)
+
+
+async def block_options(request: Request):
+    """Say whether one address can be blocked, and the WHOIS range it belongs to."""
+
+    _user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return JSONResponse({"detail": "Sign in as a super admin."}, status_code=401)
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = {}
+    raw = str(payload.get("ip") or "") if isinstance(payload, dict) else ""
+    try:
+        options = await blocks.block_options(raw.strip()[:64], own_ip=_own_ip(request))
+    except ValueError:
+        return JSONResponse({"detail": "Enter a valid IP address."}, status_code=400)
+    response = JSONResponse(options.as_dict())
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def block_address(request: Request):
+    """Ask the server to block an address, or the WHOIS range it belongs to."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    ip, whole_range = str(form.get("ip") or "").strip()[:64], form.get("scope") == "range"
+    try:
+        networks = await blocks.request_block(
+            ip, whole_range=whole_range, own_ip=_own_ip(request), user_id=user.get("id"))
+    except ValueError as exc:
+        return flash_redirect(BANS_SECTION, str(exc), "error")
+    await _record(request, user, "fail2ban_block.request", {"ip": ip, "networks": networks})
+    shown = ", ".join(networks[:3]) + (f" and {len(networks) - 3} more" if len(networks) > 3 else "")
+    return flash_redirect(BANS_SECTION, f"The server will block {shown} within about a minute.", "success")
+
+
+async def block_isp(request: Request):
+    """Block every range seen from an ISP, and new ones as they appear."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    name = str((await request.form()).get("isp") or "")[:255]
+    try:
+        block_id, name = await blocks.request_isp_block(name, own_ip=_own_ip(request), user_id=user.get("id"))
+    except ValueError as exc:
+        return flash_redirect(ISPS_SECTION, str(exc), "error")
+    await _record(request, user, "fail2ban_isp.block", {"isp": name}, block_id)
+    return flash_redirect(ISPS_SECTION, f"The server will block {name} within about a minute.", "success")
+
+
+async def stop_isp(isp_block_id: int, request: Request):
+    """Stop adding new ranges for an ISP. Ranges already blocked stay blocked."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    isp = await blocks_repo.get_isp(isp_block_id)
+    if isp is None:
+        return flash_redirect(ISPS_SECTION, "That ISP isn't blocked.", "warning")
+    await blocks_repo.stop_isp(isp_block_id)
+    await _record(request, user, "fail2ban_isp.stop", {"isp": isp["isp_name"]}, isp_block_id)
+    return flash_redirect(
+        ISPS_SECTION, f"New ranges of {isp['isp_name']} won't be added. Blocked ranges stay blocked.", "success")
+
+
+# --------------------------------------------------------------------------- #
+# UniFi gateway
+# --------------------------------------------------------------------------- #
+
+
+async def gateway_test(request: Request):
+    """Check the connection to the gateway without changing anything."""
+
+    _user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    outcome = await gateway.check_connection()
+    return flash_redirect(GATEWAY_SECTION, outcome.message, "success" if outcome.ok else "error")
+
+
+async def gateway_sync(request: Request):
+    """Update the gateway now instead of waiting for the next minute."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    await _record(request, user, "fail2ban_gateway.sync", {})
+    outcome = await gateway.sync()
+    if outcome is None:
+        return flash_redirect(GATEWAY_SECTION, "Blocking on the gateway is off.", "warning")
+    return flash_redirect(GATEWAY_SECTION, outcome.message, "success" if outcome.ok else "warning")

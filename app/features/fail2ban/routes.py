@@ -1,4 +1,4 @@
-"""Fail2ban status page routes for the ``fail2ban`` feature pack."""
+"""Fail2ban page routes for the ``fail2ban`` feature pack."""
 
 from __future__ import annotations
 
@@ -69,6 +69,33 @@ router.add_api_route(
         "is switched off or unreachable."
     ),
 )
+
+_ACTION_ROUTES = (
+    ("/block/options", handlers.block_options, "Check what can be blocked for an address",
+     'JSON body `{"ip": "..."}`. Looks the address up in WHOIS, within its daily limit, and returns the range it '
+     "belongs to, or why it can't be blocked. Changes nothing."),
+    ("/block", handlers.block_address, "Block an address or its range",
+     "Form fields `ip` and `scope` (`address` or `range`). The server blocks it in the Manual blocks jail within "
+     "about a minute. There is no endpoint to unblock; that is done on the server."),
+    ("/isps/block", handlers.block_isp, "Block an ISP",
+     "Form field `isp`, a name from the Auto Block ISP list. Blocks the ISP's ranges now and new ones as they appear, "
+     "except ranges with a customer's address in them."),
+    ("/isps/{isp_block_id:int}/stop", handlers.stop_isp, "Stop adding new ranges for a blocked ISP",
+     "Ranges that are already blocked stay blocked."),
+    ("/gateway/test", handlers.gateway_test, "Test the UniFi gateway connection",
+     "Checks the address, API key, site and lists. Changes nothing."),
+    ("/gateway/sync", handlers.gateway_sync, "Update the UniFi gateway now",
+     "Puts the addresses Fail2ban blocks on the gateway's lists without waiting for the next minute."),
+)
+for _path, _handler, _summary, _description in _ACTION_ROUTES:
+    router.add_api_route(
+        "/admin/fail2ban" + _path,
+        _handler,
+        methods=["POST"],
+        response_class=HTMLResponse,
+        summary=_summary,
+        description=f"Super admins only. {_description}",
+    )
 
 
 __all__ = ["router"]

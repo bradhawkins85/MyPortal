@@ -322,3 +322,120 @@
   font-size: 0.8rem;
   white-space: pre;
 }
+
+/* UniFi gateway */
+.f2b-gateway {
+  display: grid;
+  gap: var(--space-gap-base);
+}
+
+.f2b-gateway > *,
+.f2b-gateway dd {
+  margin: 0;
+}
+
+.f2b-gateway__steps {
+  display: grid;
+  gap: var(--space-gap-tight);
+  margin: var(--space-gap-tight) 0;
+  padding-left: 1.25rem;
+}
+
+.f2b-gateway__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-gap-tight);
+}
+
+.f2b-gateway__heading {
+  margin: 0 0 var(--space-gap-tight);
+  font-size: 1rem;
+}
+
+.f2b-settings {
+  display: grid;
+  gap: var(--space-gap-base);
+  margin: 0;
+}
+
+.f2b-settings > div {
+  display: grid;
+  gap: 0.15rem;
+  padding: var(--space-gap-base) var(--space-compact-inline);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-md);
+}
+
+/* Blocked ISPs */
+.f2b-isps__heading {
+  margin-top: var(--space-gap-base);
+}
+
+.f2b-isp {
+  margin-bottom: var(--space-gap-tight);
+  padding: var(--space-gap-base) var(--space-compact-inline);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-md);
+}
+
+.f2b-isp > summary {
+  cursor: pointer;
+}
+
+.f2b-isp__ranges {
+  max-height: 20rem;
+  margin: var(--space-gap-base) 0;
+  padding-left: 1.25rem;
+  overflow: auto;
+}
+
+.f2b-choice {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-gap-base);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.f2b-choice--stacked {
+  grid-template-columns: 1fr;
+}
+
+.f2b-choice__card[hidden] {
+  display: none;
+}
+
+.f2b-choice__card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-gap-tight);
+  padding: var(--space-gap-base) var(--space-compact-inline);
+  border: 1px solid var(--color-border);
+  border-radius: var(--hf-radius-md);
+  cursor: pointer;
+}
+
+.f2b-choice__card:has(input:checked) {
+  border-color: var(--color-accent);
+}
+
+.f2b-choice__card > span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+@media (max-width: 640px) {
+  .f2b-choice {
+    grid-template-columns: 1fr;
+  }
+}
+
+.f2b-reason {
+  display: block;
+}
+
+.f2b-nowrap {
+  white-space: nowrap;
+}

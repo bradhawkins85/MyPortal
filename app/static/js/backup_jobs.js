@@ -21,8 +21,6 @@
       jobForm.action = `/admin/backup-jobs/${jobData.id}`;
 
       // Populate fields
-      const companySelect = document.getElementById('modal-backup-company');
-      if (companySelect) companySelect.value = jobData.company_id || '';
       const nameInput = document.getElementById('modal-backup-name');
       if (nameInput) nameInput.value = jobData.name || '';
       const descInput = document.getElementById('modal-backup-description');
