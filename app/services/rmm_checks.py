@@ -1145,7 +1145,7 @@ async def _act_on_failure(check: Mapping[str, Any], agent: Mapping[str, Any], st
                       action=step["type"], action_key=step["key"], error=str(exc))
             done.append(f"{rmm_action_steps.describe(step)} failed.")
         state["last_action_at"] = now
-    await repo.record_failure(check_id, " ".join(text for text in done if text))
+    await repo.record_failure(check_id, " ".join(text for text in done if text), agent=agent)
     return scheduled
 
 
@@ -1166,7 +1166,8 @@ async def _escalate(check: Mapping[str, Any], agent: Mapping[str, Any], state: d
                   error=str(exc))
         done = "Creating the ticket failed."
     state["last_action_at"] = now
-    await repo.record_failure(int(check["id"]), f"Still failing on {device} after {wait} minutes: {result}. {done}")
+    await repo.record_failure(int(check["id"]), f"Still failing on {device} after {wait} minutes: {result}. {done}",
+                              agent=agent)
 
 
 def _escalation_due(state: Mapping[str, Any], now: datetime) -> bool:
@@ -1209,7 +1210,7 @@ async def _on_recovery(check: Mapping[str, Any], agent: Mapping[str, Any], state
                 summary += f" Automatically moved ticket to {status.title()}."
             # A later failure should raise a fresh ticket rather than reuse a resolved one.
             state["ticket_id"] = None
-    await repo.set_summary(int(check["id"]), summary)
+    await repo.set_summary(int(check["id"]), summary, agent=agent)
 
 
 def _action_waiting(check: Mapping[str, Any], state: Mapping[str, Any]) -> bool:
@@ -1294,12 +1295,13 @@ async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], prob
                     state["status"], state["changed_at"] = "failing", now
                     if held:
                         await repo.record_failure(
-                            check_id, f"Failed on {rmm_actions.device_label(agent)}: {result}. {held}")
+                            check_id, f"Failed on {rmm_actions.device_label(agent)}: {result}. {held}",
+                            agent=agent)
                     elif allowed:
                         scheduled = await _act_on_failure(check, agent, state, result, now)
                     else:
                         await repo.record_failure(check_id, f"Failed on {rmm_actions.device_label(agent)}: {result}. "
-                                                            f"No action: the result does not match.")
+                                                            f"No action: the result does not match.", agent=agent)
                 elif not allowed:
                     pass  # waits for a result the action is limited to
                 elif held:
@@ -1943,7 +1945,7 @@ async def _queue_script_check(check: Mapping[str, Any], agent: Mapping[str, Any]
     )
     state["run_id"] = run_id
     if run_id is None:
-        await repo.set_summary(int(check["id"]), summary)
+        await repo.set_summary(int(check["id"]), summary, agent=agent)
     await repo.save_state(int(check["id"]), int(agent["id"]), state)
     return run_id is not None
 
@@ -2031,7 +2033,7 @@ async def run_due_scheduled_checks(now: datetime | None = None) -> int:
             if run_id is not None:
                 queued += 1
                 summary += " as scheduled."
-            await repo.set_summary(check_id, summary)
+            await repo.set_summary(check_id, summary, agent=agent)
             log_info("RMM check ran its scheduled script", check_id=check_id, agent_id=agent_id, run_id=run_id,
                      attempted=attempted, action_key=step["key"])
         except Exception as exc:  # noqa: BLE001 - one failure must not stop the others

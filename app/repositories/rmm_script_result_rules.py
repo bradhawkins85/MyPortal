@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.database import db
+from app.repositories import rmm_rule_outcomes as outcomes
 
 _SELECT = (
     "SELECT r.id, r.name, r.company_id, r.script_id, r.match_mode, r.conditions_json, r.action, r.next_script_id, "
@@ -56,8 +57,9 @@ async def get_rule(rule_id: int, *, with_secrets: bool = False) -> dict[str, Any
 
 
 async def list_rules_for_company(company_id: int, *, script_id: int | None = None) -> list[dict[str, Any]]:
-    """Every-company rules, then the company's own; ``script_id`` keeps the
-    rules that watch that script or any script."""
+    """Every-company rules, then the company's own, each with what it last did
+    for this company only; ``script_id`` keeps the rules that watch that script
+    or any script."""
 
     sql = _SELECT + "WHERE (r.company_id IS NULL OR r.company_id = %s)"
     params: list[Any] = [company_id]
@@ -66,7 +68,7 @@ async def list_rules_for_company(company_id: int, *, script_id: int | None = Non
         params.append(script_id)
     sql += " ORDER BY CASE WHEN r.company_id IS NULL THEN 0 ELSE 1 END, r.name, r.id"
     rows = await db.fetch_all(sql, tuple(params))
-    return [_rule_row(row) for row in rows or []]
+    return await outcomes.for_company(outcomes.SCRIPT_RESULT_RULE, [_rule_row(row) for row in rows or []], company_id)
 
 
 async def list_rules_for_run(company_id: int, script_id: int | None) -> list[dict[str, Any]]:
@@ -122,10 +124,12 @@ async def set_rule_enabled(rule_id: int, enabled: bool, user_id: int | None) -> 
 
 async def delete_rule(rule_id: int) -> None:
     await db.execute("DELETE FROM rmm_script_result_rule_tickets WHERE rule_id = %s", (rule_id,))
+    await outcomes.delete_rule(outcomes.SCRIPT_RESULT_RULE, rule_id)
     await db.execute("DELETE FROM rmm_script_result_rules WHERE id = %s", (rule_id,))
 
 
-async def record_match(rule_id: int, summary: str) -> None:
+async def record_match(rule_id: int, summary: str, *, agent: Mapping[str, Any]) -> None:
+    await outcomes.record(outcomes.SCRIPT_RESULT_RULE, rule_id, agent, count=1, matched=True, summary=summary)
     await db.execute(
         "UPDATE rmm_script_result_rules SET match_count = match_count + 1, last_matched_at = %s, "
         "last_run_summary = %s WHERE id = %s",

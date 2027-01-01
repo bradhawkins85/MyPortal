@@ -272,7 +272,7 @@ async def test_matching_rule_takes_every_action_in_order(sqlite_db, event_db, ti
     summary = rule["last_run_summary"]
     order = ["Raised ticket #100", "Ran Fix", "Ran Report", "Scheduled Report", "Scheduled Fix"]
     assert [summary.index(text) for text in order] == sorted(summary.index(text) for text in order)
-    assert len((await rules_repo.list_pending_for_rules([rule_id]))[rule_id]) == 2
+    assert len((await rules_repo.list_pending_for_rules([rule_id], company_id=1))[rule_id]) == 2
 
     # Within the cooldown the ticket is updated, but scripts do not run and waiting runs do not stack.
     stats = await event_logs.ingest(agent, [_entry(3, level=2, event_id=7)])
@@ -283,7 +283,7 @@ async def test_matching_rule_takes_every_action_in_order(sqlite_db, event_db, ti
     assert await rules.run_due_scheduled(later) == 1
     assert await rules.run_due_scheduled(later + timedelta(minutes=30)) == 1
     assert _ordered(await rmm_repo.list_runs(company_id=1)) == ["Fix", "Report", "Report", "Fix"]
-    assert await rules_repo.list_pending_for_rules([rule_id]) == {}
+    assert await rules_repo.list_pending_for_rules([rule_id], company_id=1) == {}
 
     # Removing a scheduled action drops its waiting run instead of running it.
     await event_logs.ingest(agent, [_entry(4, level=2, event_id=7)])

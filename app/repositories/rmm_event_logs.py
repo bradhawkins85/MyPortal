@@ -457,7 +457,7 @@ async def scan_entries(
     params.append(int(limit))
     # The clauses are fixed strings chosen above; every value is a bound parameter.
     return await event_log_db.fetch_all(  # nosec B608
-        "SELECT e.id, e.agent_id, e.log_name, e.event_id, e.level, e.provider, e.computer, "
+        "SELECT e.id, e.company_id, e.agent_id, e.log_name, e.event_id, e.level, e.provider, e.computer, "
         f"{MESSAGE_SQL} AS message, e.repeat_count FROM {_FROM_ENTRIES} "
         f"WHERE {' AND '.join(clauses)} ORDER BY e.id LIMIT %s",  # nosec B608
         tuple(params),

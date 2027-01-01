@@ -217,7 +217,7 @@ async def _run_scripts(
         if run_id is not None:
             queued.add(script_id)
             summary = summary.replace("Ran ", "Queued ", 1)
-        await repo.record_run(int(link["id"]), summary)
+        await repo.record_run(int(link["id"]), summary, agent=agent)
         results.append({**item, "run_id": run_id, "summary": summary})
         log_info("Health check remediation queued" if run_id else "Health check remediation not run",
                  health_check_id=check.get("id"), detection=key, script_id=script_id, run_id=run_id)
@@ -277,7 +277,7 @@ async def _ticket(
                     error=str(exc)[:300])
         return {**item, "summary": f"No ticket raised: {str(exc)[:300] or exc.__class__.__name__}"}
     if not link.get("script_id"):  # a script run counts once for the link
-        await repo.record_run(int(link["id"]), summary)
+        await repo.record_run(int(link["id"]), summary, agent={"company_id": check.get("company_id")})
     log_info("Health check detection ticket", health_check_id=check.get("id"), detection=detection_key,
              ticket_id=ticket["id"])
     return {**item, "ticket_id": int(ticket["id"]), "ticket_label": rmm_actions.ticket_label(ticket), "summary": summary}
