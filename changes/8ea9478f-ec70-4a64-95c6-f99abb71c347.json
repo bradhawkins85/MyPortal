@@ -1,0 +1,7 @@
+{
+  "guid": "8ea9478f-ec70-4a64-95c6-f99abb71c347",
+  "occurred_at": "2027-01-01T11:06Z",
+  "change_type": "Fix",
+  "summary": "Filtering DMARC reports by date now shows the emails from those dates when All domains is selected, instead of showing zero, and either date can be left blank.",
+  "content_hash": "f6abd7a89cc842a5e64f280d11755452fb4d7df6ad28c3324e03b2b376f9e54a"
+}

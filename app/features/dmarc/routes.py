@@ -2,9 +2,10 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 import re
-from typing import Any
+from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
+from pydantic import BeforeValidator
 
 from app.core.local_time import utc_iso
 from app.repositories import companies
@@ -14,6 +15,11 @@ from app.security.menu_permissions import menu_has_access
 from app.services import audit, business_hours, dmarc, role_switching
 
 router = APIRouter(tags=["DMARC"])
+
+# The filter form submits every field, so one left blank arrives as "" and means "no filter".
+_BLANK_AS_NONE = BeforeValidator(lambda value: None if value == "" else value)
+DateFilter = Annotated[date | None, _BLANK_AS_NONE]
+DomainFilter = Annotated[str | None, _BLANK_AS_NONE]
 
 
 @lru_cache(maxsize=1)
@@ -156,9 +162,9 @@ async def _report(
 @router.get("/dmarc", response_class=HTMLResponse)
 async def page(
     request: Request,
-    start: date | None = None,
-    end: date | None = None,
-    policy_domain: str | None = None,
+    start: DateFilter = None,
+    end: DateFilter = None,
+    policy_domain: DomainFilter = None,
 ):
     user, company_id, _ = await _context_with_access(request)
     report = await _report(company_id, start, end, policy_domain)
@@ -198,9 +204,9 @@ def _portal_time(value: Any) -> str:
 )
 async def export_pdf(
     request: Request,
-    start: date | None = None,
-    end: date | None = None,
-    policy_domain: str | None = None,
+    start: DateFilter = None,
+    end: DateFilter = None,
+    policy_domain: DomainFilter = None,
 ) -> Response:
     """Download what the DMARC page shows for the same dates and domain."""
     user, company_id, _ = await _context_with_access(request)
@@ -286,7 +292,7 @@ async def overview(
     request: Request,
     start: datetime | None = None,
     end: datetime | None = None,
-    policy_domain: str | None = None,
+    policy_domain: DomainFilter = None,
 ):
     _, company_id = await _context(request)
     start, end = _range(start, end)
@@ -298,7 +304,7 @@ async def organizations(
     request: Request,
     start: datetime | None = None,
     end: datetime | None = None,
-    policy_domain: str | None = None,
+    policy_domain: DomainFilter = None,
 ):
     _, company_id = await _context(request)
     start, end = _range(start, end)
@@ -355,7 +361,7 @@ async def tls_overview(
     request: Request,
     start: datetime | None = None,
     end: datetime | None = None,
-    policy_domain: str | None = None,
+    policy_domain: DomainFilter = None,
 ):
     _, company_id = await _context(request)
     start, end = _range(start, end)
@@ -381,7 +387,7 @@ async def tls_organizations(
     request: Request,
     start: datetime | None = None,
     end: datetime | None = None,
-    policy_domain: str | None = None,
+    policy_domain: DomainFilter = None,
 ):
     _, company_id = await _context(request)
     start, end = _range(start, end)
@@ -401,7 +407,7 @@ async def tls_failures(
     end: datetime | None = None,
     page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(50, ge=1, le=250),
-    policy_domain: str | None = None,
+    policy_domain: DomainFilter = None,
 ):
     _, company_id = await _context(request)
     start, end = _range(start, end)
