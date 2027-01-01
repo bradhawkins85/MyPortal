@@ -1,0 +1,7 @@
+{
+  "guid": "048693cd-7c95-4d5d-8a85-96b06b5d5296",
+  "occurred_at": "2027-01-01T10:23Z",
+  "change_type": "Fix",
+  "summary": "Asset pages no longer fail to open with a database error, and the hourly backup checks and other background device checks run again",
+  "content_hash": "b3ef9a012ad8d6c480e2582bee80af1d0c43e89e674dd15c59f952bd9fd00761"
+}

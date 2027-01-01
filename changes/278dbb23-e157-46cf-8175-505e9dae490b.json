@@ -1,0 +1,7 @@
+{
+  "guid": "278dbb23-e157-46cf-8175-505e9dae490b",
+  "occurred_at": "2027-01-01T10:37Z",
+  "change_type": "Fix",
+  "summary": "Super admins are alerted again when someone runs scripts on unusually many devices within an hour",
+  "content_hash": "2aec8cd27100094393f6839cfe03e3f11e7a9c20ba12681585f41d253ed56a7a"
+}

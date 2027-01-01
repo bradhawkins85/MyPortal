@@ -682,17 +682,12 @@ _READ_ONLY_RUN_SOURCES = ("backup_scan", "check", "event_log", "printer_scan", "
 
 async def busiest_requesters(*, window_seconds: int, min_devices: int) -> list[dict[str, Any]]:
     """People who had runs queued on at least *min_devices* devices in the window."""
+    placeholders = ", ".join(["%s"] * len(_READ_ONLY_RUN_SOURCES))
     rows = await db.fetch_all(
-        """
-        SELECT requested_by_user_id AS user_id, COUNT(DISTINCT agent_id) AS devices, COUNT(*) AS runs,
-               COUNT(DISTINCT company_id) AS companies
-        FROM rmm_script_runs
-        WHERE queued_at >= %s
-          AND requested_by_user_id IS NOT NULL
-          AND run_source NOT IN (%s, %s, %s, %s)
-        GROUP BY requested_by_user_id
-        HAVING COUNT(DISTINCT agent_id) >= %s
-        """,
+        "SELECT requested_by_user_id AS user_id, COUNT(DISTINCT agent_id) AS devices, COUNT(*) AS runs, "  # nosec B608
+        "COUNT(DISTINCT company_id) AS companies FROM rmm_script_runs "
+        "WHERE queued_at >= %s AND requested_by_user_id IS NOT NULL AND run_source NOT IN (" + placeholders + ") "
+        "GROUP BY requested_by_user_id HAVING COUNT(DISTINCT agent_id) >= %s",
         (_utcnow() - timedelta(seconds=window_seconds), *_READ_ONLY_RUN_SOURCES, min_devices),
     )
     return [dict(row) for row in rows]

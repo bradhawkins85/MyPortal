@@ -795,3 +795,34 @@ def test_every_company_onboarding_migration_is_idempotent():
     sql = (Path(__file__).resolve().parents[1] / "migrations" / "573_rmm_onboarding_global_steps.sql").read_text()
     assert "-- phase: expand" in sql
     assert "ALTER TABLE rmm_onboarding_steps MODIFY company_id INT NULL;" in sql
+
+
+@pytest.mark.anyio
+async def test_one_failing_background_job_does_not_stop_the_others(sqlite_db, monkeypatch):
+    ran = []
+
+    async def broken():
+        raise RuntimeError("database refused the query")
+
+    async def after():
+        ran.append("after")
+
+    monkeypatch.setattr(automation, "_TICK_JOBS", [broken, after])
+    await automation.tick.__wrapped__()
+    assert ran == ["after"]
+
+
+@pytest.mark.anyio
+async def test_people_running_scripts_on_many_devices_are_found(sqlite_db, monkeypatch):
+    scripts = await _scripts(monkeypatch)
+    await _enrol(sqlite_db)
+    for _ in range(2):
+        await rmm_scripts.queue_runs(script_id=scripts["Second"]["id"], company_id=1, asset_ids=[10], submitted={},
+                                     timeout_seconds=60, requested_by_user_id=9)
+    found = await rmm_repo.busiest_requesters(window_seconds=3600, min_devices=1)
+    assert found == [{"user_id": 9, "devices": 1, "runs": 2, "companies": 1}]
+    assert await rmm_repo.busiest_requesters(window_seconds=3600, min_devices=2) == []
+    # MyPortal's own checks don't count as someone running scripts.
+    for source in rmm_repo._READ_ONLY_RUN_SOURCES:
+        await sqlite_db.execute("UPDATE rmm_script_runs SET run_source = %s", (source,))
+        assert await rmm_repo.busiest_requesters(window_seconds=3600, min_devices=1) == []
