@@ -616,6 +616,31 @@
             {% endfor %}
             </tbody>
         </table>
+
+        {% set other_contacts = contacts | rejectattr('kind', 'in', ['Internal', 'External']) | list %}
+        {% if other_contacts %}
+        <h3>Other Contacts</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Organisation/Agency</th>
+                    <th>Service</th>
+                    <th>Phone(s)</th>
+                    <th>Email</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for contact in other_contacts %}
+                <tr>
+                    <td>{{ contact.person_or_org }}</td>
+                    <td>{{ contact.responsibility_or_agency or '-' }}</td>
+                    <td>{{ contact.phones or '-' }}</td>
+                    <td>{{ contact.email or '-' }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
     </div>
     {% endif %}
     

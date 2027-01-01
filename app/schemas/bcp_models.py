@@ -68,6 +68,7 @@ class BcpContactKind(str, Enum):
 
     INTERNAL = "Internal"
     EXTERNAL = "External"
+    OTHER = "Other"
 
 
 class BcpCollaboratorRole(str, Enum):

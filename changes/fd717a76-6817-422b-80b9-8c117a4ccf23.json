@@ -1,0 +1,7 @@
+{
+  "guid": "fd717a76-6817-422b-80b9-8c117a4ccf23",
+  "occurred_at": "2027-01-01T11:00Z",
+  "change_type": "Fix",
+  "summary": "API keys can request new staff without giving a start date.",
+  "content_hash": "f5d85da94d72c58b09fb14e2edfe05cb5dbc7c1d79a2e53852cec745beb95fc6"
+}

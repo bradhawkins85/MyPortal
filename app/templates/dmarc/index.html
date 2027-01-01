@@ -7,7 +7,7 @@
   <div class="page-header-bar">
     <div class="page-header-bar page-header-bar--record">
       <span class="header__title-text">DMARC reporting</span>
-      <span class="page-header-bar__meta">{{ local_time(range_start.strftime("%Y-%m-%d"), "date") }} to {{ local_time(range_end.strftime("%Y-%m-%d"), "date") }}</span>
+      <span class="page-header-bar__meta">{{ local_time(range_start.strftime("%Y-%m-%d"), "date") }} to {{ local_time((filter_end or range_end).strftime("%Y-%m-%d"), "date") }}</span>
     </div>
     <form method="get" action="/dmarc" class="page-header-toolbar">
       <label class="page-header-toolbar__label" for="dmarc-start">From</label>

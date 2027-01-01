@@ -41,6 +41,7 @@ _VALUES: dict[str, object] = {
     "cron": "0 3 * * *",
 }
 _TABLE_VALUES: dict[tuple[str, str], object] = {
+    ("access_reviews", "status"): "open",
     ("api_key_endpoint_permissions", "route"): "/api/companies",
     ("api_key_endpoint_permissions", "method"): "GET",
     ("automations", "kind"): "scheduled",
@@ -49,6 +50,7 @@ _TABLE_VALUES: dict[tuple[str, str], object] = {
     ("automations", "trigger_filters"): None,
     ("bc_plan", "template_id"): None,
     ("bc_audit", "details_json"): None,
+    ("rmm_disk_forecasts", "status"): "steady",
     ("rmm_remote_sessions", "provider"): "rustdesk",
     ("webhook_deletion_rules", "conditions"): '[{"field": "name", "operator": "contains", "value": "probe"}]',
     ("webhook_events", "headers"): None,
@@ -235,9 +237,12 @@ def _value(table: str, column: Column, owner: int, *, private: bool) -> object:
     if (table, name) in _TABLE_VALUES:
         return _TABLE_VALUES[(table, name)]
     if not column.key and _RETIRED.search(name) and (name.endswith(("_at", "_id", "_by", "_on", "_until", "_date")) or number):
-        return 0 if column.required else None
+        if not column.required:
+            return None
+        if column.type not in _DATE_TYPES:
+            return 0
     if column.type in _DATE_TYPES:
-        when = datetime.utcnow() + timedelta(days=30 if "expir" in name or "due" in name else -1)
+        when = datetime.utcnow() + timedelta(days=30 if re.search("expir|due|^end_", name) else -1)
         return when.date() if column.type == "date" else when.replace(microsecond=0)
     if column.type in {"time", "year", "blob", "longblob", "mediumblob", "binary", "varbinary"}:
         return {"time": "09:00:00", "year": 2026}.get(column.type, b"x")

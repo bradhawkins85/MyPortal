@@ -29,6 +29,8 @@ async def _customer(request: Request, *, write: bool = False):
         request, "menu.voice_monitor", write=write
     )
     if redirect:
+        if write:
+            raise HTTPException(401, "Authentication required")
         return None, None, redirect
     company_id = getattr(request.state, "active_company_id", None) or user.get(
         "company_id"
