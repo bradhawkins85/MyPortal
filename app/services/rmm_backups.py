@@ -1,8 +1,8 @@
 """Backup jobs found and checked by the RMM agent.
 
-A built-in PowerShell check (``rmm_builtin/backups.ps1``) runs every hour on each
-connected Windows server, and on Windows PCs with a supported backup product, as a
-``backup_scan`` run. It reports the backup jobs on the device and how each last ran,
+A built-in check runs every hour as a ``backup_scan`` run: ``rmm_builtin/backups.ps1`` on
+each connected Windows server and on Windows PCs with a supported backup product, and
+``rmm_builtin/backups_proxmox.sh`` on Proxmox VE hosts, where each guest counts as a job. It reports the backup jobs on the device and how each last ran,
 as one ``##myportal-backups=`` line. :func:`capture` takes that line out of the run's
 output and updates Backup history: a new job is added, or takes over the one job that
 clearly means the same backup, and each run is stored on the day it finished.
@@ -50,13 +50,17 @@ PRODUCTS = {
     "veeam_agent": "Veeam Agent",
     "shadowprotect": "ShadowProtect",
     "windows_backup": "Windows Server Backup",
+    "proxmox": "Proxmox VE",
 }
+# Jobs that can move between devices, with an ID that stays theirs.
+MOVING_PRODUCTS = ("proxmox",)
 # As in the scripts this replaces, a finished run without a clear result is a warning.
 _RESULTS = {"success": "pass", "warning": "warn", "failed": "fail", "unknown": "warn"}
 _DEFAULT_MESSAGES = {"success": "Backup finished successfully.", "warning": "Backup finished with a warning.",
                      "failed": "Backup failed.", "unknown": "Backup finished without a clear result."}
 
 _BUILTIN = Path(__file__).parent / "rmm_builtin"
+_SCRIPTS = {"windows": ("backups.ps1", "powershell"), "linux": ("backups_proxmox.sh", "bash")}
 _MARKED_LINE = re.compile(re.escape(MARKER) + r"([^\r\n]*)\r?\n?")
 
 
@@ -119,6 +123,7 @@ def normalise(payload: Any) -> dict[str, Any]:
             products[item["key"]] = {"key": item["key"], "lists_all": item.get("lists_all") is True,
                                      "problem": _text(item.get("problem"), 500) or None}
     jobs: dict[tuple[str, str], dict[str, Any]] = {}
+    moved: dict[tuple[str, str], dict[str, Any]] = {}
     for item in payload["jobs"]:
         if not isinstance(item, Mapping) or item.get("product") not in products:
             continue
@@ -129,14 +134,16 @@ def normalise(payload: Any) -> dict[str, Any]:
         ended = _time(run.get("ended"))
         result = run.get("result") if run.get("result") in _RESULTS else "unknown"
         key = hashlib.sha256(external_id.encode("utf-8", "replace")).hexdigest()
-        jobs.setdefault((item["product"], key), {
+        # A guest that now runs on another node is that node's job. This one only knows how its last backup here went.
+        found = moved if item["product"] in MOVING_PRODUCTS and item.get("moved") is True else jobs
+        found.setdefault((item["product"], key), {
             "product": item["product"], "external_key": key, "name": name, "type": _text(item.get("type"), 100) or None,
             "enabled": item.get("enabled") is not False, "running": item.get("running") is True,
             "problem": _text(item.get("problem"), 500) or None,
             "run": {"ended": ended, "result": result, "message": _text(run.get("detail"), 900) or _DEFAULT_MESSAGES[result]}
             if ended else None,
         })
-    return {"products": list(products.values()), "jobs": list(jobs.values())}
+    return {"products": list(products.values()), "jobs": list(jobs.values()), "moved": list(moved.values())}
 
 
 # --------------------------------------------------------------------------- #
@@ -214,6 +221,11 @@ async def _store(agent: Mapping[str, Any], company_id: int, report: dict[str, An
             key = (source["product"], source["external_key"])
             if key not in known or source["agent_id"] == agent_id:
                 known[key] = source
+    elsewhere = {(source["product"], source["external_key"]): source for source in sources if source["product"] in MOVING_PRODUCTS}
+    for job in report["jobs"]:
+        key = (job["product"], job["external_key"])
+        if key not in known and key in elsewhere:
+            known[key] = elsewhere[key]
     new = [job for job in report["jobs"] if (job["product"], job["external_key"]) not in known]
     skipped = max(0, len(known) + len(new) - MAX_JOBS) if new else 0
     new = new[:len(new) - min(skipped, len(new))]
@@ -234,6 +246,10 @@ async def _store(agent: Mapping[str, Any], company_id: int, report: dict[str, An
             source = await _link(agent_id, company_id, asset_id, device, job, existing, settings, now)
         await _update(source, agent_id, asset_id, device, job, now)
         counts["jobs"] += 1
+    for job in report["moved"]:
+        source = elsewhere.get((job["product"], job["external_key"]))
+        if source is not None:
+            await _store_run(source, job, now, active=bool(source["is_active"]))
 
     # A product that listed every job, or is no longer installed, shows which jobs are gone.
     listed = {(job["product"], job["external_key"]) for job in report["jobs"]}
@@ -289,13 +305,20 @@ async def _update(source: dict[str, Any], agent_id: int, asset_id: int | None, d
         "agent_id": agent_id, "asset_id": asset_id, "device_name": device, "job_name": job["name"], "job_type": job["type"],
         "is_enabled": job["enabled"], "is_running": job["running"], "problem": job["problem"], "now": now,
     })
-    run = job["run"]
+    await _store_run(source, job, now, active=active)
+
+
+async def _store_run(source: dict[str, Any], job: dict[str, Any], now: datetime, *, active: bool) -> None:
+    job_id, run = int(source["backup_job_id"]), job["run"]
     if run is None:
         return
     run_key = f"{run['ended'].isoformat()}|{run['result']}"
     seen_before = run_key == source["run_key"] and source["last_run_at"]
     # A server clock that's ahead must not put a run on a later day.
     ended = _time(source["last_run_at"]) if seen_before else min(run["ended"], now)
+    stored = _time(source["last_run_at"]) if job["product"] in MOVING_PRODUCTS else None
+    if stored and ended < stored:
+        return  # The device it moved from or to has a newer one.
     status = _RESULTS[run["result"]]
     if not seen_before:
         await repo.save_run(job_id, run_key=run_key, ended=ended, result=status, message=run["message"], success=status == "pass")
@@ -360,14 +383,16 @@ async def queue_scan(agent: Mapping[str, Any] | None, *, user_id: int | None = N
                      expires_in: timedelta = MANUAL_SCAN_EXPIRY) -> int | None:
     """Queue a check, or return ``None`` when one is already waiting or running."""
 
-    if not agent or str(agent.get("os") or "").lower() != "windows" or agent.get("status") != "active":
-        raise RunRequestError({"device": "Backup checks need an active RMM agent on Windows."})
+    builtin = _SCRIPTS.get(rmm_scripts.normalise_platform((agent or {}).get("os")))
+    if not builtin or agent.get("status") != "active":
+        raise RunRequestError({"device": "Backup checks need an active RMM agent on Windows or Proxmox VE."})
+    file_name, language = builtin
     agent_id, company_id = int(agent["id"]), int(agent["company_id"])
     if await rmm_repo.has_active_source_run(agent_id, run_source=RUN_SOURCE):
         return None
-    content = (_BUILTIN / "backups.ps1").read_text(encoding="utf-8")
+    content = (_BUILTIN / file_name).read_text(encoding="utf-8")
     # Read-only, so it runs beside other scripts instead of waiting behind them.
-    script = {"id": None, "name": "Backup check", "path": "builtin/backups.ps1", "language": "powershell",
+    script = {"id": None, "name": "Backup check", "path": f"builtin/{file_name}", "language": language,
               "content_sha256": hashlib.sha256(content.encode()).hexdigest(), "allow_parallel": True}
     problem = rmm_scripts.device_problem(script, agent)
     if problem:

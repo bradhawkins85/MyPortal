@@ -22,6 +22,6 @@
         <td data-label="Details"><div>{% if job.note %}<strong>{{ job.note }}.</strong> {% endif %}{% if not job.is_active %}<strong>Not monitored: disabled in Backup history.</strong> {% endif %}{{ job.problem or job.message or "" }}</div></td>
       </tr>{% endfor %}</tbody>
     </table></div>
-    {% elif backups.checked_at %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect and Windows Server Backup. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}
+    {% elif backups.checked_at %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect, Windows Server Backup and Proxmox VE. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}
   </div>{% endif %}
 </section>

@@ -209,3 +209,8 @@ def test_backup_jobs_found_on_a_server(results: dict[str, Any]) -> None:
     # The first successful checks are tidied away by the next one.
     assert results["backup_runs_kept"] == 1
     assert results["backup_released"] == 2
+
+
+def test_proxmox_guests_follow_their_node(results: dict[str, Any]) -> None:
+    assert results["proxmox_hosts"] == ["PVE01", "PVE02"]
+    assert results["proxmox_jobs"] == [["PVE02: DC01", "pass"]]
