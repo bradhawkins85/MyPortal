@@ -356,9 +356,15 @@
         </div>
         <div class="form-actions"><button class="button button--primary button--small" type="submit">Filter</button>{% if stats.filtered %} <a class="button button--ghost button--small" href="{{ request.url.include_query_params(stats_type='all', stats_hardware='').replace(fragment='machine-stats') }}">Clear</a>{% endif %}</div>
       </form>
-      {% if stats.charts %}
-      <div class="rmm-stats">
-        {% for chart in stats.charts %}
+      {% if stats.groups %}
+      {% for group in stats.groups %}
+      <details class="card-collapsible rmm-stats-group" data-rmm-stats-group="{{ group.key }}" open>
+        <summary class="card__header card__header--collapsible">
+          <h3 class="rmm-stats-group__title" id="asset-stats-group-{{ group.key }}">{{ group.label }}</h3>
+          <span class="card__collapsible-meta"><span class="text-muted">{{ group.charts | length }} graph{{ "s" if group.charts | length != 1 }}</span><span class="card__toggle-icon" aria-hidden="true"></span></span>
+        </summary>
+      <div class="rmm-stats" role="group" aria-labelledby="asset-stats-group-{{ group.key }}">
+        {% for chart in group.charts %}
         <figure class="rmm-stats__chart">
           <figcaption>{{ chart.title }}
             <span class="rmm-stats__legend">{% for line in chart.series %}<span class="rmm-stats__key rmm-stats__series--{{ line.colour }}">{{ line.name }}: {{ line.latest }} <span class="text-muted">(peak {{ line.peak }})</span></span>{% endfor %}</span>
@@ -378,6 +384,8 @@
         </figure>
         {% endfor %}
       </div>
+      </details>
+      {% endfor %}
       {% else %}
       <p class="text-muted">{{ 'No stats match these filters in the selected time range.' if stats.filtered else 'No stats for this time range.' }}{% if stats.temperatures %} Temperatures are kept at agent check-in when sensors are available; other stats are kept while their checks are enabled.{% else %} Stats are kept while their checks are enabled.{% endif %}</p>
       {% endif %}

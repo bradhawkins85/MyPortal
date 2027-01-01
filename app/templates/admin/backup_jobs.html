@@ -13,8 +13,13 @@
           <option value="{{ definition.value }}" {% if backup_status_filter == definition.value %}selected{% endif %}>{{ definition.label }}</option>
         {% endfor %}
       </select>
+      <label class="page-header-toolbar__check" title="Also show archived jobs, which aren't monitored">
+        <input type="checkbox" name="historical" value="1" data-autosubmit{% if backup_historical %} checked{% endif %} />
+        <span>Show historical</span>
+      </label>
+      <noscript><button type="submit" class="button button--ghost button--compact">Apply</button></noscript>
       {% if backup_status_filter %}
-        <a class="button button--ghost button--compact" href="/admin/backup-jobs">Reset filter</a>
+        <a class="button button--ghost button--compact" href="/admin/backup-jobs{{ '?historical=1' if backup_historical }}">Reset filter</a>
       {% endif %}
     </form>
   </div>
@@ -96,7 +101,7 @@
               "alert_fail_days": job.alert_fail_days or "",
               "alert_unknown_days": job.alert_unknown_days or "",
               "token": job.token,
-              "checked_by_agent": job.found is defined and job.found and not job.can_delete
+              "checked_by_agent": job.found is defined and job.found and job.on_server
             } %}
             <tr>
               <td data-label="Job" data-column-key="name">
@@ -111,7 +116,7 @@
                 {% endif %}
               </td>
               <td data-label="Today" data-column-key="today">
-                <span class="status status--{{ today_variant }}">{{ today_status | title }}</span>
+                {% if job.archived_at %}<span class="text-muted">Not monitored</span>{% else %}<span class="status status--{{ today_variant }}">{{ today_status | title }}</span>{% endif %}
                 {% if job.today_event and job.today_event.status_message %}
                   <div class="table__meta">{{ job.today_event.status_message }}</div>
                 {% endif %}
@@ -126,7 +131,10 @@
                 {% endif %}
               </td>
               <td data-label="Active" data-column-key="active">
-                {% if job.is_active %}
+                {% if job.archived_at %}
+                  <span class="status status--neutral">Archived</span>
+                  <div class="table__meta"><span data-utc="{{ job.archived_at.isoformat() if job.archived_at.__class__.__name__ == 'datetime' else job.archived_at }}">{{ job.archived_at }}</span></div>
+                {% elif job.is_active %}
                   <span class="status status--success">Active</span>
                 {% else %}
                   <span class="status status--neutral">Disabled</span>
@@ -142,6 +150,7 @@
                     <span class="visually-hidden">Toggle row actions menu</span>
                   </summary>
                   <ul class="header-title-menu__list" role="menu">
+                    {% if not job.archived_at %}
                     <li class="header-title-menu__item" role="none">
                       <button
                         type="button"
@@ -188,12 +197,22 @@
                         <button type="submit" class="header-title-menu__link" role="menuitem">New token</button>
                       </form>
                     </li>
-                    {% if job.can_delete %}<li class="header-title-menu__item" role="none">
-                      <form action="/admin/backup-jobs/{{ job.id }}/delete" method="post" class="inline-form" data-confirm="Delete this backup job and all of its events?">
+                    {% endif %}
+                    <li class="header-title-menu__item" role="none">
+                      <form action="/admin/backup-jobs/{{ job.id }}/archive" method="post" class="inline-form"{% if not job.archived_at %} data-confirm="Archive this backup job? It's hidden and won't raise tickets. Its history is kept, and you can restore it."{% endif %}>
                         {% include "partials/csrf.html" %}
+                        <input type="hidden" name="archived" value="{{ '0' if job.archived_at else '1' }}" />
+                        {% if backup_historical %}<input type="hidden" name="historical" value="1" />{% endif %}
+                        <button type="submit" class="header-title-menu__link" role="menuitem">{{ 'Restore' if job.archived_at else 'Archive' }}</button>
+                      </form>
+                    </li>
+                    <li class="header-title-menu__item" role="none">
+                      <form action="/admin/backup-jobs/{{ job.id }}/delete" method="post" class="inline-form" data-confirm="Delete this backup job and all of its history?{% if job.on_server %} It's still on its server, so the next check adds it again as a new job. To keep it hidden, archive it instead.{% endif %}">
+                        {% include "partials/csrf.html" %}
+                        {% if backup_historical %}<input type="hidden" name="historical" value="1" />{% endif %}
                         <button type="submit" class="header-title-menu__link header-title-menu__link--danger" role="menuitem">Delete</button>
                       </form>
-                    </li>{% endif %}
+                    </li>
                   </ul>
                 </details>
               </td>
@@ -336,7 +355,7 @@
     <button type="button" class="modal__close" data-modal-close><span class="visually-hidden">Close</span>&times;</button>
     <h2 class="modal__title" id="backup-discovery-title">Automatic checks</h2>
     <div class="modal__body">
-      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, the virtual machines each Proxmox VE host backs up, and the sync, verify and garbage collection jobs on Proxmox Backup Server. It reports how each last ran.</p>
+      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, ImageManager's verification and replication, the virtual machines each Proxmox VE host backs up, and the sync, verify and garbage collection jobs on Proxmox Backup Server. It reports how each last ran.</p>
       <form method="post" action="/admin/backup-discovery" class="form">
         {% include "partials/csrf.html" %}
         <div class="form-field form-field--checkbox">
@@ -344,7 +363,7 @@
             <input type="checkbox" name="enabled" value="1"{% if backup_discovery.enabled %} checked{% endif %} />
             <span>Check servers and add the backup jobs found</span>
           </label>
-          <p class="form-help">To stop monitoring one job, choose Disable in its Actions menu.</p>
+          <p class="form-help">To stop monitoring one job, choose Disable in its Actions menu, or Archive to hide it too.</p>
         </div>
         <div class="form-field">
           <label class="form-label" for="backup-discovery-days">Ticket after days without a successful backup <span class="text-muted">optional</span></label>

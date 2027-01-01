@@ -21,6 +21,7 @@ EXPECTED = {
     ("POST", "/admin/backup-jobs/{job_id}/delete"),
     ("POST", "/admin/backup-jobs/{job_id}/regenerate-token"),
     ("POST", "/admin/backup-jobs/{job_id}/active"),
+    ("POST", "/admin/backup-jobs/{job_id}/archive"),
     ("POST", "/admin/backup-jobs/{job_id}/replace"),
     ("POST", "/admin/backup-discovery"),
     ("GET", "/backups"),
@@ -125,7 +126,7 @@ def test_backup_summary_uses_menu_permission_and_scopes_non_super_admin(monkeypa
         request.state.active_company_id = 10
         return {"id": 7, "company_id": 10, "is_super_admin": False}, None
 
-    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=False):
+    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=False, include_archived=False):
         calls["jobs_company_id"] = company_id
         calls["jobs_include_inactive"] = include_inactive
         return [{"id": 1, "company_id": company_id, "today_status": "success"}]
@@ -137,7 +138,7 @@ def test_backup_summary_uses_menu_permission_and_scopes_non_super_admin(monkeypa
     async def fake_list_companies():
         return [{"id": 10, "name": "Allowed"}, {"id": 20, "name": "Hidden"}]
 
-    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=False):
+    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=False, include_archived=False):
         calls["history"] = (company_id, days, include_inactive)
         return []
 
@@ -191,14 +192,14 @@ def test_backup_summary_keeps_super_admin_company_filter(monkeypatch):
     async def fake_require_menu_page_access(request, key, *, write=False, detail=""):
         return {"id": 1, "is_super_admin": True}, None
 
-    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=False):
+    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=False, include_archived=False):
         calls["jobs_company_id"] = company_id
         return []
 
     async def fake_list_companies():
         return [{"id": 10, "name": "Allowed"}, {"id": 20, "name": "Other"}]
 
-    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=False):
+    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=False, include_archived=False):
         calls["history_company_id"] = company_id
         return []
 

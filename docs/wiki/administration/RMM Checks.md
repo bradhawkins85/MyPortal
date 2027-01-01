@@ -281,6 +281,10 @@ remove PawnIO at service startup, even if other software installed it, and MyPor
 temperatures that older Windows agents still send.
 Linux uses sysfs sensors; macOS temperature collection is currently unsupported.
 
+Graphs are grouped by stat type: **CPU**, **Memory**, **Disk**, **Network**, **Ping** and
+**Temperature**. Temperature graphs are ordered by device, then sensor. Select a group's heading to
+collapse or expand it; your browser remembers the collapsed groups for every asset.
+
 Use **Stat type** to focus on CPU, memory, disk, network, ping or temperature charts.
 Use **Temperature device** to limit temperature charts to a reported hardware component,
 such as the CPU or a particular SSD. Other stat types remain visible when **All stat types**

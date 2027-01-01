@@ -1,0 +1,7 @@
+{
+  "guid": "094937de-c8db-4523-be73-0924ba813418",
+  "occurred_at": "2027-01-01T12:44Z",
+  "change_type": "Feature",
+  "summary": "Backup jobs can be archived to hide them and stop their alerts, shown again by ticking Show historical, and deleted at any time. A deleted job that is still on its server is added again by the next check.",
+  "content_hash": "4a2b4e88da80ee4bac22d1d049996177fde96b6ba7ed43dea4d70aaca27a4883"
+}

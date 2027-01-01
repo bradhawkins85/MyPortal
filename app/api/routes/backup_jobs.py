@@ -124,10 +124,11 @@ async def _ensure_company(company_id: int) -> None:
 async def list_backup_jobs(
     company_id: int | None = Query(None, gt=0),
     include_inactive: bool = Query(True),
+    include_archived: bool = Query(False, description="Also list archived (historical) jobs."),
     _: dict[str, Any] = Depends(require_super_admin),
 ) -> list[BackupJobResponse]:
     jobs = await backup_jobs_service.list_jobs_with_latest(
-        company_id=company_id, include_inactive=include_inactive
+        company_id=company_id, include_inactive=include_inactive, include_archived=include_archived
     )
     return [_response(job) for job in jobs]
 
@@ -234,10 +235,48 @@ async def regenerate_backup_job_token(
     return _response(updated)
 
 
+async def _set_archived(job_id: int, archived: bool, request: Request, user: dict[str, Any]) -> BackupJobResponse:
+    before = await backup_jobs_service.get_job(job_id)
+    if not before:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup job not found")
+    change = backup_jobs_service.archive_job if archived else backup_jobs_service.restore_job
+    job = await change(job_id) or before
+    await audit_service.record(
+        action="backup_job.archive" if archived else "backup_job.restore", request=request, user_id=int(user["id"]),
+        entity_type="backup_job", entity_id=job_id, before=_audit_job(before), after=_audit_job(job),
+    )
+    return _response(job)
+
+
+@router.post(
+    "/api/backup-jobs/{job_id}/archive",
+    response_model=BackupJobResponse,
+    summary="Archive a backup job",
+    description="Hides the job, stops its alerts and keeps its history. List it again with `include_archived`.",
+)
+async def archive_backup_job(
+    job_id: int, request: Request, user: dict[str, Any] = Depends(require_super_admin),
+) -> BackupJobResponse:
+    return await _set_archived(job_id, True, request, user)
+
+
+@router.post(
+    "/api/backup-jobs/{job_id}/restore",
+    response_model=BackupJobResponse,
+    summary="Restore an archived backup job",
+    description="Shows the job again. It's monitored if it was when it was archived.",
+)
+async def restore_backup_job(
+    job_id: int, request: Request, user: dict[str, Any] = Depends(require_super_admin),
+) -> BackupJobResponse:
+    return await _set_archived(job_id, False, request, user)
+
+
 @router.delete(
     "/api/backup-jobs/{job_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={409: {"description": "The RMM agent still finds this job on its server. Disable it instead."}},
+    summary="Delete a backup job and its history",
+    description="A job the RMM agent still finds on its server is added again, as a new job, by the next check.",
 )
 async def delete_backup_job(
     job_id: int,
@@ -245,10 +284,7 @@ async def delete_backup_job(
     user: dict[str, Any] = Depends(require_super_admin),
 ) -> None:
     existing = await backup_jobs_service.get_job(job_id)
-    try:
-        await backup_jobs_service.delete_job(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await backup_jobs_service.delete_job(job_id)
     if existing:
         await audit_service.record_delete(
             action="backup.job.delete", request=request, user_id=int(user["id"]),
