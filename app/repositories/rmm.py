@@ -577,6 +577,16 @@ async def list_company_agents(company_id: int) -> list[dict[str, Any]]:
     return [dict(row) for row in rows or []]
 
 
+async def agent_systems(company_id: int | None) -> dict[int, str]:
+    """Each agent's ``os``, retired agents included, for one company or all."""
+
+    if company_id is None:
+        rows = await db.fetch_all("SELECT id, os FROM rmm_agents")
+    else:
+        rows = await db.fetch_all("SELECT id, os FROM rmm_agents WHERE company_id = %s", (company_id,))
+    return {int(row["id"]): str(row.get("os") or "") for row in rows or []}
+
+
 async def list_script_targets(company_id: int) -> list[dict[str, Any]]:
     """Installed agents plus assets waiting for their first active agent."""
     targets = await list_company_agents(company_id)

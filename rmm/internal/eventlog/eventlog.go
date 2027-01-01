@@ -1,7 +1,10 @@
-// Package eventlog sends Windows event logs to MyPortal.
+// Package eventlog sends Windows event logs, and Linux and macOS log files and
+// the Linux system journal, to MyPortal.
 //
-// MyPortal says which logs to collect (Application and System, plus any
-// extra logs chosen for the company or device). For each log the agent keeps
+// MyPortal says which logs to collect. This file and the *_windows files read
+// Windows event logs; files.go, journal.go and parse.go read the others.
+//
+// For each Windows log the agent keeps
 // the last record ID it sent in eventlog-cursors.json in its state folder, so
 // it carries on where it left off after a restart. A log never sent before
 // starts from the last InitialLookbackHours. When a log is cleared its record
@@ -79,7 +82,7 @@ func (c Cursors) Save(path string) error {
 // Collector sends new entries from each log.
 type Collector struct {
 	Source  Source
-	Send    func(ctx context.Context, entries []client.EventLogEntry) error
+	Send    SendFunc
 	Cursors Cursors
 	Path    string
 	Now     func() time.Time

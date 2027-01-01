@@ -8,9 +8,9 @@
   when a device's RMM agent first enrols (:mod:`app.services.rmm_automation`)
 * ``GET /rmm/remote-control`` RustDesk and MeshCentral, switched on per session
   by an activation script (:mod:`app.services.rmm_remote_control`)
-* ``GET /rmm/event-logs`` Windows event logs agents send to the separate event
-  log database, and the extra logs collected per company and device
-  (:mod:`app.services.rmm_event_logs`)
+* ``GET /rmm/event-logs`` Windows event logs, and Linux and macOS log files, agents
+  send to the separate event log database, and the extra logs collected per
+  company and device (:mod:`app.services.rmm_event_logs`)
 * ``GET /rmm/event-logs/rules`` rules that drop incoming event log entries or
   run an RMM script on the device that sent them
   (:mod:`app.services.rmm_event_log_rules`)
@@ -174,7 +174,7 @@ rmm_automation.register_package_steps(validate=rmm_software_updates.package_ids,
 
 PACK = FeaturePack(
     slug="rmm",
-    version="1.64.0",
+    version="1.65.0",
     routers=(router, automation_router, remote_control_router, agent_deploy_router, event_log_router,
              event_log_rule_router, inventory_router, check_router, finding_router, patch_router,
              windows_update_router, result_rule_router, printer_router, maintenance_router,

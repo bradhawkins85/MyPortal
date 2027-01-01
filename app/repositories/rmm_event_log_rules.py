@@ -13,7 +13,7 @@ _SELECT = (
     "r.entries_encrypted, r.inputs_json, r.timeout_seconds, r.cooldown_minutes, r.is_enabled, r.match_count, "
     "r.last_matched_at, r.last_run_summary, r.created_by_user_id, r.updated_by_user_id, r.created_at, "
     "r.updated_at, r.schedule_mode, r.delay_minutes, r.run_time, r.schedule_timezone, r.actions_json, "
-    "s.name AS script_name, s.path AS script_path, s.is_active AS script_active, "
+    "r.platforms, s.name AS script_name, s.path AS script_path, s.is_active AS script_active, "
     "a.name AS asset_name, c.name AS company_name "
     "FROM rmm_event_log_rules r "
     "LEFT JOIN rmm_scripts s ON s.id = r.script_id "
@@ -46,6 +46,7 @@ def _rule_row(row: dict[str, Any] | None, *, with_secrets: bool = False) -> dict
     raw_rules = rule.pop("target_rules_json", None)
     rule["target_rules"] = None if raw_rules is None else (_decode_json(raw_rules, {}) or {})
     rule["is_enabled"] = bool(rule.get("is_enabled"))
+    rule["platforms"] = [name for name in str(rule.get("platforms") or "windows").split(",") if name]
     # The ordered actions (app.services.rmm_action_steps); None keeps the older single action.
     raw_actions = rule.pop("actions_json", None)
     actions = None if raw_actions is None else _decode_json(raw_actions, [])
@@ -105,14 +106,15 @@ async def create_rule(values: dict[str, Any]) -> int:
     return await db.execute_returning_lastrowid(
         "INSERT INTO rmm_event_log_rules (name, company_id, asset_id, action, target_rules_json, conditions_json, script_id, "
         "entries_encrypted, inputs_json, timeout_seconds, cooldown_minutes, is_enabled, schedule_mode, delay_minutes, "
-        "run_time, schedule_timezone, actions_json, created_by_user_id, updated_by_user_id, created_at, updated_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "run_time, schedule_timezone, actions_json, platforms, created_by_user_id, updated_by_user_id, created_at, updated_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             values["name"], values["company_id"], values["asset_id"], values["action"],
             json.dumps(values["target_rules"]) if values.get("target_rules") is not None else None,
             json.dumps(values["conditions"]), values["script_id"], values["entries_encrypted"],
             json.dumps(values["inputs"]), values["timeout_seconds"], values["cooldown_minutes"],
-            1 if values["is_enabled"] else 0, *_schedule_values(values), values["user_id"], values["user_id"], now, now,
+            1 if values["is_enabled"] else 0, *_schedule_values(values), ",".join(values["platforms"]),
+            values["user_id"], values["user_id"], now, now,
         ),
     )
 
@@ -122,13 +124,14 @@ async def update_rule(rule_id: int, values: dict[str, Any]) -> None:
         "UPDATE rmm_event_log_rules SET name = %s, company_id = %s, asset_id = %s, action = %s, "
         "target_rules_json = %s, conditions_json = %s, script_id = %s, entries_encrypted = %s, inputs_json = %s, timeout_seconds = %s, "
         "cooldown_minutes = %s, is_enabled = %s, schedule_mode = %s, delay_minutes = %s, run_time = %s, "
-        "schedule_timezone = %s, actions_json = %s, updated_by_user_id = %s, updated_at = %s WHERE id = %s",
+        "schedule_timezone = %s, actions_json = %s, platforms = %s, updated_by_user_id = %s, updated_at = %s WHERE id = %s",
         (
             values["name"], values["company_id"], values["asset_id"], values["action"],
             json.dumps(values["target_rules"]) if values.get("target_rules") is not None else None,
             json.dumps(values["conditions"]), values["script_id"], values["entries_encrypted"],
             json.dumps(values["inputs"]), values["timeout_seconds"], values["cooldown_minutes"],
-            1 if values["is_enabled"] else 0, *_schedule_values(values), values["user_id"], _utcnow(), rule_id,
+            1 if values["is_enabled"] else 0, *_schedule_values(values), ",".join(values["platforms"]),
+            values["user_id"], _utcnow(), rule_id,
         ),
     )
 

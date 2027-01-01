@@ -152,8 +152,8 @@
           ("machine-stats", "machine-stats", "Machine stats", "", rmm and rmm.checks),
           ("power", "power-history", "Power & sign-ins", "", power_history),
           ("power-alert", "power-on-alert", "Power-on alert", "On" if power_alert and power_alert.mode != "off" else "", power_alert),
-          ("event-logs", "event-logs", "Event logs", "", rmm and rmm.event_logs),
-          ("event-log-rules", "event-log-rules", "Event log automations", rmm.event_logs.rules | length if rmm and rmm.event_logs else "", rmm and rmm.event_logs),
+          ("event-logs", "event-logs", "Event logs" if not rmm or not rmm.event_logs or rmm.event_logs.is_windows else "Logs", "", rmm and rmm.event_logs),
+          ("event-log-rules", "event-log-rules", "Event log automations" if not rmm or not rmm.event_logs or rmm.event_logs.is_windows else "Log automations", rmm.event_logs.rules | length if rmm and rmm.event_logs else "", rmm and rmm.event_logs),
           ("health-check", "health-check", "Health check", "", health_check),
           ("minidumps", "minidumps", "Minidumps", minidumps.count or "" if minidumps else "", minidumps),
           ("photos", "asset-photos", "Photos", asset_photos | length, can_view_asset_photos),
@@ -396,8 +396,8 @@
   {% if power_alert %}{% include "assets/_power_on_alert.html" %}{% endif %}
   {% if rmm and rmm.event_logs %}{% set elog = rmm.event_logs %}{% set LEVEL_STATUS = {"Critical": "error", "Error": "error", "Warning": "warning", "Information": "info", "Verbose": "neutral"} %}<section class="card card--panel ce-section" id="event-logs" data-asset-edit-section="event-logs" aria-labelledby="asset-event-logs-heading">
     <header class="ce-section__header"><div class="ce-section__heading">
-      <h2 class="card__title" id="asset-event-logs-heading">Event logs</h2>
-      <p class="card__subtitle">{{ "Up to 100 entries matching the filters" if rmm.event_logs.filtered else "The latest 25 entries this device sent" }}, newest first. <a href="/rmm/event-logs?asset_id={{ asset.id }}">Open in Event logs</a> for more.</p>
+      <h2 class="card__title" id="asset-event-logs-heading">{{ "Event logs" if elog.is_windows else "Logs" }}</h2>
+      <p class="card__subtitle">{{ "Up to 100 entries matching the filters" if rmm.event_logs.filtered else "The latest 25 entries this device sent" }}, newest first.{% if not elog.is_windows %} Each entry is a line from one of this {{ elog.platform_label }} device's log files{% if elog.platform == "linux" %} or its system journal{% endif %}.{% endif %} <a href="/rmm/event-logs?asset_id={{ asset.id }}">Open in Event logs</a> for more.</p>
     </div></header>
     <div class="ce-section__body">
       {% set ef = elog.filters %}
@@ -417,10 +417,12 @@
               {% for value, label in elog.level_filters %}<option value="{{ value }}" {% if ef.level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
           </div>
+          {% if elog.is_windows %}
           <div class="form-field">
             <label class="form-label" for="asset-el-event-id">Event ID</label>
             <input class="form-input" id="asset-el-event-id" name="el_event_id" type="number" min="0" value="{{ ef.event_id }}">
           </div>
+          {% endif %}
           <div class="form-field">
             <label class="form-label" for="asset-el-source">Source contains</label>
             <input class="form-input" id="asset-el-source" name="el_source" maxlength="255" value="{{ ef.source }}">
@@ -450,7 +452,7 @@
       {% elif elog.entries %}
       <div class="table-wrapper"><table class="table">
         <caption class="visually-hidden">Latest event log entries from this device</caption>
-        <thead><tr><th scope="col">Time</th><th scope="col">Log</th><th scope="col">Level</th><th scope="col">Source</th><th scope="col">Event ID</th><th scope="col">Message</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Log</th><th scope="col">Level</th><th scope="col">Source</th>{% if elog.is_windows %}<th scope="col">Event ID</th>{% endif %}<th scope="col">Message</th></tr></thead>
         <tbody>
           {% for entry in elog.entries %}
           <tr>
@@ -458,22 +460,22 @@
             <td data-label="Log">{{ entry.log_name }}</td>
             <td data-label="Level"><span class="status status--{{ LEVEL_STATUS.get(entry.level_label, 'neutral') }}">{{ entry.level_label }}</span></td>
             <td data-label="Source">{{ entry.provider or "–" }}</td>
-            <td data-label="Event ID"><code>{{ entry.event_id }}</code></td>
+            {% if elog.is_windows %}<td data-label="Event ID"><code>{{ entry.event_id }}</code></td>{% endif %}
             <td data-label="Message">{% set message = entry.message or "" %}{% set first_line = message.strip().split("\n")[0] %}{% if message.strip() != first_line %}<details><summary>{{ first_line | truncate(160) }}</summary><pre class="rmm-event-log__message">{{ message }}</pre></details>{% else %}{{ first_line or "–" }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table></div>
       {% else %}
-      <p class="text-muted">{{ "No entries match these filters." if elog.filtered else "This device has not sent any event log entries yet." }}</p>
+      <p class="text-muted">{{ "No entries match these filters." if elog.filtered else "This device has not sent any event log entries yet." if elog.is_windows else "This device has not sent any log entries yet. It needs the latest RMM agent, and sends new lines from the moment it starts." }}</p>
       {% endif %}
       <form method="post" action="/rmm/event-logs/assets/{{ asset.id }}" class="form">
         {% include "partials/csrf.html" %}
         <input type="hidden" name="return_to" value="asset">
         <div class="form-field">
-          <label class="form-label" for="asset-event-log-extra">Extra logs for this device <span class="text-muted">one per line</span></label>
-          <textarea class="form-input" id="asset-event-log-extra" name="extra_logs" rows="3" {% if not elog.can_edit %}readonly{% endif %}>{{ elog.extra_logs | join("\n") }}</textarea>
-          <p class="form-help">Always collected: {{ (elog.default_logs + elog.company_logs) | join(", ") }}. Use the log's full name from Event Viewer, such as <code>Microsoft-Windows-PowerShell/Operational</code>.</p>
+          <label class="form-label" for="asset-event-log-extra">Extra {{ "logs" if elog.is_windows else "log files" }} for this device <span class="text-muted">one per line</span></label>
+          <textarea class="form-input" id="asset-event-log-extra" name="{{ elog.extras_field }}" rows="3" {% if not elog.can_edit %}readonly{% endif %}>{{ elog.extra_logs | join("\n") }}</textarea>
+          <p class="form-help">{% if elog.is_windows %}Always collected: {{ (elog.default_logs + elog.company_logs) | join(", ") }}. Use the log's full name from Event Viewer, such as <code>Microsoft-Windows-PowerShell/Operational</code>.{% else %}Always collected when the device has them: {{ (elog.default_logs + elog.company_logs) | join(", ") or "none" }}. Use the file's full path, such as <code>/var/log/nginx/error.log</code>; <code>*</code> matches any part of the file name.{% endif %}</p>
         </div>
         {% if elog.max_level_choices %}
         <div class="form-field">
@@ -482,7 +484,7 @@
             <option value="">{{ "Company" if elog.company_max_level else "Default" }}: {{ elog.level_labels[elog.inherited_max_level] }}</option>
             {% for value, label in elog.max_level_choices %}<option value="{{ value }}" {% if elog.max_level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
-          <p class="form-help">Less severe events are not sent or stored. "Log always" events, such as Security audits, are always kept.</p>
+          <p class="form-help">{% if elog.is_windows %}Less severe events are not sent or stored. "Log always" events, such as Security audits, are always kept.{% else %}Less severe lines are not sent or stored. The agent works out a log file line's level from its text, such as "error" or "WARNING"; lines without one count as information.{% endif %}</p>
         </div>
         {% endif %}
         {% if elog.can_edit %}<div class="form-actions"><button class="button button--primary button--small" type="submit">Save logs</button></div>{% endif %}
@@ -493,8 +495,8 @@
   <section class="card card--panel ce-section" id="event-log-rules" data-asset-edit-section="event-log-rules" aria-labelledby="asset-event-log-rules-heading">
     <header class="ce-section__header">
       <div class="ce-section__heading">
-        <h2 class="card__title" id="asset-event-log-rules-heading">Event log automations</h2>
-        <p class="card__subtitle">Event log rules that apply to this device: its own, its company's and those for every company. <a href="/rmm/event-logs/rules">All rules</a></p>
+        <h2 class="card__title" id="asset-event-log-rules-heading">{{ "Event log automations" if elog.is_windows else "Log automations" }}</h2>
+        <p class="card__subtitle">{{ "Event log rules" if elog.is_windows else elog.platform_label ~ " log rules" }} that apply to this device: its own, its company's and those for every company. <a href="/rmm/event-logs/rules">All rules</a></p>
       </div>
       {% if elog.can_edit %}<a class="button button--primary button--small" href="/rmm/event-logs/rules?new=1&amp;asset_id={{ asset.id }}#rmm-event-log-rule-form">Add a rule for this device</a>{% endif %}
     </header>
@@ -517,7 +519,7 @@
         </tbody>
       </table></div>
       {% else %}
-      <p class="text-muted">No event log rules apply to this device.</p>
+      <p class="text-muted">No {{ "event log" if elog.is_windows else "log" }} rules apply to this device.</p>
       {% endif %}
     </div>
   </section>{% endif %}

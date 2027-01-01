@@ -2,7 +2,8 @@
 
 Windows devices with the [RMM agent](RMM%20Scripts.md) send their Windows event logs to MyPortal.
 Every device sends the logs in `EVENT_LOG_DEFAULT_LOGS` (**Application** and **System** unless you
-change it); technicians can add more logs for a whole company or for one device. Browse them from **Event logs** in the main menu
+change it); technicians can add more logs for a whole company or for one device. Linux and macOS
+devices send [log files](#linux-and-macos-logs) instead. Browse them from **Event logs** in the main menu
 (`/rmm/event-logs`), filtered by device, log, level, event ID, source, message text and
 date range (UTC days), or on an asset's page under **Event logs**. [Event log rules](#event-log-rules)
 drop events you do not want to keep, or take actions in order when an event arrives: create a ticket, run scripts or schedule them.
@@ -24,6 +25,8 @@ and restart MyPortal:
 | `EVENT_LOG_DB_NAME` | empty | Database name (letters, digits, `_` and `$`) |
 | `EVENT_LOG_DB_BACKUP` | `false` | `true` also backs up the event log database (see [Backups](Backups.md)) |
 | `EVENT_LOG_DEFAULT_LOGS` | `Application;System` | Logs every device sends, separated by `;` or `,`, for example `Application;System;Security`. Empty uses Application and System; invalid names are skipped and logged (at most 25) |
+| `EVENT_LOG_DEFAULT_LOGS_LINUX` | see [below](#linux-and-macos-logs) | Log files every Linux device sends, separated by `;` or `,` (at most 25). Empty uses the built-in list; `none` sends nothing by default |
+| `EVENT_LOG_DEFAULT_LOGS_MACOS` | see [below](#linux-and-macos-logs) | The same for macOS devices |
 | `EVENT_LOG_RETENTION_DAYS` | `30` | Days of entries to keep; a daily job (03:30) deletes older ones. `0` keeps everything |
 | `EVENT_LOG_MIN_LEVEL` | `verbose` | Least severe level agents send: `critical`, `error`, `warning`, `information` or `verbose` (everything). Companies and devices can choose their own (see [Keeping storage small](#keeping-storage-small)) |
 | `EVENT_LOG_REPEAT_WINDOW_MINUTES` | `60` | An event a device repeats within this many minutes of its first occurrence is stored once with a count. `0` stores every occurrence |
@@ -50,10 +53,12 @@ On Docker, run these in the bundled database with `myportal-docker` (or point
 
 On the Event logs page, **Logs collected** lists extra logs, one per line:
 
-- **Extra logs for every device** in the company you are working in.
-- **Extra logs for this device**, beside each device with the RMM agent.
+- **Extra event logs for every Windows device** and **Extra log files for every Linux and macOS
+  device** in the company you are working in.
+- **Extra logs for this device**, beside each device with the RMM agent: event logs for a Windows
+  device, log files for the others.
 
-A device collects the default logs (`EVENT_LOG_DEFAULT_LOGS`), then its company's extra logs,
+A Windows device collects the default logs (`EVENT_LOG_DEFAULT_LOGS`), then its company's extra logs,
 then its own. Save a changed `EVENT_LOG_DEFAULT_LOGS` in `/etc/myportal.env` and the running
 portal loads it within about 10 seconds, without a restart (see
 [Changing settings without a restart](../getting-started/Configuration.md#changing-settings-without-a-restart));
@@ -62,6 +67,41 @@ Each new log starts from the last 24 hours. Use the
 log's full name as shown in Event Viewer → the log's **Properties** → **Full Name**, for example
 `Security`, `Windows PowerShell` or `Microsoft-Windows-PowerShell/Operational`. Changing the logs
 needs write access to Scripts (`menu.rmm_scripts`).
+
+## Linux and macOS logs
+
+Linux and macOS devices need an RMM agent from January 2027 or later; older ones send nothing. They send new lines from:
+
+- **Linux** (`EVENT_LOG_DEFAULT_LOGS_LINUX`): the system journal, `syslog`, `messages`, `auth.log`,
+  `secure`, `cron`, `apt/history.log`, `unattended-upgrades`, `dnf.rpm.log`, `yum.log`,
+  `zypp/history`, `pacman.log` and `fail2ban.log`, all under `/var/log`.
+- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): `system.log`, `install.log`, `wifi.log`,
+  `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under `/var/log`. Apple's unified log is
+  not collected: it is too noisy to store.
+
+A device skips the files it does not have, without an error, so one list suits every distribution.
+
+`auth.log` and `secure` record sign-ins and `sudo` commands, including user names. Leave them out of
+`EVENT_LOG_DEFAULT_LOGS_LINUX` if you do not want to store those.
+
+**Adding files.** Use the full path, such as `/var/log/nginx/error.log`. `*` stands for any part of
+the file name, so `/var/log/nginx/*.log` collects every log in that folder (up to 50 files) except
+rotated ones such as `error.log.1`. Compressed and binary files, and anything under `/proc`, `/sys` or
+`/dev`, are never collected.
+
+**The journal.** `journal` in the Linux list is the systemd journal. Many distributions, such as
+Debian 12 and Fedora, write no syslog files and keep everything there. The agent reads it only on
+devices where neither `/var/log/syslog` nor `/var/log/messages` has been written in the last week,
+so nothing is stored twice.
+
+**What an entry holds.** The log is the file's path (or `journal`), the source is the program that
+wrote the line, such as `sshd`, or else the file's name, and there is no event ID. Indented lines, such
+as a stack trace, join the line before them. Journal entries have their own level. For files the agent
+works it out from the line: a level written as one (`ERROR`, `[warn]`, `level=info`), else words such as
+*failed*, *error* or *warning*. Lines that give no hint count as *Information*.
+
+Collection starts with lines written after the agent first sees a log. The agent keeps its place in
+`logfile-cursors.json`, carries on after restarts and time offline, and follows log rotation.
 
 ## Keeping storage small
 
@@ -90,6 +130,9 @@ the new columns to an existing database on startup).
 
 Each device's page (`/assets/{id}`) has two sections for technicians with Scripts access:
 
+On Linux and macOS devices they are named **Logs** and **Log automations**, and show only that
+system's logs and rules.
+
 - **Event logs**: the latest 25 entries from the device, filters for log, level, event ID,
   source, message text and a date range (up to 100 matching entries), a link to the Event logs
   page, and the device's extra logs and levels kept.
@@ -102,6 +145,8 @@ Open **Event log rules** from the Event logs page (`/rmm/event-logs/rules`). A r
 
 - **Applies to**: one device, every device in the company you are working in, or every company
   (super admins only).
+- **Works on**: Windows, Linux, macOS or any mix of them. A rule for one device always works on that
+  device's system. Rules made before Linux and macOS logs were collected work on Windows only.
 - **Which of those devices**: all devices in the scope, or devices that match the same
   nested AND/OR rules, fields and operators as Checks. **Preview matching devices** shows
   current matches. Device conditions narrow the scope; event conditions still apply.
@@ -110,6 +155,8 @@ Open **Event log rules** from the Event logs page (`/rmm/event-logs/rules`). A r
   *is one of* / *is not one of* (comma separated), *contains*, *does not contain* or *starts
   with*. Event ID takes *is*, *is not*, *is one of* and *is not one of*; Level takes *is*, *is
   not* and *is at least* (that level or more severe). A rule needs at least one condition.
+  Linux and macOS logs have no event ID. For failed sign-ins on a Linux device, for example, use
+  Source *is* `sshd` and Message *contains* `Failed password`.
 - **Then**: either drop the event, or store it and take actions.
   - **Drop the event**: matching events are not stored and no actions run. Drop rules are
     checked first, so a dropped event never starts another rule's actions.
@@ -167,7 +214,8 @@ hours. When a log is cleared on the device the agent notices and starts that log
 
 The agent reads logs with Windows' `wevtutil`, which gives each entry its message as Event Viewer
 shows it. Logs that do not exist on a device are reported once in the agent's log and skipped.
-macOS and Linux agents do not send event logs.
+Linux and macOS agents read files and the journal instead (see
+[Linux and macOS logs](#linux-and-macos-logs)).
 
 ## AI troubleshooter
 

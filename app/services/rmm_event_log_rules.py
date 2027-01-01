@@ -1,7 +1,8 @@
 """Event log rules: drop incoming event log entries, or act when one arrives.
 
 A rule applies to every company (super admins only), one company, or one
-device. Its conditions compare an entry's fields (:data:`FIELDS`); every
+device, on the systems in its ``platforms`` (:func:`covers`): Windows event logs,
+or the log files and journal Linux and macOS agents send. Its conditions compare an entry's fields (:data:`FIELDS`); every
 condition must match. A rule either drops the events it matches or takes its
 actions in the order they are listed (:mod:`app.services.rmm_action_steps`),
 in any combination. When an agent sends a batch (:func:`apply`):
@@ -44,6 +45,7 @@ from app.repositories import rmm_event_logs as event_log_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import rmm_action_steps, rmm_actions, rmm_device_targeting
 from app.services.rmm_action_steps import scheduled_time
+from app.services.rmm_script_platforms import normalise_platform
 
 RUN_SOURCE = "event_log"
 ACTIONS = {
@@ -52,6 +54,11 @@ ACTIONS = {
     "schedule_script": "Schedule a script",
     "create_ticket": "Create a ticket",
 }
+# The systems a rule can work on, by the agent's ``os``.
+PLATFORMS = {"windows": "Windows", "linux": "Linux", "darwin": "macOS"}
+# The name Linux agents send the system journal under; every other Linux or
+# macOS log is a file's absolute path.
+JOURNAL = "journal"
 SCRIPT_ACTIONS = ("run_script", "schedule_script")
 # What a rule that does not drop events can do, as listed actions in order.
 ACTION_TYPES = ("create_ticket", "run_script", "schedule_script")
@@ -111,6 +118,49 @@ class RuleError(ValueError):
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# --------------------------------------------------------------------------- #
+# Platforms
+# --------------------------------------------------------------------------- #
+
+
+def platform_of(device: Mapping[str, Any] | None) -> str:
+    """The system an agent runs on, from its ``os``; Windows when it does not say."""
+
+    name = normalise_platform((device or {}).get("os"))
+    return name if name in PLATFORMS else "windows"
+
+
+def is_file_log(log_name: Any) -> bool:
+    """Whether a log comes from a Linux or macOS device (a file or the journal)."""
+
+    name = str(log_name or "")
+    return name.startswith("/") or name == JOURNAL
+
+
+def rule_platforms(rule: Mapping[str, Any]) -> list[str]:
+    chosen = rule.get("platforms")
+    return [name for name in PLATFORMS if name in (chosen if chosen is not None else ("windows",))]
+
+
+def covers(rule: Mapping[str, Any], platform: str) -> bool:
+    return platform in rule_platforms(rule)
+
+
+def describe_platforms(rule: Mapping[str, Any]) -> str:
+    return ", ".join(PLATFORMS[name] for name in rule_platforms(rule))
+
+
+def _posted_platforms(form: Mapping[str, Any], existing: Mapping[str, Any] | None) -> list[str]:
+    """The ticked systems. A form without the choice keeps the rule's own."""
+
+    getlist = getattr(form, "getlist", None)
+    posted = getlist("platform") if getlist else form.get("platform")
+    if not posted and not form.get("platform_choice"):
+        return rule_platforms(existing or {})
+    posted = [posted] if isinstance(posted, str) else list(posted or [])
+    return [name for name in PLATFORMS if name in posted]
 
 
 # --------------------------------------------------------------------------- #
@@ -268,6 +318,15 @@ async def save_rule(
             errors["asset_id"] = "Choose a device in this company."
     elif scope != "company":
         errors["scope"] = "Choose who the rule applies to."
+    platforms = _posted_platforms(form, existing)
+    if asset_id is not None and "asset_id" not in errors:
+        # A rule for one device works on that device's system.
+        agent = await rmm_repo.get_asset_agent(asset_id)
+        platforms = [platform_of(agent)] if agent else platforms
+    if not platforms:
+        errors["platforms"] = "Choose at least one system the rule works on."
+    elif "windows" not in platforms and any(item.get("field") == "event_id" for item in conditions):
+        errors["conditions"] = "Linux and macOS logs have no event IDs. Use the message, source, log or level instead."
     target_mode = str(form.get("target_mode") or "all")
     if target_mode not in {"all", "rules"}:
         errors["target_mode"] = "Choose all devices in scope or device rules."
@@ -294,6 +353,7 @@ async def save_rule(
         "asset_id": asset_id,
         "action": legacy["action"],
         "conditions": conditions,
+        "platforms": platforms,
         "target_rules": target_rules,
         "script_id": legacy["script_id"],
         "entries_encrypted": legacy["entries_encrypted"],
@@ -482,7 +542,8 @@ async def _act(rule: Mapping[str, Any], agent: Mapping[str, Any], matched: list[
                 if run_id is not None:
                     last_run_id = run_id
                     stats["runs"] += 1
-                    text += f" (event {entry.get('event_id')} in {entry.get('log_name')})."
+                    text += (f" (from {entry.get('log_name')})." if is_file_log(entry.get("log_name"))
+                             else f" (event {entry.get('event_id')} in {entry.get('log_name')}).")
                     log_info("RMM event log rule matched", rule_id=rule_id, agent_id=agent_id, run_id=run_id,
                              action_key=step["key"])
                 done.append(text)
@@ -514,6 +575,8 @@ async def run_due_scheduled(now: datetime | None = None) -> int:
             if (not rule or not rule.get("is_enabled") or rule.get("action") == "drop" or not step
                     or step["type"] != "schedule_script" or not agent):
                 continue  # turned off, changed or removed since it was scheduled
+            if not covers(rule, platform_of(agent)):
+                continue
             if rule.get("company_id") is not None and rule["company_id"] != agent.get("company_id"):
                 continue
             if rule.get("asset_id") is not None and rule["asset_id"] != agent.get("asset_id"):
@@ -557,6 +620,8 @@ async def apply(agent: Mapping[str, Any], entries: list[dict[str, Any]]) -> tupl
         enabled_only=True,
         with_secrets=True,
     )
+    platform = platform_of(agent)
+    rules = [rule for rule in rules if covers(rule, platform)]
     if not rules:
         return entries, stats
     if any(rule.get("target_rules") is not None for rule in rules):
@@ -622,6 +687,16 @@ def _event_id_prefilter(rule: Mapping[str, Any]) -> list[int] | None:
     return None
 
 
+def _stored_on(platforms: list[str], row: Mapping[str, Any], systems: Mapping[int, str]) -> bool:
+    """Whether a stored entry came from one of ``platforms``. An entry whose agent
+    is gone is told apart by its log; a file could then be from Linux or macOS."""
+
+    if not is_file_log(row.get("log_name")):
+        return "windows" in platforms
+    system = systems.get(int(row.get("agent_id") or 0))
+    return system in platforms if system else {"linux", "darwin"} <= set(platforms)
+
+
 async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
     """Count, or delete, the stored events a drop rule matches in its scope."""
 
@@ -641,6 +716,11 @@ async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
         if not allowed_agents:
             return 0
     event_ids = _event_id_prefilter(rule)
+    platforms = rule_platforms(rule)
+    # Only needed to tell Linux and macOS files apart.
+    systems = {} if platforms == ["windows"] else {
+        agent_id: platform_of({"os": name}) for agent_id, name in (await rmm_repo.agent_systems(company_id)).items()
+    }
     matched = 0
     after_id = 0
     while True:
@@ -650,7 +730,8 @@ async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
         if not rows:
             break
         after_id = int(rows[-1]["id"])
-        hits = [row for row in rows if (allowed_agents is None or row.get("agent_id") in allowed_agents) and rule_matches(rule, row)]
+        hits = [row for row in rows if (allowed_agents is None or row.get("agent_id") in allowed_agents)
+                and _stored_on(platforms, row, systems) and rule_matches(rule, row)]
         ids = [int(row["id"]) for row in hits]
         # An entry can stand for several repeats of its event.
         matched += sum(int(row.get("repeat_count") or 1) for row in hits)

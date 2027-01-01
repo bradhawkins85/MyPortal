@@ -4,9 +4,10 @@ Technician side (company scoped, ``menu.rmm_scripts``; write access changes
 which logs are collected):
 
 * ``GET /rmm/event-logs`` the company's entries with filters, and the extra
-  logs collected for the company and each device
+  logs (Windows) and log files (Linux and macOS) collected for the company and
+  each device
 * ``POST /rmm/event-logs/company`` and ``/rmm/event-logs/assets/{id}`` save
-  extra logs (one per line) and the least severe level kept (``max_level``;
+  extra logs (``extra_logs``) and log files (``extra_files``), one per line, and the least severe level kept (``max_level``;
   blank uses the company's, then ``EVENT_LOG_MIN_LEVEL``)
 * ``GET /api/rmm/event-logs`` the same entries as JSON
 * each asset page's Event logs and Event log automations sections
@@ -43,6 +44,7 @@ from app.services import audit as audit_service
 from app.services import rmm_action_steps
 from app.services import rmm_event_log_rules as event_log_rules
 from app.services import rmm_event_logs as event_logs
+from app.services import tags as tags_service
 
 from .routes import _assets_routes, _context, _serialise, get_current_rmm_agent
 
@@ -57,7 +59,20 @@ LEVEL_FILTERS = (("", "Any level"), ("3", "Warning or worse"), ("2", "Error or w
 def _entry(row: dict[str, Any]) -> dict[str, Any]:
     entry = _serialise(row) or {}
     entry["level_label"] = event_logs.level_label(row.get("level"))
+    # Lines from Linux and macOS logs have no event ID.
+    entry["is_file_log"] = event_log_rules.is_file_log(row.get("log_name"))
     return entry
+
+
+_OS_TAG_PLATFORMS = {"os_linux": "linux", "os_macos": "darwin"}
+
+
+def asset_platform(agent: dict[str, Any] | None, asset: dict[str, Any] | None) -> str:
+    """The system an asset runs: its RMM agent's, else the one its OS name says."""
+
+    if agent and agent.get("os"):
+        return event_log_rules.platform_of(agent)
+    return _OS_TAG_PLATFORMS.get(tags_service.os_family((asset or {}).get("os_name")) or "", "windows")
 
 
 async def _filtered_entries(company_id: int, *, asset_id, log, level, event_id, q, limit, source=None,
@@ -151,6 +166,7 @@ def rule_summary(rule: dict[str, Any]) -> dict[str, Any]:
     return {
         **(_serialise(rule) or {}),
         "scope_label": scope,
+        "platforms_label": event_log_rules.describe_platforms(rule),
         "action_label": action,
         "action_steps": [rmm_action_steps.describe(step) for step in actions],
         "action_types": [step["type"] for step in actions],
@@ -159,8 +175,10 @@ def rule_summary(rule: dict[str, Any]) -> dict[str, Any]:
 
 
 async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: bool, is_super_admin: bool,
-                                  filters: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The asset page's Event logs and Event log automations sections."""
+                                  filters: dict[str, Any] | None = None,
+                                  platform: str = "windows") -> dict[str, Any]:
+    """The asset page's Event logs and Event log automations sections, with the
+    logs and rules for the asset's own system."""
 
     database = event_log_db.status()
     filters = filters or asset_filters({})
@@ -177,17 +195,26 @@ async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: b
     rules = [
         {**rule_summary(rule), "can_edit": can_edit and event_log_rules.can_edit(
             rule, company_id=company_id, is_super_admin=is_super_admin)}
-        for rule in await rmm_action_steps.with_script_names(await rules_repo.list_rules_for_device(company_id, asset_id))
+        for rule in await rmm_action_steps.with_script_names([
+            rule for rule in await rules_repo.list_rules_for_device(company_id, asset_id)
+            if event_log_rules.covers(rule, platform)
+        ])
     ]
     company_settings = await event_log_repo.get_settings(company_id=company_id)
-    company_logs = company_settings["extra_logs"]
+    extras = "extra_logs" if platform == "windows" else "extra_files"
+    company_logs = company_settings.get(extras) or []
     asset_settings = await event_log_repo.get_settings(asset_id=asset_id)
-    extra_logs = asset_settings["extra_logs"]
+    extra_logs = asset_settings.get(extras) or []
+    default_logs = event_logs.default_logs(platform)
     return {
         "database": {**database, "error": None},
         "entries": entries,
         "entries_unavailable": unavailable,
-        "default_logs": event_logs.default_logs(),
+        "platform": platform,
+        "platform_label": event_log_rules.PLATFORMS[platform],
+        "is_windows": platform == "windows",
+        "extras_field": extras,
+        "default_logs": default_logs,
         "company_logs": company_logs,
         "extra_logs": extra_logs,
         "rules": rules,
@@ -200,7 +227,7 @@ async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: b
                     "event_id": filters["event_id"] if filters["event_id"] is not None else ""},
         "filtered": filtered,
         "level_filters": LEVEL_FILTERS,
-        "log_choices": event_logs.merge_logs(event_logs.default_logs(), company_logs, extra_logs),
+        "log_choices": event_logs.merge_logs(default_logs, company_logs, extra_logs),
     }
 
 
@@ -227,6 +254,7 @@ async def event_logs_page(
     asset_settings = await event_log_repo.list_asset_settings(asset_ids)
     company_settings = await event_log_repo.get_settings(company_id=company_id)
     company_logs = company_settings["extra_logs"]
+    company_files = company_settings["extra_files"]
     entries = await _filtered_entries(
         company_id, asset_id=asset_id, log=log, level=level, event_id=event_id, q=q, limit=limit,
         source=source, date_from=date_from, date_to=date_to,
@@ -234,15 +262,26 @@ async def event_logs_page(
     devices = [
         {
             **_serialise(agent),
+            "platform": event_log_rules.platform_of(agent),
+            "platform_label": event_log_rules.PLATFORMS[event_log_rules.platform_of(agent)],
             "extra_logs": asset_settings.get(int(agent["asset_id"]), {}).get("extra_logs", [])
+            if agent.get("asset_id") else [],
+            "extra_files": asset_settings.get(int(agent["asset_id"]), {}).get("extra_files", [])
             if agent.get("asset_id") else [],
             "max_level": asset_settings.get(int(agent["asset_id"]), {}).get("max_level")
             if agent.get("asset_id") else None,
         }
         for agent in agents
     ]
+    # Offer only the logs of systems the company has; a company with no agents yet sees Windows'.
+    platforms = [name for name in event_log_rules.PLATFORMS
+                 if any(device["platform"] == name for device in devices)] or ["windows"]
+    file_platforms = [name for name in platforms if name != "windows"]
     log_choices = event_logs.merge_logs(
-        event_logs.default_logs(), company_logs, *(device["extra_logs"] for device in devices)
+        *((event_logs.default_logs(), company_logs, *(device["extra_logs"] for device in devices))
+          if "windows" in platforms else ()),
+        *(event_logs.default_logs(name) for name in file_platforms),
+        *((company_files, *(device["extra_files"] for device in devices)) if file_platforms else ()),
     )
     return await _assets_routes()._main()._render_template(
         "rmm/event_logs.html",
@@ -255,6 +294,10 @@ async def event_logs_page(
             "database": {**database, "error": database["error"] if user.get("is_super_admin") else None},
             "default_logs": event_logs.default_logs(),
             "company_logs": company_logs,
+            "company_files": company_files,
+            "default_files": {
+                event_log_rules.PLATFORMS[name]: event_logs.default_logs(name) for name in ("linux", "darwin")
+            },
             "devices": devices,
             "log_choices": log_choices,
             "level_filters": LEVEL_FILTERS,
@@ -290,11 +333,16 @@ async def _save(request: Request, *, asset_id: int | None = None):
     metadata: dict[str, Any] = {}
     try:
         # Check both before saving either.
-        logs = event_logs.parse_log_names(str(form.get("extra_logs") or ""))
+        # Forms send only the lists they show, so the other one is left as it is.
+        logs = event_logs.parse_log_names(str(form.get("extra_logs") or "")) if "extra_logs" in form else None
+        files = event_logs.parse_log_files(str(form.get("extra_files") or "")) if "extra_files" in form else None
         level_value = str(form.get("max_level") or "").strip()
         if "max_level" in form and level_value and event_logs.parse_max_level(level_value) is None:
             raise event_logs.EventLogSettingsError("Choose a level from the list.")
-        metadata["extra_logs"] = await event_logs.save_extra_logs(logs, **scope, user_id=user.get("id"))
+        if logs is not None:
+            metadata["extra_logs"] = await event_logs.save_extra_logs(logs, **scope, user_id=user.get("id"))
+        if files is not None:
+            metadata["extra_files"] = await event_logs.save_extra_files(files, **scope, user_id=user.get("id"))
         # Forms without the field leave the level as it is.
         if "max_level" in form:
             metadata["max_level"] = await event_logs.save_max_level(level_value, **scope, user_id=user.get("id"))

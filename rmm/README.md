@@ -140,6 +140,9 @@ On Windows it also sends event logs: it asks `GET /api/rmm/agent/event-logs/conf
 which logs to collect (Application and System, plus extras chosen per company
 or device), reads new entries with `wevtutil` and posts them to
 `/api/rmm/agent/event-logs`, remembering its place in `eventlog-cursors.json`.
+On Linux and macOS the same call names log files (and `journal`, the systemd journal);
+new lines are sent the same way, with the place kept in `logfile-cursors.json`. Files a
+device does not have are skipped.
 See `internal/eventlog` and `docs/wiki/administration/RMM Event Logs.md`.
 
 For checks it asks `GET /api/rmm/agent/checks/config` what to measure (CPU,

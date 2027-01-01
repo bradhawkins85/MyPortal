@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -101,19 +100,15 @@ func performFullCheckin(ctx context.Context, api *client.Client, r *runner.Runne
 			return api.SendInventory(ctx, inventory.Collect(ctx))
 		}},
 		{"Configured monitoring checks", func(ctx context.Context) error { return reportChecks(ctx, api) }},
-		{"Configured Windows event logs", func(ctx context.Context) error {
-			if !eventlog.Supported {
-				return nil
-			}
+		{"Configured logs", func(ctx context.Context) error {
 			cfg, err := api.EventLogConfig(ctx)
 			if err != nil || !cfg.Enabled {
 				return err
 			}
 			eventCollectionMu.Lock()
 			defer eventCollectionMu.Unlock()
-			path := filepath.Join(state.Dir(), "eventlog-cursors.json")
-			collector := &eventlog.Collector{Source: eventlog.NewSource(), Send: api.SendEventLogs,
-				Cursors: eventlog.LoadCursors(path), Path: path, MaxLevel: cfg.MaxLevel}
+			collector := eventlog.NewSyncer(state.Dir(), api.SendEventLogs)
+			collector.Reload(cfg.MaxLevel)
 			var failures []error
 			for _, name := range cfg.Logs {
 				err := collector.SyncLog(ctx, name, cfg.MaxBatch, time.Duration(cfg.InitialLookbackHours)*time.Hour)
