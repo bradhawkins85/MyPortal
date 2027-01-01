@@ -480,6 +480,7 @@ async def test_servers_are_checked_every_hour(portal):
 @pytest.mark.anyio
 @pytest.mark.parametrize("change,software,due", [
     ("os_version = 'Windows 11'", None, False), ("os_version = 'Windows 11'", "ShadowProtect SPX", True),
+    ("os_version = 'Windows 11'", "StorageCraft ImageManager", True),
     ("os_version = 'Windows 11'", "Veeam Agent for Microsoft Windows", True), ("os_version = 'Windows 11'", "Microsoft Edge", False),
     ("os = 'linux'", "Veeam Agent for Linux", False), ("status = 'revoked'", None, False), ("last_seen_utc = '2020-01-01'", None, False)])
 async def test_which_devices_are_checked(portal, change, software, due):

@@ -30,6 +30,9 @@ a failed verification, and changing anything in ImageManager.
   folder, uses the folder's name.
 * Disable, rename, tickets, the asset page and **No longer on this server** work as for other products.
 * If ImageManager can't be read, the asset page says why and no entry is marked failed.
+* If its service is stopped, its database no longer changes and would look healthy. The entries aren't updated, the asset
+  page says the service is stopped, and the usual ticket follows.
+* Waiting is counted from when the image was created, because `SyncTime` may be refreshed by the nightly run.
 
 ## Reading ImageManager
 
