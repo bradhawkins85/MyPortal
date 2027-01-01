@@ -779,12 +779,14 @@ async def delete_insurance_policy(policy_id: int) -> bool:
 
 
 async def list_backup_items(plan_id: int) -> list[dict[str, Any]]:
-    """Get all backup items for a plan."""
+    """Get a plan's backup items, without those of archived backup jobs."""
     query = """
         SELECT id, plan_id, backup_job_id, data_scope, frequency, medium, owner, steps,
                created_at, updated_at
         FROM bcp_backup_item
         WHERE plan_id = %s
+          AND NOT EXISTS (SELECT 1 FROM backup_jobs j
+                          WHERE j.id = bcp_backup_item.backup_job_id AND j.archived_at IS NOT NULL)
         ORDER BY data_scope, id
     """
     async with db.connection() as conn:

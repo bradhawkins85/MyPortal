@@ -29,6 +29,13 @@
         placeholder="Filter backups"
         data-table-filter="backup-register-table"
       />
+      <form method="get" action="/backups" class="page-header-toolbar__group">
+        <label class="page-header-toolbar__check" title="Also show archived jobs, which aren't monitored">
+          <input type="checkbox" name="historical" value="1" data-autosubmit{% if historical %} checked{% endif %} />
+          <span>Show historical</span>
+        </label>
+        <noscript><button type="submit" class="button button--ghost button--compact">Apply</button></noscript>
+      </form>
       {{ table_column_picker("backup-register", backup_columns) }}
       <span class="page-header-toolbar__info" data-table-info aria-live="polite">{{ rows | length }} backup{{ '' if rows | length == 1 else 's' }}</span>
     </div>
@@ -85,7 +92,9 @@
                 {% if row.found %}<div class="table__meta">{{ row.found.device }} · {{ row.found.product }}{% if row.found.note %} · {{ row.found.note }}{% endif %}{% if row.found.stored_on %} · Stored on {{ row.found.stored_on }}{% endif %}</div>{% endif %}
               </td>
               <td data-label="Tracking" data-column-key="tracking">
-                {% if row.kind == 'tracked' %}
+                {% if row.archived %}
+                  <span class="status status--neutral">Archived</span>
+                {% elif row.kind == 'tracked' %}
                   <span class="status status--{{ row.status_variant }}" title="Today's reported status">{{ (row.today_status or 'unknown') | title }}</span>
                   {% if not row.is_active %}<div class="table__meta">Tracking disabled</div>{% endif %}
                 {% else %}

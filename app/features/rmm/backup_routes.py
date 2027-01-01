@@ -45,6 +45,7 @@ class DeviceBackups(BaseModel):
     problems: list[str] = Field(description="Why the last check, or part of it, didn't work.")
     pending: bool = Field(description="True while a check is waiting for the device.")
     jobs: list[DeviceBackup]
+    archived: int = Field(default=0, description="How many of the device's jobs are archived, so not listed.")
 
 
 class BackupCheckQueued(BaseModel):

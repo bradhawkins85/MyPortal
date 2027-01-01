@@ -67,6 +67,8 @@ async def portal(sqlite_db, monkeypatch):
     sql = (ROOT / "migrations" / "699_backup_servers.sql").read_text()
     # SQLite can't add a column only if it's missing.
     await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql).replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN"))
+    sql = (ROOT / "migrations" / "702_backup_job_archive.sql").read_text()
+    await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql).replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN"))
     for module in (repo, jobs_repo, service):
         monkeypatch.setattr(module, "db", sqlite_db)
 
@@ -691,13 +693,14 @@ async def test_backup_history_page(portal, pages):
     html = (await handlers.admin_backup_jobs_page(request())).body.decode()
     [found] = [item for item in await jobs_repo.list_jobs() if item["source"]]
     assert "Veeam Backup &amp; Replication" in html and '<a href="/assets/10#backups">PC-01</a>' in html
-    # A job still on its server can be disabled, not deleted, and can replace the old one.
-    assert f"/admin/backup-jobs/{found['id']}/delete" not in html and f"/admin/backup-jobs/{plain['id']}/delete" in html
+    # Deleting a job still on its server says that it comes back. It can also replace the old one.
+    assert f"/admin/backup-jobs/{found['id']}/delete" in html and f"/admin/backup-jobs/{plain['id']}/delete" in html
+    assert html.count("the next check adds it again") == 1
     assert f"/admin/backup-jobs/{found['id']}/active" in html and html.count("data-backup-replace=") == 1
     assert "Old <script>" not in html
     await portal.report(products={"veeam": True})
     html = (await handlers.admin_backup_jobs_page(request())).body.decode()
-    assert "No longer on this server" in html and f"/admin/backup-jobs/{found['id']}/delete" in html
+    assert "No longer on this server" in html and "the next check adds it again" not in html
 
 
 @pytest.mark.anyio
@@ -705,7 +708,6 @@ async def test_disable_replace_and_delete_from_the_page(portal, pages):
     old = await backup_jobs.create_job(company_id=1, name="Veeam nightly")
     await portal.report(job("Backup Job 1", "veeam", ended=ago(portal, minutes=1)))
     [found] = [item for item in await jobs_repo.list_jobs() if item["source"]]
-    assert "Disable it instead" in flash(await handlers.admin_delete_backup_job(request(method="POST"), found["id"]))
     await handlers.admin_set_backup_job_active(request(method="POST", active="0"), found["id"])
     assert not (await jobs_repo.get_job(found["id"]))["is_active"]
     await handlers.admin_set_backup_job_active(request(method="POST", active="1"), found["id"])
@@ -753,6 +755,7 @@ async def test_backup_history_cannot_change_another_companys_job(portal, pages):
         await handlers.admin_update_backup_job(request(method="POST", name="Taken", company_id="1"), job_id),
         await handlers.admin_set_backup_job_active(request(method="POST", active="0"), job_id),
         await handlers.admin_regenerate_backup_job_token(request(method="POST"), job_id),
+        await handlers.admin_archive_backup_job(request(method="POST", archived="1"), job_id),
         await handlers.admin_replace_backup_job(request(method="POST", existing_id="1"), job_id),
         await handlers.admin_delete_backup_job(request(method="POST"), job_id),
     ):
@@ -786,6 +789,8 @@ async def test_only_super_admins_change_jobs(portal, pages):
     [found] = await jobs_repo.list_jobs()
     pages.admin = False
     for call in (handlers.admin_set_backup_job_active(request(method="POST", active="0"), found["id"]),
+                 handlers.admin_archive_backup_job(request(method="POST", archived="1"), found["id"]),
+                 handlers.admin_delete_backup_job(request(method="POST"), found["id"]),
                  handlers.admin_replace_backup_job(request(method="POST", existing_id="1"), found["id"]),
                  handlers.admin_save_backup_discovery(request(method="POST"))):
         assert (await call).headers["location"] == "/"
@@ -824,9 +829,6 @@ async def test_jobs_api(portal):
     listed = {item.name: item for item in await jobs_api.list_backup_jobs(company_id=None, include_inactive=True, _=user)}
     assert listed["Veeam nightly"].source is None and listed["SERVER01: Backup Job 1"].source.job_name == "Backup Job 1"
     found_id = listed["SERVER01: Backup Job 1"].id
-    with pytest.raises(HTTPException) as refused:
-        await jobs_api.delete_backup_job(found_id, request(method="DELETE"), user)
-    assert refused.value.status_code == 409
     replaced = await jobs_api.replace_backup_job(found_id, BackupJobReplace(existing_id=old["id"]), request(method="POST"), user)
     assert replaced.id == old["id"] and replaced.source
     settings = BackupDiscoverySettings(enabled=False, alert_no_success_days=4)

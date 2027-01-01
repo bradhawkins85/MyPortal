@@ -6,6 +6,15 @@
   <div class="header__title-content header__title-content--stacked">
     <span class="header__title-text">Backup Summary</span>
     <span class="header__title-meta">Today's backup status and the last {{ backup_history.dates | length }} days of history across all jobs.</span>
+    <form method="get" action="/admin/backup-summary" class="page-header-toolbar">
+      {% if is_super_admin and backup_company_filter %}<input type="hidden" name="company_id" value="{{ backup_company_filter }}" />{% endif %}
+      {% if backup_status_filter %}<input type="hidden" name="status_filter" value="{{ backup_status_filter }}" />{% endif %}
+      <label class="page-header-toolbar__check" title="Also show archived jobs, which aren't monitored">
+        <input type="checkbox" name="historical" value="1" data-autosubmit{% if backup_historical %} checked{% endif %} />
+        <span>Show historical</span>
+      </label>
+      <noscript><button type="submit" class="button button--ghost button--compact">Apply</button></noscript>
+    </form>
   </div>
 {% endblock %}
 
@@ -63,7 +72,7 @@
             {% for row in backup_history.rows %}
               <tr>
                 <td>
-                  <div><strong>{{ row.job.name }}</strong></div>
+                  <div><strong>{{ row.job.name }}</strong>{% if row.job.archived_at %} <span class="status status--neutral">Archived</span>{% endif %}</div>
                   <div class="table__meta">{{ backup_company_lookup.get(row.job.company_id, 'Company #' ~ row.job.company_id) }}</div>
                 </td>
                 {% for cell in row.events %}

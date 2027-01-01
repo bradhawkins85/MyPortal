@@ -59,6 +59,7 @@ async def list_jobs(
     *,
     company_id: int | None = None,
     include_inactive: bool = True,
+    include_archived: bool = False,
 ) -> list[dict[str, Any]]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -67,13 +68,15 @@ async def list_jobs(
         params.append(int(company_id))
     if not include_inactive:
         clauses.append("j.is_active = 1")
+    if not include_archived:
+        clauses.append("j.archived_at IS NULL")
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     rows = await db.fetch_all(
         f"""
         SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
                j.created_by, j.created_at, j.updated_at,
                j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
-               j.pass_protection,
+               j.pass_protection, j.archived_at,
                s.product AS source_product, s.job_name AS source_job_name,
                s.job_type AS source_job_type, s.agent_id AS source_agent_id,
                a.id AS source_asset_id,
@@ -102,7 +105,7 @@ async def get_job(job_id: int) -> dict[str, Any] | None:
         SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
                j.created_by, j.created_at, j.updated_at,
                j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
-               j.pass_protection,
+               j.pass_protection, j.archived_at,
                s.product AS source_product, s.job_name AS source_job_name,
                s.job_type AS source_job_type, s.agent_id AS source_agent_id,
                a.id AS source_asset_id,
@@ -132,7 +135,7 @@ async def get_job_by_token(token: str) -> dict[str, Any] | None:
         SELECT j.id, j.company_id, j.name, j.description, j.token, j.is_active,
                j.created_by, j.created_at, j.updated_at,
                j.alert_no_success_days, j.alert_fail_days, j.alert_unknown_days,
-               j.pass_protection,
+               j.pass_protection, j.archived_at,
                s.product AS source_product, s.job_name AS source_job_name,
                s.job_type AS source_job_type, s.agent_id AS source_agent_id,
                a.id AS source_asset_id,
@@ -261,6 +264,30 @@ async def update_job(
         tuple(params),
     )
     return await get_job(job_id)
+
+
+async def archive_job(job_id: int, *, now: datetime) -> None:
+    # MySQL applies these in order, so is_active is copied before it changes.
+    await db.execute(
+        "UPDATE backup_jobs SET archived_at = %s, active_before_archive = is_active, is_active = 0 "
+        "WHERE id = %s AND archived_at IS NULL",
+        (now, int(job_id)),
+    )
+
+
+async def restore_job(job_id: int, *, now: datetime) -> None:
+    """Bring an archived job back, monitored again if it was when it was archived."""
+    # Days without a success are counted from now, as when a job is turned back on.
+    await db.execute(
+        "UPDATE backup_job_sources SET watched_since = %s WHERE backup_job_id = %s "
+        "AND EXISTS (SELECT 1 FROM backup_jobs j WHERE j.id = %s AND j.archived_at IS NOT NULL)",
+        (now, int(job_id), int(job_id)),
+    )
+    await db.execute(
+        "UPDATE backup_jobs SET is_active = COALESCE(active_before_archive, 1), active_before_archive = NULL, "
+        "archived_at = NULL WHERE id = %s AND archived_at IS NOT NULL",
+        (int(job_id),),
+    )
 
 
 async def delete_job(job_id: int) -> None:
@@ -447,7 +474,7 @@ async def latest_event_per_job(
 
 async def list_active_job_ids() -> list[int]:
     rows = await db.fetch_all(
-        "SELECT id FROM backup_jobs WHERE is_active = 1",
+        "SELECT id FROM backup_jobs WHERE is_active = 1 AND archived_at IS NULL",
     )
     return [int(row["id"]) for row in rows if row.get("id") is not None]
 
@@ -457,6 +484,7 @@ def utc_now() -> datetime:
 
 
 __all__ = [
+    "archive_job",
     "create_job",
     "delete_job",
     "generate_job_token",
@@ -467,6 +495,7 @@ __all__ = [
     "list_active_job_ids",
     "list_events_in_range",
     "list_jobs",
+    "restore_job",
     "seed_unknown_event",
     "update_job",
     "upsert_event",

@@ -104,7 +104,7 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
         "today_status": "pass",
     }
 
-    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=True):
+    async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=True, include_archived=False):
         assert company_id == 7
         return [annotated]
 
@@ -114,7 +114,7 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
         assert job_id == 1
         return editing_job
 
-    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=True):
+    async def fake_build_history_grid(*, company_id=None, days=14, include_inactive=True, include_archived=False):
         return {
             "dates": [date(2026, 4, 27)],
             "rows": [
