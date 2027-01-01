@@ -76,8 +76,13 @@ to see, without signing in to the server:
   says how to fix it.
 - **Jails**: each MyPortal jail's rule in plain English, and how many addresses
   it is blocking now and has blocked since Fail2ban started.
+  Other jails on the server, such as `sshd`, are listed too.
 - **Blocked now**: every blocked address, when it was blocked, when it is
-  unblocked and the last event MyPortal logged for it.
+  unblocked and the last event MyPortal logged for it. **Customer** marks
+  addresses your tray agents report, with the device names.
+- **Block locations**: whether each address is blocked on the server, on your
+  UniFi gateway or on both. Shown once
+  [UniFi gateway blocking](../integrations/UniFi%20Gateway%20Blocking.md) is on.
 - **Recent activity**: failed sign-ins, scanner traps and unknown pages from
   the last 24 hours, and the busiest addresses, each with its **Country** and
   **ISP** (see *WHOIS details* below) so you can filter by them. **Addresses** counts every
@@ -104,15 +109,14 @@ to see, without signing in to the server:
   - **Block command**: a `sudo fail2ban-client set myportal-manual banip <address>`
     command to copy and run on the server, plus the matching `unbanip`
     command. The block goes into the **Manual blocks** jail and is permanent
-    until you run the `unbanip` command. MyPortal never blocks anyone itself.
+    until you run the `unbanip` command. MyPortal never adds a block itself.
     The page warns before you block an address your tray agents report, or a
     private address, and shows the install commands if the Manual blocks jail
     isn't set up yet.
 
-The page is view only. MyPortal runs without root access, so it can't talk to
-Fail2ban directly. Instead, a small root job,
-`myportal-fail2ban-snapshot.timer`, asks Fail2ban about the `myportal-*` jails
-every minute and saves the answer to
+MyPortal runs without root access, so it can't talk to Fail2ban directly.
+Instead, a small root job, `myportal-fail2ban-snapshot.timer`, asks Fail2ban
+about every jail each minute and saves the answer to
 `/var/lib/myportal-fail2ban/status.json` (owner root, group `myportal`,
 mode 640), which the page reads. The installer and `scripts/upgrade.sh` set
 the timer up. To set it up by hand on an existing server:
@@ -132,6 +136,22 @@ sudo systemctl enable --now myportal-fail2ban-snapshot.timer
 Set `FAIL2BAN_STATUS_PATH` in `.env` if you move the snapshot, or leave it
 empty to hide the ban list. Docker deployments have no systemd timer: set
 `FAIL2BAN_STATUS_PATH=` (empty) there and the page shows MyPortal's own events.
+
+### Client addresses are unblocked every hour
+
+A device with the tray agent is one of yours, so once an hour MyPortal asks for
+any address those devices reported in the last 7 days to be unblocked, in every
+jail except **Manual blocks**. The root job above does the unblocking: MyPortal
+writes the addresses to `var/state/fail2ban_release.json`, and the job accepts
+only IP addresses from it, handles each request once and ignores one older than
+15 minutes. **Health** shows what was last unblocked.
+
+- To keep a client's address blocked, use the **Block command**. Manual blocks
+  are never unblocked automatically.
+- The jails still watch the address and block it again if it breaks a rule.
+- MyPortal trusts the public address an agent reports, so anyone who can enrol
+  a device with your tray installer could have an address unblocked. Set
+  `FAIL2BAN_RELEASE_KNOWN=false` to turn this off.
 
 ### WHOIS details
 

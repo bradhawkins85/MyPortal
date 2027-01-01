@@ -1,4 +1,4 @@
-"""Fail2ban status page routes for the ``fail2ban`` feature pack."""
+"""Fail2ban page routes for the ``fail2ban`` feature pack."""
 
 from __future__ import annotations
 
@@ -69,6 +69,30 @@ router.add_api_route(
         "is switched off or unreachable."
     ),
 )
+
+_GATEWAY_ROUTES = (
+    ("/switch", handlers.gateway_switch, "Turn blocking on the UniFi gateway on or off",
+     "Form field `enabled` (`on` or `off`). Turning it on needs a working connection and both lists; turning it "
+     "off empties the lists."),
+    ("/test", handlers.gateway_test, "Test the UniFi gateway connection",
+     "Checks the address, API key, site and lists. Changes nothing."),
+    ("/sync", handlers.gateway_sync, "Update the UniFi gateway now",
+     "Puts the addresses Fail2ban blocks on the gateway's lists without waiting for the next minute."),
+    ("/rules", handlers.gateway_add_rule, "Add an address rule for the UniFi gateway",
+     "Form fields `action` (`never_block` or `auto_unblock`), `network` (an address or range) and optional `note`."),
+    ("/rules/{rule_id:int}/delete", handlers.gateway_delete_rule, "Remove an address rule for the UniFi gateway", ""),
+    ("/unblock", handlers.gateway_unblock, "Unblock a kept address on the UniFi gateway",
+     "Form field `network`. Removes an address that stayed on the gateway after Fail2ban released it."),
+)
+for _path, _handler, _summary, _description in _GATEWAY_ROUTES:
+    router.add_api_route(
+        "/admin/fail2ban/gateway" + _path,
+        _handler,
+        methods=["POST"],
+        response_class=HTMLResponse,
+        summary=_summary,
+        description=f"Super admins only. {_description}".strip(),
+    )
 
 
 __all__ = ["router"]

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Write a read-only snapshot of MyPortal's Fail2ban jails for the web UI.
+"""Write a read-only snapshot of the server's Fail2ban jails for the web UI.
 
 Runs as root from ``myportal-fail2ban-snapshot.timer`` because Fail2ban's
 control socket is root-only. The web service never talks to Fail2ban: it
-only reads the JSON file this script writes, so the admin page is view only.
+reads the JSON file this script writes. The one thing it may ask for, with
+``--release-file``, is that addresses of known client devices are unblocked.
+That file is writable by the service account, so it is treated as untrusted:
+only IP addresses are taken from it, and Manual blocks are never released.
 
 Standard library only; run with ``python3 -I``.
 """
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import grp
+import ipaddress
 import json
 import os
 import re
@@ -27,9 +31,18 @@ from typing import Any, Callable
 SNAPSHOT_VERSION = 1
 DEFAULT_OUTPUT = "/var/lib/myportal-fail2ban/status.json"
 DEFAULT_GROUP = "myportal"
-DEFAULT_JAIL_PREFIX = "myportal"
+# Empty reports every jail, so blocks from other jails (such as sshd) reach the
+# Fail2ban page and the UniFi gateway too.
+DEFAULT_JAIL_PREFIX = ""
 MAX_BANS_PER_JAIL = 5000
 COMMAND_TIMEOUT = 10
+
+RELEASE_REQUEST_VERSION = 1
+MAX_RELEASE_BYTES = 256 * 1024
+MAX_RELEASE_ADDRESSES = 1000
+RELEASE_MAX_AGE_SECONDS = 15 * 60
+# Addresses an admin blocked by hand stay blocked until an admin removes them.
+PROTECTED_JAILS = frozenset({"myportal-manual"})
 
 Runner = Callable[[list[str]], str]
 
@@ -186,6 +199,87 @@ def build_snapshot(run: Runner, *, prefix: str = DEFAULT_JAIL_PREFIX) -> dict[st
     return snapshot
 
 
+def read_release_request(path: str, now: datetime) -> dict[str, Any] | None:
+    """Read the web service's request, or ``None`` if there is no valid, recent one."""
+
+    try:
+        # Never follow a planted link or wait on a planted FIFO.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RELEASE_BYTES:
+            return None
+        raw = handle.read(MAX_RELEASE_BYTES + 1)
+    try:
+        data = json.loads(raw)
+        if data["version"] != RELEASE_REQUEST_VERSION:
+            return None
+        request_id = str(data["id"])
+        age = (now - datetime.fromisoformat(data["requested_at"])).total_seconds()
+        addresses = list(data["addresses"])[:MAX_RELEASE_ADDRESSES]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if not re.fullmatch(r"[0-9a-f]{32}", request_id) or not -60 <= age <= RELEASE_MAX_AGE_SECONDS:
+        return None
+    valid = set()
+    for address in addresses:
+        try:
+            valid.add(ipaddress.ip_address(address if isinstance(address, str) else ""))
+        except ValueError:
+            continue
+    return {"id": request_id, "addresses": valid}
+
+
+def apply_release(run: Runner, snapshot: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """Unblock the requested addresses in every jail but the protected ones."""
+
+    released: list[dict[str, str]] = []
+    failed = 0
+    for jail in snapshot["jails"]:
+        if jail["name"] in PROTECTED_JAILS:
+            continue
+        for ban in jail["bans"]:
+            try:
+                address = ipaddress.ip_address(ban["ip"])
+            except ValueError:
+                continue
+            if address not in request["addresses"]:
+                continue
+            try:
+                # The address comes from Fail2ban's own list, not the request.
+                run(["set", jail["name"], "unbanip", ban["ip"]])
+                released.append({"ip": ban["ip"], "jail": jail["name"]})
+            except Fail2banError:
+                failed += 1
+    return {"id": request["id"], "processed_at": _utc_now(), "released": released, "failed": failed}
+
+
+def previous_release(output: str) -> dict[str, Any] | None:
+    """The result of the last request, kept so that each one is handled only once."""
+
+    try:
+        with open(output, encoding="utf-8") as handle:
+            release = json.load(handle).get("release")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return release if isinstance(release, dict) else None
+
+
+def snapshot_with_release(run: Runner, output: str, release_file: str | None, *, prefix: str) -> dict[str, Any]:
+    snapshot = build_snapshot(run, prefix=prefix)
+    release = previous_release(output)
+    if release_file and snapshot["fail2ban"]["running"]:
+        request = read_release_request(release_file, datetime.now(timezone.utc))
+        if request and request["id"] != (release or {}).get("id"):
+            release = apply_release(run, snapshot, request)
+            if release["released"]:
+                snapshot = build_snapshot(run, prefix=prefix)
+    snapshot["release"] = release
+    return snapshot
+
+
 def make_runner(client: str) -> Runner:
     def run(args: list[str]) -> str:
         try:
@@ -247,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=DEFAULT_OUTPUT, help="Snapshot file to write.")
     parser.add_argument("--group", default=DEFAULT_GROUP, help="Group that may read the snapshot.")
     parser.add_argument("--jail-prefix", default=DEFAULT_JAIL_PREFIX, help="Only report jails starting with this.")
+    parser.add_argument("--release-file", help="Requests from the web service to unblock known client addresses.")
     args = parser.parse_args(argv)
 
     try:
@@ -264,7 +359,9 @@ def main(argv: list[str] | None = None) -> int:
             "jails": [],
         }
     else:
-        snapshot = build_snapshot(make_runner(client), prefix=args.jail_prefix)
+        snapshot = snapshot_with_release(
+            make_runner(client), args.output, args.release_file, prefix=args.jail_prefix
+        )
     write_snapshot(snapshot, args.output, gid)
     return 0
 

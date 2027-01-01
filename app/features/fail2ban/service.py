@@ -814,7 +814,7 @@ def build_health(
             ))
         elif not jail["running"]:
             checks.append(_check("danger", f"The {jail['label']} jail has a problem", jail.get("error") or ""))
-        elif log.path and jail["files"] and not any(_same_file(f, log.path) for f in jail["files"]):
+        elif jail["name"] in EXPECTED_JAILS and log.path and jail["files"] and not any(_same_file(f, log.path) for f in jail["files"]):
             checks.append(_check(
                 "warning", f"The {jail['label']} jail reads a different file",
                 f"It watches {', '.join(jail['files'])} but MyPortal writes {log.path}. Set logpath in its jail file.",
@@ -1128,6 +1128,7 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
             "stale": snapshot.stale,
             "fail2ban_version": fail2ban.get("version"),
             "fail2ban_running": bool(fail2ban.get("running")),
+            "release": (snapshot.data or {}).get("release"),
         },
         "jails": jails,
         "bans": bans,

@@ -48,11 +48,25 @@ Gateway. Today Fail2ban only closes the server's own ports.
   so scanner-trap addresses can stay blocked while mistyped passwords do not.
   - `all` leaves out `myportal-manual`: an admin removing a manual block means
     it. Naming that jail explicitly does keep its addresses.
-  - Released anyway: addresses tray agents report now ("Known" on the page), and
-    addresses matching an "Auto-unblock" rule.
-  - Kept addresses are stored in MyPortal, listed on the page, and can be
-    unblocked one at a time. Dropping a jail from the setting releases its
+  - Released anyway: addresses a current device's tray agent reported in the last
+    7 days, and addresses matching an "Auto-unblock" rule.
+  - Kept addresses are stored in MyPortal and can be unblocked one at a time. Dropping a jail from the setting releases its
     kept addresses at the next update.
+- Once an hour MyPortal releases addresses its tray agents reported in the last
+  7 days from every jail except `myportal-manual` (`FAIL2BAN_RELEASE_KNOWN`,
+  default on, also without a gateway). The gateway follows at the next update.
+  - MyPortal has no root access, so it writes a request to
+    `var/state/fail2ban_release.json`; the root snapshot job carries it out. That
+    job refuses links and large files, accepts only IP addresses, ignores a request older
+    than 15 minutes, handles each request once and never touches
+    `myportal-manual`. The worst a compromised portal could do is unban.
+  - The reported address is the agent's own claim, so anyone able to enrol a
+    device can have an address released. Jails still block it again.
+- **Block locations**, a list in the page's left menu, shows each address as
+  *Server and gateway*, *Server only* or *Gateway only*, with the reason, jail
+  and the client devices that reported it, so an admin can see why an agent
+  can't connect. It uses the gateway's real contents, saved at every update.
+  Gateway-only rows offer *Unblock on gateway* and *Always auto-unblock*.
 - A jail Fail2ban could not report: new addresses are added, none are removed.
 - Ranges wider than /8 (IPv4) or /16 (IPv6), or overlapping a private,
   trusted or never-block range, are not sent, and the page says why.

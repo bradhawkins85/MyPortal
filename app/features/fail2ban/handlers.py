@@ -1,4 +1,4 @@
-"""Handlers for the read-only Fail2ban status page."""
+"""Handlers for the Fail2ban page and its UniFi gateway settings."""
 
 from __future__ import annotations
 
@@ -8,8 +8,13 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app.core.logging import log_warning
+from app.repositories import fail2ban_gateway as gateway_repo
 from app.repositories import wan_ip_history
+from app.security.flash import flash_redirect
+from app.services import audit as audit_service
 
+from . import gateway
+from . import release
 from . import service
 from . import whois
 
@@ -19,6 +24,8 @@ KNOWN_LABELS = {
     wan_ip_history.KNOWN_UNKNOWN: "Unknown",
 }
 BLOCKED_LABEL = "Blocked"
+GATEWAY_SECTION = "/admin/fail2ban#f2b-gateway"
+LOCATIONS_SECTION = "/admin/fail2ban#f2b-locations-section"
 
 
 def _main():
@@ -108,7 +115,14 @@ async def admin_fail2ban_page(request: Request):
     if jail_filter not in jail_names:
         jail_filter = ""
     search = (request.query_params.get("q") or "").strip()[:100]
-    known_lookup_ok = await _annotate_known(overview["connections"])
+    gateway_view = await gateway.view(overview["bans"])
+    if overview["snapshot"]["fail2ban_running"]:
+        overview["health"].append(release.health_check(
+            getattr(settings, "fail2ban_release_known", True), overview["snapshot"]["release"]))
+    if gateway_check := gateway.health_check(gateway_view):
+        overview["health"].append(gateway_check)
+    known_lookup_ok = await _annotate_known(
+        overview["connections"] + overview["bans"] + gateway_view.get("locations", []))
     shodan_state = await _annotate_reputation(overview["connections"])
     whois_ok = await whois.annotate(
         overview["connections"] + overview["activity"]["top_addresses"] + overview["activity"]["latest"]
@@ -129,6 +143,7 @@ async def admin_fail2ban_page(request: Request):
             "f2b_known_lookup_ok": known_lookup_ok,
             "f2b_connection_search": connection_search,
             "f2b_shodan": shodan_state,
+            "f2b_gateway": gateway_view,
             "f2b_whois": {"enabled": whois.current_limits().enabled, "ok": whois_ok},
         },
     )
@@ -235,3 +250,114 @@ async def admin_fail2ban_whois_lookup(request: Request):
     response = JSONResponse({"ip": result["ip"], "saved": result})
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+# --------------------------------------------------------------------------- #
+# UniFi gateway
+# --------------------------------------------------------------------------- #
+
+
+async def _record(request: Request, user: dict, action: str, metadata: dict, entity_id: int | None = None) -> None:
+    await audit_service.record(
+        action=f"fail2ban_gateway.{action}", request=request, user_id=user.get("id"),
+        entity_type="fail2ban_gateway", entity_id=entity_id, metadata=metadata,
+    )
+
+
+async def _sync_and_redirect(target: str, message: str):
+    """Update the gateway now and say how it went along with ``message``."""
+
+    outcome = await gateway.sync()
+    if outcome is None:
+        return flash_redirect(target, message, "success")
+    return flash_redirect(target, f"{message} {outcome.message}".strip(), "success" if outcome.ok else "warning")
+
+
+async def gateway_switch(request: Request):
+    """Turn blocking on the UniFi gateway on or off."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    enabled = (await request.form()).get("enabled") == "on"
+    if enabled:
+        outcome = await gateway.check_connection()
+        if not outcome.ok:
+            return flash_redirect(GATEWAY_SECTION, f"Not turned on. {outcome.message}", "error")
+    await gateway_repo.set_enabled(enabled, user_id=user.get("id"), now=gateway.utcnow())
+    await _record(request, user, "enable" if enabled else "disable", {})
+    return await _sync_and_redirect(GATEWAY_SECTION, "Turned on." if enabled else "Turned off.")
+
+
+async def gateway_test(request: Request):
+    """Check the connection to the gateway without changing anything."""
+
+    _user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    outcome = await gateway.check_connection()
+    return flash_redirect(GATEWAY_SECTION, outcome.message, "success" if outcome.ok else "error")
+
+
+async def gateway_sync(request: Request):
+    """Update the gateway now instead of waiting for the next minute."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    await _record(request, user, "sync", {})
+    return await _sync_and_redirect(GATEWAY_SECTION, "")
+
+
+async def gateway_add_rule(request: Request):
+    """Add an address that is never blocked, or always unblocked automatically, on the gateway."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    action = str(form.get("action") or "")
+    target = LOCATIONS_SECTION if form.get("from") == "locations" else GATEWAY_SECTION
+    if action not in gateway_repo.RULE_ACTIONS:
+        return flash_redirect(target, "Choose what the rule should do.", "error")
+    try:
+        network = gateway.validate_rule_network(str(form.get("network") or "")[:64])
+    except ValueError as exc:
+        return flash_redirect(target, str(exc), "error")
+    if await gateway_repo.find_rule(action, network):
+        return flash_redirect(target, f"There is already a rule for {network}.", "warning")
+    note = str(form.get("note") or "").strip()[:255] or None
+    rule_id = await gateway_repo.create_rule(
+        action=action, network=network, note=note, user_id=user.get("id"), now=gateway.utcnow())
+    await _record(request, user, "rule_create", {"action": action, "network": network}, rule_id)
+    done = "will never be blocked" if action == gateway_repo.RULE_NEVER_BLOCK else "will be unblocked automatically"
+    return await _sync_and_redirect(target, f"{network} {done} on the gateway.")
+
+
+async def gateway_delete_rule(rule_id: int, request: Request):
+    """Remove an address rule."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    rule = await gateway_repo.get_rule(rule_id)
+    if rule is None:
+        return flash_redirect(GATEWAY_SECTION, "That rule has already been removed.", "warning")
+    await gateway_repo.delete_rule(rule_id)
+    await _record(request, user, "rule_delete", {"action": rule["action"], "network": rule["network"]}, rule_id)
+    return await _sync_and_redirect(GATEWAY_SECTION, f"Removed the rule for {rule['network']}.")
+
+
+async def gateway_unblock(request: Request):
+    """Unblock an address the gateway kept after Fail2ban released it."""
+
+    user, redirect = await _main()._require_super_admin_page(request)
+    if redirect:
+        return redirect
+    try:
+        network = gateway.validate_rule_network(str((await request.form()).get("network") or "")[:64])
+    except ValueError as exc:
+        return flash_redirect(LOCATIONS_SECTION, str(exc), "error")
+    await gateway_repo.delete_kept_network(network)
+    await _record(request, user, "unblock", {"network": network})
+    return await _sync_and_redirect(LOCATIONS_SECTION, f"Unblocked {network} on the gateway.")

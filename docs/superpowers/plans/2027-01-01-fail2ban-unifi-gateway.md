@@ -46,5 +46,9 @@ Files: `migrations/700_fail2ban_gateway.sql`, `app/repositories/fail2ban_gateway
 - Produces `sync()`, `test_connection()`, `view()`, `gateway_job()`.
 - [ ] Tests for every Review Focus line plus hold conditions.
 
-### Task 6: Page, routes, docs, change log
+### Task 6: Hourly release — `app/features/fail2ban/release.py`, `scripts/fail2ban_snapshot.py`
+- Produces `request_release() -> dict | None`, `release_job()`; script `read_release_request(path, now)`, `apply_release(run, snapshot, request)`.
+- [ ] Tests: manual jail untouched, symlink / stale / repeated / malformed request ignored, old reports not released.
+
+### Task 7: Page, routes, docs, change log
 - [ ] Gateway section, customer column on *Blocked now*, routes with audit, wiki guide, change log entry, screenshots.

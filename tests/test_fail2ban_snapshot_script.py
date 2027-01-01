@@ -109,8 +109,18 @@ def _responses(overrides=None):
     return responses
 
 
-def test_build_snapshot_reports_only_myportal_jails():
-    snapshot = snapshot_script.build_snapshot(fake_runner(_responses()))
+SSHD_STATUS = AUTH_STATUS.replace("myportal-auth", "sshd").replace("2001:db8::5", "198.51.100.4")
+
+
+def test_build_snapshot_reports_every_jail():
+    """Other jails' blocks have to reach the page and the UniFi gateway too."""
+    snapshot = snapshot_script.build_snapshot(fake_runner(_responses({("status", "sshd"): SSHD_STATUS})))
+    assert [jail["name"] for jail in snapshot["jails"]] == ["myportal-auth", "myportal-honeypot", "sshd"]
+    assert [ban["ip"] for ban in snapshot["jails"][2]["bans"]] == ["203.0.113.10", "198.51.100.4"]
+
+
+def test_build_snapshot_can_be_limited_to_myportal_jails():
+    snapshot = snapshot_script.build_snapshot(fake_runner(_responses()), prefix="myportal")
 
     assert snapshot["fail2ban"] == {"available": True, "running": True, "error": None, "version": "1.0.2"}
     assert [jail["name"] for jail in snapshot["jails"]] == ["myportal-auth", "myportal-honeypot"]
@@ -175,3 +185,97 @@ def test_write_snapshot_refuses_a_symlinked_directory(tmp_path):
     with pytest.raises(SystemExit, match="not a directory"):
         snapshot_script.write_snapshot({"version": 1}, str(link / "status.json"), os.getegid())
     assert list(real.iterdir()) == []
+
+
+# --------------------------------------------------------------------------- #
+# Releasing known client addresses
+# --------------------------------------------------------------------------- #
+
+REQUEST_AT = snapshot_script.datetime(2026, 11, 24, 12, 0, tzinfo=snapshot_script.timezone.utc)
+
+
+def _request(tmp_path, **changes):
+    payload = {"version": 1, "id": "a" * 32, "requested_at": REQUEST_AT.isoformat(), "addresses": ["203.0.113.10"]}
+    path = tmp_path / "release.json"
+    path.write_text(json.dumps({**payload, **changes}))
+    return path
+
+
+def test_release_request_keeps_only_addresses(tmp_path):
+    path = _request(tmp_path, addresses=["203.0.113.10", "--all", "203.0.113.0/24", 7, None, "2001:DB8::5"])
+    request = snapshot_script.read_release_request(str(path), REQUEST_AT)
+    assert {str(address) for address in request["addresses"]} == {"203.0.113.10", "2001:db8::5"}
+
+
+@pytest.mark.parametrize("changes", [
+    {"requested_at": "2026-11-24T11:00:00+00:00"},  # an hour old
+    {"requested_at": "2026-11-24T13:00:00+00:00"},  # in the future
+    {"requested_at": "2026-11-24T12:00:00"},  # no time zone
+    {"requested_at": None}, {"version": 2}, {"id": "../x"}, {"addresses": 5},
+])
+def test_release_request_ignores_old_and_malformed_requests(tmp_path, changes):
+    assert snapshot_script.read_release_request(str(_request(tmp_path, **changes)), REQUEST_AT) is None
+
+
+def test_release_request_refuses_links_fifos_and_large_files(tmp_path):
+    link = tmp_path / "link.json"
+    link.symlink_to(_request(tmp_path))
+    fifo = tmp_path / "fifo.json"
+    os.mkfifo(fifo)
+    large = tmp_path / "large.json"
+    large.write_text(" " * (snapshot_script.MAX_RELEASE_BYTES + 1))
+    (tmp_path / "list.json").write_text("[]")
+    for name in ("link.json", "fifo.json", "large.json", "list.json", "missing.json"):
+        assert snapshot_script.read_release_request(str(tmp_path / name), REQUEST_AT) is None
+
+
+def _release_run(tmp_path, monkeypatch, *, jail="myportal-auth"):
+    """Run the job against a fake Fail2ban that holds one ban in ``jail``."""
+    calls, banned = [], ["203.0.113.10"]
+
+    def run(args):
+        calls.append(tuple(args))
+        if args == ["version"]:
+            return "1.0.2"
+        if args == ["status"]:
+            return f"Status\n`- Jail list:\t{jail}\n"
+        if args[0] == "status":
+            return f"Status\n   `- Banned IP list:\t{' '.join(banned)}\n"
+        if args[2] == "unbanip":
+            banned.remove(args[3])
+            return "1"
+        raise snapshot_script.Fail2banError("not supported")
+
+    class Clock(snapshot_script.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return REQUEST_AT
+
+    monkeypatch.setattr(snapshot_script, "datetime", Clock)
+    output = tmp_path / "status.json"
+
+    def once():
+        snapshot = snapshot_script.snapshot_with_release(run, str(output), str(_request(tmp_path)), prefix="")
+        output.write_text(json.dumps(snapshot))
+        return snapshot
+
+    return once, calls, banned
+
+
+def test_release_unblocks_once_per_request(tmp_path, monkeypatch):
+    once, calls, banned = _release_run(tmp_path, monkeypatch)
+    snapshot = once()
+    assert snapshot["release"]["released"] == [{"ip": "203.0.113.10", "jail": "myportal-auth"}]
+    assert snapshot["jails"][0]["bans"] == []
+
+    banned.append("203.0.113.10")  # blocked again before the next hourly request
+    snapshot = once()
+    assert [call for call in calls if "unbanip" in call] == [("set", "myportal-auth", "unbanip", "203.0.113.10")]
+    assert [ban["ip"] for ban in snapshot["jails"][0]["bans"]] == ["203.0.113.10"]
+    assert snapshot["release"]["id"] == "a" * 32
+
+
+def test_release_never_touches_manual_blocks(tmp_path, monkeypatch):
+    once, calls, _banned = _release_run(tmp_path, monkeypatch, jail="myportal-manual")
+    assert once()["release"]["released"] == []
+    assert not [call for call in calls if "unbanip" in call]

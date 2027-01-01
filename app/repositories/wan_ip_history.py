@@ -114,6 +114,18 @@ async def classify_addresses(addresses: Iterable[str]) -> dict[str, dict[str, An
     return result
 
 
+async def recently_reported_addresses(since: datetime) -> set[str]:
+    """Public addresses live (unarchived) assets have reported since ``since``."""
+
+    rows = await db.fetch_all(
+        "SELECT wan_ipv4, wan_ipv6 FROM assets WHERE archived_at IS NULL AND wan_ip_updated_at >= ? "
+        "AND (wan_ipv4 IS NOT NULL OR wan_ipv6 IS NOT NULL)",
+        (since,),
+    )
+    found = {normalise_address(row.get(column)) for row in rows or [] for column in ("wan_ipv4", "wan_ipv6")}
+    return {address for address in found if address and ipaddress.ip_address(address).is_global}
+
+
 async def safe_record_asset_wan_ips(asset_id: int, addresses: Iterable[str | None]) -> None:
     """Record history without ever failing the caller (e.g. a tray heartbeat)."""
 
