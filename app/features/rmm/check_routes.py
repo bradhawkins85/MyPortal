@@ -607,6 +607,21 @@ async def delete_check(check_id: int, request: Request):
     return flash_redirect(_asset_back(form) or PAGE_PATH, f"Deleted {check['name']}.", "success")
 
 
+def _drive_rows(check: dict[str, Any], summary: dict[str, Any], state: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """A disk space check as one row for each drive it tested on the device."""
+
+    rows = []
+    for item in (state or {}).get("drives") or []:
+        problem = item["status"] != "passing"
+        rows.append({
+            **summary, "drive": item["drive"], "status_label": rmm_checks.STATUSES.get(item["status"]),
+            "description": rmm_checks.describe({**check, "target": item["drive"]}),
+            "state": _serialise({**state, **item, "drives": None,
+                                 "scheduled_at": state.get("scheduled_at") if problem else None}),
+        })
+    return rows
+
+
 async def asset_checks_context(company_id: int, asset_id: int, *, can_edit: bool, is_super_admin: bool,
                                stats_range: str | None = None, stats_type: str | None = None,
                                stats_hardware: str | None = None) -> dict[str, Any]:
@@ -637,11 +652,12 @@ async def asset_checks_context(company_id: int, asset_id: int, *, can_edit: bool
             replaced=bool(check["is_enabled"]) and int(check["id"]) not in applied,
             state=_serialise(state) if state else None,
             status_label=rmm_checks.STATUSES.get((state or {}).get("status") or "pending"),
+            drive=None,
         )
-        rows.append(summary)
+        rows += _drive_rows(check, summary, state) or [summary]
     order = {"failing": 0, "warning": 1, "pending": 2, "passing": 3}
     rows.sort(key=lambda row: (not row["applies"], order.get((row["state"] or {}).get("status") or "pending", 2),
-                               row["name"].casefold()))
+                               row["name"].casefold(), row["id"], (row["drive"] or "").casefold()))
     return {
         "checks": rows,
         "failing": sum(1 for row in rows if (row["state"] or {}).get("status") == "failing"),

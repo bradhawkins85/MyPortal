@@ -1,0 +1,7 @@
+{
+  "guid": "3a1e6df1-aaf3-4079-a266-faff7acf97da",
+  "occurred_at": "2027-01-01T11:44Z",
+  "change_type": "Improvement",
+  "summary": "An asset's Checks section now lists a disk space check separately for each drive it tests, with each drive's own status, free space and how long it has been that way, instead of one combined entry.",
+  "content_hash": "5ffa1bbc5cccd29a3cba75947a6e8de582d7fae2c91ec3d29df34ef3922c2d38"
+}
