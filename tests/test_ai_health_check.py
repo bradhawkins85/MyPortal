@@ -17,6 +17,7 @@ from app.repositories import ai_health_check_schedules as schedule_repo
 from app.repositories import ai_health_checks as repo
 from app.repositories import ai_required_logs as required_repo
 from app.repositories import tray as tray_repo
+from app.repositories import rmm_rule_outcomes as rule_outcomes_repo
 from app.services import ai_health_check as hc
 from app.services import ai_required_logs
 from app.services import ai_troubleshooter
@@ -432,11 +433,11 @@ async def store(monkeypatch):
           (7, 2, 20, 'dev-3', 'windows', 'other', 'SN3', 'revoked');
     """)
     for migration in ("519_ai_health_checks.sql", "520_ai_health_check_schedules.sql",
-                      "521_ai_health_check_detection_tickets.sql"):
+                      "521_ai_health_check_detection_tickets.sql", "704_rmm_rule_outcomes.sql"):
         await conn.executescript(Database()._adapt_sql_for_sqlite(
             (ROOT / "migrations" / migration).read_text(encoding="utf-8")))
     fake = _SqliteDb(conn)
-    for module in (repo, required_repo, tray_repo, remediation_repo, schedule_repo, groups_repo):
+    for module in (repo, required_repo, tray_repo, remediation_repo, schedule_repo, groups_repo, rule_outcomes_repo):
         monkeypatch.setattr(module, "db", fake)
     sent: list[tuple[str, dict]] = []
 

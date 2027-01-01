@@ -661,6 +661,6 @@ async def apply(agent: Mapping[str, Any], run: Mapping[str, Any], result: Mappin
         except Exception as exc:  # noqa: BLE001 - one rule must not stop the others
             log_error("RMM script result rule failed", rule_id=rule["id"], run_id=result["run_id"], error=str(exc))
             summary = "Could not act on the result; see the portal log."
-        await rules_repo.record_match(int(rule["id"]), summary)
+        await rules_repo.record_match(int(rule["id"]), summary, agent=device)
         log_info("RMM script result rule matched", rule_id=rule["id"], run_id=result["run_id"], summary=summary)
     return matched

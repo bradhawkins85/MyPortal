@@ -386,6 +386,21 @@ async def test_linked_scripts_run_once_when_a_check_finds_the_detection(store, s
 
 
 @pytest.mark.anyio
+async def test_every_company_links_show_each_company_its_own_runs(store, scripts):
+    await scripts["setup"]()
+    await remediation.save_link(detection_key="component_store_repairable", scope="global", company_id=1,
+                                form={"script_id": "1", "is_enabled": "1"}, user_id=9, is_super_admin=True)
+    signals = [{"key": "component_store_repairable", "title": "Repairable", "severity": "warning"}]
+    results = await remediation.run_for_check({"id": 1, "company_id": 1, "asset_id": 10}, signals)
+    [mine] = await remediation_repo.list_for_company(1)
+    assert (mine["run_count"], mine["last_summary"]) == (1, results[0]["summary"]) and mine["last_run_at"]
+    [theirs] = await remediation_repo.list_for_company(2)
+    assert (theirs["run_count"], theirs["last_summary"], theirs["last_run_at"]) == (0, None, None)
+    await remediation_repo.delete(mine["id"])
+    assert await store["db"].fetch_all("SELECT * FROM rmm_rule_outcomes") == []
+
+
+@pytest.mark.anyio
 async def test_no_scripts_run_without_an_rmm_agent_or_on_other_platforms(store, scripts):
     await scripts["setup"]()
     await remediation.save_link(detection_key="volume_almost_full", scope="company", company_id=1,

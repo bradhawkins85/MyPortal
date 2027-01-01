@@ -38,6 +38,7 @@ from app.core.logging import log_warning
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_event_logs as event_log_repo
 from app.repositories import rmm_event_log_rules as rules_repo
+from app.repositories import rmm_rule_outcomes as outcomes
 from app.security.flash import flash_redirect
 from app.services import audit as audit_service
 from app.services import rmm_action_steps
@@ -174,10 +175,14 @@ async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: b
         log_warning("Could not read event log entries for the asset page", asset_id=asset_id, error=str(exc)[:300])
         entries = []
         unavailable = True
+    listed = await rules_repo.list_rules_for_device(company_id, asset_id)
+    if listed:
+        agent = await rmm_repo.get_asset_agent(asset_id)
+        listed = await outcomes.for_device(outcomes.EVENT_LOG_RULE, listed, company_id, int(agent["id"]) if agent else None)
     rules = [
         {**rule_summary(rule), "can_edit": can_edit and event_log_rules.can_edit(
             rule, company_id=company_id, is_super_admin=is_super_admin)}
-        for rule in await rmm_action_steps.with_script_names(await rules_repo.list_rules_for_device(company_id, asset_id))
+        for rule in await rmm_action_steps.with_script_names(listed)
     ]
     company_settings = await event_log_repo.get_settings(company_id=company_id)
     company_logs = company_settings["extra_logs"]

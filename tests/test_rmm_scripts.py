@@ -23,6 +23,7 @@ from app.repositories import rmm_patching as patch_repo
 from app.repositories import rmm_windows_updates as windows_updates_repo
 from app.repositories import rmm_targeting as targeting_repo
 from app.repositories import rmm_event_log_rules as event_log_rules_repo
+from app.repositories import rmm_rule_outcomes as rule_outcomes_repo
 from app.repositories import rmm_script_result_rules as result_rules_repo
 from app.repositories import rmm_script_usage as script_usage_repo
 from app.repositories import rmm_event_logs as event_log_repo
@@ -426,7 +427,8 @@ async def sqlite_db(monkeypatch):
                  "559_rmm_schedule_run_once.sql", "571_rmm_private_files.sql",
                  "591_rmm_check_ticket_escalation.sql", "633_rmm_rustdesk_conversions.sql", "636_rmm_script_run_next.sql",
                  "635_rmm_onboarding_package_version.sql", "648_rmm_script_default_offboarding.sql",
-                 "696_rmm_agent_versions.sql", "700_rmm_check_drive_results.sql"):
+                 "696_rmm_agent_versions.sql", "700_rmm_check_drive_results.sql",
+                 "704_rmm_rule_outcomes.sql"):
         await conn.executescript(adapter._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text()))
     await conn.executescript("""
         INSERT INTO asset_custom_field_definitions (id, name, field_type) VALUES
@@ -437,7 +439,8 @@ async def sqlite_db(monkeypatch):
     fake = _SqliteDb(conn)
     for module in (rmm_repo, automation_repo, inventory_repo, remote_repo, event_log_repo, event_log_rules_repo, checks_repo, tags_repo,
                    asset_fields_repo, company_variables_repo, assets_repo, deploy_repo, tray_repo, targeting_repo, patch_repo, chocolatey_sources,
-                   chocolatey_catalog_repo, windows_updates_repo, result_rules_repo, script_usage_repo, rustdesk_conversions_repo):
+                   chocolatey_catalog_repo, windows_updates_repo, result_rules_repo, script_usage_repo, rustdesk_conversions_repo,
+                   rule_outcomes_repo):
         monkeypatch.setattr(module, "db", fake)
 
     async def get_company(company_id):
