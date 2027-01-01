@@ -795,3 +795,18 @@ def test_every_company_onboarding_migration_is_idempotent():
     sql = (Path(__file__).resolve().parents[1] / "migrations" / "573_rmm_onboarding_global_steps.sql").read_text()
     assert "-- phase: expand" in sql
     assert "ALTER TABLE rmm_onboarding_steps MODIFY company_id INT NULL;" in sql
+
+
+@pytest.mark.anyio
+async def test_one_failing_background_job_does_not_stop_the_others(sqlite_db, monkeypatch):
+    ran = []
+
+    async def broken():
+        raise RuntimeError("database refused the query")
+
+    async def after():
+        ran.append("after")
+
+    monkeypatch.setattr(automation, "_TICK_JOBS", [broken, after])
+    await automation.tick.__wrapped__()
+    assert ran == ["after"]

@@ -38,7 +38,7 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
     due a check."""
 
     clauses: list[str] = []
-    params: list[Any] = ["%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%"]
+    params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%"]
     if company_id is not None:
         clauses.append("AND g.company_id = %s")
         params.append(company_id)
@@ -57,7 +57,9 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
         "LEFT JOIN rmm_device_inventory i ON i.agent_id = g.id LEFT JOIN assets a ON a.id = g.asset_id "
         "LEFT JOIN rmm_backup_scans s ON s.agent_id = g.id AND s.company_id = g.company_id "
         "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
-        "AND (LOWER(COALESCE(i.os_name, a.os_name, '')) LIKE %s OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
+        # The two tables can have different collations, so their names are compared one at a time.
+        "AND (LOWER(i.os_name) LIKE %s OR (i.os_name IS NULL AND LOWER(a.os_name) LIKE %s) "
+        "OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
         "OR EXISTS (SELECT 1 FROM rmm_device_software w WHERE w.agent_id = g.id AND (LOWER(w.name) LIKE %s "
         "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s))) "
         + " ".join(clauses)

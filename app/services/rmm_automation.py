@@ -905,7 +905,10 @@ async def tick() -> None:
     await reconcile_onboarding()
     await run_due_schedules()
     for job in list(_TICK_JOBS):
-        await job()
+        try:
+            await job()
+        except Exception as exc:  # noqa: BLE001 - one failing job must not stop the ones after it
+            log_warning("RMM background job failed", job=getattr(job, "__module__", repr(job)), error=str(exc))
 
 
 async def automation_loop() -> None:

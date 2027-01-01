@@ -334,6 +334,9 @@ async def _backup_discovery(checks: Checks) -> None:
     from app.repositories import backup_jobs as jobs_repo, rmm as rmm_repo, rmm_backups as repo
     from app.services import backup_jobs, rmm_backups as service
 
+    # Tables made before the server's default changed keep another collation than newer ones.
+    for table in ("assets", "backup_jobs", "companies"):
+        checks.database.execute(f"ALTER TABLE {table} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     agent_id = checks.add(
         "INSERT INTO rmm_agents (agent_uid, company_id, asset_id, hostname, os, os_version, status, auth_token_hash, "
