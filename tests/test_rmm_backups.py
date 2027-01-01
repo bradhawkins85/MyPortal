@@ -639,13 +639,13 @@ async def test_devices_without_backups_show_no_section(portal):
 # --------------------------------------------------------------------------- #
 
 
-def request(path="/admin/backup-jobs", method="GET", **form):
+def request(path="/admin/backup-jobs", method="GET", query="", **form):
     body = urlencode(form).encode()
 
     async def receive():
         return {"type": "http.request", "body": body, "more_body": False}
 
-    return Request({"type": "http", "method": method, "path": path, "query_string": b"", "state": {}, "scheme": "http",
+    return Request({"type": "http", "method": method, "path": path, "query_string": query.encode(), "state": {}, "scheme": "http",
                     "headers": [(b"content-type", b"application/x-www-form-urlencoded"), (b"host", b"test")],
                     "client": ("127.0.0.1", 1), "server": ("test", 80)}, receive)
 
@@ -655,7 +655,7 @@ def pages(portal, monkeypatch):
     import app.main as main
 
     state = SimpleNamespace(admin=True, can_run=True, company=1)
-    user = {"id": 9, "email": "tech@example.com", "is_super_admin": True}
+    user = {"id": 9, "email": "tech@example.com", "is_super_admin": True, "company_id": 1}
 
     async def super_admin(_request):
         return (user, None) if state.admin else (None, RedirectResponse("/", 303))
@@ -721,6 +721,54 @@ async def test_disable_replace_and_delete_from_the_page(portal, pages):
     await portal.report(products={"veeam": True})
     await backup_jobs.delete_job(left["id"])
     assert await jobs_repo.list_jobs() == []
+
+
+@pytest.mark.anyio
+async def test_backup_history_shows_only_the_current_company(portal, pages):
+    await backup_jobs.create_job(company_id=1, name="Contoso nightly")
+    other = await backup_jobs.create_job(company_id=2, name="Other nightly")
+    for query in ("", "company_id=2", "company_id=", f"jobId={other['id']}"):
+        html = (await handlers.admin_backup_jobs_page(request(query=query))).body.decode()
+        assert "Contoso nightly" in html
+        assert "Other nightly" not in html and other["token"] not in html
+        assert 'data-backup-editing-job-id=""' in html
+        assert 'name="company_id"' not in html and "All companies" not in html
+
+
+@pytest.mark.anyio
+async def test_backup_history_uses_the_switched_company(portal, pages):
+    await backup_jobs.create_job(company_id=1, name="Contoso nightly")
+    await backup_jobs.create_job(company_id=2, name="Other nightly")
+    switched = request()
+    switched.state.active_company_id = 2
+    html = (await handlers.admin_backup_jobs_page(switched)).body.decode()
+    assert "Other nightly" in html and "Contoso nightly" not in html
+
+
+@pytest.mark.anyio
+async def test_backup_history_cannot_change_another_companys_job(portal, pages):
+    other = await backup_jobs.create_job(company_id=2, name="Other nightly")
+    job_id = other["id"]
+    for response in (
+        await handlers.admin_update_backup_job(request(method="POST", name="Taken", company_id="1"), job_id),
+        await handlers.admin_set_backup_job_active(request(method="POST", active="0"), job_id),
+        await handlers.admin_regenerate_backup_job_token(request(method="POST"), job_id),
+        await handlers.admin_replace_backup_job(request(method="POST", existing_id="1"), job_id),
+        await handlers.admin_delete_backup_job(request(method="POST"), job_id),
+    ):
+        assert "Backup job not found." in flash(response)
+    assert await jobs_repo.get_job(job_id) == other
+    portal.audit.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_backup_history_saves_jobs_in_the_current_company(portal, pages):
+    await handlers.admin_create_backup_job(request(method="POST", name="Nightly", company_id="2", is_active="on"))
+    [created] = await jobs_repo.list_jobs()
+    assert created["company_id"] == 1
+    await handlers.admin_update_backup_job(request(method="POST", name="Renamed", company_id="2"), created["id"])
+    [updated] = await jobs_repo.list_jobs()
+    assert (updated["company_id"], updated["name"]) == (1, "Renamed")
 
 
 @pytest.mark.anyio

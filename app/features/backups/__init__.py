@@ -1,6 +1,7 @@
 """Backups feature pack.
 
-Owns the admin backup job page routes:
+Owns the admin backup job page routes. ``/admin/backup-jobs`` lists and changes the
+current company's jobs only:
 
 * ``GET  /admin/backup-jobs``
 * ``HEAD /admin/backup-jobs``
@@ -39,7 +40,7 @@ from .routes import router as backups_router
 
 PACK = FeaturePack(
     slug="backups",
-    version="1.1.0",
+    version="1.2.0",
     routers=(backups_router, register_router),
 )
 

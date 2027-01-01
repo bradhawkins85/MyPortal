@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Request, status
+from fastapi import HTTPException, Request, status
 from starlette.datastructures import FormData
 
 from app.security.flash import flash_redirect
@@ -28,13 +28,24 @@ def _backup_status_webhook_url(request: Request) -> str:
     return f"{base}/api/backup-status"
 
 
-def _extract_backup_job_form(form: FormData) -> dict[str, Any]:
-    company_id_raw = (form.get("company_id") or "").strip()
+def _current_company_id(request: Request, user: dict[str, Any]) -> int:
+    """The company selected in the portal, which every backup history action is limited to."""
     try:
-        company_id = int(company_id_raw)
+        return int(getattr(request.state, "active_company_id", None) or user.get("company_id"))
     except (TypeError, ValueError):
-        company_id = 0
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active company") from None
 
+
+async def _current_company_job(request: Request, user: dict[str, Any], job_id: int) -> dict[str, Any] | None:
+    """The job, or ``None`` when it doesn't exist or belongs to another company."""
+    from app.services import backup_jobs as backup_jobs_service
+
+    company_id = _current_company_id(request, user)
+    job = await backup_jobs_service.get_job(job_id)
+    return job if job and int(job["company_id"]) == company_id else None
+
+
+def _extract_backup_job_form(form: FormData) -> dict[str, Any]:
     def _parse_alert_days(key: str) -> int | None:
         raw = (form.get(key) or "").strip()
         if not raw:
@@ -46,7 +57,6 @@ def _extract_backup_job_form(form: FormData) -> dict[str, Any]:
             return None
 
     return {
-        "company_id": company_id,
         "name": (form.get("name") or "").strip(),
         "description": (form.get("description") or "").strip() or None,
         "is_active": form.get("is_active") in {"on", "true", "1", "yes"},
@@ -58,7 +68,6 @@ def _extract_backup_job_form(form: FormData) -> dict[str, Any]:
 
 
 async def admin_backup_jobs_page(request: Request):
-    from app.repositories import companies as company_repo
     from app.services import backup_jobs as backup_jobs_service
     from app.services import rmm_backups
 
@@ -66,40 +75,25 @@ async def admin_backup_jobs_page(request: Request):
     if redirect:
         return redirect
 
-    company_filter_raw = (request.query_params.get("company_id") or "").strip()
+    company_id = _current_company_id(request, user)
     status_filter = (request.query_params.get("status_filter") or "").strip().lower()
-    company_filter: int | None = None
-    if company_filter_raw:
-        try:
-            company_filter = int(company_filter_raw)
-        except ValueError:
-            company_filter = None
 
     jobs = await backup_jobs_service.list_jobs_with_latest(
-        company_id=company_filter, include_inactive=True
+        company_id=company_id, include_inactive=True
     )
-    # Jobs a found one can replace: those in its company the RMM agent doesn't check.
-    replaceable: dict[int, list[dict[str, Any]]] = {}
-    for job in jobs:
-        if not job.get("source"):
-            replaceable.setdefault(int(job["company_id"]), []).append({"id": job["id"], "name": job["name"]})
+    # Jobs a found one can replace: those the RMM agent doesn't check.
+    replaceable = [{"id": job["id"], "name": job["name"]} for job in jobs if not job.get("source")]
     if status_filter and status_filter in backup_jobs_service.KNOWN_STATUSES:
         jobs = [job for job in jobs if job.get("today_status") == status_filter]
     jobs = [{**job, "found": rmm_backups.describe(job), "can_delete": not backup_jobs_service.on_server(job)} for job in jobs]
 
     summary = backup_jobs_service.summarise_jobs(jobs)
-    companies = await company_repo.list_companies()
-    company_lookup = {
-        int(company["id"]): company.get("name")
-        for company in companies
-        if company.get("id") is not None
-    }
 
     job_id_param = request.query_params.get("jobId")
     editing_job: dict[str, Any] | None = None
     if job_id_param:
         try:
-            editing_job = await backup_jobs_service.get_job(int(job_id_param))
+            editing_job = await _current_company_job(request, user, int(job_id_param))
         except (TypeError, ValueError):
             editing_job = None
 
@@ -109,9 +103,6 @@ async def admin_backup_jobs_page(request: Request):
         "backup_jobs_summary": summary,
         "backup_status_definitions": backup_jobs_service.STATUS_DEFINITIONS,
         "backup_status_default": backup_jobs_service.DEFAULT_STATUS,
-        "backup_companies": companies,
-        "backup_company_lookup": company_lookup,
-        "backup_company_filter": company_filter,
         "backup_status_filter": status_filter,
         "backup_editing_job": editing_job,
         "backup_status_url": _backup_status_webhook_url(request),
@@ -123,8 +114,6 @@ async def admin_backup_jobs_page(request: Request):
 
 
 async def admin_backup_summary_page(request: Request):
-    from fastapi import HTTPException
-
     from app.repositories import companies as company_repo
     from app.services import backup_jobs as backup_jobs_service
 
@@ -205,11 +194,12 @@ async def admin_create_backup_job(request: Request):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
+    company_id = _current_company_id(request, user)
     form = await request.form()
     payload = _extract_backup_job_form(form)
     try:
         job = await backup_jobs_service.create_job(
-            company_id=payload["company_id"],
+            company_id=company_id,
             name=payload["name"],
             description=payload["description"],
             is_active=payload["is_active"],
@@ -239,12 +229,13 @@ async def admin_update_backup_job(request: Request, job_id: int):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
+    if not await _current_company_job(request, user, job_id):
+        return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
     form = await request.form()
     payload = _extract_backup_job_form(form)
     try:
         updated = await backup_jobs_service.update_job(
             job_id,
-            company_id=payload["company_id"] or None,
             name=payload["name"],
             description=payload["description"],
             is_active=payload["is_active"],
@@ -282,6 +273,8 @@ async def admin_delete_backup_job(request: Request, job_id: int):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
+    if not await _current_company_job(request, user, job_id):
+        return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
     try:
         await backup_jobs_service.delete_job(job_id)
     except Exception as exc:  # pragma: no cover - defensive
@@ -303,6 +296,8 @@ async def admin_regenerate_backup_job_token(request: Request, job_id: int):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
+    if not await _current_company_job(request, user, job_id):
+        return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
     updated = await backup_jobs_service.regenerate_token(job_id)
     if not updated:
         return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
@@ -324,7 +319,7 @@ async def admin_set_backup_job_active(request: Request, job_id: int):
     if redirect:
         return redirect
     active = (await request.form()).get("active") == "1"
-    before = await backup_jobs_service.get_job(job_id)
+    before = await _current_company_job(request, user, job_id)
     if not before:
         return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
     await backup_jobs_service.update_job(job_id, is_active=active)
@@ -352,6 +347,8 @@ async def admin_replace_backup_job(request: Request, job_id: int):
     user, redirect = await _main()._require_super_admin_page(request)
     if redirect:
         return redirect
+    if not await _current_company_job(request, user, job_id):
+        return flash_redirect("/admin/backup-jobs", "Backup job not found.", "error")
     raw = str((await request.form()).get("existing_id") or "")
     if not raw.isdecimal():
         return flash_redirect("/admin/backup-jobs", "Choose the job to replace.", "error")

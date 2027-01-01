@@ -56,7 +56,7 @@ def mock_startup(monkeypatch):
 def super_admin(monkeypatch):
     async def fake_require_super_admin_page(request):
         return (
-            {"id": 1, "email": "admin@example.com", "is_super_admin": True},
+            {"id": 1, "email": "admin@example.com", "is_super_admin": True, "company_id": 7},
             None,
         )
 
@@ -105,10 +105,8 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
     }
 
     async def fake_list_jobs_with_latest(*, company_id=None, include_inactive=True):
+        assert company_id == 7
         return [annotated]
-
-    async def fake_list_companies():
-        return [{"id": 7, "name": "Acme Pty Ltd"}]
 
     editing_job = None
 
@@ -144,7 +142,6 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
         "list_jobs_with_latest",
         fake_list_jobs_with_latest,
     )
-    monkeypatch.setattr(main_module.company_repo, "list_companies", fake_list_companies)
 
     async def fake_get_settings():
         return {"enabled": True, "alert_no_success_days": 3}
@@ -164,7 +161,6 @@ def test_admin_backup_jobs_page_renders(super_admin, monkeypatch):
     html = response.text
     assert "Backup history" in html
     assert "Nightly Veeam" in html
-    assert "Acme Pty Ltd" in html
     # webhook URL is shown after picking a job to edit; verify the page also
     # renders the stat strip with today's pass count.
     assert "Today" in html
