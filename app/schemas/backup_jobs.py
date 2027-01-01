@@ -131,6 +131,9 @@ class BackupJobResponse(BaseModel):
     created_by: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    archived_at: datetime | None = Field(
+        default=None, description="When the job was archived, in UTC. An archived job is hidden and isn't monitored."
+    )
     latest_status: str | None = None
     latest_event_date: date | None = None
     alert_no_success_days: int | None = None
@@ -154,6 +157,7 @@ def serialise_job(job: dict[str, Any], *, source: dict[str, Any] | None = None) 
         created_by=job.get("created_by"),
         created_at=job.get("created_at"),
         updated_at=job.get("updated_at"),
+        archived_at=job.get("archived_at"),
         latest_status=latest.get("status"),
         latest_event_date=latest.get("event_date"),
         alert_no_success_days=job.get("alert_no_success_days"),

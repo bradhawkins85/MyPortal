@@ -10,7 +10,7 @@
       <button type="submit" class="button button--ghost button--small"{% if backups.pending %} disabled{% endif %}>Check now</button>
     </form>{% endif %}
   </header>
-  {% if backups.problems or backups.jobs or backups.checked_at %}<div class="ce-section__body">
+  {% if backups.problems or backups.jobs or backups.archived or backups.checked_at %}<div class="ce-section__body">
     {% for problem in backups.problems %}<p class="alert alert--warning">{{ problem }}</p>{% endfor %}
     {% if backups.jobs %}<div class="table-wrapper"><table class="table table--stack-mobile">
       <caption class="visually-hidden">This device's backup jobs and how each last ran</caption>
@@ -22,6 +22,7 @@
         <td data-label="Details"><div>{% if job.note %}<strong>{{ job.note }}.</strong> {% endif %}{% if not job.is_active %}<strong>Not monitored: disabled in Backup history.</strong> {% endif %}{{ job.problem or job.message or "" }}{% if job.stored_on %}<br><span class="text-muted">Stored on {{ job.stored_on }}</span>{% endif %}</div></td>
       </tr>{% endfor %}</tbody>
     </table></div>
-    {% elif backups.checked_at %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect, ImageManager, Windows Server Backup, Proxmox VE and Proxmox Backup Server. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}
+    {% elif backups.checked_at and not backups.archived %}<p class="text-muted">No backup jobs were found. MyPortal looks for Veeam, ShadowProtect, ImageManager, Windows Server Backup, Proxmox VE and Proxmox Backup Server. A ShadowProtect or Veeam Agent job appears after its first run.</p>{% endif %}
+    {% if backups.archived %}<p class="text-muted">{{ backups.archived }} archived backup job{{ "" if backups.archived == 1 else "s" }} not shown.</p>{% endif %}
   </div>{% endif %}
 </section>

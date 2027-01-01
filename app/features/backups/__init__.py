@@ -12,6 +12,7 @@ current company's jobs only:
 * ``POST /admin/backup-jobs/{job_id}/delete``
 * ``POST /admin/backup-jobs/{job_id}/regenerate-token``
 * ``POST /admin/backup-jobs/{job_id}/active`` monitors a job or stops monitoring it
+* ``POST /admin/backup-jobs/{job_id}/archive`` hides a job and stops monitoring it, or restores it
 * ``POST /admin/backup-jobs/{job_id}/replace`` moves a job the RMM agent found onto an existing one
 * ``POST /admin/backup-discovery`` settings for jobs the RMM agent finds
   (:mod:`app.services.rmm_backups`)
@@ -40,7 +41,7 @@ from .routes import router as backups_router
 
 PACK = FeaturePack(
     slug="backups",
-    version="1.2.0",
+    version="1.3.0",
     routers=(backups_router, register_router),
 )
 

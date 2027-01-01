@@ -305,7 +305,7 @@ async def _update(source: dict[str, Any], agent_id: int, asset_id: int | None, d
     # Follow a rename on the server unless an admin chose the name.
     if source["name"] == backup_jobs.found_name(source["device_name"], source["job_name"]) and source["name"] != name:
         changes["name"] = name
-    if source["awaiting_enable"] and job["enabled"] and not active:
+    if source["awaiting_enable"] and job["enabled"] and not active and not source.get("archived_at"):
         changes["is_active"] = active = True
     if changes:
         await backup_jobs.update_job(job_id, **changes)
@@ -474,8 +474,9 @@ async def for_device(agent: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not agent or agent.get("company_id") is None:
         return None
     agent_id, company_id = int(agent["id"]), int(agent["company_id"])
-    jobs = [job for job in await jobs_repo.list_jobs(company_id=company_id)
-            if job.get("source") and job["source"]["agent_id"] == agent_id]
+    found = [job for job in await jobs_repo.list_jobs(company_id=company_id, include_archived=True)
+             if job.get("source") and job["source"]["agent_id"] == agent_id]
+    jobs = [job for job in found if not job.get("archived_at")]
     if not jobs and not await repo.list_devices(company_id=company_id, agent_id=agent_id, limit=1):
         return None
     scan = await repo.get_scan(agent_id, company_id) or {}
@@ -484,6 +485,7 @@ async def for_device(agent: Mapping[str, Any] | None) -> dict[str, Any] | None:
                  for item in scan.get("products", []) if item.get("problem")]
     return {
         "jobs": [{"id": job["id"], "name": job["name"], "is_active": job["is_active"], **describe(job)} for job in jobs],
+        "archived": len(found) - len(jobs),
         "problems": problems, "checked_at": _iso(scan.get("received_at")), "enabled": (await get_settings())["enabled"],
         "pending": await rmm_repo.has_active_source_run(agent_id, run_source=RUN_SOURCE),
     }
@@ -499,6 +501,8 @@ async def replace_existing(job_id: int, existing_id: int) -> dict[str, Any]:
         raise ValueError("Only a job found by the RMM agent can replace another one")
     if existing.get("source"):
         raise ValueError("That job is already checked by the RMM agent")
+    if found.get("archived_at") or existing.get("archived_at"):
+        raise ValueError("Restore the archived job first")
     if found["company_id"] != existing["company_id"]:
         raise ValueError("Both jobs must belong to the same company")
     async with db.acquire_lock(f"rmm-backups:{found['company_id']}", timeout=30) as locked:

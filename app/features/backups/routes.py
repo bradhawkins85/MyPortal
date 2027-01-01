@@ -53,6 +53,12 @@ router.add_api_route(
     response_class=HTMLResponse,
 )
 router.add_api_route(
+    "/admin/backup-jobs/{job_id}/archive",
+    handlers.admin_archive_backup_job,
+    methods=["POST"],
+    response_class=HTMLResponse,
+)
+router.add_api_route(
     "/admin/backup-jobs/{job_id}/replace",
     handlers.admin_replace_backup_job,
     methods=["POST"],

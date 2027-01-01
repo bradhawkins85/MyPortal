@@ -325,7 +325,7 @@ async def backup_events(since: date, *, company_id: int | None = None) -> list[d
     sql, params = (
         "SELECT e.backup_job_id, e.event_date, e.status, e.status_message, j.name AS job_name, j.description, j.company_id, "
         "c.name AS company_name FROM backup_job_events e JOIN backup_jobs j ON j.id = e.backup_job_id "
-        "LEFT JOIN companies c ON c.id = j.company_id WHERE j.is_active = 1 AND e.event_date >= %s ", [since],
+        "LEFT JOIN companies c ON c.id = j.company_id WHERE j.is_active = 1 AND j.archived_at IS NULL AND e.event_date >= %s ", [since],
     )
     if company_id is not None:
         sql += "AND j.company_id = %s "
@@ -432,7 +432,8 @@ async def websites(company_id: int) -> list[dict[str, Any]]:
 
 async def backup_jobs(company_id: int) -> list[dict[str, Any]]:
     return await _all(
-        "SELECT r.id, r.name, r.frequency, r.source, r.destinations, r.notes FROM backup_register r WHERE r.company_id = %s "
+        "SELECT r.id, r.name, r.frequency, r.source, r.destinations, r.notes FROM backup_register r "
+        "LEFT JOIN backup_jobs j ON j.id = r.backup_job_id WHERE r.company_id = %s AND j.archived_at IS NULL "
         "ORDER BY r.name LIMIT 40", (company_id,),
     )
 

@@ -58,7 +58,7 @@ entry and history.
   now** clears a failure. A one-off copy to another storage doesn't count.
 * Guests that aren't in any backup job are named in the **Backups** section of the host's asset page. They
   don't raise tickets.
-* A deleted guest, or one taken out of its backup jobs, shows **No longer on this server**. Disable or delete
+* A deleted guest, or one taken out of its backup jobs, shows **No longer on this server**. Archive or delete
   its entry, or it raises a ticket.
 
 If Veeam backs up your Proxmox guests, the Veeam server reports those jobs.
@@ -116,14 +116,31 @@ remove the scheduled task. If the agent can't read the job for a day, the script
 ## Stop monitoring a job
 
 Choose **Disable** in the job's **Actions** menu. It stays disabled, keeps its history and raises no
-tickets. A job that is still on the server can't be deleted, because the next check would add it again.
+tickets.
+
+## Archive or delete a job
+
+Choose **Archive** for a job you no longer need to see, such as one from a retired server. It's hidden from Backup
+History, Backup Summary, the company's **Backups** page, the asset page, business continuity plans and reports. It
+raises no tickets and keeps its history. It stays archived even if the next check still finds it on the server.
+Tickets that are already open stay open.
+
+Tick **Show historical** at the top of Backup History, Backup Summary or **Backups** to see archived jobs again.
+In Backup History, **Restore** brings one back. It's monitored if it was when you archived it, and the days without
+a success are counted from when you restore it.
+
+**Delete** removes a job and all of its history. If the RMM agent still finds it on a server, the next check adds
+it again as a new job with the usual alerts. To keep it hidden, archive it instead. Only super admins can archive,
+restore or delete jobs.
+
+## Jobs that change on the server
 
 A job that's off in the backup software when it's found is added disabled. It becomes active when it's
 turned on there. If an active job is turned off there later, it stays active and shows **Turned off on the
 server**, so you still get a ticket.
 
-A Veeam, ImageManager, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you disable
-or delete it.
+A Veeam, ImageManager, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you
+archive or delete it.
 
 ## Tickets
 
