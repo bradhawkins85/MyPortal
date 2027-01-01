@@ -70,28 +70,31 @@ router.add_api_route(
     ),
 )
 
-_GATEWAY_ROUTES = (
-    ("/switch", handlers.gateway_switch, "Turn blocking on the UniFi gateway on or off",
-     "Form field `enabled` (`on` or `off`). Turning it on needs a working connection and both lists; turning it "
-     "off empties the lists."),
-    ("/test", handlers.gateway_test, "Test the UniFi gateway connection",
+_ACTION_ROUTES = (
+    ("/block/options", handlers.block_options, "Check what can be blocked for an address",
+     'JSON body `{"ip": "..."}`. Looks the address up in WHOIS, within its daily limit, and returns the range it '
+     "belongs to, or why it can't be blocked. Changes nothing."),
+    ("/block", handlers.block_address, "Block an address or its range",
+     "Form fields `ip` and `scope` (`address` or `range`). The server blocks it in the Manual blocks jail within "
+     "about a minute. There is no endpoint to unblock; that is done on the server."),
+    ("/isps/block", handlers.block_isp, "Block an ISP",
+     "Form field `isp`, a name from the Auto Block ISP list. Blocks the ISP's ranges now and new ones as they appear, "
+     "except ranges with a customer's address in them."),
+    ("/isps/{isp_block_id:int}/stop", handlers.stop_isp, "Stop adding new ranges for a blocked ISP",
+     "Ranges that are already blocked stay blocked."),
+    ("/gateway/test", handlers.gateway_test, "Test the UniFi gateway connection",
      "Checks the address, API key, site and lists. Changes nothing."),
-    ("/sync", handlers.gateway_sync, "Update the UniFi gateway now",
+    ("/gateway/sync", handlers.gateway_sync, "Update the UniFi gateway now",
      "Puts the addresses Fail2ban blocks on the gateway's lists without waiting for the next minute."),
-    ("/rules", handlers.gateway_add_rule, "Add an address rule for the UniFi gateway",
-     "Form fields `action` (`never_block` or `auto_unblock`), `network` (an address or range) and optional `note`."),
-    ("/rules/{rule_id:int}/delete", handlers.gateway_delete_rule, "Remove an address rule for the UniFi gateway", ""),
-    ("/unblock", handlers.gateway_unblock, "Unblock a kept address on the UniFi gateway",
-     "Form field `network`. Removes an address that stayed on the gateway after Fail2ban released it."),
 )
-for _path, _handler, _summary, _description in _GATEWAY_ROUTES:
+for _path, _handler, _summary, _description in _ACTION_ROUTES:
     router.add_api_route(
-        "/admin/fail2ban/gateway" + _path,
+        "/admin/fail2ban" + _path,
         _handler,
         methods=["POST"],
         response_class=HTMLResponse,
         summary=_summary,
-        description=f"Super admins only. {_description}".strip(),
+        description=f"Super admins only. {_description}",
     )
 
 

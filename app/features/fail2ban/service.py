@@ -89,12 +89,12 @@ EXPECTED_JAILS: dict[str, JailInfo] = {
     ),
     "myportal-manual": JailInfo(
         "Manual blocks",
-        "Holds only the addresses an admin blocks by hand with the Block command on this page.",
+        "Holds only the addresses, ranges and ISPs an admin blocks on this page or on the server.",
         "manual blocks",
     ),
 }
 
-# The jail the page's "Block command" targets. Its filter never matches, so
+# The jail blocks from the page go into. Its filter never matches, so
 # every address in it was blocked by hand and stays blocked until unblocked.
 MANUAL_JAIL = "myportal-manual"
 
@@ -1021,10 +1021,14 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
                 ),
                 "last_seen": last_seen[ip].isoformat(),
                 "blocked": is_banned(ip),
+                **_address_flags(ip),
             }
             for ip, kinds in ranked
         ],
-        "latest": [event.as_dict() for event in reversed(events[-LATEST_EVENTS:])],
+        "latest": [
+            {**event.as_dict(), "blocked": is_banned(_canonical_ip(event.ip)), **_address_flags(event.ip)}
+            for event in reversed(events[-LATEST_EVENTS:])
+        ],
     }
 
 
@@ -1082,7 +1086,7 @@ def build_connections(
 
 
 def _address_flags(value: str) -> dict[str, bool]:
-    """Whether a block command can be offered, and whether to warn first."""
+    """Whether a block can be offered, and whether the address is private."""
 
     try:
         address = ipaddress.ip_address(value)

@@ -807,7 +807,7 @@ async def test_block_modal_hides_setup_steps_once_the_manual_jail_runs(page_env)
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
     assert "data-f2b-manual-setup" not in body
     assert "isn&#39;t set to block permanently" not in body and "isn't set to block permanently" not in body
-    assert "Goes into the <strong>Manual blocks</strong> jail" in body
+    assert "It goes into the <strong>Manual blocks</strong> jail" in body
 
 
 def test_bundled_manual_jail_is_permanent_and_its_filter_never_matches():

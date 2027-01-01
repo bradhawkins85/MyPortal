@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -224,7 +225,7 @@ class World:
 
     async def turn_on(self, **jails):
         self.jails = {name.replace("_", "-"): ips for name, ips in jails.items()}
-        await repo.set_enabled(True, user_id=1, now=gateway.utcnow())
+        self.settings.unifi_firewall_enabled = True
         return await self.sync()
 
 
@@ -239,6 +240,7 @@ def world(tmp_path, monkeypatch):
         unifi_firewall_url="https://192.168.1.1", unifi_firewall_api_key=KEY, unifi_firewall_site="",
         unifi_firewall_verify_ssl=False, unifi_firewall_ipv4_list=V4, unifi_firewall_ipv6_list=V6,
         unifi_firewall_max_entries=100, unifi_firewall_keep_blocked="off",
+        unifi_firewall_enabled=False, unifi_firewall_auto_unblock="", fail2ban_never_block="",
     )
     state = World(db, settings.fail2ban_status_path, settings)
     monkeypatch.setattr(gateway, "_settings", lambda: settings)
@@ -257,7 +259,7 @@ def run(world, work):
     async def everything():
         await world.db.connect()
         try:
-            sql = (ROOT / "migrations/700_fail2ban_gateway.sql").read_text()
+            sql = (ROOT / "migrations/701_fail2ban_gateway.sql").read_text()
             for _ in range(2):  # The migration can be run again.
                 for statement in world.db._split_sql_statements(sql):
                     await world.db.execute(world.db._adapt_sql_for_sqlite(statement), ())
@@ -269,7 +271,7 @@ def run(world, work):
 
 
 def test_migration_has_the_required_header():
-    assert (ROOT / "migrations/700_fail2ban_gateway.sql").read_text().startswith("-- phase: expand")
+    assert (ROOT / "migrations/701_fail2ban_gateway.sql").read_text().startswith("-- phase: expand")
 
 
 def test_off_by_default_and_never_contacts_the_gateway(world):
@@ -339,7 +341,7 @@ def test_a_jail_that_cannot_be_read_does_not_unblock_anyone(world):
         await world.turn_on(myportal_auth=["45.9.1.1"], sshd=["45.9.1.2", "45.9.1.3"])
         world.broken = {"sshd"}
         world.jails = {"myportal-auth": ["45.9.1.4"], "sshd": []}
-        await repo.create_rule(action=repo.RULE_NEVER_BLOCK, network="45.9.1.3", note=None, user_id=1, now=gateway.utcnow())
+        world.settings.fail2ban_never_block = "45.9.1.3"
         outcome = await world.sync()
         assert outcome.ok and "couldn't report sshd" in outcome.message
         assert world.gateway.entries() == ["45.9.1.1", "45.9.1.2", "45.9.1.4"]
@@ -353,8 +355,7 @@ def test_trusted_and_never_block_addresses_are_not_sent(world):
     async def work():
         world.settings.trusted_ips = "81.2.69.0/24, bad-entry"
         world.settings.trusted_proxies = "0.0.0.0/0"  # trusting every proxy must not stop all blocking
-        await repo.create_rule(action=repo.RULE_NEVER_BLOCK, network="45.9.2.0/24", note="Us", user_id=1,
-                               now=gateway.utcnow())
+        world.settings.fail2ban_never_block = "45.9.2.0/24"
         await world.turn_on(myportal_auth=["81.2.69.4", "45.9.2.8", "45.9.0.0/16", "45.10.1.1"])
         assert world.gateway.entries() == ["45.10.1.1"]
     run(world, work)
@@ -376,34 +377,15 @@ def test_missing_lists_and_settings_are_explained(world):
 def test_turning_off_empties_the_lists_even_after_the_gateway_was_unreachable(world):
     async def work():
         await world.turn_on(myportal_auth=["45.9.1.1"])
-        await repo.set_enabled(False, user_id=1, now=gateway.utcnow())
+        world.settings.unifi_firewall_enabled = False
         world.gateway.failure = httpx.ConnectError("down")
         assert not (await world.sync()).ok
-        assert (await repo.get_state())["clear_pending"]
+        assert (await repo.get_state())["active"]
         world.gateway.failure = None
         assert (await world.sync()).ok
         assert world.gateway.entries() == ["192.0.2.1"]
-        assert not (await repo.get_state())["clear_pending"]
+        assert not (await repo.get_state())["active"]
         assert await world.sync() is None
-    run(world, work)
-
-
-def test_turning_off_during_an_update_writes_nothing(world, monkeypatch):
-    async def work():
-        await world.turn_on(myportal_auth=["45.9.1.1"])
-        world.jails = {"myportal-auth": ["45.9.1.2"]}
-        real = unifi_firewall.UnifiFirewallClient.find_list
-
-        async def find_list(client, site_id, version):
-            await repo.set_enabled(False, user_id=1, now=gateway.utcnow())
-            return await real(client, site_id, version)
-
-        monkeypatch.setattr(unifi_firewall.UnifiFirewallClient, "find_list", find_list)
-        assert await world.sync() is None
-        assert world.gateway.entries() == ["45.9.1.1"]
-        assert (await repo.get_state())["last_error"] is None
-        assert (await world.sync()).ok
-        assert world.gateway.entries() == ["192.0.2.1"]
     run(world, work)
 
 
@@ -421,28 +403,27 @@ def test_chosen_jails_stay_blocked_and_others_are_released(world):
         assert world.gateway.entries() == ["45.9.1.1", "45.9.1.5"]
 
         view = await gateway.view([])
-        assert sorted((row["ip"], row["where"], row["removable"]) for row in view["locations"]) == [
-            ("45.9.1.1", "Gateway only", True), ("45.9.1.5", "Gateway only", True)]
+        assert sorted((row["ip"], row["where"]) for row in view["locations"]) == [
+            ("45.9.1.1", "Gateway only"), ("45.9.1.5", "Gateway only")]
         assert view["locations"][0]["jails"] == ["Scanner traps"] and view["locations"][0]["released_at"]
         assert view["gateway_only"] == 2
 
-        # A client's address, a rule and an admin each let one go.
+        # A client's address and the .env setting each let one go.
         world.clients = {"45.9.1.1"}
         await world.sync()
         assert world.gateway.entries() == ["45.9.1.5"]
-        await repo.delete_kept_network("45.9.1.5")
+        world.settings.unifi_firewall_auto_unblock = "45.9.1.5"
         await world.sync()
         assert world.gateway.entries() == ["192.0.2.1"]
     run(world, work)
 
 
-def test_auto_unblock_rule_and_changed_setting_release_kept_addresses(world):
+def test_auto_unblock_and_changed_setting_release_kept_addresses(world):
     async def work():
         world.settings.unifi_firewall_keep_blocked = "all"
         await world.turn_on(sshd=["45.9.1.1", "45.9.2.1"], myportal_manual=["45.9.3.1"])
         world.jails = {"sshd": [], "myportal-manual": []}
-        await repo.create_rule(action=repo.RULE_AUTO_UNBLOCK, network="45.9.1.0/24", note=None, user_id=1,
-                               now=gateway.utcnow())
+        world.settings.unifi_firewall_auto_unblock = "45.9.1.0/24"
         await world.sync()
         assert world.gateway.entries() == ["45.9.2.1"]  # removing a manual block is deliberate
         world.settings.unifi_firewall_keep_blocked = "off"
@@ -583,25 +564,6 @@ def admin(world, monkeypatch):
     return world
 
 
-def test_switching_on_needs_a_working_connection(admin):
-    async def work():
-        admin.jails = {"sshd": ["45.9.1.1"]}
-        admin.snapshot()
-        del admin.gateway.lists["l6"]
-        await handlers.gateway_switch(post(enabled="on"))
-        assert admin.flashes[-1][2] == "error" and V6 in admin.flashes[-1][1]
-        assert not (await repo.get_state())["enabled"] and not admin.gateway.writes
-
-        admin.gateway.lists = FakeGateway().lists
-        await handlers.gateway_switch(post(enabled="on"))
-        assert admin.flashes[-1][1:] == ("Turned on. 1 address blocked on the gateway.", "success")
-        assert admin.gateway.entries() == ["45.9.1.1"]
-        await handlers.gateway_switch(post(enabled="off"))
-        assert admin.gateway.entries() == ["192.0.2.1"]
-        assert [action for action, _ in admin.audit] == ["fail2ban_gateway.enable", "fail2ban_gateway.disable"]
-    run(admin, work)
-
-
 def test_testing_the_connection_changes_nothing(admin):
     async def work():
         await handlers.gateway_test(post())
@@ -610,48 +572,33 @@ def test_testing_the_connection_changes_nothing(admin):
     run(admin, work)
 
 
-def test_rules_are_validated_applied_and_removed(admin):
+def test_updating_now(admin):
     async def work():
+        await handlers.gateway_sync(post())
+        assert admin.flashes[-1][2] == "warning" and not admin.gateway.writes
         await admin.turn_on(sshd=["45.9.1.1"])
-        for fields, text in (
-            ({"action": "nope", "network": "45.9.1.1"}, "Choose what"),
-            ({"action": "never_block", "network": "office"}, "valid address"),
-            ({"action": "never_block", "network": "0.0.0.0/0"}, "too wide"),
-        ):
-            await handlers.gateway_add_rule(post(**fields))
-            assert text in admin.flashes[-1][1] and admin.flashes[-1][2] == "error"
-        assert await repo.list_rules() == []
-        await handlers.gateway_add_rule(post(action="never_block", network=" 45.9.1.7/24 ", note="Office"))
-        assert admin.gateway.entries() == ["192.0.2.1"]  # takes effect at once
-        await handlers.gateway_add_rule(post(action="never_block", network="45.9.1.0/24"))
-        assert "already" in admin.flashes[-1][1]
-        rule = (await repo.list_rules())[0]
-        assert (rule["network"], rule["note"]) == ("45.9.1.0/24", "Office")
-        await handlers.gateway_delete_rule(rule["id"], post())
-        assert admin.gateway.entries() == ["45.9.1.1"]
-        await handlers.gateway_delete_rule(rule["id"], post())
-        assert admin.flashes[-1][2] == "warning"
+        await handlers.gateway_sync(post())
+        assert admin.flashes[-1][1:] == ("1 address blocked on the gateway.", "success")
+        assert admin.audit[-1] == ("fail2ban_gateway.sync", {})
     run(admin, work)
 
 
-def test_unblocking_a_kept_address(admin):
-    async def work():
-        admin.settings.unifi_firewall_keep_blocked = "all"
-        await admin.turn_on(sshd=["45.9.1.1", "45.9.1.2"])
-        admin.jails = {"sshd": []}
-        await admin.sync()
-        await handlers.gateway_unblock(post(network="45.9.1.1"))
-        assert admin.gateway.entries() == ["45.9.1.2"]
-        assert admin.audit[-1] == ("fail2ban_gateway.unblock", {"network": "45.9.1.1"})
-        await handlers.gateway_add_rule(post(action="auto_unblock", network="45.9.1.2", **{"from": "locations"}))
-        assert admin.gateway.entries() == ["192.0.2.1"]
-        assert admin.flashes[-1][0].endswith("#f2b-locations-section")
-    run(admin, work)
+def test_nothing_in_the_web_ui_or_api_can_unblock():
+    from app.features.fail2ban.routes import router
+
+    paths = {route.path for route in router.routes}
+    assert not [path for path in paths if "unblock" in path or "unban" in path or "delete" in path]
+    assert not [path for path in paths if "switch" in path or "rules" in path]
+    page = (ROOT / "app/templates/admin/fail2ban.html").read_text()
+    assert set(re.findall(r'action="([^"]+)"', page)) == {
+        "/admin/fail2ban/block", "/admin/fail2ban/isps/block", "/admin/fail2ban/isps/{{ isp.id }}/stop",
+        "/admin/fail2ban/gateway/sync", "/admin/fail2ban/gateway/test",
+    }
 
 
 @pytest.mark.parametrize("handler", [
-    handlers.gateway_switch, handlers.gateway_test, handlers.gateway_sync, handlers.gateway_add_rule,
-    handlers.gateway_unblock, lambda request: handlers.gateway_delete_rule(1, request),
+    handlers.gateway_test, handlers.gateway_sync, handlers.block_address, handlers.block_isp,
+    lambda request: handlers.stop_isp(1, request),
 ])
 @pytest.mark.asyncio
 async def test_actions_need_a_super_admin(monkeypatch, handler):
@@ -664,7 +611,7 @@ async def test_actions_need_a_super_admin(monkeypatch, handler):
     assert await handler(post(enabled="on")) == "redirect"
 
 
-def test_page_shows_block_locations_rules_and_customers(admin, monkeypatch, tmp_path):
+def test_page_shows_block_locations_and_customers(admin, monkeypatch, tmp_path):
     import app.main as main
     from app.core import config as app_config
 
@@ -682,7 +629,7 @@ def test_page_shows_block_locations_rules_and_customers(admin, monkeypatch, tmp_
         admin.settings.fail2ban_log_path = tmp_path / "none.log"
         admin.settings.unifi_firewall_keep_blocked = "all"
         await admin.turn_on(sshd=["45.9.1.1", "45.9.1.2", "10.0.0.5"])
-        await repo.create_rule(action="never_block", network="81.2.69.1", note="<b>Us</b>", user_id=1, now=gateway.utcnow())
+        admin.settings.fail2ban_never_block = "81.2.69.1"
         admin.jails = {"sshd": ["45.9.1.2", "10.0.0.5"]}
         await admin.sync()
         request = Request({"type": "http", "method": "GET", "scheme": "https", "path": "/admin/fail2ban",
@@ -696,10 +643,9 @@ def test_page_shows_block_locations_rules_and_customers(admin, monkeypatch, tmp_
     body = run(admin, work)
     assert 'href="#f2b-locations-section"' in body and "Block locations" in body
     for text in ("Server and gateway", "Server only", "Gateway only", "Private or reserved address",
-                 "Kept after Fail2ban released it", "PC-9 (Acme)", "Unblock on gateway", "Always auto-unblock",
+                 "Kept after Fail2ban released it", "PC-9 (Acme)", "81.2.69.1",
                  "The UniFi gateway is up to date", "1 blocked address belongs to a customer"):
         assert text in body, text
-    assert "&lt;b&gt;Us&lt;/b&gt;" in body
     assert KEY not in body
 
 

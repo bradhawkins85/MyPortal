@@ -22,7 +22,6 @@ from app.security.trusted_networks import parse_networks
 
 from . import service
 from .gateway_plan import (
-    REASON_WIDE,
     KeepPolicy,
     Network,
     Plan,
@@ -94,7 +93,7 @@ def gateway_config(settings: Any) -> GatewayConfig:
     )
 
 
-def _trusted(settings: Any) -> list[Network]:
+def trusted_networks(settings: Any) -> list[Network]:
     networks: list[Network] = []
     for name in ("trusted_ips", "trusted_proxies"):
         networks.extend(parse_networks(getattr(settings, name, None))[0])
@@ -102,9 +101,14 @@ def _trusted(settings: Any) -> list[Network]:
     return [network for network in networks if network.prefixlen > 0]
 
 
-def _rule_networks(rules: Iterable[Mapping[str, Any]], action: str) -> list[Network]:
-    networks = (parse_network(rule.get("network")) for rule in rules if rule.get("action") == action)
-    return [network for network in networks if network is not None]
+def setting_networks(value: Any) -> list[Network]:
+    """Addresses and ranges from a comma-separated setting, without invalid entries."""
+
+    return list(parse_networks(value)[0])
+
+
+def never_block_networks(settings: Any) -> list[Network]:
+    return setting_networks(getattr(settings, "fail2ban_never_block", None))
 
 
 # --------------------------------------------------------------------------- #
@@ -220,14 +224,13 @@ class Desired:
 async def _prepare(settings: Any, snapshot: service.SnapshotRead, now: datetime) -> Desired:
     """Work out the lists and bring the stored keep-blocked addresses up to date."""
 
-    rules = await repo.list_rules()
-    never_block = _rule_networks(rules, repo.RULE_NEVER_BLOCK)
-    trusted = _trusted(settings)
+    never_block = never_block_networks(settings)
+    trusted = trusted_networks(settings)
     policy = parse_keep(settings.unifi_firewall_keep_blocked)
     bans = snapshot_bans(snapshot)
     stored = await repo.list_kept()
     failed = failed_jails(snapshot)
-    auto_unblock = _rule_networks(rules, repo.RULE_AUTO_UNBLOCK)
+    auto_unblock = setting_networks(settings.unifi_firewall_auto_unblock)
     if stored:
         known = (parse_network(address) for address in await known_client_addresses(now))
         auto_unblock += [network for network in known if network is not None]
@@ -274,10 +277,6 @@ def _still_wanted(desired: Desired, entries: set[str]) -> set[str]:
     }
 
 
-class _TurnedOff(Exception):
-    """An admin turned blocking off while an update was running."""
-
-
 async def _push(config: GatewayConfig, desired: Desired) -> tuple[dict[int, list[str]], list[str]]:
     placed: dict[int, list[str]] = {4: [], 6: []}
     notes: list[str] = []
@@ -298,9 +297,6 @@ async def _push(config: GatewayConfig, desired: Desired) -> tuple[dict[int, list
             if desired.partial:
                 entries += sorted(_still_wanted(desired, current) - set(entries))
             if set(entries) != current or not row.get("items"):
-                # Someone may have turned this off while the gateway answered.
-                if not (await repo.get_state())["enabled"]:
-                    raise _TurnedOff
                 await client.replace_list(site_id, row, version, entries)
                 added, removed = sorted(set(entries) - current), sorted(current - set(entries))
                 log_info(
@@ -345,12 +341,9 @@ async def sync() -> Outcome | None:
     """Bring the gateway lists up to date. ``None`` when the feature is off."""
 
     async with _lock():
-        state = await repo.get_state()
-        if not state["enabled"] and not state["clear_pending"]:
-            return None
         settings, now = _settings(), utcnow()
-        if not state["enabled"]:
-            return await _clear(settings, now)
+        if not settings.unifi_firewall_enabled:
+            return await _clear(settings, now) if (await repo.get_state())["active"] else None
         try:
             config = gateway_config(settings)
             snapshot = await asyncio.to_thread(read_snapshot, settings)
@@ -358,10 +351,9 @@ async def sync() -> Outcome | None:
             if problem:
                 raise GatewayError(problem)
             desired = await _prepare(settings, snapshot, now)
+            await repo.mark_active()
             async with asyncio.timeout(SYNC_TIMEOUT_SECONDS):
                 placed, notes = await _push(config, desired)
-        except _TurnedOff:
-            return None  # The next pass empties the lists.
         except TimeoutError:
             return await _failed("The gateway took too long to answer.", now)
         except GatewayError as exc:
@@ -405,11 +397,11 @@ async def check_connection() -> Outcome:
 
 
 def _iso(value: Any) -> str | None:
-    parsed = _as_datetime(value)
+    parsed = as_datetime(value)
     return parsed.isoformat() + "+00:00" if parsed else None
 
 
-def _as_datetime(value: Any) -> datetime | None:
+def as_datetime(value: Any) -> datetime | None:
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value)
@@ -430,14 +422,14 @@ def describe_keep(policy: KeepPolicy) -> str:
     return f"Addresses blocked by {jails} stay blocked on the gateway after Fail2ban releases them."
 
 
-def _status(state: Mapping[str, Any], missing: list[str], now: datetime) -> tuple[str, str]:
-    if not state["enabled"]:
-        if state["clear_pending"]:
+def _status(state: Mapping[str, Any], enabled: bool, missing: list[str], now: datetime) -> tuple[str, str]:
+    if not enabled:
+        if state["active"]:
             return "warning", "Turning off"
         return ("neutral", "Not set up") if missing else ("neutral", "Off")
     if state["last_error"]:
         return "danger", "Not updating"
-    last = _as_datetime(state["last_success_at"])
+    last = as_datetime(state["last_success_at"])
     if last is None:
         return "info", "Waiting for the first update"
     if now - last > OUT_OF_DATE_AFTER:
@@ -468,7 +460,7 @@ def build_locations(
         key = network_text(network) if network else str(ban["ip"])
         row = rows.setdefault(key, {
             "ip": key, "jails": [], "blocked_at": ban.get("banned_at"), "released_at": None, "where": WHERE_SERVER,
-            "reason": "", "removable": False,
+            "reason": "",
         })
         label = str(ban.get("jail_label") or ban.get("jail"))
         if label not in row["jails"]:
@@ -495,7 +487,6 @@ def build_locations(
             "where": WHERE_GATEWAY,
             "reason": "Kept after Fail2ban released it" if items else (
                 "The gateway isn't updating" if failing else "Comes off at the next gateway update"),
-            "removable": bool(items),
         }
     order = {WHERE_GATEWAY: 0, WHERE_BOTH: 1, WHERE_SERVER: 2}
     newest_first = sorted(rows.values(), key=lambda row: row["blocked_at"] or "", reverse=True)
@@ -506,9 +497,10 @@ async def view(bans: list[dict[str, Any]]) -> dict[str, Any]:
     """Everything the page shows about the gateway."""
 
     settings, now = _settings(), utcnow()
+    enabled = bool(getattr(settings, "unifi_firewall_enabled", False))
     try:
         state, entries = await repo.get_state(), await repo.get_entries()
-        rules, stored = await repo.list_rules(), await repo.list_kept()
+        stored = await repo.list_kept()
     except Exception as exc:  # noqa: BLE001 - the page must render without it
         log_warning("Could not read the UniFi gateway settings for the Fail2ban page", error=str(exc))
         return {"available": False, "enabled": False}
@@ -516,16 +508,16 @@ async def view(bans: list[dict[str, Any]]) -> dict[str, Any]:
     policy = parse_keep(getattr(settings, "unifi_firewall_keep_blocked", None))
     plan = build_plan(
         bans,
-        never_block=_rule_networks(rules, repo.RULE_NEVER_BLOCK),
-        trusted=_trusted(settings),
+        never_block=never_block_networks(settings),
+        trusted=trusted_networks(settings),
         max_entries=getattr(settings, "unifi_firewall_max_entries", 10000),
     )
     locations = build_locations(bans, entries, stored, plan.skipped, failing=bool(state["last_error"]))
-    level, label = _status(state, missing, now)
+    level, label = _status(state, enabled, missing, now)
     return {
         "available": True,
-        "enabled": state["enabled"],
-        "clear_pending": state["clear_pending"],
+        "enabled": enabled,
+        "turning_off": state["active"] and not enabled,
         "missing": missing,
         "level": level,
         "label": label,
@@ -535,7 +527,11 @@ async def view(bans: list[dict[str, Any]]) -> dict[str, Any]:
         "ipv4_count": state["ipv4_count"],
         "ipv6_count": state["ipv6_count"],
         "skipped_count": len(plan.skipped),
-        "rules": rules,
+        "never_block": [network_text(network) for network in never_block_networks(settings)],
+        "auto_unblock": [
+            network_text(network)
+            for network in setting_networks(getattr(settings, "unifi_firewall_auto_unblock", None))
+        ],
         "locations": locations,
         "gateway_only": sum(1 for row in locations if row["where"] == WHERE_GATEWAY),
         "keep_active": policy.active,
@@ -548,7 +544,7 @@ async def view(bans: list[dict[str, Any]]) -> dict[str, Any]:
 def health_check(gateway: Mapping[str, Any]) -> dict[str, str] | None:
     """A Health entry for the page, or ``None`` while the feature is off."""
 
-    if not gateway.get("enabled") and not gateway.get("clear_pending"):
+    if not gateway.get("enabled") and not gateway.get("turning_off"):
         return None
     if gateway["level"] == "success":
         total = gateway["ipv4_count"] + gateway["ipv6_count"]
@@ -556,17 +552,6 @@ def health_check(gateway: Mapping[str, Any]) -> dict[str, str] | None:
                 "detail": f"{_plural(total, 'address')} blocked for your whole network."}
     detail = gateway.get("error") or gateway.get("note") or "MyPortal updates it every minute."
     return {"status": gateway["level"], "title": f"UniFi gateway: {gateway['label'].lower()}", "detail": detail}
-
-
-def validate_rule_network(value: str) -> str:
-    """Return a rule's address or range in one spelling; ``ValueError`` explains a bad one."""
-
-    network = parse_network(value)
-    if network is None:
-        raise ValueError("Enter a valid address or range, such as 203.0.113.10 or 203.0.113.0/24.")
-    if refusal(network, never_block=(), trusted=()) == REASON_WIDE:
-        raise ValueError("That range is too wide. Use /8 or smaller for IPv4, or /16 or smaller for IPv6.")
-    return network_text(network)
 
 
 async def gateway_job() -> None:

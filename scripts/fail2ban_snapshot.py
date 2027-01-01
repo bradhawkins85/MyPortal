@@ -3,10 +3,17 @@
 
 Runs as root from ``myportal-fail2ban-snapshot.timer`` because Fail2ban's
 control socket is root-only. The web service never talks to Fail2ban: it
-reads the JSON file this script writes. The one thing it may ask for, with
-``--release-file``, is that addresses of known client devices are unblocked.
-That file is writable by the service account, so it is treated as untrusted:
-only IP addresses are taken from it, and Manual blocks are never released.
+reads the JSON file this script writes. It may ask for two things, each in a
+file of its own:
+
+* ``--block-file``: addresses and ranges a super admin blocked on the page,
+  which go into the Manual blocks jail for good.
+* ``--release-file``: addresses of known client devices to unblock. Manual
+  blocks are never released.
+
+Those files are writable by the service account, so they are treated as
+untrusted: only valid addresses are taken from them, and every block is checked
+again here so that a bad request can't block the whole internet.
 
 Standard library only; run with ``python3 -I``.
 """
@@ -37,12 +44,23 @@ DEFAULT_JAIL_PREFIX = ""
 MAX_BANS_PER_JAIL = 5000
 COMMAND_TIMEOUT = 10
 
-RELEASE_REQUEST_VERSION = 1
-MAX_RELEASE_BYTES = 256 * 1024
+REQUEST_VERSION = 1
+MAX_REQUEST_BYTES = 256 * 1024
+REQUEST_MAX_AGE_SECONDS = 15 * 60
 MAX_RELEASE_ADDRESSES = 1000
-RELEASE_MAX_AGE_SECONDS = 15 * 60
+MAX_BLOCKS = 200
+MANUAL_JAIL = "myportal-manual"
 # Addresses an admin blocked by hand stay blocked until an admin removes them.
-PROTECTED_JAILS = frozenset({"myportal-manual"})
+PROTECTED_JAILS = frozenset({MANUAL_JAIL})
+# The widest range that may be blocked, by IP version.
+MIN_BLOCK_PREFIX = {4: 8, 6: 16}
+NEVER_BLOCK = tuple(
+    ipaddress.ip_network(value)
+    for value in (
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+        "192.168.0.0/16", "224.0.0.0/3", "::/96", "::ffff:0:0/96", "fc00::/7", "fe80::/10", "ff00::/8",
+    )
+)
 
 Runner = Callable[[list[str]], str]
 
@@ -199,8 +217,8 @@ def build_snapshot(run: Runner, *, prefix: str = DEFAULT_JAIL_PREFIX) -> dict[st
     return snapshot
 
 
-def read_release_request(path: str, now: datetime) -> dict[str, Any] | None:
-    """Read the web service's request, or ``None`` if there is no valid, recent one."""
+def read_request(path: str, now: datetime) -> dict[str, Any] | None:
+    """Read a file the web service wrote, or ``None`` if there is no valid, recent one."""
 
     try:
         # Never follow a planted link or wait on a planted FIFO.
@@ -209,27 +227,86 @@ def read_release_request(path: str, now: datetime) -> dict[str, Any] | None:
         return None
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RELEASE_BYTES:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REQUEST_BYTES:
             return None
-        raw = handle.read(MAX_RELEASE_BYTES + 1)
+        raw = handle.read(MAX_REQUEST_BYTES + 1)
     try:
         data = json.loads(raw)
-        if data["version"] != RELEASE_REQUEST_VERSION:
+        if data["version"] != REQUEST_VERSION:
             return None
-        request_id = str(data["id"])
         age = (now - datetime.fromisoformat(data["requested_at"])).total_seconds()
-        addresses = list(data["addresses"])[:MAX_RELEASE_ADDRESSES]
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
-    if not re.fullmatch(r"[0-9a-f]{32}", request_id) or not -60 <= age <= RELEASE_MAX_AGE_SECONDS:
+    return data if -60 <= age <= REQUEST_MAX_AGE_SECONDS else None
+
+
+def read_release_request(path: str, now: datetime) -> dict[str, Any] | None:
+    """The client addresses the web service wants unblocked."""
+
+    data = read_request(path, now) or {}
+    request_id, addresses = str(data.get("id")), data.get("addresses")
+    if not re.fullmatch(r"[0-9a-f]{32}", request_id) or not isinstance(addresses, list):
         return None
     valid = set()
-    for address in addresses:
+    for address in addresses[:MAX_RELEASE_ADDRESSES]:
         try:
             valid.add(ipaddress.ip_address(address if isinstance(address, str) else ""))
         except ValueError:
             continue
     return {"id": request_id, "addresses": valid}
+
+
+def read_block_request(path: str, now: datetime) -> dict[int, str]:
+    """Request id -> what to block, exactly as it was written."""
+
+    blocks = (read_request(path, now) or {}).get("blocks")
+    wanted: dict[int, str] = {}
+    for row in blocks[:MAX_BLOCKS] if isinstance(blocks, list) else []:
+        if isinstance(row, dict) and type(row.get("id")) is int and isinstance(row.get("network"), str):
+            wanted[row["id"]] = row["network"]
+    return wanted
+
+
+def checked_network(value: str) -> str:
+    """A safe argument for ``banip``; ``ValueError`` says why there is none."""
+
+    try:
+        network = ipaddress.ip_network(value)
+    except ValueError:
+        raise ValueError("Not a valid address or range") from None
+    if network.prefixlen < MIN_BLOCK_PREFIX[network.version]:
+        raise ValueError("Range too wide")
+    if any(network.version == other.version and network.overlaps(other) for other in NEVER_BLOCK):
+        raise ValueError("Private or reserved address")
+    return str(network.network_address) if network.num_addresses == 1 else str(network)
+
+
+def apply_blocks(
+    run: Runner, snapshot: dict[str, Any], wanted: dict[int, str], previous: dict[str, Any]
+) -> dict[str, Any]:
+    """Add what was asked for to the Manual blocks jail, each request once.
+
+    Results stay in the report until the web service drops the request, so an
+    address an admin unblocks here isn't blocked again by the same request.
+    """
+
+    rows = previous.get("results")
+    results = {
+        row["id"]: row for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and row.get("id") in wanted
+    }
+    ready = any(jail["name"] == MANUAL_JAIL and jail["running"] for jail in snapshot["jails"])
+    for request_id, value in wanted.items():
+        # Without the jail, requests wait until it is set up.
+        if not ready or request_id in results:
+            continue
+        error = None
+        try:
+            run(["set", MANUAL_JAIL, "banip", checked_network(value)])
+        except (ValueError, Fail2banError) as exc:
+            error = str(exc)[:200] or "Fail2ban refused it"
+        results[request_id] = {"id": request_id, "error": error}
+    return {"results": list(results.values())}
 
 
 def apply_release(run: Runner, snapshot: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
@@ -256,27 +333,34 @@ def apply_release(run: Runner, snapshot: dict[str, Any], request: dict[str, Any]
     return {"id": request["id"], "processed_at": _utc_now(), "released": released, "failed": failed}
 
 
-def previous_release(output: str) -> dict[str, Any] | None:
-    """The result of the last request, kept so that each one is handled only once."""
+def previous_report(output: str, key: str) -> dict[str, Any]:
+    """What the last run did, kept so that each request is handled only once."""
 
     try:
         with open(output, encoding="utf-8") as handle:
-            release = json.load(handle).get("release")
+            report = json.load(handle).get(key)
     except (OSError, ValueError, AttributeError):
-        return None
-    return release if isinstance(release, dict) else None
+        return {}
+    return report if isinstance(report, dict) else {}
 
 
-def snapshot_with_release(run: Runner, output: str, release_file: str | None, *, prefix: str) -> dict[str, Any]:
+def run_requests(
+    run: Runner, output: str, *, prefix: str, release_file: str | None = None, block_file: str | None = None
+) -> dict[str, Any]:
+    """Carry out what the web service asked for and return the snapshot afterwards."""
+
     snapshot = build_snapshot(run, prefix=prefix)
-    release = previous_release(output)
-    if release_file and snapshot["fail2ban"]["running"]:
-        request = read_release_request(release_file, datetime.now(timezone.utc))
-        if request and request["id"] != (release or {}).get("id"):
+    now = datetime.now(timezone.utc)
+    release, blocks = previous_report(output, "release"), previous_report(output, "blocks")
+    if snapshot["fail2ban"]["running"]:
+        if block_file:
+            blocks = apply_blocks(run, snapshot, read_block_request(block_file, now), blocks)
+        request = read_release_request(release_file, now) if release_file else None
+        if request and request["id"] != release.get("id"):
             release = apply_release(run, snapshot, request)
             if release["released"]:
                 snapshot = build_snapshot(run, prefix=prefix)
-    snapshot["release"] = release
+    snapshot["release"], snapshot["blocks"] = release or None, blocks or None
     return snapshot
 
 
@@ -342,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--group", default=DEFAULT_GROUP, help="Group that may read the snapshot.")
     parser.add_argument("--jail-prefix", default=DEFAULT_JAIL_PREFIX, help="Only report jails starting with this.")
     parser.add_argument("--release-file", help="Requests from the web service to unblock known client addresses.")
+    parser.add_argument("--block-file", help="Requests from the web service to block addresses.")
     args = parser.parse_args(argv)
 
     try:
@@ -359,8 +444,9 @@ def main(argv: list[str] | None = None) -> int:
             "jails": [],
         }
     else:
-        snapshot = snapshot_with_release(
-            make_runner(client), args.output, args.release_file, prefix=args.jail_prefix
+        snapshot = run_requests(
+            make_runner(client), args.output, prefix=args.jail_prefix,
+            release_file=args.release_file, block_file=args.block_file,
         )
     write_snapshot(snapshot, args.output, gid)
     return 0

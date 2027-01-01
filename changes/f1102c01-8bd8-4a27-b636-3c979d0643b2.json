@@ -1,0 +1,7 @@
+{
+  "guid": "f1102c01-8bd8-4a27-b636-3c979d0643b2",
+  "occurred_at": "2027-01-01T12:18Z",
+  "change_type": "Feature",
+  "summary": "Super admins can now block an address from the Fail2ban page, either on its own or with the whole range it belongs to. A new Auto Block ISP list shows every ISP that connects to MyPortal and can block all of its ranges, including new ones as they appear. Blocks can only be removed on the server",
+  "content_hash": "9c97bf409b6e5478d1f4a82962aee3eb0d70bea8799aec32be7490c5178677c6"
+}

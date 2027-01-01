@@ -4,6 +4,8 @@
 
 **Goal:** Keep address lists on a UniFi Cloud Gateway in step with every Fail2ban jail.
 
+**Changed while building:** address rules and the on/off switch moved to `.env` so the web UI can't unblock, and blocking from the page (addresses, ranges, ISPs) was added. Where this plan differs, the spec is right.
+
 **Architecture:** The existing root snapshot reports all jails. A pure planner turns bans, rules and kept addresses into two lists; a small API client reads and replaces the gateway lists; a one-minute singleton job in the `fail2ban` pack ties them together.
 
 **Tech Stack:** FastAPI, httpx, Jinja, MySQL/SQLite.
@@ -30,7 +32,7 @@ Files: `scripts/fail2ban_snapshot.py`, `app/features/fail2ban/service.py`, their
 - [ ] The "reads a different file" check applies only to `EXPECTED_JAILS`; test with `sshd`.
 
 ### Task 2: Storage and settings
-Files: `migrations/700_fail2ban_gateway.sql`, `app/repositories/fail2ban_gateway.py`, `app/core/config.py`, `.env.example`.
+Files: `migrations/701_fail2ban_gateway.sql`, `app/repositories/fail2ban_gateway.py`, `app/core/config.py`, `.env.example`.
 - Tables `fail2ban_gateway_state` (one row), `fail2ban_gateway_rules` (`never_block` / `auto_unblock`), `fail2ban_gateway_kept`.
 - [ ] Repository round trip on SQLite.
 

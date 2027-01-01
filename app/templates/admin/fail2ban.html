@@ -52,7 +52,10 @@
 {% set activity = f2b.activity %}
 {% set show_bans = snap.state == "ok" and snap.fail2ban_running %}
 {% set gw = f2b_gateway %}
-{% set show_locations = gw.available and (gw.enabled or gw.clear_pending) %}
+{% set show_locations = gw.available and (gw.enabled or gw.turning_off) %}
+{% set blocks = f2b_blocks %}
+{% set manual = namespace(jail=none, ready=false) %}
+{% for jail in f2b.jails if jail.name == "myportal-manual" %}{% set manual.jail = jail %}{% set manual.ready = jail.loaded and jail.running %}{% endfor %}
 {% set health_problems = f2b.health | selectattr("status", "in", ["danger", "warning"]) | list | length %}
 <div class="f2b ce-workspace" data-ae-workspace data-ae-storage-key="myportal:fail2ban:active-section" data-ae-default="health">
   <section class="ce-overview" aria-label="Fail2ban at a glance">
@@ -85,6 +88,7 @@
           ("jails", "f2b-jails-section", "Jails", f2b.jails | length, f2b.jails | length > 0),
           ("bans", "f2b-bans-section", "Blocked now", f2b_bans | length if show_bans else "", show_bans),
           ("locations", "f2b-locations-section", "Block locations", gw.locations | length if show_locations else "", show_locations),
+          ("isps", "f2b-isps-section", "Auto Block ISP", blocks.isps | length if blocks.available else "", blocks.available),
           ("gateway", "f2b-gateway", "UniFi gateway", "", gw.available),
         ]),
         ("Traffic", [
@@ -185,6 +189,12 @@
         </div>
       </header>
       <div class="ce-section__body">
+        {% if blocks.waiting %}
+        <p class="f2b-note" role="status">{{ blocks.waiting | length }} block{{ " is" if blocks.waiting | length == 1 else "s are" }} waiting for the server{% if manual.ready %}, usually for less than a minute{% else %}. The Manual blocks jail isn't running, so they stay waiting until it is{% endif %}: {% for network in blocks.waiting[:5] %}<code>{{ network }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if blocks.waiting | length > 5 %} and {{ blocks.waiting | length - 5 }} more{% endif %}.</p>
+        {% endif %}
+        {% for item in blocks.failed %}
+        <p class="f2b-note f2b-note--danger" role="status"><code>{{ item.network }}</code> couldn't be blocked: {{ item.error }}.</p>
+        {% endfor %}
         {% set customer_bans = f2b_bans | selectattr("known", "equalto", "current") | list | length %}
         {% if customer_bans %}
         <p class="f2b-note" role="status">{{ customer_bans }} blocked address{{ " belongs" if customer_bans == 1 else "es belong" }} to a customer whose tray agents report {{ "it" if customer_bans == 1 else "them" }} now. Look for <strong>Customer</strong> below.</p>
@@ -232,13 +242,13 @@
       </header>
       <div class="ce-section__body">
         <p class="muted"><strong>Server</strong> is Fail2ban on the MyPortal server. <strong>Gateway</strong> is the UniFi gateway, which blocks the address from your whole network. {% if gw.last_success_at %}The gateway's list was last read {{ utc(gw.last_success_at) }}.{% else %}The gateway's list hasn't been read yet.{% endif %}</p>
+        <p class="muted">Addresses can only be unblocked on the server. For one blocked on the server, run <code>sudo fail2ban-client unban <var>address</var></code>. For one blocked on the <strong>gateway only</strong>, add it to <code>UNIFI_FIREWALL_AUTO_UNBLOCK</code> in MyPortal's .env file; it comes off within about a minute.</p>
         {% set location_columns = [
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
           {"key": "where", "label": "Blocked on", "filter_options": "multiple", "mobile_priority": "essential"},
           {"key": "customer", "label": "Customer"},
           {"key": "blocked", "label": "Blocked", "sort_type": "date"},
-          {"key": "reason", "label": "Why"},
-          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
+          {"key": "reason", "label": "Why"}
         ] %}
         {{ table_toolbar("f2b-locations", search=true, search_name="loc_q", search_placeholder="Search addresses, customers or jails", columns=location_columns) }}
         {% call data_table(location_columns, table_id="f2b-locations", columns=location_columns, aria_label="Where each blocked address is blocked") %}
@@ -249,30 +259,98 @@
             <td data-column-key="customer">{{ customer_cell(row) }}</td>
             <td data-column-key="blocked" data-sort-value="{{ row.blocked_at or '' }}">{{ utc(row.blocked_at) }}</td>
             <td data-column-key="reason">{{ row.jails | join(", ") }}{% if row.reason %}<span class="muted f2b-reason">{{ row.reason }}</span>{% endif %}{% if row.released_at %}<span class="muted f2b-reason">{{ utc(row.released_at) }}</span>{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="table__empty">Nothing is blocked on the server or the gateway right now.</td></tr>
+          {% endfor %}
+        {% endcall %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if blocks.available %}
+    <section class="card card--panel ce-section" id="f2b-isps-section" data-ae-section="isps" aria-labelledby="f2b-isps-title">
+      <header class="ce-section__header">
+        <div class="ce-section__heading">
+          <h2 class="card__title" id="f2b-isps-title">Auto Block ISP</h2>
+          <p class="card__subtitle">Every ISP seen connecting to MyPortal. Block one to block its address ranges now, and new ranges as they appear.</p>
+        </div>
+      </header>
+      <div class="ce-section__body">
+        {% if not f2b_whois.enabled %}
+        <p class="f2b-note" role="status">ISP names come from WHOIS, which is switched off. Set <code>FAIL2BAN_WHOIS_ENABLED=true</code> in MyPortal's .env file to detect new ones.</p>
+        {% endif %}
+        {% if not manual.ready %}
+        <p class="f2b-note f2b-note--danger" role="status">The Manual blocks jail isn't running, so blocks will wait until it is. <strong>Health</strong> and the <a href="/help/getting-started/fail2ban-setup">setup guide</a> explain how to add it.</p>
+        {% endif %}
+        <p class="muted">Ranges come from WHOIS. A range with one of your customers' addresses in it is left out. Blocking a large provider can also stop webhooks, email links and staff who use it, and only the server can unblock.</p>
+        {% set isp_columns = [
+          {"key": "isp", "label": "ISP", "mobile_priority": "essential"},
+          {"key": "requests", "label": "Events (24 h)", "sort_type": "number"},
+          {"key": "addresses", "label": "Addresses", "sort_type": "number"},
+          {"key": "customers", "label": "Customers", "sort_type": "number"},
+          {"key": "status", "label": "Status", "filter_options": "multiple", "mobile_priority": "essential"},
+          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "mobile_priority": "essential"}
+        ] %}
+        {{ table_toolbar("f2b-isps", search=true, search_name="isp_q", search_placeholder="Search ISPs or countries", columns=isp_columns) }}
+        {% call data_table(isp_columns, table_id="f2b-isps", columns=isp_columns, aria_label="ISPs seen connecting to MyPortal") %}
+          {% for isp in blocks.isps %}
+          <tr>
+            <td data-column-key="isp">{{ isp.name }}{% if isp.countries %}<span class="muted f2b-reason">{{ isp.countries }}</span>{% endif %}</td>
+            <td data-column-key="requests" data-sort-value="{{ isp.requests }}">{{ "{:,}".format(isp.requests) }}</td>
+            <td data-column-key="addresses" data-sort-value="{{ isp.addresses }}">{{ "{:,}".format(isp.addresses) }}</td>
+            <td data-column-key="customers" data-sort-value="{{ isp.customers }}">{{ isp.customers or "—" }}</td>
+            <td data-column-key="status">
+              {%- if isp.active -%}<span class="status status--danger">Auto-blocking</span>
+              {%- elif isp.counts.blocked -%}<span class="status status--warning">Partly blocked</span>
+              {%- else -%}<span class="status status--neutral">Not blocked</span>{%- endif -%}
+            </td>
             <td data-column-key="actions" class="table__actions">
-              {% if row.removable %}
-              <details class="f2b-menu" data-floating-menu>
-                <summary class="button button--ghost button--small f2b-menu__toggle" aria-label="Actions for {{ row.ip }}">Actions <span aria-hidden="true">▾</span></summary>
-                <div class="f2b-menu__panel" data-floating-menu-panel role="menu" aria-label="Actions for {{ row.ip }}">
-                  <form method="post" action="/admin/fail2ban/gateway/unblock">{{ csrf() }}
-                    <input type="hidden" name="network" value="{{ row.ip }}">
-                    <button type="submit" class="f2b-menu__item" role="menuitem">Unblock on gateway</button>
-                  </form>
-                  <form method="post" action="/admin/fail2ban/gateway/rules">{{ csrf() }}
-                    <input type="hidden" name="network" value="{{ row.ip }}">
-                    <input type="hidden" name="action" value="auto_unblock">
-                    <input type="hidden" name="from" value="locations">
-                    <button type="submit" class="f2b-menu__item" role="menuitem">Always auto-unblock</button>
-                  </form>
-                </div>
-              </details>
-              {% else %}<span class="muted">—</span>{% endif %}
+              {% if isp.active %}
+              <a class="button button--ghost button--small" href="#f2b-isp-{{ isp.id }}">Details</a>
+              {% else %}
+              <form method="post" action="/admin/fail2ban/isps/block" data-confirm="Block {{ isp.name }}? This blocks {{ isp.range_count }} address range{{ '' if isp.range_count == 1 else 's' }}{{ ', except any with a customer in it' if isp.customers }}, and new ranges as they appear. MyPortal can't undo it: only an admin on the server can unblock.">{{ csrf() }}
+                <input type="hidden" name="isp" value="{{ isp.name }}">
+                <button type="submit" class="button button--ghost button--small f2b-nowrap">Block ISP<span class="visually-hidden"> {{ isp.name }}</span></button>
+              </form>
+              {% endif %}
             </td>
           </tr>
           {% else %}
-          <tr><td colspan="6" class="table__empty">Nothing is blocked on the server or the gateway right now.</td></tr>
+          <tr><td colspan="6" class="table__empty">No ISPs yet. They appear here once MyPortal has looked up the addresses that connect to it.</td></tr>
           {% endfor %}
         {% endcall %}
+
+        {% for isp in blocks.isps if isp.id %}
+        {% if loop.first %}<h3 class="f2b-gateway__heading f2b-isps__heading">Blocked ISPs</h3>{% endif %}
+        <details class="f2b-isp" id="f2b-isp-{{ isp.id }}">
+          <summary>
+            <strong>{{ isp.name }}</strong>
+            {% if isp.counts.blocked %}<span class="status status--danger">{{ isp.counts.blocked }} blocked</span>{% endif %}
+            {% if isp.counts.waiting %}<span class="status status--info">{{ isp.counts.waiting }} waiting</span>{% endif %}
+            {% if isp.counts.failed %}<span class="status status--warning">{{ isp.counts.failed }} failed</span>{% endif %}
+            {% if isp.counts.skipped or isp.counts.unblocked %}<span class="status status--neutral">{{ isp.counts.skipped + isp.counts.unblocked }} not blocked</span>{% endif %}
+            {% if not isp.active %}<span class="status status--neutral">Not adding new ranges</span>{% endif %}
+          </summary>
+          <ul class="f2b-isp__ranges">
+            {% for item in isp.ranges %}
+            <li><code>{{ item.network }}</code> <span class="muted">{{ item.note or "Blocked" }}</span></li>
+            {% endfor %}
+          </ul>
+          <div class="f2b-gateway__actions">
+            {% if isp.active %}
+            <form method="post" action="/admin/fail2ban/isps/{{ isp.id }}/stop">{{ csrf() }}<button type="submit" class="button button--secondary button--small">Stop adding new ranges</button></form>
+            {% endif %}
+            {% if not isp.active or isp.counts.unblocked or isp.counts.failed %}
+            <form method="post" action="/admin/fail2ban/isps/block" data-confirm="Block every range of {{ isp.name }} again? Only an admin on the server can unblock.">{{ csrf() }}<input type="hidden" name="isp" value="{{ isp.name }}"><button type="submit" class="button button--secondary button--small">Block all ranges again</button></form>
+            {% endif %}
+          </div>
+          {% if isp.unblock_command %}
+          <p class="muted">To unblock this ISP, choose <strong>Stop adding new ranges</strong>, then run this on the MyPortal server:</p>
+          <pre class="f2b-setup__commands"><code>{{ isp.unblock_command }}</code></pre>
+          {% endif %}
+        </details>
+        {% endfor %}
       </div>
     </section>
     {% endif %}
@@ -298,67 +376,43 @@
           <div class="stat"><dt class="stat__label">Last update</dt><dd class="f2b-gateway__when">{{ utc(gw.last_success_at, "Never") }}</dd></div>
         </dl>
         <p class="muted">MyPortal updates the gateway every minute. {{ gw.keep_text }}</p>
-        {% elif not gw.clear_pending %}
+        {% elif not gw.turning_off %}
         <div>
           <p>Set it up once:</p>
           <ol class="f2b-gateway__steps">
             <li>In UniFi, create an API key and two network lists, <strong>{{ gw.ipv4_list }}</strong> and <strong>{{ gw.ipv6_list }}</strong>.</li>
-            <li>Create firewall rules that block those lists, above your port forwarding rules.</li>
-            <li>{% if gw.missing %}Set {% for name in gw.missing %}<code>{{ name }}</code>{% if not loop.last %} and {% endif %}{% endfor %} in MyPortal's .env file.{% else %}The gateway's address and key are in MyPortal's .env file. Test the connection, then turn it on.{% endif %}</li>
+            <li>Create firewall rules that block new connections from those lists, above your port forwarding rules.</li>
+            <li>{% if gw.missing %}Set {% for name in gw.missing %}<code>{{ name }}</code>{% if not loop.last %} and {% endif %}{% endfor %} in MyPortal's .env file.{% else %}Choose <strong>Test connection</strong>.{% endif %}</li>
+            <li>Set <code>UNIFI_FIREWALL_ENABLED=true</code> in the .env file.</li>
           </ol>
           <p><a href="/help/integrations/unifi-gateway-blocking">Read the setup guide</a></p>
         </div>
         {% endif %}
 
-        {% if not gw.missing or gw.enabled %}
+        {% if not gw.missing %}
         <div class="f2b-gateway__actions">
           {% if gw.enabled %}
           <form method="post" action="/admin/fail2ban/gateway/sync">{{ csrf() }}<button type="submit" class="button button--primary">Update now</button></form>
-          {% else %}
-          <form method="post" action="/admin/fail2ban/gateway/switch">{{ csrf() }}<input type="hidden" name="enabled" value="on"><button type="submit" class="button button--primary">Turn on</button></form>
           {% endif %}
           <form method="post" action="/admin/fail2ban/gateway/test">{{ csrf() }}<button type="submit" class="button button--secondary">Test connection</button></form>
-          {% if gw.enabled %}
-          <form method="post" action="/admin/fail2ban/gateway/switch" data-confirm="Turn off blocking on the gateway? Every address MyPortal blocked there is unblocked. Fail2ban keeps blocking on the server.">{{ csrf() }}<input type="hidden" name="enabled" value="off"><button type="submit" class="button button--ghost">Turn off</button></form>
-          {% endif %}
         </div>
         {% endif %}
 
-        <section aria-labelledby="f2b-rules-title">
-          <h3 class="f2b-gateway__heading" id="f2b-rules-title">Address rules</h3>
-          <p class="muted">Private addresses and the ones in <code>TRUSTED_IPS</code> and <code>TRUSTED_PROXIES</code> are never sent to the gateway. Addresses your tray agents reported in the last 7 days are always unblocked there when Fail2ban releases them.</p>
-          {% if gw.rules %}
-          <ul class="f2b-rules">
-            {% for rule in gw.rules %}
-            <li class="f2b-rule">
-              <span class="status status--{{ 'success' if rule.action == 'never_block' else 'info' }}">{{ "Never block" if rule.action == "never_block" else "Auto-unblock" }}</span>
-              <code>{{ rule.network }}</code>
-              {% if rule.note %}<span class="muted">{{ rule.note }}</span>{% endif %}
-              <form method="post" action="/admin/fail2ban/gateway/rules/{{ rule.id }}/delete" class="f2b-rule__remove" data-confirm="Remove the rule for {{ rule.network }}?">{{ csrf() }}
-                <button type="submit" class="button button--ghost button--small">Remove<span class="visually-hidden"> rule for {{ rule.network }}</span></button>
-              </form>
-            </li>
-            {% endfor %}
-          </ul>
-          {% else %}
-          <p class="empty-state">No rules yet. Add your own public addresses so a mistyped password can't lock you out of your network.</p>
-          {% endif %}
-          <form method="post" action="/admin/fail2ban/gateway/rules" class="f2b-rule-form">{{ csrf() }}
-            <fieldset class="f2b-choice">
-              <legend class="form-label">What the rule does</legend>
-              <label class="f2b-choice__card"><input type="radio" name="action" value="never_block" checked><span><strong>Never block</strong><span class="muted">The gateway never blocks this address. Fail2ban still can on the server.</span></span></label>
-              <label class="f2b-choice__card"><input type="radio" name="action" value="auto_unblock"><span><strong>Auto-unblock</strong><span class="muted">The gateway unblocks this address when Fail2ban does, even if others stay blocked.</span></span></label>
-            </fieldset>
-            <div class="form-field">
-              <label class="form-label" for="f2b-rule-network">Address or range</label>
-              <input class="form-input" id="f2b-rule-network" name="network" required maxlength="64" placeholder="203.0.113.10 or 203.0.113.0/24">
+        <section aria-labelledby="f2b-gateway-env-title">
+          <h3 class="f2b-gateway__heading" id="f2b-gateway-env-title">Address settings</h3>
+          <p class="muted">These settings can unblock addresses, so they are only in MyPortal's .env file. Changes apply within about a minute.</p>
+          <dl class="f2b-settings">
+            <div>
+              <dt><code>FAIL2BAN_NEVER_BLOCK</code></dt>
+              <dd>{% for network in gw.never_block %}<code>{{ network }}</code> {% else %}<span class="muted">None. Add your own public addresses so a mistyped password can't lock you out of your network.</span>{% endfor %}</dd>
+              <dd class="muted">Never sent to the gateway. Private addresses, <code>TRUSTED_IPS</code> and <code>TRUSTED_PROXIES</code> are always left out too.</dd>
             </div>
-            <div class="form-field">
-              <label class="form-label" for="f2b-rule-note">Note <span class="f2b-optional-tag muted">optional</span></label>
-              <input class="form-input" id="f2b-rule-note" name="note" maxlength="255" placeholder="Head office">
+            <div>
+              <dt><code>UNIFI_FIREWALL_AUTO_UNBLOCK</code></dt>
+              <dd>{% for network in gw.auto_unblock %}<code>{{ network }}</code> {% else %}<span class="muted">None</span>{% endfor %}</dd>
+              <dd class="muted">Unblocked on the gateway when Fail2ban releases them, like addresses your tray agents reported in the last 7 days.</dd>
             </div>
-            <div><button type="submit" class="button button--secondary">+ Add rule</button></div>
-          </form>
+          </dl>
         </section>
       </div>
     </section>
@@ -380,7 +434,8 @@
           {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
           {"key": "breakdown", "label": "Breakdown"},
           {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "15%"},
-          {"key": "status", "label": "Status", "filter_options": "multiple", "width": "11%", "mobile_priority": "essential"}
+          {"key": "status", "label": "Status", "filter_options": "multiple", "width": "11%", "mobile_priority": "essential"},
+          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
         {{ table_toolbar("f2b-top", search=false, columns=top_columns) }}
         {% call data_table(top_columns, table_id="f2b-top", columns=top_columns, aria_label="Addresses with the most failed sign-ins, scanner traps and unknown pages") %}
@@ -393,6 +448,7 @@
             <td data-column-key="breakdown">{{ row.breakdown }}</td>
             <td data-column-key="last_seen" data-sort-value="{{ row.last_seen }}">{{ utc(row.last_seen) }}</td>
             <td data-column-key="status">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
+            <td data-column-key="actions" class="table__actions">{% if row.blockable and not row.private and not row.blocked %}<button type="button" class="button button--ghost button--small" data-f2b-block-open data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-blocked="false" aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…<span class="visually-hidden"> {{ row.ip }}</span></button>{% else %}<span class="muted">{{ "Blocked" if row.blocked else "—" }}</span>{% endif %}</td>
           </tr>
           {% endfor %}
         {% endcall %}
@@ -417,7 +473,8 @@
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
           {"key": "country", "label": "Country", "filter_options": "multiple", "width": "12%"},
           {"key": "isp", "label": "ISP", "filter_options": "multiple"},
-          {"key": "detail", "label": "Detail", "mobile_priority": "essential"}
+          {"key": "detail", "label": "Detail", "mobile_priority": "essential"},
+          {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
         ] %}
         {{ table_toolbar("f2b-latest", search=false, columns=latest_columns) }}
         {% call data_table(latest_columns, table_id="f2b-latest", columns=latest_columns, aria_label="The latest " ~ (activity.latest | length) ~ " events MyPortal logged for Fail2ban") %}
@@ -429,6 +486,7 @@
             <td data-column-key="country">{{ country_cell(event) }}</td>
             <td data-column-key="isp">{{ whois_cell(event, "isp_label") }}</td>
             <td data-column-key="detail" class="f2b-detail">{{ event.detail or "—" }}</td>
+            <td data-column-key="actions" class="table__actions">{% if event.blockable and not event.private and not event.blocked %}<button type="button" class="button button--ghost button--small" data-f2b-block-open data-ip="{{ event.ip }}" data-known="{{ event.known }}" data-blocked="false" aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…<span class="visually-hidden"> {{ event.ip }}</span></button>{% else %}<span class="muted">{{ "Blocked" if event.blocked else "—" }}</span>{% endif %}</td>
           </tr>
           {% endfor %}
         {% endcall %}
@@ -531,7 +589,7 @@
                   <button type="button" class="f2b-menu__item" role="menuitem" data-f2b-block-open
                           data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-private="{{ 'true' if row.private else 'false' }}"
                           data-blocked="{{ 'true' if row.blocked else 'false' }}"
-                          aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+                          aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…</button>
                   {% endif %}
                 </div>
               </details>
@@ -574,7 +632,7 @@
     </div>
     <footer class="modal__footer f2b-modal__footer">
       <button type="button" class="button button--secondary" data-f2b-rep-block hidden
-              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…</button>
       <span class="f2b-modal__spacer"></span>
       <button type="button" class="button button--ghost" data-f2b-rep-refresh hidden>Check again</button>
       <button type="button" class="button button--ghost" data-modal-close>Close</button>
@@ -615,8 +673,6 @@
 </div>
 {% endif %}
 
-{% set manual = namespace(jail=none) %}
-{% for jail in f2b.jails if jail.name == "myportal-manual" %}{% set manual.jail = jail %}{% endfor %}
 
 <div class="modal" id="f2b-lines-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-lines-title" hidden
      data-f2b-lines-url="/admin/fail2ban/address">
@@ -641,24 +697,26 @@
     </div>
     <footer class="modal__footer f2b-modal__footer">
       <button type="button" class="button button--secondary" data-f2b-lines-block hidden
-              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block command</button>
+              aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…</button>
       <span class="f2b-modal__spacer"></span>
       <button type="button" class="button button--ghost" data-modal-close>Close</button>
     </footer>
   </div>
 </div>
 
-<div class="modal" id="f2b-block-modal" role="dialog" aria-modal="true" aria-labelledby="f2b-block-title" hidden>
+<div class="modal" id="f2b-block-modal" data-f2b-block-url="/admin/fail2ban/block/options" role="dialog" aria-modal="true" aria-labelledby="f2b-block-title" hidden>
   <div class="modal__panel">
     <header class="modal__header">
       <div>
         <p class="f2b-modal__eyebrow muted">Block an address</p>
         <h2 class="modal__title" id="f2b-block-title" data-f2b-block-title>Block address</h2>
-        <p class="text-muted">MyPortal can't block addresses itself. Copy this command and run it on the MyPortal server.</p>
+        <p class="text-muted">The server blocks it within about a minute, for good.</p>
       </div>
-      <button type="button" class="modal__close" data-modal-close aria-label="Close block command"></button>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close block address"></button>
     </header>
-    <div class="modal__body">
+    <form class="modal__body f2b-block" id="f2b-block-form" method="post" action="/admin/fail2ban/block">
+      {{ csrf() }}
+      <input type="hidden" name="ip" value="" data-f2b-block-ip>
       <p class="f2b-note f2b-note--danger" data-f2b-block-warning hidden></p>
       {% if manual.jail and manual.jail.loaded and manual.jail.running %}
         {% if not manual.jail.permanent %}
@@ -668,7 +726,7 @@
       <div class="f2b-note f2b-note--danger" data-f2b-manual-setup>
         <p class="f2b-setup__intro">
           {%- if f2b.snapshot.state == "ok" -%}
-          The Manual blocks jail isn't set up on this server yet, so the command below will fail. Install it once from the MyPortal folder:
+          The Manual blocks jail isn't set up on this server yet, so this block will wait until it is. Install it once on the server, from the MyPortal folder:
           {%- else -%}
           MyPortal can't see Fail2ban right now. If you haven't installed the Manual blocks jail yet, do it once from the MyPortal folder:
           {%- endif -%}
@@ -678,27 +736,27 @@ sudo cp deploy/fail2ban/myportal-manual.local /etc/fail2ban/jail.d/
 sudo fail2ban-client reload</code></pre>
       </div>
       {% endif %}
-      <p class="f2b-command__jail">Goes into the <strong>Manual blocks</strong> jail (<code>myportal-manual</code>), which only holds addresses blocked by hand. The block is permanent until you run the undo command.</p>
+      <fieldset class="f2b-choice f2b-choice--stacked">
+        <legend class="form-label">What to block</legend>
+        <label class="f2b-choice__card"><input type="radio" name="scope" value="address" checked><span><strong>Just this address</strong><span class="muted" data-f2b-block-address></span></span></label>
+        <label class="f2b-choice__card" data-f2b-block-range hidden><input type="radio" name="scope" value="range"><span><strong>The whole range it belongs to</strong><span class="muted" data-f2b-block-range-text></span></span></label>
+      </fieldset>
+      <p class="muted" role="status" aria-live="polite" data-f2b-block-status></p>
+      <p class="f2b-note f2b-note--danger" data-f2b-block-range-warning hidden></p>
+      <p class="f2b-command__jail">It goes into the <strong>Manual blocks</strong> jail{% if f2b_gateway.enabled %}, and the UniFi gateway then blocks it from your whole network{% endif %}. MyPortal can't unblock it: only an admin on the server can, with this command.</p>
       <div class="f2b-command">
-        <p class="form-label" id="f2b-block-command-label">Block</p>
-        <div class="f2b-command__row">
-          <code class="f2b-command__text" id="f2b-block-command" aria-labelledby="f2b-block-command-label" data-f2b-block-command></code>
-          <button type="button" class="button button--secondary button--small" data-f2b-copy="f2b-block-command">Copy<span class="visually-hidden"> block command</span></button>
-        </div>
-      </div>
-      <div class="f2b-command">
-        <p class="form-label" id="f2b-unblock-command-label">Undo later <span class="f2b-optional-tag muted">optional</span></p>
+        <p class="form-label" id="f2b-unblock-command-label">To unblock later</p>
         <div class="f2b-command__row">
           <code class="f2b-command__text" id="f2b-unblock-command" aria-labelledby="f2b-unblock-command-label" data-f2b-unblock-command></code>
-          <button type="button" class="button button--ghost button--small" data-f2b-copy="f2b-unblock-command">Copy<span class="visually-hidden"> undo command</span></button>
+          <button type="button" class="button button--ghost button--small" data-f2b-copy="f2b-unblock-command">Copy<span class="visually-hidden"> unblock command</span></button>
         </div>
       </div>
-      <p class="muted f2b-command__help">Fail2ban blocks the address on the web ports and keeps the block after restarts. It shows under <strong>Blocked now</strong> as <em>Manual blocks</em> after the next ban snapshot, about a minute later.{% if f2b_gateway.enabled %} The UniFi gateway then blocks it from your whole network.{% endif %}</p>
       <p class="visually-hidden" role="status" aria-live="polite" data-f2b-copy-status></p>
-    </div>
+    </form>
     <footer class="modal__footer f2b-modal__footer">
       <span class="f2b-modal__spacer"></span>
-      <button type="button" class="button button--ghost" data-modal-close>Close</button>
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" form="f2b-block-form" class="button button--primary" data-f2b-block-submit>Block</button>
     </footer>
   </div>
 </div>

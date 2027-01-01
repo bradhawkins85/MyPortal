@@ -41,17 +41,18 @@ Gateway. Today Fail2ban only closes the server's own ports.
 - Official UniFi API: `X-API-Key`, lists `IPV4_ADDRESSES` / `IPV6_ADDRESSES`,
   items `IP_ADDRESS` or `SUBNET`, at least one item. An empty list is written as
   the documentation address `192.0.2.1` / `2001:db8::1`.
-- Connection settings live in `.env` (`UNIFI_FIREWALL_*`), like other
-  integration credentials. The on/off switch and address rules live on the page.
+- Every setting lives in `.env` (`UNIFI_FIREWALL_*`, `FAIL2BAN_NEVER_BLOCK`),
+  including the on/off switch and the auto-unblock list, because each of them
+  can unblock an address and the web UI must not.
 - `UNIFI_FIREWALL_KEEP_BLOCKED`: empty/`off` (default) removes an address when
   Fail2ban does; `all` keeps every address; or a comma-separated list of jails,
   so scanner-trap addresses can stay blocked while mistyped passwords do not.
   - `all` leaves out `myportal-manual`: an admin removing a manual block means
     it. Naming that jail explicitly does keep its addresses.
   - Released anyway: addresses a current device's tray agent reported in the last
-    7 days, and addresses matching an "Auto-unblock" rule.
-  - Kept addresses are stored in MyPortal and can be unblocked one at a time. Dropping a jail from the setting releases its
-    kept addresses at the next update.
+    7 days, and addresses in `UNIFI_FIREWALL_AUTO_UNBLOCK`.
+  - Kept addresses are stored in MyPortal. Dropping a jail from the setting
+    releases its kept addresses at the next update.
 - Once an hour MyPortal releases addresses its tray agents reported in the last
   7 days from every jail except `myportal-manual` (`FAIL2BAN_RELEASE_KNOWN`,
   default on, also without a gateway). The gateway follows at the next update.
@@ -66,7 +67,6 @@ Gateway. Today Fail2ban only closes the server's own ports.
   *Server and gateway*, *Server only* or *Gateway only*, with the reason, jail
   and the client devices that reported it, so an admin can see why an agent
   can't connect. It uses the gateway's real contents, saved at every update.
-  Gateway-only rows offer *Unblock on gateway* and *Always auto-unblock*.
 - A jail Fail2ban could not report: new addresses are added, none are removed.
 - Ranges wider than /8 (IPv4) or /16 (IPv6), or overlapping a private,
   trusted or never-block range, are not sent, and the page says why.
@@ -78,7 +78,33 @@ Gateway. Today Fail2ban only closes the server's own ports.
 - *Test connection* only reads. *Update now* runs a sync at once. Every admin
   action is audited.
 
+## Blocking from the page
+
+Added at the requester's direction; it replaces the earlier rule that the page
+only shows commands.
+
+- Super admins can block an address, the WHOIS range it belongs to, or an ISP.
+  **Nothing in the web UI or API can unblock**, so a stolen admin session can't
+  let an attacker back in.
+- A block is a row in `fail2ban_block_requests`. A job hands waiting rows to the
+  root snapshot job in `var/state/fail2ban_block.json`. Root reading the
+  database directly was rejected: it would need database credentials and a
+  driver, and would not work with the SQLite fallback.
+- The root job checks each range again, adds it to `myportal-manual` (ranges
+  work there and bans survive a restart) and handles each request id once, so
+  unblocking on the server sticks.
+- The browser sends an address and a choice, never a range; the server takes
+  the range from its own WHOIS record.
+- **Auto Block ISP** groups saved WHOIS results by registered company. Blocking
+  one queues every range seen from it and each new one as it appears. Ranges
+  with an address a tray agent reported in the last 90 days are left out, so an
+  office that closes for a few weeks isn't blocked.
+- *Stop adding new ranges* leaves existing blocks in place.
+- Refused: private, trusted, `FAIL2BAN_NEVER_BLOCK`, the admin's own address
+  and ranges wider than /8 or /16.
+
 ## Non-goals
 
-Creating firewall rules or lists, several gateways, alerts by ticket or email,
-and blocking anything Fail2ban did not block.
+Blocking ranges of an ISP that have never connected (that needs routing data),
+creating firewall rules or lists, several gateways, and alerts by ticket or
+email.

@@ -1059,9 +1059,22 @@ class Settings(BaseSettings):
             "Manual blocks are never released."
         ),
     )
+    fail2ban_never_block: str | None = Field(
+        default=None,
+        validation_alias="FAIL2BAN_NEVER_BLOCK",
+        description=(
+            "Comma-separated addresses and ranges that can't be blocked from the Fail2ban page and are never "
+            "sent to the UniFi gateway. Fail2ban's own rules use its ignoreip setting instead."
+        ),
+    )
 
-    # Fail2ban blocks on a UniFi gateway. The connection lives in the
-    # environment; the on/off switch and address rules live on /admin/fail2ban.
+    # Fail2ban blocks on a UniFi gateway. Everything that can unblock an
+    # address lives here rather than in the web UI.
+    unifi_firewall_enabled: bool = Field(
+        default=False,
+        validation_alias="UNIFI_FIREWALL_ENABLED",
+        description="Block every address Fail2ban blocks on a UniFi gateway too. Turning it off empties the lists.",
+    )
     unifi_firewall_url: str | None = Field(
         default=None,
         validation_alias="UNIFI_FIREWALL_URL",
@@ -1105,7 +1118,15 @@ class Settings(BaseSettings):
         validation_alias="UNIFI_FIREWALL_KEEP_BLOCKED",
         description=(
             "Whether addresses stay blocked on the UniFi gateway after Fail2ban releases them: 'off', 'all', "
-            "or a comma-separated list of jails. Known client addresses and Auto-unblock rules are still released."
+            "or a comma-separated list of jails. Addresses tray agents reported and UNIFI_FIREWALL_AUTO_UNBLOCK are still released."
+        ),
+    )
+    unifi_firewall_auto_unblock: str | None = Field(
+        default=None,
+        validation_alias="UNIFI_FIREWALL_AUTO_UNBLOCK",
+        description=(
+            "Comma-separated addresses and ranges the UniFi gateway always unblocks when Fail2ban does, even "
+            "when UNIFI_FIREWALL_KEEP_BLOCKED would keep them."
         ),
     )
     log_rotation: str | None = Field(

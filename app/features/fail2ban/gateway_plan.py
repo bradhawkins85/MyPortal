@@ -12,7 +12,7 @@ MANUAL_JAIL = "myportal-manual"
 
 REASON_INVALID = "Not a valid address"
 REASON_PRIVATE = "Private or reserved address"
-REASON_NEVER = "On your never-block list"
+REASON_NEVER = "In FAIL2BAN_NEVER_BLOCK"
 REASON_TRUSTED = "Trusted in MyPortal's settings"
 REASON_WIDE = "Range too wide"
 REASON_LIMIT = "Over the list's size limit"
