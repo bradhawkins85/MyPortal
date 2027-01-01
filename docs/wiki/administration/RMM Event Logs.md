@@ -137,7 +137,8 @@ system's logs and rules.
   source, message text and a date range (up to 100 matching entries), a link to the Event logs
   page, and the device's extra logs and levels kept.
 - **Event log automations**: every rule that applies to the device (its own, its company's and
-  those for every company), with **Add a rule for this device**.
+  those for every company) and what each last did on this device, with **Add a rule for this
+  device**.
 
 ## Event log rules
 

@@ -42,6 +42,7 @@ from app.repositories import assets as assets_repo
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_event_log_rules as rules_repo
 from app.repositories import rmm_event_logs as event_log_repo
+from app.repositories import rmm_rule_outcomes as outcomes
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import rmm_action_steps, rmm_actions, rmm_device_targeting
 from app.services.rmm_action_steps import scheduled_time
@@ -553,7 +554,7 @@ async def _act(rule: Mapping[str, Any], agent: Mapping[str, Any], matched: list[
             done.append(f"{rmm_action_steps.describe(step)} failed.")
     if ran:
         await rules_repo.record_trigger(rule_id, agent_id, last_run_id)
-    await rules_repo.record_matches(rule_id, len(matched), summary=" ".join(done) if done else None)
+    await rules_repo.record_matches(rule_id, len(matched), agent=agent, summary=" ".join(done) if done else None)
     return stats
 
 
@@ -600,7 +601,7 @@ async def run_due_scheduled(now: datetime | None = None) -> int:
                 queued += 1
                 await rules_repo.record_trigger(rule_id, agent_id, run_id)
                 summary += " as scheduled."
-            await rules_repo.set_summary(rule_id, summary)
+            await rules_repo.set_summary(rule_id, summary, agent=agent)
         except Exception as exc:  # noqa: BLE001 - one failure must not stop the others
             log_error("RMM event log scheduled run failed", rule_id=rule_id, agent_id=agent_id, error=str(exc))
     return queued
@@ -652,7 +653,7 @@ async def apply(agent: Mapping[str, Any], entries: list[dict[str, Any]]) -> tupl
             if rule_matches(rule, entry):
                 act_matches.setdefault(int(rule["id"]), []).append(entry)
     for rule_id, count in drop_counts.items():
-        await rules_repo.record_matches(rule_id, count)
+        await rules_repo.record_matches(rule_id, count, agent=agent)
     stats["dropped"] = sum(drop_counts.values())
     for rule in act_rules:
         matched = act_matches.get(int(rule["id"]))
@@ -697,6 +698,10 @@ def _stored_on(platforms: list[str], row: Mapping[str, Any], systems: Mapping[in
     return system in platforms if system else {"linux", "darwin"} <= set(platforms)
 
 
+def _run_now_summary(count: int) -> str:
+    return f"Run now deleted {count} stored event{'s' if count != 1 else ''}."
+
+
 async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
     """Count, or delete, the stored events a drop rule matches in its scope."""
 
@@ -722,6 +727,7 @@ async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
         agent_id: platform_of({"os": name}) for agent_id, name in (await rmm_repo.agent_systems(company_id)).items()
     }
     matched = 0
+    by_company: dict[int, int] = {} if company_id is None else {company_id: 0}
     after_id = 0
     while True:
         rows = await event_log_repo.scan_entries(
@@ -734,14 +740,20 @@ async def drop_stored(rule: Mapping[str, Any], *, delete: bool) -> int:
                 and _stored_on(platforms, row, systems) and rule_matches(rule, row)]
         ids = [int(row["id"]) for row in hits]
         # An entry can stand for several repeats of its event.
-        matched += sum(int(row.get("repeat_count") or 1) for row in hits)
+        for row in hits:
+            repeats = int(row.get("repeat_count") or 1)
+            matched += repeats
+            if row.get("company_id") is not None:
+                owner = int(row["company_id"])
+                by_company[owner] = by_company.get(owner, 0) + repeats
         if delete and ids:
             await event_log_repo.delete_entries(ids)
         if len(rows) < RUN_NOW_BATCH:
             break
     if delete:
-        await rules_repo.record_matches(
-            int(rule["id"]), matched, summary=f"Run now deleted {matched} stored event{'s' if matched != 1 else ''}."
-        )
+        await rules_repo.record_matches(int(rule["id"]), matched, agent=None, summary=_run_now_summary(matched))
+        for owner, count in by_company.items():
+            await outcomes.record(outcomes.EVENT_LOG_RULE, int(rule["id"]), {"company_id": owner}, count=count,
+                                  matched=True, summary=_run_now_summary(count))
         log_info("RMM event log drop rule run now", rule_id=rule["id"], deleted=matched)
     return matched

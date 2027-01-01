@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from app.core.database import db
+from app.repositories import rmm_rule_outcomes as outcomes
 
 _SELECT = (
     "SELECT c.id, c.name, c.company_id, c.asset_id, c.check_type, c.target, c.settings_json, c.duration_minutes, "
@@ -117,19 +118,23 @@ async def get_check(check_id: int, *, with_secrets: bool = False) -> dict[str, A
 
 
 async def list_checks_for_company(company_id: int) -> list[dict[str, Any]]:
-    """Every-company checks, then the company's own and its devices' checks."""
+    """Every-company checks, then the company's own and its devices' checks, each
+    with what it last did for this company only."""
 
     rows = await db.fetch_all(
         _SELECT + "WHERE c.company_id IS NULL OR c.company_id = %s "
         "ORDER BY CASE WHEN c.company_id IS NULL THEN 0 WHEN c.asset_id IS NULL THEN 1 ELSE 2 END, c.name, c.id",
         (company_id,),
     )
-    return [_check_row(row) for row in rows or []]
+    return await outcomes.for_company(outcomes.CHECK, [_check_row(row) for row in rows or []], company_id)
 
 
 async def list_checks_for_device(company_id: int | None, asset_id: int | None, *,
                                  with_secrets: bool = False) -> list[dict[str, Any]]:
-    """Checks that reach one device, on or off: every-company, its company's and its own."""
+    """Checks that reach one device, on or off: every-company, its company's and its own.
+
+    What they last did is left out, as it may have been on another device; the
+    device's own results are its states."""
 
     clauses = ["(c.company_id IS NULL AND c.asset_id IS NULL)"]
     params: list[Any] = []
@@ -141,7 +146,7 @@ async def list_checks_for_device(company_id: int | None, asset_id: int | None, *
         params.append(asset_id)
     sql = _SELECT + "WHERE (" + " OR ".join(clauses) + ") ORDER BY c.id"  # nosec B608 - fixed clauses, bound values
     rows = await db.fetch_all(sql, tuple(params))
-    return [_check_row(row, with_secrets=with_secrets) for row in rows or []]
+    return outcomes.without(outcomes.CHECK, [_check_row(row, with_secrets=with_secrets) for row in rows or []])
 
 
 async def list_checks_of_types(check_types: Iterable[str], *, with_secrets: bool = False) -> list[dict[str, Any]]:
@@ -215,17 +220,20 @@ async def set_check_enabled(check_id: int, enabled: bool, user_id: int | None) -
 async def delete_check(check_id: int) -> None:
     await db.execute("DELETE FROM rmm_check_action_schedules WHERE check_id = %s", (check_id,))
     await db.execute("DELETE FROM rmm_check_states WHERE check_id = %s", (check_id,))
+    await outcomes.delete_rule(outcomes.CHECK, check_id)
     await db.execute("DELETE FROM rmm_checks WHERE id = %s", (check_id,))
 
 
-async def record_failure(check_id: int, summary: str) -> None:
+async def record_failure(check_id: int, summary: str, *, agent: Mapping[str, Any]) -> None:
+    await outcomes.record(outcomes.CHECK, check_id, agent, matched=True, summary=summary)
     await db.execute(
         "UPDATE rmm_checks SET last_failed_at = %s, last_summary = %s WHERE id = %s",
         (_utcnow(), summary[:512], check_id),
     )
 
 
-async def set_summary(check_id: int, summary: str) -> None:
+async def set_summary(check_id: int, summary: str, *, agent: Mapping[str, Any]) -> None:
+    await outcomes.record(outcomes.CHECK, check_id, agent, summary=summary)
     await db.execute("UPDATE rmm_checks SET last_summary = %s WHERE id = %s", (summary[:512], check_id))
 
 

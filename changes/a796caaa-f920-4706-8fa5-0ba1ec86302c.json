@@ -1,0 +1,7 @@
+{
+  "guid": "a796caaa-f920-4706-8fa5-0ba1ec86302c",
+  "occurred_at": "2027-01-01T12:53Z",
+  "change_type": "Security",
+  "summary": "Event log automations, script result rules, checks and health check fixes that apply to every company now show each company only what they did on its own devices, instead of ticket numbers and device names from other companies.",
+  "content_hash": "5ee5d16a56c6a5311c001fa60e415c9b2baa5fc9407d8c74e10c74f6c794f194"
+}

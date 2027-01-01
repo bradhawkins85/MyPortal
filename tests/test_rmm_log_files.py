@@ -42,7 +42,7 @@ async def _three_devices(db):
 
 
 def test_migration_makes_existing_rules_windows_only():
-    sql = (ROOT / "migrations/704_rmm_log_monitoring_platforms.sql").read_text()
+    sql = (ROOT / "migrations/706_rmm_log_monitoring_platforms.sql").read_text()
     assert sql.startswith("-- phase: expand")
     assert "ADD COLUMN IF NOT EXISTS platforms VARCHAR(64) NOT NULL DEFAULT 'windows'" in sql
     assert "ADD COLUMN IF NOT EXISTS extra_files TEXT NULL" in sql

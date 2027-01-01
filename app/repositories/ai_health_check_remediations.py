@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.database import db
+from app.repositories import rmm_rule_outcomes as outcomes
 
 _SELECT = (
     "SELECT r.id, r.detection_key, r.company_id, r.script_id, r.entries_encrypted, r.inputs_json, "
@@ -41,7 +42,9 @@ def _row(row: Any, *, with_secrets: bool = False) -> dict[str, Any] | None:
 
 
 async def list_for_company(company_id: int | None, *, with_secrets: bool = False) -> list[dict[str, Any]]:
-    """Links for every company, then the company's own (only the former without a company)."""
+    """Links for every company, then the company's own (only the former without a company).
+
+    For a company, each has what it last did for that company only."""
 
     if company_id is None:
         rows = await db.fetch_all(_SELECT + "WHERE r.company_id IS NULL ORDER BY r.detection_key", ())
@@ -51,7 +54,8 @@ async def list_for_company(company_id: int | None, *, with_secrets: bool = False
             "ORDER BY r.detection_key, CASE WHEN r.company_id IS NULL THEN 0 ELSE 1 END",
             (int(company_id),),
         )
-    return [_row(row, with_secrets=with_secrets) for row in rows or []]
+    links = [_row(row, with_secrets=with_secrets) for row in rows or []]
+    return links if company_id is None else await outcomes.for_company(outcomes.REMEDIATION, links, int(company_id))
 
 
 async def get(link_id: int, *, with_secrets: bool = False) -> dict[str, Any] | None:
@@ -100,10 +104,12 @@ async def save(
 
 
 async def delete(link_id: int) -> None:
+    await outcomes.delete_rule(outcomes.REMEDIATION, link_id)
     await db.execute("DELETE FROM ai_health_check_remediations WHERE id = %s", (int(link_id),))
 
 
-async def record_run(link_id: int, summary: str) -> None:
+async def record_run(link_id: int, summary: str, *, agent: Mapping[str, Any]) -> None:
+    await outcomes.record(outcomes.REMEDIATION, link_id, agent, count=1, matched=True, summary=summary)
     await db.execute(
         "UPDATE ai_health_check_remediations SET run_count = run_count + 1, last_run_at = %s, last_summary = %s "
         "WHERE id = %s",

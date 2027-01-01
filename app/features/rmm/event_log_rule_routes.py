@@ -83,7 +83,8 @@ async def _render(
     is_super_admin = bool(user.get("is_super_admin"))
     listed = await rmm_action_steps.with_script_names(await rules_repo.list_rules_for_company(company_id))
     pending = await rules_repo.list_pending_for_rules(
-        [int(rule["id"]) for rule in listed if rmm_action_steps.has_type(rule, "schedule_script")])
+        [int(rule["id"]) for rule in listed if rmm_action_steps.has_type(rule, "schedule_script")],
+        company_id=company_id)
     rules = [
         {**rule_summary(rule), "can_edit": can_edit and event_log_rules.can_edit(
             rule, company_id=company_id, is_super_admin=is_super_admin),

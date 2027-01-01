@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.database import db
+from app.repositories import rmm_rule_outcomes as outcomes
 
 _SELECT = (
     "SELECT r.id, r.name, r.company_id, r.asset_id, r.action, r.target_rules_json, r.conditions_json, r.script_id, "
@@ -65,19 +66,23 @@ async def get_rule(rule_id: int, *, with_secrets: bool = False) -> dict[str, Any
 
 
 async def list_rules_for_company(company_id: int) -> list[dict[str, Any]]:
-    """Every-company rules, then the company's own and its devices' rules."""
+    """Every-company rules, then the company's own and its devices' rules, each
+    with what it last did for this company only."""
 
     rows = await db.fetch_all(
         _SELECT + "WHERE r.company_id IS NULL OR r.company_id = %s "
         "ORDER BY CASE WHEN r.company_id IS NULL THEN 0 WHEN r.asset_id IS NULL THEN 1 ELSE 2 END, r.name, r.id",
         (company_id,),
     )
-    return [_rule_row(row) for row in rows or []]
+    return await outcomes.for_company(outcomes.EVENT_LOG_RULE, [_rule_row(row) for row in rows or []], company_id)
 
 
 async def list_rules_for_device(company_id: int | None, asset_id: int | None, *, enabled_only: bool = False,
                                 with_secrets: bool = False) -> list[dict[str, Any]]:
-    """Rules that apply to one device: every-company, its company's and its own."""
+    """Rules that apply to one device: every-company, its company's and its own.
+
+    What they last did is left out, as it may have been on another device; use
+    :func:`app.repositories.rmm_rule_outcomes.for_device` to show it."""
 
     clauses = ["(r.company_id IS NULL AND r.asset_id IS NULL)"]
     params: list[Any] = []
@@ -92,7 +97,8 @@ async def list_rules_for_device(company_id: int | None, asset_id: int | None, *,
         sql += " AND r.is_enabled = 1"
     sql += " ORDER BY r.id"
     rows = await db.fetch_all(sql, tuple(params))
-    return [_rule_row(row, with_secrets=with_secrets) for row in rows or []]
+    return outcomes.without(outcomes.EVENT_LOG_RULE,
+                            [_rule_row(row, with_secrets=with_secrets) for row in rows or []])
 
 
 def _schedule_values(values: dict[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
@@ -148,11 +154,19 @@ async def delete_rule(rule_id: int) -> None:
     await db.execute("DELETE FROM rmm_event_log_rule_tickets WHERE rule_id = %s", (rule_id,))
     await db.execute("DELETE FROM rmm_event_log_rule_pending WHERE rule_id = %s", (rule_id,))
     await db.execute("DELETE FROM rmm_event_log_rule_action_schedules WHERE rule_id = %s", (rule_id,))
+    await outcomes.delete_rule(outcomes.EVENT_LOG_RULE, rule_id)
     await db.execute("DELETE FROM rmm_event_log_rules WHERE id = %s", (rule_id,))
 
 
-async def record_matches(rule_id: int, count: int, *, summary: str | None = None) -> None:
+async def record_matches(rule_id: int, count: int, *, agent: Mapping[str, Any] | None,
+                         summary: str | None = None) -> None:
+    """Count matches and keep what the rule did, for ``agent``'s company and device
+    and on the rule itself (every company together). ``agent`` is None when the
+    caller records each company's share itself."""
+
     now = _utcnow()
+    if agent is not None:
+        await outcomes.record(outcomes.EVENT_LOG_RULE, rule_id, agent, count=count, matched=True, summary=summary)
     if summary is None:
         await db.execute(
             "UPDATE rmm_event_log_rules SET match_count = match_count + %s, last_matched_at = %s WHERE id = %s",
@@ -292,16 +306,19 @@ async def claim_pending(rule_id: int, agent_id: int, action_key: str | None = No
     return count > 0
 
 
-async def list_pending_for_rules(rule_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+async def list_pending_for_rules(rule_ids: list[int], *, company_id: int) -> dict[int, list[dict[str, Any]]]:
+    """The runs waiting on the company's devices for each rule."""
+
     if not rule_ids:
         return {}
     placeholders = ", ".join(["%s"] * len(rule_ids))
-    params = tuple(int(rule_id) for rule_id in rule_ids)
+    params = (*(int(rule_id) for rule_id in rule_ids), int(company_id))
     # Only "%s" placeholders are interpolated; the ids are bound parameters.
     rows = await db.fetch_all(
-        "SELECT rule_id, agent_id, run_at FROM rmm_event_log_rule_pending WHERE rule_id IN (" + placeholders + ") "  # nosec B608
-        "UNION ALL SELECT rule_id, agent_id, run_at FROM rmm_event_log_rule_action_schedules "
-        "WHERE rule_id IN (" + placeholders + ")",
+        "SELECT p.rule_id, p.agent_id, p.run_at FROM rmm_event_log_rule_pending p "  # nosec B608
+        "JOIN rmm_agents g ON g.id = p.agent_id WHERE p.rule_id IN (" + placeholders + ") AND g.company_id = %s "
+        "UNION ALL SELECT x.rule_id, x.agent_id, x.run_at FROM rmm_event_log_rule_action_schedules x "
+        "JOIN rmm_agents g ON g.id = x.agent_id WHERE x.rule_id IN (" + placeholders + ") AND g.company_id = %s",
         params + params,
     )
     pending: dict[int, list[dict[str, Any]]] = {}
@@ -310,7 +327,8 @@ async def list_pending_for_rules(rule_ids: list[int]) -> dict[int, list[dict[str
     return pending
 
 
-async def set_summary(rule_id: int, summary: str) -> None:
+async def set_summary(rule_id: int, summary: str, *, agent: Mapping[str, Any]) -> None:
+    await outcomes.record(outcomes.EVENT_LOG_RULE, rule_id, agent, summary=summary)
     await db.execute(
         "UPDATE rmm_event_log_rules SET last_run_summary = %s WHERE id = %s", (summary[:512], rule_id)
     )
