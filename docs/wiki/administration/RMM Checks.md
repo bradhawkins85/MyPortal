@@ -47,6 +47,13 @@ CPU, memory, disk and network are measured on Windows, Linux and macOS; ping, fi
 checks on all three; service checks on Windows and Linux. On macOS, disk checks leave out mounted
 disk images (such as an opened `.dmg` installer) and other read-only volumes under `/Volumes`.
 
+On an asset's page a **Disk space** check has a row for each drive it tests, with that drive's own
+status, free space (or forecast) and how long it has been that way, so a full `D:` does not hide that
+`C:` is fine. The check is still one check: it fails while any of its drives has a problem that has
+lasted the duration, it raises one ticket per device, and editing, turning off, snoozing or deleting
+it from any row changes it for every drive. To treat a drive differently, add a check for that drive.
+The rows appear the next time the device reports after an update of MyPortal.
+
 The agent runs as System (root on Linux and macOS), so a file check's `%USERPROFILE%` is the system
 profile, not the signed-in user's; use a pattern such as `C:\Users\*\...` instead. A path the agent
 cannot read counts as a problem, with the reason as the result. A process check matches the name

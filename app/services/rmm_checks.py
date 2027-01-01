@@ -25,6 +25,9 @@ How each type is checked:
 * A **Disk space** check on days until full compares the drive's forecast,
   worked out on the server from a reading a day (:mod:`app.services.rmm_disk_forecasts`),
   each time the agent reports.
+* Every disk space check also keeps each drive's own status (:func:`drive_results`,
+  :func:`_drive_states`), which the asset page lists separately. The check
+  still has one result per device, which its actions and ticket follow.
 * **SNMP** checks are polled by the device's RMM agent too: it asks a switch,
   firewall, UPS, printer or other network device on its network for one OID
   (SNMP v1, v2c or v3) and the server compares the value (:func:`evaluate`).
@@ -1236,13 +1239,35 @@ async def _maintenance_hold(check: Mapping[str, Any], agent: Mapping[str, Any], 
 def _blank_state() -> dict[str, Any]:
     return {"status": "pending", "value_text": None, "problem_since": None, "checked_at": None, "changed_at": None,
             "last_action_at": None, "ticket_id": None, "run_id": None, "next_run_at": None, "scheduled_at": None,
-            "escalate_at": None}
+            "escalate_at": None, "drives": None}
+
+
+def _drive_states(results: Iterable[Mapping[str, Any]], before: Mapping[str, Any], now: datetime,
+                  duration: timedelta) -> list[dict[str, Any]]:
+    """Each drive's status, with how long its own problem has lasted.
+
+    ``before`` is the check's state before this result. While it has no drives
+    yet, they start from the check's own times."""
+
+    known = {str(item.get("drive")): item for item in before.get("drives") or []}
+    states = []
+    for item in results:
+        previous = before if before.get("drives") is None else known.get(item["drive"]) or {}
+        since = (previous.get("problem_since") or now) if item["problem"] else None
+        status = "passing" if since is None else "failing" if now - since >= duration else "warning"
+        unchanged = previous.get("status") == status and previous.get("changed_at")
+        states.append({"drive": item["drive"], "status": status, "value_text": (item["text"][:1].upper() + item["text"][1:])[:512],
+                       "problem_since": since, "changed_at": previous["changed_at"] if unchanged else now})
+    return states
 
 
 async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], problem: bool, result: str, *,
                         now: datetime | None = None, state: dict[str, Any] | None = None,
-                        duration_minutes: int | None = None) -> dict[str, Any]:
-    """Store one result for a device and act when the check starts (or keeps) failing."""
+                        duration_minutes: int | None = None,
+                        drives: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """Store one result for a device and act when the check starts (or keeps) failing.
+
+    ``drives`` are a disk space check's :func:`drive_results`, kept for display."""
 
     now = now or _utcnow()
     check_id, agent_id = int(check["id"]), int(agent["id"])
@@ -1255,6 +1280,8 @@ async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], prob
     state["value_text"] = result[:512]
     scheduled: list[tuple[str, datetime]] = []
     duration = timedelta(minutes=int(check.get("duration_minutes") or 0) if duration_minutes is None else duration_minutes)
+    if drives is not None:
+        state["drives"] = _drive_states(drives, before, now, duration)
     try:
         if problem:
             if state["problem_since"] is None:
@@ -1516,27 +1543,66 @@ def _certificate_result(check: Mapping[str, Any], reports: list[Mapping[str, Any
     return days < warn_days, text
 
 
-def _disk_forecast_result(target: str, settings: Mapping[str, Any],
-                          forecasts: Iterable[Mapping[str, Any]]) -> tuple[bool, str] | None:
-    """Whether a drive fills up within the check's days. None until there are readings."""
+def _drives_checked(target: str, items: Iterable[Mapping[str, Any]], field: str) -> list[Mapping[str, Any]]:
+    """The reported drives a disk space check watches: its own, or every one."""
 
-    today = _utcnow().date()
-    if target not in ("", "*"):
-        forecasts = [item for item in forecasts if _disk_name(item.get("drive")) == target.casefold()]
-    limit = float(settings.get("threshold") or DEFAULT_DAYS_LEFT)
-    results = []
-    for item in forecasts:
-        days = rmm_disk_trend.days_left(item, today)
-        results.append((days if days is not None else math.inf, rmm_disk_trend.describe(item, today)))
-    if not results:
+    if target in ("", "*"):
+        return list(items)
+    return [item for item in items if _disk_name(item.get(field)) == target.casefold()]
+
+
+def drive_results(check: Mapping[str, Any], report: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """Each drive's own result for a disk space check; None for other checks.
+
+    ``value`` orders the drives, lowest first: free space, or days until full."""
+
+    if check["check_type"] != "disk":
         return None
-    bad = sorted(item for item in results if item[0] <= limit)
+    settings = check.get("settings") or {}
+    target = check.get("target") or ""
+    found: list[tuple[str, bool, float, str]] = []
+    if settings.get("metric") == "days_left":
+        today = _utcnow().date()
+        limit = float(settings.get("threshold") or DEFAULT_DAYS_LEFT)
+        for item in _drives_checked(target, report.get("disk_forecasts") or [], "drive"):
+            days = rmm_disk_trend.days_left(item, today)
+            drive = str(item.get("drive") or "")
+            found.append((drive, days is not None and days <= limit, math.inf if days is None else days,
+                          rmm_disk_trend.describe(item, today).removeprefix(f"{drive} ")))
+    else:
+        percent = (settings.get("metric") or "free_percent") == "free_percent"
+        limit = float(settings.get("threshold") or 0)
+        for disk in _drives_checked(target, report.get("disks") or [], "name"):
+            free, total = float(disk.get("free_bytes") or 0), float(disk.get("total_bytes") or 0)
+            if total <= 0:
+                continue
+            value = 100 * free / total if percent else free / GB
+            problem = value < limit if (settings.get("operator") or "below") == "below" else value > limit
+            found.append((normalise_drive(disk.get("name")), problem, value,
+                          f"{_format_gb(free)} free ({_round(100 * free / total)}%)"))
+    return [{"drive": drive, "problem": problem, "value": value, "text": text} for drive, problem, value, text in found]
+
+
+def _disk_result(target: str, settings: Mapping[str, Any], report: Mapping[str, Any],
+                 drives: list[dict[str, Any]]) -> tuple[bool, str] | None:
+    """A disk space check's one result for the device, from its drives."""
+
+    forecast = settings.get("metric") == "days_left"
+    if not drives:
+        # A forecast waits for readings; a named drive that is not reported is a problem.
+        if forecast or target in ("", "*") or report.get("disks") is None:
+            return None
+        return True, f"{target} was not found on the device"
+    labels = [f"{item['drive']} {item['text']}" for item in drives]
+    order = sorted(range(len(drives)), key=lambda index: drives[index]["value"])
+    bad = [index for index in (order if forecast else range(len(drives))) if drives[index]["problem"]]
     if bad:
-        return True, "; ".join(text for _days, text in bad)
-    soonest = min(results, key=lambda item: item[0])
-    if len(results) == 1 or soonest[0] != math.inf:
-        return False, soonest[1] if len(results) == 1 else f"Soonest: {soonest[1]}"
-    return False, f"No drive is filling up within {rmm_disk_trend.HORIZON_DAYS} days"
+        return True, "; ".join(labels[index] for index in bad)
+    if len(drives) == 1:
+        return False, labels[0]
+    if forecast and drives[order[0]]["value"] == math.inf:
+        return False, f"No drive is filling up within {rmm_disk_trend.HORIZON_DAYS} days"
+    return False, f"{'Soonest' if forecast else 'Lowest'}: {labels[order[0]]}"
 
 
 def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool, str] | None:
@@ -1551,30 +1617,8 @@ def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool,
     def compare(value: float, operator: str, limit: float) -> bool:
         return value < limit if operator == "below" else value > limit
 
-    if kind == "disk" and settings.get("metric") == "days_left":
-        return _disk_forecast_result(target, settings, report.get("disk_forecasts") or [])
     if kind == "disk":
-        disks = [disk for disk in report.get("disks") or [] if float(disk.get("total_bytes") or 0) > 0]
-        if target not in ("", "*"):
-            disks = [disk for disk in disks if _disk_name(disk.get("name")) == target.casefold()]
-            if not disks:
-                return (True, f"{target} was not found on the device") if report.get("disks") is not None else None
-        if not disks:
-            return None
-        metric = settings.get("metric") or "free_percent"
-        limit = float(settings.get("threshold") or 0)
-        results = []
-        for disk in disks:
-            free = float(disk.get("free_bytes") or 0)
-            total = float(disk["total_bytes"])
-            value = 100 * free / total if metric == "free_percent" else free / GB
-            text = f"{normalise_drive(disk.get('name'))} {_format_gb(free)} free ({_round(100 * free / total)}%)"
-            results.append((compare(value, settings.get("operator") or "below", limit), value, text))
-        bad = [item for item in results if item[0]]
-        if bad:
-            return True, "; ".join(item[2] for item in bad)
-        worst = min(results, key=lambda item: item[1])
-        return False, worst[2] if len(results) == 1 else f"Lowest: {worst[2]}"
+        return _disk_result(target, settings, report, drive_results(check, report) or [])
     if kind == "snmp":
         return _snmp_result(check, report)
     if kind == "disk_health":
@@ -1748,7 +1792,8 @@ async def ingest_report(agent: Mapping[str, Any], report: Mapping[str, Any]) -> 
         if outcome is None:
             continue
         state = await record_result(check, agent, outcome[0], outcome[1], now=now,
-                                    state=states.get(int(check["id"])) or _blank_state())
+                                    state=states.get(int(check["id"])) or _blank_state(),
+                                    drives=drive_results(check, report))
         results["checked"] += 1
         results["failing"] += 1 if state["status"] == "failing" else 0
     kinds = {check["check_type"] for check in checks} & set(STATS_TYPES)

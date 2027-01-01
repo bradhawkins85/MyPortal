@@ -25,12 +25,15 @@ _SELECT = (
 
 _STATE_COLUMNS = (
     "status", "value_text", "problem_since", "checked_at", "changed_at", "last_action_at", "ticket_id", "run_id",
-    "next_run_at", "escalate_at",
+    "next_run_at", "escalate_at", "drives_json",
 )
 _STATE_SELECT = (
     "SELECT check_id, agent_id, status, value_text, problem_since, checked_at, changed_at, last_action_at, "
-    "ticket_id, run_id, next_run_at, scheduled_at, escalate_at FROM rmm_check_states "
+    "ticket_id, run_id, next_run_at, scheduled_at, escalate_at, drives_json FROM rmm_check_states "
 )
+
+
+_DRIVE_TIMES = ("problem_since", "changed_at")
 
 
 def _utcnow() -> datetime:
@@ -91,7 +94,21 @@ def _state_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
     for key in ("problem_since", "checked_at", "changed_at", "last_action_at", "next_run_at", "scheduled_at",
                 "escalate_at"):
         state[key] = _as_datetime(state.get(key))
+    # Each drive's own result for a disk space check; None until the device reports them.
+    drives = _decode_json(state.pop("drives_json", None), None)
+    state["drives"] = [
+        {**item, **{key: _as_datetime(item.get(key)) for key in _DRIVE_TIMES}}
+        for item in drives if isinstance(item, dict)
+    ] if isinstance(drives, list) else None
     return state
+
+
+def _encode_drives(drives: list[dict[str, Any]] | None) -> str | None:
+    if drives is None:
+        return None
+    return json.dumps([
+        {**item, **{key: item[key].isoformat() if item.get(key) else None for key in _DRIVE_TIMES}} for item in drives
+    ])
 
 
 async def get_check(check_id: int, *, with_secrets: bool = False) -> dict[str, Any] | None:
@@ -182,7 +199,7 @@ async def update_check(check_id: int, values: dict[str, Any]) -> None:
     # A changed check starts again on every device.
     await db.execute(
         "UPDATE rmm_check_states SET status = 'pending', value_text = NULL, problem_since = NULL, run_id = NULL, "
-        "next_run_at = NULL, scheduled_at = NULL, escalate_at = NULL WHERE check_id = %s",
+        "next_run_at = NULL, scheduled_at = NULL, escalate_at = NULL, drives_json = NULL WHERE check_id = %s",
         (check_id,),
     )
     await db.execute("DELETE FROM rmm_check_action_schedules WHERE check_id = %s", (check_id,))
@@ -329,22 +346,23 @@ async def list_check_devices(check_id: int, company_id: int, statuses: Iterable[
 
 
 async def save_state(check_id: int, agent_id: int, state: dict[str, Any]) -> None:
-    values = tuple(state.get(column) for column in _STATE_COLUMNS)
+    stored = {**state, "drives_json": _encode_drives(state.get("drives"))}
+    values = tuple(stored.get(column) for column in _STATE_COLUMNS)
     existing = await db.fetch_one(
         "SELECT check_id FROM rmm_check_states WHERE check_id = %s AND agent_id = %s", (check_id, agent_id)
     )
     if existing:
         await db.execute(
             "UPDATE rmm_check_states SET status = %s, value_text = %s, problem_since = %s, checked_at = %s, "
-            "changed_at = %s, last_action_at = %s, ticket_id = %s, run_id = %s, next_run_at = %s, escalate_at = %s "
-            "WHERE check_id = %s AND agent_id = %s",
+            "changed_at = %s, last_action_at = %s, ticket_id = %s, run_id = %s, next_run_at = %s, escalate_at = %s, "
+            "drives_json = %s WHERE check_id = %s AND agent_id = %s",
             (*values, check_id, agent_id),
         )
         return
     await db.execute(
         "INSERT INTO rmm_check_states (status, value_text, problem_since, checked_at, changed_at, last_action_at, "
-        "ticket_id, run_id, next_run_at, escalate_at, check_id, agent_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "ticket_id, run_id, next_run_at, escalate_at, drives_json, check_id, agent_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (*values, check_id, agent_id),
     )
 

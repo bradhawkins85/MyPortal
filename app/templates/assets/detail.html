@@ -276,7 +276,7 @@
           <label class="form-label" for="mw-snooze-check">Snooze alerts from</label>
           <select class="form-input" id="mw-snooze-check" name="check_id">
             <option value="">All checks</option>
-            {% for check in chk.checks if check.applies %}<option value="{{ check.id }}">{{ check.name }}</option>{% endfor %}
+            {% for check in chk.checks | selectattr("applies") | unique(attribute="id") %}<option value="{{ check.id }}">{{ check.name }}</option>{% endfor %}
           </select>
         </div>
         <div class="form-field">
@@ -297,7 +297,7 @@
         <tbody>
           {% for check in chk.checks %}
           <tr>
-            <td data-label="Check"><strong>{{ check.name }}</strong><br><span class="text-muted">{{ check.type_label }}</span></td>
+            <td data-label="Check"><strong>{{ check.name }}</strong>{% if check.drive %} <span class="rmm-chip">{{ check.drive }}</span>{% endif %}<br><span class="text-muted">{{ check.type_label }}</span></td>
             <td data-label="Fails when">{{ check.description }}{% if check.action_steps %}<br><span class="text-muted">Then: {{ check.action_label }}</span>{% endif %}</td>
             <td data-label="Result">
               {% if not check.is_enabled %}<span class="status status--neutral">Off</span>
