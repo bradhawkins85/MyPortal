@@ -323,8 +323,10 @@ The *Cross-company access* job runs on every pull request. It fills a new
 database with two companies, then sends every route requests for company B's
 records as each built-in role, a role with every company permission, a person
 with none, and an API key limited to company A. It fails when a response holds
-anything of company B's or when one of B's rows changes. Tables and routes are
-found automatically, so new ones are covered without extra work.
+anything of company B's or when one of B's rows changes. It also fails when a
+route crashes or does not answer, because nothing was checked there; the few
+known ones are listed in `MAY_FAIL`. Tables and routes are found automatically,
+so new ones are covered without extra work.
 
 Technicians and super admins are not tested this way, because both work across
 every company. To run it yourself, see the top of
