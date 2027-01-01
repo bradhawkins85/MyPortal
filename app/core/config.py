@@ -1050,6 +1050,85 @@ class Settings(BaseSettings):
         validation_alias="FAIL2BAN_WHOIS_CACHE_DAYS",
         description="Days a saved WHOIS answer is reused before it is looked up again.",
     )
+
+    fail2ban_release_known: bool = Field(
+        default=True,
+        validation_alias="FAIL2BAN_RELEASE_KNOWN",
+        description=(
+            "Every hour, unblock addresses that tray agents reported as their public IP in the last 7 days. "
+            "Manual blocks are never released."
+        ),
+    )
+    fail2ban_never_block: str | None = Field(
+        default=None,
+        validation_alias="FAIL2BAN_NEVER_BLOCK",
+        description=(
+            "Comma-separated addresses and ranges that can't be blocked from the Fail2ban page and are never "
+            "sent to the UniFi gateway. Fail2ban's own rules use its ignoreip setting instead."
+        ),
+    )
+
+    # Fail2ban blocks on a UniFi gateway. Everything that can unblock an
+    # address lives here rather than in the web UI.
+    unifi_firewall_enabled: bool = Field(
+        default=False,
+        validation_alias="UNIFI_FIREWALL_ENABLED",
+        description="Block every address Fail2ban blocks on a UniFi gateway too. Turning it off empties the lists.",
+    )
+    unifi_firewall_url: str | None = Field(
+        default=None,
+        validation_alias="UNIFI_FIREWALL_URL",
+        description="HTTPS address of the UniFi gateway on the local network, such as https://192.168.1.1.",
+    )
+    unifi_firewall_api_key: str | None = Field(
+        default=None,
+        validation_alias="UNIFI_FIREWALL_API_KEY",
+        repr=False,
+        description="UniFi Network API key allowed to change the gateway's network lists.",
+    )
+    unifi_firewall_site: str = Field(
+        default="",
+        validation_alias="UNIFI_FIREWALL_SITE",
+        description="UniFi site name. Only needed when the gateway's controller has several sites.",
+    )
+    unifi_firewall_verify_ssl: bool = Field(
+        default=False,
+        validation_alias="UNIFI_FIREWALL_VERIFY_SSL",
+        description="Check the gateway's certificate. Gateways ship a self-signed one, so this is off by default.",
+    )
+    unifi_firewall_ipv4_list: str = Field(
+        default="MyPortal blocked IPv4",
+        validation_alias="UNIFI_FIREWALL_IPV4_LIST",
+        description="Name of the UniFi IPv4 network list MyPortal keeps up to date.",
+    )
+    unifi_firewall_ipv6_list: str = Field(
+        default="MyPortal blocked IPv6",
+        validation_alias="UNIFI_FIREWALL_IPV6_LIST",
+        description="Name of the UniFi IPv6 network list MyPortal keeps up to date.",
+    )
+    unifi_firewall_max_entries: int = Field(
+        default=10000,
+        ge=1,
+        le=100000,
+        validation_alias="UNIFI_FIREWALL_MAX_ENTRIES",
+        description="Most addresses MyPortal puts in each UniFi list. Lower it if the gateway refuses a long list.",
+    )
+    unifi_firewall_keep_blocked: str = Field(
+        default="off",
+        validation_alias="UNIFI_FIREWALL_KEEP_BLOCKED",
+        description=(
+            "Whether addresses stay blocked on the UniFi gateway after Fail2ban releases them: 'off', 'all', "
+            "or a comma-separated list of jails. Addresses tray agents reported and UNIFI_FIREWALL_AUTO_UNBLOCK are still released."
+        ),
+    )
+    unifi_firewall_auto_unblock: str | None = Field(
+        default=None,
+        validation_alias="UNIFI_FIREWALL_AUTO_UNBLOCK",
+        description=(
+            "Comma-separated addresses and ranges the UniFi gateway always unblocks when Fail2ban does, even "
+            "when UNIFI_FIREWALL_KEEP_BLOCKED would keep them."
+        ),
+    )
     log_rotation: str | None = Field(
         default="00:00",
         validation_alias="LOG_ROTATION",

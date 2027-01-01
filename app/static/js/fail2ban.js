@@ -11,9 +11,11 @@
  *   #f2b-whois-modal; "Refresh WHOIS" (and "Look up now" when nothing is
  *   saved) posts to /admin/fail2ban/whois, which queries the registry within
  *   its daily limit.
- * - "Block command" fills #f2b-block-modal with a fail2ban-client command for
- *   the myportal-manual jail (permanent, manual blocks only) that the admin
- *   copies and runs on the server. The page itself never blocks anyone.
+ * - "Block…" opens #f2b-block-modal, which posts to
+ *   /admin/fail2ban/block/options to look the address up in WHOIS and offers
+ *   to block just the address or the whole range it belongs to. The form posts
+ *   to /admin/fail2ban/block, and a root job on the server does the blocking.
+ *   Nothing here can unblock; the modal shows the command for that.
  *
  * Addresses come from server-rendered data-ip attributes that the server has
  * already validated as IP addresses; everything is written with textContent.
@@ -77,14 +79,20 @@
   /* ---------------------------------------------------------------- block */
 
   const blockModal = document.getElementById('f2b-block-modal');
+  let blockRequest = 0;
   let blockIp = '';
+  let blockRange = null;
 
-  function renderBlock() {
-    if (!blockModal) return;
-    const command = blockModal.querySelector('[data-f2b-block-command]');
-    const undo = blockModal.querySelector('[data-f2b-unblock-command]');
-    if (command) command.textContent = `sudo fail2ban-client set ${MANUAL_JAIL} banip ${blockIp}`;
-    if (undo) undo.textContent = `sudo fail2ban-client set ${MANUAL_JAIL} unbanip ${blockIp}`;
+  function renderUnblock() {
+    const whole = blockRange && blockModal.querySelector('[name="scope"][value="range"]').checked;
+    const networks = whole ? blockRange.networks : [blockIp];
+    blockModal.querySelector('[data-f2b-unblock-command]').textContent =
+      `sudo fail2ban-client set ${MANUAL_JAIL} unbanip ${networks.join(' ')}`;
+    const warning = blockModal.querySelector('[data-f2b-block-range-warning]');
+    warning.textContent = whole && blockRange.customers
+      ? `${blockRange.customers === 1 ? 'One of your customers\u2019 addresses is' : `${blockRange.customers} of your customers\u2019 addresses are`} in this range. Blocking it cuts them off.`
+      : '';
+    warning.hidden = !warning.textContent;
   }
 
   function blockWarning(data) {
@@ -94,30 +102,90 @@
     if (data.known === 'historical') {
       return 'Your tray agents used this address before. Check it no longer belongs to a customer before blocking it.';
     }
-    if (data.private === 'true') {
-      return 'This is a private or reserved address, usually your own network or a proxy. Blocking it may cut off your own staff or every visitor.';
-    }
     if (data.blocked === 'true') {
       return 'Fail2ban is already blocking this address.';
     }
     return '';
   }
 
+  function setBlockWarning(text) {
+    const warning = blockModal.querySelector('[data-f2b-block-warning]');
+    warning.textContent = text;
+    warning.hidden = !text;
+  }
+
+  function setBlockStatus(text) {
+    const status = blockModal.querySelector('[data-f2b-block-status]');
+    status.textContent = text;
+    status.hidden = !text;
+  }
+
+  function renderBlockOptions(result) {
+    const submit = blockModal.querySelector('[data-f2b-block-submit]');
+    const owner = result.isp ? `, registered to ${result.isp}` : '';
+    if (result.refused) {
+      submit.disabled = true;
+      setBlockStatus('');
+      setBlockWarning(`This address can\u2019t be blocked. ${result.refused}.`);
+      return;
+    }
+    if (!result.range) {
+      setBlockStatus('WHOIS has no range for this address, so only the address can be blocked.');
+      return;
+    }
+    const names = result.range.networks;
+    const shown = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+    if (result.range.refused) {
+      setBlockStatus(`The range ${shown}${owner} can\u2019t be blocked. ${result.range.refused}.`);
+      return;
+    }
+    blockRange = result.range;
+    const size = result.range.addresses ? ` (${result.range.addresses.toLocaleString()} addresses)` : '';
+    blockModal.querySelector('[data-f2b-block-range-text]').textContent = `${shown}${size}${owner}`;
+    blockModal.querySelector('[data-f2b-block-range]').hidden = false;
+    setBlockStatus('');
+  }
+
+  async function loadBlockOptions() {
+    const requestId = ++blockRequest;
+    setBlockStatus('Looking up the range in WHOIS\u2026 You can block just the address without waiting.');
+    try {
+      const response = await fetch(blockModal.getAttribute('data-f2b-block-url'), {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
+        credentials: 'same-origin',
+        body: JSON.stringify({ ip: blockIp }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (requestId !== blockRequest) return;
+      if (!response.ok) {
+        setBlockStatus(result.detail || 'The range couldn\u2019t be looked up. You can still block just the address.');
+        return;
+      }
+      renderBlockOptions(result);
+    } catch (error) {
+      if (requestId === blockRequest) setBlockStatus('The range couldn\u2019t be looked up. You can still block just the address.');
+    }
+  }
+
   function openBlock(trigger, data) {
     if (!blockModal || !data.ip) return;
     blockIp = data.ip;
-    const title = blockModal.querySelector('[data-f2b-block-title]');
-    if (title) title.textContent = `Block ${data.ip}`;
-    const warning = blockModal.querySelector('[data-f2b-block-warning]');
-    if (warning) {
-      warning.textContent = blockWarning(data);
-      warning.hidden = !warning.textContent;
-    }
-    const copyStatus = blockModal.querySelector('[data-f2b-copy-status]');
-    if (copyStatus) copyStatus.textContent = '';
-    renderBlock();
+    blockRange = null;
+    blockModal.querySelector('[data-f2b-block-title]').textContent = `Block ${data.ip}`;
+    blockModal.querySelector('[data-f2b-block-ip]').value = data.ip;
+    blockModal.querySelector('[data-f2b-block-address]').textContent = data.ip;
+    blockModal.querySelector('[name="scope"][value="address"]').checked = true;
+    blockModal.querySelector('[data-f2b-block-range]').hidden = true;
+    blockModal.querySelector('[data-f2b-block-submit]').disabled = false;
+    blockModal.querySelector('[data-f2b-copy-status]').textContent = '';
+    setBlockWarning(blockWarning(data));
+    renderUnblock();
     openModal(blockModal, trigger);
+    loadBlockOptions();
   }
+
+  if (blockModal) blockModal.addEventListener('change', renderUnblock);
 
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
@@ -480,6 +548,20 @@
     whoisModal.querySelector('[data-f2b-whois-refresh]').addEventListener('click', () => loadWhois('refresh'));
     whoisModal.querySelector('[data-f2b-whois-lookup]').addEventListener('click', () => loadWhois('lookup'));
   }
+
+  /* ----------------------------------------------------------------- ISPs */
+
+  // "Details" opens the blocked ISP below the table instead of changing the
+  // page's section, which follows the address bar's hash.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href^="#f2b-isp-"]');
+    const details = link && document.getElementById(link.getAttribute('href').slice(1));
+    if (!details) return;
+    event.preventDefault();
+    details.open = true;
+    details.scrollIntoView({ block: 'nearest' });
+    details.querySelector('summary').focus();
+  });
 
   /* ------------------------------------------------------------- triggers */
 

@@ -29,7 +29,7 @@ ACTIVITY_WINDOW = timedelta(hours=24)
 MAX_SCAN_BYTES = 512 * 1024 * 1024
 SCAN_CHUNK_BYTES = 1024 * 1024
 LATEST_EVENTS = 50
-TOP_ADDRESSES = 10
+TOP_ADDRESSES = 10  # of each: blocked and not blocked
 MAX_CONNECTIONS = 2000
 ADDRESS_LINES_LIMIT = 200
 PROXY_CHECK_MIN_EVENTS = 10
@@ -89,12 +89,12 @@ EXPECTED_JAILS: dict[str, JailInfo] = {
     ),
     "myportal-manual": JailInfo(
         "Manual blocks",
-        "Holds only the addresses an admin blocks by hand with the Block command on this page.",
+        "Holds only the addresses, ranges and ISPs an admin blocks on this page or on the server.",
         "manual blocks",
     ),
 }
 
-# The jail the page's "Block command" targets. Its filter never matches, so
+# The jail blocks from the page go into. Its filter never matches, so
 # every address in it was blocked by hand and stays blocked until unblocked.
 MANUAL_JAIL = "myportal-manual"
 
@@ -814,7 +814,7 @@ def build_health(
             ))
         elif not jail["running"]:
             checks.append(_check("danger", f"The {jail['label']} jail has a problem", jail.get("error") or ""))
-        elif log.path and jail["files"] and not any(_same_file(f, log.path) for f in jail["files"]):
+        elif jail["name"] in EXPECTED_JAILS and log.path and jail["files"] and not any(_same_file(f, log.path) for f in jail["files"]):
             checks.append(_check(
                 "warning", f"The {jail['label']} jail reads a different file",
                 f"It watches {', '.join(jail['files'])} but MyPortal writes {log.path}. Set logpath in its jail file.",
@@ -1002,16 +1002,14 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
             continue
         per_ip.setdefault(event.ip, Counter())[event.kind] += 1
         last_seen[event.ip] = event.occurred_at
-    ranked = sorted(per_ip.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:TOP_ADDRESSES]
     is_banned = _BanMatcher(banned_ips)
-    return {
-        "counts": [
-            {"kind": kind, "label": EVENT_LABELS[kind], "count": counts.get(kind, 0)}
-            for kind in (EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE, EVENT_LOGIN_SUCCESS)
-        ],
-        "addresses": len(per_ip),
-        "top_addresses": [
-            {
+    top: dict[bool, list[dict[str, Any]]] = {True: [], False: []}
+    for ip, kinds in sorted(per_ip.items(), key=lambda item: (-sum(item[1].values()), item[0])):
+        if all(len(rows) >= TOP_ADDRESSES for rows in top.values()):
+            break
+        rows = top[is_banned(ip)]
+        if len(rows) < TOP_ADDRESSES:
+            rows.append({
                 "ip": ip,
                 "total": sum(kinds.values()),
                 "breakdown": ", ".join(
@@ -1020,11 +1018,20 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
                     if kinds.get(kind)
                 ),
                 "last_seen": last_seen[ip].isoformat(),
-                "blocked": is_banned(ip),
-            }
-            for ip, kinds in ranked
+                **_address_flags(ip),
+            })
+    return {
+        "counts": [
+            {"kind": kind, "label": EVENT_LABELS[kind], "count": counts.get(kind, 0)}
+            for kind in (EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE, EVENT_LOGIN_SUCCESS)
         ],
-        "latest": [event.as_dict() for event in reversed(events[-LATEST_EVENTS:])],
+        "addresses": len(per_ip),
+        "top_blocked": top[True],
+        "top_unblocked": top[False],
+        "latest": [
+            {**event.as_dict(), "blocked": is_banned(_canonical_ip(event.ip)), **_address_flags(event.ip)}
+            for event in reversed(events[-LATEST_EVENTS:])
+        ],
     }
 
 
@@ -1082,7 +1089,7 @@ def build_connections(
 
 
 def _address_flags(value: str) -> dict[str, bool]:
-    """Whether a block command can be offered, and whether to warn first."""
+    """Whether a block can be offered, and whether the address is private."""
 
     try:
         address = ipaddress.ip_address(value)
@@ -1128,6 +1135,7 @@ def build_overview(log_path: Path | None, status_path: Path | None, now: datetim
             "stale": snapshot.stale,
             "fail2ban_version": fail2ban.get("version"),
             "fail2ban_running": bool(fail2ban.get("running")),
+            "release": (snapshot.data or {}).get("release"),
         },
         "jails": jails,
         "bans": bans,
