@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 from typing import Any, Mapping
+from uuid import uuid4
 
 from app.core.logging import log_info
 from app.repositories import rmm as rmm_repo
@@ -78,12 +79,16 @@ def ticket_label(ticket: Mapping[str, Any]) -> str:
 
 
 async def add_ticket_update(ticket: Mapping[str, Any], *, body: str, reference: str) -> None:
-    """Add an internal update to a ticket an automation raised."""
+    """Add an internal update to a ticket an automation raised.
+
+    ``reference`` names the automation and device. A ticket holds each reply
+    reference once, so every update gets its own ending."""
 
     from app.repositories import tickets as tickets_repo
 
     await tickets_repo.create_reply(
-        ticket_id=int(ticket["id"]), author_id=None, body=body, is_internal=True, external_reference=reference,
+        ticket_id=int(ticket["id"]), author_id=None, body=body, is_internal=True,
+        external_reference=f"{reference}:{uuid4().hex[:12]}",
     )
 
 
