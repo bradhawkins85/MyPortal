@@ -81,7 +81,7 @@ def test_script_reports_through_the_marker():
     text = SCRIPT.read_text(encoding="utf-8")
     proxmox = SCRIPT.with_name("backups_proxmox.sh").read_text(encoding="utf-8")
     for key in rmm_backups.PRODUCTS:
-        assert f"'{key}'" in (proxmox if key == "proxmox" else text), key
+        assert f"'{key}'" in (proxmox if key in ("proxmox", "pbs", "pbs_backup") else text), key
     assert rmm_backups.MARKER in text and rmm_backups.MARKER in proxmox
     assert text.isascii()  # Windows PowerShell reads a file without a byte order mark as ANSI
 

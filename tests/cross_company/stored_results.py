@@ -407,6 +407,21 @@ async def _proxmox_backups(checks: Checks) -> None:
         await service.capture(node, {"run_source": service.RUN_SOURCE}, line)
     checks.answers["proxmox_jobs"] = [[job["name"], job["source"]["last_result"]] for job in await jobs_repo.list_jobs(company_id=COMPANY_B)]
 
+    # The third is a backup server that holds the guest's backup and another one.
+    server = nodes[2]
+    checks.database.execute("INSERT INTO rmm_device_software (agent_id, name) VALUES (%s, 'proxmox-backup-server')", (server["id"],))
+    checks.answers["backup_servers"] = [row["hostname"] for row in await repo.list_devices(company_id=COMPANY_B, agent_id=int(server["id"]))]
+    ended = (now - timedelta(hours=3)).isoformat() + "Z"
+    for agent, product, jobs in (
+            (nodes[1], "proxmox", [{"id": "cluster/100", "name": "DC01", "snapshots": ["main||vm/100/a"]}]),
+            (server, "pbs_backup", [{"id": f"main//vm/{vmid}", "name": f"VM {vmid}", "place": "main", "since": ended,
+                                     "snapshots": [f"main||vm/{vmid}/a"]} for vmid in (100, 101)])):
+        payload = {"products": [{"key": product}], "jobs": [
+            {**job, "product": product, "run": {"ended": ended, "result": "success"}} for job in jobs]}
+        line = service.MARKER + base64.b64encode(gzip.compress(json.dumps(payload).encode())).decode()
+        await service.capture(agent, {"run_source": service.RUN_SOURCE}, line)
+    checks.answers["stored_backups"] = [[job["name"], job["source"]["stored_on"]] for job in await jobs_repo.list_jobs(company_id=COMPANY_B)]
+
 
 async def _main(report: Path) -> None:
     from app.core.database import db

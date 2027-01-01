@@ -214,3 +214,8 @@ def test_backup_jobs_found_on_a_server(results: dict[str, Any]) -> None:
 def test_proxmox_guests_follow_their_node(results: dict[str, Any]) -> None:
     assert results["proxmox_hosts"] == ["PVE01", "PVE02"]
     assert results["proxmox_jobs"] == [["PVE02: DC01", "pass"]]
+
+
+def test_backups_on_a_proxmox_backup_server(results: dict[str, Any]) -> None:
+    assert results["backup_servers"] == ["LINUX01"]
+    assert results["stored_backups"] == [["LINUX01: VM 101", None], ["PVE02: DC01", "LINUX01, datastore main"]]

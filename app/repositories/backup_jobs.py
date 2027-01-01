@@ -84,7 +84,7 @@ async def list_jobs(
                s.last_message AS source_last_message,
                s.last_success_at AS source_last_success_at,
                s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
-               s.missing_since AS source_missing_since
+               s.missing_since AS source_missing_since, s.stored_on AS source_stored_on
         FROM backup_jobs j
         LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
         LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id
@@ -113,7 +113,7 @@ async def get_job(job_id: int) -> dict[str, Any] | None:
                s.last_message AS source_last_message,
                s.last_success_at AS source_last_success_at,
                s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
-               s.missing_since AS source_missing_since
+               s.missing_since AS source_missing_since, s.stored_on AS source_stored_on
         FROM backup_jobs j
         LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
         LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id
@@ -143,7 +143,7 @@ async def get_job_by_token(token: str) -> dict[str, Any] | None:
                s.last_message AS source_last_message,
                s.last_success_at AS source_last_success_at,
                s.watched_since AS source_watched_since, s.last_seen_at AS source_last_seen_at,
-               s.missing_since AS source_missing_since
+               s.missing_since AS source_missing_since, s.stored_on AS source_stored_on
         FROM backup_jobs j
         LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id
         LEFT JOIN assets a ON a.id = s.asset_id AND a.company_id = j.company_id

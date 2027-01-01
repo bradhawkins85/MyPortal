@@ -5,7 +5,7 @@ finds the backup jobs on each server and checks them every hour, so servers need
 
 ## What is checked
 
-Every connected Windows server and Proxmox VE host, and Windows PCs that have Veeam or ShadowProtect installed.
+Every connected Windows server, Proxmox VE host and Proxmox Backup Server, and Windows PCs that have Veeam or ShadowProtect installed.
 
 | Product | Jobs found | How a run is read |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Every connected Windows server and Proxmox VE host, and Windows PCs that have Ve
 | ShadowProtect and SPX | Jobs that ran in the last 31 days | The **Application** event log: 3, 4 and 5, or 1120 and 1121 |
 | Windows Server Backup | The scheduled backup | Windows' own backup commands |
 | Proxmox VE | Each virtual machine and container in a backup job | The host's backup task logs |
+| Proxmox Backup Server | Sync, verify and garbage collection jobs, and backups no other entry covers | The server's own job status and task logs |
 
 Veeam 13 needs PowerShell 7 on the Veeam server. An agent managed by a Veeam server is reported by that server.
 
@@ -36,8 +37,38 @@ entry and history.
 * A deleted guest, or one taken out of its backup jobs, shows **No longer on this server**. Disable or delete
   its entry, or it raises a ticket.
 
-If Veeam backs up your Proxmox guests, the Veeam server reports those jobs. Verify, prune and sync jobs on
-Proxmox Backup Server aren't checked.
+If Veeam backs up your Proxmox guests, the Veeam server reports those jobs.
+
+## Proxmox Backup Server
+
+Install the RMM agent on the backup server, which needs version 3.2 or later. These appear within about an hour:
+
+| Entry | What it is |
+| --- | --- |
+| `PBS01: Sync offsite` | A sync job, sending or receiving |
+| `PBS01: Verify main` | A verify job, which checks that stored backups can still be read |
+| `PBS01: Garbage collection main` | The job that frees space on a datastore |
+| `PBS01: VM 104` or `PBS01: web01` | A backup that no other entry covers, such as a physical server's |
+
+**Virtual machines aren't listed twice.** When MyPortal also checks the virtual machine's Proxmox VE host, the
+two are matched by the exact snapshot the backup made. The virtual machine keeps its one entry, which shows where
+its backups are stored. Its result still comes from its own host.
+
+* If you add the agent to a Proxmox VE host later, matching happens after its next backup. The older entry stays,
+  with the history of both.
+* A backup gets an entry of its own once it's 2 hours old and nothing else explains it. Only backups from the last
+  8 days count, so virtual machines you retired long ago aren't added.
+* Copies that arrive through a sync job are covered by that job.
+* If the server holds several companies' backups, each virtual machine is still matched to its own company's
+  entry, which shows "Proxmox Backup Server" without the server's name. Anything unmatched is listed under the
+  company that owns the server.
+* If two virtual machines could both be meant, MyPortal doesn't guess, and adds nothing.
+
+**Tickets follow the schedule.** The usual 3 days become 9 for a weekly job and 33 for a monthly one. This is set
+when the job is found, so change it on the job if you change the schedule later.
+
+A job with no schedule starts disabled and is named in the **Backups** section of the server's asset page. Prune
+jobs, tape backups and free space on the datastore aren't checked.
 
 ## How results are stored
 
@@ -67,7 +98,7 @@ A job that's off in the backup software when it's found is added disabled. It be
 turned on there. If an active job is turned off there later, it stays active and shows **Turned off on the
 server**, so you still get a ticket.
 
-A Veeam, Windows Server Backup or Proxmox VE job that's removed shows **No longer on this server** until you disable
+A Veeam, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you disable
 or delete it.
 
 ## Tickets

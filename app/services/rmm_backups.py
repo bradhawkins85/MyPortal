@@ -2,8 +2,9 @@
 
 A built-in check runs every hour as a ``backup_scan`` run: ``rmm_builtin/backups.ps1`` on
 each connected Windows server and on Windows PCs with a supported backup product, and
-``rmm_builtin/backups_proxmox.sh`` on Proxmox VE hosts, where each guest counts as a job. It reports the backup jobs on the device and how each last ran,
-as one ``##myportal-backups=`` line. :func:`capture` takes that line out of the run's
+``rmm_builtin/backups_proxmox.sh`` on Proxmox hosts. On Proxmox VE each guest counts as a job. On Proxmox Backup
+Server so do received backups that :mod:`app.services.rmm_backup_servers` can't link to a guest. It reports the
+backup jobs on the device and how each last ran, as one ``##myportal-backups=`` line. :func:`capture` takes that line out of the run's
 output and updates Backup history: a new job is added, or takes over the one job that
 clearly means the same backup, and each run is stored on the day it finished.
 
@@ -27,7 +28,7 @@ from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_backups as repo
 from app.security.encryption import encrypt_secret
 from app.services import audit as audit_service
-from app.services import backup_jobs, rmm_scripts
+from app.services import backup_jobs, rmm_backup_servers, rmm_scripts
 from app.services.rmm_scripts import RunRequestError
 from app.services.rmm_windows_updates import decode
 
@@ -51,6 +52,8 @@ PRODUCTS = {
     "shadowprotect": "ShadowProtect",
     "windows_backup": "Windows Server Backup",
     "proxmox": "Proxmox VE",
+    "pbs": "Proxmox Backup Server",
+    "pbs_backup": "Proxmox Backup Server",
 }
 # Jobs that can move between devices, with an ID that stays theirs.
 MOVING_PRODUCTS = ("proxmox",)
@@ -70,6 +73,10 @@ def utcnow() -> datetime:
 
 def _text(value: Any, limit: int) -> str:
     return " ".join(str(value or "").replace("\x00", "").split())[:limit].strip()
+
+
+def _hash(value: Any) -> str:
+    return hashlib.sha256(str(value).encode("utf-8", "replace")).hexdigest()
 
 
 def _time(value: Any) -> datetime | None:
@@ -133,15 +140,17 @@ def normalise(payload: Any) -> dict[str, Any]:
         run = item.get("run") if isinstance(item.get("run"), Mapping) else {}
         ended = _time(run.get("ended"))
         result = run.get("result") if run.get("result") in _RESULTS else "unknown"
-        key = hashlib.sha256(external_id.encode("utf-8", "replace")).hexdigest()
+        key = _hash(external_id)
+        snapshots = item.get("snapshots") if isinstance(item.get("snapshots"), list) else []
         # A guest that now runs on another node is that node's job. This one only knows how its last backup here went.
         found = moved if item["product"] in MOVING_PRODUCTS and item.get("moved") is True else jobs
         found.setdefault((item["product"], key), {
             "product": item["product"], "external_key": key, "name": name, "type": _text(item.get("type"), 100) or None,
             "enabled": item.get("enabled") is not False, "running": item.get("running") is True,
             "problem": _text(item.get("problem"), 500) or None,
-            "run": {"ended": ended, "result": result, "message": _text(run.get("detail"), 900) or _DEFAULT_MESSAGES[result]}
-            if ended else None,
+            "run": {"ended": ended, "result": result, "message": _text(run.get("detail"), 900) or _DEFAULT_MESSAGES[result]} if ended else None,
+            "schedule": _text(item.get("schedule"), 100) or None, "since": _time(item.get("since")),
+            "place": _text(item.get("place"), 200), "snapshots": [_hash(snapshot) for snapshot in snapshots[:10]],
         })
     return {"products": list(products.values()), "jobs": list(jobs.values()), "moved": list(moved.values())}
 
@@ -153,10 +162,6 @@ def normalise(payload: Any) -> dict[str, Any]:
 
 def _words(value: Any) -> str:
     return " ".join(re.findall(r"\w+", str(value or "").casefold().replace("_", " ")))
-
-
-def default_name(device: str, job_name: str) -> str:
-    return f"{device}: {job_name}"[:200].strip()
 
 
 def find_takeovers(device: str, found: list[dict[str, Any]], unlinked: list[dict[str, Any]], *,
@@ -226,6 +231,7 @@ async def _store(agent: Mapping[str, Any], company_id: int, report: dict[str, An
         key = (job["product"], job["external_key"])
         if key not in known and key in elsewhere:
             known[key] = elsewhere[key]
+    report["jobs"] = await rmm_backup_servers.link_received(agent, company_id, device, report["jobs"], known, now)
     new = [job for job in report["jobs"] if (job["product"], job["external_key"]) not in known]
     skipped = max(0, len(known) + len(new) - MAX_JOBS) if new else 0
     new = new[:len(new) - min(skipped, len(new))]
@@ -249,6 +255,7 @@ async def _store(agent: Mapping[str, Any], company_id: int, report: dict[str, An
     for job in report["moved"]:
         source = elsewhere.get((job["product"], job["external_key"]))
         if source is not None:
+            await rmm_backup_servers.save_snapshots(source, job, now)
             await _store_run(source, job, now, active=bool(source["is_active"]))
 
     # A product that listed every job, or is no longer installed, shows which jobs are gone.
@@ -268,8 +275,8 @@ async def _link(agent_id: int, company_id: int, asset_id: int | None, device: st
                 existing: dict[str, Any] | None, settings: dict[str, Any], now: datetime) -> dict[str, Any]:
     if existing is None:
         created = await backup_jobs.create_job(
-            company_id=company_id, name=default_name(device, job["name"]), is_active=job["enabled"],
-            alert_no_success_days=settings["alert_no_success_days"],
+            company_id=company_id, name=backup_jobs.found_name(device, job["name"]), is_active=job["enabled"],
+            alert_no_success_days=rmm_backup_servers.alert_days(job["schedule"], settings["alert_no_success_days"]),
         )
         job_id, name, active, protected = int(created["id"]), created["name"], bool(created["is_active"]), False
     else:
@@ -293,9 +300,9 @@ async def _update(source: dict[str, Any], agent_id: int, asset_id: int | None, d
                   now: datetime) -> None:
     job_id, active = int(source["backup_job_id"]), bool(source["is_active"])
     changes: dict[str, Any] = {}
-    name = default_name(device, job["name"])
+    name = backup_jobs.found_name(device, job["name"])
     # Follow a rename on the server unless an admin chose the name.
-    if source["name"] == default_name(source["device_name"], source["job_name"]) and source["name"] != name:
+    if source["name"] == backup_jobs.found_name(source["device_name"], source["job_name"]) and source["name"] != name:
         changes["name"] = name
     if source["awaiting_enable"] and job["enabled"] and not active:
         changes["is_active"] = active = True
@@ -305,6 +312,7 @@ async def _update(source: dict[str, Any], agent_id: int, asset_id: int | None, d
         "agent_id": agent_id, "asset_id": asset_id, "device_name": device, "job_name": job["name"], "job_type": job["type"],
         "is_enabled": job["enabled"], "is_running": job["running"], "problem": job["problem"], "now": now,
     })
+    await rmm_backup_servers.save_snapshots(source, job, now)
     await _store_run(source, job, now, active=active)
 
 
@@ -385,7 +393,7 @@ async def queue_scan(agent: Mapping[str, Any] | None, *, user_id: int | None = N
 
     builtin = _SCRIPTS.get(rmm_scripts.normalise_platform((agent or {}).get("os")))
     if not builtin or agent.get("status") != "active":
-        raise RunRequestError({"device": "Backup checks need an active RMM agent on Windows or Proxmox VE."})
+        raise RunRequestError({"device": "Backup checks need an active RMM agent on Windows or Proxmox."})
     file_name, language = builtin
     agent_id, company_id = int(agent["id"]), int(agent["company_id"])
     if await rmm_repo.has_active_source_run(agent_id, run_source=RUN_SOURCE):
@@ -450,7 +458,7 @@ def describe(job: Mapping[str, Any]) -> dict[str, Any] | None:
         "job_name": source["job_name"], "type": source.get("job_type"), "note": note, "problem": source.get("problem"),
         "missing": bool(source.get("missing_since")), "last_run_at": _iso(source.get("last_run_at")), "status": status,
         "label": backup_jobs.status_label(status) if status else "Not run yet", "variant": backup_jobs.status_variant(status),
-        "message": source.get("last_message"),
+        "message": source.get("last_message"), "stored_on": source.get("stored_on"),
     }
 
 
@@ -496,15 +504,7 @@ async def replace_existing(job_id: int, existing_id: int) -> dict[str, Any]:
         if not locked:
             raise ValueError("A backup check is being saved. Try again in a moment")
         await repo.move_source(job_id, existing_id)
-        today = utcnow().date()
-        for event in await jobs_repo.list_events_in_range(job_ids=[job_id], start_date=today - timedelta(days=366), end_date=today):
-            if event["status"] == backup_jobs.DEFAULT_STATUS:
-                continue
-            day = datetime.fromisoformat(str(event["event_date"])[:10]).date()
-            old = await jobs_repo.get_event(existing_id, day)
-            if old is None or old["status"] == backup_jobs.DEFAULT_STATUS:
-                await jobs_repo.upsert_event(existing_id, day, status=event["status"], status_message=event.get("status_message"),
-                                             reported_at=event.get("reported_at"), source=event.get("source"))
+        await backup_jobs.copy_history(job_id, existing_id)
         await jobs_repo.delete_job(job_id)
     return await jobs_repo.get_job(existing_id)
 

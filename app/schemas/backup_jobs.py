@@ -105,6 +105,7 @@ class BackupJobSource(BaseModel):
     last_run_at: datetime | None = Field(default=None, description="When the last run finished, in UTC.")
     status: str | None = None
     message: str | None = None
+    stored_on: str | None = Field(default=None, description="The Proxmox Backup Server that holds this virtual machine's backups.")
 
 
 class BackupJobReplace(BaseModel):

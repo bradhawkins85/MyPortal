@@ -34,8 +34,8 @@ async def save_settings(*, enabled: bool, alert_no_success_days: int | None, use
 async def list_devices(*, company_id: int | None = None, agent_id: int | None = None, run_source: str | None = None,
                        seen_after: datetime | None = None, requested_before: datetime | None = None,
                        limit: int = 100) -> list[dict[str, Any]]:
-    """Windows servers, Windows PCs with a supported backup product, and Proxmox VE hosts. With ``requested_before``, only the ones
-    due a check."""
+    """Windows servers, Windows PCs with a supported backup product, and Proxmox hosts. With ``requested_before``,
+    only the ones due a check."""
 
     clauses: list[str] = []
     params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%",
@@ -63,8 +63,9 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
         "OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
         "OR EXISTS (SELECT 1 FROM rmm_device_software w WHERE w.agent_id = g.id AND (LOWER(w.name) LIKE %s "
         "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
-        # Only a Proxmox VE host's inventory has this section.
-        "OR (LOWER(g.os) = 'linux' AND i.details_json LIKE %s)) "
+        # Only a Proxmox VE host's inventory has this section. A Proxmox Backup Server is known by its package.
+        "OR (LOWER(g.os) = 'linux' AND (i.details_json LIKE %s OR EXISTS (SELECT 1 FROM rmm_device_software p "
+        "WHERE p.agent_id = g.id AND p.name = 'proxmox-backup-server')))) "
         + " ".join(clauses)
         + " ORDER BY s.requested_at IS NOT NULL, s.requested_at, g.id LIMIT %s"
     )
@@ -198,3 +199,50 @@ async def release_other_companies(agent_id: int, company_id: int, now: datetime)
 async def move_source(from_job_id: int, to_job_id: int) -> None:
     await db.execute("UPDATE backup_job_sources SET backup_job_id = %s, awaiting_enable = 0 WHERE backup_job_id = %s",
                      (to_job_id, from_job_id))
+
+
+async def remove_source(job_id: int) -> None:
+    await db.execute("DELETE FROM backup_job_sources WHERE backup_job_id = %s", (job_id,))
+
+
+# --------------------------------------------------------------------------- #
+# Backups held by a Proxmox Backup Server
+# --------------------------------------------------------------------------- #
+
+
+async def save_snapshots(job_id: int, snapshot_keys: Iterable[str], *, now: datetime, forget_before: datetime) -> None:
+    for key in snapshot_keys:
+        await db.execute("DELETE FROM backup_job_snapshots WHERE backup_job_id = %s AND snapshot_key = %s", (job_id, key))
+        await db.execute("INSERT INTO backup_job_snapshots (backup_job_id, snapshot_key, reported_at) VALUES (%s, %s, %s)",
+                         (job_id, key, now))
+    await db.execute("DELETE FROM backup_job_snapshots WHERE backup_job_id = %s AND reported_at < %s", (job_id, forget_before))
+
+
+async def list_snapshot_claims() -> list[dict[str, Any]]:
+    """Which job made each snapshot, in every company: one server can hold several companies' backups."""
+
+    rows = await db.fetch_all(
+        "SELECT n.snapshot_key, n.backup_job_id, j.company_id, j.name FROM backup_job_snapshots n "
+        "JOIN backup_jobs j ON j.id = n.backup_job_id", ())
+    return [dict(row) for row in rows or []]
+
+
+async def list_server_links(agent_id: int) -> dict[str, int]:
+    rows = await db.fetch_all("SELECT l.external_key, l.backup_job_id FROM backup_server_links l "
+                              "JOIN backup_jobs j ON j.id = l.backup_job_id WHERE l.agent_id = %s", (agent_id,))
+    return {row["external_key"]: int(row["backup_job_id"]) for row in rows or []}
+
+
+async def save_server_link(agent_id: int, external_key: str, *, job_id: int, place: str, now: datetime,
+                           fresh_after: datetime) -> None:
+    await db.execute("DELETE FROM backup_server_links WHERE agent_id = %s AND external_key = %s", (agent_id, external_key))
+    await db.execute("INSERT INTO backup_server_links (agent_id, external_key, backup_job_id, place, matched_at) VALUES (%s, %s, %s, %s, %s)",
+                     (agent_id, external_key, job_id, place, now))
+    rows = await db.fetch_all("SELECT place FROM backup_server_links WHERE backup_job_id = %s AND matched_at >= %s ORDER BY place",
+                              (job_id, fresh_after))
+    places = "; ".join(dict.fromkeys(row["place"] for row in rows or []))
+    await db.execute("UPDATE backup_job_sources SET stored_on = %s WHERE backup_job_id = %s", (places[:255], job_id))
+
+
+async def move_server_links(from_job_id: int, to_job_id: int) -> None:
+    await db.execute("UPDATE backup_server_links SET backup_job_id = %s WHERE backup_job_id = %s", (to_job_id, from_job_id))

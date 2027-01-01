@@ -306,6 +306,28 @@ def reported_by_agent(job: Mapping[str, Any]) -> bool:
     return on_server(job) and bool(source.get("last_run_at")) and not source.get("problem")
 
 
+def found_name(device: str, job_name: str) -> str:
+    """The name a job found by the RMM agent starts with."""
+    return f"{device}: {job_name}"[:200].strip()
+
+
+async def copy_history(from_job_id: int, to_job_id: int) -> None:
+    """Fill the days that one job has no result for with another's."""
+    today = datetime.now(timezone.utc).date()
+    for event in await backup_jobs_repo.list_events_in_range(
+        job_ids=[from_job_id], start_date=today - timedelta(days=366), end_date=today
+    ):
+        if event["status"] == DEFAULT_STATUS:
+            continue
+        day = date.fromisoformat(str(event["event_date"])[:10])
+        old = await backup_jobs_repo.get_event(to_job_id, day)
+        if old is None or old["status"] == DEFAULT_STATUS:
+            await backup_jobs_repo.upsert_event(
+                to_job_id, day, status=event["status"], status_message=event.get("status_message"),
+                reported_at=event.get("reported_at"), source=event.get("source"),
+            )
+
+
 async def record_run(
     job: Mapping[str, Any],
     *,
