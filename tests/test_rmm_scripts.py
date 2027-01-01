@@ -428,7 +428,7 @@ async def sqlite_db(monkeypatch):
                  "591_rmm_check_ticket_escalation.sql", "633_rmm_rustdesk_conversions.sql", "636_rmm_script_run_next.sql",
                  "635_rmm_onboarding_package_version.sql", "648_rmm_script_default_offboarding.sql",
                  "696_rmm_agent_versions.sql", "700_rmm_check_drive_results.sql",
-                 "702_rmm_rule_outcomes.sql"):
+                 "704_rmm_rule_outcomes.sql"):
         await conn.executescript(adapter._adapt_sql_for_sqlite((ROOT / "migrations" / name).read_text()))
     await conn.executescript("""
         INSERT INTO asset_custom_field_definitions (id, name, field_type) VALUES

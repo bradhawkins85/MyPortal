@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 703: start rmm_rule_outcomes with what rules belonging to one
+-- Migration 705: start rmm_rule_outcomes with what rules belonging to one
 -- company have already recorded, and point the company scoped reports at it.
 -- Rules for every company start empty: what their shared row holds cannot be
 -- told apart by company.

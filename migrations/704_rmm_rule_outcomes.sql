@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 702: what each RMM rule last did, per company and device.
+-- Migration 704: what each RMM rule last did, per company and device.
 --
 -- Event log rules, script result rules, checks and health check remediations
 -- can apply to every company, but each kept one count and one summary on its

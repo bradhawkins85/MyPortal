@@ -433,7 +433,7 @@ async def store(monkeypatch):
           (7, 2, 20, 'dev-3', 'windows', 'other', 'SN3', 'revoked');
     """)
     for migration in ("519_ai_health_checks.sql", "520_ai_health_check_schedules.sql",
-                      "521_ai_health_check_detection_tickets.sql", "702_rmm_rule_outcomes.sql"):
+                      "521_ai_health_check_detection_tickets.sql", "704_rmm_rule_outcomes.sql"):
         await conn.executescript(Database()._adapt_sql_for_sqlite(
             (ROOT / "migrations" / migration).read_text(encoding="utf-8")))
     fake = _SqliteDb(conn)

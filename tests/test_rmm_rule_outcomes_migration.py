@@ -1,4 +1,4 @@
-"""Migrations 702/703: outcomes per company, and the company scoped reports that read them."""
+"""Migrations 704/705: outcomes per company, and the company scoped reports that read them."""
 from __future__ import annotations
 
 import sqlite3
@@ -61,10 +61,10 @@ def _database() -> sqlite3.Connection:
 
 def test_company_rules_keep_their_history_and_shared_ones_start_empty():
     conn = _database()
-    _run(conn, "702_rmm_rule_outcomes.sql")
-    _run(conn, "702_rmm_rule_outcomes.sql")
-    _run(conn, "703_rmm_rule_outcomes_backfill.sql")
-    _run(conn, "703_rmm_rule_outcomes_backfill.sql")  # running it again adds nothing
+    _run(conn, "704_rmm_rule_outcomes.sql")
+    _run(conn, "704_rmm_rule_outcomes.sql")
+    _run(conn, "705_rmm_rule_outcomes_backfill.sql")
+    _run(conn, "705_rmm_rule_outcomes_backfill.sql")  # running it again adds nothing
     rows = [tuple(row) for row in conn.execute(
         "SELECT rule_kind, company_id, agent_id, rule_id, match_count, last_matched_at, summary "
         "FROM rmm_rule_outcomes ORDER BY rule_kind")]
@@ -74,8 +74,8 @@ def test_company_rules_keep_their_history_and_shared_ones_start_empty():
 
 def test_company_scoped_reports_show_only_the_companys_outcomes():
     conn = _database()
-    _run(conn, "702_rmm_rule_outcomes.sql")
-    _run(conn, "703_rmm_rule_outcomes_backfill.sql")
+    _run(conn, "704_rmm_rule_outcomes.sql")
+    _run(conn, "705_rmm_rule_outcomes_backfill.sql")
     for kind in ("event_log", "script_result", "check", "remediation"):
         conn.execute("INSERT INTO rmm_rule_outcomes VALUES (?, 2, 0, 1, 9, '2026-12-01', 'For OTHER-PC')", (kind,))
     for slug, column in REPORTS.items():
