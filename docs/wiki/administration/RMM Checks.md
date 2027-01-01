@@ -266,6 +266,11 @@ Script runs started by checks show as **Check** in run history.
 While a device has disk space, ping, CPU, memory or network checks, MyPortal keeps the values its
 agent reports so technicians can see them on the asset page (**Machine stats**, last 24 hours, 7
 days or 30 days): CPU and memory use, free space on each drive, network throughput and ping times.
+On a Proxmox VE host, **Disk free** shows only the host's own volumes. Each container or virtual
+machine disk mounted on the host (such as `/NVME/subvol-101-disk-0`) has its own graph after it,
+titled with the guest's VMID, and its name once the host has sent its hardware inventory. Disks the
+host does not mount, such as most virtual machine disks (ZFS volumes, LVM and image files), have
+no graph, because the host cannot see the free space inside them.
 Temperature sensors also appear as graphs in Machine stats. The RMM agent collects them at
 startup and every detailed check-in (approximately 15 minutes), independently of enabled checks.
 Each sensor has its own graph in Celsius, using the same ranges and retention settings. Missing

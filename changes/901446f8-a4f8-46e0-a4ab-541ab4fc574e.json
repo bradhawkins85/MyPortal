@@ -1,0 +1,7 @@
+{
+  "guid": "901446f8-a4f8-46e0-a4ab-541ab4fc574e",
+  "occurred_at": "2027-01-01T11:40Z",
+  "change_type": "Improvement",
+  "summary": "On Proxmox VE hosts, Machine stats now shows each container or VM disk mounted on the host in its own graph, and the main Disk free graph lists only the host's own volumes.",
+  "content_hash": "f5960ca9440c6e5b486a19f08fc3f385f0c43abb5771600ced725476015f6c3b"
+}
