@@ -28,9 +28,28 @@ pytestmark = pytest.mark.skipif(not HOST, reason="needs a MariaDB server, see CR
 
 # Routes that may cross companies, each with the reason. Anyone can use these
 # without signing in, and the address itself is the secret that allows it.
-MAY_SHOW: dict[str, str] = {}
+MAY_SHOW: dict[str, str] = {
+    "GET /access-reviews/link/{token}": "The reviewer's emailed link names the company before it asks for a code.",
+}
 MAY_CHANGE: dict[str, str] = {
+    "POST /access-reviews/link/{token}/code": "The reviewer asks for the code that opens their emailed link.",
+    "POST /access-reviews/link/{token}/confirm": "A wrong code is counted against the reviewer's emailed link.",
     "GET /api/email-tracking/pixel/{tracking_id}.gif": "Recipients open the email's tracking image without signing in.",
+}
+# Routes known to fail before they answer, each with the reason. Nothing checks
+# these for company B's data, so fix the cause and remove the line.
+MAY_FAIL: dict[str, str] = {
+    "GET /api/companies/{company_id}/sso/directory": "Asks Microsoft 365, and the probe has no network.",
+    "GET /subscriptions": "Crashes on a change whose requester was deleted.",
+    "DELETE /api/v1/subscriptions/change-requests/{change_request_id}": "Crashes on a change whose requester was deleted.",
+    "POST /api/staff/requests": "Crashes for an API key that sends no start date.",
+    "PUT /voice-monitor/preferences": "Crashes instead of asking a signed-out caller to sign in.",
+    "POST /api/tray/{device_uid}/notify": "Crashes on a body that is not JSON.",
+    "POST /bcp/bia": "Crashes on a choice that is not in the list.",
+    "POST /bcp/contacts": "Crashes on a choice that is not in the list.",
+    "POST /bcp/emergency-kit": "Crashes on a choice that is not in the list.",
+    "POST /bcp/incident/contacts": "Crashes on a choice that is not in the list.",
+    "POST /bcp/training": "Crashes on a choice that is not in the list.",
 }
 
 RUNS = [
@@ -48,7 +67,6 @@ def probe(tmp_path: Path) -> Iterator[Callable[[str, str], dict[str, Any]]]:
             report = tmp_path / "report.json"
             run("-m", "tests.cross_company.probe", persona, str(report), part)
             result = json.loads(report.read_text())
-            # Shown with a failure: a route that crashed was not really tested.
             print(json.dumps({key: result[key] for key in ("statuses", "errors", "seconds")}, indent=1))
             return result
 
@@ -65,6 +83,8 @@ def test_company_a_cannot_reach_company_b(
     assert report["unfilled"] == [], "Company B has no row in these tables, so nothing checks them"
     assert report["routes"] > 2000
     assert report["own"], "The persona saw nothing of its own company either, so it proves nothing"
+    failed = [error for error in report["errors"] if error.split(": ")[0] not in MAY_FAIL]
+    assert failed == [], "These routes failed before they answered, so nothing checks them"
     shown = {route: found for route, found in report["shown"].items() if route not in MAY_SHOW}
     changed = {route: found for route, found in report["changed"].items() if route not in MAY_CHANGE}
     assert shown == {}, "These routes showed company B's data"
