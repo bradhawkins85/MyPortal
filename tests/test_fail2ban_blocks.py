@@ -363,7 +363,8 @@ def test_page_lists_isps_and_waiting_blocks(portal, tmp_path, monkeypatch):
         await handlers.block_isp(post(isp="Google LLC"))
         await portal.minute()
         await portal.minute()
-        await handlers.block_address(post(ip="45.9.9.9", scope="address"))
+        for number in range(3, 10):
+            await handlers.block_address(post(ip=f"45.9.9.{number}", scope="address"))
         request = Request({"type": "http", "method": "GET", "scheme": "https", "path": "/admin/fail2ban",
                            "root_path": "", "query_string": b"", "headers": [], "server": ("portal.test", 443),
                            "app": main.app, "router": main.app.router})
@@ -373,7 +374,7 @@ def test_page_lists_isps_and_waiting_blocks(portal, tmp_path, monkeypatch):
     monkeypatch.setattr(app_config, "get_settings", lambda: portal.settings)
     body = go(portal, work)
     for text in ("Auto Block ISP", "Google LLC", "Auto-blocking", "1 blocked", "1 not blocked", blocks.REASON_CLIENT.split("'")[0],
-                 "1 block is waiting for the server", "45.9.9.9", "Evil &lt;b&gt;Hosting&lt;/b&gt;", "Stop adding new ranges",
+                 "7 blocks are waiting for the server", "45.9.9.3", "and 2 more", "Evil &lt;b&gt;Hosting&lt;/b&gt;", "Stop adding new ranges",
                  "sudo fail2ban-client set myportal-manual unbanip 66.249.64.0/19"):
         assert text in body, text
     assert "<b>Hosting" not in body

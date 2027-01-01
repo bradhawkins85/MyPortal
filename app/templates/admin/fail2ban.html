@@ -190,7 +190,7 @@
       </header>
       <div class="ce-section__body">
         {% if blocks.waiting %}
-        <p class="f2b-note" role="status">{{ blocks.waiting | length }} block{{ " is" if blocks.waiting | length == 1 else "s are" }} waiting for the server{% if manual.ready %}, usually for less than a minute{% else %}. The Manual blocks jail isn't running, so they stay waiting until it is{% endif %}: {% for network in blocks.waiting[:5] %}<code>{{ network }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if blocks.waiting | length > 5 %} and {{ blocks.waiting | length - 5 }} more{% endif %}.</p>
+        <p class="f2b-note" role="status">{{ blocks.waiting | length }} block{{ " is" if blocks.waiting | length == 1 else "s are" }} waiting for the server{% if manual.ready %}, usually for less than a minute{% else %}. The Manual blocks jail isn't running, so they stay waiting until it is{% endif %}: {% for network in blocks.waiting[:5] %}<code>{{ network }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% set more_waiting = blocks.waiting[5:] | length %}{% if more_waiting %} and {{ more_waiting }} more{% endif %}.</p>
         {% endif %}
         {% for item in blocks.failed %}
         <p class="f2b-note f2b-note--danger" role="status"><code>{{ item.network }}</code> couldn't be blocked: {{ item.error }}.</p>
