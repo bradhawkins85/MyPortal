@@ -196,6 +196,10 @@ async def update_job(
             company_id_int = int(company_id)
         except (TypeError, ValueError) as exc:
             raise ValueError("A valid company is required") from exc
+    if is_active:
+        current = await backup_jobs_repo.get_job(job_id)
+        if current and current.get("archived_at"):
+            raise ValueError("This job is archived. Restore it to monitor it again.")
     return await backup_jobs_repo.update_job(
         job_id,
         name=cleaned_name,
@@ -220,13 +224,22 @@ async def regenerate_token(job_id: int) -> dict[str, Any] | None:
     return job
 
 
+async def archive_job(job_id: int) -> dict[str, Any] | None:
+    """Hide a job everywhere but the historical view, and stop monitoring it. Its history is kept."""
+    await backup_jobs_repo.archive_job(job_id, now=datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0))
+    log_info("Backup job archived", job_id=job_id)
+    return await backup_jobs_repo.get_job(job_id)
+
+
+async def restore_job(job_id: int) -> dict[str, Any] | None:
+    """Show an archived job again, monitored if it was when it was archived."""
+    await backup_jobs_repo.restore_job(job_id, now=datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0))
+    log_info("Backup job restored", job_id=job_id)
+    return await backup_jobs_repo.get_job(job_id)
+
+
 async def delete_job(job_id: int) -> None:
-    """Delete a job and its history. Raises ``ValueError`` while the RMM agent still finds it."""
-    job = await backup_jobs_repo.get_job(job_id)
-    if job and on_server(job):
-        raise ValueError(
-            f"This job is still on {job['source']['device']}, so the next check would add it again. Disable it instead."
-        )
+    """Delete a job and its history. One the RMM agent still finds is added again, as a new job, by the next check."""
     await backup_jobs_repo.delete_job(job_id)
     log_info("Backup job deleted", job_id=job_id)
 
@@ -239,9 +252,10 @@ async def list_jobs(
     *,
     company_id: int | None = None,
     include_inactive: bool = True,
+    include_archived: bool = False,
 ) -> list[dict[str, Any]]:
     return await backup_jobs_repo.list_jobs(
-        company_id=company_id, include_inactive=include_inactive
+        company_id=company_id, include_inactive=include_inactive, include_archived=include_archived
     )
 
 
@@ -658,6 +672,7 @@ async def build_history_grid(
     days: int = 30,
     end_date: date | None = None,
     include_inactive: bool = True,
+    include_archived: bool = False,
 ) -> dict[str, Any]:
     """Build the per-day status grid used by the admin page and reports.
 
@@ -684,7 +699,7 @@ async def build_history_grid(
     start_date = end_date - timedelta(days=days - 1)
 
     jobs = await backup_jobs_repo.list_jobs(
-        company_id=company_id, include_inactive=include_inactive
+        company_id=company_id, include_inactive=include_inactive, include_archived=include_archived
     )
     job_ids = [int(job["id"]) for job in jobs]
     events = await backup_jobs_repo.list_events_in_range(
@@ -742,11 +757,11 @@ async def build_history_grid(
 
 
 async def list_jobs_with_latest(
-    *, company_id: int | None = None, include_inactive: bool = True
+    *, company_id: int | None = None, include_inactive: bool = True, include_archived: bool = False
 ) -> list[dict[str, Any]]:
     """Return jobs annotated with their most-recent event."""
     jobs = await backup_jobs_repo.list_jobs(
-        company_id=company_id, include_inactive=include_inactive
+        company_id=company_id, include_inactive=include_inactive, include_archived=include_archived
     )
     job_ids = [int(job["id"]) for job in jobs]
     latest = await backup_jobs_repo.latest_event_per_job(job_ids)
@@ -772,12 +787,14 @@ async def list_jobs_with_latest(
 
 
 def summarise_jobs(jobs: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """Summary used by the admin page stat strip (today's status per job)."""
+    """Summary used by the admin page stat strip (today's status per job). Archived jobs don't count."""
     counts: "OrderedDict[str, int]" = OrderedDict(
         (definition.value, 0) for definition in STATUS_DEFINITIONS
     )
     total = 0
     for job in jobs:
+        if job.get("archived_at"):
+            continue
         total += 1
         value = str(job.get("today_status") or DEFAULT_STATUS)
         counts[value] = counts.get(value, 0) + 1
@@ -789,6 +806,7 @@ __all__ = [
     "KNOWN_STATUSES",
     "STATUS_DEFINITIONS",
     "StatusDefinition",
+    "archive_job",
     "build_history_grid",
     "check_backup_alerts",
     "create_job",
@@ -799,6 +817,7 @@ __all__ = [
     "normalise_status",
     "record_status",
     "regenerate_token",
+    "restore_job",
     "seed_unknown_events_for_date",
     "status_definition",
     "status_label",

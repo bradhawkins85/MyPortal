@@ -371,6 +371,13 @@ async def _backup_discovery(checks: Checks) -> None:
     replaced = await checks.note("backup_replace", service.replace_existing(nightly, old["id"]))
     checks.answers["backup_replace"] = [replaced["name"], bool(replaced["source"])] if isinstance(replaced, dict) else replaced
     checks.answers["backup_event"] = checks.one("SELECT status FROM backup_job_events WHERE backup_job_id = %s", (old["id"],))
+    weekly = found["SERVER01: Weekly"]["id"]
+    archived = [await backup_jobs.archive_job(weekly), await backup_jobs.restore_job(weekly)]
+    checks.answers["backup_archive"] = [[bool(job["archived_at"]), job["is_active"]] for job in archived]
+    await backup_jobs.archive_job(weekly)
+    checks.answers["backup_archived_hidden"] = weekly not in [job["id"] for job in await jobs_repo.list_jobs(company_id=COMPANY_A)]
+    await backup_jobs.delete_job(weekly)
+    await report(["Nightly", "Weekly"], "success")
     await service.save_settings(enabled=True, alert_no_success_days=5, user_id=USER)
     await service.save_settings(enabled=False, alert_no_success_days=None, user_id=USER)
     checks.answers["backup_settings"] = await service.get_settings()

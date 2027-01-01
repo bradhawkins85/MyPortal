@@ -114,6 +114,9 @@ async def _combine(claim: dict[str, Any], entry: dict[str, Any], *, same_company
                 "Turned off because the virtual machine's own Proxmox VE host now reports this backup."))
         return vm_id
     keep, drop = (entry_id, vm_id) if entry_id < vm_id else (vm_id, entry_id)
+    if bool(entry.get("archived_at")) != bool(claim.get("archived_at")):
+        # A job that's still shown never disappears into an archived one.
+        keep, drop = (vm_id, entry_id) if entry.get("archived_at") else (entry_id, vm_id)
     if keep == entry_id:
         await repo.remove_source(entry_id)
         await repo.move_source(vm_id, entry_id)

@@ -67,10 +67,11 @@ async def _vault_credentials(user: dict, membership: dict | None, company_id: in
     ]
 
 
-async def _tracked_jobs(company_id: int) -> list[dict[str, Any]]:
+async def _tracked_jobs(company_id: int, *, historical: bool = False) -> list[dict[str, Any]]:
     from app.services import backup_jobs as backup_jobs_service
 
-    jobs = await backup_jobs_service.list_jobs_with_latest(company_id=company_id, include_inactive=True)
+    jobs = await backup_jobs_service.list_jobs_with_latest(
+        company_id=company_id, include_inactive=True, include_archived=historical)
     # The webhook token is a secret for super admins only; never pass it to this page.
     return [{key: value for key, value in job.items() if key != "token"} for job in jobs]
 
@@ -87,7 +88,8 @@ async def backups_page(request: Request):
     if isinstance(context, RedirectResponse):
         return context
     user, membership, company, company_id, can_edit = context
-    jobs = await _tracked_jobs(company_id)
+    historical = request.query_params.get("historical") == "1"
+    jobs = await _tracked_jobs(company_id, historical=historical)
     entries = await repo.list_entries(company_id, job_ids=[job["id"] for job in jobs])
     credentials = await _vault_credentials(user, membership, company_id)
     credential_names = {item["id"]: item["name"] for item in credentials or []}
@@ -101,6 +103,7 @@ async def backups_page(request: Request):
             "description": job.get("description"),
             "found": rmm_backups.describe(job),
             "is_active": job.get("is_active"),
+            "archived": bool(job.get("archived_at")),
             "today_status": job.get("today_status"),
             "status_variant": _status_variant(job.get("today_status")),
             "edit_url": f"/backups/tracked/{job['id']}/edit",
@@ -119,15 +122,16 @@ async def backups_page(request: Request):
     rows.sort(key=lambda row: str(row["name"] or "").casefold())
     status_counts = {"pass": 0, "warn": 0, "fail": 0}
     for job in jobs:
-        if job.get("today_status") in status_counts:
+        if job.get("today_status") in status_counts and not job.get("archived_at"):
             status_counts[job["today_status"]] += 1
 
     return await _main()._render_template("backups/index.html", request, user, extra={
         "title": "Backups",
         "company": company,
         "can_edit": can_edit,
+        "historical": historical,
         "rows": rows,
-        "tracked_count": len(jobs),
+        "tracked_count": sum(1 for job in jobs if not job.get("archived_at")),
         "manual_count": len(rows) - len(jobs),
         "status_counts": status_counts,
         "vault_available": credentials is not None,

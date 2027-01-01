@@ -201,7 +201,9 @@ def test_merging_tickets_moves_their_calls(results: dict[str, Any]) -> None:
 
 def test_backup_jobs_found_on_a_server(results: dict[str, Any]) -> None:
     assert results["backup_queued"] == 1
-    assert results["backup_notes"] == ["MyPortal updated 2 backup jobs (2 new).\n", "MyPortal updated 1 backup job (0 new).\n"]
+    assert results["backup_notes"] == ["MyPortal updated 2 backup jobs (2 new).\n", "MyPortal updated 1 backup job (0 new).\n",
+                                       "MyPortal updated 2 backup jobs (1 new).\n"]
+    assert results["backup_archive"] == [[True, False], [False, True]] and results["backup_archived_hidden"]
     assert results["backup_jobs"] == {"SERVER01: Nightly": ["pass", False, 3], "SERVER01: Weekly": ["fail", True, 3]}
     assert results["backup_replace"] == ["Script job", True] and results["backup_event"] == "pass"
     assert results["backup_settings"] == {"enabled": False, "alert_no_success_days": None}

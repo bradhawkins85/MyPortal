@@ -39,7 +39,7 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
 
     clauses: list[str] = []
     params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%",
-                         '%"proxmox": {%']
+                         "%imagemanager%", '%"proxmox": {%']
     if company_id is not None:
         clauses.append("AND g.company_id = %s")
         params.append(company_id)
@@ -62,7 +62,7 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
         "AND ((LOWER(g.os) = 'windows' AND (LOWER(i.os_name) LIKE %s OR (i.os_name IS NULL AND LOWER(a.os_name) LIKE %s) "
         "OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
         "OR EXISTS (SELECT 1 FROM rmm_device_software w WHERE w.agent_id = g.id AND (LOWER(w.name) LIKE %s "
-        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
+        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
         # Only a Proxmox VE host's inventory has this section. A Proxmox Backup Server is known by its package.
         "OR (LOWER(g.os) = 'linux' AND (i.details_json LIKE %s OR EXISTS (SELECT 1 FROM rmm_device_software p "
         "WHERE p.agent_id = g.id AND p.name = 'proxmox-backup-server')))) "
@@ -127,7 +127,7 @@ async def prune_runs(agent_id: int, *, run_source: str, before_run_id: int, fail
 
 async def list_sources(company_id: int) -> list[dict[str, Any]]:
     rows = await db.fetch_all(
-        "SELECT s.*, j.name, j.is_active, j.pass_protection FROM backup_job_sources s "
+        "SELECT s.*, j.name, j.is_active, j.pass_protection, j.archived_at FROM backup_job_sources s "
         "JOIN backup_jobs j ON j.id = s.backup_job_id WHERE s.company_id = %s AND j.company_id = %s ORDER BY j.name, j.id",
         (company_id, company_id),
     )
@@ -135,10 +135,12 @@ async def list_sources(company_id: int) -> list[dict[str, Any]]:
 
 
 async def list_unlinked_jobs(company_id: int) -> list[dict[str, Any]]:
+    """Jobs a found one can take over. Not an archived one, which would hide the found job."""
+
     rows = await db.fetch_all(
         "SELECT j.id, j.name, j.description, j.is_active, j.pass_protection FROM backup_jobs j "
         "LEFT JOIN backup_job_sources s ON s.backup_job_id = j.id "
-        "WHERE j.company_id = %s AND s.backup_job_id IS NULL ORDER BY j.name, j.id",
+        "WHERE j.company_id = %s AND s.backup_job_id IS NULL AND j.archived_at IS NULL ORDER BY j.name, j.id",
         (company_id,),
     )
     return [dict(row) for row in rows or []]
@@ -222,7 +224,7 @@ async def list_snapshot_claims() -> list[dict[str, Any]]:
     """Which job made each snapshot, in every company: one server can hold several companies' backups."""
 
     rows = await db.fetch_all(
-        "SELECT n.snapshot_key, n.backup_job_id, j.company_id, j.name FROM backup_job_snapshots n "
+        "SELECT n.snapshot_key, n.backup_job_id, j.company_id, j.name, j.archived_at FROM backup_job_snapshots n "
         "JOIN backup_jobs j ON j.id = n.backup_job_id", ())
     return [dict(row) for row in rows or []]
 
