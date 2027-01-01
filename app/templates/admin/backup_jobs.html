@@ -355,7 +355,7 @@
     <button type="button" class="modal__close" data-modal-close><span class="visually-hidden">Close</span>&times;</button>
     <h2 class="modal__title" id="backup-discovery-title">Automatic checks</h2>
     <div class="modal__body">
-      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, the virtual machines each Proxmox VE host backs up, and the sync, verify and garbage collection jobs on Proxmox Backup Server. It reports how each last ran.</p>
+      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, ImageManager's verification and replication, the virtual machines each Proxmox VE host backs up, and the sync, verify and garbage collection jobs on Proxmox Backup Server. It reports how each last ran.</p>
       <form method="post" action="/admin/backup-discovery" class="form">
         {% include "partials/csrf.html" %}
         <div class="form-field form-field--checkbox">

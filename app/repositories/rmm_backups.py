@@ -39,7 +39,7 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
 
     clauses: list[str] = []
     params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%",
-                         '%"proxmox": {%']
+                         "%imagemanager%", '%"proxmox": {%']
     if company_id is not None:
         clauses.append("AND g.company_id = %s")
         params.append(company_id)
@@ -62,7 +62,7 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
         "AND ((LOWER(g.os) = 'windows' AND (LOWER(i.os_name) LIKE %s OR (i.os_name IS NULL AND LOWER(a.os_name) LIKE %s) "
         "OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
         "OR EXISTS (SELECT 1 FROM rmm_device_software w WHERE w.agent_id = g.id AND (LOWER(w.name) LIKE %s "
-        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
+        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
         # Only a Proxmox VE host's inventory has this section. A Proxmox Backup Server is known by its package.
         "OR (LOWER(g.os) = 'linux' AND (i.details_json LIKE %s OR EXISTS (SELECT 1 FROM rmm_device_software p "
         "WHERE p.agent_id = g.id AND p.name = 'proxmox-backup-server')))) "

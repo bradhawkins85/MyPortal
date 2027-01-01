@@ -81,8 +81,8 @@ def _average(points: list[tuple[datetime, float]], since: datetime, span: float)
 
 def chart(title: str, unit: str, series: Iterable[tuple[str, list[tuple[datetime, float]]]], *,
           since: datetime, until: datetime, gap: timedelta, fixed_max: float | None = None,
-          allow_negative: bool = False) -> dict[str, Any] | None:
-    """One chart: SVG polyline points for each series in a WIDTH x HEIGHT box.
+          allow_negative: bool = False, kind: str = "") -> dict[str, Any] | None:
+    """One chart of stat type ``kind``: SVG polyline points for each series in a WIDTH x HEIGHT box.
 
     A line breaks where samples are further apart than ``gap``, so a device
     that was off shows as a gap rather than a straight line."""
@@ -128,6 +128,7 @@ def chart(title: str, unit: str, series: Iterable[tuple[str, list[tuple[datetime
             "peak": f"{_label(max(value for _when, value in points))} {unit}".strip(),
         })
     return {
+        "type": kind,
         "title": title,
         "unit": unit,
         "width": WIDTH,
@@ -149,6 +150,21 @@ def _temperature_hardware(instance: Any) -> str:
         return name if isinstance(name, str) else ""
     except (ValueError, TypeError):
         return ""
+
+
+def _temperature_order(instance: str) -> tuple[Any, ...]:
+    """Sort sensors by device, then name with Core 2 before Core 10.
+
+    Stored instances start with a hashed ID, so their own order mixes the devices."""
+
+    try:
+        sensor = json.loads(instance)
+        hardware, name = str(sensor["hardware"]), str(sensor["name"])
+    except (ValueError, TypeError, KeyError):
+        return (1, instance, [], instance)
+    # Splitting on digits alternates text and number, so like compares with like.
+    parts = [int(part) if index % 2 else part for index, part in enumerate(re.split(r"([0-9]+)", name.casefold()))]
+    return (0, hardware.casefold(), parts, instance)
 
 
 def guest_disk(mount: str) -> dict[str, Any] | None:
@@ -203,11 +219,11 @@ def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: d
         else:
             volumes.append((mount, points))
     charts = [
-        chart("CPU", "%", [("CPU", by_metric["cpu_percent"][""])], fixed_max=100, **common),
-        chart("Memory used", "%", [("Memory", by_metric["memory_used_percent"][""])], fixed_max=100, **common),
-        chart("Disk free", "%", volumes, fixed_max=100, **common),
+        chart("CPU", "%", [("CPU", by_metric["cpu_percent"][""])], fixed_max=100, kind="cpu", **common),
+        chart("Memory used", "%", [("Memory", by_metric["memory_used_percent"][""])], fixed_max=100, kind="memory", **common),
+        chart("Disk free", "%", volumes, fixed_max=100, kind="disk", **common),
     ]
-    charts += [chart(title, "%", [(mount, points)], fixed_max=100, **common)
+    charts += [chart(title, "%", [(mount, points)], fixed_max=100, kind="disk", **common)
                for _vmid, mount, title, points in sorted(guest_disks, key=lambda item: item[:2])]
     # Network: every interface added together, in Mbps.
     totals: dict[str, dict[datetime, float]] = {"Received": defaultdict(float), "Sent": defaultdict(float)}
@@ -216,11 +232,11 @@ def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: d
             for when, value in points:
                 totals[label][when] += value / 1_000_000
     charts.append(chart("Network", "Mbps", [(label, sorted(points.items())) for label, points in totals.items()],
-                        **common))
-    charts.append(chart("Ping", "ms", sorted(by_metric["ping_ms"].items()), **common))
+                        kind="network", **common))
+    charts.append(chart("Ping", "ms", sorted(by_metric["ping_ms"].items()), kind="ping", **common))
     # One chart per sensor: avoid silently dropping sensors at MAX_SERIES.
     # Temperature readings arrive every 15 minutes, independent of checks.
-    temperature_series = sorted(by_metric["temperature_celsius"].items())
+    temperature_series = sorted(by_metric["temperature_celsius"].items(), key=lambda item: _temperature_order(item[0]))
     labels = Counter()
     for instance, _points in temperature_series:
         try:
@@ -240,8 +256,19 @@ def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: d
         except (ValueError, TypeError, KeyError):
             title = f"Temperature · {instance}"
         charts.append(chart(title, "°C", [("Temperature", points)], since=since, until=until,
-                            gap=max(gap, timedelta(minutes=45)), allow_negative=True))
+                            gap=max(gap, timedelta(minutes=45)), allow_negative=True,
+                            kind="temperature"))
     return [item for item in charts if item]
+
+
+def group_charts(charts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The charts under their stat type, in STAT_TYPES order, without empty types."""
+
+    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in charts:
+        by_type[item["type"]].append(item)
+    return [{"key": name, "label": label, "charts": by_type[name]}
+            for name, label in STAT_TYPES.items() if by_type[name]]
 
 
 async def asset_stats_context(asset_id: int, range_key: str | None = None,
@@ -273,6 +300,7 @@ async def asset_stats_context(asset_id: int, range_key: str | None = None,
         "hardware_choices": [selected_hardware] if selected_hardware else [],
         "filtered": selected_type != "all" or bool(selected_hardware),
         "charts": [],
+        "groups": [],
         "sample_minutes": get_settings().stats_sample_minutes,
         "retention_days": get_settings().stats_retention_days,
     }
@@ -294,6 +322,7 @@ async def asset_stats_context(asset_id: int, range_key: str | None = None,
     context["charts"] = build_charts(samples, since=since, until=until, stat_type=selected_type,
                                      hardware=selected_hardware,
                                      guests=await _proxmox_guests(agent_id, samples))
+    context["groups"] = group_charts(context["charts"])
     return context
 
 

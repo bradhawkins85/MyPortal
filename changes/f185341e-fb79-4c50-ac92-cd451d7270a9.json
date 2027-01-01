@@ -1,0 +1,7 @@
+{
+  "guid": "f185341e-fb79-4c50-ac92-cd451d7270a9",
+  "occurred_at": "2027-01-01T12:35Z",
+  "change_type": "Improvement",
+  "summary": "Machine stats on the asset page now groups its graphs by stat type, such as Disk and Temperature, and you can collapse the groups you don't need.",
+  "content_hash": "2286227508d1b1fdd4565d67f577d70752a986b46fcf1886ee5821c28cf9bb66"
+}
