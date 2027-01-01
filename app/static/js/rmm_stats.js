@@ -96,5 +96,43 @@
     });
   }
 
+  // Stat type groups: each viewer's collapsed groups stay collapsed on every device.
+  const COLLAPSED_KEY = 'rmmStats.collapsedGroups';
+
+  function collapsedGroups() {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY));
+      return new Set(Array.isArray(stored) ? stored : []);
+    } catch (error) {
+      return new Set();
+    }
+  }
+
+  function setUpGroups(groups) {
+    // A group shown on its own, such as by the Stat type filter, was asked for: keep it open.
+    if (groups.length < 2) {
+      return;
+    }
+    const collapsed = collapsedGroups();
+    groups.forEach((group) => {
+      const key = group.dataset.rmmStatsGroup;
+      group.open = !collapsed.has(key);
+      group.addEventListener('toggle', () => {
+        const latest = collapsedGroups();
+        if (group.open) {
+          latest.delete(key);
+        } else {
+          latest.add(key);
+        }
+        try {
+          window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify(Array.from(latest)));
+        } catch (error) {
+          // Storage is unavailable: the group still opens and closes.
+        }
+      });
+    });
+  }
+
   document.querySelectorAll('[data-rmm-stats-chart]').forEach(setUp);
+  setUpGroups(Array.from(document.querySelectorAll('[data-rmm-stats-group]')));
 })();

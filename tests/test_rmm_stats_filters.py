@@ -193,3 +193,44 @@ def test_guest_disk_paths(path, vmid, disk):
                                   "/NVME/subvol-101-disk-0/nested"])
 def test_ordinary_volumes_are_not_guest_disks(path):
     assert rmm_stats.guest_disk(path) is None
+
+
+@pytest.mark.anyio
+async def test_charts_are_grouped_by_stat_type(samples):
+    context = await rmm_stats.asset_stats_context(10)
+    assert [(group["key"], group["label"], len(group["charts"])) for group in context["groups"]] == [
+        ("cpu", "CPU", 1), ("memory", "Memory", 1), ("disk", "Disk", 1), ("network", "Network", 1),
+        ("ping", "Ping", 1), ("temperature", "Temperature", 10)]
+    assert [item for group in context["groups"] for item in group["charts"]] == context["charts"]
+    # Types without readings have no empty group.
+    only = await rmm_stats.asset_stats_context(10, "24h", "disk")
+    assert [group["key"] for group in only["groups"]] == ["disk"]
+    assert (await rmm_stats.asset_stats_context(11))["groups"] == []
+
+    source = (Path(__file__).resolve().parents[1] / "app/templates/assets/detail.html").read_text()
+    section = source.split('{% set stats = chk.stats %}', 1)[1].split('</section>', 1)[0]
+    request = Request({"type": "http", "scheme": "https", "server": ("portal.test", 443),
+                       "path": "/assets/10", "query_string": b"", "headers": []})
+    html = _environment().from_string(section).render(stats=context, asset={"id": 10}, request=request)
+    assert re.findall(r'<h3[^>]*id="asset-stats-group-(\w+)"[^>]*>([^<]+)</h3>', html) == [
+        ("cpu", "CPU"), ("memory", "Memory"), ("disk", "Disk"), ("network", "Network"), ("ping", "Ping"),
+        ("temperature", "Temperature")]
+    assert html.count("<figure") == 15
+    # Groups are native disclosures, open until the viewer collapses them.
+    assert re.findall(r'<details[^>]*data-rmm-stats-group="(\w+)" open>', html) == [
+        group["key"] for group in context["groups"]]
+    assert ">10 graphs<" in html and ">1 graph<" in html
+
+
+@pytest.mark.anyio
+async def test_temperatures_are_ordered_by_device_then_sensor(stats_db, monkeypatch):
+    now = datetime(2026, 10, 13, 12)
+    monkeypatch.setattr(rmm_stats, "_utcnow", lambda: now)
+    # Stored identities start with a hash, so their own order mixes the devices.
+    await stats_db.ensure_connected()
+    await repo.insert_samples(rmm_stats.thermal_samples({"id": 1, "asset_id": 10, "company_id": 1}, {"sensors": [
+        {"id": f"{hardware}/{number}", "hardware": hardware, "name": f"Core {number}", "celsius": 50}
+        for number in (10, 2, 1) for hardware in ("coretemp", "acpitz")]}, now))
+    context = await rmm_stats.asset_stats_context(10, "24h", "temperature")
+    assert [item["title"] for item in context["charts"]] == [
+        f"Temperature · {hardware} · Core {number}" for hardware in ("acpitz", "coretemp") for number in (1, 2, 10)]

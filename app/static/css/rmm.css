@@ -897,6 +897,10 @@ body.navigation--top .rmm-library {
 .rmm-check__settings { display: grid; gap: var(--space-gap-roomy); border: 0; padding: 0; margin: 0; min-width: 0; }
 
 .rmm-stats { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
+.rmm-stats-group { display: block; padding: var(--space-gap-tight) 0; border-top: 1px solid var(--color-border, #334155); }
+.rmm-stats-group > summary { align-items: center; }
+.rmm-stats-group__title { margin: 0; font-size: 1.05rem; }
+.rmm-stats-group .rmm-stats { margin: var(--space-gap-base) 0; }
 .rmm-stats__chart { margin: 0; min-width: 0; }
 .rmm-stats__chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; font-weight: 600; margin-bottom: 0.35rem; }
 .rmm-stats__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-weight: 400; font-size: 0.85rem; }
