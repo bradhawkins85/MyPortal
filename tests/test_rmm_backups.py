@@ -64,6 +64,9 @@ async def portal(sqlite_db, monkeypatch):
     sql = (ROOT / "migrations" / "697_backup_discovery.sql").read_text()
     for _twice in range(2):  # a migration can be run again
         await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql))
+    sql = (ROOT / "migrations" / "699_backup_servers.sql").read_text()
+    # SQLite can't add a column only if it's missing.
+    await sqlite_db.conn.executescript(Database()._adapt_sql_for_sqlite(sql).replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN"))
     for module in (repo, jobs_repo, service):
         monkeypatch.setattr(module, "db", sqlite_db)
 

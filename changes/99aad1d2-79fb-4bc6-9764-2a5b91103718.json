@@ -1,0 +1,7 @@
+{
+  "guid": "99aad1d2-79fb-4bc6-9764-2a5b91103718",
+  "occurred_at": "2027-01-01T11:24Z",
+  "change_type": "Feature",
+  "summary": "Proxmox Backup Server sync, verify and garbage collection jobs are now checked every hour. Backups it holds are linked to the virtual machine they came from, so nothing is listed twice",
+  "content_hash": "89e0d884e97b627d163b33b370b6349292dc46804425d06b22f41d6c94cd77af"
+}

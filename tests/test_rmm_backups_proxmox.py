@@ -1,4 +1,4 @@
-"""The built-in Proxmox VE backup check, run against a stand-in pvesh and task logs as Proxmox writes them."""
+"""The built-in Proxmox backup check, run against stand-in tools and task logs as Proxmox writes them."""
 
 from __future__ import annotations
 
@@ -33,13 +33,44 @@ def iso(moment):
     return datetime.fromtimestamp(int(moment), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def backup(vmid, ended, *, error=None, warning=None, kind="qemu"):
+def backup(vmid, ended, *, error=None, warning=None, kind="qemu", archive=None):
     """One guest's part of a task log."""
     lines = [f"INFO: Starting Backup of VM {vmid} ({kind})", f"INFO: Backup started at {stamp(ended - 60)}", "INFO: status = running"]
+    lines += [f"INFO: creating Proxmox Backup Server archive '{archive}'"] if archive else []
     lines += [f"WARN: {warning}"] if warning else []
     lines += ([f"ERROR: Backup of VM {vmid} failed - {error}", f"INFO: Failed at {stamp(ended)}"] if error else
               [f"INFO: Finished Backup of VM {vmid} (00:01:00)", f"INFO: Backup finished at {stamp(ended)}"])
     return lines
+
+
+class BackupServer:
+    """What Proxmox Backup Server's API answers, as in version 3.2 and later."""
+
+    def __init__(self, host):
+        self.host, self.now, self.directions = host, host.now, True
+        self.sync, self.verify, self.gc, self.tasks = [], [], [self.job(store="main", schedule="daily")], []
+        self.datastores = [{"store": "main"}]
+
+    def job(self, *, ago=HOUR, state="OK", **extra):
+        return {**({"last-run-endtime": self.now - ago, "last-run-state": state} if state else {}), **extra}
+
+    def received(self, group, ago, *, ns="", store="main", status="OK", type="backup", running=False):
+        """A backup a client sent, and its snapshot's name."""
+        start = self.now - ago
+        pstart = 4000 + len(self.tasks)
+        upid = f"UPID:pbs:00000A1B:{pstart:08X}:0000000C:{start:08X}:{type}:{store}\\x3a{group.replace('/', '-')}:backup@pbs:"
+        folder = self.host.folder / "pbs-tasks" / f"{pstart % 256:02X}"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = "".join(f"ns/{part}/" for part in ns.split("/") if part) + f"{group}/{iso(start)}"
+        (folder / upid).write_text(f"2027-01-01T00:00:00+00:00: starting new {type} on datastore '{store}' from ::ffff:10.0.0.5: \"{path}\"\n"
+                                   "2027-01-01T00:00:00+00:00: GET /previous: 400 Bad Request: no valid previous backup\n")
+        self.tasks.append({"upid": upid, "starttime": start, "pstart": pstart, "worker_type": type, "worker_id": f"{store}:{group}",
+                           "node": "pbs", "user": "backup@pbs", **({} if running else {"endtime": start + 60, "status": status})})
+        return f"{store}|{ns}|{group}/{iso(start)}"
+
+    def answers(self):
+        return {"/admin/sync": self.sync, "/admin/verify": self.verify, "/admin/gc": self.gc, "/admin/datastore": self.datastores,
+                "/nodes/localhost/tasks": self.tasks}
 
 
 class Host:
@@ -50,7 +81,7 @@ class Host:
         self.guests = [self.guest(100, "DC01"), self.guest(101, "SQL01"), self.guest(200, "web", type="lxc")]
         self.jobs = [{"id": "backup-1", "enabled": 1, "storage": "nas", "all": 1, "schedule": "21:00"}]
         self.covers = {"backup-1": [100, 101, 200]}
-        self.tasks, self.failing = [], {}
+        self.tasks, self.failing, self.storages, self.pve, self.pbs = [], {}, [], True, None
 
     def guest(self, vmid, name, node=NODE, type="qemu", **extra):
         return {"vmid": vmid, "name": name, "node": node, "type": type, "template": 0, **extra}
@@ -67,15 +98,22 @@ class Host:
                            **({} if running else {"endtime": start + 600, "status": status})})
         return start + 600
 
+    def tool(self, name, text):
+        file = self.folder / "bin" / name
+        file.write_text("#!/usr/bin/env bash\n" + text)
+        file.chmod(0o755)
+
     def check(self):
         pve = self.folder / "pve"
-        pve.mkdir(exist_ok=True)
-        (pve / "pve-root-ca.pem").write_text("the cluster's certificate")
-        answers = {"/cluster/resources": self.guests, "/cluster/backup": self.jobs, f"/nodes/{NODE}/tasks": self.tasks}
+        if self.pve:
+            pve.mkdir(exist_ok=True)
+            (pve / "pve-root-ca.pem").write_text("the cluster's certificate")
+        answers = {"/storage": self.storages, "/cluster/resources": self.guests, "/cluster/backup": self.jobs, f"/nodes/{NODE}/tasks": self.tasks}
         known = {guest["vmid"]: guest for guest in self.guests}
         for job, vmids in self.covers.items():
             answers[f"/cluster/backup/{job}/included_volumes"] = {"children": [
                 {"id": vmid, "name": known.get(vmid, {}).get("name"), "type": known.get(vmid, {"type": "unknown"})["type"]} for vmid in vmids]}
+        answers.update(self.pbs.answers() if self.pbs else {})
         for path, answer in answers.items():
             file = self.folder / "api" / path.strip("/").replace("/", "_")
             file.parent.mkdir(exist_ok=True)
@@ -84,19 +122,23 @@ class Host:
             (self.folder / "api" / path.strip("/").replace("/", "_")).unlink()
         tools = self.folder / "bin"
         tools.mkdir(exist_ok=True)
-        (tools / "pvesh").write_text(f"""#!/usr/bin/env bash
-[ "$1" = get ] && [ "$3 $4" = "--output-format json" ] || exit 2
-path="${{2#/}}"
+        answer = f"""path="${{path#/}}"
 cat "{self.folder}/api/${{path//\\//_}}" 2>/dev/null || {{ echo "storage 'nas' does not exist" >&2; exit 255; }}
-""")
-        (tools / "pvesh").chmod(0o755)
+"""
+        self.tool("pvesh", '[ "$1" = get ] && [ "$3 $4" = "--output-format json" ] || exit 2\npath="$2"\n' + answer)
+        if self.pbs:
+            self.tool("proxmox-backup-debug", '[ "$1 $2 $4 $5" = "api get --output-format json" ] || exit 2\npath="$3"\n'
+                      + ("" if self.pbs.directions else '[[ "$*" = *--sync-direction* ]] && { echo "parameter verification failed" >&2; exit 255; }\n')
+                      + answer)
         script = SCRIPT.read_text(encoding="utf-8").replace("/etc/pve", str(pve)).replace("/var/log/pve/tasks", str(self.folder / "tasks"))
+        script = script.replace("/usr/sbin/", f"{tools}/").replace("/var/log/proxmox-backup/tasks", str(self.folder / "pbs-tasks"))
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
                                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
         assert result.stderr == ""
         [line] = re.findall(r"^##myportal-backups=(.+)$", result.stdout, re.M) or pytest.fail(result.stdout)
         self.report = json.loads(gzip.decompress(base64.b64decode(line)))
-        [self.product] = self.report["products"]
+        self.products = {product["key"]: product for product in self.report["products"]}
+        self.product = self.products.get("proxmox")
         return {job["name"]: job for job in self.report["jobs"]}
 
 
@@ -114,7 +156,7 @@ def test_each_guest_has_its_own_result(host):
     assert found["DC01"] == {
         "product": "proxmox", "id": hashlib.sha256(b"the cluster's certificate").hexdigest() + "/100", "name": "DC01",
         "type": "Virtual machine 100", "enabled": True, "running": False, "moved": False,
-        "run": {"ended": iso(host.now - 5 * HOUR + 60), "result": "success", "detail": ""}}
+        "run": {"ended": iso(host.now - 5 * HOUR + 60), "result": "success", "detail": ""}, "snapshots": []}
     assert found["SQL01"]["run"] == {"ended": iso(host.now - 4 * HOUR), "result": "failed", "detail": "VM 101 qmp command 'backup' failed - got timeout"}
     assert found["web"]["type"] == "Container 200"
     assert found["web"]["run"]["result"] == "warning" and "unable to add notes" in found["web"]["run"]["detail"]
@@ -212,4 +254,95 @@ def test_a_host_that_cant_be_read(host, path, text):
 def test_another_linux_device(host):
     script = SCRIPT.read_text(encoding="utf-8").replace("/etc/pve", str(host.folder / "missing"))
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
-    assert result.returncode == 0 and "isn't a Proxmox VE host" in result.stdout
+    assert result.returncode == 0 and "isn't a Proxmox host" in result.stdout
+
+
+# --------------------------------------------------------------------------- #
+# Proxmox Backup Server
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def server(host):
+    host.pve, host.pbs = False, BackupServer(host)
+    return host.pbs
+
+
+def test_a_backup_names_its_snapshot_on_the_backup_server(host):
+    host.storages = [{"storage": "nas", "type": "pbs", "datastore": "main", "namespace": "branch/sydney"}, {"storage": "usb", "type": "dir"}]
+    host.task(HOUR, *backup(100, host.now - HOUR, archive="vm/100/2026-12-31T21:00:03Z"), *backup(101, host.now - HOUR),
+              *backup(200, host.now - HOUR, kind="lxc", archive="ct/200/2026-12-31T21:04:09Z", warning="minor"))
+    found = host.check()
+    assert {name: job["snapshots"] for name, job in found.items()} == {
+        "DC01": ["main|branch/sydney|vm/100/2026-12-31T21:00:03Z"], "SQL01": [], "web": ["main|branch/sydney|ct/200/2026-12-31T21:04:09Z"]}
+
+    # A later backup to other storage doesn't hide it, and a failed one made no snapshot.
+    host.task(1200, *backup(100, host.now - 1200), *backup(101, host.now - 1200, archive="vm/101/2026-12-31T22:00:00Z", error="timeout"),
+              command="--storage usb --quiet 1 --all 1", status="job errors")
+    found = host.check()
+    assert found["DC01"]["snapshots"] == ["main|branch/sydney|vm/100/2026-12-31T21:00:03Z"] and found["SQL01"]["snapshots"] == []
+    host.failing = ["/storage"]
+    assert host.check()["DC01"] == {**found["DC01"], "snapshots": []}
+
+
+def test_server_jobs(host, server):
+    server.sync = [server.job(id="offsite", store="main", remote="dr", **{"remote-store": "copy", "sync-direction": "push"}, schedule="hourly",
+                              state="sync failed with some errors."),
+                   server.job(id="s-0a1b2c3d-4e5f", store="main", ns="branch", remote="hq", **{"remote-store": "big"}, schedule="sat 18:15", state="WARNINGS: 2"),
+                   server.job(id="running", store="main", schedule="daily", state=None, **{"remote-store": "b", "last-run-upid": "UPID:pbs:1"})]
+    server.verify = [server.job(id="v-0a1b2c3d-4e5f", store="main", schedule="weekly", state="unknown"), server.job(id="by hand", store="main", state=None)]
+    found = host.check()
+    assert found["Sync offsite"] == {
+        "product": "pbs", "id": "sync/offsite", "name": "Sync offsite", "type": "Sends main to dr:copy", "schedule": "hourly", "enabled": True,
+        "running": False, "run": {"ended": iso(host.now - HOUR), "result": "failed", "detail": "sync failed with some errors."}}
+    weekly = found["Sync hq:big to main/branch"]
+    assert (weekly["type"], weekly["run"]["result"], weekly["run"]["detail"]) == ("Copies hq:big to main/branch", "warning", "Finished with 2 warnings.")
+    assert found["Sync running"]["running"] and found["Sync running"]["run"] is None
+    assert found["Verify main"]["run"]["detail"] == "It stopped without a result." and found["Verify main"]["run"]["result"] == "failed"
+    assert found["Verify by hand"]["enabled"] is False
+    assert found["Garbage collection main"]["id"] == "gc/main" and found["Garbage collection main"]["run"]["detail"] == "Finished successfully."
+    assert host.products == {"pbs": {"key": "pbs", "lists_all": True, "problem": "No schedule is set for Verify by hand."},
+                             "pbs_backup": {"key": "pbs_backup", "lists_all": False, "problem": None}}
+
+
+def test_an_older_server_without_push_jobs(host, server):
+    server.directions, server.sync = False, [server.job(id="offsite", store="main", remote="dr", **{"remote-store": "copy"}, schedule="daily")]
+    assert host.check()["Sync offsite"]["type"] == "Copies dr:copy to main" and host.products["pbs"]["lists_all"]
+
+
+def test_an_offline_datastore_or_unreadable_jobs(host, server):
+    server.datastores.append({"store": "usb"})
+    assert set(host.check()) == {"Garbage collection main"}
+    assert host.products["pbs"]["lists_all"] is False and "Datastore usb can't be read" in host.products["pbs"]["problem"]
+    host.failing = ["/admin/verify", "/nodes/localhost/tasks"]
+    assert set(host.check()) == {"Garbage collection main"}
+    assert "Couldn't read the verify jobs: storage" in host.products["pbs"]["problem"]
+    assert "received backups couldn't be read" in host.products["pbs_backup"]["problem"]
+
+
+def test_received_backups(host, server):
+    newest = server.received("vm/100", 2 * HOUR)
+    older = server.received("vm/100", DAY)
+    server.received("vm/100", HOUR, status="backup ended but finish failed")
+    other = server.received("vm/100", 3 * HOUR, ns="a/ns/b")
+    server.received("host/web01", 4 * HOUR)
+    server.received("host/web01", 60, running=True)
+    server.received("ct/200", 60, running=True)
+    server.received("host/benchmark", HOUR, type="benchmark")
+    found = host.check()
+    assert set(found) == {"Garbage collection main", "VM 100 (main)", "VM 100 (main/a/ns/b)", "web01"}
+    assert found["VM 100 (main)"] == {
+        "product": "pbs_backup", "id": "main//vm/100", "name": "VM 100 (main)", "type": "Virtual machine in main", "running": False, "place": "main",
+        "run": {"ended": iso(host.now - HOUR + 60), "result": "failed", "detail": "backup ended but finish failed"},
+        "since": iso(host.now - DAY + 60), "snapshots": [newest, older]}
+    assert found["VM 100 (main/a/ns/b)"]["snapshots"] == [other]
+    assert found["web01"]["running"] and found["web01"]["type"] == "Host in main"
+
+
+def test_one_device_that_is_both(host):
+    host.pbs = BackupServer(host)
+    host.failing = ["/cluster/resources"]
+    assert set(host.check()) == {"Garbage collection main"}
+    assert host.product["lists_all"] is False and host.products["pbs"]["lists_all"] is True
+    host.failing = []
+    assert {"DC01", "Garbage collection main"} <= set(host.check())

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# MyPortal backup check for Proxmox VE. Reads which virtual machines and containers this node's scheduled
-# backup jobs cover and how each one's last backup ended, and prints them on one line for MyPortal.
-# It changes nothing. Perl comes with Proxmox VE.
+# MyPortal backup check for Proxmox. On Proxmox VE it reads which virtual machines and containers this node's
+# scheduled backup jobs cover and how each one's last backup ended. On Proxmox Backup Server it reads the sync,
+# verify and garbage collection jobs and the backups received. It prints them on one line for MyPortal and
+# changes nothing. Perl comes with both.
 export LC_ALL=C
-echo "Checking the backups on this Proxmox VE host."
+echo "Checking the backups on this Proxmox host."
 perl - <<'PERL'
 use strict;
 use warnings;
@@ -21,17 +22,17 @@ my $LOOK_BACK = 35 * 86400;
 my $RECENT = 2 * 86400;
 my $now = time();
 (my $node = hostname()) =~ s/\..*//;
-my (@problems, @entries);
+my (@problems, @entries, @products);
 my $lists_all = 1;
 
-sub pvesh {
-    my ($path, @args) = @_;
+sub run_json {
+    my @command = @_;
     my ($log, $log_path) = tempfile(UNLINK => 1);
-    my $pid = open(my $out, '-|') // die "pvesh could not be started: $!\n";
+    my $pid = open(my $out, '-|') // die "$command[0] could not be started: $!\n";
     if (!$pid) {
         open(STDERR, '>&', $log);
         alarm(120);
-        exec('pvesh', 'get', $path, '--output-format', 'json', @args) or exit(127);
+        exec(@command) or exit(127);
     }
     my $json = do { local $/; <$out> };
     close($out);
@@ -44,6 +45,11 @@ sub pvesh {
     return decode_json($json);
 }
 
+sub pvesh { my ($path, @args) = @_; return run_json('pvesh', 'get', $path, '--output-format', 'json', @args) }
+sub pbs { my ($path, @args) = @_; return run_json('proxmox-backup-debug', 'api', 'get', $path, '--output-format', 'json', @args) }
+
+sub utc { return strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($_[0])) }
+sub yes { return $_[0] ? JSON::PP::true : JSON::PP::false }
 sub words { my ($text) = @_; $text =~ s/\s+/ /g; $text =~ s/^ | $//g; return substr($text, 0, 300) }
 
 sub list_some {
@@ -66,17 +72,20 @@ sub read_log {
     return $log if $upid !~ /^UPID:[^\/\s]+$/;
     my ($path) = grep { -f } map { "$_/$upid" } glob('/var/log/pve/tasks/?');
     return $log if !$path || !open(my $in, '<', $path);
-    my ($current, $last, @warnings);
+    my ($current, $last, $snapshot, @warnings);
     while (my $line = <$in>) {
         $line = decode('UTF-8', $line);
         $line =~ s/[\r\n]+$//;
         if ($line =~ /^INFO: starting new backup job: vzdump\s*(.*)/) {
             $log->{command} = $1;
         } elsif ($line =~ /^INFO: Starting Backup of VM (\d+) /) {
-            ($current, $last, @warnings) = (int($1), undef);
+            ($current, $last, $snapshot, @warnings) = (int($1), undef, undef);
+        } elsif ($line =~ /^INFO: creating Proxmox Backup Server archive '((?:vm|ct)\/\d+\/[\dTZ:-]+)'/) {
+            $snapshot = $1;
         } elsif ($line =~ /^INFO: Finished Backup of VM (\d+)\b/) {
             $last = $log->{results}{ int($1) } = @warnings
                 ? { result => 'warning', detail => "Finished with a warning: " . words($warnings[0]) } : { result => 'success' };
+            $last->{snapshot} = $snapshot;
             $current = undef;
         } elsif ($line =~ /^ERROR: Backup of VM (\d+) failed - (.*)/) {
             $last = $log->{results}{ int($1) } = { result => 'failed', detail => words($2) };
@@ -140,7 +149,15 @@ sub check {
 
     my @tasks = sort { $b->{starttime} <=> $a->{starttime} }
         @{ pvesh("/nodes/$node/tasks", '--typefilter', 'vzdump', '--source', 'all', '--since', $now - $LOOK_BACK, '--limit', 500) };
-    my (%seen, %run, %running, $unexplained);
+    my (%seen, %run, %running, %snapshots, $unexplained, $storages);
+    # Names a snapshot the way its Proxmox Backup Server does, so MyPortal can tell that both mean the same backup.
+    my $locate = sub {
+        my ($storage, $snapshot) = @_;
+        my $configured = $storages ? undef : eval { pvesh('/storage') };
+        $storages //= { map { ($_->{storage} => $_) } @{ $configured || [] } };
+        my $datastore = ($storages->{$storage} || {})->{datastore} // return undef;
+        return join('|', $datastore, $storages->{$storage}{namespace} // '', $snapshot);
+    };
     my $keep = sub {
         my ($vmid, $result, $ended) = @_;
         return if $run{$vmid} || !exists($covered{$vmid});
@@ -166,7 +183,12 @@ sub check {
             $log->{results}{ $log->{current} } //= { result => 'failed', detail => "The backup stopped before it finished: " . words($status || 'no reason given') };
         }
         for my $vmid (keys %{ $log->{results} }) {
-            $keep->($vmid, $log->{results}{$vmid}, $ended // $now) if $counts->($vmid);
+            my $result = $log->{results}{$vmid};
+            # The newest one in each place, as a guest's latest backup may have gone elsewhere.
+            if (my $snapshot = $result->{snapshot} && $locate->($storage, $result->{snapshot})) {
+                $snapshots{$vmid}{ $snapshot =~ s/[^|]*$//r } //= $snapshot;
+            }
+            $keep->($vmid, $result, $ended // $now) if $counts->($vmid);
         }
         next if !$ended || $status =~ /^(OK|WARNINGS: \d+|job errors)$/;
 
@@ -205,23 +227,127 @@ sub check {
         push @entries, {
             product => 'proxmox', id => "$identity/$vmid", name => $title->($vmid),
             type => (($guests{$vmid}{type} // '') eq 'lxc' ? 'Container' : 'Virtual machine') . " $vmid",
-            enabled => $covered{$vmid} ? JSON::PP::true : JSON::PP::false,
-            running => $running{$vmid} ? JSON::PP::true : JSON::PP::false,
-            moved => $local ? JSON::PP::false : JSON::PP::true,
-            run => $run ? { ended => strftime('%Y-%m-%dT%H:%M:%SZ', gmtime($run->{ended})), result => $run->{result}, detail => $run->{detail} // '' } : undef,
+            enabled => yes($covered{$vmid}), running => yes($running{$vmid}), moved => yes(!$local),
+            run => $run ? { ended => utc($run->{ended}), result => $run->{result}, detail => $run->{detail} // '' } : undef,
+            snapshots => [sort values %{ $snapshots{$vmid} || {} }],
         };
     }
 }
 
-my @products;
-if (-d '/etc/pve') {
-    eval { check(); 1 } or do { $lists_all = 0; push @problems, "The backups couldn't be read: " . words($@) };
-    @products = ({ key => 'proxmox', lists_all => $lists_all ? JSON::PP::true : JSON::PP::false, problem => @problems ? join(' ', @problems) : undef });
-    print "$_->{name}: " . ($_->{run} ? "$_->{run}{result}, $_->{run}{ended}" : 'no finished backup') . "\n" for map { { %$_, name => Encode::encode('UTF-8', $_->{name}) } } @entries;
-    print Encode::encode('UTF-8', "$_\n") for @problems;
-} else {
-    print "This device isn't a Proxmox VE host.\n";
+# How a Proxmox Backup Server task ended.
+sub outcome {
+    my ($status, $ended) = @_;
+    my ($result, $detail) = $status eq 'OK' ? ('success', 'Finished successfully.')
+        : $status =~ /^WARNINGS: (\d+)/ ? ('warning', "Finished with $1 warning" . ($1 == 1 ? '.' : 's.'))
+        : ('failed', $status eq 'unknown' || $status eq '' ? 'It stopped without a result.' : words($status));
+    return { ended => utc($ended), result => $result, detail => $detail };
 }
+
+sub check_server_jobs {
+    my (@found, @unscheduled, @trouble);
+    my $complete = 1;
+    my $read = sub {
+        my ($what, $code) = @_;
+        my $answer = eval { $code->() };
+        return @$answer if $answer;
+        $complete = 0;
+        push @trouble, "Couldn't read the $what: " . words($@);
+        return;
+    };
+    my $add = sub {
+        my ($id, $name, $type, $job) = @_;
+        my $ended = $job->{'last-run-endtime'};
+        push @unscheduled, $name if !$job->{schedule};
+        push @found, {
+            product => 'pbs', id => $id, name => $name, type => $type, schedule => $job->{schedule}, enabled => yes($job->{schedule}),
+            running => yes(!$ended && $job->{'last-run-upid'}), run => $ended ? outcome($job->{'last-run-state'} // '', $ended) : undef,
+        };
+    };
+    my $place = sub { my ($store, $ns) = @_; return ($store // '?') . (($ns // '') ne '' ? "/$ns" : '') };
+
+    # Before version 3.3 there were only pull jobs, and no option to ask for both.
+    for my $job ($read->('sync jobs', sub { eval { pbs('/admin/sync', '--sync-direction', 'all') } || pbs('/admin/sync') })) {
+        my $far = ($job->{remote} // 'this server') . ':' . $place->($job->{'remote-store'}, $job->{'remote-ns'});
+        my $near = $place->($job->{store}, $job->{ns});
+        my $push = ($job->{'sync-direction'} // 'pull') eq 'push';
+        my $name = $job->{id} !~ /^s-[0-9a-f]{8}-[0-9a-f]{4}$/ ? $job->{id} : $push ? "$near to $far" : "$far to $near";
+        $add->("sync/$job->{id}", "Sync $name", $push ? "Sends $near to $far" : "Copies $far to $near", $job);
+    }
+    for my $job ($read->('verify jobs', sub { pbs('/admin/verify') })) {
+        my $near = $place->($job->{store}, $job->{ns});
+        $add->("verify/$job->{id}", 'Verify ' . ($job->{id} =~ /^v-[0-9a-f]{8}-[0-9a-f]{4}$/ ? $near : $job->{id}), "Datastore $near", $job);
+    }
+    my %collected;
+    for my $job ($read->('garbage collection', sub { pbs('/admin/gc') })) {
+        $collected{ $job->{store} } = 1;
+        $add->("gc/$job->{store}", "Garbage collection $job->{store}", "Datastore $job->{store}", $job);
+    }
+    if (%collected) {
+        # An offline datastore is left out of the list, which doesn't mean its job is gone.
+        if (my @offline = grep { !$collected{$_} } map { $_->{store} } $read->('datastores', sub { pbs('/admin/datastore') })) {
+            $complete = 0;
+            push @trouble, "Datastore " . list_some(@offline) . " can't be read right now.";
+        }
+    }
+    push @trouble, "No schedule is set for " . list_some(@unscheduled) . "." if @unscheduled;
+    push @entries, @found;
+    push @products, { key => 'pbs', lists_all => yes($complete), problem => @trouble ? join(' ', @trouble) : undef };
+}
+
+# Backups that clients sent here. Copies made by a sync job have no task of their own.
+sub check_received {
+    my (%groups, %named);
+    my $tasks = pbs('/nodes/localhost/tasks', '--typefilter', 'backup', '--since', $now - 8 * 86400, '--limit', 5000);
+    for my $task (sort { $b->{starttime} <=> $a->{starttime} } @$tasks) {
+        next if ($task->{worker_type} // '') ne 'backup' || $task->{upid} !~ /^UPID:[^\/\s]+$/;
+        open(my $in, '<', sprintf('/var/log/proxmox-backup/tasks/%02X/%s', $task->{pstart} % 256, $task->{upid})) or next;
+        my ($store, $path, $type, $id, $time);
+        while (my $line = <$in>) {
+            ($store, $path, $type, $id, $time) = ($1, $2 // '', $3, $4, $5)
+                if $line =~ /starting new backup on datastore '([^']+)'.*?: "(ns\/.+\/)?(vm|ct|host)\/([^"\/]+)\/([\dTZ:-]+)"/;
+            last if $store || $. >= 5;
+        }
+        next if !$store;
+        my $ns = join('/', $path =~ /\Gns\/([^\/]+)\//g);
+        my $group = $groups{"$store/$ns/$type/$id"} //= { store => $store, ns => $ns, type => $type, id => $id, times => [] };
+        if (!$task->{endtime}) { $group->{running} = 1; next }
+        my $run = outcome($task->{status} // '', $task->{endtime});
+        $group->{run} //= $run;
+        $group->{since} = utc($task->{endtime});
+        push @{ $group->{times} }, $time if $run->{result} ne 'failed' && @{ $group->{times} } < 10;
+    }
+    my %kind = (vm => ['VM ', 'Virtual machine'], ct => ['Container ', 'Container'], host => ['', 'Host']);
+    $named{"$_->{type}/$_->{id}"}++ for values %groups;
+    for my $key (sort keys %groups) {
+        my $group = $groups{$key};
+        next if !$group->{run};
+        my $place = $group->{store} . ($group->{ns} ne '' ? "/$group->{ns}" : '');
+        my $name = $kind{ $group->{type} }[0] . $group->{id};
+        push @entries, {
+            product => 'pbs_backup', id => $key, name => $named{"$group->{type}/$group->{id}"} > 1 ? "$name ($place)" : $name,
+            type => "$kind{ $group->{type} }[1] in $place", running => yes($group->{running}), run => $group->{run}, since => $group->{since},
+            place => $place, snapshots => [map { "$group->{store}|$group->{ns}|$group->{type}/$group->{id}/$_" } @{ $group->{times} }],
+        };
+    }
+    push @products, { key => 'pbs_backup', lists_all => JSON::PP::false, problem => undef };
+}
+
+my $found;
+if (-d '/etc/pve') {
+    $found = 1;
+    eval { check(); 1 } or do { $lists_all = 0; push @problems, "The backups couldn't be read: " . words($@) };
+    push @products, { key => 'proxmox', lists_all => yes($lists_all), problem => @problems ? join(' ', @problems) : undef };
+}
+if (-x '/usr/sbin/proxmox-backup-debug') {
+    $found = 1;
+    check_server_jobs();
+    eval { check_received(); 1 }
+        or push @products, { key => 'pbs_backup', lists_all => JSON::PP::false, problem => "The received backups couldn't be read: " . words($@) };
+}
+print "This device isn't a Proxmox host.\n" if !$found;
+binmode(STDOUT, ':encoding(UTF-8)');
+print "$_->{name}: " . ($_->{run} ? "$_->{run}{result}, $_->{run}{ended}" : 'no finished run') . "\n" for @entries;
+print "$_->{problem}\n" for grep { defined($_->{problem}) } @products;
 my $report = encode_json({ version => 1, products => \@products, jobs => \@entries });
 gzip(\$report => \my $packed) or die "The report could not be packed.\n";
 print "##myportal-backups=" . encode_base64($packed, '') . "\n";

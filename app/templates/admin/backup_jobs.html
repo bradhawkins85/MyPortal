@@ -118,6 +118,7 @@
                 {% endif %}
                 {% if job.found %}
                   <div class="table__meta">{% if job.found.asset_id and job.company_id == active_company_id %}<a href="/assets/{{ job.found.asset_id }}#backups">{{ job.found.device }}</a>{% else %}{{ job.found.device }}{% endif %} · {{ job.found.product }}</div>
+                  {% if job.found.stored_on %}<div class="table__meta">Stored on {{ job.found.stored_on }}</div>{% endif %}
                   {% if job.found.note %}<div class="table__meta"><span class="status status--{{ 'info' if job.found.note == 'Running now' else 'warning' }}"{% if job.found.problem %} title="{{ job.found.problem }}"{% endif %}>{{ job.found.note }}</span></div>{% endif %}
                 {% endif %}
               </td>
@@ -356,7 +357,7 @@
     <button type="button" class="modal__close" data-modal-close><span class="visually-hidden">Close</span>&times;</button>
     <h2 class="modal__title" id="backup-discovery-title">Automatic checks</h2>
     <div class="modal__body">
-      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, and the virtual machines each Proxmox VE host backs up. It reports how each last ran.</p>
+      <p class="modal__subtitle text-muted">Every hour, the RMM agent finds the Veeam, ShadowProtect and Windows Server Backup jobs on each server, the virtual machines each Proxmox VE host backs up, and the sync, verify and garbage collection jobs on Proxmox Backup Server. It reports how each last ran.</p>
       <form method="post" action="/admin/backup-discovery" class="form">
         {% include "partials/csrf.html" %}
         <div class="form-field form-field--checkbox">
@@ -369,7 +370,7 @@
         <div class="form-field">
           <label class="form-label" for="backup-discovery-days">Ticket after days without a successful backup <span class="text-muted">optional</span></label>
           <input id="backup-discovery-days" name="alert_no_success_days" type="number" class="form-input form-input--short" min="1" max="{{ backup_discovery_max_days }}" value="{{ backup_discovery.alert_no_success_days or '' }}" />
-          <p class="form-help">Used for new jobs. The days count from the last success, or from when the job was found. Leave empty for no ticket. Edit a job to change it there.</p>
+          <p class="form-help">Used for new jobs. The days count from the last success, or from when the job was found. Proxmox Backup Server jobs that run less than daily get more days. Leave empty for no ticket. Edit a job to change it there.</p>
         </div>
         <div class="form-actions">
           <button type="submit" class="button button--primary">Save</button>
