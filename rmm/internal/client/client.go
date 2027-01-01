@@ -322,7 +322,8 @@ func (c *Client) Report(ctx context.Context, runID int64, result Result) error {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/rmm/agent/runs/%d/result", runID), result, nil)
 }
 
-// EventLogConfig says which Windows event logs to collect.
+// EventLogConfig says which logs to collect: event log names on Windows, file
+// paths (with "*" allowed in the file name) and "journal" elsewhere.
 type EventLogConfig struct {
 	Enabled              bool     `json:"enabled"`
 	Logs                 []string `json:"logs"`

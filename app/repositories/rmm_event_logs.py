@@ -1,6 +1,6 @@
 """Storage for RMM event logs.
 
-The extra logs and least severe level chosen per company and device are
+The extra logs, extra log files (Linux and macOS) and least severe level chosen per company and device are
 settings, kept in the main database (``rmm_event_log_settings``). The entries
 agents send are kept in the separate event log database
 (:mod:`app.core.event_log_database`), with each distinct message text stored
@@ -61,15 +61,16 @@ def _decode_level(value: Any) -> int | None:
 
 def _decode_settings(row: dict[str, Any] | None) -> dict[str, Any]:
     if not row:
-        return {"extra_logs": [], "max_level": None}
-    return {"extra_logs": _decode_logs(row.get("extra_logs")), "max_level": _decode_level(row.get("max_level"))}
+        return {"extra_logs": [], "extra_files": [], "max_level": None}
+    return {"extra_logs": _decode_logs(row.get("extra_logs")), "extra_files": _decode_logs(row.get("extra_files")),
+            "max_level": _decode_level(row.get("max_level"))}
 
 
 async def get_settings(*, company_id: int | None = None, asset_id: int | None = None) -> dict[str, Any]:
-    """A company's or device's ``extra_logs`` and ``max_level`` (None when not chosen)."""
+    """A company's or device's ``extra_logs``, ``extra_files`` and ``max_level`` (None when not chosen)."""
 
     row = await db.fetch_one(
-        "SELECT extra_logs, max_level FROM rmm_event_log_settings WHERE scope_key = %s",
+        "SELECT extra_logs, extra_files, max_level FROM rmm_event_log_settings WHERE scope_key = %s",
         (_scope_key(company_id, asset_id),),
     )
     return _decode_settings(row)
@@ -86,7 +87,7 @@ async def list_asset_settings(asset_ids: Iterable[int]) -> dict[int, dict[str, A
     placeholders = ", ".join(["%s"] * len(keys))
     # Only "%s" placeholders are interpolated; the keys are bound parameters.
     rows = await db.fetch_all(
-        f"SELECT asset_id, extra_logs, max_level FROM rmm_event_log_settings WHERE scope_key IN ({placeholders})",  # nosec B608
+        f"SELECT asset_id, extra_logs, extra_files, max_level FROM rmm_event_log_settings WHERE scope_key IN ({placeholders})",  # nosec B608
         tuple(keys),
     )
     return {int(row["asset_id"]): _decode_settings(row) for row in rows}
@@ -101,7 +102,7 @@ async def _save_setting(
 ) -> None:
     key = _scope_key(company_id, asset_id)
     existing = await db.fetch_one("SELECT scope_key FROM rmm_event_log_settings WHERE scope_key = %s", (key,))
-    # ``column`` is one of the two fixed names passed below.
+    # ``column`` is one of the three fixed names passed below.
     if existing:
         await db.execute(
             f"UPDATE rmm_event_log_settings SET {column} = %s, updated_by_user_id = %s, updated_at = %s "  # nosec B608
@@ -111,14 +112,16 @@ async def _save_setting(
     else:
         values = {"extra_logs": "[]", column: value}
         await db.execute(
-            "INSERT INTO rmm_event_log_settings (scope_key, company_id, asset_id, extra_logs, max_level, "
-            "updated_by_user_id, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO rmm_event_log_settings (scope_key, company_id, asset_id, extra_logs, extra_files, "
+            "max_level, updated_by_user_id, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             (key, None if asset_id is not None else company_id, asset_id, values["extra_logs"],
-             values.get("max_level"), user_id, _utcnow()),
+             values.get("extra_files"), values.get("max_level"), user_id, _utcnow()),
         )
     # A row with nothing chosen is removed.
     await db.execute(
-        "DELETE FROM rmm_event_log_settings WHERE scope_key = %s AND extra_logs = '[]' AND max_level IS NULL", (key,)
+        "DELETE FROM rmm_event_log_settings WHERE scope_key = %s AND extra_logs = '[]' "
+        "AND (extra_files IS NULL OR extra_files = '[]') AND max_level IS NULL",
+        (key,),
     )
 
 
@@ -128,6 +131,14 @@ async def save_extra_logs(
     """Replace a company's or device's extra logs."""
 
     await _save_setting("extra_logs", json.dumps(logs), company_id=company_id, asset_id=asset_id, user_id=user_id)
+
+
+async def save_extra_files(
+    files: list[str], *, company_id: int | None = None, asset_id: int | None = None, user_id: int | None = None
+) -> None:
+    """Replace a company's or device's extra Linux and macOS log files."""
+
+    await _save_setting("extra_files", json.dumps(files), company_id=company_id, asset_id=asset_id, user_id=user_id)
 
 
 async def save_max_level(
@@ -310,7 +321,11 @@ async def list_entries(
     if asset_id is not None:
         clauses.append("e.asset_id = %s")
         params.append(asset_id)
-    if log_name:
+    if log_name and log_name.startswith("/") and "*" in log_name:
+        # A collected pattern such as /var/log/nginx/*.log stands for each of its files.
+        clauses.append("e.log_name LIKE %s ESCAPE '!'")
+        params.append(_like_escape(log_name).replace("*", "%"))
+    elif log_name:
         clauses.append("e.log_name = %s")
         params.append(log_name)
     if max_level is not None:

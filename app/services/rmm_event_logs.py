@@ -1,7 +1,10 @@
-"""Windows event logs collected by the RMM agent.
+"""Windows event logs, and Linux and macOS log files, collected by the RMM agent.
 
-Every agent sends the logs in ``EVENT_LOG_DEFAULT_LOGS`` (:func:`default_logs`;
-Application and System when it is empty). Technicians add more logs for a whole
+Every Windows agent sends the logs in ``EVENT_LOG_DEFAULT_LOGS`` (:func:`default_logs`;
+Application and System when it is empty). Linux and macOS agents send the files in
+``EVENT_LOG_DEFAULT_LOGS_LINUX`` and ``EVENT_LOG_DEFAULT_LOGS_MACOS`` that the
+device has; each line becomes an entry with the file as its log, the program as
+its source and no event ID. Technicians add more logs for a whole
 company or one device; an agent collects the defaults plus both lists. Entries are stored in the separate event log
 database (``EVENT_LOG_DB_*``, :mod:`app.core.event_log_database`); without it
 agents are told collection is off and nothing is stored.
@@ -30,16 +33,18 @@ Storage is kept small three ways:
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from loguru import logger
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.event_log_database import event_log_db
 from app.repositories import rmm_event_logs as repo
 from app.services import rmm_event_log_rules
+from app.services.rmm_event_log_rules import platform_of
 
 # Collected when EVENT_LOG_DEFAULT_LOGS is empty or holds no valid name.
 DEFAULT_LOGS = ("Application", "System")
@@ -52,6 +57,17 @@ INITIAL_LOOKBACK_HOURS = 24
 # Windows channel names: "Security", "Windows PowerShell",
 # "Microsoft-Windows-TaskScheduler/Operational", "Microsoft-Windows-Kernel-PnP/Configuration".
 _LOG_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.%/-]{0,254}$")
+
+# Linux and macOS log files: absolute paths, "*" allowed in the file name only.
+_LOG_FILE = re.compile(r"^(/[A-Za-z0-9 _.@+%:~=()-]+)+/[A-Za-z0-9 _.@+%:~=()*-]+$")
+# Not log files: kernel interfaces, which can block or have side effects when read.
+_REFUSED_FOLDERS = ("/proc", "/sys", "/dev")
+_COMPRESSED = (".gz", ".bz2", ".xz", ".zst", ".zip")
+JOURNAL = rmm_event_log_rules.JOURNAL
+_FILE_SETTINGS = {
+    "linux": ("event_log_default_logs_linux", "EVENT_LOG_DEFAULT_LOGS_LINUX"),
+    "darwin": ("event_log_default_logs_macos", "EVENT_LOG_DEFAULT_LOGS_MACOS"),
+}
 
 LEVELS = {1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
 VERBOSE = 5
@@ -119,14 +135,53 @@ def valid_log_name(name: str) -> bool:
     return bool(_LOG_NAME.match(name)) and "//" not in name and ".." not in name
 
 
-def default_logs() -> list[str]:
-    """The logs every agent sends, from ``EVENT_LOG_DEFAULT_LOGS``.
+def valid_log_file(path: str) -> bool:
+    """Whether a Linux or macOS log is one an agent may collect: a file, or the journal."""
+
+    if path == JOURNAL:
+        return True
+    return (
+        len(path) <= 255 and bool(_LOG_FILE.match(path)) and "/../" not in path and "/./" not in path
+        and not path.endswith(("/..", "/.")) and not path.lower().endswith(_COMPRESSED)
+        and not any(path.startswith(folder + "/") for folder in _REFUSED_FOLDERS)
+    )
+
+
+def _unique(names: list[str]) -> list[str]:
+    return list(dict.fromkeys(names))  # paths are case sensitive
+
+
+def _default_files(platform: str) -> list[str]:
+    attribute, variable = _FILE_SETTINGS[platform]
+    raw = str(getattr(get_settings(), attribute) or "").strip()
+    if raw.casefold() == "none":
+        return []
+    for value in (raw, Settings.model_fields[attribute].default):
+        files: list[str] = []
+        for item in re.split(r"[;,\r\n]", value):
+            path = item.strip()
+            if not path:
+                continue
+            if not valid_log_file(path):
+                logger.warning("Ignoring invalid {variable} entry {path!r}", variable=variable, path=path[:80])
+                continue
+            files.append(path)
+        if files:
+            return _unique(files)[:MAX_EXTRA_LOGS]
+    return []
+
+
+def default_logs(platform: str = "windows") -> list[str]:
+    """The logs every agent on ``platform`` sends, from ``EVENT_LOG_DEFAULT_LOGS``
+    (Windows), ``EVENT_LOG_DEFAULT_LOGS_LINUX`` or ``EVENT_LOG_DEFAULT_LOGS_MACOS``.
 
     Names are separated by ``;`` or ``,`` (neither can be in a log name).
     Invalid names are skipped with a warning so one typo never stops
     collection; with no valid name the built-in :data:`DEFAULT_LOGS` apply.
     """
 
+    if platform in _FILE_SETTINGS:
+        return _default_files(platform)
     raw = str(get_settings().event_log_default_logs or "")
     logs: list[str] = []
     for item in re.split(r"[;,\r\n]", raw):
@@ -166,6 +221,46 @@ def parse_log_names(value: str | list[str] | None) -> list[str]:
     return logs
 
 
+def parse_log_files(value: str | list[str] | None) -> list[str]:
+    """Clean a list of extra Linux and macOS log files (one per line when given as text)."""
+
+    files: list[str] = []
+    for item in value.splitlines() if isinstance(value, str) else list(value or []):
+        path = str(item).strip()
+        if not path:
+            continue
+        if not valid_log_file(path):
+            raise EventLogSettingsError(
+                f"“{path[:80]}” cannot be collected. Use a log file's full path, such as /var/log/nginx/error.log; "
+                "* can stand for any part of the file name."
+            )
+        files.append(path)
+    files = _unique(files)
+    if len(files) > MAX_EXTRA_LOGS:
+        raise EventLogSettingsError(f"Choose at most {MAX_EXTRA_LOGS} extra log files.")
+    return files
+
+
+def file_matches(pattern: str, path: str) -> bool:
+    """Whether ``path`` is the file, or one of the files, that ``pattern`` names."""
+
+    if pattern == path:
+        return True
+    folder, _, name = pattern.rpartition("/")
+    actual_folder, _, actual_name = path.rpartition("/")
+    return "*" in name and folder == actual_folder and fnmatch.fnmatchcase(actual_name, name)
+
+
+def _collected_name(log_name: str, logs: list[str], platform: str) -> str | None:
+    """The name to store an entry's log under, or None when the device is not set to collect it."""
+
+    if platform == "windows":
+        return next((name for name in logs if name.casefold() == log_name.casefold()), None)
+    if log_name != JOURNAL and not valid_log_file(log_name):
+        return None
+    return log_name if any(file_matches(pattern, log_name) for pattern in logs) else None
+
+
 def merge_logs(*lists: list[str] | tuple[str, ...]) -> list[str]:
     merged: list[str] = []
     seen: set[str] = set()
@@ -177,18 +272,24 @@ def merge_logs(*lists: list[str] | tuple[str, ...]) -> list[str]:
     return merged
 
 
-async def collection_for(company_id: int | None, asset_id: int | None) -> dict[str, Any]:
+async def collection_for(
+    company_id: int | None, asset_id: int | None, platform: str = "windows"
+) -> dict[str, Any]:
     """What a device collects: every log (the defaults, then its company's and
     its own extras) and the least severe level kept (its own choice, else its
     company's, else ``EVENT_LOG_MIN_LEVEL``)."""
 
-    empty = {"extra_logs": [], "max_level": None}
+    empty = {"extra_logs": [], "extra_files": [], "max_level": None}
     company = await repo.get_settings(company_id=company_id) if company_id is not None else empty
     asset = await repo.get_settings(asset_id=asset_id) if asset_id is not None else empty
     max_level = next(
         (level for level in (asset["max_level"], company["max_level"]) if level in LEVELS), default_max_level()
     )
-    return {"logs": merge_logs(default_logs(), company["extra_logs"], asset["extra_logs"]), "max_level": max_level}
+    if platform == "windows":
+        logs = merge_logs(default_logs(), company["extra_logs"], asset["extra_logs"])
+    else:
+        logs = _unique([*default_logs(platform), *company["extra_files"], *asset["extra_files"]])
+    return {"logs": logs, "max_level": max_level}
 
 
 async def logs_for(company_id: int | None, asset_id: int | None) -> list[str]:
@@ -206,7 +307,7 @@ async def agent_config(agent: dict[str, Any]) -> dict[str, Any]:
 
     is_enabled = await enabled()
     collection = (
-        await collection_for(agent.get("company_id"), agent.get("asset_id"))
+        await collection_for(agent.get("company_id"), agent.get("asset_id"), platform_of(agent))
         if is_enabled else {"logs": [], "max_level": default_max_level()}
     )
     return {
@@ -329,14 +430,18 @@ async def ingest(agent: dict[str, Any], entries: list[dict[str, Any]]) -> dict[s
 
     if not await enabled():
         return None
-    collection = await collection_for(agent.get("company_id"), agent.get("asset_id"))
-    allowed = {name.casefold(): name for name in collection["logs"]}
+    platform = platform_of(agent)
+    collection = await collection_for(agent.get("company_id"), agent.get("asset_id"), platform)
+    collected: dict[str, str | None] = {}
     received_at = datetime.now(timezone.utc).replace(tzinfo=None)
     rows: list[dict[str, Any]] = []
     skipped = below_level = 0
     seen: set[tuple[str, int]] = set()
     for entry in entries:
-        log_name = allowed.get(str(entry.get("log_name") or "").casefold())
+        sent_name = str(entry.get("log_name") or "")
+        if sent_name not in collected:
+            collected[sent_name] = _collected_name(sent_name, collection["logs"], platform)
+        log_name = collected[sent_name]
         if log_name is None:
             skipped += 1
             continue
@@ -391,6 +496,15 @@ async def save_extra_logs(
     logs = parse_log_names(value)
     await repo.save_extra_logs(logs, company_id=company_id, asset_id=asset_id, user_id=user_id)
     return logs
+
+
+async def save_extra_files(
+    value: str | list[str] | None, *, company_id: int | None = None, asset_id: int | None = None,
+    user_id: int | None = None,
+) -> list[str]:
+    files = parse_log_files(value)
+    await repo.save_extra_files(files, company_id=company_id, asset_id=asset_id, user_id=user_id)
+    return files
 
 
 async def save_max_level(

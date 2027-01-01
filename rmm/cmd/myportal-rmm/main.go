@@ -459,13 +459,11 @@ func loop(ctx context.Context) {
 		defer wg.Done()
 		inventoryLoop(ctx, api)
 	}()
-	if eventlog.Supported {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			eventLogLoop(ctx, api)
-		}()
-	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		eventLogLoop(ctx, api)
+	}()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -621,17 +619,11 @@ func runJob(ctx context.Context, api *client.Client, r *runner.Runner, job clien
 	return result
 }
 
-// eventLogLoop sends the Windows event logs MyPortal asks for, once a
-// minute. While MyPortal has event log collection off it asks again every
+// eventLogLoop sends the logs MyPortal asks for (Windows event logs, or Linux
+// and macOS log files and the journal), once a minute. While MyPortal has event log collection off it asks again every
 // eventLogsOffWait.
 func eventLogLoop(ctx context.Context, api *client.Client) {
-	path := filepath.Join(state.Dir(), "eventlog-cursors.json")
-	collector := &eventlog.Collector{
-		Source:  eventlog.NewSource(),
-		Send:    api.SendEventLogs,
-		Cursors: eventlog.LoadCursors(path),
-		Path:    path,
-	}
+	collector := eventlog.NewSyncer(state.Dir(), api.SendEventLogs)
 	lastErrors := map[string]string{}
 	sleep(ctx, eventLogStartDelay)
 	for ctx.Err() == nil {
@@ -646,8 +638,7 @@ func eventLogLoop(ctx context.Context, api *client.Client) {
 		lookback := time.Duration(cfg.InitialLookbackHours) * time.Hour
 		off := false
 		eventCollectionMu.Lock()
-		collector.Cursors = eventlog.LoadCursors(path)
-		collector.MaxLevel = cfg.MaxLevel
+		collector.Reload(cfg.MaxLevel)
 		for _, name := range cfg.Logs {
 			err := collector.SyncLog(ctx, name, cfg.MaxBatch, lookback)
 			if errors.Is(err, client.ErrUnavailable) {

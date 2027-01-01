@@ -19,7 +19,7 @@ On bare metal, every MyPortal worker watches `/etc/myportal.env` (and its
 slot's `/etc/myportal.blue.env` or `/etc/myportal.green.env`). Save the file
 and both blue/green slots apply the change within about 10 seconds, with no
 restart and no dropped requests. For example, adding a log to
-`EVENT_LOG_DEFAULT_LOGS` or changing the `SMTP_*` settings takes effect for the
+`EVENT_LOG_DEFAULT_LOGS` (or `EVENT_LOG_DEFAULT_LOGS_LINUX`) or changing the `SMTP_*` settings takes effect for the
 next agent check-in or email.
 
 - A change is applied once the file has been unchanged for one check (5

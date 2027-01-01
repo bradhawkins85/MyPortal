@@ -319,7 +319,7 @@ async def test_companies_and_devices_choose_the_least_severe_level(sqlite_db, ev
 
     # Extra logs and the level share a row; clearing both removes it.
     await event_logs.save_extra_logs("Security", asset_id=10)
-    assert await event_log_repo.get_settings(asset_id=10) == {"extra_logs": ["Security"], "max_level": 2}
+    assert await event_log_repo.get_settings(asset_id=10) == {"extra_logs": ["Security"], "extra_files": [], "max_level": 2}
     await event_logs.save_extra_logs("", asset_id=10)
     assert (await event_log_repo.get_settings(asset_id=10))["max_level"] == 2
     await event_logs.save_max_level("", asset_id=10)

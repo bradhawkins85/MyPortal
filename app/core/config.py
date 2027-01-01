@@ -237,6 +237,31 @@ class Settings(BaseSettings):
             "Companies and devices can add more. Empty uses Application and System."
         ),
     )
+    event_log_default_logs_linux: str = Field(
+        default=(
+            "journal;/var/log/syslog;/var/log/messages;/var/log/auth.log;/var/log/secure;"
+            "/var/log/cron;/var/log/apt/history.log;"
+            "/var/log/unattended-upgrades/unattended-upgrades.log;/var/log/dnf.rpm.log;"
+            "/var/log/yum.log;/var/log/zypp/history;/var/log/pacman.log;/var/log/fail2ban.log"
+        ),
+        validation_alias="EVENT_LOG_DEFAULT_LOGS_LINUX",
+        description=(
+            "Log files every Linux RMM agent sends when the device has them, separated "
+            "by ';' or ','. 'journal' is the system journal, read only on devices "
+            "without syslog files. Empty uses the built-in list; 'none' sends nothing."
+        ),
+    )
+    event_log_default_logs_macos: str = Field(
+        default=(
+            "/var/log/system.log;/var/log/install.log;/var/log/wifi.log;/var/log/appfirewall.log;"
+            "/var/log/fsck_apfs.log;/var/log/fsck_hfs.log"
+        ),
+        validation_alias="EVENT_LOG_DEFAULT_LOGS_MACOS",
+        description=(
+            "Log files every macOS RMM agent sends when the device has them, separated "
+            "by ';' or ','. Empty uses the built-in list; 'none' sends nothing."
+        ),
+    )
     event_log_retention_days: int = Field(
         default=30,
         ge=0,

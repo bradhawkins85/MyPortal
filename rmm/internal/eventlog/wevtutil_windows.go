@@ -16,9 +16,6 @@ import (
 	"github.com/bradhawkins85/myportal-rmm/internal/client"
 )
 
-// Supported is true where Windows event logs can be read.
-const Supported = true
-
 // errChannelNotFound is ERROR_EVT_CHANNEL_NOT_FOUND, wevtutil's exit code for
 // a log the device does not have.
 const errChannelNotFound = 15007

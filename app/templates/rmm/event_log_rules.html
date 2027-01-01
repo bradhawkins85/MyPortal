@@ -107,7 +107,7 @@
             {% for rule in rules %}
             <tr data-rmm-event-log-rule="{{ rule.id }}">
               <td data-label="Rule" data-column-key="name"><strong>{{ rule.name }}</strong></td>
-              <td data-label="Applies to" data-column-key="scope">{{ rule.scope_label }}</td>
+              <td data-label="Applies to" data-column-key="scope">{{ rule.scope_label }}{% if rule.platforms_label %}<br><span class="text-muted">{{ rule.platforms_label }}</span>{% endif %}</td>
               <td data-label="When" data-column-key="conditions">{% for text in rule.conditions_text %}{{ text }}{% if not loop.last %}<br>and {% endif %}{% endfor %}</td>
               <td data-label="Then" data-column-key="action">{{ rmm_ui.action_summary(rule) }}{% if "run_script" in (rule.action_types or []) %} <span class="text-muted">(scripts cooldown {{ rule.cooldown_minutes }} min)</span>{% endif %}{% if "create_ticket" in (rule.action_types or []) %} <span class="text-muted">(one open ticket per device)</span>{% endif %}{% if rule.pending %}<br><span class="text-muted">Waiting on {{ rule.pending | length }} device{{ "s" if rule.pending | length != 1 }}, next <span data-utc="{{ rule.pending[0].run_at }}">{{ rule.pending[0].run_at }}</span></span>{% endif %}</td>
               <td data-label="Matches" data-column-key="matches" data-mobile-hidden="true">{{ rule.match_count or 0 }}{% if rule.last_matched_at %} <span class="text-muted">last <span data-utc="{{ rule.last_matched_at }}">{{ rule.last_matched_at }}</span></span>{% endif %}{% if rule.last_run_summary %}<br><span class="text-muted">{{ rule.last_run_summary }}</span>{% endif %}</td>
@@ -167,6 +167,23 @@
           </select>
         </div>
       </div>
+
+      {% set chosen_platforms = editing.platforms if editing.platforms is defined else ["windows"] %}
+      <fieldset class="rmm-choices" aria-describedby="rmm-rule-platforms-help">
+        <legend class="form-label">Works on</legend>
+        <input type="hidden" name="platform_choice" value="1">
+        <div class="rmm-choices__grid rmm-choices__grid--compact">
+          {% for key, label, text in [("windows", "Windows", "Event logs, such as System and Application."), ("linux", "Linux", "Log files such as /var/log/syslog, and the system journal."), ("darwin", "macOS", "Log files such as /var/log/system.log.")] %}
+          <label class="rmm-choice rmm-choice--compact" for="rmm-rule-platform-{{ key }}">
+            <input class="rmm-choice__input" type="checkbox" id="rmm-rule-platform-{{ key }}" name="platform" value="{{ key }}" {% if key in chosen_platforms %}checked{% endif %}>
+            <span class="rmm-choice__title">{{ label }}</span>
+            <span class="rmm-choice__text">{{ text }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <p class="form-help" id="rmm-rule-platforms-help">A rule for one device works on that device's system. Linux and macOS logs have no event IDs: match the log (the file's full path, or <code>journal</code>), the source (the program, such as <code>sshd</code>) or the message.</p>
+        {% if errors.get("platforms") %}<p class="form-help form-help--error rmm-field-error">{{ errors.get("platforms") }}</p>{% endif %}
+      </fieldset>
 
       <div class="form-field">
         <label class="form-label" for="rmm-rule-target-mode">Which of those devices</label>

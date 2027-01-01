@@ -43,8 +43,9 @@ RULES_PATH = PAGE_PATH + "/rules"
 EMPTY_CONDITION_ROWS = 3
 
 
-def _blank_rule(asset_id: int | None) -> dict[str, Any]:
+def _blank_rule(asset_id: int | None, platform: str = "windows") -> dict[str, Any]:
     return {
+        "platforms": [platform],
         "id": None, "name": "", "scope": "asset" if asset_id else "company", "asset_id": asset_id,
         "action": "drop", "conditions": [], "actions": [],
         "cooldown_minutes": event_log_rules.DEFAULT_COOLDOWN_MINUTES, "is_enabled": True,
@@ -60,7 +61,7 @@ def _form_rule(rule: dict[str, Any]) -> dict[str, Any]:
         scope = rule.get("scope") or "company"
     actions = [] if rule.get("action") == "drop" else rmm_action_steps.steps(rule)
     return {
-        **rule, "scope": scope,
+        **rule, "scope": scope, "platforms": event_log_rules.rule_platforms(rule),
         "target_mode": "rules" if rule.get("target_rules") is not None else "all",
         "action": "drop" if rule.get("action") == "drop" else "actions",
         "actions": rmm_action_steps.form_steps(actions),
@@ -97,7 +98,10 @@ async def _render(
     stored = await rules_repo.get_rule(int(editing["id"]), with_secrets=True) if editing and editing.get("id") else None
     step_scripts = await rmm_action_steps.script_details((editing or {}).get("actions") or [], stored)
     conditions = list((editing or {}).get("conditions") or [])
-    conditions += [{"field": "event_id", "operator": "is", "value": ""}] * EMPTY_CONDITION_ROWS
+    # Linux and macOS logs have no event IDs, so their empty rows start on the message.
+    windows = editing is None or "windows" in (editing.get("platforms") or [])
+    conditions += [{"field": "event_id", "operator": "is", "value": ""} if windows
+                   else {"field": "message", "operator": "contains", "value": ""}] * EMPTY_CONDITION_ROWS
     variables = [{"group": "Event", "label": label, "token": token} for label, token in event_log_rules.EVENT_VARIABLES]
     variables += await rmm_scripts.available_variables()
     response = await _assets_routes()._main()._render_template(
@@ -117,6 +121,7 @@ async def _render(
             "actions": {kind: rmm_action_steps.TYPES[kind] for kind in event_log_rules.ACTION_TYPES},
             "action_counts": action_counts,
             "modes": event_log_rules.MODES,
+            "platforms": event_log_rules.PLATFORMS,
             "schedule_modes": rmm_action_steps.SCHEDULE_MODES,
             "step_scripts": step_scripts,
             "blank_actions": rmm_action_steps.blank_steps(event_log_rules.ACTION_TYPES),
@@ -215,7 +220,10 @@ async def rules_page(
         if problem:
             return flash_redirect(RULES_PATH, problem, "error")
     elif can_edit and new:
-        editing = _blank_rule(asset_id)
+        agent = await rmm_repo.get_asset_agent(asset_id) if asset_id is not None else None
+        # Ignore another company's device: saving refuses it too.
+        mine = agent if agent and agent.get("company_id") == company_id else None
+        editing = _blank_rule(asset_id, event_log_rules.platform_of(mine))
     run_now = None
     if can_edit and run is not None and rule is None and not new:
         to_run = await _editable_rule(run, user, company_id)
@@ -271,6 +279,7 @@ async def _save(request: Request, rule_id: int | None):
         posted_action = str(form.get("action") or "")
         editing = {
             "target_rules": target_rules, "target_mode": str(form.get("target_mode") or "all"),
+            "platforms": [name for name in event_log_rules.PLATFORMS if name in form.getlist("platform")],
             "id": rule_id, "name": str(form.get("name") or ""), "scope": str(form.get("scope") or "company"),
             "asset_id": posted_asset, "action": "drop" if posted_action == "drop" else "actions", "conditions": posted,
             "actions": rmm_action_steps.posted_steps(form, event_log_rules.ACTION_TYPES, legacy_action=posted_action),
@@ -288,7 +297,7 @@ async def _save(request: Request, rule_id: int | None):
         entity_id=saved_id,
         metadata={
             "name": saved["name"], "action": saved["action"], "company_id": saved.get("company_id"),
-            "asset_id": saved.get("asset_id"), "script_id": saved.get("script_id"), "conditions": conditions,
+            "asset_id": saved.get("asset_id"), "platforms": saved.get("platforms"), "script_id": saved.get("script_id"), "conditions": conditions,
             "actions": [{key: value for key, value in step.items() if key in ("key", "type", "script_id")}
                         for step in rmm_action_steps.steps(saved)],
         },
