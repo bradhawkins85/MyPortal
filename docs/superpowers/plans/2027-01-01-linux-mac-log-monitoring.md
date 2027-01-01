@@ -24,7 +24,7 @@ existing ingest, storage and rules.
 
 ### Task 1: Settings, migration and collection by platform
 
-- [ ] `config.py`, `.env.example`: the two settings. `migrations/702_rmm_log_monitoring_platforms.sql`:
+- [ ] `config.py`, `.env.example`: the two settings. `migrations/704_rmm_log_monitoring_platforms.sql`:
   `rmm_event_log_rules.platforms`, `rmm_event_log_settings.extra_files`.
 - [ ] `rmm_event_logs`: `platform_of(agent)`, `default_logs(platform)`, `parse_log_files(value)`,
   `collection_for(company_id, asset_id, platform)`, ingest matching `*` patterns.

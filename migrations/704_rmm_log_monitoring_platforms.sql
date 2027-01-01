@@ -2,7 +2,7 @@
 -- compatible-from: *
 -- compatible-to: *
 -- maintenance: false
--- Migration 702: log monitoring on Linux and macOS devices.
+-- Migration 704: log monitoring on Linux and macOS devices.
 --
 -- rmm_event_log_rules.platforms lists the systems a rule works on ('windows',
 -- 'linux' and 'darwin', comma separated). Only Windows devices sent logs until
