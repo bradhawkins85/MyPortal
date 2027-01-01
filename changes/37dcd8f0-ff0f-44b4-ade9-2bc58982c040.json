@@ -1,0 +1,7 @@
+{
+  "guid": "37dcd8f0-ff0f-44b4-ade9-2bc58982c040",
+  "occurred_at": "2027-01-01T12:22Z",
+  "change_type": "Improvement",
+  "summary": "Backup history now shows and changes only the current company's backup jobs; switch company to see another's.",
+  "content_hash": "68f0591bfd9f23e399f4a5be2b4ba3628b6bfde5e50012a2efc590116fcd2128"
+}
