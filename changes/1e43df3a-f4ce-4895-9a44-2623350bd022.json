@@ -1,0 +1,7 @@
+{
+  "guid": "1e43df3a-f4ce-4895-9a44-2623350bd022",
+  "occurred_at": "2027-01-01T11:12Z",
+  "change_type": "Feature",
+  "summary": "Backups of virtual machines and containers on Proxmox VE hosts are now checked every hour. Each one is listed in Backup history with its own result, history and tickets",
+  "content_hash": "bb6d3c2251292ec6212084e99f0aa4943bd4d20b18cc66ab4bd1383125e42992"
+}

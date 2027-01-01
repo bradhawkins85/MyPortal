@@ -51,6 +51,9 @@ on a stopped guest, full storage, a degraded ZFS pool, a failed backup, lost quo
 node. See [RMM Inventory](RMM%20Inventory.md) and [RMM Checks](RMM%20Checks.md). Scripts run as root
 with Bash, so `pvesh`, `qm`, `pct` and `apt` can be used from the Scripts page.
 
+Every guest in a Proxmox backup job is also checked hourly and listed in Backup History. See
+[Backup Monitoring](Backup%20Monitoring.md#proxmox-ve).
+
 ## Updates and removal
 
 Tray self-updates need a **Linux** entry under **Admin → Tray → Versions** (versions for **All**

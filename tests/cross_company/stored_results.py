@@ -381,6 +381,33 @@ async def _backup_discovery(checks: Checks) -> None:
     checks.answers["backup_released"] = checks.one("SELECT COUNT(*) FROM backup_job_sources WHERE agent_id IS NULL")
 
 
+async def _proxmox_backups(checks: Checks) -> None:
+    """Which Linux devices are Proxmox VE hosts, and a guest moving from one node to the other."""
+    import base64
+    import gzip
+
+    from app.repositories import backup_jobs as jobs_repo, rmm as rmm_repo, rmm_backups as repo
+    from app.services import rmm_backups as service
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    nodes = []
+    for asset, name, details in ((ASSET, "PVE01", {"proxmox": {"version": "8.4"}}), (OTHER_ASSET, "PVE02", {"proxmox": {"version": "8.4"}}),
+                                 (None, "LINUX01", {"disks": ["proxmox"]})):
+        agent_id = checks.add(
+            "INSERT INTO rmm_agents (agent_uid, company_id, asset_id, hostname, os, status, auth_token_hash, auth_token_prefix, "
+            "last_seen_utc) VALUES (%s, %s, %s, %s, 'linux', 'active', %s, 'pve', %s)", (name, COMPANY_B, asset, name, name, now))
+        checks.database.execute("INSERT INTO rmm_device_inventory (agent_id, os_name, collected_at, updated_at, details_json) "
+                                "VALUES (%s, 'Debian GNU/Linux', %s, %s, %s)", (agent_id, now, now, json.dumps(details)))
+        nodes.append(await rmm_repo.get_agent(agent_id))
+    checks.answers["proxmox_hosts"] = [row["hostname"] for row in await repo.list_devices(company_id=COMPANY_B)]
+    for node in nodes[:2]:
+        payload = {"products": [{"key": "proxmox", "lists_all": True}], "jobs": [
+            {"product": "proxmox", "id": "cluster/100", "name": "DC01", "run": {"ended": now.isoformat() + "Z", "result": "success"}}]}
+        line = service.MARKER + base64.b64encode(gzip.compress(json.dumps(payload).encode())).decode()
+        await service.capture(node, {"run_source": service.RUN_SOURCE}, line)
+    checks.answers["proxmox_jobs"] = [[job["name"], job["source"]["last_result"]] for job in await jobs_repo.list_jobs(company_id=COMPANY_B)]
+
+
 async def _main(report: Path) -> None:
     from app.core.database import db
 
@@ -397,6 +424,7 @@ async def _main(report: Path) -> None:
     await _website_checks(checks)
     await _call_recording_time(checks)
     await _backup_discovery(checks)
+    await _proxmox_backups(checks)
     report.write_text(json.dumps(checks.answers, default=str))
 
 

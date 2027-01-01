@@ -34,11 +34,12 @@ async def save_settings(*, enabled: bool, alert_no_success_days: int | None, use
 async def list_devices(*, company_id: int | None = None, agent_id: int | None = None, run_source: str | None = None,
                        seen_after: datetime | None = None, requested_before: datetime | None = None,
                        limit: int = 100) -> list[dict[str, Any]]:
-    """Windows servers, and Windows PCs with a supported backup product. With ``requested_before``, only the ones
+    """Windows servers, Windows PCs with a supported backup product, and Proxmox VE hosts. With ``requested_before``, only the ones
     due a check."""
 
     clauses: list[str] = []
-    params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%"]
+    params: list[Any] = ["%windows%server%", "%windows%server%", "%server%", "%veeam backup%", "%veeam agent%", "%shadowprotect%",
+                         '%"proxmox": {%']
     if company_id is not None:
         clauses.append("AND g.company_id = %s")
         params.append(company_id)
@@ -56,12 +57,14 @@ async def list_devices(*, company_id: int | None = None, agent_id: int | None = 
         "SELECT g.* FROM rmm_agents g JOIN companies c ON c.id = g.company_id "  # nosec B608
         "LEFT JOIN rmm_device_inventory i ON i.agent_id = g.id LEFT JOIN assets a ON a.id = g.asset_id "
         "LEFT JOIN rmm_backup_scans s ON s.agent_id = g.id AND s.company_id = g.company_id "
-        "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 AND LOWER(g.os) = 'windows' "
+        "WHERE g.status = 'active' AND COALESCE(c.archived, 0) = 0 "
         # The two tables can have different collations, so their names are compared one at a time.
-        "AND (LOWER(i.os_name) LIKE %s OR (i.os_name IS NULL AND LOWER(a.os_name) LIKE %s) "
+        "AND ((LOWER(g.os) = 'windows' AND (LOWER(i.os_name) LIKE %s OR (i.os_name IS NULL AND LOWER(a.os_name) LIKE %s) "
         "OR LOWER(COALESCE(g.os_version, '')) LIKE %s "
         "OR EXISTS (SELECT 1 FROM rmm_device_software w WHERE w.agent_id = g.id AND (LOWER(w.name) LIKE %s "
-        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s))) "
+        "OR LOWER(w.name) LIKE %s OR LOWER(w.name) LIKE %s)))) "
+        # Only a Proxmox VE host's inventory has this section.
+        "OR (LOWER(g.os) = 'linux' AND i.details_json LIKE %s)) "
         + " ".join(clauses)
         + " ORDER BY s.requested_at IS NOT NULL, s.requested_at, g.id LIMIT %s"
     )

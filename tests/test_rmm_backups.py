@@ -493,7 +493,7 @@ async def test_check_now(portal):
     run_id = await service.queue_scan(portal.agent, user_id=9)
     assert run_id and await service.queue_scan(portal.agent) is None
     assert (await service.for_device(portal.agent))["pending"]
-    for changes in ({"os": "linux"}, {"status": "revoked"}):
+    for changes in ({"os": "darwin"}, {"status": "revoked"}):
         with pytest.raises(RunRequestError):
             await service.queue_scan({**portal.agent, **changes})
     with pytest.raises(RunRequestError):
@@ -530,6 +530,97 @@ async def test_a_check_from_the_device_and_back(portal):
     [run] = await rmm_repo.list_runs(company_id=1)
     assert run["id"] == runs[-1] and service.MARKER not in (await rmm_repo.get_run(run["id"]))["stdout"]
     assert await names() == ["SERVER01: System Image"]
+
+
+# --------------------------------------------------------------------------- #
+# Proxmox VE
+# --------------------------------------------------------------------------- #
+
+
+def guest(vmid=100, name="DC01", **extra):
+    return job(name, "proxmox", id=f"cluster/{vmid}", type=f"Virtual machine {vmid}", **extra)
+
+
+@pytest.fixture
+async def nodes(portal):
+    """Two nodes of a Proxmox VE cluster."""
+    other = await portal.second()
+    for agent, name in ((portal.agent, "PVE01"), (other, "PVE02")):
+        await portal.db.execute("UPDATE rmm_agents SET hostname = %s, os = 'linux', os_version = '12' WHERE id = %s", (name, agent["id"]))
+        await portal.db.execute("INSERT INTO rmm_device_inventory (agent_id, os_name, collected_at, details_json) VALUES (%s, 'Debian GNU/Linux', %s, %s)",
+                                (agent["id"], portal.clock.now, json.dumps({"disks": [], "proxmox": {"version": "8.4"}})))
+    return [await rmm_repo.get_agent(int(agent["id"])) for agent in (portal.agent, other)]
+
+
+@pytest.mark.anyio
+async def test_proxmox_hosts_are_checked_with_their_own_script(portal, nodes):
+    await portal.db.execute("UPDATE rmm_agents SET last_seen_utc = %s, shells = 'bash'", (portal.clock.now,))
+    await portal.db.execute("UPDATE rmm_device_inventory SET details_json = %s WHERE agent_id = %s",
+                            (json.dumps({"disks": [{"model": "proxmox"}]}), nodes[1]["id"]))
+    await service.tick()
+    assert await queued(portal) == [nodes[0]["id"]]  # the other is an ordinary Linux device
+    [sent] = await rmm_scripts.claim_jobs(await rmm_repo.get_agent(int(nodes[0]["id"])))
+    assert sent["language"] == "bash" and "pvesh" in sent["script"] and service.MARKER in sent["script"]
+    assert await service.for_device(nodes[0]) and await service.for_device(nodes[1]) is None
+
+
+@pytest.mark.anyio
+async def test_a_guest_keeps_its_history_when_it_moves_to_another_node(portal, nodes):
+    first, second = nodes
+    yesterday, last_night, tonight = ago(portal, days=1), ago(portal, hours=3), ago(portal, hours=1)
+    await portal.report(guest(ended=yesterday), guest(101, "SQL01", ended=yesterday), on=first)
+    [found, _sql] = await jobs_repo.list_jobs()
+    assert found["name"] == "PVE01: DC01"
+
+    # Backed up on the first node, then moved before its next check.
+    await portal.report(guest(ended=ago(portal, days=20), result="failed"), on=second)
+    await portal.report(guest(ended=last_night, moved=True), guest(101, "SQL01", ended=last_night), on=first)
+    jobs = await jobs_repo.list_jobs()
+    assert [item["name"] for item in jobs] == ["PVE01: SQL01", "PVE02: DC01"]
+    moved = jobs[1]
+    assert moved["id"] == found["id"] and moved["source"]["agent_id"] == second["id"] and not moved["source"]["missing_since"]
+    assert await portal.events(found["id"]) == {day(yesterday): "pass", day(last_night): "pass"}
+
+    await portal.report(guest(ended=tonight, result="failed", detail="Timeout"), on=second)
+    await portal.report(guest(ended=last_night, moved=True), guest(101, "SQL01", ended=last_night), on=first)
+    assert (await jobs_repo.get_job(found["id"]))["source"]["last_result"] == "fail"
+
+
+@pytest.mark.anyio
+async def test_a_disabled_guest_stays_disabled_when_it_moves(portal, nodes):
+    first, second = nodes
+    await portal.report(guest(ended=ago(portal, hours=3)), on=first)
+    [found] = await jobs_repo.list_jobs()
+    await backup_jobs.update_job(found["id"], is_active=False)
+    await portal.report(products={"proxmox": True}, on=first)  # asked before the new node
+    assert service.describe(await jobs_repo.get_job(found["id"]))["note"] == "No longer on this server"
+    await portal.report(guest(ended=ago(portal, hours=1)), on=second)
+    [found] = await jobs_repo.list_jobs()
+    assert (found["name"], found["is_active"], found["source"]["missing_since"]) == ("PVE02: DC01", False, None)
+
+
+@pytest.mark.anyio
+async def test_guests_that_arent_the_same_one(portal, nodes):
+    first, second = nodes
+    await portal.report(guest(ended=ago(portal, hours=3)), on=first)
+    # Another cluster with the same VMID and name, and a moved guest MyPortal has never listed.
+    await portal.report({**guest(), "id": "branch/100"}, guest(300, "NEW", ended=ago(portal, hours=1), moved=True), on=second)
+    assert await names() == ["PVE01: DC01", "PVE02: DC01"]
+    # Only Proxmox guests move: the same Windows job on two servers is two jobs.
+    await portal.report(guest(ended=ago(portal, hours=3)), job(), on=first)
+    await portal.report({**guest(), "id": "branch/100"}, job(moved=True), on=second)
+    assert await names() == ["PVE01: DC01", "PVE01: System Image", "PVE02: DC01", "PVE02: System Image"]
+
+
+@pytest.mark.anyio
+async def test_a_guest_never_moves_between_companies(portal, nodes):
+    await portal.report(guest(ended=ago(portal, hours=3)), on=nodes[0])
+    await portal.db.execute("UPDATE rmm_agents SET company_id = 2 WHERE id = %s", (nodes[1]["id"],))
+    other = await rmm_repo.get_agent(int(nodes[1]["id"]))
+    await portal.report(guest(ended=ago(portal, hours=1), result="failed"), on=other)
+    await portal.report(guest(ended=ago(portal, hours=1), result="failed", moved=True), on=other)
+    jobs = {item["company_id"]: item["source"]["last_result"] for item in await jobs_repo.list_jobs()}
+    assert jobs == {1: "pass", 2: "fail"}
 
 
 @pytest.mark.anyio
