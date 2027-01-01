@@ -1,0 +1,7 @@
+{
+  "guid": "7b556c73-3eca-400b-a577-0d4db69ef3a7",
+  "occurred_at": "2027-01-01T12:59Z",
+  "change_type": "Fix",
+  "summary": "Event log automations, checks, script result rules and health checks now add every later match to the ticket they raised, instead of showing \"Create a ticket failed\" from the third match on.",
+  "content_hash": "f078b08a61715992ce0dcdbcf27cd5bc3ffcb9761649fcfe4cd0b53b2e2a015d"
+}
