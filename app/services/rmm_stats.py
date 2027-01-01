@@ -9,13 +9,15 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from app.core.config import get_settings
 from app.core.logging import log_warning
 from app.core.stats_database import stats_db
+from app.repositories import rmm_inventory as inventory_repo
 from app.repositories import rmm_stats as repo
 
 RANGES = {"1h": ("Last 1 hour", timedelta(hours=1)), "24h": ("Last 24 hours", timedelta(days=1)), "7d": ("Last 7 days", timedelta(days=7)),
@@ -31,6 +33,9 @@ HEIGHT = 160
 MAX_POINTS = 240
 MAX_SERIES = 6
 GB = 1024 ** 3
+# The names Proxmox VE gives guest disks: subvol-101-disk-0 (container), vm-120-disk-1,
+# and the same for templates (basevol-, base-).
+_GUEST_DISK = re.compile(r"/(subvol|basevol|vm|base)-(\d+)-(disk-\d+)$")
 
 
 def _utcnow() -> datetime:
@@ -146,8 +151,37 @@ def _temperature_hardware(instance: Any) -> str:
         return ""
 
 
+def guest_disk(mount: str) -> dict[str, Any] | None:
+    """The guest a mounted Proxmox VE disk belongs to, or None for the device's own volumes."""
+
+    match = _GUEST_DISK.search(mount)
+    if not match:
+        return None
+    # Container disks can also be named vm-…, so only subvol says what the guest is.
+    kind = "CT" if match.group(1) in ("subvol", "basevol") else "Guest"
+    return {"kind": kind, "vmid": int(match.group(2)), "disk": match.group(3)}
+
+
+def _guest_disk_title(disk: Mapping[str, Any], guest: Mapping[str, Any] | None) -> str:
+    kind = ("CT" if guest.get("type") == "lxc" else "VM") if guest else disk["kind"]
+    name = f" ({guest['name']})" if guest and guest.get("name") else ""
+    return f"Disk free · {kind} {disk['vmid']}{name} · {disk['disk']}"
+
+
+async def _proxmox_guests(agent_id: int | None, samples: Iterable[Mapping[str, Any]]) -> dict[int, dict[str, Any]]:
+    """The host's guests by VMID, read only when there are guest disks to name."""
+
+    mounts = {str(sample.get("instance") or "") for sample in samples if sample["metric"] == "disk_free_percent"}
+    if agent_id is None or not any(guest_disk(mount) for mount in mounts):
+        return {}
+    inventory = await inventory_repo.get_for_agent(agent_id)
+    proxmox = ((inventory or {}).get("details") or {}).get("proxmox") or {}
+    return {int(guest["vmid"]): guest for guest in proxmox.get("guests") or []}
+
+
 def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: datetime,
-                 stat_type: str = "all", hardware: str = "") -> list[dict[str, Any]]:
+                 stat_type: str = "all", hardware: str = "",
+                 guests: Mapping[int, Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
     by_metric: dict[str, dict[str, list[tuple[datetime, float]]]] = defaultdict(lambda: defaultdict(list))
     metrics = TYPE_METRICS.get(stat_type)
     for sample in samples:
@@ -160,11 +194,21 @@ def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: d
             (_as_datetime(sample["sampled_at"]), float(sample["value"])))
     gap = timedelta(minutes=get_settings().stats_sample_minutes * 3)
     common = {"since": since, "until": until, "gap": gap}
+    # A Proxmox VE host also mounts its guests' disks: each gets its own chart after the host's volumes.
+    volumes, guest_disks = [], []
+    for mount, points in sorted(by_metric["disk_free_percent"].items()):
+        disk = guest_disk(mount)
+        if disk:
+            guest_disks.append((disk["vmid"], mount, _guest_disk_title(disk, (guests or {}).get(disk["vmid"])), points))
+        else:
+            volumes.append((mount, points))
     charts = [
         chart("CPU", "%", [("CPU", by_metric["cpu_percent"][""])], fixed_max=100, **common),
         chart("Memory used", "%", [("Memory", by_metric["memory_used_percent"][""])], fixed_max=100, **common),
-        chart("Disk free", "%", sorted(by_metric["disk_free_percent"].items()), fixed_max=100, **common),
+        chart("Disk free", "%", volumes, fixed_max=100, **common),
     ]
+    charts += [chart(title, "%", [(mount, points)], fixed_max=100, **common)
+               for _vmid, mount, title, points in sorted(guest_disks, key=lambda item: item[:2])]
     # Network: every interface added together, in Mbps.
     totals: dict[str, dict[datetime, float]] = {"Received": defaultdict(float), "Sent": defaultdict(float)}
     for metric, label in (("net_in_bps", "Received"), ("net_out_bps", "Sent")):
@@ -202,8 +246,10 @@ def build_charts(samples: Iterable[dict[str, Any]], *, since: datetime, until: d
 
 async def asset_stats_context(asset_id: int, range_key: str | None = None,
                               stat_type: str | None = None, hardware: str | None = None,
-                              *, temperatures: bool = True) -> dict[str, Any]:
+                              *, temperatures: bool = True, agent_id: int | None = None) -> dict[str, Any]:
     """The asset page's Machine stats section.
+
+    ``agent_id`` is the device's agent, whose inventory names Proxmox VE guests.
 
     ``temperatures`` false leaves out temperature history and filters, as for
     Windows assets (see ``rmm_scripts._without_windows_temperatures``).
@@ -246,7 +292,8 @@ async def asset_stats_context(asset_id: int, range_key: str | None = None,
         hardware_names.add(selected_hardware)
     context["hardware_choices"] = sorted((name for name in hardware_names if name), key=str.casefold)
     context["charts"] = build_charts(samples, since=since, until=until, stat_type=selected_type,
-                                     hardware=selected_hardware)
+                                     hardware=selected_hardware,
+                                     guests=await _proxmox_guests(agent_id, samples))
     return context
 
 

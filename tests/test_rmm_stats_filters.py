@@ -128,3 +128,68 @@ async def test_last_hour_range_and_hover_points(samples):
     payload = re.search(r"data-rmm-stats-chart='([^']+)'", html).group(1)
     assert json.loads(unescape(payload)) == {"width": 600, "series": [cpu["series"][0]["points"]]}
     assert 'data-name="CPU"' in html
+
+
+GUEST_VOLUMES = {"/": 76.5, "/NVME": 100, "/NVME/subvol-1005-disk-0": 50, "/NVME/subvol-101-disk-0": 91.1,
+                 "/NVME/subvol-101-disk-1": 35.8, "/rpool/data/basevol-900-disk-0": 69.6}
+
+
+async def _store_disks(stats_db, monkeypatch, volumes):
+    now = datetime(2027, 1, 1, 12)
+    monkeypatch.setattr(rmm_stats, "_utcnow", lambda: now)
+    await stats_db.ensure_connected()
+    await repo.insert_samples([
+        {"company_id": 1, "asset_id": 10, "agent_id": 1, "metric": "disk_free_percent", "instance": name,
+         "value": value, "sampled_at": now} for name, value in volumes.items()])
+
+
+@pytest.mark.anyio
+async def test_proxmox_guest_disks_get_their_own_charts(stats_db, monkeypatch):
+    await _store_disks(stats_db, monkeypatch, GUEST_VOLUMES)
+
+    async def inventory(agent_id):
+        assert agent_id == 1
+        return {"details": {"proxmox": {"guests": [
+            {"vmid": 101, "name": "web", "type": "lxc"}, {"vmid": 1005, "name": "", "type": "lxc"}]}}}
+
+    monkeypatch.setattr(rmm_stats.inventory_repo, "get_for_agent", inventory)
+    context = await rmm_stats.asset_stats_context(10, "24h", "disk", agent_id=1)
+    # The volumes stay together; guest disks follow one by one, in VMID order.
+    assert [(item["title"], [(line["name"], line["latest"]) for line in item["series"]])
+            for item in context["charts"]] == [
+        ("Disk free", [("/", "76.5 %"), ("/NVME", "100 %")]),
+        ("Disk free · CT 101 (web) · disk-0", [("/NVME/subvol-101-disk-0", "91.1 %")]),
+        ("Disk free · CT 101 (web) · disk-1", [("/NVME/subvol-101-disk-1", "35.8 %")]),
+        ("Disk free · CT 900 · disk-0", [("/rpool/data/basevol-900-disk-0", "69.6 %")]),
+        ("Disk free · CT 1005 · disk-0", [("/NVME/subvol-1005-disk-0", "50 %")]),
+    ]
+
+
+@pytest.mark.anyio
+async def test_guest_disk_charts_without_inventory_and_past_the_series_limit(stats_db, monkeypatch):
+    await _store_disks(stats_db, monkeypatch,
+                       {"/": 50, **{f"/NVME/subvol-{vmid}-disk-0": 60 for vmid in range(100, 110)}})
+
+    async def inventory(_agent_id):
+        return None
+
+    monkeypatch.setattr(rmm_stats.inventory_repo, "get_for_agent", inventory)
+    for agent_id in (None, 1):
+        charts = (await rmm_stats.asset_stats_context(10, "24h", "disk", agent_id=agent_id))["charts"]
+        assert [line["name"] for line in charts[0]["series"]] == ["/"]
+        assert [item["title"] for item in charts[1:]] == [f"Disk free · CT {vmid} · disk-0" for vmid in range(100, 110)]
+
+
+@pytest.mark.parametrize("path, vmid, disk", [
+    ("/NVME/subvol-101-disk-0", 101, "disk-0"), ("/rpool/data/basevol-900-disk-2", 900, "disk-2"),
+    ("/mnt/pve/images/vm-120-disk-1", 120, "disk-1"), ("/tank/base-9000-disk-0", 9000, "disk-0"),
+])
+def test_guest_disk_paths(path, vmid, disk):
+    found = rmm_stats.guest_disk(path)
+    assert found and (found["vmid"], found["disk"]) == (vmid, disk)
+
+
+@pytest.mark.parametrize("path", ["/", "/NVME", "C:", "/rpool/data", "/srv/subvol-backups", "/srv/vm-101",
+                                  "/NVME/subvol-101-disk-0/nested"])
+def test_ordinary_volumes_are_not_guest_disks(path):
+    assert rmm_stats.guest_disk(path) is None
