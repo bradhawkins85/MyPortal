@@ -721,6 +721,8 @@ def test_checks_page_and_asset_sections_render():
     detail = (ROOT / "app/templates/assets/detail.html").read_text()
     env.parse(detail)  # compiles
     assert 'id="checks"' in detail and 'id="machine-stats"' in detail
+    # Temperatures belong to Machine stats, not the Scripts section.
+    assert "rmm.agent.thermal" not in detail
     assert "rmm_ui.check_menu(check, csrf_token, asset.id, can_run=chk.has_agent)" in detail
 
 

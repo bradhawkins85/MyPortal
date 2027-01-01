@@ -1,0 +1,7 @@
+{
+  "guid": "c5fb4dcc-001a-4862-abeb-dec49ff73331",
+  "occurred_at": "2027-01-01T11:14Z",
+  "change_type": "Improvement",
+  "summary": "An asset's Scripts section no longer lists temperature sensors; temperatures are shown only under Machine stats.",
+  "content_hash": "47da72ec364fa3dd3b1b8543d815877bce447f62bebec949bdb64e25b81df2d7"
+}

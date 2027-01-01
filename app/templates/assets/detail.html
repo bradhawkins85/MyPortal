@@ -214,19 +214,6 @@
       </div>
     </header>
     <div class="ce-section__body">
-      {% if rmm.agent and rmm.agent.thermal and rmm.agent.os != 'windows' %}{% set thermal = rmm.agent.thermal %}
-      <details>
-        <summary>Temperatures — {{ thermal.sensors | length }} sensor{{ 's' if thermal.sensors | length != 1 }}</summary>
-        <p class="text-muted">Collected <span data-utc="{{ thermal.collected_at }}">{{ thermal.collected_at }}</span>. Readings update with the agent's regular check-in, approximately every 15 minutes.</p>
-        {% if thermal.sensors %}
-        <div class="table-wrapper"><table class="table">
-          <caption class="visually-hidden">Latest endpoint temperatures</caption>
-          <thead><tr><th scope="col">Hardware</th><th scope="col">Sensor</th><th scope="col">Temperature</th></tr></thead>
-          <tbody>{% for sensor in thermal.sensors %}<tr><td>{{ sensor.hardware }}</td><td>{{ sensor.name }}</td><td>{{ '%.1f' | format(sensor.celsius) }} °C</td></tr>{% endfor %}</tbody>
-        </table></div>
-        {% else %}<p class="text-muted">{{ {'unsupported': 'Temperature collection is not supported on this platform.', 'error': 'Temperature collection failed at this check-in.'}.get(thermal.status, 'No temperature sensors are available on this endpoint.') }}</p>{% endif %}
-      </details>
-      {% endif %}
       {% if rmm.runs %}
       <p class="text-muted" role="status">{% if rmm.runs_truncated %}Showing the latest {{ '{:,}'.format(rmm.runs | length) }} script runs on this device.{% else %}Every script run on this device, newest first ({{ '{:,}'.format(rmm.runs | length) }} in all).{% endif %} Filter a column from its header.</p>
       <div class="table-wrapper"><table class="table" id="asset-script-runs-table" data-table data-table-id="asset-script-runs" data-table-paginate data-page-size-max="25">
