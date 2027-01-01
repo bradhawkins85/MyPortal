@@ -128,13 +128,12 @@ async def admin_fail2ban_page(request: Request):
             getattr(settings, "fail2ban_release_known", True), overview["snapshot"]["release"]))
     if gateway_check := gateway.health_check(gateway_view):
         overview["health"].append(gateway_check)
+    activity = overview["activity"]
+    activity_rows = activity["top_blocked"] + activity["top_unblocked"] + activity["latest"]
     known_lookup_ok = await _annotate_known(
-        overview["connections"] + overview["bans"] + gateway_view.get("locations", [])
-        + overview["activity"]["top_addresses"] + overview["activity"]["latest"])
+        overview["connections"] + overview["bans"] + gateway_view.get("locations", []) + activity_rows)
     shodan_state = await _annotate_reputation(overview["connections"])
-    whois_ok = await whois.annotate(
-        overview["connections"] + overview["activity"]["top_addresses"] + overview["activity"]["latest"]
-    )
+    whois_ok = await whois.annotate(overview["connections"] + activity_rows)
     blocks_view = await blocks.view(overview["connections"], overview["bans"])
     connection_search = (request.query_params.get("conn_q") or "").strip()[:100]
 

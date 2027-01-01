@@ -109,7 +109,8 @@ to see, without signing in to the server:
     network, AS number, country, address range, abuse contact) and the full
     WHOIS record; refresh asks the registry again.
   - **Block…**: blocks the address or the range it belongs to (see
-    [Block from the page](#block-from-the-page)). **Busiest addresses** and
+    [Block from the page](#block-from-the-page)). **Busiest addresses**,
+    which lists the 10 busiest blocked and 10 busiest unblocked addresses, and
     **Latest events** have the same button.
 
 MyPortal runs without root access, so it can't talk to Fail2ban directly.

@@ -130,9 +130,8 @@ def test_healthy_overview(files):
     counts = {item["kind"]: item["count"] for item in overview["activity"]["counts"]}
     assert counts == {"login_fail": 1, "trap": 1, "probe": 1, "login_success": 1}
     assert overview["activity"]["addresses"] == 4
-    top = {row["ip"]: row for row in overview["activity"]["top_addresses"]}
-    assert top["203.0.113.10"]["blocked"] is True
-    assert top["192.0.2.4"]["blocked"] is False
+    assert "203.0.113.10" in [row["ip"] for row in overview["activity"]["top_blocked"]]
+    assert "192.0.2.4" in [row["ip"] for row in overview["activity"]["top_unblocked"]]
     assert overview["activity"]["latest"][0]["label"] == "Signed in"
 
 
@@ -359,7 +358,7 @@ def test_requests_do_not_change_security_counts(files):
     counts = {item["kind"]: item["count"] for item in overview["activity"]["counts"]}
     assert counts == {"login_fail": 0, "trap": 0, "probe": 0, "login_success": 1}
     assert overview["activity"]["addresses"] == 2
-    assert overview["activity"]["top_addresses"] == []
+    assert overview["activity"]["top_blocked"] == overview["activity"]["top_unblocked"] == []
     assert [event["label"] for event in overview["activity"]["latest"]] == ["Signed in"]
     rows = {row["ip"]: row for row in overview["connections"]}
     assert rows["203.0.113.5"]["breakdown"] == "1 signed in, 1 request"
@@ -862,8 +861,37 @@ def test_subnet_ban_reports_activity_from_addresses_inside_it(files):
     assert rows["57.141.2.3"]["blocked"] is True
     assert rows["57.141.9.9"]["blocked"] is True
     assert rows["57.142.0.1"]["blocked"] is False
-    top = {row["ip"]: row for row in overview["activity"]["top_addresses"]}
-    assert top["57.141.9.9"]["blocked"] is True
+    assert [row["ip"] for row in overview["activity"]["top_blocked"]] == ["57.141.9.9"]
+
+
+def test_busiest_addresses_are_ranked_separately_when_blocked_or_not(files):
+    # Twelve busy blocked addresses must not push the quieter unblocked ones off the page.
+    files.log.write_text("".join(
+        probe(NOW - timedelta(minutes=5), f"{network}.{number}") * (number + extra)
+        for network, extra in (("57.141.0", 20), ("57.142.0", 0)) for number in range(1, 13)
+    ))
+    _manual_snapshot(files, [_manual_ban("57.141.0.0/16")])
+    activity = service.build_overview(files.log, files.status, NOW)["activity"]
+    assert [row["ip"] for row in activity["top_blocked"]] == [f"57.141.0.{number}" for number in range(12, 2, -1)]
+    assert [row["ip"] for row in activity["top_unblocked"]] == [f"57.142.0.{number}" for number in range(12, 2, -1)]
+    assert activity["top_unblocked"][0]["total"] == 12
+
+
+@pytest.mark.asyncio
+async def test_page_shows_busiest_blocked_and_unblocked_addresses(page_env):
+    now = datetime.now(timezone.utc)
+    page_env.log.write_text(
+        probe(now - timedelta(minutes=2), "57.141.9.9") + probe(now - timedelta(minutes=1), "8.8.8.8"))
+    _manual_snapshot(page_env, [_manual_ban("57.141.0.0/16")])
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    section = body[body.index('id="f2b-activity"'):]
+    blocked = section[section.index('id="f2b-top-blocked-title"'):section.index('id="f2b-top-unblocked-title"')]
+    unblocked = section[section.index('id="f2b-top-unblocked-title"'):section.index("</section>")]
+    assert "57.141.9.9" in blocked and "8.8.8.8" not in blocked and "data-f2b-block-open" not in blocked
+    assert "8.8.8.8" in unblocked and "57.141.9.9" not in unblocked and "data-f2b-block-open" in unblocked
+    page_env.status.unlink()
+    body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
+    assert "it can't tell which addresses are blocked" in body
 
 
 def test_subnet_ban_with_only_requests_and_single_address_ban_with_requests(files):
@@ -917,7 +945,7 @@ async def test_page_shows_whois_country_isp_and_network(page_env, saved_whois):
     saved_whois["8.8.4.4"] = _whois_row("8.8.4.4", "<b>Google LLC</b>", "US")
 
     body = (await handlers.admin_fail2ban_page(page_request())).body.decode()
-    for table in ("f2b-top", "f2b-latest", "f2b-connections"):
+    for table in ("f2b-top-unblocked", "f2b-latest", "f2b-connections"):
         section = body.split(f'data-table-id="{table}"', 1)[1].split("</table>", 1)[0]
         assert re.search(r'data-column-key="country"\s+data-filter-options="multiple"', section)
         assert re.search(r'data-column-key="isp"\s+data-filter-options="multiple"', section)

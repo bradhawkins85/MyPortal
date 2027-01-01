@@ -29,7 +29,7 @@ ACTIVITY_WINDOW = timedelta(hours=24)
 MAX_SCAN_BYTES = 512 * 1024 * 1024
 SCAN_CHUNK_BYTES = 1024 * 1024
 LATEST_EVENTS = 50
-TOP_ADDRESSES = 10
+TOP_ADDRESSES = 10  # of each: blocked and not blocked
 MAX_CONNECTIONS = 2000
 ADDRESS_LINES_LIMIT = 200
 PROXY_CHECK_MIN_EVENTS = 10
@@ -1002,16 +1002,14 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
             continue
         per_ip.setdefault(event.ip, Counter())[event.kind] += 1
         last_seen[event.ip] = event.occurred_at
-    ranked = sorted(per_ip.items(), key=lambda item: (-sum(item[1].values()), item[0]))[:TOP_ADDRESSES]
     is_banned = _BanMatcher(banned_ips)
-    return {
-        "counts": [
-            {"kind": kind, "label": EVENT_LABELS[kind], "count": counts.get(kind, 0)}
-            for kind in (EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE, EVENT_LOGIN_SUCCESS)
-        ],
-        "addresses": len(per_ip),
-        "top_addresses": [
-            {
+    top: dict[bool, list[dict[str, Any]]] = {True: [], False: []}
+    for ip, kinds in sorted(per_ip.items(), key=lambda item: (-sum(item[1].values()), item[0])):
+        if all(len(rows) >= TOP_ADDRESSES for rows in top.values()):
+            break
+        rows = top[is_banned(ip)]
+        if len(rows) < TOP_ADDRESSES:
+            rows.append({
                 "ip": ip,
                 "total": sum(kinds.values()),
                 "breakdown": ", ".join(
@@ -1020,11 +1018,16 @@ def build_activity(events: list[LogEvent], banned_ips: set[str]) -> dict[str, An
                     if kinds.get(kind)
                 ),
                 "last_seen": last_seen[ip].isoformat(),
-                "blocked": is_banned(ip),
                 **_address_flags(ip),
-            }
-            for ip, kinds in ranked
+            })
+    return {
+        "counts": [
+            {"kind": kind, "label": EVENT_LABELS[kind], "count": counts.get(kind, 0)}
+            for kind in (EVENT_LOGIN_FAIL, EVENT_TRAP, EVENT_PROBE, EVENT_LOGIN_SUCCESS)
         ],
+        "addresses": len(per_ip),
+        "top_blocked": top[True],
+        "top_unblocked": top[False],
         "latest": [
             {**event.as_dict(), "blocked": is_banned(_canonical_ip(event.ip)), **_address_flags(event.ip)}
             for event in reversed(events[-LATEST_EVENTS:])

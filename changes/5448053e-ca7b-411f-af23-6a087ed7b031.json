@@ -1,0 +1,7 @@
+{
+  "guid": "5448053e-ca7b-411f-af23-6a087ed7b031",
+  "occurred_at": "2027-01-01T12:23Z",
+  "change_type": "Improvement",
+  "summary": "Busiest addresses on the Fail2ban page now lists the 10 busiest blocked addresses and the 10 busiest unblocked addresses separately",
+  "content_hash": "f355d26d324e2c8e58aaaf084b3008914c16b9f7431e2108c795b9c0344b9acc"
+}

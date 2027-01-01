@@ -92,7 +92,7 @@
           ("gateway", "f2b-gateway", "UniFi gateway", "", gw.available),
         ]),
         ("Traffic", [
-          ("activity", "f2b-activity", "Busiest addresses", activity.top_addresses | length, true),
+          ("activity", "f2b-activity", "Busiest addresses", (activity.top_blocked + activity.top_unblocked) | length, true),
           ("latest", "f2b-latest-events", "Latest events", activity.latest | length, true),
           ("connections", "f2b-connections-section", "Recent connections", f2b_connections | length, true),
         ]),
@@ -422,39 +422,48 @@
       <header class="ce-section__header">
         <div class="ce-section__heading">
           <h2 class="card__title" id="f2b-activity-title">Busiest addresses</h2>
-          <p class="card__subtitle">Addresses with the most failed sign-ins, scanner traps and unknown pages in the last 24 hours{% if f2b.log_path %}, from <code>{{ f2b.log_path }}</code>{% endif %}.</p>
+          <p class="card__subtitle">The 10 blocked and 10 unblocked addresses with the most failed sign-ins, scanner traps and unknown pages in the last 24 hours{% if f2b.log_path %}, from <code>{{ f2b.log_path }}</code>{% endif %}.</p>
         </div>
       </header>
       <div class="ce-section__body">
-        {% if activity.top_addresses %}
+        {% for group in [
+          {"id": "f2b-top-blocked", "title": "Blocked", "rows": activity.top_blocked, "blocked": true},
+          {"id": "f2b-top-unblocked", "title": "Not blocked", "rows": activity.top_unblocked, "blocked": false}
+        ] %}
+        <h3 class="f2b-gateway__heading" id="{{ group.id }}-title">{{ group.title }}</h3>
+        {% if group["rows"] %}
         {% set top_columns = [
           {"key": "ip", "label": "Address", "mobile_priority": "essential"},
           {"key": "country", "label": "Country", "filter_options": "multiple", "width": "12%"},
           {"key": "isp", "label": "ISP", "filter_options": "multiple"},
-          {"key": "events", "label": "Events", "sort_type": "number", "width": "8%"},
-          {"key": "breakdown", "label": "Breakdown"},
-          {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "15%"},
-          {"key": "status", "label": "Status", "filter_options": "multiple", "width": "11%", "mobile_priority": "essential"},
+          {"key": "events", "label": "Events", "sort_type": "number"},
+          {"key": "last_seen", "label": "Last seen", "sort_type": "date", "width": "16%"}
+        ] + ([] if group.blocked else [
           {"key": "actions", "label": "Actions", "sortable": false, "filterable": false, "width": "6rem", "mobile_priority": "essential"}
-        ] %}
-        {{ table_toolbar("f2b-top", search=false, columns=top_columns) }}
-        {% call data_table(top_columns, table_id="f2b-top", columns=top_columns, aria_label="Addresses with the most failed sign-ins, scanner traps and unknown pages") %}
-          {% for row in activity.top_addresses %}
+        ]) %}
+        {{ table_toolbar(group.id, search=false, columns=top_columns) }}
+        {% call data_table(top_columns, table_id=group.id, columns=top_columns, aria_label=group.title ~ " addresses with the most failed sign-ins, scanner traps and unknown pages") %}
+          {% for row in group["rows"] %}
           <tr>
             <td data-column-key="ip"><code>{{ row.ip }}</code></td>
             <td data-column-key="country">{{ country_cell(row) }}</td>
             <td data-column-key="isp">{{ whois_cell(row, "isp_label") }}</td>
-            <td data-column-key="events" data-sort-value="{{ row.total }}">{{ row.total }}</td>
-            <td data-column-key="breakdown">{{ row.breakdown }}</td>
+            <td data-column-key="events" data-sort-value="{{ row.total }}">{{ row.total }}<span class="muted f2b-reason">{{ row.breakdown }}</span></td>
             <td data-column-key="last_seen" data-sort-value="{{ row.last_seen }}">{{ utc(row.last_seen) }}</td>
-            <td data-column-key="status">{% if row.blocked %}<span class="status status--danger">Blocked</span>{% else %}<span class="status status--neutral">Not blocked</span>{% endif %}</td>
-            <td data-column-key="actions" class="table__actions">{% if row.blockable and not row.private and not row.blocked %}<button type="button" class="button button--ghost button--small" data-f2b-block-open data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-blocked="false" aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…<span class="visually-hidden"> {{ row.ip }}</span></button>{% else %}<span class="muted">{{ "Blocked" if row.blocked else "—" }}</span>{% endif %}</td>
+            {% if not group.blocked %}
+            <td data-column-key="actions" class="table__actions">{% if row.blockable and not row.private %}<button type="button" class="button button--ghost button--small" data-f2b-block-open data-ip="{{ row.ip }}" data-known="{{ row.known }}" data-blocked="false" aria-haspopup="dialog" aria-controls="f2b-block-modal">Block…<span class="visually-hidden"> {{ row.ip }}</span></button>{% else %}<span class="muted">—</span>{% endif %}</td>
+            {% endif %}
           </tr>
           {% endfor %}
         {% endcall %}
+        {% elif group.blocked and f2b.snapshot.state != "ok" %}
+        <p class="muted">MyPortal can't read Fail2ban's current list, so it can't tell which addresses are blocked. See <a href="#f2b-health">Health</a>.</p>
+        {% elif group.blocked %}
+        <p class="muted">No blocked addresses with failed sign-ins or bot scans in the last 24 hours.</p>
         {% else %}
-        <p class="muted">No failed sign-ins or bot scans in the last 24 hours.</p>
+        <p class="muted">No other addresses with failed sign-ins or bot scans in the last 24 hours.</p>
         {% endif %}
+        {% endfor %}
       </div>
     </section>
 
