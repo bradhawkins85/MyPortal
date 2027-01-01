@@ -131,7 +131,7 @@ async def backups_page(request: Request):
         "can_edit": can_edit,
         "historical": historical,
         "rows": rows,
-        "tracked_count": len(jobs),
+        "tracked_count": sum(1 for job in jobs if not job.get("archived_at")),
         "manual_count": len(rows) - len(jobs),
         "status_counts": status_counts,
         "vault_available": credentials is not None,

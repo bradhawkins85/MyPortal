@@ -63,7 +63,7 @@
   {"label": "Passed today", "value": status_counts['pass'], "variant": "success"},
   {"label": "Warning today", "value": status_counts['warn'], "variant": "warning"},
   {"label": "Failed today", "value": status_counts['fail'], "variant": "danger"},
-], total=rows | length, total_label="Backups") }}
+], total=tracked_count + manual_count, total_label="Backups") }}
 
 <section class="card card--panel">
   <div class="card__body">

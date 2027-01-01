@@ -164,6 +164,24 @@ async def test_the_summary_shows_historical_jobs_when_asked(portal, pages, monke
     assert "SERVER01: Nightly" in html and ">Archived<" in html and 'name="company_id" value="1"' in html
 
 
+async def test_the_register_shows_historical_jobs_when_asked(portal, monkeypatch):  # noqa: F811
+    import app.main as main
+    from app.features.backups import register
+
+    monkeypatch.setattr(register, "_context", AsyncMock(return_value=({"id": 9}, None, {"id": 1}, 1, True)))
+    monkeypatch.setattr(register, "_vault_credentials", AsyncMock(return_value=None))
+    monkeypatch.setattr(register.repo, "list_entries", AsyncMock(return_value=[]))
+    render = AsyncMock()
+    monkeypatch.setattr(main, "_render_template", render)
+    found = await found_job(portal)
+    await backup_jobs.archive_job(found["id"])
+    for query, rows in (("", []), ("historical=1", [("SERVER01: Nightly", True)])):
+        await register.backups_page(request("/backups", query=query))
+        shown = render.await_args.kwargs["extra"]
+        assert [(row["name"], row["archived"]) for row in shown["rows"]] == rows
+        assert (shown["tracked_count"], shown["status_counts"]["pass"]) == (0, 0)
+
+
 async def test_api(portal):  # noqa: F811
     user = {"id": 9}
     found = await found_job(portal)

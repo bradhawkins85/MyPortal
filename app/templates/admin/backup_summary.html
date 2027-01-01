@@ -3,9 +3,8 @@
 {% from "macros/counters.html" import counter_strip %}
 
 {% block header_title %}
-  <div class="header__title-content header__title-content--stacked">
-    <span class="header__title-text">Backup Summary</span>
-    <span class="header__title-meta">Today's backup status and the last {{ backup_history.dates | length }} days of history across all jobs.</span>
+  <div class="page-header-bar">
+    <span class="header__title-text" title="Today's backup status and the last {{ backup_history.dates | length }} days of history across all jobs.">Backup Summary</span>
     <form method="get" action="/admin/backup-summary" class="page-header-toolbar">
       {% if is_super_admin and backup_company_filter %}<input type="hidden" name="company_id" value="{{ backup_company_filter }}" />{% endif %}
       {% if backup_status_filter %}<input type="hidden" name="status_filter" value="{{ backup_status_filter }}" />{% endif %}

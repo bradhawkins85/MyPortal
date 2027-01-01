@@ -140,8 +140,7 @@ turned on there. If an active job is turned off there later, it stays active and
 server**, so you still get a ticket.
 
 A Veeam, ImageManager, Windows Server Backup or Proxmox job that's removed shows **No longer on this server** until you
-archive
-or delete it.
+archive or delete it.
 
 ## Tickets
 
