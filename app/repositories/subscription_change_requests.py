@@ -17,7 +17,8 @@ def _normalize_change_request(row: dict[str, Any]) -> dict[str, Any]:
         "change_type": row["change_type"],
         "quantity_change": int(row["quantity_change"]),
         "requested_at": row["requested_at"],
-        "requested_by": int(row["requested_by"]),
+        # Cleared when the person who asked for the change is deleted.
+        "requested_by": int(row["requested_by"]) if row["requested_by"] is not None else None,
         "status": row["status"],
         "applied_at": row.get("applied_at"),
         "prorated_charge": (

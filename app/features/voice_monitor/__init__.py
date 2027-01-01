@@ -7,7 +7,7 @@ from .callback_routes import router as callback_router
 
 PACK = FeaturePack(
     slug="voice_monitor",
-    version="1.0.0",
+    version="1.0.1",
     routers=(customer_router, admin_router, callback_router),
     description="Tenant-safe voice monitoring management and diagnostics.",
 )

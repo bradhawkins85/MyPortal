@@ -1,0 +1,7 @@
+{
+  "guid": "145e2c38-4dd0-405e-b1db-27bb91d61d83",
+  "occurred_at": "2027-01-01T11:00Z",
+  "change_type": "Fix",
+  "summary": "Business continuity contacts can be saved with the type Other, and a form with a choice that isn't in its list now says what to correct instead of showing a server error.",
+  "content_hash": "f37ba08eea430a37f398005cdd230a76b69d7f770bc9f086e27c894098adabda"
+}

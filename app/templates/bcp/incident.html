@@ -183,19 +183,20 @@
     </div>
   </section>
 
+  {% for group_title, group_contacts in [('External contacts', external_contacts), ('Other contacts', other_contacts)] if group_contacts or group_title == 'External contacts' %}
   <section class="card card--panel">
     <div class="card__header">
-      <h2 class="card__title">External contacts</h2>
-      {% if can_edit %}
+      <h2 class="card__title">{{ group_title }}</h2>
+      {% if can_edit and group_title == 'External contacts' %}
       <button type="button" class="button button--primary button--small" data-modal-open="contactModal" aria-haspopup="dialog" aria-controls="contactModal" data-modal-action="/bcp/incident/contacts" data-modal-values='{"heading": "Add external contact", "kind": "External"}'>
         Add contact
       </button>
       {% endif %}
     </div>
     <div class="card__body">
-      {% if external_contacts %}
+      {% if group_contacts %}
       <div class="contacts-grid">
-        {% for contact in external_contacts %}
+        {% for contact in group_contacts %}
         <div class="contact-card">
           <div class="contact-header">
             <h3 class="contact-name">{{ contact.person_or_org }}</h3>
@@ -232,6 +233,7 @@
       {% endif %}
     </div>
   </section>
+  {% endfor %}
   {% endif %}
 
   {% if active_tab == 'event-log' %}

@@ -478,7 +478,7 @@ async def create_staff_request(
         last_name=str(payload_data.get("last_name") or "").strip(),
         email=str(payload_data.get("email") or "").strip() or None,
         mobile_phone=str(payload_data.get("mobile_phone") or "").strip() or None,
-        date_onboarded=payload_data.get("date_onboarded"),
+        date_onboarded=payload_data.get("date_onboarded") or None,
         department=str(payload_data.get("department") or "").strip() or None,
         enabled=bool(payload_data.get("enabled", True)),
         job_title=str(payload_data.get("job_title") or "").strip() or None,

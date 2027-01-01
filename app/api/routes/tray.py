@@ -3073,6 +3073,13 @@ async def push_notification_to_device(
     in ``tray_command_log`` for delivery on next WS reconnect —
     full queuing is Phase 5.2).
     """
+    if not (
+        current_user.get("is_super_admin") or current_user.get("is_helpdesk_technician")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Helpdesk access required."
+        )
+
     device = await tray_repo.get_device_by_uid(device_uid)
     if not device:
         raise HTTPException(
@@ -3083,16 +3090,16 @@ async def push_notification_to_device(
             status_code=status.HTTP_409_CONFLICT, detail="Device is not active."
         )
 
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Send a JSON object."
+        )
     title = str(body.get("title", "MyPortal")).strip()[:200]
     notification_body = str(body.get("body", "")).strip()[:1000]
-
-    if not (
-        current_user.get("is_super_admin") or current_user.get("is_helpdesk_technician")
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Helpdesk access required."
-        )
 
     payload = {
         "type": "show_notification",

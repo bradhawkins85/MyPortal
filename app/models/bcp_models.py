@@ -560,7 +560,7 @@ class BcpContact(Base, TimestampMixin):
         nullable=False,
     )
     kind: Mapped[str] = mapped_column(
-        SQLEnum("Internal", "External", name="bcp_contact_kind_enum"),
+        SQLEnum("Internal", "External", "Other", name="bcp_contact_kind_enum"),
         nullable=False,
         comment="Contact type",
     )
