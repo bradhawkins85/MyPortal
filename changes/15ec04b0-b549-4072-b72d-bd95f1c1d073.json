@@ -1,0 +1,7 @@
+{
+  "guid": "15ec04b0-b549-4072-b72d-bd95f1c1d073",
+  "occurred_at": "2027-01-02T02:00Z",
+  "change_type": "Fix",
+  "summary": "Updates now reach every part of the portal at once, so a page that an update fixed no longer keeps failing some of the time",
+  "content_hash": "d3072529cb3693e19529eac2723b24ecd5665cbc876708212f56c241cd4c7293"
+}

@@ -117,7 +117,9 @@ hot-reloadable via `app.core.features.FeatureRegistry` (see
 automation hot-reloads packs in-process (no restart, no downtime)
 whenever an incoming update's diff is fully scoped to one or more
 currently-loaded packs — see
-`app/services/scheduler.py::_try_feature_pack_hot_reload`.
+`app/services/scheduler.py::_try_feature_pack_hot_reload`. This applies only
+when the portal runs a single worker. With several (the default), a reload
+would update just one of them, so the update uses the blue/green cutover.
 
 Hot-reload triggers on the **file diff**, not on the `PACK.version`
 literal. Editing files under `app/features/<slug>/` is enough; the

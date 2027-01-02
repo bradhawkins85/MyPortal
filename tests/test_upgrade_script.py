@@ -3,6 +3,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "scripts/upgrade.sh").read_text()
 
@@ -1387,3 +1389,41 @@ def test_upstream_never_marks_the_only_live_slot_failed(tmp_path):
     assert result.returncode == 0, result.stderr
     assert upstream.read_text() == "server 127.0.0.1:8002 max_fails=0;\nserver 127.0.0.1:8001 down;\n"
     assert result.stdout == "green"
+
+
+def _bash_function(name: str) -> str:
+    start = SCRIPT.index(f"\n{name}() {{") + 1
+    return SCRIPT[start : SCRIPT.index("\n}\n", start) + 3]
+
+
+@pytest.mark.parametrize("command_line, main_pid, action", [
+    (["python", "-m", "uvicorn", "app.main:app", "--workers", "4", "--port", "8001"], "42", "staged-cutover"),
+    (["python", "-m", "uvicorn", "app.main:app", "--workers", "1", "--port", "8001"], "42", "feature-pack-reload"),
+    # An unknown worker count must never be taken for a single worker.
+    (["python", "-m", "uvicorn", "app.main:app"], "42", "staged-cutover"),
+    (None, "42", "staged-cutover"),
+    (None, "0", "staged-cutover"),
+])
+def test_feature_pack_reload_is_used_only_with_a_single_worker(tmp_path, command_line, main_pid, action):
+    """A reload reaches one worker; the rest kept the old code (asset page regression)."""
+    if command_line is not None:
+        (tmp_path / "42").mkdir()
+        (tmp_path / "42" / "cmdline").write_bytes(b"\0".join(arg.encode() for arg in command_line) + b"\0")
+    plan = tmp_path / "plan.json"
+    plan.write_text('{"action":"feature-pack-reload","reason":"feature_pack_only","requires_worker_reload":false}')
+    start = SCRIPT.index('if [[ "$redis_env_before" != "$redis_env_after" ]]; then')
+    decision = SCRIPT[start : SCRIPT.index("\nfi\n", start) + 4]
+    program = (
+        "set -Eeuo pipefail\n"
+        "read_active() { printf blue; }\n"
+        f'systemctl() {{ [[ "$*" == *myportal@blue.service ]] && echo {main_pid}; }}\n'
+        + _bash_function("serving_worker_count") + _bash_function("force_staged_cutover")
+        + "redis_env_before=same redis_env_after=same\n"
+        f"DEPLOYMENT_PLAN_FILE={plan} PROC_ROOT={tmp_path}\n"
+        "DEPLOYMENT_ACTION=feature-pack-reload DEPLOYMENT_REASON=feature_pack_only\n"
+        + decision + 'echo "$DEPLOYMENT_ACTION"\n'
+    )
+    result = subprocess.run(["bash", "-c", program], text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == action
+    assert f'"{action}"' in plan.read_text()

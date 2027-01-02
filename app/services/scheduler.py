@@ -2348,6 +2348,12 @@ class SchedulerService:
         should fall back to the full-restart flag-file path.
         """
 
+        from app.services import worker_readiness
+
+        if worker_readiness.is_one_of_several():
+            # A reload here would leave the other workers on the old code.
+            log_info("Feature pack hot-reload skipped", reason="several_workers")
+            return None
         try:
             from app.core.features import get_registry
         except Exception:  # pragma: no cover - defensive
