@@ -259,6 +259,10 @@ async def test_alert_list_page(admin):
     assert 'href="/tickets/101"' in html and "data-modal-autoopen" not in html
     html = (await alert_list_routes.alert_list_page(_request(LIST_PAGE), add='"><b>')).body.decode()
     assert "data-modal-autoopen" in html and 'value="&#34;&gt;&lt;b&gt;"' in html
+    assert " more.</li>" not in html
+    admin.update(listed=admin["listed"] * 27)
+    html = (await alert_list_routes.alert_list_page(_request(LIST_PAGE))).body.decode()
+    assert f"And {len(admin['listed']) - 25} more.</li>" in html
     admin.update(entries=[], listed=[])
     assert "No apps on the alert list" in (await alert_list_routes.alert_list_page(_request(LIST_PAGE))).body.decode()
 

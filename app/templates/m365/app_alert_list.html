@@ -47,7 +47,8 @@
             {% for app in entry.apps[:shown] %}
             <li><strong>{{ app.company }}</strong> <span>{{ app.name }}</span> <span class="status status--{{ 'danger' if app.active else 'neutral' }}">{{ app.status }}</span>{% if app.ticket_id %} <a href="/tickets/{{ app.ticket_id }}">Ticket #{{ app.ticket_id }}</a>{% endif %}</li>
             {% endfor %}
-            {% if entry.apps | length > shown %}<li class="mapp-muted">And {{ entry.apps | length - shown }} more.</li>{% endif %}
+            {% set hidden_count = entry.apps | length - shown %}
+            {% if hidden_count > 0 %}<li class="mapp-muted">And {{ hidden_count }} more.</li>{% endif %}
           </ul>
           {% endif %}
         </div>
