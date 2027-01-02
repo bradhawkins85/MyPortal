@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/counters.html" import counter_strip %}
+{% from "macros/tables.html" import empty_state, table_column_picker, table_pager %}
+{% set columns = [
+  {"key": "name", "label": "App", "sort": "string", "priority": "essential"},
+  {"key": "app_id", "label": "App ID", "sort": "string", "priority": "supporting"},
+  {"key": "origin", "label": "Made by", "sort": "string", "filter": "multiple", "priority": "supporting"},
+  {"key": "status", "label": "Status", "sort": "string", "filter": "multiple", "priority": "essential"},
+  {"key": "first_seen", "label": "First seen", "sort": "date", "priority": "supporting"},
+  {"key": "object_id", "label": "Object ID", "sort": "string", "default_visible": false, "priority": "supporting"},
+] %}
+{% block title %}Microsoft 365 apps{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/m365_apps.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">Microsoft 365 apps</span>
+    {% if apps %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="m365-apps-search">Find an app by name or ID</label>
+      <input id="m365-apps-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find a name or ID" value="{{ search }}" data-table-filter="m365-apps" />
+      {{ table_column_picker("m365-apps", columns) }}
+      <span class="page-header-toolbar__info" data-table-info data-table-info-for="m365-apps" data-table-info-noun="app" aria-live="polite">{{ apps | length }} apps</span>
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block header_actions %}
+  {% set actions = [] %}
+  {% if can_edit and connected %}
+  {% set _ = actions.append({"label": "Check now", "type": "form", "action": "/m365/apps/check", "method": "post", "variant": "primary"}) %}
+  {% set _ = actions.append({"label": "New app alerts", "type": "button", "attrs": {"data-modal-open": "m365-app-settings", "aria-haspopup": "dialog", "aria-controls": "m365-app-settings"}}) %}
+  {% endif %}
+  {% if can_edit_alert_list %}{% set _ = actions.append({"label": "Alert list for all companies", "type": "link", "href": "/m365/apps/alert-list"}) %}{% endif %}
+  {% if actions %}{{ page_header_actions(actions) }}{% endif %}
+{% endblock %}
+{% block content %}
+<div class="mapp-page"{% if checking_since %} data-mapp-checking="{{ checking_since }}"{% endif %}>
+  {% if apps %}
+  {{ counter_strip([
+    {"label": "On the alert list", "value": counts.listed, "variant": "danger"},
+    {"label": "Added in 30 days", "value": counts.recent, "variant": "info"},
+    {"label": "From other organisations", "value": counts.outside, "variant": "neutral"},
+  ], total=app_count, total_label="Apps") }}
+  {% endif %}
+  <p class="mapp-progress" role="status" aria-live="polite" data-mapp-progress></p>
+  <section class="card card--panel" aria-label="Apps">
+    <p class="card__subtitle">
+      Apps and integrations connected to this company's Microsoft 365.
+      {% if connected %}
+      {% if new_apps == "ticket" %}A ticket is opened when one is added.{% elif new_apps == "notify" %}Super admins are notified when one is added.{% else %}Nobody is told when one is added.{% endif %}
+      {% endif %}
+      {% if checked_at %}Last read <span data-utc="{{ checked_at }}">{{ checked_at }}</span>.{% endif %}
+    </p>
+    {% if problem and connected %}<p class="mapp-problem"><span class="status status--warning">Couldn't check</span> {{ problem }}</p>{% endif %}
+    {% if apps %}
+    <div class="table-wrapper">
+      <table class="table table--stack-mobile" id="m365-apps" data-table data-page-size="50" data-table-id="m365-apps" data-table-empty-label="No apps match your search.">
+        <caption class="visually-hidden">Apps connected to this company's Microsoft 365</caption>
+        <thead>
+          <tr>
+            {% for column in columns %}
+            <th scope="col" data-column-key="{{ column.key }}" data-sort="{{ column.sort }}" data-mobile-priority="{{ column.priority }}"{% if column.filter %} data-filter-options="{{ column.filter }}"{% endif %}>{{ column.label }}</th>
+            {% endfor %}
+            {% if can_edit_alert_list %}<th scope="col" class="table__actions" data-column-filter-disabled><span class="visually-hidden">Actions</span></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for app in apps %}
+          <tr>
+            <td data-mobile-title data-label="App" data-column-key="name" data-value="{{ app.name }}">{{ app.name }}{% if app.publisher and app.publisher != app.origin_label %}<span class="table__meta">{{ app.publisher }}</span>{% endif %}</td>
+            <td data-label="App ID" data-column-key="app_id"><code>{{ app.app_id }}</code></td>
+            <td data-label="Made by" data-column-key="origin">{{ app.origin_label }}</td>
+            <td data-label="Status" data-column-key="status" data-value="{{ 'On the alert list' if app.on_alert_list and not app.removed_at else app.status }}">
+              <span class="mapp-status">
+              {% if app.on_alert_list and not app.removed_at %}<span class="status status--danger">On the alert list</span>{% endif %}
+              <span class="status status--{{ app.status_variant }}">{{ app.status }}</span>
+              {% if app.ticket_id %}<a href="/tickets/{{ app.ticket_id }}">Ticket #{{ app.ticket_id }}</a>{% endif %}
+              </span>
+            </td>
+            <td data-label="First seen" data-column-key="first_seen" data-value="{{ app.first_seen_at }}">{% if app.already_there %}<span class="text-muted">At the first check</span>{% else %}<span data-utc="{{ app.first_seen_at }}">{{ app.first_seen_at }}</span>{% endif %}</td>
+            <td data-label="Object ID" data-column-key="object_id"><code>{{ app.object_id }}</code></td>
+            {% if can_edit_alert_list %}<td class="table__actions">{% if app.app_id and not app.on_alert_list %}<a class="button button--ghost button--small" href="/m365/apps/alert-list?add={{ app.app_id | urlencode }}" aria-label="Add {{ app.name }} to the alert list">Add to alert list</a>{% endif %}</td>{% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ table_pager("m365-apps") }}
+    {% elif not connected %}
+    {{ empty_state("Microsoft 365 isn't connected", "Connect this company's Microsoft 365 to see its apps." if is_super_admin else "Your administrator can connect it.") }}
+    {% if is_super_admin %}<p class="mapp-empty-action"><a class="button button--primary" href="/m365">Connect Microsoft 365</a></p>{% endif %}
+    {% elif not problem %}
+    {{ empty_state("The first check hasn't finished", "It starts within about 15 minutes, and learns which apps are already there.") }}
+    {% endif %}
+  </section>
+</div>
+{% if can_edit and connected %}
+<div class="modal" id="m365-app-settings" role="dialog" aria-modal="true" aria-labelledby="m365-app-settings-title" hidden>
+  <form class="modal__panel" method="post" action="/m365/apps/settings">
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="m365-app-settings-title">New app alerts</h2>
+        <p class="text-muted">Choose what happens when an app is added to this company's Microsoft 365.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close new app alerts"></button>
+    </header>
+    <div class="modal__body">
+      <fieldset class="mapp-choices">
+        <legend class="visually-hidden">When an app is added</legend>
+        {% for value, label, help in [
+          ("ticket", "Open a ticket", "One ticket for each new app."),
+          ("notify", "Notify super admins", "A notification, without a ticket."),
+          ("off", "Do nothing", "New apps are still listed on this page."),
+        ] %}
+        <label class="stf-choice-card">
+          <input type="radio" name="new_apps" value="{{ value }}"{% if new_apps == value %} checked{% endif %}>
+          <span class="stf-choice-card__body"><span class="stf-choice-card__title">{{ label }}</span><span class="stf-choice-card__help">{{ help }}</span></span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      <p class="form-help">Apps Microsoft adds by itself, and identities of Azure resources, don't count as new. An app on the alert list always opens a ticket.</p>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save settings</button>
+    </footer>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url('/static/js/tables.js') }}" defer></script>
+<script src="{{ static_url('/static/js/m365_apps.js') }}" defer></script>
+{% endblock %}

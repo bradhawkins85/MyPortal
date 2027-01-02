@@ -86,6 +86,7 @@ MENU_PERMISSIONS: tuple[MenuPermission, ...] = (
     MenuPermission("menu.m365.out_of_office", "Out of Office", "Office 365", "View user mailboxes and manage their automatic reply messages and schedules."),
     MenuPermission("menu.m365.org_chart", "Org Chart", "Office 365", "View the company org chart built from active staff and their managers; write access allows people to be hidden from or shown on the chart."),
     MenuPermission("menu.m365.sign_in_alerts", "Sign-in alerts", "Office 365", "View signs that a Microsoft 365 account may have been taken over; write access allows alerts to be reviewed, checks to be run and alert settings to be changed."),
+    MenuPermission("menu.m365.apps", "Apps", "Office 365", "View the apps connected to the company's Microsoft 365 tenant; write access allows checks to be run and new app alerts to be changed."),
     MenuPermission("menu.m365.group_cleanup", "Group Cleanup", "Office 365", "View groups and distribution lists that still contain disabled accounts or ex-staff; write access allows scanning and removing those members.", admin_only=True),
     MenuPermission("menu.m365.spam_purge", "Spam Search & Purge", "Office 365", "Search for and permanently remove malicious email from Microsoft 365 mailboxes.", admin_only=True),
     MenuPermission("menu.m365.licenses", "Licenses", "Office 365", "View licenses; write access allows license changes.", ("licenses.manage", "licenses.order"), "can_manage_licenses"),

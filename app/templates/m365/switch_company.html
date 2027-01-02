@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{# Shown when a notification's link is about a company that isn't the selected one. #}
+{% set company_name = linked_company.company_name or ("Company #" ~ linked_company.company_id) %}
+{% block title %}{{ title }}{% endblock %}
+{% block header_title %}<span class="header__title-text">{{ title }}</span>{% endblock %}
+{% block content %}
+<section class="card card--panel" aria-labelledby="switch-company-title">
+  <header class="card__header"><div>
+    <h2 class="card__title" id="switch-company-title">{{ subject }} are for {{ company_name }}</h2>
+    <p class="card__subtitle">You have another company selected. Switch to review them.</p>
+  </div></header>
+  <form method="post" action="/switch-company">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="companyId" value="{{ linked_company.company_id }}">
+    <input type="hidden" name="returnUrl" value="{{ page_path }}">
+    <button type="submit" class="button button--primary">Switch to {{ company_name }}</button>
+    <a class="button button--ghost" href="{{ page_path }}">Stay on the selected company</a>
+  </form>
+</section>
+{% endblock %}

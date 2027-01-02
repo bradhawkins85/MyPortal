@@ -1,0 +1,144 @@
+/* Microsoft 365 apps: /m365/apps and /m365/apps/alert-list. */
+
+.mapp-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-roomy);
+}
+
+.mapp-page [hidden],
+.mapp-progress:empty {
+  display: none;
+}
+
+.mapp-page p,
+.mapp-editor__preview p {
+  margin: 0;
+}
+
+.mapp-page .card__subtitle,
+.mapp-page .mapp-problem {
+  margin-bottom: var(--space-gap-base);
+}
+
+.mapp-page code {
+  overflow-wrap: anywhere;
+}
+
+.mapp-page .table__actions {
+  white-space: nowrap;
+}
+
+.mapp-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight);
+}
+
+.mapp-empty-action {
+  text-align: center;
+}
+
+.mapp-muted {
+  font-size: var(--font-size-sm, 0.875rem);
+  color: var(--hf-muted);
+}
+
+.mapp-list,
+.mapp-found {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mapp-entry {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-gap-base);
+  padding: var(--space-gap-roomy) 0;
+}
+
+.mapp-entry + .mapp-entry {
+  border-top: 1px solid var(--hf-line-soft);
+}
+
+.mapp-entry__body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-gap-tight);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mapp-entry__heading,
+.mapp-found li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-gap-tight) var(--space-gap-base);
+}
+
+.mapp-entry__name {
+  margin: 0;
+  font-size: var(--font-size-md, 1rem);
+}
+
+.mapp-value {
+  color: var(--hf-copy);
+}
+
+.mapp-found {
+  display: grid;
+  gap: var(--space-gap-tight);
+  font-size: var(--font-size-sm, 0.875rem);
+  overflow-wrap: anywhere;
+}
+
+.mapp-choices {
+  display: grid;
+  gap: var(--space-gap-base);
+  margin: 0 0 var(--space-gap-base);
+  padding: 0;
+  border: 0;
+}
+
+.mapp-choices--row {
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+}
+
+.mapp-choices--row legend {
+  padding: 0 0 var(--space-gap-tight);
+}
+
+.mapp-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-gap-roomy);
+}
+
+.mapp-editor__main {
+  display: grid;
+  align-content: start;
+  gap: var(--space-gap-base);
+}
+
+.mapp-editor__preview {
+  display: grid;
+  align-content: start;
+  gap: var(--space-gap-base);
+  max-height: 24rem;
+  padding: var(--space-gap-base);
+  overflow-y: auto;
+  border: 1px solid var(--hf-line);
+  border-radius: var(--hf-radius-md);
+  background: var(--hf-bg-sunken);
+}
+
+@media (max-width: 768px) {
+  .mapp-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

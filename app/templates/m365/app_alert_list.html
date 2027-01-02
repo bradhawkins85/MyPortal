@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% from "macros/header.html" import page_header_actions %}
+{% from "macros/tables.html" import empty_state, row_actions_menu %}
+{% set shown = 25 %}
+{% set draft = draft or {} %}
+{% set draft_type = draft.match_type or "app_id" %}
+{% block title %}App alert list{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ static_url('/static/css/m365_apps.css') }}">{% endblock %}
+{% block header_title %}
+  <div class="page-header-bar">
+    <span class="header__title-text">App alert list</span>
+    {% if entries %}
+    <div class="page-header-toolbar">
+      <label class="visually-hidden" for="mapp-entry-search">Find an app or company</label>
+      <input id="mapp-entry-search" type="search" class="form-input page-header-toolbar__search" placeholder="Find an app or company" data-mapp-search />
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}
+{% macro add_button(label) %}<button type="button" class="button button--primary" data-modal-open="mapp-entry-modal" data-modal-action="/m365/apps/alert-list" data-modal-values="{{ {'match_type': 'app_id', 'match_value': '', 'reason': '', 'heading': 'Add an app'} | tojson | forceescape }}" aria-haspopup="dialog" aria-controls="mapp-entry-modal">{{ label }}</button>{% endmacro %}
+{% block header_actions %}
+  {{ add_button("+ Add app") }}
+  {{ page_header_actions([{"label": "Back to apps", "type": "link", "href": "/m365/apps"}]) }}
+{% endblock %}
+{% block content %}
+<div class="mapp-page">
+  <section class="card card--panel" aria-label="Alert list">
+    <p class="card__subtitle">Apps you never want to see, such as ones known to be compromised. MyPortal opens a ticket for every company where one is active, now or later.</p>
+    {% if entries %}
+    <ul class="mapp-list">
+      {% for entry in entries %}
+      {% set title = entry.apps[0].name if entry.match_type == "app_id" and entry.apps else entry.match_value %}
+      <li class="mapp-entry" data-mapp-item>
+        <div class="mapp-entry__body">
+          <div class="mapp-entry__heading">
+            <h2 class="mapp-entry__name">{{ title }}</h2>
+            {% if entry.active_companies %}
+            <span class="status status--danger">Active at {{ entry.active_companies }} compan{{ "y" if entry.active_companies == 1 else "ies" }}</span>
+            {% else %}
+            <span class="status status--success">Not active anywhere</span>
+            {% endif %}
+          </div>
+          <p class="mapp-muted">{{ entry.match_label }} <span class="mapp-value">{{ entry.match_value }}</span>. Added <span data-utc="{{ entry.created_at }}">{{ entry.created_at }}</span>.</p>
+          {% if entry.reason %}<p>{{ entry.reason }}</p>{% endif %}
+          {% if entry.apps %}
+          <ul class="mapp-found">
+            {% for app in entry.apps[:shown] %}
+            <li><strong>{{ app.company }}</strong> <span>{{ app.name }}</span> <span class="status status--{{ 'danger' if app.active else 'neutral' }}">{{ app.status }}</span>{% if app.ticket_id %} <a href="/tickets/{{ app.ticket_id }}">Ticket #{{ app.ticket_id }}</a>{% endif %}</li>
+            {% endfor %}
+            {% set hidden_count = entry.apps | length - shown %}
+            {% if hidden_count > 0 %}<li class="mapp-muted">And {{ hidden_count }} more.</li>{% endif %}
+          </ul>
+          {% endif %}
+        </div>
+        {% call row_actions_menu(title) %}
+          <button type="button" class="sch-more__item" role="menuitem"
+                  data-modal-open="mapp-entry-modal" aria-haspopup="dialog" aria-controls="mapp-entry-modal"
+                  data-modal-action="/m365/apps/alert-list/{{ entry.id }}"
+                  data-modal-values="{{ {'match_type': entry.match_type, 'match_value': entry.match_value, 'reason': entry.reason or '', 'heading': 'Edit alert list entry'} | tojson | forceescape }}">Edit</button>
+          <form method="post" action="/m365/apps/alert-list/{{ entry.id }}/delete" data-confirm="Take {{ title }} off the alert list? Tickets that are already open stay open.">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="sch-more__item sch-more__item--danger" role="menuitem">Remove</button>
+          </form>
+        {% endcall %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="mapp-muted" data-mapp-no-results hidden>Nothing on the list matches your search.</p>
+    {% else %}
+    {{ empty_state("No apps on the alert list", "Add an app by its ID or name. You see which companies have it before you save.") }}
+    <p class="mapp-empty-action">{{ add_button("+ Add your first app") }}</p>
+    {% endif %}
+  </section>
+</div>
+
+<div class="modal" id="mapp-entry-modal" role="dialog" aria-modal="true" aria-labelledby="mapp-entry-title" {% if draft %}data-modal-autoopen {% endif %}hidden>
+  <form class="modal__panel modal__panel--wide" method="post" action="/m365/apps/alert-list{% if draft.id %}/{{ draft.id }}{% endif %}" data-mapp-entry-form>
+    {% include "partials/csrf.html" %}
+    <header class="modal__header">
+      <div>
+        <h2 class="modal__title" id="mapp-entry-title" data-modal-text="heading">{{ "Edit alert list entry" if draft.id else "Add an app" }}</h2>
+        <p class="text-muted">Saving opens a ticket for each company where the app is active, and for any that add it later.</p>
+      </div>
+      <button type="button" class="modal__close" data-modal-close aria-label="Close alert list entry"></button>
+    </header>
+    <div class="modal__body mapp-editor">
+      <div class="mapp-editor__main">
+        {% if error %}<p class="form-error" role="alert" data-mapp-error>{{ error }}</p>{% endif %}
+        <fieldset class="mapp-choices mapp-choices--row">
+          <legend class="form-label">Find the app by</legend>
+          {% for value, label, help in [
+            ("app_id", "App ID", "The same in every tenant, so it finds only this app."),
+            ("name", "Whole name", "Anyone can use the same name."),
+            ("contains", "Part of the name", "At least " ~ min_contains ~ " characters."),
+          ] %}
+          <label class="stf-choice-card">
+            <input type="radio" name="match_type" value="{{ value }}"{% if draft_type == value %} checked{% endif %}>
+            <span class="stf-choice-card__body"><span class="stf-choice-card__title">{{ label }}</span><span class="stf-choice-card__help">{{ help }}</span></span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        <div class="form-field">
+          <label class="form-label" for="mapp-entry-value">App ID or name</label>
+          <input id="mapp-entry-value" name="match_value" class="form-input" maxlength="255" required autocomplete="off" spellcheck="false" value="{{ draft.match_value or '' }}" aria-describedby="mapp-entry-value-help" data-autofocus>
+          <p class="form-help" id="mapp-entry-value-help">An app ID is also called a client ID or application ID. It looks like 1b730954-1685-4b74-9bfd-dac224a7b894.</p>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="mapp-entry-reason">Why it is listed <span class="form-label__optional">optional</span></label>
+          <textarea id="mapp-entry-reason" name="reason" class="form-input" rows="3" maxlength="500" aria-describedby="mapp-entry-reason-help">{{ draft.reason or '' }}</textarea>
+          <p class="form-help" id="mapp-entry-reason-help">Shown in each ticket, such as a link to the security advisory.</p>
+        </div>
+      </div>
+      <aside class="mapp-editor__preview" aria-labelledby="mapp-preview-title">
+        <h3 class="mapp-entry__name" id="mapp-preview-title">Where it is now</h3>
+        <p class="mapp-muted" role="status" aria-live="polite" data-mapp-preview-status>Enter an app ID or name to see which companies have it.</p>
+        <ul class="mapp-found" data-mapp-preview-list></ul>
+      </aside>
+    </div>
+    <footer class="modal__footer">
+      <button type="button" class="button button--ghost" data-modal-close>Cancel</button>
+      <button type="submit" class="button button--primary">Save</button>
+    </footer>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('/static/js/m365_apps.js') }}" defer></script>{% endblock %}

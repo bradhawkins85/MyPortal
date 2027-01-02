@@ -1,0 +1,7 @@
+{
+  "guid": "0315d315-9e61-48b3-9520-1de677976cdf",
+  "occurred_at": "2027-01-02T10:40Z",
+  "change_type": "Feature",
+  "summary": "See the apps connected to each company's Microsoft 365, find them by name or ID, and get a ticket when one is added. An alert list covers every company, so an app known to be compromised opens a ticket wherever it is active.",
+  "content_hash": "07f4d4639c336116f7eec3f776d2f05f78ccc5482eb7ad89a008fe8e646c8470"
+}
