@@ -409,6 +409,9 @@
     </div></header>
     <div class="ce-section__body">
       {% set ef = elog.filters %}
+      {% if elog.agent_too_old %}
+      <div class="alert alert--warning" role="status">This device has RMM agent {{ elog.agent_version }}, which cannot send {{ elog.platform_label }} logs. It needs {{ elog.file_logs_version }} or later. {% if elog.can_publish_agent %}Publish a newer one under <a href="/admin/tray#versions">Tray &gt; Installer versions</a>; devices update within about two hours.{% else %}Ask an administrator to publish a newer RMM agent.{% endif %}</div>
+      {% endif %}
       {% if elog.database.configured and elog.database.connected %}
       <form method="get" action="/assets/{{ asset.id }}#event-logs" class="form" role="search" aria-label="Filter this device's event log entries">
         <div class="form-grid">
@@ -475,7 +478,7 @@
         </tbody>
       </table></div>
       {% else %}
-      <p class="text-muted">{{ "No entries match these filters." if elog.filtered else "This device has not sent any event log entries yet." if elog.is_windows else "This device has not sent any log entries yet. It needs the latest RMM agent, and sends new lines from the moment it starts." }}</p>
+      <p class="text-muted">{{ "No entries match these filters." if elog.filtered else "This device has not sent any event log entries yet." if elog.is_windows else "This device has not sent any log entries yet." }}{% if not elog.filtered and not elog.agent_too_old %}{% if not elog.is_windows %} The RMM agent sends new lines from the moment it starts.{% endif %}{% set kept = elog.max_level or elog.inherited_max_level %}{% if kept and kept < 5 %} Only {{ elog.level_labels[kept] }} is sent; change <em>Levels kept</em> below to collect more.{% endif %}{% endif %}</p>
       {% endif %}
       <form method="post" action="/rmm/event-logs/assets/{{ asset.id }}" class="form">
         {% include "partials/csrf.html" %}

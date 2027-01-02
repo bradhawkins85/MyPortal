@@ -15,6 +15,9 @@
   {% elif not database.connected %}
   <div class="alert alert--error" role="alert">MyPortal cannot reach the event log database, so agents are not sending event logs. It tries again every minute.{% if database.error %} <span class="text-muted">{{ database.error }}</span>{% endif %}</div>
   {% endif %}
+  {% if outdated_devices %}
+  <div class="alert alert--warning" role="status">{{ outdated_devices }} Linux or macOS device{{ " sends" if outdated_devices == 1 else "s send" }} no logs because {{ "its" if outdated_devices == 1 else "their" }} RMM agent is older than {{ file_logs_version }}. {% if can_publish_agent %}Publish a newer one under <a href="/admin/tray#versions">Tray &gt; Installer versions</a>; devices update within about two hours.{% else %}Ask an administrator to publish a newer RMM agent.{% endif %} Affected devices are marked under <a href="#rmm-event-log-company-heading">Logs collected</a>.</div>
+  {% endif %}
 
   <section class="card card--panel" aria-labelledby="rmm-event-log-entries-heading">
     <header class="card__header card__header--stacked"><div>
@@ -153,7 +156,7 @@
           <tbody>
             {% for device in devices if device.asset_id %}
             <tr>
-              <td data-label="Device"><a href="/assets/{{ device.asset_id }}">{{ device.asset_name or device.hostname }}</a>{% if device.platform_label %} <span class="text-muted">{{ device.platform_label }}</span>{% endif %}</td>
+              <td data-label="Device"><a href="/assets/{{ device.asset_id }}">{{ device.asset_name or device.hostname }}</a>{% if device.platform_label %} <span class="text-muted">{{ device.platform_label }}</span>{% endif %}{% if device.agent_too_old %}<br><span class="status status--warning">RMM agent {{ device.agent_version }} is too old</span>{% endif %}</td>
               <td data-label="Extra logs">
                 <form method="post" action="/rmm/event-logs/assets/{{ device.asset_id }}" class="form rmm-event-log__device-form">
                   {% include "partials/csrf.html" %}

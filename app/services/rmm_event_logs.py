@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -44,6 +45,7 @@ from app.core.config import Settings, get_settings
 from app.core.event_log_database import event_log_db
 from app.repositories import rmm_event_logs as repo
 from app.services import rmm_event_log_rules
+from app.services.rmm_agent_deploy import parse_version
 from app.services.rmm_event_log_rules import platform_of
 
 # Collected when EVENT_LOG_DEFAULT_LOGS is empty or holds no valid name.
@@ -70,7 +72,10 @@ _FILE_SETTINGS = {
 }
 
 LEVELS = {1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
-VERBOSE = 5
+WARNING, INFORMATION, VERBOSE = 3, 4, 5
+# The first RMM agent release that sends log files and the journal; older
+# ones on Linux and macOS never ask what to collect.
+FILE_LOGS_AGENT_VERSION = (0, 12, 39)
 # What each least severe level keeps, for the settings forms.
 MAX_LEVEL_CHOICES = (
     (5, "Everything (verbose)"),
@@ -117,7 +122,7 @@ def default_max_level() -> int:
     if level is None:
         if str(raw or "").strip():
             logger.warning("Ignoring invalid EVENT_LOG_MIN_LEVEL {value!r}", value=str(raw)[:40])
-        return VERBOSE
+        return WARNING
     return level
 
 
@@ -296,6 +301,14 @@ async def logs_for(company_id: int | None, asset_id: int | None) -> list[str]:
     """Every log a device collects: the defaults, then its company's and its own extras."""
 
     return (await collection_for(company_id, asset_id))["logs"]
+
+
+def agent_too_old(agent: Mapping[str, Any]) -> bool:
+    """Whether a Linux or macOS agent is from a release before log files were collected."""
+
+    version = parse_version(agent.get("agent_version"))
+    # 0.0.0 is a development build.
+    return bool(platform_of(agent) != "windows" and version and (0, 0, 0) < version < FILE_LOGS_AGENT_VERSION)
 
 
 async def enabled() -> bool:

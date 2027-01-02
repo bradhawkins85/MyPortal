@@ -258,3 +258,49 @@ def test_event_logs_page_shows_files_for_linux_devices():
         can_edit=True, retention_days=30, csrf_token="tok")
     assert "/srv/app.log</textarea>" in html and "/srv/web.log</textarea>" in html and "Security</textarea>" not in html
     assert "<code>0</code>" not in html and "<code>/var/log/syslog</code>" in html
+
+
+@pytest.mark.parametrize("os_name,version,too_old", [
+    ("linux", "0.12.26", True), ("darwin", "v0.12.38", True), ("linux", "0.12.39", False), ("darwin", "0.13.0", False),
+    ("windows", "0.12.26", False), ("linux", None, False), ("linux", "0.0.0-dev", False),
+])
+def test_agents_too_old_to_send_log_files(os_name, version, too_old):
+    assert event_logs.agent_too_old({"os": os_name, "agent_version": version}) is too_old
+
+
+@pytest.mark.anyio
+async def test_asset_page_says_when_the_agent_is_too_old_to_send_logs(sqlite_db, event_db, monkeypatch):
+    await _three_devices(sqlite_db)
+    monkeypatch.setattr(routes.event_log_db, "status",
+                        lambda: {"configured": True, "connected": True, "error": None}, raising=False)
+
+    async def page(version, *, super_admin=True):
+        return _asset_sections(await routes.asset_event_log_context(
+            1, 11, can_edit=True, is_super_admin=super_admin, platform="linux",
+            agent={"os": "linux", "agent_version": version}))
+
+    html = await page("0.12.26")
+    assert "RMM agent 0.12.26" in html and "0.12.39 or later" in html and 'href="/admin/tray' in html
+    html = await page("0.12.26", super_admin=False)
+    assert "0.12.39 or later" in html and "/admin/tray" not in html
+    html = await page("0.12.39")
+    # A healthy device can be quiet: say which lines it sends.
+    assert "0.12.39 or later" not in html and "Warning or worse" in html
+
+
+def test_event_logs_page_names_devices_whose_agent_is_too_old():
+    env = _environment()
+    env.globals["static_url"] = lambda path: path
+
+    def page(**extra):
+        return env.get_template("rmm/event_logs.html").render(
+            company={"name": "Contoso"}, database={"configured": True, "connected": True, "error": None},
+            default_logs=["System"], company_logs=[], entries=[], log_choices=[], level_filters=[], filters={},
+            devices=[{"asset_id": 11, "asset_name": "web<1>", "platform": "linux", "platform_label": "Linux",
+                      "agent_version": "0.12.26", "extra_files": [], "agent_too_old": bool(extra)}],
+            can_edit=True, retention_days=30, csrf_token="tok", **extra)
+
+    html = page(file_logs_version="0.12.39", outdated_devices=1, can_publish_agent=True)
+    assert "1 Linux or macOS device sends no logs" in html and 'href="/admin/tray' in html
+    assert "RMM agent 0.12.26 is too old" in html and "web<1>" not in html
+    assert "too old" not in page()

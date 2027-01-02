@@ -2592,6 +2592,7 @@ async def asset_detail_page(
         rmm_context["event_logs"] = await rmm_event_log_routes.asset_event_log_context(
             company_id, asset_id, can_edit=can_run_scripts, is_super_admin=bool(is_super_admin),
             platform=rmm_event_log_routes.asset_platform(rmm_context.get("agent"), record),
+            agent=rmm_context.get("agent"),
             filters=rmm_event_log_routes.asset_filters(request.query_params),
         )
         from app.features.rmm import check_routes as rmm_check_routes

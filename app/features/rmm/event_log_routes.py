@@ -46,6 +46,7 @@ from app.services import rmm_action_steps
 from app.services import rmm_event_log_rules as event_log_rules
 from app.services import rmm_event_logs as event_logs
 from app.services import tags as tags_service
+from app.services.rmm_agent_deploy import version_label
 
 from .routes import _assets_routes, _context, _serialise, get_current_rmm_agent
 
@@ -108,6 +109,15 @@ def _level_context(company_level: int | None) -> dict[str, Any]:
         "company_max_level": company_level,
         "level_labels": dict(event_logs.MAX_LEVEL_CHOICES),
         "inherited_max_level": company_level or default_level,
+    }
+
+
+def _agent_version_context(is_super_admin: bool) -> dict[str, Any]:
+    """The RMM agent Linux and macOS logs need, and whether the user can publish it."""
+
+    return {
+        "file_logs_version": version_label(event_logs.FILE_LOGS_AGENT_VERSION),
+        "can_publish_agent": is_super_admin,
     }
 
 
@@ -177,9 +187,10 @@ def rule_summary(rule: dict[str, Any]) -> dict[str, Any]:
 
 async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: bool, is_super_admin: bool,
                                   filters: dict[str, Any] | None = None,
-                                  platform: str = "windows") -> dict[str, Any]:
+                                  platform: str = "windows",
+                                  agent: dict[str, Any] | None = None) -> dict[str, Any]:
     """The asset page's Event logs and Event log automations sections, with the
-    logs and rules for the asset's own system."""
+    logs and rules for the asset's own system. ``agent`` is its RMM agent."""
 
     database = event_log_db.status()
     filters = filters or asset_filters({})
@@ -196,8 +207,8 @@ async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: b
     listed = [rule for rule in await rules_repo.list_rules_for_device(company_id, asset_id)
               if event_log_rules.covers(rule, platform)]
     if listed:
-        agent = await rmm_repo.get_asset_agent(asset_id)
-        listed = await outcomes.for_device(outcomes.EVENT_LOG_RULE, listed, company_id, int(agent["id"]) if agent else None)
+        owner = await rmm_repo.get_asset_agent(asset_id)
+        listed = await outcomes.for_device(outcomes.EVENT_LOG_RULE, listed, company_id, int(owner["id"]) if owner else None)
     rules = [
         {**rule_summary(rule), "can_edit": can_edit and event_log_rules.can_edit(
             rule, company_id=company_id, is_super_admin=is_super_admin)}
@@ -222,6 +233,9 @@ async def asset_event_log_context(company_id: int, asset_id: int, *, can_edit: b
         "extra_logs": extra_logs,
         "rules": rules,
         "can_edit": can_edit,
+        "agent_too_old": bool(agent and event_logs.agent_too_old(agent)),
+        "agent_version": (agent or {}).get("agent_version"),
+        **_agent_version_context(is_super_admin),
         **_level_context(company_settings["max_level"]),
         "max_level": asset_settings["max_level"],
         "filters": {**filters, "date_from": filters["date_from"].isoformat() if filters["date_from"] else "",
@@ -267,6 +281,7 @@ async def event_logs_page(
             **_serialise(agent),
             "platform": event_log_rules.platform_of(agent),
             "platform_label": event_log_rules.PLATFORMS[event_log_rules.platform_of(agent)],
+            "agent_too_old": event_logs.agent_too_old(agent),
             "extra_logs": asset_settings.get(int(agent["asset_id"]), {}).get("extra_logs", [])
             if agent.get("asset_id") else [],
             "extra_files": asset_settings.get(int(agent["asset_id"]), {}).get("extra_files", [])
@@ -302,6 +317,8 @@ async def event_logs_page(
                 event_log_rules.PLATFORMS[name]: event_logs.default_logs(name) for name in ("linux", "darwin")
             },
             "devices": devices,
+            "outdated_devices": sum(device["agent_too_old"] for device in devices),
+            **_agent_version_context(bool(user.get("is_super_admin"))),
             "log_choices": log_choices,
             "level_filters": LEVEL_FILTERS,
             "entries": entries,

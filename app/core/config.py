@@ -269,7 +269,7 @@ class Settings(BaseSettings):
         description="Days of RMM event log entries to keep. 0 keeps them forever.",
     )
     event_log_min_level: str = Field(
-        default="verbose",
+        default="warning",
         validation_alias="EVENT_LOG_MIN_LEVEL",
         description=(
             "Least severe event level RMM agents send: critical, error, warning, "

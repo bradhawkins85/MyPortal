@@ -1,0 +1,7 @@
+{
+  "guid": "23bdc954-1348-42f8-b6b1-ef90a294f771",
+  "occurred_at": "2027-01-02T02:24Z",
+  "change_type": "Improvement",
+  "summary": "Event logs keep only warnings and worse unless you choose otherwise, and devices whose RMM agent is too old to send Linux or macOS logs are pointed out",
+  "content_hash": "b359a8e36c00e5edb77eb28d59354d47710bbdce0ce190a1563bd5126add9714"
+}

@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
 from app.core import event_log_database
+from app.core.config import Settings
 from app.core.event_log_database import EventLogDatabase
 from app.repositories import rmm_event_logs as event_log_repo
 from app.services import rmm_event_logs as event_logs
@@ -18,6 +20,8 @@ async def event_db(monkeypatch):
     database = EventLogDatabase(sqlite_path=":memory:")
     monkeypatch.setattr(event_log_repo, "event_log_db", database)
     monkeypatch.setattr(event_logs, "event_log_db", database)
+    # These tests store events of every level; the default is tested on its own.
+    monkeypatch.setattr(event_logs.get_settings(), "event_log_min_level", "verbose")
     yield database
     await database.disconnect()
 
@@ -288,13 +292,28 @@ def test_least_severe_levels_are_read_from_names_or_numbers(monkeypatch):
     assert [event_logs.parse_max_level(value) for value in ("3", " Warning ", "info", "verbose", "", None, "7", "loud")] == [
         3, 3, 4, 5, None, None, None, None]
     settings = event_logs.get_settings()
-    assert event_logs.default_max_level() == 5  # everything unless EVENT_LOG_MIN_LEVEL says
+    assert event_logs.default_max_level() == 3  # warning or worse unless EVENT_LOG_MIN_LEVEL says
     monkeypatch.setattr(settings, "event_log_min_level", "error")
     assert event_logs.default_max_level() == 2
-    monkeypatch.setattr(settings, "event_log_min_level", "nonsense")
+    monkeypatch.setattr(settings, "event_log_min_level", "verbose")
     assert event_logs.default_max_level() == 5
+    for unset in ("", "nonsense"):
+        monkeypatch.setattr(settings, "event_log_min_level", unset)
+        assert event_logs.default_max_level() == 3
+    example = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
+    assert "\nEVENT_LOG_MIN_LEVEL=warning\n" in example
     assert event_logs.keeps_level(0, 1) and event_logs.keeps_level(1, 1) and not event_logs.keeps_level(2, 1)
     assert event_logs.keeps_level(200, 5) and not event_logs.keeps_level(5, 4)
+
+
+@pytest.mark.anyio
+async def test_only_warnings_and_worse_are_kept_by_default(sqlite_db, event_db, monkeypatch):
+    monkeypatch.setattr(event_logs.get_settings(), "event_log_min_level",
+                        Settings.model_fields["event_log_min_level"].default)
+    _result, agent = await _enrol(sqlite_db)
+    assert (await event_logs.agent_config(agent))["max_level"] == 3
+    result = await event_logs.ingest(agent, [_entry(number, level=number, event_id=number) for number in range(6)])
+    assert (result["stored"], result["below_level"]) == (4, 2)  # level 0 is "log always"
 
 
 @pytest.mark.anyio
