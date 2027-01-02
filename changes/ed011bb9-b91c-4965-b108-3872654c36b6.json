@@ -1,0 +1,7 @@
+{
+  "guid": "ed011bb9-b91c-4965-b108-3872654c36b6",
+  "occurred_at": "2027-01-02T10:43Z",
+  "change_type": "Feature",
+  "summary": "Synology NAS checks: have a device on the same network watch a Synology NAS over SNMP and raise a ticket when a volume runs low on space, a drive, RAID, fan or power supply fails, it runs hot or a DSM update is available. Network devices offers the check on each Synology a scanner has found. Needs the updated RMM agent.",
+  "content_hash": "4519c9e4b181908842086735fe8019ba1d4cadfa0c7f52c7afc9d2150b56ecdb"
+}

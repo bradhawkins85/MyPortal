@@ -35,6 +35,10 @@ How each type is checked:
   rules, so a whole company's agents do not poll the same switch. Community
   strings and v3 passwords are stored encrypted (:func:`snmp_secrets`) and are
   only decrypted into the agent's config.
+* **Synology NAS** checks are polled the same way, but the agent walks the
+  NAS's volume, drive and system tables and :mod:`app.services.rmm_synology`
+  judges them. Each result names the checks it was read for
+  (:func:`_synology_item`). Each volume keeps its own status, like a drive.
 * **Script** checks queue a Gitea script on the device every
   ``interval_minutes`` and compare its exit code or output with what is
   expected when it finishes (:func:`run_due_script_checks`, :func:`run_finished`).
@@ -83,7 +87,7 @@ from app.repositories import rmm_stats as stats_repo
 from app.repositories import rmm_targeting as targeting_repo
 from app.security.encryption import decrypt_secret, encrypt_secret
 from app.services import rmm_action_steps, rmm_actions, rmm_automation, rmm_commands, rmm_scripts, rmm_targeting
-from app.services import rmm_disk_trend, rmm_proxmox
+from app.services import rmm_disk_trend, rmm_proxmox, rmm_synology
 from app.services.rmm_disk_trend import normalise_drive
 from app.services.rmm_scripts import RunRequestError
 from app.services.rmm_stats import sample_time as _sample_time
@@ -101,13 +105,14 @@ CHECK_TYPES = {
     "program": "Program check",
     "proxmox": "Proxmox VE",
     "snmp": "SNMP",
+    "synology": "Synology NAS",
     "disk_health": "Disk health",
     "certificate": "Certificate expiry",
     "script": "Script result",
     "offline": "Agent offline",
 }
 AGENT_TYPES = ("disk", "ping", "cpu", "memory", "service", "network", "file", "process", "program", "proxmox", "snmp",
-               "disk_health", "certificate")
+               "synology", "disk_health", "certificate")
 STATS_TYPES = ("disk", "ping", "cpu", "memory", "network")
 ACTIONS = {
     "none": "Show the result only",
@@ -137,6 +142,9 @@ MAX_PROCESSES = 50
 MAX_PROGRAMS = 50
 PROGRAM_STATES = {"installed": "Installed", "missing": "Not installed"}
 MAX_SNMP = 50
+MAX_SNMP_WALKS = 20
+# Types that poll another device over SNMP, with the same connection settings and secrets.
+SNMP_TYPES = ("snmp", "synology")
 SNMP_VERSIONS = {"v2c": "SNMP v2c", "v1": "SNMP v1", "v3": "SNMP v3"}
 SNMP_SECURITY_LEVELS = {"authPriv": "Authentication and encryption", "authNoPriv": "Authentication only",
                         "noAuthNoPriv": "No authentication"}
@@ -178,6 +186,8 @@ SNMP_PRESETS: dict[str, dict[str, str]] = {
     "custom": {"label": "Another OID", "oid": "", "condition": "above", "value": ""},
 }
 SNMP_SECRET_FIELDS = ("snmp_community", "snmp_auth_password", "snmp_priv_password")
+SNMP_CONNECTION_FIELDS = ("snmp_host", "snmp_port", "snmp_version", "snmp_username", "snmp_security_level",
+                          "snmp_auth_protocol", "snmp_priv_protocol", *SNMP_SECRET_FIELDS)
 _OID = re.compile(r"^\.?(?:\d{1,10})(?:\.\d{1,10}){1,127}$")
 _SNMP_USER = re.compile(r"^[^\x00-\x1f]{1,64}$")
 VERSION_OPERATORS = {"none": "Any version", "eq": "Equals", "ne": "Does not equal",
@@ -218,6 +228,7 @@ RESULT_EXAMPLES = {
     "process": ("Not running", "Running", "Could not list processes"),
     "program": ("Not installed", "Installed", "Version mismatch", "Unknown"),
     "proxmox": rmm_proxmox.RESULT_EXAMPLES,
+    "synology": rmm_synology.RESULT_EXAMPLES,
     "disk_health": ("SMART predicts failure", "wear", "reallocated", "Unknown"),
     "certificate": ("expired", "expires in", "Could not check it", "No matching certificate"),
     "script": ("Exit code 1", "The script timed out"),
@@ -302,6 +313,11 @@ def override_key(check: Mapping[str, Any]) -> tuple[str, str]:
         # Each OID on a network device is its own thing.
         settings = check.get("settings") or {}
         target = f"{normalise_oid(settings.get('oid'))}@{target}:{_snmp_port(settings)}"
+    elif kind == "synology":
+        # Each condition, and each named volume, on a NAS is its own thing.
+        settings = check.get("settings") or {}
+        volume = rmm_synology.volume_name(settings.get("volume")) if settings.get("condition") == "space" else ""
+        target = f"{settings.get('condition')}:{volume.casefold()}@{target}:{_snmp_port(settings)}"
     return kind, target
 
 
@@ -417,6 +433,14 @@ async def checks_for_agent(agent: Mapping[str, Any], *, with_secrets: bool = Fal
 # --------------------------------------------------------------------------- #
 
 
+def describe_drive(check: Mapping[str, Any], drive: str) -> str:
+    """When the check fails for one of its :func:`drive_results`, in words."""
+
+    if check.get("check_type") == "synology":
+        return describe({**check, "settings": {**(check.get("settings") or {}), "volume": drive}})
+    return describe({**check, "target": drive})
+
+
 def describe(check: Mapping[str, Any]) -> str:
     """When the check fails, in words."""
 
@@ -473,6 +497,8 @@ def describe(check: Mapping[str, Any]) -> str:
             return f"{where} does not answer SNMP for {normalise_oid(settings.get('oid'))}{lasting}"
         return (f"SNMP {normalise_oid(settings.get('oid'))} on {where} "
                 f"{SNMP_CONDITIONS.get(condition, condition)} {settings.get('value') or ''}".rstrip() + lasting)
+    if kind == "synology":
+        return rmm_synology.describe(target, settings) + lasting
     if kind == "network":
         where = f"{target}" if target else "All interfaces"
         return (f"{where}: data {NETWORK_DIRECTIONS.get(settings.get('direction'), 'received and sent')} "
@@ -699,6 +725,25 @@ def parse_settings(check_type: str, form: Mapping[str, Any]) -> tuple[str, dict[
                                              MIN_SCRIPT_INTERVAL, MAX_SCRIPT_INTERVAL)}
     elif check_type == "snmp":
         target, settings = _parse_snmp(form, errors)
+    elif check_type == "synology":
+        target, connection = _parse_snmp_connection(form, errors)
+        if connection["version"] in SNMP_VERSIONS and connection["version"] not in rmm_synology.SNMP_VERSIONS:
+            errors["snmp_version"] = "Choose SNMP v2c or v3. Synology volume sizes can't be read with v1."
+        condition = str(form.get("synology_condition") or "space")
+        if condition not in rmm_synology.CONDITIONS:
+            errors["synology_condition"] = "Choose what to watch on the NAS."
+        settings = {**connection, "condition": condition}
+        if condition == "space":
+            volume = rmm_synology.volume_name(form.get("synology_volume"))
+            if len(volume) > 128 or re.search(r"[\x00-\x1f]", volume):
+                errors["synology_volume"] = "Keep the volume's name to 128 characters on one line."
+            metric = str(form.get("synology_metric") or "free_percent")
+            if metric not in rmm_synology.METRICS:
+                errors["synology_metric"] = "Choose percent or GB."
+            settings.update(volume=volume, metric=metric, threshold=threshold(
+                "synology_threshold", high=100 if metric == "free_percent" else None, label="the free space"))
+        elif condition == "temperature":
+            settings["max_temperature_c"] = threshold("synology_temperature", low=1, high=150, label="a temperature in °C")
     elif check_type == "disk_health":
         target = str(form.get("disk_health_disk") or "").strip()
         if len(target) > 128 or re.search(r"[\x00-\x1f]", target):
@@ -746,38 +791,19 @@ def _snmp_port(settings: Mapping[str, Any]) -> int:
     return _int(settings.get("port"), 161, 1, 65535)
 
 
-def _parse_snmp(form: Mapping[str, Any], errors: dict[str, str]) -> tuple[str, dict[str, Any]]:
-    """The SNMP fields other than its secrets (:func:`snmp_secrets`)."""
+def _parse_snmp_connection(form: Mapping[str, Any], errors: dict[str, str]) -> tuple[str, dict[str, Any]]:
+    """The device and how to sign in to it, other than its secrets (:func:`snmp_secrets`)."""
 
     target = str(form.get("snmp_host") or "").strip()
     if not _HOST.match(target) or ".." in target:
         errors["snmp_host"] = "Enter the network device's host name or IP address."
-    preset = str(form.get("snmp_preset") or "custom")
-    if preset not in SNMP_PRESETS:
-        preset = "custom"
-    oid = normalise_oid(form.get("snmp_oid"))
-    if not _OID.match(oid):
-        errors["snmp_oid"] = "Enter a numeric OID such as 1.3.6.1.2.1.1.3.0."
     version = str(form.get("snmp_version") or "v2c")
     if version not in SNMP_VERSIONS:
         errors["snmp_version"] = "Choose SNMP v1, v2c or v3."
-    condition = str(form.get("snmp_condition") or "responds")
-    if condition not in SNMP_CONDITIONS:
-        errors["snmp_condition"] = "Choose when the check fails."
-    value = str(form.get("snmp_value") or "").strip()[:255]
-    if condition in ("above", "below") and _number(value) is None:
-        errors["snmp_value"] = "Enter a number to compare the value with."
-    elif condition in ("equals", "not_equals", "contains", "not_contains") and not value:
-        errors["snmp_value"] = "Enter the value to compare with."
-    if condition == "responds":
-        value = ""
     port_text = str(form.get("snmp_port") or "161").strip()
     if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
         errors["snmp_port"] = "Enter a port from 1 to 65535 (SNMP uses 161)."
-    settings: dict[str, Any] = {
-        "preset": preset, "oid": oid, "version": version, "condition": condition, "value": value,
-        "port": int(port_text) if port_text.isdigit() else 161,
-    }
+    settings: dict[str, Any] = {"version": version, "port": int(port_text) if port_text.isdigit() else 161}
     if version == "v3":
         username = str(form.get("snmp_username") or "").strip()
         if not _SNMP_USER.match(username):
@@ -793,6 +819,29 @@ def _parse_snmp(form: Mapping[str, Any], errors: dict[str, str]) -> tuple[str, d
             errors["snmp_priv_protocol"] = "Choose the encryption protocol."
         settings.update(username=username, security_level=level, auth_protocol=auth, priv_protocol=priv)
     return target, settings
+
+
+def _parse_snmp(form: Mapping[str, Any], errors: dict[str, str]) -> tuple[str, dict[str, Any]]:
+    """An SNMP check's fields other than its secrets (:func:`snmp_secrets`)."""
+
+    target, connection = _parse_snmp_connection(form, errors)
+    preset = str(form.get("snmp_preset") or "custom")
+    if preset not in SNMP_PRESETS:
+        preset = "custom"
+    oid = normalise_oid(form.get("snmp_oid"))
+    if not _OID.match(oid):
+        errors["snmp_oid"] = "Enter a numeric OID such as 1.3.6.1.2.1.1.3.0."
+    condition = str(form.get("snmp_condition") or "responds")
+    if condition not in SNMP_CONDITIONS:
+        errors["snmp_condition"] = "Choose when the check fails."
+    value = str(form.get("snmp_value") or "").strip()[:255]
+    if condition in ("above", "below") and _number(value) is None:
+        errors["snmp_value"] = "Enter a number to compare the value with."
+    elif condition in ("equals", "not_equals", "contains", "not_contains") and not value:
+        errors["snmp_value"] = "Enter the value to compare with."
+    if condition == "responds":
+        value = ""
+    return target, {**connection, "preset": preset, "oid": oid, "condition": condition, "value": value}
 
 
 def _stored_snmp_secrets(settings: Mapping[str, Any] | None) -> dict[str, str]:
@@ -812,7 +861,7 @@ def snmp_secrets(settings: Mapping[str, Any], form: Mapping[str, Any], existing:
     """Encrypt the SNMP community or v3 passwords. A blank field keeps the saved
     value when the check is edited, so secrets are never sent back to the browser."""
 
-    saved = _stored_snmp_secrets((existing or {}).get("settings") if (existing or {}).get("check_type") == "snmp" else None)
+    saved = _stored_snmp_secrets((existing or {}).get("settings") if (existing or {}).get("check_type") in SNMP_TYPES else None)
     secrets: dict[str, str] = {}
     for field in SNMP_SECRET_FIELDS:
         typed = str(form.get(field) or "")
@@ -839,23 +888,44 @@ def snmp_secrets(settings: Mapping[str, Any], form: Mapping[str, Any], existing:
 
 
 def snmp_secret_status(check: Mapping[str, Any]) -> dict[str, bool]:
-    """Which secrets a saved SNMP check holds, for "saved, leave blank to keep" hints."""
+    """Which secrets a saved SNMP or Synology NAS check holds, for "saved, leave blank to keep" hints."""
 
-    if check.get("check_type") != "snmp":
+    if check.get("check_type") not in SNMP_TYPES:
         return {}
     saved = _stored_snmp_secrets(check.get("settings"))
     return {field: bool(saved.get(field)) for field in SNMP_SECRET_FIELDS}
 
 
-def _snmp_target(check: Mapping[str, Any]) -> dict[str, Any] | None:
-    settings = check.get("settings") or {}
-    oid = normalise_oid(settings.get("oid"))
-    if not oid:
+async def _copied_snmp_details(check_id: Any, *, company_id: int, is_super_admin: bool) -> dict[str, str] | None:
+    """Another check's SNMP details as form fields, or None when the user can't edit that check.
+
+    The address comes with them, so that a saved password is only ever sent to
+    the device it was saved for."""
+
+    try:
+        source = await repo.get_check(int(str(check_id)), with_secrets=True)
+    except ValueError:
         return None
+    if (not source or source.get("check_type") not in SNMP_TYPES
+            or not can_edit(source, company_id=company_id, is_super_admin=is_super_admin)):
+        return None
+    settings = source.get("settings") or {}
+    return {
+        "snmp_host": str(source.get("target") or ""), "snmp_port": str(_snmp_port(settings)),
+        **{f"snmp_{field}": str(settings.get(field) or "")
+           for field in ("version", "username", "security_level", "auth_protocol", "priv_protocol")},
+        **{field: "" for field in SNMP_SECRET_FIELDS}, **_stored_snmp_secrets(settings),
+    }
+
+
+def _snmp_connection(check: Mapping[str, Any]) -> dict[str, Any]:
+    """The device and its sign-in, decrypted for the agent's config."""
+
+    settings = check.get("settings") or {}
     secrets = _stored_snmp_secrets(settings)
     target: dict[str, Any] = {
         "host": str(check.get("target") or ""), "port": _snmp_port(settings),
-        "version": settings.get("version") or "v2c", "oids": [oid],
+        "version": settings.get("version") or "v2c",
     }
     if target["version"] == "v3":
         target.update(
@@ -866,6 +936,23 @@ def _snmp_target(check: Mapping[str, Any]) -> dict[str, Any] | None:
     else:
         target["community"] = secrets.get("snmp_community", "")
     return target
+
+
+def _snmp_target(check: Mapping[str, Any]) -> dict[str, Any] | None:
+    oid = normalise_oid((check.get("settings") or {}).get("oid"))
+    return {**_snmp_connection(check), "oids": [oid]} if oid else None
+
+
+def _synology_item(check: Mapping[str, Any], report: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What the agent read from the NAS for this check.
+
+    Matched by the check as well as the address: checks with different sign-ins
+    for one NAS each have their own result."""
+
+    host, port = str(check.get("target") or "").casefold(), _snmp_port(check.get("settings") or {})
+    return next((item for item in report.get("snmp_walks") or []
+                 if int(check["id"]) in (item.get("checks") or [])
+                 and str(item.get("host") or "").casefold() == host and int(item.get("port") or 161) == port), None)
 
 
 def _snmp_result(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool, str] | None:
@@ -949,13 +1036,26 @@ async def save_check(
         errors["check_type"] = "Choose what to check."
         target, settings, duration = "", {}, 0
     else:
-        target, settings, duration, type_errors = parse_settings(check_type, form)
-        errors.update(type_errors)
-        if check_type == "snmp":
+        details: Mapping[str, Any] = form
+        copying = check_type in SNMP_TYPES and bool(str(form.get("snmp_same_as") or "").strip())
+        copied = (await _copied_snmp_details(form.get("snmp_same_as"), company_id=company_id, is_super_admin=is_super_admin)
+                  if copying else None)
+        if copied:
+            details = {**{key: form.get(key) for key in form}, **copied}
+        target, settings, duration, type_errors = parse_settings(check_type, details)
+        if check_type in SNMP_TYPES:
             if asset_id is None and target_rules is None and "asset_id" not in errors:
-                errors["scope"] = ("SNMP checks are polled by a device on the same network: add the check to "
+                errors["scope"] = (f"{CHECK_TYPES[check_type]} checks are polled by a device on the same network: add the check to "
                                    "that device, or use advanced rules to choose the devices that poll it.")
-            settings["secret_encrypted"] = snmp_secrets(settings, form, existing, errors)
+            settings["secret_encrypted"] = snmp_secrets(settings, details, None if copied else existing, type_errors)
+        if copying:
+            # The fields these belong to are hidden while details are copied.
+            hidden = [type_errors.pop(field) for field in SNMP_CONNECTION_FIELDS if field in type_errors]
+            if copied is None:
+                type_errors["snmp_same_as"] = "Choose one of the listed checks, or enter the SNMP details."
+            elif hidden:
+                type_errors["snmp_same_as"] = f"That check's SNMP details can't be used here. {hidden[0]}"
+        errors.update(type_errors)
     legacy_action = str(form.get("action") or "none")
     if not rmm_action_steps.form_list(form, "action_key") and legacy_action not in ACTIONS:
         errors["action"] = "Choose what happens when the check fails."
@@ -1268,7 +1368,7 @@ async def record_result(check: Mapping[str, Any], agent: Mapping[str, Any], prob
                         drives: Iterable[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Store one result for a device and act when the check starts (or keeps) failing.
 
-    ``drives`` are a disk space check's :func:`drive_results`, kept for display."""
+    ``drives`` are the check's :func:`drive_results`, kept for display."""
 
     now = now or _utcnow()
     check_id, agent_id = int(check["id"]), int(agent["id"])
@@ -1357,6 +1457,7 @@ def agent_config_for(checks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     programs: dict[str, str] = {}
     services: dict[str, dict[str, str]] = {}
     snmp: dict[tuple[Any, ...], dict[str, Any]] = {}
+    walks: dict[tuple[Any, ...], dict[str, Any]] = {}
     certificates: dict[tuple[str, str], dict[str, str]] = {}
     oid_count = 0
     for check in checks:
@@ -1375,6 +1476,15 @@ def agent_config_for(checks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 if polled["oids"][0] not in current["oids"]:
                     current["oids"].append(polled["oids"][0])
                     oid_count += 1
+            continue
+        if check["check_type"] == "synology":
+            connection = _snmp_connection(check)
+            key = tuple(sorted((name, str(value)) for name, value in connection.items()))
+            if key in walks or len(walks) < MAX_SNMP_WALKS:
+                current = walks.setdefault(key, {**connection, "checks": [], "roots": []})
+                current["checks"].append(int(check["id"]))
+                current["roots"] += [root for root in rmm_synology.roots(str((check.get("settings") or {}).get("condition")))
+                                     if root not in current["roots"]]
             continue
         if check["check_type"] == "ping" and check["target"] not in pings and len(pings) < MAX_PINGS:
             pings.append(check["target"])
@@ -1408,6 +1518,8 @@ def agent_config_for(checks: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "programs": list(programs.values()),
         "proxmox": "proxmox" in kinds,
         "snmp": list(snmp.values()),
+        # Older agents ignore this, which leaves the checks waiting for measurements.
+        "snmp_walks": list(walks.values()),
         "disk_health": "disk_health" in kinds,
         "certificates": list(certificates.values()),
     }
@@ -1554,10 +1666,14 @@ def _drives_checked(target: str, items: Iterable[Mapping[str, Any]], field: str)
 
 
 def drive_results(check: Mapping[str, Any], report: Mapping[str, Any]) -> list[dict[str, Any]] | None:
-    """Each drive's own result for a disk space check; None for other checks.
+    """Each drive's own result for a disk space check, or each volume's for a
+    Synology NAS's; None for other checks.
 
     ``value`` orders the drives, lowest first: free space, or days until full."""
 
+    if check["check_type"] == "synology" and (check.get("settings") or {}).get("condition") == "space":
+        item = _synology_item(check, report)
+        return rmm_synology.volume_results(check["settings"], item) if item else []
     if check["check_type"] != "disk":
         return None
     settings = check.get("settings") or {}
@@ -1623,6 +1739,8 @@ def evaluate(check: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[bool,
         return _disk_result(target, settings, report, drive_results(check, report) or [])
     if kind == "snmp":
         return _snmp_result(check, report)
+    if kind == "synology":
+        return rmm_synology.evaluate(target, settings, _synology_item(check, report))
     if kind == "disk_health":
         return _disk_health_result(target, settings, report.get("disk_health"))
     if kind == "certificate":

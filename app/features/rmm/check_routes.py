@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from loguru import logger
 
+from app.repositories import network_devices as network_devices_repo
 from app.repositories import rmm as rmm_repo
 from app.repositories import rmm_checks as checks_repo
 from app.repositories import rmm_automation as automation_repo
@@ -43,6 +44,7 @@ from app.services import audit as audit_service
 from app.services import rmm_action_steps, rmm_checks, rmm_proxmox
 from app.services import rmm_scripts
 from app.services import rmm_stats
+from app.services import rmm_synology
 from app.services import rmm_targeting
 
 from .routes import _assets_routes, _context, _serialise, get_current_rmm_agent
@@ -66,13 +68,17 @@ FORM_DEFAULTS: dict[str, Any] = {
     "snmp_host": "", "snmp_port": "161", "snmp_version": "v2c", "snmp_preset": "uptime",
     "snmp_oid": rmm_checks.SNMP_PRESETS["uptime"]["oid"], "snmp_condition": "responds", "snmp_value": "",
     "snmp_username": "", "snmp_security_level": "authPriv", "snmp_auth_protocol": "SHA", "snmp_priv_protocol": "AES",
+    "snmp_same_as": "",
+    "synology_condition": "space", "synology_volume": "", "synology_metric": "free_percent",
+    "synology_threshold": rmm_checks._round(rmm_synology.DEFAULT_SPACE_PERCENT),
+    "synology_temperature": rmm_checks._round(rmm_synology.DEFAULT_TEMPERATURE),
     "disk_health_disk": "", "disk_health_wear": str(rmm_checks.DEFAULT_DISK_WEAR), "disk_health_temperature": "",
     "disk_health_bad_sectors": True,
     "certificate_source": "endpoint", "certificate_target": "",
     "certificate_days": str(rmm_checks.DEFAULT_CERTIFICATE_DAYS),
     "script_expect": "exit_code", "script_value": "0", "script_interval": str(rmm_checks.DEFAULT_SCRIPT_INTERVAL),
 }
-DEFAULT_DURATIONS = {"cpu": 30, "memory": 15, "network": 15, "offline": 30}
+DEFAULT_DURATIONS = {"cpu": 30, "memory": 15, "network": 15, "offline": 30, "synology": 5}
 
 
 def check_summary(check: dict[str, Any], *, counts: dict[str, int] | None = None) -> dict[str, Any]:
@@ -146,11 +152,23 @@ def form_values(check: dict[str, Any]) -> dict[str, Any]:
         values.update(network_interface=target, network_direction=settings.get("direction"),
                       network_operator=settings.get("operator"),
                       network_threshold=rmm_checks._round(float(settings.get("threshold_mbps") or 0)))
-    elif kind == "snmp":
+    elif kind in rmm_checks.SNMP_TYPES:
+        if kind == "snmp":
+            values.update(
+                snmp_preset=settings.get("preset") or "custom", snmp_oid=settings.get("oid") or "",
+                snmp_condition=settings.get("condition") or "responds", snmp_value=settings.get("value") or "",
+            )
+        else:
+            volume = settings.get("volume") or "*"
+            values.update(synology_condition=settings.get("condition") or "space",
+                          synology_volume="" if volume == "*" else volume)
+            if settings.get("condition") == "space":
+                values.update(synology_metric=settings.get("metric") or "free_percent",
+                              synology_threshold=rmm_checks._round(float(settings.get("threshold") or 0)))
+            if settings.get("max_temperature_c"):
+                values.update(synology_temperature=rmm_checks._round(float(settings["max_temperature_c"])))
         values.update(
             snmp_host=target, snmp_port=str(settings.get("port") or 161), snmp_version=settings.get("version") or "v2c",
-            snmp_preset=settings.get("preset") or "custom", snmp_oid=settings.get("oid") or "",
-            snmp_condition=settings.get("condition") or "responds", snmp_value=settings.get("value") or "",
             snmp_username=settings.get("username") or "", snmp_security_level=settings.get("security_level") or "authPriv",
             snmp_auth_protocol=settings.get("auth_protocol") or "SHA", snmp_priv_protocol=settings.get("priv_protocol") or "AES",
         )
@@ -178,6 +196,35 @@ def form_values(check: dict[str, Any]) -> dict[str, Any]:
         "is_enabled": bool(check.get("is_enabled")),
         "action_results": "\n".join(rmm_checks.action_results(check)), **values,
     }
+
+
+async def discovered_nas(request: Request, user: dict[str, Any], company_id: int,
+                         checks: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Synology NAS devices the network scanner found, for filling in a check.
+
+    ``asset_id`` is the device that found the NAS, when its RMM agent can poll
+    it. Empty for people who can't see network devices."""
+
+    main_module = _assets_routes()._main()
+    if not user.get("is_super_admin"):
+        membership = await main_module._get_effective_company_membership(request, int(user["id"]), company_id)
+        if not main_module._membership_menu_can(user, membership, "menu.network_devices"):
+            return []
+    found = [device for device in await network_devices_repo.list_for_company(company_id) if rmm_synology.is_synology(device)]
+    if not found:
+        return []
+    with_agent = {agent["asset_id"] for agent in await rmm_repo.list_company_agents(company_id) if agent.get("asset_id")}
+    watched = {str(check.get("target") or "").casefold() for check in checks or [] if check.get("check_type") == "synology"}
+    rows = []
+    for device in found:
+        host = str(device["ip_address"])
+        scanner = device.get("scanner_asset_name") or device.get("scanner_hostname")
+        label = f"{device['hostname']} ({host})" if device.get("hostname") else host
+        label += f", seen by {scanner}" if scanner else ""
+        label += ", already has a check" if host.casefold() in watched else ""
+        rows.append({"id": int(device["id"]), "host": host, "label": label,
+                     "asset_id": device.get("scanner_asset_id") if device.get("scanner_asset_id") in with_agent else None})
+    return rows
 
 
 def _blank_check(asset_id: int | None, check_type: str | None, metric: str | None = None) -> dict[str, Any]:
@@ -305,6 +352,14 @@ async def _render(
             "snmp_priv_protocols": rmm_checks.SNMP_PRIV_PROTOCOLS,
             "snmp_conditions": rmm_checks.SNMP_CONDITION_LABELS,
             "snmp_presets": rmm_checks.SNMP_PRESETS,
+            "snmp_types": rmm_checks.SNMP_TYPES,
+            # Checks whose SNMP details can be copied: those the user could open and change.
+            "snmp_sources": [{"id": row["id"], "label": f"{row['name']} ({row['target']})"} for row in rows
+                             if row["check_type"] in rmm_checks.SNMP_TYPES and row["can_edit"]
+                             and row["id"] != (editing or {}).get("id")],
+            "synology_conditions": rmm_synology.CONDITIONS,
+            "synology_metrics": rmm_synology.METRICS,
+            "synology_found": await discovered_nas(request, user, company_id, checks) if editing else [],
             "version_operators": rmm_checks.VERSION_OPERATORS,
             "script_expectations": rmm_checks.SCRIPT_EXPECTATIONS,
             "result_examples": rmm_checks.RESULT_EXAMPLES,
@@ -449,6 +504,7 @@ async def checks_page(
     check_type: str | None = Query(default=None, alias="type", max_length=16),
     copy_of: int | None = Query(default=None, alias="from", ge=1),
     metric: str | None = Query(default=None, max_length=16),
+    discovered: int | None = Query(default=None, ge=1),
 ):
     context = await _load(request)
     if isinstance(context, RedirectResponse):
@@ -465,6 +521,12 @@ async def checks_page(
         editing = form_values({**original, "id": None, "asset_id": asset_id})
     elif can_edit and new:
         editing = _blank_check(asset_id, check_type, metric)
+        if discovered is not None and check_type == "synology":
+            # Opened from Network devices: the device that found the NAS polls it.
+            nas = next((item for item in await discovered_nas(request, user, company_id) if item["id"] == discovered), None)
+            if nas is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovered device not found")
+            editing.update(snmp_host=nas["host"], scope="asset", asset_id=nas["asset_id"])
     return await _render(request, user=user, company=company, company_id=company_id, can_edit=can_edit, editing=editing)
 
 
@@ -608,14 +670,14 @@ async def delete_check(check_id: int, request: Request):
 
 
 def _drive_rows(check: dict[str, Any], summary: dict[str, Any], state: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """A disk space check as one row for each drive it tested on the device."""
+    """A disk space check as one row for each drive (or NAS volume) it tested."""
 
     rows = []
     for item in (state or {}).get("drives") or []:
         problem = item["status"] != "passing"
         rows.append({
             **summary, "drive": item["drive"], "status_label": rmm_checks.STATUSES.get(item["status"]),
-            "description": rmm_checks.describe({**check, "target": item["drive"]}),
+            "description": rmm_checks.describe_drive(check, item["drive"]),
             "state": _serialise({**state, **item, "drives": None,
                                  "scheduled_at": state.get("scheduled_at") if problem else None}),
         })
@@ -744,6 +806,19 @@ class AgentSnmp(BaseModel):
     error: str | None = Field(default=None, max_length=1000)
 
 
+class AgentSnmpWalkValue(BaseModel):
+    oid: str = Field(max_length=1400)
+    value: str | None = Field(default=None, max_length=4096)
+
+
+class AgentSnmpWalk(BaseModel):
+    checks: list[int] = Field(default_factory=list, max_length=1000)
+    host: str = Field(max_length=255)
+    port: int = Field(default=161, ge=1, le=65535)
+    values: list[AgentSnmpWalkValue] = Field(default_factory=list, max_length=rmm_synology.MAX_VALUES)
+    error: str | None = Field(default=None, max_length=1000)
+
+
 class AgentDiskHealth(BaseModel):
     name: str = Field(max_length=255)
     model: str | None = Field(default=None, max_length=255)
@@ -788,13 +863,14 @@ class AgentCheckReport(BaseModel):
     processes: list[AgentProcess] = Field(default_factory=list, max_length=rmm_checks.MAX_PROCESSES)
     programs: list[AgentProgram] = Field(default_factory=list, max_length=rmm_checks.MAX_PROGRAMS)
     snmp: list[AgentSnmp] = Field(default_factory=list, max_length=rmm_checks.MAX_SNMP)
+    snmp_walks: list[AgentSnmpWalk] = Field(default_factory=list, max_length=rmm_checks.MAX_SNMP_WALKS)
     # Cleaned and capped by rmm_proxmox.normalise when a check reads it.
     proxmox: dict[str, Any] | None = None
     # None when the agent was not asked for it (or is older than the check).
     disk_health: list[AgentDiskHealth] | None = Field(default=None, max_length=32)
     certificates: list[AgentCertificate] = Field(default_factory=list, max_length=rmm_checks.MAX_CERTIFICATES)
 
-    @field_validator("pings", "services", "files", "processes", "programs", "snmp", "certificates", mode="before")
+    @field_validator("pings", "services", "files", "processes", "programs", "snmp", "snmp_walks", "certificates", mode="before")
     @classmethod
     def _null_is_empty(cls, value: Any) -> Any:
         # Go agents send an empty list as null when nothing was measured.

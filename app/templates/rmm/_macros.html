@@ -314,7 +314,7 @@
       {% if asset_id %}<input type="hidden" name="return_asset_id" value="{{ asset_id }}">{% endif %}
       <button class="dropdown__item" role="menuitem" type="submit">{{ "Turn off" if check.is_enabled else "Turn on" }}{% if asset_id and not check.asset_id %} everywhere{% endif %}</button>
     </form>
-    <form method="post" action="/rmm/checks/{{ check.id }}/delete" class="rmm-menu__form" data-confirm="Delete {{ check.name }}?{% if check.drive and check.target in ('', '*') %} It is removed for every drive.{% endif %}">
+    <form method="post" action="/rmm/checks/{{ check.id }}/delete" class="rmm-menu__form" data-confirm="Delete {{ check.name }}?{% if check.drive and check.check_type == 'synology' and check.settings.volume == '*' %} It is removed for every volume.{% elif check.drive and check.target in ('', '*') %} It is removed for every drive.{% endif %}">
       {% if csrf_token %}<input type="hidden" name="_csrf" value="{{ csrf_token }}">{% endif %}
       {% if asset_id %}<input type="hidden" name="return_asset_id" value="{{ asset_id }}">{% endif %}
       <button class="dropdown__item dropdown__item--danger" role="menuitem" type="submit">Delete</button>

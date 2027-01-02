@@ -22,6 +22,7 @@ started and when it was last checked.
 | **Program check** | A program is missing (or installed when it should not be), or an installed version fails an optional numeric comparison. Use its exact installed software name, ignoring case. | Agent |
 | **Proxmox VE** | On a Proxmox VE host: a virtual machine or container (by VMID or name, anywhere in the cluster) is not running, storage is fuller than a percentage, a ZFS pool is not `ONLINE`, the latest backup job on the node failed, the cluster has lost quorum, or a cluster node is offline. | Agent |
 | **SNMP** | A network device (switch, firewall, UPS, printer, NAS) does not answer SNMP for an OID, or the value is above, below, equal to, different from, containing or not containing what you enter. | Agent on the same network |
+| **Synology NAS** | A Synology NAS runs low on space, has a drive, RAID, fan, power or system fault, is too hot, or has a DSM update available. See [Synology NAS checks](#synology-nas-checks). | Agent on the same network |
 | **Disk health** | A physical disk's SMART health predicts failure (or an NVMe drive raises a critical warning), it is worn past a percentage of its rated life, it runs hotter than an optional temperature, or (optionally) it has reallocated or pending sectors. Leave the disk empty for every disk, or enter part of its model, serial number or device name. | Agent, every 30 minutes |
 | **Certificate expiry** | A TLS certificate expires within a number of days (or has expired). Watch a website or service by `host:port` (the device connects to it, so internal sites work), a PEM or DER certificate file, or certificates in the Windows computer's Personal store whose subject contains some text. | Agent |
 | **Script result** | A Gitea script, run on the device every few minutes, does not return what you expect: an exit code, or output that contains, does not contain or exactly matches some text. | Server queues the script |
@@ -102,6 +103,43 @@ A **Certificate expiry** check only reads the expiry date: self-signed and inter
 certificates are fine, and an expired certificate is still read. With several certificates (a
 file with a chain, or a store filter) the one that expires first decides the result. The Windows
 store is only on Windows; other devices report that and fail the check.
+
+## Synology NAS checks
+
+A **Synology NAS** check is polled by a device on the same network as the NAS, like an SNMP check.
+
+1. In DSM, open **Control Panel > Terminal & SNMP > SNMP**, turn on SNMPv2c or SNMPv3 and choose a
+   community string, or a user name and passwords. Allow the polling device through the NAS's
+   firewall on UDP port 161.
+2. If a network scanner has found the NAS, open **Network devices** and choose **Add Synology NAS
+   check** in its Actions menu. That fills in the NAS's address and the device that found it, when
+   that device has the RMM agent. Otherwise, on the page of a device that is always on, select
+   **Add a check for this device** and choose **Synology NAS**. **Found on the network** lists the
+   NAS devices scanners have found.
+3. Enter the SNMP details, and the address if it isn't filled in, then choose what to watch for.
+
+A device counts as a Synology when its network card, host name, scanned operating system or device
+type says so. If a NAS isn't recognised, give it a device type with *Synology* in the name. The
+check uses the address the scanner saw, so give the NAS a fixed or reserved address.
+
+| Watch for | Fails when |
+|-----------|------------|
+| **Disk space is running low** | Any volume, or the one you name, has less free space than a percentage (15% to start with) or a number of GB. Storage pools are left out, because a pool whose space is all given to volumes has none free. |
+| **A drive, RAID, fan or power fault** | A volume or storage pool is degraded or crashed, a drive has crashed or its health is warning, critical or failing, or the system, a fan or a power supply has failed. Repairs, scrubbing and expansion don't fail it; the result mentions them. |
+| **The NAS or a drive is too hot** | The NAS or any drive is above a temperature, 60 °C to start with. |
+| **A DSM update is available** | DSM has found an update. Not being able to look for one doesn't fail the check. |
+
+Add a check for each thing to watch. A check has one ticket per device, so a drive that fails while
+a low-space ticket is open then gets its own. For the second check, choose **Copy from** the first
+under **SNMP details** instead of entering them again. The address is copied as well, and later
+changes to one check don't change the other.
+
+Every check also fails when the NAS doesn't answer. Checks with the same address and SNMP details
+are read together, once a minute. A low-space check has a row for each volume on the asset's page,
+like a disk space check's drives.
+
+SNMP v1 can't be used, because it can't carry the sizes of volumes. Synology NAS checks require an
+updated RMM agent; older agents leave them waiting for measurements.
 
 ## Who a check applies to
 

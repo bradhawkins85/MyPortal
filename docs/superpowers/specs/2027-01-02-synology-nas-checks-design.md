@@ -36,3 +36,15 @@ Charts and days-until-full forecasts for NAS volumes.
 ## Source
 
 Synology's SYSTEM, DISK and RAID MIBs, and LibreNMS's recording of an RS2212RP+. It hasn't been tried on a real NAS.
+
+## Addition: NAS devices the network scanner found
+
+Asked for during the build. Each Synology on **Network devices** gets an **Add Synology NAS check**
+action, and the check form lists the NAS devices scanners have found. Either fills in the NAS's
+address and, when it has the RMM agent, the device that found it, since that device can reach it.
+
+- A Synology is recognised from its network card's vendor, host name, scanned operating system or
+  device type. This uses what scans already record, so the tray app does not change.
+- The list needs permission to see Network devices; the action needs permission to change checks.
+- The check keeps the address, not a link to the discovered device, so a NAS needs a fixed or
+  reserved address. Following a changed address is left out.
