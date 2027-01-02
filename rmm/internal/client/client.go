@@ -390,6 +390,9 @@ type CheckConfig struct {
 	// SNMP lists network devices to ask for OIDs, one entry per device and
 	// credentials.
 	SNMP []SNMPTarget `json:"snmp"`
+	// SNMPWalks lists network devices to read whole subtrees from, such as a
+	// Synology NAS's volumes and drives.
+	SNMPWalks []SNMPWalkTarget `json:"snmp_walks"`
 	// DiskHealth asks for each physical disk's SMART health, wear and
 	// temperature.
 	DiskHealth bool `json:"disk_health"`
@@ -462,6 +465,30 @@ type SNMPResult struct {
 	Value string `json:"value,omitempty"`
 	Type  string `json:"type,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// SNMPWalkTarget is a network device and the subtrees to read from it, for the
+// checks (by ID) that need them.
+type SNMPWalkTarget struct {
+	SNMPTarget
+	Checks []int64  `json:"checks"`
+	Roots  []string `json:"roots"`
+}
+
+// SNMPWalkValue is one variable found under a root.
+type SNMPWalkValue struct {
+	OID   string `json:"oid"`
+	Value string `json:"value"`
+}
+
+// SNMPWalkResult is everything found under a target's roots, or why it could
+// not all be read: Values is empty when Error is set.
+type SNMPWalkResult struct {
+	Checks []int64         `json:"checks"`
+	Host   string          `json:"host"`
+	Port   int             `json:"port"`
+	Values []SNMPWalkValue `json:"values"`
+	Error  string          `json:"error,omitempty"`
 }
 
 // DiskUsage is one fixed drive or mounted filesystem.
@@ -541,6 +568,8 @@ type CheckReport struct {
 	Programs   []ProgramStatus `json:"programs"`
 	Proxmox    *proxmox.Status `json:"proxmox,omitempty"`
 	SNMP       []SNMPResult    `json:"snmp"`
+	// SNMPWalks is left out unless the config asked for it.
+	SNMPWalks []SNMPWalkResult `json:"snmp_walks,omitempty"`
 	// DiskHealth is nil unless the config asked for it.
 	DiskHealth   []DiskHealth        `json:"disk_health"`
 	Certificates []CertificateStatus `json:"certificates"`

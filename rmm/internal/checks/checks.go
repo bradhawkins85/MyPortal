@@ -106,6 +106,14 @@ func (c *Collector) Collect(ctx context.Context, cfg client.CheckConfig) client.
 			snmpResults[i] = PollSNMP(ctx, target)
 		}(i, target)
 	}
+	report.SNMPWalks = make([]client.SNMPWalkResult, len(cfg.SNMPWalks))
+	for i, target := range cfg.SNMPWalks {
+		wg.Add(1)
+		go func(i int, target client.SNMPWalkTarget) {
+			defer wg.Done()
+			report.SNMPWalks[i] = WalkSNMP(ctx, target)
+		}(i, target)
+	}
 	if cfg.DiskHealth {
 		report.DiskHealth = c.diskHealth(ctx)
 	}
