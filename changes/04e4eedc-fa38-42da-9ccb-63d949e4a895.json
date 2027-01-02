@@ -1,0 +1,7 @@
+{
+  "guid": "04e4eedc-fa38-42da-9ccb-63d949e4a895",
+  "occurred_at": "2027-01-02T01:05Z",
+  "change_type": "Fix",
+  "summary": "Asset pages open again on portals that use RMM, instead of showing a loading error",
+  "content_hash": "1dd9a838fe18f5d6bcc34a5f35a5db63fa50c5b1c4ca1850c43fc987ba973623"
+}
