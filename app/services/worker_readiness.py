@@ -68,6 +68,11 @@ def configured_workers(argv: list[str]) -> int | None:
     return None
 
 
+def is_one_of_several() -> bool:
+    """Whether this process is a ``--workers`` child, so others serve alongside it."""
+    return multiprocessing.parent_process() is not None
+
+
 def _base_directory() -> Path:
     return Path(tempfile.gettempdir())
 
@@ -76,7 +81,7 @@ def _parent_details() -> tuple[int, list[str], str] | None:
     """Return the PID, command line and start time of Uvicorn's supervisor."""
     # Uvicorn starts its workers with multiprocessing; a single-process server
     # has no multiprocessing parent.
-    if multiprocessing.parent_process() is None:
+    if not is_one_of_several():
         return None
     ppid = os.getppid()
     try:

@@ -364,6 +364,32 @@ def test_system_update_hot_reloads_even_when_version_not_bumped(
     assert not any(call[:2] == ("merge", "--ff-only") for call in merge_calls)
 
 
+def test_system_update_does_not_hot_reload_one_of_several_workers(
+    monkeypatch, tmp_path: Path
+):
+    """The other workers would keep serving the old code, so replace them all."""
+    scheduler = SchedulerService()
+    flag_path = tmp_path / "var" / "state" / "system_update.flag"
+    monkeypatch.setattr("app.services.scheduler._SYSTEM_UPDATE_FLAG_PATH", flag_path)
+    release_root = tmp_path / "releases"
+    (release_root / "remotesha").mkdir(parents=True)
+    monkeypatch.setenv("MYPORTAL_RELEASE_ROOT", str(release_root))
+    monkeypatch.setattr("app.services.worker_readiness.is_one_of_several", lambda: True)
+    _install_head_stubs(monkeypatch)
+    registry = _FakeRegistry({"tickets": "1.0.0"})
+    _install_hot_reload_stubs(
+        monkeypatch,
+        registry=registry,
+        changed_files=["app/features/tickets/portal_routes.py"],
+        incoming_versions={"tickets": "1.0.1"},
+    )
+
+    asyncio.run(scheduler._run_system_update())
+
+    assert registry.reloaded == []
+    assert flag_path.exists()
+
+
 def test_system_update_falls_back_to_restart_when_changes_outside_packs(
     monkeypatch, tmp_path: Path
 ):

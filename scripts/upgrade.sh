@@ -259,6 +259,31 @@ generate_deployment_plan() {
   fi
 }
 
+force_staged_cutover() {
+  DEPLOYMENT_ACTION="staged-cutover"
+  DEPLOYMENT_REASON="$1"
+  python3 - "$DEPLOYMENT_PLAN_FILE" "$DEPLOYMENT_REASON" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+plan = json.loads(path.read_text())
+plan.update(action="staged-cutover", reason=sys.argv[2], requires_worker_reload=True)
+path.write_text(json.dumps(plan))
+PY
+  DEPLOYMENT_PLAN=$(<"$DEPLOYMENT_PLAN_FILE")
+}
+
+serving_worker_count() {
+  # Read from the live service's command line, because the environment file may
+  # have changed since it started. Prints nothing when it cannot be determined.
+  local pid
+  pid=$(systemctl show --property=MainPID --value "myportal@$(read_active).service" 2>/dev/null) || return 0
+  [[ "$pid" =~ ^[1-9][0-9]*$ && -r "${PROC_ROOT:-/proc}/${pid}/cmdline" ]] || return 0
+  tr '\0' '\n' <"${PROC_ROOT:-/proc}/${pid}/cmdline" | awk 'previous == "--workers" { print; exit } { previous = $0 }' || true
+}
+
 # changed_paths come from git, but they become filesystem paths below root-
 # owned trees, so refuse anything that could leave the destination.
 validate_relative_path() {
@@ -1447,19 +1472,11 @@ generate_deployment_plan "$PLAN_BASE" "$TARGET_REVISION"
 if [[ "$redis_env_before" != "$redis_env_after" ]]; then
   # Applying connection defaults also requires refreshing the workers, even
   # when this revision would otherwise only publish static files or be a no-op.
-  DEPLOYMENT_ACTION="staged-cutover"
-  DEPLOYMENT_REASON="redis_connection_defaults"
-  python3 - "$DEPLOYMENT_PLAN_FILE" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-plan = json.loads(path.read_text())
-plan.update(action="staged-cutover", reason="redis_connection_defaults", requires_worker_reload=True)
-path.write_text(json.dumps(plan))
-PY
-  DEPLOYMENT_PLAN=$(<"$DEPLOYMENT_PLAN_FILE")
+  force_staged_cutover redis_connection_defaults
+elif [[ "$DEPLOYMENT_ACTION" == feature-pack-reload && "$(serving_worker_count)" != 1 ]]; then
+  # Only the worker that picks up the reload request loads the new code, so
+  # the others would keep serving the old pages. Replace every worker instead.
+  force_staged_cutover feature_pack_reload_needs_single_worker
 fi
 
 # The plan and every subsequent decision are recorded before preparation or

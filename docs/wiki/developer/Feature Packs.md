@@ -122,6 +122,14 @@ non-fast-forward history, or a reload that raises — the scheduler
 falls back to the existing full-restart flag-file path
 (`var/state/system_update.flag` ⇒ `scripts/upgrade.sh`).
 
+In-place reload is used only when the portal runs a **single** Uvicorn
+worker (`WEB_CONCURRENCY=1`). A reload changes only the worker that
+handles it, so with several workers (the default is 4) the others would
+keep serving the old pages. `scripts/upgrade.sh` reads the worker count
+from the live service and, unless it is exactly 1, applies a pack-only
+update with the normal blue/green cutover, which replaces every worker
+while the portal stays online.
+
 The `PACK.version` literal is **not** a gate for hot-reload. It is
 read from the incoming `__init__.py` for diagnostic logging only, so
 forgetting to bump it no longer silently downgrades a pack-only
