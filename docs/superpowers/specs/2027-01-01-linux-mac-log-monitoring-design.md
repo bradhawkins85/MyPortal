@@ -32,7 +32,7 @@ being written, so no line is stored twice.
 
 ## Non-goals
 
-The macOS unified log (too noisy), binary or compressed logs, and changing what the AI troubleshooter reads.
+The macOS unified log (too noisy; since 2027-01-02 its faults are collected, at the user's request), binary or compressed logs, and changing what the AI troubleshooter reads.
 
 ## Approaches
 

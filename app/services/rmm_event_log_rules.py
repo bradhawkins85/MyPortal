@@ -2,7 +2,7 @@
 
 A rule applies to every company (super admins only), one company, or one
 device, on the systems in its ``platforms`` (:func:`covers`): Windows event logs,
-or the log files and journal Linux and macOS agents send. Its conditions compare an entry's fields (:data:`FIELDS`); every
+or the log files and system logs Linux and macOS agents send. Its conditions compare an entry's fields (:data:`FIELDS`); every
 condition must match. A rule either drops the events it matches or takes its
 actions in the order they are listed (:mod:`app.services.rmm_action_steps`),
 in any combination. When an agent sends a batch (:func:`apply`):
@@ -57,9 +57,11 @@ ACTIONS = {
 }
 # The systems a rule can work on, by the agent's ``os``.
 PLATFORMS = {"windows": "Windows", "linux": "Linux", "darwin": "macOS"}
-# The name Linux agents send the system journal under; every other Linux or
-# macOS log is a file's absolute path.
+# The names agents send the Linux system journal and the macOS unified log
+# under; every other Linux or macOS log is a file's absolute path.
 JOURNAL = "journal"
+UNIFIED = "unified"
+SYSTEM_LOGS = (JOURNAL, UNIFIED)
 SCRIPT_ACTIONS = ("run_script", "schedule_script")
 # What a rule that does not drop events can do, as listed actions in order.
 ACTION_TYPES = ("create_ticket", "run_script", "schedule_script")
@@ -134,10 +136,10 @@ def platform_of(device: Mapping[str, Any] | None) -> str:
 
 
 def is_file_log(log_name: Any) -> bool:
-    """Whether a log comes from a Linux or macOS device (a file or the journal)."""
+    """Whether a log comes from a Linux or macOS device (a file, the journal or the unified log)."""
 
     name = str(log_name or "")
-    return name.startswith("/") or name == JOURNAL
+    return name.startswith("/") or name in SYSTEM_LOGS
 
 
 def rule_platforms(rule: Mapping[str, Any]) -> list[str]:

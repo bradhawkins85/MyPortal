@@ -323,7 +323,7 @@ func (c *Client) Report(ctx context.Context, runID int64, result Result) error {
 }
 
 // EventLogConfig says which logs to collect: event log names on Windows, file
-// paths (with "*" allowed in the file name) and "journal" elsewhere.
+// paths (with "*" allowed in the file name), "journal" and "unified" elsewhere.
 type EventLogConfig struct {
 	Enabled              bool     `json:"enabled"`
 	Logs                 []string `json:"logs"`

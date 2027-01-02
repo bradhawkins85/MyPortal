@@ -173,7 +173,7 @@
         <legend class="form-label">Works on</legend>
         <input type="hidden" name="platform_choice" value="1">
         <div class="rmm-choices__grid rmm-choices__grid--compact">
-          {% for key, label, text in [("windows", "Windows", "Event logs, such as System and Application."), ("linux", "Linux", "Log files such as /var/log/syslog, and the system journal."), ("darwin", "macOS", "Log files such as /var/log/system.log.")] %}
+          {% for key, label, text in [("windows", "Windows", "Event logs, such as System and Application."), ("linux", "Linux", "Log files such as /var/log/syslog, and the system journal."), ("darwin", "macOS", "Log files such as /var/log/install.log, and faults in the unified log.")] %}
           <label class="rmm-choice rmm-choice--compact" for="rmm-rule-platform-{{ key }}">
             <input class="rmm-choice__input" type="checkbox" id="rmm-rule-platform-{{ key }}" name="platform" value="{{ key }}" {% if key in chosen_platforms %}checked{% endif %}>
             <span class="rmm-choice__title">{{ label }}</span>
@@ -181,7 +181,7 @@
           </label>
           {% endfor %}
         </div>
-        <p class="form-help" id="rmm-rule-platforms-help">A rule for one device works on that device's system. Linux and macOS logs have no event IDs: match the log (the file's full path, or <code>journal</code>), the source (the program, such as <code>sshd</code>) or the message.</p>
+        <p class="form-help" id="rmm-rule-platforms-help">A rule for one device works on that device's system. Linux and macOS logs have no event IDs: match the log (the file's full path, <code>journal</code> or <code>unified</code>), the source (the program, such as <code>sshd</code>) or the message.</p>
         {% if errors.get("platforms") %}<p class="form-help form-help--error rmm-field-error">{{ errors.get("platforms") }}</p>{% endif %}
       </fieldset>
 

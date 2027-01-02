@@ -1,8 +1,9 @@
-// Package eventlog sends Windows event logs, and Linux and macOS log files and
-// the Linux system journal, to MyPortal.
+// Package eventlog sends Windows event logs, and Linux and macOS log files, the
+// Linux system journal and the macOS unified log, to MyPortal.
 //
 // MyPortal says which logs to collect. This file and the *_windows files read
-// Windows event logs; files.go, journal.go and parse.go read the others.
+// Windows event logs; files.go, journal.go, unified.go
+// and parse.go read the others.
 //
 // For each Windows log the agent keeps
 // the last record ID it sent in eventlog-cursors.json in its state folder, so

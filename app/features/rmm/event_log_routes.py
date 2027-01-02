@@ -116,7 +116,9 @@ def _agent_version_context(is_super_admin: bool) -> dict[str, Any]:
     """The RMM agent Linux and macOS logs need, and whether the user can publish it."""
 
     return {
-        "file_logs_version": version_label(event_logs.FILE_LOGS_AGENT_VERSION),
+        "log_agent_versions": {
+            name: version_label(version) for name, version in event_logs.SYSTEM_LOGS_AGENT_VERSIONS.items()
+        },
         "can_publish_agent": is_super_admin,
     }
 

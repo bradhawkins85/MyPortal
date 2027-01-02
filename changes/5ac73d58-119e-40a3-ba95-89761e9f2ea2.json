@@ -1,0 +1,7 @@
+{
+  "guid": "5ac73d58-119e-40a3-ba95-89761e9f2ea2",
+  "occurred_at": "2027-01-02T02:53Z",
+  "change_type": "Feature",
+  "summary": "Macs now send the most serious problems from the macOS system log, so you can search them and create tickets or run scripts from them",
+  "content_hash": "536a07503c707ad7f1bbde0a8243fc4e369f8029c0a068cab1a967795a73253d"
+}

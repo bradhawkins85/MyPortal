@@ -70,17 +70,17 @@ needs write access to Scripts (`menu.rmm_scripts`).
 
 ## Linux and macOS logs
 
-Linux and macOS devices need **RMM agent 0.12.39 or later**; older ones send nothing. The RMM agent has its
-own version, separate from the tray app's: publish it under **Admin → Tray → Installer versions**, in the **RMM agent**
-list, and tray apps install it within about two hours. Until then the Event logs page and the device's page
-say that its agent is too old. Devices send new lines from:
+Linux devices need **RMM agent 0.12.39 or later** and macOS devices **0.12.40 or later**; older ones send
+nothing, or on macOS only log files. The RMM agent has its own version, separate from the tray app's: publish it
+under **Admin → Tray → Installer versions**, in the **RMM agent** list, and tray apps install it within about two
+hours. Until then the Event logs page and the device's page say that its agent is too old. Devices send new lines from:
 
 - **Linux** (`EVENT_LOG_DEFAULT_LOGS_LINUX`): the system journal, `syslog`, `messages`, `auth.log`,
   `secure`, `cron`, `apt/history.log`, `unattended-upgrades`, `dnf.rpm.log`, `yum.log`,
   `zypp/history`, `pacman.log` and `fail2ban.log`, all under `/var/log`.
-- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): `system.log`, `install.log`, `wifi.log`,
-  `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under `/var/log`. Apple's unified log is
-  not collected: it is too noisy to store.
+- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): faults from the unified log, and
+  `system.log`, `install.log`, `wifi.log`, `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under
+  `/var/log`.
 
 A device skips the files it does not have, without an error, so one list suits every distribution.
 
@@ -97,7 +97,16 @@ Debian 12 and Fedora, write no syslog files and keep everything there. The agent
 devices where neither `/var/log/syslog` nor `/var/log/messages` has been written in the last week,
 so nothing is stored twice.
 
-**What an entry holds.** The log is the file's path (or `journal`), the source is the program that
+**The macOS unified log.** `unified` in the macOS list is the log modern macOS
+writes nearly everything to. A Mac writes thousands of lines to it every hour, so only **faults**, its most severe
+level, are sent; they are stored as *Error*. The agent reads it every 10 minutes. Of faults from one program that
+differ only in numbers, such as a process ID, it sends the first in each read, and at most 500 per read. A Mac that
+was offline catches up on the last 24 hours, an hour at a time. macOS hides personal details in the log as
+`<private>`. To stop collecting it, take `unified` out of `EVENT_LOG_DEFAULT_LOGS_MACOS`; an environment file that
+lists its own macOS logs needs `unified` added to collect it. To drop faults you do not care about, add an event
+log rule with Log *is* `unified` and the program as the source.
+
+**What an entry holds.** The log is the file's path (or `journal` or `unified`), the source is the program that
 wrote the line, such as `sshd`, or else the file's name, and there is no event ID. Indented lines, such
 as a stack trace, join the line before them. Journal entries have their own level. For files the agent
 works it out from the line: a level written as one (`ERROR`, `[warn]`, `level=info`), else words such as

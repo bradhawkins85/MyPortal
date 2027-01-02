@@ -54,6 +54,28 @@ jobs:
       - name: Test
         run: go test ./...
 
+  # The macOS unified log can only be read on a Mac.
+  test-macos:
+    name: Test on macOS
+    if: inputs.tag_name == ''
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rmm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: rmm/go.mod
+          cache-dependency-path: rmm/go.sum
+      - name: Test log collection
+        env:
+          RMM_UNIFIED_LOG_TEST: '1'
+        run: go test -count=1 -v ./internal/eventlog
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: test

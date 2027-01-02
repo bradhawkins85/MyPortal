@@ -405,12 +405,12 @@
   {% if rmm and rmm.event_logs %}{% set elog = rmm.event_logs %}{% set LEVEL_STATUS = {"Critical": "error", "Error": "error", "Warning": "warning", "Information": "info", "Verbose": "neutral"} %}<section class="card card--panel ce-section" id="event-logs" data-asset-edit-section="event-logs" aria-labelledby="asset-event-logs-heading">
     <header class="ce-section__header"><div class="ce-section__heading">
       <h2 class="card__title" id="asset-event-logs-heading">{{ "Event logs" if elog.is_windows else "Logs" }}</h2>
-      <p class="card__subtitle">{{ "Up to 100 entries matching the filters" if rmm.event_logs.filtered else "The latest 25 entries this device sent" }}, newest first.{% if not elog.is_windows %} Each entry is a line from one of this {{ elog.platform_label }} device's log files{% if elog.platform == "linux" %} or its system journal{% endif %}.{% endif %} <a href="/rmm/event-logs?asset_id={{ asset.id }}">Open in Event logs</a> for more.</p>
+      <p class="card__subtitle">{{ "Up to 100 entries matching the filters" if rmm.event_logs.filtered else "The latest 25 entries this device sent" }}, newest first.{% if not elog.is_windows %} Each entry is a line from one of this {{ elog.platform_label }} device's log files{% if elog.platform == "linux" %} or its system journal{% else %} or a fault from its unified log{% endif %}.{% endif %} <a href="/rmm/event-logs?asset_id={{ asset.id }}">Open in Event logs</a> for more.</p>
     </div></header>
     <div class="ce-section__body">
       {% set ef = elog.filters %}
       {% if elog.agent_too_old %}
-      <div class="alert alert--warning" role="status">This device has RMM agent {{ elog.agent_version }}, which cannot send {{ elog.platform_label }} logs. It needs {{ elog.file_logs_version }} or later. {% if elog.can_publish_agent %}Publish a newer one under <a href="/admin/tray#versions">Tray &gt; Installer versions</a>; devices update within about two hours.{% else %}Ask an administrator to publish a newer RMM agent.{% endif %}</div>
+      <div class="alert alert--warning" role="status">This device has RMM agent {{ elog.agent_version }}, which cannot send {{ elog.platform_label }} system logs. It needs {{ elog.log_agent_versions[elog.platform] }} or later. {% if elog.can_publish_agent %}Publish a newer one under <a href="/admin/tray#versions">Tray &gt; Installer versions</a>; devices update within about two hours.{% else %}Ask an administrator to publish a newer RMM agent.{% endif %}</div>
       {% endif %}
       {% if elog.database.configured and elog.database.connected %}
       <form method="get" action="/assets/{{ asset.id }}#event-logs" class="form" role="search" aria-label="Filter this device's event log entries">
@@ -495,7 +495,7 @@
             <option value="">{{ "Company" if elog.company_max_level else "Default" }}: {{ elog.level_labels[elog.inherited_max_level] }}</option>
             {% for value, label in elog.max_level_choices %}<option value="{{ value }}" {% if elog.max_level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
-          <p class="form-help">{% if elog.is_windows %}Less severe events are not sent or stored. "Log always" events, such as Security audits, are always kept.{% else %}Less severe lines are not sent or stored. The agent works out a log file line's level from its text, such as "error" or "WARNING"; lines without one count as information.{% endif %}</p>
+          <p class="form-help">{% if elog.is_windows %}Less severe events are not sent or stored. "Log always" events, such as Security audits, are always kept.{% else %}Less severe lines are not sent or stored.{% if elog.platform == "darwin" %} Unified log faults count as errors.{% endif %} The agent works out a log file line's level from its text, such as "error" or "WARNING"; lines without one count as information.{% endif %}</p>
         </div>
         {% endif %}
         {% if elog.can_edit %}<div class="form-actions"><button class="button button--primary button--small" type="submit">Save logs</button></div>{% endif %}
