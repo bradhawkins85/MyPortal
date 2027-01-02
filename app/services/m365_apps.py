@@ -372,18 +372,20 @@ def listed_description(group: Iterable[list[dict[str, Any]]]) -> str:
     ])
 
 
+NEW_APP_ADVICE = (
+    "Check that someone asked for it, and what it can access. In the Microsoft Entra admin center, open the app "
+    "under Enterprise applications, then Permissions. Audit logs there show who added it.\n"
+    "\n"
+    "If it was expected, close this ticket. If not, turn off \"Enabled for users to sign in\" under Properties while "
+    "you find out."
+)
+
+
 def new_description(apps: Iterable[Mapping[str, Any]]) -> str:
     lines = ["Added to this Microsoft 365 tenant since the last check:", ""]
     for app in apps:
         lines += [*_facts(app), ""]
-    return "\n".join([
-        *lines,
-        "Check that someone asked for it, and what it can access. In the Microsoft Entra admin center, open the app "
-        "under Enterprise applications, then Permissions. Audit logs there show who added it.",
-        "",
-        "If it was expected, close this ticket. If not, turn off \"Enabled for users to sign in\" under Properties while "
-        "you find out.",
-    ])
+    return "\n".join([*lines, NEW_APP_ADVICE])
 
 
 async def _notify(company_id: int, message: str) -> None:
