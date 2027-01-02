@@ -89,11 +89,19 @@ jobs:
           for k, c in n.most_common(70): print(c, *k, sep=" | ")
           PY
           show() { /usr/bin/time -p log show --last 1h --style ndjson --predicate "$2" | python3 /tmp/m.py "$1"; }
-          show kernel 'process == "kernel" AND messageType IN {error, fault} AND NOT sender == "Sandbox"'
-          show storage 'process IN {"diskarbitrationd","diskmanagementd","fsck_apfs","fsck_hfs","fsck_msdos","apfsd","backupd","backupd-helper","storagekitd"} AND messageType IN {error, fault}'
-          show updates 'process IN {"softwareupdated","installd","system_installd","mdmclient"} AND messageType IN {error, fault}'
-          show signin 'process IN {"loginwindow","sshd","sshd-session","sudo","su","login","opendirectoryd","authd","SecurityAgent"} AND messageType IN {error, fault}'
-          show health 'process IN {"ReportCrash","spindump","watchdogd","thermalmonitord","powerd","launchd","shutdown","XProtect","XprotectService","syspolicyd"} AND messageType IN {error, fault}'
+          sudo dscl . -authonly runner wrong-password || true
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=no nosuchuser@localhost true || true
+          hdiutil create -size 5m -fs APFS -volname check /tmp/c.dmg >/dev/null
+          hdiutil attach /tmp/c.dmg >/dev/null; hdiutil detach /Volumes/check >/dev/null || true
+          printf 'int main(void){*(volatile int*)0=1;}' > /tmp/crash.c; clang -o /tmp/crashing /tmp/crash.c; /tmp/crashing || true
+          sudo tmutil startbackup --block || true
+          sleep 8
+          show kernel 'process == "kernel" AND (messageType == error OR messageType == fault) AND NOT sender == "Sandbox"'
+          show storage 'process IN {"diskarbitrationd","diskmanagementd","fsck_apfs","fsck_hfs","fsck_msdos","apfsd","backupd","backupd-helper","storagekitd"} AND (messageType == error OR messageType == fault)'
+          show updates 'process IN {"softwareupdated","installd","system_installd","mdmclient"} AND (messageType == error OR messageType == fault)'
+          show signin 'process IN {"loginwindow","sshd","sshd-session","sudo","su","login","opendirectoryd","authd","SecurityAgent"} AND (messageType == error OR messageType == fault)'
+          show health 'process IN {"ReportCrash","spindump","watchdogd","thermalmonitord","powerd","launchd","shutdown","XProtect","XprotectService","syspolicyd"} AND (messageType == error OR messageType == fault)'
+          show everything-by-program-check 'process == "crashing" OR eventMessage CONTAINS "crashing"'
           show notable '(process == "kernel" AND (eventMessage CONTAINS "shutdown cause" OR eventMessage CONTAINS[c] "I/O error" OR eventMessage CONTAINS "memorystatus: killing" OR eventMessage CONTAINS[c] "panic")) OR (process == "ReportCrash" AND eventMessage CONTAINS[c] "saved")'
       - name: Test log collection
         env:
