@@ -289,6 +289,7 @@
           {% set can_access_m365_signatures = is_super_admin or menu_access.get('menu.m365.signatures') in ['read', 'write'] %}
           {% set can_access_m365_out_of_office = is_super_admin or menu_access.get('menu.m365.out_of_office') in ['read', 'write'] %}
           {% set can_access_m365_sign_in_alerts = is_super_admin or menu_access.get('menu.m365.sign_in_alerts') in ['read', 'write'] %}
+          {% set can_access_m365_apps = is_super_admin or menu_access.get('menu.m365.apps') in ['read', 'write'] %}
           {% set can_access_m365_org_chart = is_super_admin or menu_access.get('menu.m365.org_chart') in ['read', 'write'] %}
           {% set can_access_compliance_checks_library = is_super_admin or menu_access.get('menu.compliance_checks.library') in ['read', 'write'] %}
           {% set can_access_all_tickets = (can_access_all_tickets | default(false)) or is_super_admin or menu_access.get('menu.tickets') == 'write' %}
@@ -336,6 +337,7 @@
           {% set can_access_m365_signatures = can_access_m365_signatures and feature_pack_available('m365_admin') %}
           {% set can_access_m365_out_of_office = can_access_m365_out_of_office and feature_pack_available('m365_admin') %}
           {% set can_access_m365_sign_in_alerts = can_access_m365_sign_in_alerts and feature_pack_available('m365_sign_in_alerts') %}
+          {% set can_access_m365_apps = can_access_m365_apps and feature_pack_available('m365_apps') %}
           {% set can_access_m365_org_chart = can_access_m365_org_chart and feature_pack_available('m365_admin') %}
           {% set can_access_m365_spam_purge = (can_access_m365_spam_purge | default(false)) and feature_pack_available('m365_admin') %}
           {% set can_access_m365_group_cleanup = (can_access_m365_group_cleanup | default(false)) and feature_pack_available('m365_admin') %}
@@ -349,13 +351,14 @@
             {% set can_access_m365_out_of_office = false %}
             {% set can_access_m365_org_chart = false %}
             {% set can_access_m365_sign_in_alerts = false %}
+            {% set can_access_m365_apps = false %}
             {% set can_access_m365_spam_purge = false %}
             {% set can_access_m365_group_cleanup = false %}
             {% set can_view_m365_best_practices = false %}
             {% set can_view_m365_user_mailboxes = false %}
             {% set can_view_m365_shared_mailboxes = false %}
           {% endif %}
-          {% set has_company_section = can_access_tickets or can_manage_issues or can_access_marketing or can_access_shop or can_access_cart or can_access_orders or can_access_forms or can_manage_assets or can_access_network_devices or can_manage_licenses or can_manage_subscriptions or can_access_voice_monitor or can_manage_invoices or can_manage_staff or can_view_compliance or can_access_access_reviews or can_view_bcp or can_view_m365_best_practices or can_view_compliance_checks or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts %}
+          {% set has_company_section = can_access_tickets or can_manage_issues or can_access_marketing or can_access_shop or can_access_cart or can_access_orders or can_access_forms or can_manage_assets or can_access_network_devices or can_manage_licenses or can_manage_subscriptions or can_access_voice_monitor or can_manage_invoices or can_manage_staff or can_view_compliance or can_access_access_reviews or can_view_bcp or can_view_m365_best_practices or can_view_compliance_checks or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts or can_access_m365_apps %}
           {% set is_company_admin = can_access_admin_company %}
           {% set has_admin_access = is_super_admin or can_access_admin_company or can_access_admin_profile or can_access_admin_backup_summary %}
           {% if can_access_dashboard %}
@@ -932,6 +935,16 @@
                   </a>
                 </li>
                 {% endif %}
+                {% if can_access_m365_apps %}
+                <li class="menu__subitem">
+                  <a href="/m365/apps" {% if current_path.startswith('/m365/apps') %}aria-current="page"{% endif %}>
+                    <span class="menu__icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" focusable="false"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm11 0h3v2.5h2.5v3H18V21h-3v-2.5h-2.5v-3H15z"/></svg>
+                    </span>
+                    Apps
+                  </a>
+                </li>
+                {% endif %}
                 {% if can_access_m365_group_cleanup %}
                 <li class="menu__subitem">
                   <a href="/m365/group-cleanup" {% if current_path.startswith('/m365/group-cleanup') %}aria-current="page"{% endif %}>
@@ -961,8 +974,8 @@
               </ul>
             </li>
           {% endif %}
-          {% if not can_manage_licenses and (can_access_m365_policies or can_view_m365_best_practices or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts or can_access_m365_group_cleanup or can_access_m365_spam_purge) %}
-            {% set m365_active = current_path.startswith('/m365/best-practices') or current_path.startswith('/m365/policies') or current_path.startswith('/m365/mailboxes') or current_path.startswith('/m365/signatures') or current_path.startswith('/m365/out-of-office') or current_path.startswith('/m365/org-chart') or current_path.startswith('/m365/sign-in-alerts') or current_path.startswith('/m365/spam-purge') or current_path.startswith('/m365/group-cleanup') %}
+          {% if not can_manage_licenses and (can_access_m365_policies or can_view_m365_best_practices or can_view_m365_user_mailboxes or can_view_m365_shared_mailboxes or can_access_m365_signatures or can_access_m365_out_of_office or can_access_m365_org_chart or can_access_m365_sign_in_alerts or can_access_m365_apps or can_access_m365_group_cleanup or can_access_m365_spam_purge) %}
+            {% set m365_active = current_path.startswith('/m365/best-practices') or current_path.startswith('/m365/policies') or current_path.startswith('/m365/mailboxes') or current_path.startswith('/m365/signatures') or current_path.startswith('/m365/out-of-office') or current_path.startswith('/m365/org-chart') or current_path.startswith('/m365/sign-in-alerts') or current_path.startswith('/m365/apps') or current_path.startswith('/m365/spam-purge') or current_path.startswith('/m365/group-cleanup') %}
             <li class="menu__item menu__item--expandable {% if m365_active %}menu__item--expanded{% endif %}" data-menu-key="/m365">
               <button class="menu__toggle" type="button" data-menu-toggle aria-expanded="{% if m365_active %}true{% else %}false{% endif %}">
                 <span class="menu__icon" aria-hidden="true">
@@ -1051,6 +1064,16 @@
                       <svg viewBox="0 0 24 24" focusable="false"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zm-1 5h2v6h-2zm0 8h2v2h-2z" fill-rule="evenodd"/></svg>
                     </span>
                     Sign-in alerts
+                  </a>
+                </li>
+                {% endif %}
+                {% if can_access_m365_apps %}
+                <li class="menu__subitem">
+                  <a href="/m365/apps" {% if current_path.startswith('/m365/apps') %}aria-current="page"{% endif %}>
+                    <span class="menu__icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" focusable="false"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm11 0h3v2.5h2.5v3H18V21h-3v-2.5h-2.5v-3H15z"/></svg>
+                    </span>
+                    Apps
                   </a>
                 </li>
                 {% endif %}

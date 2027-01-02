@@ -80,6 +80,7 @@ Welcome to the MyPortal documentation wiki. MyPortal is a Python-first customer 
 ### Security and Compliance
 - [Access Reviews](Access-Reviews)
 - [Microsoft 365 Sign-in Alerts](M365-Sign-in-Alerts)
+- [Microsoft 365 Apps](M365-Apps)
 - [Fail2ban Integration](Fail2ban)
 - [Honeypot and Bot Blocking](Honeypot-and-Bot-Blocking)
 - [Essential 8 Requirements](ESSENTIAL8-REQUIREMENTS-IMPLEMENTATION)

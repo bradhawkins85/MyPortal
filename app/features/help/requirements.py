@@ -62,6 +62,7 @@ ARTICLE_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # Getting started
     "getting-started/Tray App": ("pack:tray",),
     # Microsoft 365
+    "m365/Apps": ("pack:m365_apps",),
     "m365/Sign-in Alerts": ("pack:m365_sign_in_alerts",),
     # Integrations
     "integrations/ChatGPT MCP": ("module:chatgpt-mcp",),

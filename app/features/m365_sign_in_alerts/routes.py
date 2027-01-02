@@ -157,8 +157,8 @@ async def alerts_page(request: Request):
             return RedirectResponse(PAGE_PATH, status.HTTP_303_SEE_OTHER)
         # Opening a link never changes the selected company by itself.
         return await _main()._render_template(
-            "m365/sign_in_alerts_switch.html", request, user,
-            extra={"title": "Sign-in alerts", "linked_company": linked, "page_path": PAGE_PATH},
+            "m365/switch_company.html", request, user,
+            extra={"title": "Sign-in alerts", "subject": "These alerts", "linked_company": linked, "page_path": PAGE_PATH},
         )
     settings = await repo.get_settings(company_id)
     open_alerts = [_present(row) for row in await repo.list_alerts(company_id, reviewed=False)]

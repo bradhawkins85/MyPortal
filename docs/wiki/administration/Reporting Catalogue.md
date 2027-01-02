@@ -184,6 +184,18 @@ devices that are still in use.
 | Vulnerabilities: CVEs by Affected Devices | `vulnerabilities-cves-by-affected-devices` | Each open CVE with severity, CVSS, known exploited and ransomware flags, CISA due date, affected devices and companies, and the products involved. |
 | … (Online in Last 90 Days) | `vulnerabilities-cves-by-affected-devices-online-90-days` | The same, counting only devices seen online in the last 90 days. |
 
+## Microsoft 365 apps
+
+Migration `707_m365_apps.sql` adds these under the *Microsoft 365* category.
+Every report also has a company scoped copy: add `-company-scoped` to the slug
+and ` (Company Scoped)` to the name. See [Microsoft 365 apps](../m365/Apps.md).
+
+| Report | Slug | What it shows |
+| --- | --- | --- |
+| Microsoft 365 Apps: All Apps | `m365-apps-all` | Every app in every company's Microsoft 365 tenant, with its app ID, publisher, status and when it was first seen. Apps made by Microsoft come last. |
+| Microsoft 365 Apps: Find by Name | `m365-apps-by-name` | Apps with a matching name. Clone and replace "app name" in the filter with the name, or part of it. |
+| Microsoft 365 Apps: Find by App ID | `m365-apps-by-id` | Apps with a matching app ID or object ID. Clone and replace the zeros in the filter with the ID. |
+
 ## Assets, warranty and network map
 
 | Report | Slug | What it shows |

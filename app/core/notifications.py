@@ -321,6 +321,22 @@ DEFAULT_NOTIFICATION_EVENTS: dict[str, dict[str, object]] = {
         "is_user_visible": True,
         "module_actions": [],
     },
+    "m365_apps.alert": {
+        "display_name": "Microsoft 365: app alert",
+        "description": (
+            "Sent to super admins when an app is added to a customer's Microsoft 365, or one on the app alert list is "
+            "found there, and no ticket was opened for it."
+        ),
+        "message_template": "{{ message }}",
+        "allow_channel_in_app": True,
+        "allow_channel_email": True,
+        "allow_channel_sms": False,
+        "default_channel_in_app": True,
+        "default_channel_email": True,
+        "default_channel_sms": False,
+        "is_user_visible": True,
+        "module_actions": [],
+    },
     "email_security.lookalike_found": {
         "display_name": "Email security: new lookalike domain",
         "description": (
