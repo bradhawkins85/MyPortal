@@ -83,7 +83,7 @@
     </header>
     {% if devices %}
       <div class="table-wrapper"><table class="table table--stack-mobile" id="network-devices-table" data-table data-table-id="network-devices">
-        <thead><tr>{% if can_configure or can_import_ipam %}<th><input type="checkbox" data-device-select-all aria-label="Select all visible devices"></th>{% endif %}<th data-column-key="hostname" data-sort="string">Hostname</th><th data-column-key="state" data-sort="string">State</th><th data-column-key="type" data-sort="string">Type</th><th data-column-key="description" data-sort="string">Description</th><th data-column-key="discovered-by" data-sort="string">Discovered by</th><th data-column-key="wan-ip" data-sort="string">WAN IP</th><th data-column-key="local-ip" data-sort="string">Local IP</th><th data-column-key="mac-address" data-sort="string">MAC address</th><th data-column-key="mac-vendor-os" data-sort="string">MAC vendor / OS</th><th data-column-key="open-ports" data-sort="string">Open ports</th><th data-column-key="first-seen" data-sort="date">First seen</th><th data-column-key="last-seen" data-sort="date">Last seen</th><th data-column-key="myportal-asset" data-sort="string">MyPortal asset</th>{% if can_configure or can_import_ipam %}<th class="table__actions">Actions</th>{% endif %}</tr></thead>
+        <thead><tr>{% if can_configure or can_import_ipam %}<th><input type="checkbox" data-device-select-all aria-label="Select all visible devices"></th>{% endif %}<th data-column-key="hostname" data-sort="string">Hostname</th><th data-column-key="state" data-sort="string">State</th><th data-column-key="type" data-sort="string">Type</th><th data-column-key="description" data-sort="string">Description</th><th data-column-key="discovered-by" data-sort="string">Discovered by</th><th data-column-key="wan-ip" data-sort="string">WAN IP</th><th data-column-key="local-ip" data-sort="string">Local IP</th><th data-column-key="mac-address" data-sort="string">MAC address</th><th data-column-key="mac-vendor-os" data-sort="string">MAC vendor / OS</th><th data-column-key="open-ports" data-sort="string">Open ports</th><th data-column-key="first-seen" data-sort="date">First seen</th><th data-column-key="last-seen" data-sort="date">Last seen</th><th data-column-key="myportal-asset" data-sort="string">MyPortal asset</th>{% if can_configure or can_import_ipam or synology_ids %}<th class="table__actions">Actions</th>{% endif %}</tr></thead>
         <tbody>{% for device in devices %}<tr id="discovered-device-{{ device.id }}">
           {% if can_configure or can_import_ipam %}<td><input type="checkbox" value="{{ device.id }}" data-device-select aria-label="Select {{ device.hostname or device.ip_address }}"></td>{% endif %}
           <td data-column-key="hostname" data-mobile-title>{% if device.hostname %}{{ device.hostname }}{% else %}<span class="text-muted">Unnamed device</span>{% endif %}</td>
@@ -96,8 +96,8 @@
           <td data-column-key="first-seen" data-label="First seen" data-value="{{ device.first_seen_at or '' }}">{{ local_time(device.first_seen_at) }}</td>
           <td data-column-key="last-seen" data-label="Last seen" data-value="{{ device.last_seen_at or '' }}">{{ local_time(device.last_seen_at) }}</td>
           <td data-column-key="myportal-asset" data-label="MyPortal asset">{% if device.matched_asset_id %}<a href="/assets/{{ device.matched_asset_id }}">{{ device.matched_asset_name }}</a>{% elif device.agent_not_required %}<span class="status status--neutral">Agent not required</span>{% else %}<span class="status status--warning">Agent may be required</span>{% endif %}</td>
-          {% if can_configure or can_import_ipam %}<td class="table__actions">
-            {% call row_actions_menu(device.hostname or device.ip_address) %}
+          {% if can_configure or can_import_ipam or synology_ids %}<td class="table__actions">
+            {% if can_configure or can_import_ipam or device.id in synology_ids %}{% call row_actions_menu(device.hostname or device.ip_address) %}
               {% if can_configure %}
               {% set suggested = device_types | selectattr("id", "in", device.recommended_device_type_ids or []) | map(attribute="name") | join(", ") %}
               <button type="button" class="sch-more__item" role="menuitem" data-modal-open="device-edit-modal" aria-haspopup="dialog" aria-controls="device-edit-modal" data-modal-action="/devices/discovered/{{ device.id }}"
@@ -107,7 +107,8 @@
               {% if can_sync_hudu %}<form method="post" action="/devices/discovered/{{ device.id }}/hudu-sync">{% include "partials/csrf.html" %}<button class="sch-more__item" role="menuitem" type="submit" {% if not device.device_type_id or not device.mac_address %}disabled title="Set a device type and MAC address first"{% endif %}>Send to Hudu</button></form>{% endif %}
               {% endif %}
               {% if can_import_ipam %}<button class="sch-more__item" role="menuitem" type="button" data-ipam-device-open="{{ device.id }}">Add to IPAM</button>{% endif %}
-            {% endcall %}
+              {% if device.id in synology_ids %}<a class="sch-more__item" role="menuitem" href="/rmm/checks?new=1&amp;type=synology&amp;discovered={{ device.id }}#rmm-check-form">Add Synology NAS check</a>{% endif %}
+            {% endcall %}{% endif %}
           </td>{% endif %}
         </tr>{% endfor %}</tbody>
       </table></div>

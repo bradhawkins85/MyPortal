@@ -48,6 +48,7 @@ from app.services import asset_types
 from app.services import port_checks as port_checks_service
 from app.services import rack_dashboard
 from app.services import rack_item_types
+from app.services import rmm_synology
 
 router = APIRouter(tags=["Assets"])
 
@@ -1376,6 +1377,11 @@ async def network_devices_page(request: Request):
         for scanner in scanner_assets
         if not scanner.get("network_scanner_enabled")
     ]
+    devices = await network_devices_repo.list_for_company(company_id)
+    can_add_rmm_checks = main_module._feature_pack_available("rmm") and (
+        bool(user.get("is_super_admin"))
+        or main_module._membership_menu_can(user, membership, "menu.rmm_scripts", write=True)
+    )
     return await main_module._render_template(
         "devices/index.html",
         request,
@@ -1383,7 +1389,11 @@ async def network_devices_page(request: Request):
         extra={
             "title": "Network Devices",
             "company": company,
-            "devices": await network_devices_repo.list_for_company(company_id),
+            "devices": devices,
+            # Devices that can be given a Synology NAS check.
+            "synology_ids": {
+                device["id"] for device in devices if can_add_rmm_checks and rmm_synology.is_synology(device)
+            },
             "port_checks": (
                 await network_devices_repo.latest_port_checks_by_device(company_id)
                 if can_configure

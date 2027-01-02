@@ -199,6 +199,13 @@ and reports each OID's value as text under `"snmp"` in the check report, or why
 it could not be read. MyPortal compares the values. Credentials are only held in
 memory for the poll and never logged. See `internal/checks/snmp.go`.
 
+**Synology NAS** checks need whole tables, so the config lists those devices under
+`"snmp_walks"`: the same connection fields, the `checks` (IDs) each device is read
+for and the `roots` to walk. The agent walks them with GETBULK (GETNEXT for v1) and
+reports every value it found under `"snmp_walks"` with the same `checks`, or an
+error and no values when any part failed. A device is given 30 seconds and 2,000
+values. MyPortal works out what the values mean.
+
 Linux servers, Proxmox VE included, get the agent through the headless Linux
 tray (`tray/installer/linux/install.sh`), which enrols the device and installs
 the agent like the Windows and macOS tray apps.

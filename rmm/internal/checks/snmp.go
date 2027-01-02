@@ -21,13 +21,20 @@ var snmpTimeout = 3 * time.Second
 // snmpMaxOIDs is how many OIDs go in one GET request.
 const snmpMaxOIDs = 20
 
+const (
+	// snmpWalkBatch is how many variables a GETBULK request asks for.
+	snmpWalkBatch = 25
+	// snmpWalkLimit is how many values are read from one device.
+	snmpWalkLimit = 2000
+	// snmpWalkTimeout is how long reading one device's subtrees may take, so a
+	// slow device does not hold up the report.
+	snmpWalkTimeout = 30 * time.Second
+)
+
 // PollSNMP asks one network device for each of the target's OIDs. Every OID
 // gets a result: its value, or why it could not be read.
 func PollSNMP(ctx context.Context, target client.SNMPTarget) []client.SNMPResult {
-	port := target.Port
-	if port <= 0 || port > 65535 {
-		port = 161
-	}
+	port := snmpPort(target)
 	results := make([]client.SNMPResult, 0, len(target.OIDs))
 	fail := func(oids []string, err error) {
 		for _, oid := range oids {
@@ -75,6 +82,88 @@ func PollSNMP(ctx context.Context, target client.SNMPTarget) []client.SNMPResult
 		}
 	}
 	return results
+}
+
+func snmpPort(target client.SNMPTarget) int {
+	if target.Port <= 0 || target.Port > 65535 {
+		return 161
+	}
+	return target.Port
+}
+
+// WalkSNMP reads every variable under each of the target's roots. It is all or
+// nothing: half a device's values could hide a problem in the other half.
+func WalkSNMP(ctx context.Context, target client.SNMPWalkTarget) client.SNMPWalkResult {
+	ctx, cancel := context.WithTimeout(ctx, snmpWalkTimeout)
+	defer cancel()
+	port := snmpPort(target.SNMPTarget)
+	result := client.SNMPWalkResult{Checks: target.Checks, Host: target.Host, Port: port, Values: []client.SNMPWalkValue{}}
+	values, err := walkRoots(ctx, target, port)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	result.Values = append(result.Values, values...)
+	return result
+}
+
+func walkRoots(ctx context.Context, target client.SNMPWalkTarget, port int) ([]client.SNMPWalkValue, error) {
+	session, err := snmpSession(ctx, target.SNMPTarget, port)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.Connect(); err != nil {
+		return nil, fmt.Errorf("could not connect: %w", err)
+	}
+	defer session.Conn.Close()
+	var values []client.SNMPWalkValue
+	for _, root := range target.Roots {
+		if values, err = walkRoot(session, "."+strings.TrimPrefix(root, "."), values); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+// walkRoot adds the variables under root to values. gosnmp's own walk treats
+// an error answer as the end of the subtree, which would pass for no values.
+func walkRoot(session *gosnmp.GoSNMP, root string, values []client.SNMPWalkValue) ([]client.SNMPWalkValue, error) {
+	last := root
+	for {
+		var packet *gosnmp.SnmpPacket
+		var err error
+		if session.Version == gosnmp.Version1 {
+			packet, err = session.GetNext([]string{last})
+		} else {
+			packet, err = session.GetBulk([]string{last}, 0, snmpWalkBatch)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if packet.Error == gosnmp.NoSuchName {
+			return values, nil // the end of an SNMP v1 device's variables
+		}
+		if packet.Error != gosnmp.NoError {
+			return nil, fmt.Errorf("the device answered with an error: %s", packet.Error)
+		}
+		if len(packet.Variables) == 0 {
+			return values, nil
+		}
+		for _, variable := range packet.Variables {
+			if variable.Type == gosnmp.EndOfMibView || !strings.HasPrefix(variable.Name, root+".") {
+				return values, nil
+			}
+			value, _, err := FormatSNMPValue(variable)
+			if err != nil {
+				return values, nil
+			}
+			if variable.Name == last || len(values) >= snmpWalkLimit {
+				return nil, fmt.Errorf("the device returned more values than expected")
+			}
+			values = append(values, client.SNMPWalkValue{OID: strings.TrimPrefix(variable.Name, "."), Value: value})
+			last = variable.Name
+		}
+	}
 }
 
 func dotted(oids []string) []string {

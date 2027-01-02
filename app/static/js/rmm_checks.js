@@ -75,6 +75,15 @@
     if (targeting) targeting.setRules(null);
   }
 
+  // The address being polled: the one typed, or the one in "Copy from NAS space (nas01)".
+  const snmpHost = (fallback) => {
+    const source = form.querySelector('[data-rmm-snmp-same-as]');
+    if (!source || !source.value) return value('snmp_host') || fallback;
+    const copied = /\(([^()]*)\)\s*$/.exec(source.selectedOptions[0].textContent);
+    return copied ? copied[1] : fallback;
+  };
+  const volumeName = () => (/^\d+$/.test(value('synology_volume')) ? 'Volume ' + Number(value('synology_volume')) : value('synology_volume'));
+
   // What each type watches, for the name filled in until the technician types one.
   function suggestedName(type) {
     switch (type) {
@@ -96,7 +105,12 @@
         return (names[value('proxmox_condition')] || 'Proxmox VE') + (value('proxmox_condition') === 'guest' || value('proxmox_condition') === 'storage' || value('proxmox_condition') === 'zfs' || value('proxmox_condition') === 'node_offline' ? target : '');
       }
       case 'network': return 'Network throughput' + (value('network_interface') ? ' on ' + value('network_interface') : '');
-      case 'snmp': return value('snmp_host') ? 'SNMP ' + value('snmp_host') : 'SNMP';
+      case 'snmp': return snmpHost('') ? 'SNMP ' + snmpHost('') : 'SNMP';
+      case 'synology': {
+        const names = { space: 'Low space', health: 'Hardware health', temperature: 'Temperature', update: 'DSM update' };
+        const volume = value('synology_condition') === 'space' && value('synology_volume') && value('synology_volume') !== '*' ? volumeName() + ' of ' : '';
+        return (names[value('synology_condition')] || 'Synology NAS') + ' on ' + volume + snmpHost('the NAS');
+      }
       case 'disk_health': return 'Disk health' + (value('disk_health_disk') ? ' of ' + value('disk_health_disk') : '');
       case 'certificate': return value('certificate_target') && value('certificate_target') !== '*' ? 'Certificate ' + value('certificate_target') : 'Certificate expiry';
       case 'script': return selectedText('check_script_id') || 'Script check';
@@ -167,12 +181,25 @@
         return where + ': data ' + (directions[value('network_direction')] || 'received and sent') + ' is ' + (value('network_operator') || 'above') + ' ' + (value('network_threshold') || '0') + ' Mbps' + lasting + '.';
       }
       case 'snmp': {
-        const host = value('snmp_host') || 'the network device';
+        const host = snmpHost('the network device');
         const oid = value('snmp_oid') || 'the OID';
         const condition = value('snmp_condition');
         if (condition === 'responds') return host + ' does not answer SNMP for ' + oid + lasting + '.';
         const fails = { above: 'is above', below: 'is below', equals: 'does not equal', not_equals: 'equals', contains: 'does not contain', not_contains: 'contains' };
         return 'SNMP ' + oid + ' on ' + host + ' ' + (fails[condition] || '') + ' ' + (value('snmp_value') || '?') + lasting + ', or the device does not answer.';
+      }
+      case 'synology': {
+        const host = snmpHost('the NAS');
+        const silent = ', or the NAS does not answer.';
+        switch (value('synology_condition')) {
+          case 'space': {
+            const volume = !value('synology_volume') || value('synology_volume') === '*' ? 'any volume' : volumeName();
+            return 'Free space on ' + volume + ' of ' + host + ' is below ' + (value('synology_threshold') || '0') + unit('synology_metric') + lasting + silent;
+          }
+          case 'temperature': return host + ' or one of its drives is above ' + (value('synology_temperature') || '60') + ' °C' + lasting + silent;
+          case 'update': return host + ' has a DSM update available' + lasting + silent;
+          default: return host + ' has a RAID, drive, fan, power or system fault' + lasting + silent;
+        }
       }
       case 'disk_health': {
         const parts = ['reports a SMART failure', 'is ' + (value('disk_health_wear') || '80') + '% worn'];
@@ -234,13 +261,26 @@
     const type = checked('check_type');
     const state = { type: type, action: actionTypes() };
     form.querySelectorAll('[data-rmm-check-fields]').forEach((fieldset) => {
-      const active = fieldset.getAttribute('data-rmm-check-fields') === type;
+      const active = fieldset.getAttribute('data-rmm-check-fields').split(' ').indexOf(type) !== -1;
       fieldset.hidden = !active;
       fieldset.disabled = !active;
     });
     // Hidden, not disabled: the saved values of unused action settings stay as they were.
     form.querySelectorAll('[data-rmm-show]').forEach((element) => {
       element.hidden = !matches(element.getAttribute('data-rmm-show'), state);
+    });
+    // Details copied from another check aren't entered here as well.
+    const sameAs = form.querySelector('[data-rmm-snmp-same-as]');
+    const snmpDetails = form.querySelector('[data-rmm-snmp-details]');
+    if (snmpDetails) snmpDetails.hidden = Boolean(sameAs && sameAs.value);
+    // SNMP v1 can't carry a NAS's volume sizes.
+    const versionOne = form.querySelector('[data-rmm-snmp-v1]');
+    if (versionOne) {
+      versionOne.hidden = versionOne.disabled = type === 'synology';
+      if (versionOne.disabled && versionOne.selected) form.querySelector('[data-rmm-snmp-version]').value = 'v2c';
+    }
+    form.querySelectorAll('[data-rmm-synology-show]').forEach((element) => {
+      element.hidden = element.getAttribute('data-rmm-synology-show').split(',').indexOf(value('synology_condition')) === -1;
     });
     // SNMP: v1/v2c use a community string, v3 a user and the passwords its security level needs.
     const snmpVersion = value('snmp_version');
@@ -309,7 +349,22 @@
 
   form.addEventListener('change', (event) => {
     const target = event.target;
-    if (target.matches('[data-rmm-check-type], [data-rmm-service-expected], [data-rmm-program-expected], [data-rmm-program-operator], [data-rmm-proxmox-condition], [data-rmm-snmp-version], [data-rmm-snmp-level], [data-rmm-snmp-condition], [name="disk_metric"]')) update();
+    // One lost SNMP answer shouldn't raise a ticket, so a new NAS check waits a few minutes.
+    if (target.matches('[data-rmm-check-type]') && target.value === 'synology' && autoName && value('duration_minutes') === '0') duration.value = '5';
+    if (target.matches('[data-rmm-check-type], [data-rmm-service-expected], [data-rmm-program-expected], [data-rmm-program-operator], [data-rmm-proxmox-condition], [data-rmm-snmp-version], [data-rmm-snmp-level], [data-rmm-snmp-condition], [data-rmm-snmp-same-as], [data-rmm-synology-condition], [name="disk_metric"]')) update();
+    if (target.matches('[data-rmm-nas-found]') && target.value) {
+      const sameAs = form.querySelector('[data-rmm-snmp-same-as]');
+      if (sameAs) sameAs.value = '';
+      form.querySelector('[name="snmp_host"]').value = target.value;
+      const scanner = target.selectedOptions[0].getAttribute('data-asset-id');
+      const oneDevice = form.querySelector('[name="scope"][value="asset"]');
+      if (oneDevice) oneDevice.checked = true;
+      // The device that found the NAS can reach it; otherwise the technician chooses one.
+      if (scanner) asset.value = scanner;
+      update();
+      updateSelection();
+      if (targeting) targeting.invalidate();
+    }
     if (target.matches('[data-rmm-snmp-preset]')) {
       // A preset fills in its OID, condition and limit; "Another OID" keeps what was typed.
       const option = target.selectedOptions[0];
