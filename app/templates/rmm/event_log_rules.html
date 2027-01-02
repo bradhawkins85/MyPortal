@@ -173,7 +173,7 @@
         <legend class="form-label">Works on</legend>
         <input type="hidden" name="platform_choice" value="1">
         <div class="rmm-choices__grid rmm-choices__grid--compact">
-          {% for key, label, text in [("windows", "Windows", "Event logs, such as System and Application."), ("linux", "Linux", "Log files such as /var/log/syslog, and the system journal."), ("darwin", "macOS", "Log files such as /var/log/install.log, and faults in the unified log.")] %}
+          {% for key, label, text in [("windows", "Windows", "Event logs, such as System and Application."), ("linux", "Linux", "Log files such as /var/log/syslog, and the system journal."), ("darwin", "macOS", "Log files such as /var/log/install.log, and serious events from the unified log.")] %}
           <label class="rmm-choice rmm-choice--compact" for="rmm-rule-platform-{{ key }}">
             <input class="rmm-choice__input" type="checkbox" id="rmm-rule-platform-{{ key }}" name="platform" value="{{ key }}" {% if key in chosen_platforms %}checked{% endif %}>
             <span class="rmm-choice__title">{{ label }}</span>

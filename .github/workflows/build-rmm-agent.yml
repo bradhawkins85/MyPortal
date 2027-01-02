@@ -71,38 +71,6 @@ jobs:
         with:
           go-version-file: rmm/go.mod
           cache-dependency-path: rmm/go.sum
-      - name: Measure the unified log (temporary)
-        run: |
-          cat > /tmp/m.py <<'PY'
-          import json, sys, re, collections, os
-          name, n, ex = sys.argv[1], collections.Counter(), {}
-          for line in sys.stdin:
-              try: e = json.loads(line)
-              except ValueError: continue
-              if not e.get("eventMessage"): continue
-              prog = os.path.basename(e.get("processImagePath") or "?")
-              sender = os.path.basename(e.get("senderImagePath") or "?")
-              kind = re.sub(r"[0-9A-Fa-fx-]*\d[0-9A-Fa-fx-]*", "#", e["eventMessage"])[:150].replace("\n", " ")
-              k = (e["messageType"], prog, sender, e.get("subsystem"), kind)
-              n[k] += 1
-          print(f"== {name}: {sum(n.values())} entries, {len(n)} kinds")
-          for k, c in n.most_common(70): print(c, *k, sep=" | ")
-          PY
-          show() { /usr/bin/time -p log show --last 1h --style ndjson --predicate "$2" | python3 /tmp/m.py "$1"; }
-          sudo dscl . -authonly runner wrong-password || true
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=no nosuchuser@localhost true || true
-          hdiutil create -size 5m -fs APFS -volname check /tmp/c.dmg >/dev/null
-          hdiutil attach /tmp/c.dmg >/dev/null; hdiutil detach /Volumes/check >/dev/null || true
-          printf 'int main(void){*(volatile int*)0=1;}' > /tmp/crash.c; clang -o /tmp/crashing /tmp/crash.c; /tmp/crashing || true
-          sudo tmutil startbackup --block || true
-          sleep 8
-          show kernel 'process == "kernel" AND (messageType == error OR messageType == fault) AND NOT sender == "Sandbox"'
-          show storage 'process IN {"diskarbitrationd","diskmanagementd","fsck_apfs","fsck_hfs","fsck_msdos","apfsd","backupd","backupd-helper","storagekitd"} AND (messageType == error OR messageType == fault)'
-          show updates 'process IN {"softwareupdated","installd","system_installd","mdmclient"} AND (messageType == error OR messageType == fault)'
-          show signin 'process IN {"loginwindow","sshd","sshd-session","sudo","su","login","opendirectoryd","authd","SecurityAgent"} AND (messageType == error OR messageType == fault)'
-          show health 'process IN {"ReportCrash","spindump","watchdogd","thermalmonitord","powerd","launchd","shutdown","XProtect","XprotectService","syspolicyd"} AND (messageType == error OR messageType == fault)'
-          show everything-by-program-check 'process == "crashing" OR eventMessage CONTAINS "crashing"'
-          show notable '(process == "kernel" AND (eventMessage CONTAINS "shutdown cause" OR eventMessage CONTAINS[c] "I/O error" OR eventMessage CONTAINS "memorystatus: killing" OR eventMessage CONTAINS[c] "panic")) OR (process == "ReportCrash" AND eventMessage CONTAINS[c] "saved")'
       - name: Test log collection
         env:
           RMM_UNIFIED_LOG_TEST: '1'

@@ -319,4 +319,4 @@ async def test_macs_send_their_unified_log(sqlite_db, event_db):
     assert (stats["stored"], stats["dropped"]) == (1, 1)
     assert (await event_logs.ingest(linux, [fault]))["skipped"] == 1  # not one of its logs
     html = _asset_sections({**await _asset(12, "darwin"), "database": {"configured": True, "connected": True}})
-    assert "Failed to sync" in html and "fault from its unified log" in html and "Event ID" not in html
+    assert "Failed to sync" in html and "serious event from its unified log" in html and "Event ID" not in html

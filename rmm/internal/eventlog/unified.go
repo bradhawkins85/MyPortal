@@ -31,14 +31,30 @@ const (
 	// unifiedSettle leaves macOS time to write entries to disk.
 	unifiedSettle  = 5 * time.Second
 	unifiedTimeout = 3 * time.Minute
-	// maxUnifiedEntries caps the different faults one read sends.
+	// maxUnifiedEntries caps the different events one read sends.
 	maxUnifiedEntries = 500
 
-	// unifiedFaults matches the most severe of the log's levels. The next one
-	// down, error, is written thousands of times an hour by a healthy Mac.
-	unifiedFaults = "messageType == fault"
-	unifiedTime   = "2006-01-02 15:04:05.999999-0700"
+	unifiedTime = "2006-01-02 15:04:05.999999-0700"
 )
+
+// unifiedEvents picks the events worth a look. The log's own levels do not: a
+// healthy Mac writes hundreds of different errors and faults an hour, nearly
+// all of them programs' internal complaints.
+var unifiedEvents = strings.Join([]string{
+	// The kernel, and its drivers for disks and volumes.
+	`(process == "kernel" AND (messageType == fault OR eventMessage CONTAINS "I/O error" OR
+		(messageType == error AND sender IN {"apfs", "IOStorageFamily", "IONVMeFamily"})))`,
+	// A start after anything but a normal shutdown, which is cause 5.
+	`(process == "kernel" AND eventMessage CONTAINS "Previous shutdown cause: " AND
+		NOT eventMessage ENDSWITH "cause: 5")`,
+	// Disk checks, disks that do not respond and Time Machine.
+	`(process IN {"fsck_apfs", "fsck_hfs", "diskarbitrationd"} AND (messageType == error OR messageType == fault))`,
+	`(subsystem == "com.apple.TimeMachine" AND process == "backupd" AND (messageType == error OR messageType == fault))`,
+	// Wrong passwords.
+	`(process == "opendirectoryd" AND eventMessage BEGINSWITH "Authentication failed for")`,
+	// Programs that crashed.
+	`(process == "ReportCrash" AND eventMessage BEGINSWITH "Formulating fatal")`,
+}, " OR ")
 
 // unifiedCommand is macOS's own tool; other systems do not have it.
 var unifiedCommand = "/usr/bin/log"
@@ -53,7 +69,7 @@ type unifiedEntry struct {
 	Process   string `json:"processImagePath"`
 }
 
-// syncUnified sends new faults from the macOS unified log. A log never
+// syncUnified sends new serious events from the macOS unified log, all as errors. A log never
 // collected before starts from now.
 func (c *FileCollector) syncUnified(ctx context.Context, maxBatch int, lookback time.Duration) error {
 	if _, err := os.Stat(unifiedCommand); err != nil {
@@ -106,14 +122,14 @@ func (c *FileCollector) syncUnified(ctx context.Context, maxBatch int, lookback 
 	return c.save()
 }
 
-// readUnified reads the faults from start up to end, oldest first. Of faults
-// that differ only in numbers it keeps the first: a faulty program can write
-// the same one hundreds of times a minute.
+// readUnified reads the events from start up to end, oldest first. Of events
+// that differ only in numbers it keeps the first and says how many there were:
+// a failing disk can write the same one hundreds of times a minute.
 func (c *FileCollector) readUnified(ctx context.Context, start, end time.Time) ([]client.EventLogEntry, error) {
 	ctx, cancel := context.WithTimeout(ctx, unifiedTimeout)
 	defer cancel()
 	const argument = "2006-01-02 15:04:05-0700"
-	cmd := exec.CommandContext(ctx, unifiedCommand, "show", "--style", "ndjson", "--predicate", unifiedFaults,
+	cmd := exec.CommandContext(ctx, unifiedCommand, "show", "--style", "ndjson", "--predicate", unifiedEvents,
 		"--start", start.UTC().Format(argument), "--end", end.Add(time.Second).UTC().Format(argument))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -125,7 +141,8 @@ func (c *FileCollector) readUnified(ctx context.Context, start, end time.Time) (
 		return nil, err
 	}
 	hostname, _ := os.Hostname()
-	seen := map[string]bool{}
+	type seenEvent struct{ index, count int }
+	seen := map[string]*seenEvent{}
 	var entries []client.EventLogEntry
 	reader := bufio.NewReader(stdout)
 	var readErr error
@@ -134,20 +151,31 @@ func (c *FileCollector) readUnified(ctx context.Context, start, end time.Time) (
 		line, readErr = reader.ReadBytes('\n')
 		var raw unifiedEntry
 		// Besides entries the output has notes and a closing summary.
-		if json.Unmarshal(line, &raw) != nil || raw.Message == "" || len(entries) >= maxUnifiedEntries {
+		if json.Unmarshal(line, &raw) != nil || raw.Message == "" {
 			continue
 		}
 		created, err := time.Parse(unifiedTime, raw.Timestamp)
 		if err != nil || created.Before(start) || !created.Before(end) {
 			continue
 		}
-		program := path.Base(raw.Process)
+		program := ""
+		if raw.Process != "" {
+			program = path.Base(raw.Process)
+		}
 		message := truncate(strings.TrimSpace(cleanLine([]byte(raw.Message))), maxMessageRunes)
 		kind := program + "\n" + changingPart.ReplaceAllString(message, "#")
-		if message == "" || seen[kind] {
+		// macOS writes "<compose failure …>" when it has lost an entry's text.
+		if message == "" || strings.HasPrefix(message, "<compose failure") {
 			continue
 		}
-		seen[kind] = true
+		if earlier := seen[kind]; earlier != nil {
+			earlier.count++
+			continue
+		}
+		if len(entries) >= maxUnifiedEntries {
+			continue
+		}
+		seen[kind] = &seenEvent{index: len(entries), count: 1}
 		entries = append(entries, client.EventLogEntry{
 			LogName:     UnifiedLog,
 			RecordID:    c.state.UnifiedRecord + uint64(len(entries)) + 1,
@@ -163,6 +191,12 @@ func (c *FileCollector) readUnified(ctx context.Context, start, end time.Time) (
 	}
 	if err := cmd.Wait(); err != nil {
 		return nil, fmt.Errorf("log show: %w: %s", err, truncate(strings.TrimSpace(stderr.String()), 300))
+	}
+	for _, event := range seen {
+		if event.count > 1 {
+			entry := &entries[event.index]
+			entry.Message = fmt.Sprintf("%s (%d similar entries)", entry.Message, event.count)
+		}
 	}
 	return entries, nil
 }

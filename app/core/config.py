@@ -259,8 +259,8 @@ class Settings(BaseSettings):
         validation_alias="EVENT_LOG_DEFAULT_LOGS_MACOS",
         description=(
             "Log files every macOS RMM agent sends when the device has them, separated "
-            "by ';' or ','. 'unified' is the macOS unified log, of which only faults are "
-            "sent. Empty uses the built-in list; 'none' sends nothing."
+            "by ';' or ','. 'unified' is the macOS unified log, of which only serious "
+            "events are sent. Empty uses the built-in list; 'none' sends nothing."
         ),
     )
     event_log_retention_days: int = Field(

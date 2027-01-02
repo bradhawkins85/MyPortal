@@ -52,6 +52,7 @@ func TestUnified(t *testing.T) {
 	fault(0, "/kernel", "disk0 gone")
 	fault(time.Minute, "/usr/libexec/syncd", "pid 12 lost 0x7f0a")
 	fault(2*time.Minute, "/usr/libexec/syncd", "pid 345 lost 0x1b")
+	fault(2*time.Minute, "", "<compose failure [missing precomposed log]>")
 	fault(3*time.Minute, "/usr/libexec/otherd", "pid 345 lost 0x1b")
 	fault(10*time.Minute, "/kernel", "next time")
 	d.clock = d.clock.Add(9 * time.Minute)
@@ -62,19 +63,19 @@ func TestUnified(t *testing.T) {
 
 	d.clock = d.clock.Add(time.Minute)
 	d.fail = errors.New("offline")
-	if got, err := d.sync(UnifiedLog); !errors.Is(err, d.fail) || got != "disk0 gone|pid 12 lost 0x7f0a|pid 345 lost 0x1b" {
+	if got, err := d.sync(UnifiedLog); !errors.Is(err, d.fail) || got != "disk0 gone|pid 12 lost 0x7f0a (2 similar entries)|pid 345 lost 0x1b" {
 		t.Fatal(got, err)
 	}
 	record := d.sent[0].RecordID
 	d.fail = nil
-	d.expect(UnifiedLog, "disk0 gone|pid 12 lost 0x7f0a|pid 345 lost 0x1b")
+	d.expect(UnifiedLog, "disk0 gone|pid 12 lost 0x7f0a (2 similar entries)|pid 345 lost 0x1b")
 	first := d.sent[0]
 	if first.RecordID != record || d.sent[2].RecordID != record+2 || first.LogName != "unified" || first.Level != levelError ||
 		first.Provider != "kernel" || d.sent[1].Provider != "syncd" || first.Computer == "" || !first.TimeCreated.Equal(started) {
 		t.Fatalf("%+v", d.sent)
 	}
 	data, _ := os.ReadFile(d.path("entries.calls"))
-	for _, want := range []string{"messageType == fault", "--start 2027-01-02 03:00:00+0000", "--end 2027-01-02 03:10:01+0000"} {
+	for _, want := range []string{"Previous shutdown cause", "--start 2027-01-02 03:00:00+0000", "--end 2027-01-02 03:10:01+0000"} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("%q not in %q", want, data)
 		}

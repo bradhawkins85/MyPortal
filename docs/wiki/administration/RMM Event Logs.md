@@ -78,7 +78,7 @@ hours. Until then the Event logs page and the device's page say that its agent i
 - **Linux** (`EVENT_LOG_DEFAULT_LOGS_LINUX`): the system journal, `syslog`, `messages`, `auth.log`,
   `secure`, `cron`, `apt/history.log`, `unattended-upgrades`, `dnf.rpm.log`, `yum.log`,
   `zypp/history`, `pacman.log` and `fail2ban.log`, all under `/var/log`.
-- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): faults from the unified log, and
+- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): serious events from the unified log (see below), and
   `system.log`, `install.log`, `wifi.log`, `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under
   `/var/log`.
 
@@ -97,14 +97,23 @@ Debian 12 and Fedora, write no syslog files and keep everything there. The agent
 devices where neither `/var/log/syslog` nor `/var/log/messages` has been written in the last week,
 so nothing is stored twice.
 
-**The macOS unified log.** `unified` in the macOS list is the log modern macOS
-writes nearly everything to. A Mac writes thousands of lines to it every hour, so only **faults**, its most severe
-level, are sent; they are stored as *Error*. The agent reads it every 10 minutes. Of faults from one program that
-differ only in numbers, such as a process ID, it sends the first in each read, and at most 500 per read. A Mac that
-was offline catches up on the last 24 hours, an hour at a time. macOS hides personal details in the log as
-`<private>`. To stop collecting it, take `unified` out of `EVENT_LOG_DEFAULT_LOGS_MACOS`; an environment file that
-lists its own macOS logs needs `unified` added to collect it. To drop faults you do not care about, add an event
-log rule with Log *is* `unified` and the program as the source.
+**The macOS unified log.** `unified` in the macOS list is the log modern macOS writes nearly everything to. Its
+own levels are little help: a healthy Mac writes hundreds of different errors an hour that mean nothing to an
+administrator. The agent therefore sends only these events, all stored as *Error*:
+
+- disk and volume errors, failed disk checks and disks that stop responding
+- Time Machine errors
+- programs that crashed (source `ReportCrash`)
+- starting up after anything but a normal shutdown, such as a power cut or a forced restart
+- kernel faults
+- wrong passwords (source `opendirectoryd`); macOS hides the user name as `<private>`
+
+The agent reads the log every 10 minutes. Events from one program that differ only in numbers are sent once per
+read, with how many there were. A Mac that was offline catches up on the last 24 hours, an hour at a time.
+
+To stop collecting it, take `unified` out of `EVENT_LOG_DEFAULT_LOGS_MACOS`; an environment file that lists its own
+macOS logs needs `unified` added to collect it. To drop events you do not care about, add an event log rule with
+Log *is* `unified` and the program as the source.
 
 **What an entry holds.** The log is the file's path (or `journal` or `unified`), the source is the program that
 wrote the line, such as `sshd`, or else the file's name, and there is no event ID. Indented lines, such
