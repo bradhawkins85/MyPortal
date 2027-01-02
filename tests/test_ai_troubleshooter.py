@@ -913,6 +913,7 @@ def stored(monkeypatch):
         "enabled": True,
         "agent": {"id": 9, "company_id": 3, "asset_id": 1, "last_seen_utc": datetime.now(timezone.utc).replace(tzinfo=None)},
         "logs": ["Application", "System", "Microsoft-Windows-WLAN-AutoConfig/Operational"],
+        "max_level": 4,
         "entries": [_stored_entry("Wireless connection failed for user@example.com password=hunter2")],
         "queries": [],
     }
@@ -923,16 +924,16 @@ def stored(monkeypatch):
     async def get_asset_agent(asset_id):
         return state["agent"]
 
-    async def logs_for(company_id, asset_id):
+    async def collection_for(company_id, asset_id):
         assert (company_id, asset_id) == (3, 1)
-        return list(state["logs"])
+        return {"logs": list(state["logs"]), "max_level": state["max_level"]}
 
     async def list_entries(**kwargs):
         state["queries"].append(kwargs)
         return list(state["entries"])
 
     monkeypatch.setattr(ts.rmm_event_logs, "enabled", enabled)
-    monkeypatch.setattr(ts.rmm_event_logs, "logs_for", logs_for)
+    monkeypatch.setattr(ts.rmm_event_logs, "collection_for", collection_for)
     monkeypatch.setattr(ts.rmm_repo, "get_asset_agent", get_asset_agent)
     monkeypatch.setattr(ts.rmm_event_logs_repo, "list_entries", list_entries)
     return state
@@ -1015,6 +1016,7 @@ def test_only_unstored_logs_are_requested_from_the_endpoint(rec, stored):
         {"agent": {"company_id": 4, "last_seen_utc": datetime.now(timezone.utc).replace(tzinfo=None)}},
         {"agent": {"company_id": 3, "last_seen_utc": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)}},
         {"logs": ["Application"]},
+        {"max_level": 3},  # the endpoint still has the information events
     ],
 )
 def test_endpoint_is_used_when_stored_logs_cannot_stand_in(stored, change):

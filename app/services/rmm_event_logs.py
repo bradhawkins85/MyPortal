@@ -1,4 +1,4 @@
-"""Windows event logs, and Linux and macOS log files, collected by the RMM agent.
+"""Windows event logs, and Linux and macOS logs, collected by the RMM agent.
 
 Every Windows agent sends the logs in ``EVENT_LOG_DEFAULT_LOGS`` (:func:`default_logs`;
 Application and System when it is empty). Linux and macOS agents send the files in
@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -44,6 +45,7 @@ from app.core.config import Settings, get_settings
 from app.core.event_log_database import event_log_db
 from app.repositories import rmm_event_logs as repo
 from app.services import rmm_event_log_rules
+from app.services.rmm_agent_deploy import parse_version
 from app.services.rmm_event_log_rules import platform_of
 
 # Collected when EVENT_LOG_DEFAULT_LOGS is empty or holds no valid name.
@@ -63,14 +65,17 @@ _LOG_FILE = re.compile(r"^(/[A-Za-z0-9 _.@+%:~=()-]+)+/[A-Za-z0-9 _.@+%:~=()*-]+
 # Not log files: kernel interfaces, which can block or have side effects when read.
 _REFUSED_FOLDERS = ("/proc", "/sys", "/dev")
 _COMPRESSED = (".gz", ".bz2", ".xz", ".zst", ".zip")
-JOURNAL = rmm_event_log_rules.JOURNAL
+SYSTEM_LOGS = rmm_event_log_rules.SYSTEM_LOGS
 _FILE_SETTINGS = {
     "linux": ("event_log_default_logs_linux", "EVENT_LOG_DEFAULT_LOGS_LINUX"),
     "darwin": ("event_log_default_logs_macos", "EVENT_LOG_DEFAULT_LOGS_MACOS"),
 }
 
 LEVELS = {1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
-VERBOSE = 5
+WARNING, INFORMATION, VERBOSE = 3, 4, 5
+# The first RMM agent release that sends each system's own logs: the journal and
+# syslog on Linux, the unified log on macOS (0.12.39 sends only log files there).
+SYSTEM_LOGS_AGENT_VERSIONS = {"linux": (0, 12, 39), "darwin": (0, 12, 40)}
 # What each least severe level keeps, for the settings forms.
 MAX_LEVEL_CHOICES = (
     (5, "Everything (verbose)"),
@@ -117,7 +122,7 @@ def default_max_level() -> int:
     if level is None:
         if str(raw or "").strip():
             logger.warning("Ignoring invalid EVENT_LOG_MIN_LEVEL {value!r}", value=str(raw)[:40])
-        return VERBOSE
+        return WARNING
     return level
 
 
@@ -136,9 +141,9 @@ def valid_log_name(name: str) -> bool:
 
 
 def valid_log_file(path: str) -> bool:
-    """Whether a Linux or macOS log is one an agent may collect: a file, or the journal."""
+    """Whether a Linux or macOS log is one an agent may collect: a file, the journal or the unified log."""
 
-    if path == JOURNAL:
+    if path in SYSTEM_LOGS:
         return True
     return (
         len(path) <= 255 and bool(_LOG_FILE.match(path)) and "/../" not in path and "/./" not in path
@@ -256,7 +261,7 @@ def _collected_name(log_name: str, logs: list[str], platform: str) -> str | None
 
     if platform == "windows":
         return next((name for name in logs if name.casefold() == log_name.casefold()), None)
-    if log_name != JOURNAL and not valid_log_file(log_name):
+    if log_name not in SYSTEM_LOGS and not valid_log_file(log_name):
         return None
     return log_name if any(file_matches(pattern, log_name) for pattern in logs) else None
 
@@ -296,6 +301,15 @@ async def logs_for(company_id: int | None, asset_id: int | None) -> list[str]:
     """Every log a device collects: the defaults, then its company's and its own extras."""
 
     return (await collection_for(company_id, asset_id))["logs"]
+
+
+def agent_too_old(agent: Mapping[str, Any]) -> bool:
+    """Whether a Linux or macOS agent is from a release before its system's logs were collected."""
+
+    version = parse_version(agent.get("agent_version"))
+    needed = SYSTEM_LOGS_AGENT_VERSIONS.get(platform_of(agent))
+    # 0.0.0 is a development build.
+    return bool(needed and version and (0, 0, 0) < version < needed)
 
 
 async def enabled() -> bool:

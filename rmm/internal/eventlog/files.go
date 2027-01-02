@@ -58,10 +58,13 @@ type fileState struct {
 	Started       map[string]bool `json:"started"`
 	JournalCursor string          `json:"journal_cursor,omitempty"`
 	JournalRecord uint64          `json:"journal_record,omitempty"`
+	// UnifiedThrough is the Unix time the macOS unified log was read up to.
+	UnifiedThrough int64  `json:"unified_through,omitempty"`
+	UnifiedRecord  uint64 `json:"unified_record,omitempty"`
 }
 
 // FileCollector sends new lines from log files and new entries from the
-// system journal. A log never collected before starts from its end.
+// system journal or macOS unified log. A log never collected before starts from its end.
 type FileCollector struct {
 	Send     SendFunc
 	Path     string
@@ -69,6 +72,8 @@ type FileCollector struct {
 	MaxLevel int
 
 	state fileState
+	// unifiedRetry holds the unified log back after a failed read.
+	unifiedRetry time.Time
 }
 
 // Reload implements Syncer.
@@ -122,13 +127,16 @@ func (c *FileCollector) now() time.Time {
 func (c *FileCollector) firstRecord() uint64 { return uint64(c.now().UnixMilli()) * 1000 }
 
 // SyncLog implements Syncer for a file path, a path with "*" in its file name,
-// or the journal. Logs the device does not have are skipped without an error.
-func (c *FileCollector) SyncLog(ctx context.Context, log string, maxBatch int, _ time.Duration) error {
+// the journal or the unified log. Logs the device does not have are skipped without an error.
+func (c *FileCollector) SyncLog(ctx context.Context, log string, maxBatch int, lookback time.Duration) error {
 	if maxBatch <= 0 {
 		maxBatch = 500
 	}
 	if log == JournalLog {
 		return c.syncJournal(ctx, maxBatch)
+	}
+	if log == UnifiedLog {
+		return c.syncUnified(ctx, maxBatch, lookback)
 	}
 	if !filepath.IsAbs(log) {
 		return nil

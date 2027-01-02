@@ -28,7 +28,7 @@ and restart MyPortal:
 | `EVENT_LOG_DEFAULT_LOGS_LINUX` | see [below](#linux-and-macos-logs) | Log files every Linux device sends, separated by `;` or `,` (at most 25). Empty uses the built-in list; `none` sends nothing by default |
 | `EVENT_LOG_DEFAULT_LOGS_MACOS` | see [below](#linux-and-macos-logs) | The same for macOS devices |
 | `EVENT_LOG_RETENTION_DAYS` | `30` | Days of entries to keep; a daily job (03:30) deletes older ones. `0` keeps everything |
-| `EVENT_LOG_MIN_LEVEL` | `verbose` | Least severe level agents send: `critical`, `error`, `warning`, `information` or `verbose` (everything). Companies and devices can choose their own (see [Keeping storage small](#keeping-storage-small)) |
+| `EVENT_LOG_MIN_LEVEL` | `warning` | Least severe level agents send: `critical`, `error`, `warning`, `information` or `verbose` (everything). Companies and devices can choose their own (see [Keeping storage small](#keeping-storage-small)) |
 | `EVENT_LOG_REPEAT_WINDOW_MINUTES` | `60` | An event a device repeats within this many minutes of its first occurrence is stored once with a count. `0` stores every occurrence |
 
 While `EVENT_LOG_DB_HOST`, `EVENT_LOG_DB_USER` or `EVENT_LOG_DB_NAME` is empty, event log
@@ -70,14 +70,17 @@ needs write access to Scripts (`menu.rmm_scripts`).
 
 ## Linux and macOS logs
 
-Linux and macOS devices need an RMM agent from January 2027 or later; older ones send nothing. They send new lines from:
+Linux devices need **RMM agent 0.12.39 or later** and macOS devices **0.12.40 or later**; older ones send
+nothing, or on macOS only log files. The RMM agent has its own version, separate from the tray app's: publish it
+under **Admin → Tray → Installer versions**, in the **RMM agent** list, and tray apps install it within about two
+hours. Until then the Event logs page and the device's page say that its agent is too old. Devices send new lines from:
 
 - **Linux** (`EVENT_LOG_DEFAULT_LOGS_LINUX`): the system journal, `syslog`, `messages`, `auth.log`,
   `secure`, `cron`, `apt/history.log`, `unattended-upgrades`, `dnf.rpm.log`, `yum.log`,
   `zypp/history`, `pacman.log` and `fail2ban.log`, all under `/var/log`.
-- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): `system.log`, `install.log`, `wifi.log`,
-  `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under `/var/log`. Apple's unified log is
-  not collected: it is too noisy to store.
+- **macOS** (`EVENT_LOG_DEFAULT_LOGS_MACOS`): serious events from the unified log (see below), and
+  `system.log`, `install.log`, `wifi.log`, `appfirewall.log`, `fsck_apfs.log` and `fsck_hfs.log`, all under
+  `/var/log`.
 
 A device skips the files it does not have, without an error, so one list suits every distribution.
 
@@ -94,11 +97,30 @@ Debian 12 and Fedora, write no syslog files and keep everything there. The agent
 devices where neither `/var/log/syslog` nor `/var/log/messages` has been written in the last week,
 so nothing is stored twice.
 
-**What an entry holds.** The log is the file's path (or `journal`), the source is the program that
+**The macOS unified log.** `unified` in the macOS list is the log modern macOS writes nearly everything to. Its
+own levels are little help: a healthy Mac writes hundreds of different errors an hour that mean nothing to an
+administrator. The agent therefore sends only these events, all stored as *Error*:
+
+- disk and volume errors, failed disk checks and disks that stop responding
+- Time Machine errors
+- programs that crashed (source `ReportCrash`)
+- starting up after anything but a normal shutdown, such as a power cut or a forced restart
+- kernel faults
+- wrong passwords (source `opendirectoryd`); macOS hides the user name as `<private>`
+
+The agent reads the log every 10 minutes. Events from one program that differ only in numbers are sent once per
+read, with how many there were. A Mac that was offline catches up on the last 24 hours, an hour at a time.
+
+To stop collecting it, take `unified` out of `EVENT_LOG_DEFAULT_LOGS_MACOS`; an environment file that lists its own
+macOS logs needs `unified` added to collect it. To drop events you do not care about, add an event log rule with
+Log *is* `unified` and the program as the source.
+
+**What an entry holds.** The log is the file's path (or `journal` or `unified`), the source is the program that
 wrote the line, such as `sshd`, or else the file's name, and there is no event ID. Indented lines, such
 as a stack trace, join the line before them. Journal entries have their own level. For files the agent
 works it out from the line: a level written as one (`ERROR`, `[warn]`, `level=info`), else words such as
-*failed*, *error* or *warning*. Lines that give no hint count as *Information*.
+*failed*, *error* or *warning*. Lines that give no hint count as *Information*,
+which the default **Levels kept** leaves out, so a healthy device can send nothing for a while.
 
 Collection starts with lines written after the agent first sees a log. The agent keeps its place in
 `logfile-cursors.json`, carries on after restarts and time offline, and follows log rotation.
@@ -111,7 +133,8 @@ Every device logs many of the same events, so MyPortal keeps event logs small th
   each device (also on the asset page): *Everything (verbose)*, *Information or worse*, *Warning
   or worse*, *Error or worse* or *Critical only*. A device uses its own choice, else its
   company's, else `EVENT_LOG_MIN_LEVEL`. Agents leave out less severe events, so they are never
-  sent or stored (MyPortal also drops them from older agents). "Log always" events, such as
+  sent or stored (MyPortal also drops them from older agents). The default is *Warning or worse*;
+  an environment file that already sets `EVENT_LOG_MIN_LEVEL=verbose` keeps everything until you change it. "Log always" events, such as
   Security audits, are always kept. Event log rules and health check detections cannot see
   events that are left out, so keep *Information* where a rule or detection needs it.
 - **Each message stored once.** The text of a message is stored once however many devices
@@ -221,7 +244,8 @@ Linux and macOS agents read files and the journal instead (see
 ## AI troubleshooter
 
 When the AI troubleshooter on a ticket asset needs a Windows event log that is stored here, it
-reads the stored entries instead of asking the endpoint for them, as long as the asset's agent
+reads the stored entries instead of asking the endpoint for them, as long as the device keeps
+*Information or worse* or more (the endpoint has every level), the asset's agent
 has checked in within the last 10 minutes and retention keeps the whole window it asked for. See
 [Tray App](../getting-started/Tray%20App.md#multi-stage-troubleshooter-ticket-assets).
 

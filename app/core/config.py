@@ -253,13 +253,14 @@ class Settings(BaseSettings):
     )
     event_log_default_logs_macos: str = Field(
         default=(
-            "/var/log/system.log;/var/log/install.log;/var/log/wifi.log;/var/log/appfirewall.log;"
+            "unified;/var/log/system.log;/var/log/install.log;/var/log/wifi.log;/var/log/appfirewall.log;"
             "/var/log/fsck_apfs.log;/var/log/fsck_hfs.log"
         ),
         validation_alias="EVENT_LOG_DEFAULT_LOGS_MACOS",
         description=(
             "Log files every macOS RMM agent sends when the device has them, separated "
-            "by ';' or ','. Empty uses the built-in list; 'none' sends nothing."
+            "by ';' or ','. 'unified' is the macOS unified log, of which only serious "
+            "events are sent. Empty uses the built-in list; 'none' sends nothing."
         ),
     )
     event_log_retention_days: int = Field(
@@ -269,7 +270,7 @@ class Settings(BaseSettings):
         description="Days of RMM event log entries to keep. 0 keeps them forever.",
     )
     event_log_min_level: str = Field(
-        default="verbose",
+        default="warning",
         validation_alias="EVENT_LOG_MIN_LEVEL",
         description=(
             "Least severe event level RMM agents send: critical, error, warning, "

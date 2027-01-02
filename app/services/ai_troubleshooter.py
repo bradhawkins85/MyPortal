@@ -1011,7 +1011,8 @@ async def split_stored_log_requests(
     """Split log requests into ``(stored, remote)``.
 
     A Windows event log request is served from MyPortal's event log database
-    when the asset's RMM agent collects that log, has checked in within
+    when the asset's RMM agent collects that log down to information events (the
+    endpoint sends every level), has checked in within
     :data:`STORED_LOG_AGENT_FRESH_MINUTES` and retention keeps the whole
     window. Everything else (log files, macOS sources, logs MyPortal does not
     store) still goes to the endpoint. Any lookup failure sends every request
@@ -1039,9 +1040,10 @@ async def split_stored_log_requests(
         last_seen = _as_naive_utc(agent.get("last_seen_utc"))
         if last_seen is None or _utcnow() - last_seen > timedelta(minutes=STORED_LOG_AGENT_FRESH_MINUTES):
             return all_remote
-        stored_names = {
-            name.casefold(): name for name in await rmm_event_logs.logs_for(company, asset)
-        }
+        collection = await rmm_event_logs.collection_for(company, asset)
+        if collection["max_level"] < rmm_event_logs.INFORMATION:
+            return all_remote
+        stored_names = {name.casefold(): name for name in collection["logs"]}
     except Exception as exc:  # noqa: BLE001 - fall back to the endpoint
         log_warning("AI troubleshooter could not check stored event logs", error=str(exc)[:300])
         return all_remote

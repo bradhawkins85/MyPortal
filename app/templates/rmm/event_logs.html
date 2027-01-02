@@ -15,6 +15,9 @@
   {% elif not database.connected %}
   <div class="alert alert--error" role="alert">MyPortal cannot reach the event log database, so agents are not sending event logs. It tries again every minute.{% if database.error %} <span class="text-muted">{{ database.error }}</span>{% endif %}</div>
   {% endif %}
+  {% if outdated_devices %}
+  <div class="alert alert--warning" role="status">{{ outdated_devices }} Linux or macOS device{{ " has an RMM agent" if outdated_devices == 1 else "s have an RMM agent" }} too old to send system logs. Linux needs {{ log_agent_versions.linux }} or later, macOS {{ log_agent_versions.darwin }} or later. {% if can_publish_agent %}Publish a newer one under <a href="/admin/tray#versions">Tray &gt; Installer versions</a>; devices update within about two hours.{% else %}Ask an administrator to publish a newer RMM agent.{% endif %} Affected devices are marked under <a href="#rmm-event-log-company-heading">Logs collected</a>.</div>
+  {% endif %}
 
   <section class="card card--panel" aria-labelledby="rmm-event-log-entries-heading">
     <header class="card__header card__header--stacked"><div>
@@ -116,7 +119,7 @@
       <h2 class="card__title" id="rmm-event-log-company-heading">Logs collected</h2>
       <p class="card__subtitle">Every Windows device with the RMM agent sends its {% if default_logs | length > 1 %}{{ default_logs[:-1] | join(", ") }} and {{ default_logs[-1] }}{% else %}{{ default_logs | join("") }}{% endif %} logs. Add more for the whole company here, or for one device below. Use the log's full name, as shown in Event Viewer's Properties, such as <code>Security</code> or <code>Microsoft-Windows-PowerShell/Operational</code>.</p>
       {% if default_files %}<p class="card__subtitle">Linux and macOS devices send new lines from log files instead. A file a device does not have is skipped.</p>
-      {% for label, files in default_files.items() %}<details><summary>Log files every {{ label }} device sends <span class="text-muted">({{ files | length }})</span></summary>{% if files %}<ul>{% for file in files %}<li><code>{{ file }}</code>{% if file == "journal" %} the system journal, on devices that do not write syslog or messages{% endif %}</li>{% endfor %}</ul>{% else %}<p class="form-help">None.</p>{% endif %}</details>{% endfor %}{% endif %}
+      {% for label, files in default_files.items() %}<details><summary>Log files every {{ label }} device sends <span class="text-muted">({{ files | length }})</span></summary>{% if files %}<ul>{% for file in files %}<li><code>{{ file }}</code>{% if file == "journal" %} the system journal, on devices that do not write syslog or messages{% elif file == "unified" %} the macOS unified log; only serious events are sent: disk and backup problems, crashes, unexpected restarts, kernel faults and wrong passwords{% endif %}</li>{% endfor %}</ul>{% else %}<p class="form-help">None.</p>{% endif %}</details>{% endfor %}{% endif %}
     </div></header>
     <form method="post" action="/rmm/event-logs/company" class="card__body form">
       {% include "partials/csrf.html" %}
@@ -153,7 +156,7 @@
           <tbody>
             {% for device in devices if device.asset_id %}
             <tr>
-              <td data-label="Device"><a href="/assets/{{ device.asset_id }}">{{ device.asset_name or device.hostname }}</a>{% if device.platform_label %} <span class="text-muted">{{ device.platform_label }}</span>{% endif %}</td>
+              <td data-label="Device"><a href="/assets/{{ device.asset_id }}">{{ device.asset_name or device.hostname }}</a>{% if device.platform_label %} <span class="text-muted">{{ device.platform_label }}</span>{% endif %}{% if device.agent_too_old %}<br><span class="status status--warning">RMM agent {{ device.agent_version }} is too old</span>{% endif %}</td>
               <td data-label="Extra logs">
                 <form method="post" action="/rmm/event-logs/assets/{{ device.asset_id }}" class="form rmm-event-log__device-form">
                   {% include "partials/csrf.html" %}
